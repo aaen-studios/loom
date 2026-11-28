@@ -22,7 +22,9 @@ import tests.kit.{Instance, calx, check, loom}
 fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
     try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
     let said = reply_text(try app.reply())
-    _ = try app.until("event", "run.finished")
+    let finished = try app.until("event", "run.finished")
+    // Nothing said: why the run ended, so a failure says what went wrong.
+    if said.len() == 0 { return "(nothing; the run ended: {str_at(finished, "error") ?? String()})" }
     return said
 }
 

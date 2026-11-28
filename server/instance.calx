@@ -15004,6 +15004,18 @@ impl Instance {
             // instance's PATH may find it through a link it can't pass, as nvm's
             // C:\nvm4w\nodejs for npx.
             if let found = find_on(jail_path.copy(), command.copy(), os() == "windows") { command = found }
+            // A program named by its path, as one added with `acp add NAME PATH` is, is
+            // read where it is, past any link, unless that's the system's already.
+            if command.contains("/") or command.contains("\\") {
+                let real = match fs.real_path(command.copy()) {
+                    ok(r) => r,
+                    err(_) => command.copy(),
+                }
+                let dir = parent_dir(real.copy()) ?? real
+                if let j = jail.copy() {
+                    if not system_folder(dir.copy(), os() == "windows") { jail = some(j.read(dir)) }
+                }
+            }
             settings = merge(settings, merge(confined_env(folder.copy()), Obj.new().s("PATH", jail_path).done()))
             // Git Bash's MSYS runtime doesn't start in an AppContainer (CLX-486), so on
             // Windows Claude Code's shell is PowerShell, which does.
