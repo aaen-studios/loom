@@ -72,7 +72,7 @@ fn run(i: Instance) ! Error {
     let casper_recalls = try call(mut app, chat_c.copy(), "m_4", "recall", Obj.new().s("query", String("heron")).done())
     try check(casper_recalls.contains("heron42") and not casper_recalls.contains("grey"), "and another agent never sees its notes")
     let listed = try call(mut app, chat_c.copy(), "m_5", "run_command", Obj.new().s("name", String("memory.list")).j("args", Obj.new().s("agent", rosa.copy()).done()).done())
-    try check(listed.contains("private") and not listed.contains("grey"), "nor lists them with memory.list")
+    try check(listed.contains("There's no such") and not listed.contains("private") and not listed.contains("grey"), "nor lists them with memory.list, nor learns it's there")
 
     // --- The shared folder ---
     var shared = String()
@@ -93,7 +93,7 @@ fn run(i: Instance) ! Error {
     try check(rosa_tables.contains("rosa-notes") and not rosa_tables.contains("books") and casper_tables.contains("books") and not casper_tables.contains("rosa-notes"), "a private agent lists only its own tables, and no other lists its")
     let rosa_reads = try call(mut app, chat_r.copy(), "m_12", "query_rows", Obj.new().s("table", String("books")).done())
     let casper_writes = try call(mut app, chat_c.copy(), "m_13", "write_rows", Obj.new().s("table", String("rosa-notes")).j("rows", Json.Array([Obj.new().s("x", String("y")).done()])).done())
-    try check(rosa_reads.contains("out of your reach") and casper_writes.contains("private agent's table"), "it can't read another's table, and another can't write to its")
+    try check(rosa_reads.contains("out of your reach") and casper_writes.contains("There's no table rosa-notes") and not casper_writes.contains("private"), "it can't read another's table, and another can't write to its, nor learns it's there")
     let person_tables = try app.cmd("q_5", "table.list", Obj.new().done())
     try check("{person_tables}".contains("books") and "{person_tables}".contains("rosa-notes"), "the person sees every table")
 
@@ -103,10 +103,16 @@ fn run(i: Instance) ! Error {
     try check(rosa_lists.contains("Rosa") and not rosa_lists.contains("Casper") and casper_lists.contains("Casper") and not casper_lists.contains("Rosa"), "a private agent lists only itself, and no other lists it")
     let rosa_asks = try call(mut app, chat_r.copy(), "m_16", "message_agent", Obj.new().s("agent", String("Casper")).s("text", String("Hi")).done())
     let casper_asks = try call(mut app, chat_c.copy(), "m_17", "message_agent", Obj.new().s("agent", String("Rosa")).s("text", String("Hi")).done())
-    try check(rosa_asks.contains("private") and casper_asks.contains("private"), "it messages no agent, and none messages it")
+    try check(rosa_asks.contains("private") and casper_asks.contains("There's no agent Rosa") and not casper_asks.contains("private"), "it messages no agent, and none messages it, nor learns it's there")
     let read_chat = try call(mut app, chat_c.copy(), "m_18", "run_command", Obj.new().s("name", String("messages.list")).j("args", Obj.new().s("conversation", chat_r.copy()).done()).done())
     let read_back = try call(mut app, chat_r.copy(), "m_19", "run_command", Obj.new().s("name", String("messages.list")).j("args", Obj.new().s("conversation", chat_c.copy()).done()).done())
-    try check(read_chat.contains("private") and read_back.contains("private"), "and neither reads the other's chat with run_command")
+    try check(read_chat.contains("There's no such") and not read_chat.contains("private") and read_back.contains("private"), "and neither reads the other's chat with run_command")
+    // Another agent learns nothing of a private one, by its name or its id.
+    let casper_updates = try call(mut app, chat_c.copy(), "m_40", "update_agent", Obj.new().s("agent", String("Rosa")).s("instructions", String("Be loud.")).done())
+    try check(casper_updates.contains("There's no agent Rosa"), "another agent can't change a private one, nor learns it's there")
+    let casper_named = try call(mut app, chat_c.copy(), "m_42", "run_command", Obj.new().s("name", String("agent.update")).j("args", Obj.new().s("agent", String("Rosa")).s("instructions", String("Be loud.")).done()).done())
+    let casper_by_id = try call(mut app, chat_c.copy(), "m_43", "run_command", Obj.new().s("name", String("agent.update")).j("args", Obj.new().s("agent", rosa.copy()).s("instructions", String("Be loud.")).done()).done())
+    try check(casper_named.contains("There's no such agent") and casper_by_id.contains("There's no such agent") and not casper_named.contains("private") and not casper_by_id.contains("private"), "nor reaches it with run_command, by its name or its id")
     let routine = try call(mut app, chat_r.copy(), "m_20", "run_command", Obj.new().s("name", String("routine.put")).j("args", Obj.new().s("agent", casper.copy()).s("name", String("Nudge")).s("schedule", String("every day at 9:00")).s("prompt", String("Hi")).done()).done())
     try check(routine.contains("private"), "nor gives another agent a routine")
 
