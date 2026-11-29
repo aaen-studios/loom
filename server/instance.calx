@@ -55,6 +55,7 @@ import server.icons
 import server.mcpregistry
 import server.pools
 import server.pages as agent_pages
+import server.placing
 import server.mcptest
 import server.mcpcall
 import server.acta
@@ -320,10 +321,41 @@ struct Block {
     file: Json    // a file block's `file`, `name`, `mime` and `size`
     card: Json    // a card block's card (server/cards.calx)
     parent: String    // the subagent call (tc_) a tool, text or thought block sits inside, or ""
+    // Where a page, a file or a card goes once the reply is done (server/placing.calx):
+    // its place, `start`, `here` or `end`, its fit, and the name its marker has.
+    place: String
+    fit: String
+    name: String
 }
 
 fn new_block(kind: str) -> Block {
-    return Block { kind: String(kind), text: String(), call: String(), entries: Json.Null, file: Json.Null, card: Json.Null, parent: String() }
+    return Block { kind: String(kind), text: String(), call: String(), entries: Json.Null, file: Json.Null, card: Json.Null, parent: String(), place: String(), fit: String(), name: String() }
+}
+
+// A block of what an agent placed, `kind` file or card, with `what`, the file or
+// the card, where `place` and `fit` say, and named `name`.
+fn placed_block(kind: str, what: own Json, place: own String, fit: own String, name: own String) -> Block {
+    var b = new_block(kind)
+    if kind == "file" { b.file = what } else { b.card = what }
+    b.place = place
+    b.fit = fit
+    b.name = name
+    return b
+}
+
+// The names of what's placed in `blocks`, so another isn't given one of them.
+fn placed_names(blocks: List<Block>) -> List<String> {
+    var out = List<String>()
+    for b in blocks {
+        if b.name.len() > 0 { out.push(b.name.copy()) }
+    }
+    return out
+}
+
+// A block as the finished reply keeps it, with where it was put (server/placing.calx).
+fn with_place(o: own Json, b: Block) -> Json {
+    if b.name.len() == 0 and b.place.len() == 0 and b.fit.len() == 0 { return o }
+    return merge(o, Obj.new().s("place", b.place.copy()).s("fit", b.fit.copy()).s("name_in_reply", b.name.copy()).done())
 }
 
 // A tool block for `call`, inside the subagent call `parent` when that isn't "".
@@ -797,6 +829,9 @@ struct PageShot {
     title: String
     html: String    // the page as kept, which the dark picture is taken of
     light: Json     // the light picture, once it's in: `file`, `width` and `height`
+    place: String   // where it goes in the reply, its fit, and its marker's name (server/placing.calx)
+    fit: String
+    name: String
 }
 
 struct Fill {
@@ -1384,8 +1419,8 @@ const TASK_RESTARTED: str = "[loom: The instance restarted while you worked on t
 const TASK_RESUMED: str = "[loom: Your person paused this task, and has resumed it now. Carry on from where you stopped.]"
 const SECRETS_TOLD: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, fill in one they keep with browser_fill_secret, or ask with browser_ask_secret: they type it on a card in your reply, it goes into the page without you seeing it, and they can keep it for next time.]"
 const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, ask with browser_ask_secret: they type it on a card in your reply, and it goes into the page without you seeing it.]"
-const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put there by itself.]"
-const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put there by itself.]"
+const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
+const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 const EMOJI_TOLD: str = "In the chat, write an emoji as itself or by its name between colons, as :sob: or :thumbsup:, and it shows as the emoji."
 const TASK_RETRIED: str = "[loom: Your person asked you to try this task again. What happened the last time is above.]"
 // How much of what a webhook was sent goes to the agent.
@@ -2072,6 +2107,8 @@ const SHOTS_KEPT: usize = 10
 // How wide a picture of an agent's page is taken, in CSS pixels: about the chat
 // column's width (PLAN.md, "Pages in the chat").
 const PAGE_WIDTH: i64 = 720
+// And of one placed beside its words (server/placing.calx), about as wide as it shows.
+const PAGE_BESIDE_WIDTH: i64 = 320
 
 // Whether a file of this name is one an agent makes for its person, which its answer
 // naming it attaches: a picture, a PDF, an Office document, a table, text, sound or
@@ -4234,7 +4271,8 @@ impl Instance {
         if let why = try i.start_browser(shot.g.copy(), agent.copy(), hosts_of(agent) != none) { return some(why) }
         let key = "{shot.g.user}/{shot.g.agent}"
         let call = try i.store.new_id("bc")
-        let args = Obj.new().s("html", shot.html.copy()).i("width", PAGE_WIDTH).i("height", 40).b("full_page", true).s("scheme", String(scheme)).i("scale", 2).done()
+        let width = if shot.fit == "beside" { PAGE_BESIDE_WIDTH } else { PAGE_WIDTH }
+        let args = Obj.new().s("html", shot.html.copy()).i("width", width).i("height", 40).b("full_page", true).s("scheme", String(scheme)).i("scale", 2).done()
         i.page_shots.insert(call.copy(), shot)
         if let b = mut i.browsers.find(key) {
             b.busy += 1
@@ -4277,16 +4315,14 @@ impl Instance {
         i.put_page(shot, file)
     }
 
-    // Puts html_render's page in its reply, after what the agent has said so far, and
-    // answers the agent.
+    // Puts html_render's page in its reply, where its place says once the reply is
+    // done (server/placing.calx), and answers the agent.
     fn put_page(i: mut Instance, shot: own PageShot, file: own Json) {
         if let r = mut i.runs.find(shot.run.copy()) {
-            var b = new_block("file")
-            b.file = file
-            r.blocks.push(b)
+            r.blocks.push(placed_block("file", file, shot.place.copy(), shot.fit.copy(), shot.name.copy()))
         }
         i.log(shot.g.user.copy(), shot.g.agent.copy(), "page", "Showed you the page {shot.title}", shot.g.agent.copy())
-        i.answer_call(shot.call, tool_text("It's in the chat, as {shot.title}, after what you've said so far: your person sees it in your message."))
+        i.answer_call(shot.call, tool_text("It's in the chat, as {shot.title}, {placing.where_of(shot.place.copy())}: your person sees it in your message. {placing.marker_told(shot.name.copy())}"))
     }
 
     // The sites the person has let a secret be filled on, as a JSON list of hosts.
@@ -11246,10 +11282,15 @@ impl Instance {
         if not agent_pages.known_style(style.copy()) { return some(tool_error("style is loom or none, not {style}.")) }
         let html = agent_pages.themed(given, style)
         if html.len() > browser.HTML_MOST { return some(tool_error("The page is {html.len()} bytes with loom's theme in it, and html_render takes {browser.HTML_MOST} at most.")) }
+        let (place, fit, bad_place) = placing.asked(args.copy())
+        if bad_place.len() > 0 { return some(tool_error(bad_place)) }
         let said = cut_short((str_at(args, "title") ?? String()).trim().copy(), 80)
         let title = if said.len() > 0 { said } else { String("Page") }
         let run_id = i.calling_run(g.copy())
         if run_id.len() == 0 { return some(tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it."))) }
+        // Its name for a marker: its title's, unless another thing in the reply has it.
+        let taken = if let r = i.runs.find(run_id.copy()) { placed_names(r.blocks) } else { List<String>() }
+        let name = placing.unique(placing.name_of(title.copy()), taken)
         let data = html.to_bytes()
         if let limit = try i.store.meta("file_limit") {
             let max = i64.parse(limit) ?? 0
@@ -11257,7 +11298,7 @@ impl Instance {
         }
         let file = try i.agent_file(g.user.copy(), "{safe_name(title.copy())}.html", String("text/html"), data)
         let call = try i.store.new_id("pg")
-        let shot = PageShot { g: g.copy(), call: call.copy(), run: run_id, file: file.copy(), title: title.copy(), html: html, light: Json.Null }
+        let shot = PageShot { g: g.copy(), call: call.copy(), run: run_id, file: file.copy(), title: title.copy(), html: html, light: Json.Null, place: place, fit: fit, name: name }
         i.hold_call(call, req)
         if let why = try i.take_page_shot(shot.copy(), "light") {
             eprintln("loom: no picture of a page: {why}")
@@ -11281,7 +11322,9 @@ impl Instance {
         if failed.len() > 0 { return tool_error(failed) }
         if asked.len() > 0 { return tool_text("Changed {shown} in the chat.") }
         if at_end { return tool_text("It goes at the end of your reply, as {shown}, after all you say, and shows once you've finished. To change it before then, call show_card again with id {shown} and the whole card as it is now.") }
-        return tool_text("It's in the chat, as {shown}, after what you've said so far. To change it as things move along, call show_card again with id {shown} and the whole card as it is now.")
+        let place = (str_at(args, "place") ?? String()).trim().to_lower_root().copy()
+        let where = if place == "start" { "in the chat, as {shown}, and goes at the top of your reply once you've finished" } else { "in the chat, as {shown}, after what you've said so far" }
+        return tool_text("It's {where}. To change it as things move along, call show_card again with id {shown} and the whole card as it is now. {placing.marker_told(shown)}")
     }
 
     // Puts the card `args` describes in the run `run_id`'s reply, as show_card
@@ -11336,9 +11379,9 @@ impl Instance {
                     shown = id
                 } else {
                     if place == r.blocks.len() {
-                        var b = new_block("card")
-                        b.card = card.copy()
-                        r.blocks.push(b)
+                        // A new one, named by its id for a marker; one at the `start`
+                        // moves there once the reply is done.
+                        r.blocks.push(placed_block("card", card.copy(), wanted.copy(), String(), id.copy()))
                     } else {
                         r.blocks[place].card = card.copy()
                     }
@@ -12907,6 +12950,10 @@ impl Instance {
         }
         if given.len() == 0 { return tool_error(String("paths is a list of files: paths in your folder or the shared folder, or the name of a screenshot you took, such as browser-screenshot-3.jpg.")) }
         if given.len() > ATTACH_MOST { return tool_error("That's {given.len()} files, and attach_files takes {ATTACH_MOST} at once.") }
+        let (place, fit, bad_place) = placing.asked(args.copy())
+        if bad_place.len() > 0 { return tool_error(bad_place) }
+        var taken = if let r = i.runs.find(run_id.copy()) { placed_names(r.blocks) } else { List<String>() }
+        var marks = List<String>()
         let mine = i.folder_of(g.user.copy(), g.agent.copy())
         let shared = i.shared_of(g.user.copy(), g.agent.copy())
         var left = try i.space_left(g.user.copy())
@@ -12952,17 +12999,19 @@ impl Instance {
                 left = some(room - size)
             }
             let file = try i.agent_file(g.user.copy(), name.copy(), mime, data)
+            let mark = placing.unique(placing.name_of(name.copy()), taken.copy())
+            taken.push(mark.copy())
             if let r = mut i.runs.find(run_id.copy()) {
-                var b = new_block("file")
-                b.file = file
-                r.blocks.push(b)
+                r.blocks.push(placed_block("file", file, place.copy(), fit.copy(), mark.copy()))
             }
             had.push(sha)
             attached.push(name)
+            marks.push("[[{mark}]]")
         }
         if attached.len() == 0 { return tool_error("Nothing was attached: {problems.join("; ")}.") }
         i.log(g.user.copy(), g.agent.copy(), "file", "Attached {attached.join(", ")}", g.agent.copy())
-        let said = "Attached {attached.join(", ")} to your reply, after what you've said so far."
+        var said = if place == "here" { "Attached {attached.join(", ")} to your reply, after what you've said so far." } else { "Attached {attached.join(", ")} {placing.where_of(place)}." }
+        if marks.len() > 0 { said = "{said} To put one between your paragraphs instead, write its marker on a line of its own in your answer, where it goes: {marks.join(", ")}." }
         if problems.len() > 0 { return tool_text("{said} Not attached: {problems.join("; ")}.") }
         return tool_text(said)
     }
@@ -17772,13 +17821,13 @@ impl Instance {
             } else if b.kind == "plan" {
                 blocks.push(Obj.new().s("kind", b.kind.copy()).j("entries", b.entries.copy()).done())
             } else if b.kind == "file" {
-                blocks.push(b.file.copy())
+                blocks.push(with_place(b.file.copy(), b))
             } else if b.kind == "card" {
-                blocks.push(Obj.new().s("kind", b.kind.copy()).j("card", cards.ended(b.card.copy())).done())
+                blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("card", cards.ended(b.card.copy())).done(), b))
             } else {
                 let shown = if b.kind == "text" { i.emojis.from_names(b.text.copy(), 0, own_emoji.copy()) } else { b.text.copy() }
                 blocks.push(Obj.new().s("kind", b.kind.copy()).s("text", shown).maybe("parent", inside).done())
-                if b.kind == "text" and b.parent.len() == 0 { said.push_str(b.text.copy()) }
+                if b.kind == "text" and b.parent.len() == 0 { said.push_str(placing.unmarked(b.text.copy())) }
             }
         }
         // A routine's quiet run, or a step of its flow, leaves nothing in the chat
@@ -17827,6 +17876,9 @@ impl Instance {
                     sources = found
                 }
             }
+            // What it placed goes where it asked: at the top, at the end, or at the
+            // markers in its answer (PLAN.md, "Where things go in a reply").
+            blocks = placing.placed(blocks)
             // Files its answer names that it made this turn go in the reply, as
             // attach_files would put them there (PLAN.md, "Files and images").
             for f in try i.answer_files(r.copy(), blocks.copy(), said.copy()) { blocks.push(f.copy()) }

@@ -3,7 +3,12 @@ module shared.page_guide
 
 // How agents' pages look, as html_render's description gives it.
 pub const GUIDE: str = #"
-Shows your person a page of HTML you made, in your message, after what you've said so far: a report, a chart, a comparison, a small tool. It's drawn across the message's width and as tall as it is, and scrolls inside past about two thirds of the window. It's walled off: its scripts run, but it reaches no network and keeps nothing, so put everything it needs inline. A picture of it is kept too, for where it can't run, so it should make sense without hovering. Check it with html_preview first, in the light and the dark.
+Shows your person a page of HTML you made, in your message: a report, a chart, a comparison, a small tool. It's as tall as it is, and scrolls inside past about two thirds of the window. It's walled off: its scripts run, but it reaches no network and keeps nothing, so put everything it needs inline. A picture of it is kept too, for where it can't run, so it should make sense without hovering. Check it with html_preview first, in the light and the dark.
+
+Where it goes:
+- place: start puts it at the top of your message, end after all you say, and here, the default, after what you've said so far.
+- To put it between two paragraphs, write [[its name]] on a line of its own in your answer, where it goes. The result gives the name, and the line wins over place.
+- fit: across, the default, draws it across the message, outside your words. inside puts it in the bubble with your words around it. beside puts it next to the paragraph after it, about 320px wide and above it on a phone, so make a page that's beside work at that width.
 
 Pages look like loom unless your person asks for another look, or the page has a design of its own (a mockup of another site, a game, a brand's colours). Then follow that, and give style "none".
 

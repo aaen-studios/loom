@@ -1,0 +1,267 @@
+module server.placing
+
+// Where the things an agent puts in its reply go (PLAN.md, "Where things go in a
+// reply"): the pages html_render shows, the files attach_files puts in it and the
+// cards show_card makes.
+//
+// Each has a place: `start`, at the top of the reply, `here`, after what the agent
+// had said when it made it, as before, or `end`, after all it says. And a name,
+// which the agent writes on a line of its own in its answer, `[[name]]`, to put
+// it there, between its paragraphs: that wins over the place.
+//
+// Each page or file also has a fit: `across` the reply's column, outside its words'
+// bubbles, `inside` the bubble with the words around it, or `beside` the words next
+// to it. The apps draw the fit; the places are settled here, once the reply is done,
+// as the blocks of the reply are put in order.
+import std.json.{Json}
+import shared.obj.{Obj, at, merge, without, str_at, bool_at}
+
+pub const PLACES: str = "start here end"
+pub const FITS: str = "across inside beside"
+// The most bytes of a name.
+const NAME_MOST: usize = 40
+
+// The place and the fit `args` ask for, `here` and `across` where they're left out,
+// or why one can't be.
+pub fn asked(args: Json) -> (String, String, String) {
+    let place = (str_at(args.copy(), "place") ?? String()).trim().to_lower_root().copy()
+    let fit = (str_at(args, "fit") ?? String()).trim().to_lower_root().copy()
+    if place.len() > 0 and not PLACES.split(" ").contains(place.copy()) {
+        return (String(), String(), "place is \"{place}\": it's start (at the top of your reply), here (after what you've said so far) or end (after all you say).")
+    }
+    if fit.len() > 0 and not FITS.split(" ").contains(fit.copy()) {
+        return (String(), String(), "fit is \"{fit}\": it's across (the whole column, outside your words), inside (in the bubble with your words) or beside (next to your words).")
+    }
+    return (if place.len() > 0 { place } else { String("here") }, if fit.len() > 0 { fit } else { String("across") }, String())
+}
+
+// Where a place puts a thing, for the agent's tool result.
+pub fn where_of(place: String) -> String {
+    if place == "start" { return String("at the top of your reply") }
+    if place == "end" { return String("at the end of your reply, after all you say") }
+    return String("after what you've said so far")
+}
+
+// How the agent puts a thing named `name` between its paragraphs instead.
+pub fn marker_told(name: String) -> String {
+    return "To put it between your paragraphs instead, write [[{name}]] on a line of its own in your answer, where it goes."
+}
+
+// A name to write as `[[name]]`, from a title or a file's name: its letters and
+// digits in lower case, dots kept, anything else a hyphen, none twice.
+pub fn name_of(title: String) -> String {
+    var out = String()
+    for c in title.trim().to_lower_root().runes() {
+        let keep = (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '.' or c == '_'
+        if keep {
+            out.push(c)
+        } else if out.len() > 0 and not out.ends_with("-") {
+            out.push('-')
+        }
+        if out.len() >= NAME_MOST { break }
+    }
+    while out.ends_with("-") { out = out[..out.len() - 1].copy() }
+    return if out.len() > 0 { out } else { String("item") }
+}
+
+// `name`, or with -2, -3… after it, so no two things in a reply have one name.
+pub fn unique(name: String, taken: List<String>) -> String {
+    if not taken.contains(name.copy()) { return name.copy() }
+    var n: usize = 2
+    while taken.contains("{name}-{n}") { n += 1 }
+    return "{name}-{n}"
+}
+
+// The name in a line that's only a marker, `[[name]]`, or none.
+pub fn marker(line: String) -> String? {
+    let t = line.trim()
+    if not t.starts_with("[[") or not t.ends_with("]]") or t.len() < 5 { return none }
+    let name = t[2..t.len() - 2].trim()
+    if name.len() == 0 or name.contains("[") or name.contains("]") or name.contains(" ") { return none }
+    return some(name.to_lower_root().copy())
+}
+
+// A reply's words without the lines that are only markers.
+pub fn unmarked(text: String) -> String {
+    if not text.contains("[[") { return text.copy() }
+    var out = List<String>()
+    for line in text.split("\n") {
+        if marker(line) == none { out.push(line.copy()) }
+    }
+    return out.join("\n")
+}
+
+// What a reply's blocks are once it's done, each where it was asked to go: the
+// pages, files and cards placed at `start` first, then the rest in order, with the
+// answer, its last words, cut at each marker of one, which goes there; then those
+// placed at the `end`. A marker that names nothing comes out, as markers in its
+// other words do. Words cut around what's put between them are each marked
+// `answer`, so the apps show them all as the answer. Each block keeps its `fit`,
+// unless it's `across`, and loses its `place` and `name`.
+pub fn placed(blocks: List<Json>) -> List<Json> {
+    let n = blocks.len()
+    var names = List<String>()
+    var places = List<String>()
+    for b in blocks {
+        names.push(str_at(b.copy(), "name_in_reply") ?? String())
+        places.push(str_at(b.copy(), "place") ?? String())
+    }
+    // The answer: its last words, outside any subagent's.
+    var answer = n
+    for k in 0usize..n {
+        if str_at(blocks[k].copy(), "kind") == some(String("text")) and at(blocks[k].copy(), "parent") == Json.Null { answer = k }
+    }
+    // The answer, cut at its markers: its words, and the blocks that go between.
+    var used = List<usize>()
+    var pieces = List<Json>()
+    var cut = false
+    if answer < n {
+        let text = str_at(blocks[answer].copy(), "text") ?? String()
+        var words = List<String>()
+        for line in text.split("\n") {
+            let named = marker(line) else {
+                words.push(line.copy())
+                continue
+            }
+            cut = true
+            var found = n
+            for k in 0usize..n {
+                if names[k].len() > 0 and names[k] == named and not used.contains(k) { found = k }
+            }
+            if found == n { continue }
+            pieces = with_words(pieces, blocks[answer].copy(), words.join("\n"))
+            words = List<String>()
+            pieces.push(blocks[found].copy())
+            used.push(found)
+        }
+        pieces = with_words(pieces, blocks[answer].copy(), words.join("\n"))
+    }
+    var out = List<Json>()
+    for k in 0usize..n {
+        if places[k] == "start" and not used.contains(k) { out.push(tidy(blocks[k].copy())) }
+    }
+    for k in 0usize..n {
+        if used.contains(k) or places[k] == "start" or places[k] == "end" { continue }
+        if k == answer and cut {
+            let split = used.len() > 0
+            for p in pieces {
+                if str_at(p.copy(), "kind") == some(String("text")) {
+                    out.push(if split { merge(p.copy(), Obj.new().b("answer", true).done()) } else { p.copy() })
+                } else {
+                    out.push(tidy(p.copy()))
+                }
+            }
+            continue
+        }
+        var b = tidy(blocks[k].copy())
+        if str_at(b.copy(), "kind") == some(String("text")) and at(b.copy(), "parent") == Json.Null {
+            let t = str_at(b.copy(), "text") ?? String()
+            if t.contains("[[") { b = merge(b, Obj.new().s("text", unmarked(t)).done()) }
+        }
+        out.push(b)
+    }
+    for k in 0usize..n {
+        if places[k] == "end" and not used.contains(k) { out.push(tidy(blocks[k].copy())) }
+    }
+    return out
+}
+
+// `pieces` with the answer's block holding `words` after them, unless there are none.
+fn with_words(pieces: own List<Json>, answer: Json, words: String) -> List<Json> {
+    var out = pieces
+    let t = words.trim()
+    if t.len() == 0 { return out }
+    out.push(merge(answer, Obj.new().s("text", t.copy()).done()))
+    return out
+}
+
+// A block as the apps get it: without its place and name, and without its fit
+// when that's `across`.
+fn tidy(b: Json) -> Json {
+    var out = without(without(b, "place"), "name_in_reply")
+    let fit = str_at(out.copy(), "fit") ?? String()
+    if fit.len() == 0 or fit == "across" { out = without(out, "fit") }
+    return out
+}
+
+@test
+fn reads_the_place_and_fit() {
+    let (p, f, why) = asked(Obj.new().done())
+    assert(p == "here" and f == "across" and why == "")
+    let (p2, f2, _) = asked(Obj.new().s("place", String("Start")).s("fit", String("beside")).done())
+    assert(p2 == "start" and f2 == "beside")
+    let (_, _, bad) = asked(Obj.new().s("place", String("top")).done())
+    assert(bad.starts_with("place is \"top\""))
+    let (_, _, bad_fit) = asked(Obj.new().s("fit", String("float")).done())
+    assert(bad_fit.starts_with("fit is \"float\""))
+}
+
+@test
+fn names_things() {
+    assert(name_of(String("Sales this week")) == "sales-this-week")
+    assert(name_of(String("Voss, 17 to 23 October!")) == "voss-17-to-23-october")
+    assert(name_of(String("chart.png")) == "chart.png")
+    assert(name_of(String("  ")) == "item")
+    assert(unique(String("chart.png"), [String("chart.png"), String("chart.png-2")]) == "chart.png-3")
+    assert(marker(String("[[voss-weather]]")) == some(String("voss-weather")) and marker(String("  [[A]] ")) == some(String("a")))
+    assert(marker(String("see [[x]] here")) == none and marker(String("[[]]")) == none and marker(String("[[two words]]")) == none)
+}
+
+fn text_block(t: str) -> Json {
+    return Obj.new().s("kind", String("text")).s("text", String(t)).done()
+}
+
+fn file_block(name: str, place: str, fit: str) -> Json {
+    return Obj.new().s("kind", String("file")).s("file", String(name)).s("name_in_reply", String(name)).s("place", String(place)).s("fit", String(fit)).done()
+}
+
+fn kinds(blocks: List<Json>) -> String {
+    var out = List<String>()
+    for b in blocks {
+        let kind = str_at(b.copy(), "kind") ?? String()
+        if kind == "text" {
+            let mark = if bool_at(b.copy(), "answer") == some(true) { "*" } else { "" }
+            out.push("text{mark}:{str_at(b, "text") ?? String()}")
+        } else if kind == "file" {
+            let fit = str_at(b.copy(), "fit") ?? String()
+            let shown = if fit.len() > 0 { "/{fit}" } else { "" }
+            out.push("file:{str_at(b, "file") ?? String()}{shown}")
+        } else {
+            out.push(kind.copy())
+        }
+    }
+    return out.join(" | ")
+}
+
+@test
+fn leaves_a_reply_without_places_as_it_was() {
+    let blocks: List<Json> = [text_block("Looking."), Obj.new().s("kind", String("tool")).s("call", String("tc_1")).done(), file_block("page", "here", "across"), text_block("Here it is.")]
+    assert(kinds(placed(blocks)) == "text:Looking. | tool | file:page | text:Here it is.")
+}
+
+@test
+fn puts_things_at_the_start_and_the_end() {
+    let blocks: List<Json> = [Obj.new().s("kind", String("tool")).s("call", String("tc_1")).done(), file_block("photo", "start", "across"), file_block("pdf", "end", "across"), file_block("ics", "here", "inside"), text_block("A weekend that works.")]
+    assert(kinds(placed(blocks)) == "file:photo | tool | file:ics/inside | text:A weekend that works. | file:pdf")
+}
+
+@test
+fn cuts_the_answer_at_a_marker() {
+    let blocks: List<Json> = [text_block("Let me look. [[weather]]"), file_block("weather", "end", "across"), text_block("A weekend that works.\n\n[[weather]]\n\nSaturday looks dry.")]
+    let out = placed(blocks)
+    assert(kinds(out.copy()) == "text:Let me look. [[weather]] | text*:A weekend that works. | file:weather | text*:Saturday looks dry.")
+    // The file is told its place no more, nor its name.
+    assert(at(out[2].copy(), "place") == Json.Null and at(out[2].copy(), "name_in_reply") == Json.Null)
+}
+
+@test
+fn drops_markers_that_name_nothing() {
+    let blocks: List<Json> = [text_block("Checking.\n[[nothing]]"), file_block("photo", "here", "beside"), text_block("Here.\n[[nothing]]\nDone.")]
+    assert(kinds(placed(blocks)) == "text:Checking. | file:photo/beside | text:Here.\nDone.")
+}
+
+@test
+fn puts_one_thing_at_its_first_marker() {
+    let blocks: List<Json> = [file_block("a", "here", "across"), file_block("b", "here", "inside"), text_block("[[b]]\nOne.\n[[a]]\nTwo.\n[[a]]")]
+    assert(kinds(placed(blocks)) == "file:b/inside | text*:One. | file:a | text*:Two.")
+}
