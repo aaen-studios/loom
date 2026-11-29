@@ -10,7 +10,7 @@ module tests.protocol.step_lines
 //     calx tests/protocol/step_lines.calx
 import std.json.{Json}
 import std.process.{exit}
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, merge, str_at}
 import shared.client.{Session}
 import tests.kit.{Instance, check}
 
@@ -23,6 +23,29 @@ fn step(e: Json) -> String {
 // The next call that starts, as tool.started gives it.
 fn next_step(app: mut Session) -> Json ! Error {
     return try app.until("event", "tool.started")
+}
+
+// Each call's step as the apps keep it by the time the turn ends: what tool.started
+// gave it, with what each tool.updated and tool.finished said after laid over it,
+// as the apps' cache lays them (core/cache.calx), in the order the calls started.
+fn last_lines(app: mut Session) -> List<String> ! Error {
+    var order = List<String>()
+    var steps = LinkedMap<String, Json>()
+    loop {
+        let f = try app.until("event", "")
+        let kind = str_at(f.copy(), "kind") ?? String()
+        if kind == "run.finished" { break }
+        if kind != "tool.started" and kind != "tool.updated" and kind != "tool.finished" { continue }
+        let call = str_at(f.copy(), "call") ?? String()
+        if kind == "tool.started" { order.push(call.copy()) }
+        let had = steps.remove(call.copy()) ?? Obj.new().done()
+        steps.insert(call, merge(had, f))
+    }
+    var out = List<String>()
+    for call in order {
+        out.push(step(steps.remove(call) ?? Json.Null))
+    }
+    return out
 }
 
 fn run(i: Instance) ! Error {
@@ -67,6 +90,25 @@ fn run(i: Instance) ! Error {
     let worded = try next_step(mut app)
     try check(step(worded.copy()) == "Reading the notes|Read the notes|Bash|command" and bool_at(worded, "said") == some(true), "and a command's is in the sentence before it")
     _ = try app.until("event", "run.finished")
+
+    // A line that comes after the call starts (LOO-480): Claude's adapter sends a
+    // call before its input is known, titled "Terminal" or by its tool, and the
+    // description or doing only in an update after, with nothing else in it.
+    let streamed = [
+        #"/stream Bash {"command":"ls -la ~/notes","description":"Check what's in the notes folder"}"#,
+        #"/stream Bash {"command":"git log --since=1.week","description":"Git history for the last week"}"#,
+        #"/stream mcp__loom__run_code {"code":"return 3","timeout":30,"doing":"Compare the three cabins by price and distance"}"#,
+        #"/stream mcp__loom__use_device {"device":"phone","tool":"screenshot","doing":"Looking at your phone's screen"}"#,
+        "Done.",
+    ]
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_s")).s("conversation", conversation.copy()).s("text", streamed.join("\n")).done())
+    let lines = try last_lines(mut app)
+    eprintln("streamed steps: {lines.join(" / ")}")
+    try check(lines.len() == 4, "each streamed call is a step")
+    try check(lines[0] == "Checking what's in the notes folder|Checked what's in the notes folder|Bash|command", "a shell command's description that comes after the call started is its step")
+    try check(lines[1] == "Git history for the last week|Git history for the last week|Bash|command", "also one that doesn't start with a verb")
+    try check(lines[2] == "Comparing the three cabins by price and distance|Compared the three cabins by price and distance|run_code|script", "and a script's doing")
+    try check(lines[3] == "Looking at your phone's screen|Looked at your phone's screen|use_device|device", "and a device's")
 
     // A tool takes its step's line beside its arguments, and never sees it.
     try app.send(Obj.new().s("t", String("send")).s("cid", String("m_2")).s("conversation", conversation.copy()).s("text", String(#"/mcp list_devices {"doing":"Looking for your devices"}"#)).done())

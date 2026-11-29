@@ -439,8 +439,48 @@ fn step_words(o: own Obj, said: String, title: String, name: String, kind: Strin
     return o.s("name", name).s("doing", w.doing).s("did", w.did).b("said", w.said).s("icon", w.icon)
 }
 
+// A call as its program has told it so far: `had`, with what the update `u`
+// says laid over it. An ACP update replaces only the fields it has, and Claude's
+// adapter sends only what changed, so a call's description or doing often comes
+// in an update with its input and nothing else, its title and kind as they were
+// (LOO-480). `_meta` is merged by key, as a client merges it.
+fn hold(had: Json, u: Json) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = had.copy() { o.m = m.copy() }
+    for field in ["title", "kind", "rawInput", "locations"] {
+        let v = at(u.copy(), field)
+        if v != Json.Null { o.m.insert(String(field), if field == "rawInput" { cut_input(v) } else { v }) }
+    }
+    let meta = at(u, "_meta")
+    if let Json.Object(_) = meta.copy() {
+        let was = at(had, "_meta")
+        let claude = merge(at(was.copy(), "claudeCode"), at(meta.copy(), "claudeCode"))
+        o.m.insert(String("_meta"), merge(merge(was, meta), Obj.new().j("claudeCode", claude).done()))
+    }
+    return o.done()
+}
+
+// Whether an update says anything its call's step is made from: its title, its
+// kind or its input, where its description or doing is.
+fn rewords(u: Json) -> bool {
+    return at(u.copy(), "title") != Json.Null or at(u.copy(), "kind") != Json.Null or at(u, "rawInput") != Json.Null
+}
+
+@test
+fn a_call_is_held_as_its_updates_tell_it() {
+    let started = Obj.new().s("title", String("Terminal")).s("kind", String("execute")).j("rawInput", Obj.new().done()).j("_meta", Obj.new().j("claudeCode", Obj.new().s("toolName", String("Bash")).done()).done()).done()
+    let titled = hold(started, Obj.new().s("title", String("ls ~/notes")).j("rawInput", Obj.new().s("command", String("ls ~/notes")).done()).done())
+    let whole = hold(titled, Obj.new().j("rawInput", Obj.new().s("command", String("ls ~/notes")).s("description", String("Check the notes folder")).done()).j("_meta", Obj.new().j("claudeCode", Obj.new().b("x", true).done()).done()).done())
+    assert(str_at(whole.copy(), "title") == some(String("ls ~/notes")) and str_at(whole.copy(), "kind") == some(String("execute")))
+    assert(str_at(at(whole.copy(), "rawInput"), "description") == some(String("Check the notes folder")))
+    assert(str_at(at(at(whole.copy(), "_meta"), "claudeCode"), "toolName") == some(String("Bash")) and bool_at(at(at(whole.copy(), "_meta"), "claudeCode"), "x") == some(true))
+    assert(acp.tool_title(whole) == "Check the notes folder")
+    assert(rewords(Obj.new().j("rawInput", Obj.new().done()).done()) and not rewords(Obj.new().s("status", String("completed")).done()))
+}
+
 // A tool.updated or tool.finished from an ACP update that names the call
-// again: its new title, and its words made again from it.
+// again: its new title, and its words made again from it. `u` is the call as
+// its program has told it so far (`hold`), not the update alone.
 fn named_again(o: own Obj, blocks: List<Block>, call: String, u: Json) -> Obj {
     let title = acp.tool_title(u.copy())
     let named = plain_words.name_of(str_at(u.copy(), "title") ?? String(), acp.tool_name(u.copy()))
@@ -461,6 +501,7 @@ struct Run {
     blocks: List<Block>
     ending: List<Block>    // cards that go after all its blocks once it's finished: questions (show_card's place end)
     tools: LinkedMap<String, String>    // ACP toolCallId -> tc_ id
+    held: LinkedMap<String, Json>    // tc_ id -> its call as its program has told it so far (`hold`)
     denied: List<String>
     from: String    // where the person is writing from, as the agent is told it
     usage: Json    // the tokens the turn used, as its program reported them: input, output and total
@@ -1439,6 +1480,7 @@ const SECRETS_TOLD: str = "[loom: Never ask your person for a password or a code
 const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, ask with browser_ask_secret: they type it on a card in your reply, and it goes into the page without you seeing it.]"
 const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
+const STEPS_TOLD: str = "[loom: While you work, your person sees each step you take as one short line, in your own words: give every call of loom's tools its doing, and a tool of your own that takes a description, as a shell command does, its description. One plain, specific line of under 10 words that says what the step does and why, such as \"Comparing the three cabins by price and distance\". The calls inside a run_code script aren't steps of their own: give run_code's.]"
 const EMOJI_TOLD: str = "In the chat, write an emoji as itself or by its name between colons, as :sob: or :thumbsup:, and it shows as the emoji."
 const TASK_RETRIED: str = "[loom: Your person asked you to try this task again. What happened the last time is above.]"
 // How much of what a webhook was sent goes to the agent.
@@ -15582,7 +15624,7 @@ impl Instance {
         if routed != Json.Null { started = started.j("routed", routed.copy()) }
         if looks_back { started = started.b("quiet", true) }
         try i.event(user.copy(), "run.started", started.maybe("routine", quiet_for).done())
-        i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro })
+        i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro })
         if notice.len() > 0 { i.notice(run_id.copy(), notice) }
         let a = agent else {
             try i.finish(run_id, String("failed"), some(String("The conversation's agent was deleted.")))
@@ -16439,6 +16481,12 @@ impl Instance {
         if str_at(told.copy(), "secrets") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { SECRETS_TOLD_PRIVATE } else { SECRETS_TOLD })).done())
             told = merge(told, Obj.new().s("secrets", String("1")).done())
+        }
+        // That each step's line is the agent's own (PLAN.md, "Steps in plain
+        // words"), once a session: a session from before it was said is told too.
+        if str_at(told.copy(), "steps") == none {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(STEPS_TOLD)).done())
+            told = merge(told, Obj.new().s("steps", String("1")).done())
         }
         // How emoji are written, and the person's own (PLAN.md, "Emoji"), when the
         // session hasn't been told them as they are now.
@@ -17463,6 +17511,8 @@ impl Instance {
                 r.tools.insert(acp_call, call.copy())
                 r.blocks.push(tool_block(call.copy(), parent))
             }
+            let had = r.held.remove(call.copy()) ?? Json.Null
+            r.held.insert(call.copy(), hold(had, u.copy()))
             try i.event(r.user.copy(), "tool.started", acp_started(r.id.copy(), call.copy(), r.blocks, u.copy()))
             i.record_tool(r.user.copy(), r.agent.copy(), call.copy(), u.copy())
             let status = str_at(u.copy(), "status") ?? String()
@@ -17472,14 +17522,20 @@ impl Instance {
         } else if kind == "tool_call_update" {
             let call = if let c = r.tools.find(str_at(u.copy(), "toolCallId") ?? String()) { c.copy() } else { String() }
             if call.len() == 0 { return }
+            // Its step is made again from all its program has told of it, whenever an
+            // update tells more: a title, a kind, or its input, with the line the
+            // agent wrote for it, which often comes only after the call started.
+            let had = r.held.remove(call.copy()) ?? Json.Null
+            let held = hold(had, u.copy())
+            r.held.insert(call.copy(), held.copy())
             let status = str_at(u.copy(), "status") ?? String()
             if status == "completed" or status == "failed" {
                 // An update that names the call as it finishes it keeps the name.
-                let named = if acp.names_tool(u.copy()) { u.copy() } else { Json.Null }
+                let named = if rewords(u.copy()) { held } else { Json.Null }
                 try i.tool_finished(r, call, status, at(u, "content"), named)
             } else {
                 var fields = Obj.new().s("call", call.copy())
-                if acp.names_tool(u.copy()) { fields = named_again(fields, r.blocks, call.copy(), u.copy()) }
+                if rewords(u.copy()) { fields = named_again(fields, r.blocks, call.copy(), held) }
                 if let Json.Array(_) = at(u.copy(), "content") { fields = fields.j("output", output_blocks(at(u.copy(), "content"))) }
                 try i.event(r.user.copy(), "tool.updated", fields.done())
             }
@@ -17609,6 +17665,7 @@ impl Instance {
                 let parent = parent_call(r.tools, tool_call.copy())
                 r.tools.insert(acp_call, call.copy())
                 r.blocks.push(tool_block(call.copy(), parent))
+                r.held.insert(call.copy(), hold(Json.Null, tool_call.copy()))
                 started = acp_started(run_id.copy(), call.copy(), r.blocks, tool_call.copy())
             }
             if started != Json.Null { try i.event(user.copy(), "tool.started", started) }

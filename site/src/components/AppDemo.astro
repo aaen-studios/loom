@@ -130,13 +130,16 @@ const STEP: Record<string, string> = {
 	script: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
 	device: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
 	thread: '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
+	think: '<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.464"/><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.464"/><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>',
 };
 
 // Moss's steps on the way to its answer: each the agent's own line for it, as it goes and as
-// it went, its kind of step, and the call it made, which a step opens to.
+// it went, its kind of step, and the call it made, which a step opens to. A step's `thought` is
+// what the line shows after it, beside the brain, while Moss thinks before the next: the heading
+// its summarised thought starts with (model.rs, thought_line). Thinking isn't a step of the list.
 const MOSS_STEPS = [
 	{ icon: 'command', doing: 'Finding where the app loads its decks', did: 'Found where the app loads its decks', call: 'rg -n "fetch(" src' },
-	{ icon: 'web', doing: 'Opening the app offline to see what breaks', did: 'Opened the app offline to see what breaks', call: 'browser_open localhost:5173' },
+	{ icon: 'web', doing: 'Opening the app offline to see what breaks', did: 'Opened the app offline to see what breaks', call: 'browser_open localhost:5173', thought: 'Weighing a service worker against caching each deck' },
 	{ icon: 'script', doing: 'Timing how long each deck takes to load', did: 'Timed how long each deck takes to load', call: 'run_code' },
 	{ icon: 'device', doing: 'Trying the app on your phone with Wi-Fi off', did: 'Tried the app on your phone with Wi-Fi off', call: 'use_device iPhone · Safari' },
 	{ icon: 'thread', doing: 'Starting a T3 thread in flashcards', did: 'Started a T3 thread in flashcards', call: 't3_thread_launch flashcards' },
@@ -663,7 +666,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						     a step opens to its call. -->
 						<div class="steps" data-steps>
 							<button type="button" class="steps-line" aria-expanded="false" data-steps-line>
-								<span class="steps-icon" data-steps-icon hidden><svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+								<span class="steps-icon" data-steps-icon data-think={STEP.think} hidden><svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
 								<span class="steps-words" data-steps-words>Took {MOSS_STEPS.length} steps</span>
 								<span class="steps-count" data-steps-count></span>
 								<span class="steps-chev" aria-hidden="true">›</span>
@@ -671,7 +674,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							<div class="steps-list" data-steps-list hidden>
 								{
 									MOSS_STEPS.map((s) => (
-										<div class="step" data-doing={s.doing}>
+										<div class="step" data-doing={s.doing} data-thought={s.thought}>
 											<button type="button" class="step-line">
 												<svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true" set:html={STEP[s.icon]} />
 												<span class="step-did">{s.did}</span>

@@ -54,13 +54,20 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         tools = s.tools
         approvals = s.approvals + [s.vaultApproval]
         // `-steps` adds a turn of the Builder's with a step of each kind, done, and `-steps
-        // working` holds it on its last step, for screenshots of steps.
+        // working` holds it on its last step, `-steps thinking` just after it, and `-steps
+        // thought` there with a thought streaming, for screenshots of steps.
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-steps") {
-            let working = i + 1 < args.count && args[i + 1] == "working"
-            messages["c_1", default: []] += s.stepsTurn(working: working)
-            tools += s.stepsTools(working: working)
-            if working { runs.append(["run": "run_70", "conversation": "c_1", "agent": "a_1", "message": "msg_71", "kind": "run.started"]) }
+            let mode = i + 1 < args.count ? args[i + 1] : ""
+            let live = ["working", "thinking", "thought"].contains(mode)
+            messages["c_1", default: []] += s.stepsTurn(working: live)
+            tools += s.stepsTools(working: mode == "working")
+            if live { runs.append(["run": "run_70", "conversation": "c_1", "agent": "a_1", "message": "msg_71", "kind": "run.started"]) }
+            if mode == "thought" {
+                later(1) { [self] in
+                    tell(["t": "delta", "run": "run_70", "message": "msg_71", "block": 4, "kind": "thought", "pos": 0, "text": JSON(Sample.stepsThought)])
+                }
+            }
         }
         queue.async { [self] in
             if self.signedIn {
@@ -1206,17 +1213,20 @@ enum Sample {
         return [ask, ["id": "msg_71", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_70", "at": 1795187150000, "blocks": .array(blocks)]]
     }
 
-    /// The calls of `-steps`' turn, as the core gives them: what kind of step each is, and
-    /// the agent's own line for it.
+    /// What the agent thinks after `-steps thought`'s last step.
+    static let stepsThought = "**Choosing where to keep the decks**\n\nThe phone has room for every deck, so I'll cache them all when the app opens."
+
+    /// The calls of `-steps`' turn, as the core gives them: what kind of step each is,
+    /// where it is in the reply, and the agent's own line for it.
     static func stepsTools(working: Bool) -> [JSON] {
         [
-            ["call": "tc_70", "run": "run_70", "tool": "execute", "title": "rg -n \"fetch(\" src", "status": "done", "name": "Bash", "icon": "command",
+            ["call": "tc_70", "run": "run_70", "block": 0, "tool": "execute", "title": "rg -n \"fetch(\" src", "status": "done", "name": "Bash", "icon": "command",
              "doing": "Finding where the app loads its decks", "did": "Found where the app loads its decks", "input": ["command": "rg -n \"fetch(\" src", "description": "Find where the app loads its decks"]],
-            ["call": "tc_71", "run": "run_70", "tool": "other", "title": "mcp__loom__browser_open", "status": "done", "name": "browser_open", "icon": "web",
+            ["call": "tc_71", "run": "run_70", "block": 1, "tool": "other", "title": "mcp__loom__browser_open", "status": "done", "name": "browser_open", "icon": "web",
              "doing": "Opening the app offline to see what breaks", "did": "Opened the app offline to see what breaks"],
-            ["call": "tc_72", "run": "run_70", "tool": "other", "title": "mcp__loom__run_code", "status": "done", "name": "run_code", "icon": "script",
+            ["call": "tc_72", "run": "run_70", "block": 2, "tool": "other", "title": "mcp__loom__run_code", "status": "done", "name": "run_code", "icon": "script",
              "doing": "Timing how long each deck takes to load", "did": "Timed how long each deck takes to load"],
-            ["call": "tc_73", "run": "run_70", "tool": "other", "title": "mcp__loom__use_device", "status": working ? "running" : "done", "name": "use_device", "icon": "device",
+            ["call": "tc_73", "run": "run_70", "block": 3, "tool": "other", "title": "mcp__loom__use_device", "status": working ? "running" : "done", "name": "use_device", "icon": "device",
              "doing": "Trying the app on your phone with Wi-Fi off", "did": "Tried the app on your phone with Wi-Fi off"],
         ]
     }
