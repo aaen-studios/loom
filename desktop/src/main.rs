@@ -30,6 +30,7 @@ mod smooth;
 mod sound;
 #[cfg(any(target_os = "macos", test))]
 mod swap;
+mod system_check;
 mod thread;
 #[path = "../../design/generated/tokens.rs"]
 #[allow(dead_code)]
@@ -389,7 +390,12 @@ gpui_kit::assets::icon_assets!(
         // Settings › Voice: a service's tile; and live mode's Text and Mute.
         Cloud,
         TextAlignStart,
-        MicOff
+        MicOff,
+        // The Secrets page's kinds, and a first use in a command.
+        Key,
+        CreditCard,
+        StickyNote,
+        Terminal
     ]
 );
 

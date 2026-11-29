@@ -67,7 +67,7 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
 pub(super) fn page_kind(screen: Screen) -> crate::model::popup::Kind {
     use crate::model::popup::Kind;
     match screen {
-        Screen::Skills | Screen::Routines | Screen::Installed => Kind::List,
+        Screen::Skills | Screen::Secrets | Screen::Routines | Screen::Installed => Kind::List,
         Screen::Spools => Kind::Grid,
         _ => Kind::Column,
     }
@@ -881,7 +881,7 @@ mod tests {
                 .map(|(_, _, label, _)| label)
                 .collect()
         };
-        assert_eq!(kinds(Kind::List), ["Skills", "Routines"]);
+        assert_eq!(kinds(Kind::List), ["Skills", "Secrets", "Routines"]);
         assert_eq!(kinds(Kind::Grid), ["Spools"]);
         assert!(kinds(Kind::Column).contains(&"Appearance"));
         assert_eq!(page_kind(Screen::Server), Kind::Column);

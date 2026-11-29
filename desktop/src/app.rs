@@ -72,6 +72,8 @@ mod routine_off_view;
 mod routines;
 #[path = "spools.rs"]
 mod spools;
+#[path = "vault_ui.rs"]
+mod vault_ui;
 #[path = "voice_ui.rs"]
 mod voice_ui;
 #[path = "watch_view.rs"]
@@ -573,6 +575,7 @@ pub struct Loom {
     list_ui: list_page::ListUi,
     /// Spools' search and the boxes of the form in its pane (spools.rs).
     spools_ui: spools::SpoolsUi,
+    vault_ui: vault_ui::VaultUi,
     /// The update icon's popup: the pointer is on the icon, or on the popup, and when it
     /// last left both, so the popup stays a moment for the pointer to cross the gap.
     update_over: (bool, bool),
@@ -792,9 +795,6 @@ pub struct Loom {
     /// On the Brains page: none for the first, `Some(None)` for the ACP Registry, and
     /// `Some(Some(name))` for the program picked.
     program_open: Option<Option<String>>,
-    /// A secret to add, its name and value, on the Secrets page.
-    set_key_in: Entity<InputState>,
-    set_value_in: Entity<InputState>,
     /// The open program's setting to add, its name and value: its own, not the Secrets
     /// page's.
     setting_key_in: Entity<InputState>,
@@ -1374,6 +1374,7 @@ impl Loom {
         let t3_ui = t3_view::T3Ui::new(window, cx);
         let list_ui = list_page::ListUi::new(window, cx);
         let spools_ui = spools::SpoolsUi::new(window, cx);
+        let vault_ui = vault_ui::VaultUi::new(window, cx);
         let task_prompt_in = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 14)
@@ -1384,7 +1385,6 @@ impl Loom {
                 .auto_grow(4, 14)
                 .placeholder("What the agent is asked each time.")
         });
-        let set_key_in = input(window, cx, "ntnu-password", false);
         let mcp_name_in = input(window, cx, "acta", false);
         let rule_in = input(window, cx, "git push, or rm -rf *", false);
         let rule_note_in = input(window, cx, "Why, for you later", false);
@@ -1414,7 +1414,6 @@ ACTA_KEY=secret:ACTA_KEY",
         .detach();
         let mcp_client_in = input(window, cx, "Only if its sign-in asks for one", false);
         let mcp_client_secret_in = input(window, cx, "secret:KEY, or the secret", true);
-        let set_value_in = input(window, cx, "Its value", true);
         let setting_key_in = input(window, cx, "ANTHROPIC_API_KEY", false);
         let setting_value_in = input(window, cx, "Its value", true);
         let share_in = input(window, cx, "Tokens", false);
@@ -1833,6 +1832,7 @@ ACTA_KEY=secret:ACTA_KEY",
             settings_last: Screen::Profile,
             list_ui,
             spools_ui,
+            vault_ui,
             update_over: (false, false),
             update_left: None,
             rows: Rc::new(Vec::new()),
@@ -1998,8 +1998,6 @@ ACTA_KEY=secret:ACTA_KEY",
             check_by: "person",
             check_agent: String::new(),
             check_in,
-            set_key_in,
-            set_value_in,
             setting_key_in,
             setting_value_in,
             share_in,
@@ -4124,6 +4122,10 @@ ACTA_KEY=secret:ACTA_KEY",
             self.prefs.popup_size,
         );
         self.list_ui.shape = Some(self.popup_shape(open, w));
+        // A secret's value stays shown only while its page is open.
+        if open != Screen::Secrets && !self.model.vault.shown.is_empty() {
+            self.model.hide_secrets();
+        }
         if settings::page_kind(open) == crate::model::popup::Kind::List {
             self.ready_list_page(open, window, cx);
         }
@@ -6339,6 +6341,21 @@ ACTA_KEY=secret:ACTA_KEY",
                             ));
                         }
                     }
+                }
+                // An ask card's name, as the agent offers it, and its value, masked.
+                model::CardBody::SecretNew(a) if a.state == "asking" => {
+                    wanted.push((
+                        format!("{}/name", a.call),
+                        "Name".into(),
+                        false,
+                        a.name.clone(),
+                    ));
+                    wanted.push((
+                        format!("{}/value", a.call),
+                        "Paste it here".into(),
+                        true,
+                        String::new(),
+                    ));
                 }
                 // A spool card's keys, while Sign in can still be pressed.
                 model::CardBody::SpoolConnect { secrets, state, .. }
@@ -14460,95 +14477,6 @@ ACTA_KEY=secret:ACTA_KEY",
         out
     }
 
-    /// The Secrets page: the person's secrets, sealed on the instance, of which only the
-    /// names come here, each with the sites its agents' browsers may fill it in on,
-    /// which can be taken off; and a form for one more.
-    fn secrets_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let p = self.p;
-        let mut keys = Vec::new();
-        for secret in self.model.secrets.clone() {
-            let name = secret.name.clone();
-            keys.push(
-                self.row(
-                    Some(self.tile(Ico::KeyRound)),
-                    secret.name.clone(),
-                    None,
-                    Some(
-                        self.small_button(format!("secret-{}", secret.name), "Remove", false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let f = this.model.delete_secret(&name);
-                                this.send(f);
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    ),
-                )
-                .into_any_element(),
-            );
-            // Where it's filled in, a line each under it.
-            for site in &secret.sites {
-                let (name, site) = (secret.name.clone(), site.clone());
-                let shown = if site.is_empty() {
-                    "Files on this computer".to_string()
-                } else {
-                    site.clone()
-                };
-                keys.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(space::S))
-                        .pl(px(space::L + control::LEAD + space::M))
-                        .pr(px(space::L))
-                        .py(px(space::XS + 2.0))
-                        .text_size(px(size::SMALL))
-                        .text_color(p.ink_2)
-                        .child(Icon::new(Ico::Globe).xsmall())
-                        .child(div().flex_1().min_w_0().truncate().child(shown))
-                        .child(
-                            self.small_button(format!("site-{name}-{site}"), "Take off", false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(f) = this.model.remove_secret_site(&name, &site) {
-                                        this.send(f);
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-        keys.push(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::S))
-                .px(px(space::L))
-                .py(px(space::M))
-                .child(div().flex_1().child(Input::new(&self.set_key_in)))
-                .child(div().flex_1().child(Input::new(&self.set_value_in)))
-                .child(
-                    self.small_button("save-secret", "Add", false)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let name = this.set_key_in.read(cx).value().to_string();
-                            let value = this.set_value_in.read(cx).value().to_string();
-                            if name.trim().is_empty() {
-                                return;
-                            }
-                            let f = this.model.put_secret(&name, &value);
-                            this.send(f);
-                            for s in [&this.set_key_in, &this.set_value_in] {
-                                s.update(cx, |s, cx| s.set_value("", window, cx));
-                            }
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        );
-        let groups = vec![self.group(None, keys)];
-        self.settings_page("secrets-page", "Secrets", None, groups)
-    }
-
     /// Fills the skill form with skill `k`'s, as it's picked, or with what the person
     /// left in it.
     pub(super) fn fill_skill(
@@ -21999,6 +21927,8 @@ struct CardFrame {
     lead: Option<AnyElement>,
     title: Option<SharedString>,
     sub: Option<SharedString>,
+    /// The line under the title is words, in the chat's own font, not where it goes.
+    sub_words: bool,
     mark: Option<AnyElement>,
     side: Option<AnyElement>,
     rows: Vec<AnyElement>,
@@ -22034,6 +21964,12 @@ impl CardFrame {
             self.sub = Some(sub);
         }
         self
+    }
+
+    /// Words under the title, in the chat's own font: who asks, and why.
+    fn sub_words(mut self, sub: impl Into<SharedString>) -> Self {
+        self.sub_words = true;
+        self.sub(sub)
     }
 
     /// The agent's thread beside the title (`card_mark`).
@@ -22082,6 +22018,7 @@ impl CardFrame {
 
     fn draw(self, p: Palette, scale: f32) -> Div {
         let has_sub = self.sub.is_some();
+        let sub_words = self.sub_words;
         let head =
             (self.title.is_some() || self.side.is_some() || self.lead.is_some()).then(|| {
                 let titles = div()
@@ -22109,7 +22046,7 @@ impl CardFrame {
                     .children(self.sub.map(|sub| {
                         div()
                             .truncate()
-                            .font_family(crate::prefs::mono_font())
+                            .when(!sub_words, |d| d.font_family(crate::prefs::mono_font()))
                             .text_size(px(size::CAPTION))
                             .text_color(p.ink_3)
                             .child(sub)
@@ -22640,6 +22577,7 @@ fn card_view(
         CardBody::SignIn { .. } => sign_in_card(p, card, key, tint, scale, this),
         CardBody::McpAdd { .. } => mcp_add_card(p, card, key, name, tint, scale, secrets, this),
         CardBody::SecretAsk { .. } => secret_ask_card(p, card, key, tint, scale, secrets, this),
+        CardBody::SecretNew(_) => vault_ui::ask_card(p, card, key, tint, scale, secrets, this),
         CardBody::SpoolConnect { .. } => spool_connect_card(p, card, key, scale, secrets, this),
         CardBody::Form { .. } => form_card(p, card, key, tint, show, secrets, this),
         CardBody::Draft(_) => draft_view::card(p, card, key, scale, this),
@@ -23764,6 +23702,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::SignIn { .. }
         | CardBody::McpAdd { .. }
         | CardBody::SecretAsk { .. }
+        | CardBody::SecretNew(_)
         | CardBody::RoutineOff { .. }
         | CardBody::ModelFallback { .. }
         | CardBody::Draft(_)
@@ -26280,6 +26219,7 @@ fn ask_icon(a: &Approval) -> Ico {
 fn approval(
     p: Palette,
     a: &Approval,
+    agent: &str,
     tint: Hsla,
     open: &HashSet<String>,
     scale: f32,
@@ -26287,6 +26227,10 @@ fn approval(
     hold_keys: &HashMap<String, FocusHandle>,
     this: WeakEntity<Loom>,
 ) -> Div {
+    // A secret's first use in a place has a card of its own (`vault_ui`).
+    if let Some(u) = &a.secret {
+        return vault_ui::first_use_card(p, a, u, agent, tint, open, scale, this);
+    }
     let s = &a.shown;
     let title = if s.title.is_empty() {
         if a.title.is_empty() {
@@ -30183,6 +30127,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         Row::Approval(a) => approval(
             p,
             a,
+            name,
             tint,
             open,
             show.text_scale,
