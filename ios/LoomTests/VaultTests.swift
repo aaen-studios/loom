@@ -91,7 +91,7 @@ import Testing
         m.take(["t": "result", "id": plain["id"], "ok": true, "value": ["secrets": [["name": "FIKEN_TOKEN", "kind": "key", "username": "", "sites": [], "note": ""]], "values": false]])
         let saved = try #require(m.vault.exported)
         #expect(saved.count == 1)
-        #expect(try JSON(parsing: Data(saved.text.utf8))["secrets"][0]["name"] == "FIKEN_TOKEN")
+        #expect(try JSON(parsing: Data(saved.text.utf8))["secrets"].array.first?["name"] == "FIKEN_TOKEN")
         // Any other file is refused here.
         #expect(m.importSecrets(file: "notes.txt", data: Data("hello".utf8)) == nil)
         #expect(m.notice == "notes.txt isn't an export of loom's secrets")
