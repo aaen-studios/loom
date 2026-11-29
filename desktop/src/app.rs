@@ -15610,7 +15610,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
             }
             crate::inline_page::give_context(context);
-            let _ = cx.update(|cx| cx.refresh_windows());
+            cx.update(|cx| cx.refresh_windows());
         })
         .detach();
     }
