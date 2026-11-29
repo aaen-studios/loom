@@ -47,6 +47,21 @@ const PRELUDE: &str = r#"(() => {
   for (const k of ["localStorage", "sessionStorage", "indexedDB", "caches", "openDatabase", "RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) off(window, k);
   off(navigator, "serviceWorker");
   const post = (window.chrome && window.chrome.webview) ? (m) => window.chrome.webview.postMessage(m) : (m) => window.ipc.postMessage(m);
+  // An agent's page has no door. It sits in the chat, so a wheel it can't scroll with
+  // goes on to the chat's: where it is and how far, and nothing else.
+  if (!DOOR) {
+    addEventListener("wheel", (e) => {
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      const up = e.deltaY < 0;
+      const can = (n) => up ? n.scrollTop > 0 : n.scrollTop + n.clientHeight < n.scrollHeight - 1;
+      for (let n = e.target; n && n.nodeType === 1; n = n.parentNode) {
+        const root = n === document.scrollingElement || n === document.documentElement || n === document.body;
+        if (root ? can(document.scrollingElement || document.documentElement) : (/(auto|scroll)/.test(getComputedStyle(n).overflowY) && can(n))) return;
+      }
+      post(JSON.stringify({ wheel: [e.deltaX, e.deltaY, e.deltaMode, e.clientX, e.clientY] }));
+    }, { passive: true, capture: true });
+    return;
+  }
   const waiting = new Map();
   let next = 1;
   Object.defineProperty(window, "__loom_answer", { value: (id, ok, value) => {
@@ -123,10 +138,15 @@ const LINKS: &str = r#"(() => {
   if (internalsRoot) Object.defineProperty(ElementInternals.prototype, "shadowRoot", { get() { const r = apply(internalsRoot, this, []); if (r) watch(r); return r; }, configurable: false });
 })();"#;
 
-/// The prelude and the link guard for a panel whose origin is `origin`.
-fn prelude(origin: &str) -> String {
+/// The prelude and the link guard for a panel whose origin is `origin`: with the door,
+/// or, for an agent's page, which has none, without it.
+fn prelude(origin: &str, door: bool) -> String {
     let home = serde_json::to_string(&format!("{origin}/")).unwrap_or_default();
-    format!("{PRELUDE}\n{}", LINKS.replacen("HOME", &home, 1))
+    format!(
+        "{}\n{}",
+        PRELUDE.replacen("DOOR", if door { "true" } else { "false" }, 1),
+        LINKS.replacen("HOME", &home, 1)
+    )
 }
 
 /// A message through the door: what the panel asks the app for.
@@ -168,11 +188,32 @@ pub fn context(data: &std::path::Path) -> WebContext {
 }
 
 /// What a panel shows: its plugin's id, its files, and the page it starts at (which
-/// may have a query).
+/// may have a query); and whether it has the door, which an agent's page doesn't.
 pub struct Source {
     pub id: String,
     pub files: Arc<Files>,
     pub entry: String,
+    pub door: bool,
+    /// For an agent's page, the app's theme, dark or not, which it starts in.
+    pub theme: Option<bool>,
+}
+
+/// Puts the app's theme on an agent's page as it loads, before it's drawn.
+fn theme_script(dark: bool) -> String {
+    let theme = if dark { "dark" } else { "light" };
+    format!(
+        "(() => {{ const set = () => {{ if (document.documentElement) document.documentElement.setAttribute('data-loom-theme', '{theme}'); }}; set(); document.addEventListener('readystatechange', set); }})();"
+    )
+}
+
+/// The background a page's web view has before the page draws, the theme's own.
+fn background(dark: bool) -> (u8, u8, u8, u8) {
+    let c = if dark {
+        crate::tokens::color_dark::BG
+    } else {
+        crate::tokens::color_light::BG
+    };
+    ((c >> 16) as u8, (c >> 8) as u8, c as u8, 255)
 }
 
 impl Panel {
@@ -226,6 +267,7 @@ impl Panel {
                 false
             }
         };
+        let doorless = !source.door;
         let messages = {
             let refused = refused.clone();
             let origin = origin.clone();
@@ -233,6 +275,14 @@ impl Panel {
                 let from = req.uri().to_string();
                 if !within(&from, &origin) {
                     refused(format!("message from {from}"));
+                    return;
+                }
+                // A page's one message: a wheel it passes on to the chat.
+                if doorless {
+                    match read_wheel(req.body()) {
+                        Some(m) => door(m),
+                        None => refused(String::from("message from a page")),
+                    }
                     return;
                 }
                 match read_message(req.body()) {
@@ -245,7 +295,7 @@ impl Panel {
             .with_custom_protocol(scheme.clone(), serve)
             .with_url(format!("{origin}/{entry_path}"))
             .with_bounds(bounds)
-            .with_initialization_script_for_main_only(prelude(&origin), false)
+            .with_initialization_script_for_main_only(prelude(&origin, source.door), false)
             .with_navigation_handler(navigated)
             .with_new_window_req_handler(windows)
             .with_download_started_handler(downloads)
@@ -257,6 +307,12 @@ impl Panel {
             .with_clipboard(false)
             .with_hotkeys_zoom(false)
             .with_autoplay(false);
+        let builder = match source.theme {
+            Some(dark) => builder
+                .with_initialization_script_for_main_only(theme_script(dark), false)
+                .with_background_color(background(dark)),
+            None => builder,
+        };
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows;
@@ -291,6 +347,35 @@ impl Panel {
     pub fn set_bounds(&self, bounds: Rect) {
         let _ = self.view.set_bounds(bounds);
     }
+
+    /// Shows or hides it, keeping it as it is.
+    pub fn set_visible(&self, visible: bool) {
+        let _ = self.view.set_visible(visible);
+    }
+
+    /// Puts the app's theme on an agent's page (server/pages.calx): `data-loom-theme`
+    /// on its root, which loom's variables in it follow.
+    pub fn set_theme(&self, dark: bool) {
+        let theme = if dark { "dark" } else { "light" };
+        let _ = self.view.evaluate_script(&format!(
+            "document.documentElement && document.documentElement.setAttribute('data-loom-theme', '{theme}');"
+        ));
+    }
+
+    /// Asks how tall the page is, in CSS pixels, and gives it to `told`, once the
+    /// page answers.
+    pub fn measure(&self, told: impl Fn(f32) + Send + 'static) {
+        let _ = self.view.evaluate_script_with_callback(
+            // The root's own box, not its scroll height, which is never less than the
+            // web view's.
+            "Math.ceil(document.documentElement.getBoundingClientRect().height)",
+            move |said| {
+                if let Ok(h) = said.trim().trim_matches('"').parse::<f32>() {
+                    told(h);
+                }
+            },
+        );
+    }
 }
 
 /// Whether `url` is the panel's own: its origin, then a path or nothing.
@@ -305,6 +390,19 @@ fn read_message(body: &str) -> Option<Message> {
         id: v.get("id")?.as_i64()?,
         op: v.get("op")?.as_str()?.to_string(),
         args: v.get("args").cloned().unwrap_or(json!({})),
+    })
+}
+
+/// A page's wheel in `body`, `{"wheel": [dx, dy, mode, x, y]}`, as a message whose op
+/// is `wheel` and whose args are the five numbers; or none.
+fn read_wheel(body: &str) -> Option<Message> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let w = v.get("wheel")?.as_array()?;
+    let n: Vec<f64> = w.iter().map(Value::as_f64).collect::<Option<_>>()?;
+    (n.len() == 5 && n.iter().all(|x| x.is_finite())).then(|| Message {
+        id: 0,
+        op: "wheel".into(),
+        args: json!(n),
     })
 }
 
@@ -674,10 +772,24 @@ mod tests {
 
     #[test]
     fn the_link_guard_knows_the_panel_s_own_pages() {
-        let p = prelude("panel-a://localhost");
+        let p = prelude("panel-a://localhost", true);
         assert!(p.contains(r#"const home = "panel-a://localhost/";"#));
         assert!(!p.contains("HOME"));
         assert!(CSP.ends_with("sandbox allow-scripts"));
+    }
+
+    /// An agent's page is walled off as a panel is, but has no door: no `loom` at all.
+    #[test]
+    fn a_page_has_no_door() {
+        let panel = prelude("panel-a://localhost", true);
+        let page = prelude("panel-a://localhost", false);
+        assert!(panel.contains("if (!true) {") && page.contains("if (!false) {"));
+        assert!(!page.contains("DOOR") && page.contains(r#""localStorage""#));
+        // Its one message: a wheel for the chat.
+        let w = read_wheel(r#"{"wheel":[0,120,0,40,50]}"#).unwrap();
+        assert_eq!((w.op.as_str(), w.args[1].as_f64()), ("wheel", Some(120.0)));
+        assert!(read_wheel(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());
+        assert!(read_wheel(r#"{"wheel":[0,1]}"#).is_none());
     }
 
     #[test]

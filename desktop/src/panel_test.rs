@@ -106,6 +106,8 @@ pub fn run(out: std::path::PathBuf) {
                         id: String::from("breakout"),
                         files: Arc::new(files),
                         entry: format!("index.html?c={tcp_port}&u={udp_port}"),
+                        door: true,
+                        theme: None,
                     };
                     let Ok(parent) = raw_window_handle::HasWindowHandle::window_handle(&*window)
                         .map(|h| Parent(h.as_raw()))

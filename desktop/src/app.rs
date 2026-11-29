@@ -308,7 +308,6 @@ enum Screen {
     /// Acta beside the chat: a card's side preview, making a card, or a board.
     Acta,
     Aside,
-    Page,
     Tables,
     /// The form that starts a T3 thread.
     T3Start,
@@ -2571,7 +2570,6 @@ ACTA_KEY=secret:ACTA_KEY",
         if self.side == Some(Screen::Plugins) {
             self.model.close_panel();
         }
-        self.model.page = None;
         self.model.tables_open = false;
         self.model.t3.form = None;
         self.side = None;
@@ -3171,15 +3169,6 @@ ACTA_KEY=secret:ACTA_KEY",
         for path in std::mem::take(&mut self.model.to_open) {
             cx.open_with_system(std::path::Path::new(&path));
         }
-    }
-
-    /// Opens a page from the chat beside it, walled off as a plugin's panel is.
-    pub fn open_page(&mut self, f: &model::FileRef, cx: &mut Context<Self>) {
-        if let Some(frame) = self.model.open_page(f) {
-            self.send(frame);
-        }
-        self.show_side(Screen::Page, cx);
-        cx.notify();
     }
 
     /// Opens a file a reply named, from its agent's folder, in its own program.
@@ -3823,7 +3812,7 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         let p = self.p;
         let width = side_width(
-            side == Screen::Plugins || side == Screen::Page,
+            side == Screen::Plugins,
             window.viewport_size().width.as_f32(),
             self.bar_width(window.viewport_size().width.as_f32()),
             self.side_w,
@@ -3851,14 +3840,6 @@ ACTA_KEY=secret:ACTA_KEY",
                 Ico::MessageCircleQuestionMark,
                 format!("Ask {name} on the side"),
             ),
-            Screen::Page => (
-                Ico::AppWindow,
-                self.model
-                    .page
-                    .as_ref()
-                    .map(model::FileRef::title)
-                    .unwrap_or_else(|| "Page".into()),
-            ),
             _ => (
                 Ico::Puzzle,
                 self.model
@@ -3876,13 +3857,6 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::Tables => self.tables_panel(cx),
             Screen::T3Start => self.t3_start_panel(cx),
             Screen::Aside => self.aside_page(&name),
-            // The page's web view sits over this, once it's here.
-            Screen::Page if self.model.page_path().is_none() => div()
-                .flex_1()
-                .p(px(space::L))
-                .text_size(px(size::SMALL))
-                .text_color(p.ink_3)
-                .child("Opening the page…"),
             _ => div().flex_1(),
         };
         // The agent's edit panel opens under its thread, across the panel, so a new
@@ -9147,6 +9121,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             size: 0,
                             width: 0,
                             height: 0,
+                            picture: None,
+                            picture_dark: None,
                         });
                         let small = match self.previews.get(&a.id) {
                             Some(Some(Thumb {
@@ -11539,9 +11515,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let w = window.viewport_size().width.as_f32();
         let side = match self.side {
             Some(side) => side_width(
-                side == Screen::Plugins
-                    || side == Screen::Page
-                    || (side == Screen::Acta && self.acta_wide()),
+                side == Screen::Plugins || (side == Screen::Acta && self.acta_wide()),
                 w,
                 self.bar_width(w),
                 self.side_w,
@@ -15425,9 +15399,8 @@ ACTA_KEY=secret:ACTA_KEY",
         )
     }
 
-    /// What the web view beside the chat shows, by key: the open plugin's panel (by
-    /// the plugin's id), or the open page once it's fetched ("page:" and its file).
-    /// None when it shows neither.
+    /// What the web view beside the chat shows, by key: the open plugin's panel, by the
+    /// plugin's id, or none. Agents' pages are in the chat (crate::inline_page).
     fn panel_key(&self) -> Option<String> {
         if self.screen != Screen::Chat {
             return None;
@@ -15439,37 +15412,12 @@ ACTA_KEY=secret:ACTA_KEY",
                 .as_ref()
                 .filter(|o| o.plugin.entry.is_some())
                 .map(|o| o.plugin.id.clone()),
-            Some(Screen::Page) => {
-                self.model.page_path()?;
-                self.model
-                    .page
-                    .as_ref()
-                    .map(|f| format!("page:{}", f.file.get(..16).unwrap_or(&f.file)))
-            }
             _ => None,
         }
     }
 
-    /// What the web view loads for `key`: the plugin's files, or the page alone.
-    fn panel_source(&mut self, key: &str) -> Option<crate::panel::Source> {
-        if key.starts_with("page:") {
-            let path = self.model.page_path()?.clone();
-            let html = match std::fs::read(&path) {
-                Ok(b) => b,
-                Err(e) => {
-                    self.model
-                        .notices
-                        .push(format!("The page couldn't be read: {e}"));
-                    self.model.page = None;
-                    return None;
-                }
-            };
-            return Some(crate::panel::Source {
-                id: key.to_string(),
-                files: std::sync::Arc::new(HashMap::from([("index.html".to_string(), html)])),
-                entry: "index.html".into(),
-            });
-        }
+    /// What the web view loads: the open plugin's files.
+    fn panel_source(&mut self) -> Option<crate::panel::Source> {
         let open = self.model.panel.clone()?;
         let entry = open.plugin.entry.clone()?;
         Some(crate::panel::Source {
@@ -15481,12 +15429,13 @@ ACTA_KEY=secret:ACTA_KEY",
                     .collect(),
             ),
             entry,
+            door: true,
+            theme: None,
         })
     }
 
-    /// Shows the open plugin's panel or the open page beside the chat, or takes it
-    /// away when there's none to show, and keeps it in its place as the window
-    /// changes size.
+    /// Shows the open plugin's panel beside the chat, or takes it away when there's none
+    /// to show, and keeps it in its place as the window changes size.
     fn sync_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.panel_key() else {
             self.panel = None;
@@ -15495,9 +15444,8 @@ ACTA_KEY=secret:ACTA_KEY",
         // In the panel beside the chat, under its head. A web view draws over everything
         // in the window, so while the popup is open it shrinks to nothing.
         let size = window.viewport_size();
-        let side = self.side.unwrap_or(Screen::Plugins);
         let w = side_width(
-            side == Screen::Plugins || side == Screen::Page,
+            true,
             f32::from(size.width),
             self.bar_width(f32::from(size.width)),
             self.side_w,
@@ -15532,11 +15480,7 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model
                 .notices
                 .push("Panels and pages don't open on this version of macOS.".into());
-            if key.starts_with("page:") {
-                self.model.page = None;
-            } else {
-                self.model.close_panel();
-            }
+            self.model.close_panel();
             return;
         }
         // Making a web view runs a message loop of its own until WebView2 is ready, and
@@ -15547,7 +15491,7 @@ ACTA_KEY=secret:ACTA_KEY",
         else {
             return;
         };
-        let Some(source) = self.panel_source(&key) else {
+        let Some(source) = self.panel_source() else {
             return;
         };
         let mut context = self
@@ -15583,11 +15527,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         this.model
                             .notices
                             .push(format!("The panel didn't open: {e}"));
-                        if id.starts_with("page:") {
-                            this.model.page = None;
-                        } else {
-                            this.model.close_panel();
-                        }
+                        this.model.close_panel();
                     }
                 }
                 cx.notify();
@@ -15596,22 +15536,91 @@ ACTA_KEY=secret:ACTA_KEY",
         .detach();
     }
 
+    /// Keeps the web views of agents' pages in the chat as their places want them
+    /// (crate::inline_page): shown only while nothing of the app's is over the chat,
+    /// made for the places that show, and the wheels they pass on scrolling the chat.
+    fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let covered = self.popup.is_some()
+            || self.menu.is_some()
+            || self.ctx.is_some()
+            || self.pins.is_some()
+            || self.model.viewing.is_some();
+        let crate::inline_page::Wanted {
+            make: wanted,
+            wake_in,
+        } = crate::inline_page::sync(self.p.dark, window.viewport_size().height.as_f32(), covered);
+        if let Some(wait) = wake_in {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                crate::inline_page::woke();
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        let wheels = crate::inline_page::take_wheels();
+        if !wheels.is_empty() {
+            let weak = cx.entity().downgrade();
+            window.on_next_frame(move |window, cx| {
+                for (at, [dx, dy, mode]) in wheels {
+                    // A page's wheel down is a positive y; the chat's is a negative one.
+                    let delta = if mode == 0.0 {
+                        ScrollDelta::Pixels(point(px(-dx), px(-dy)))
+                    } else {
+                        ScrollDelta::Lines(point(-dx, -dy))
+                    };
+                    let e = ScrollEvent {
+                        position: point(px(at[0]), px(at[1])),
+                        delta,
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    };
+                    window.dispatch_event(PlatformInput::Scroll(e), cx);
+                }
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            });
+        }
+        if wanted.is_empty() || !crate::panel::can_open() {
+            return;
+        }
+        let Ok(parent) =
+            raw_window_handle::HasWindowHandle::window_handle(&*window).map(|h| Parent(h.as_raw()))
+        else {
+            return;
+        };
+        // Made from a task, as a panel is (sync_panel): making one runs a message loop.
+        cx.spawn(async move |_, cx| {
+            let mut context = crate::inline_page::take_context(std::path::Path::new(&data_dir()));
+            for (key, file, source) in wanted {
+                let page = key.clone();
+                let made = crate::panel::Panel::open(
+                    &parent,
+                    &mut context,
+                    &source,
+                    panel_bounds([0.0, 0.0, 0.0, 0.0]),
+                    move |m| crate::inline_page::message(&page, m),
+                    |what| eprintln!("loom: a page was refused: {what}"),
+                );
+                match made {
+                    Ok(view) => crate::inline_page::opened(&key, &file, Some(view)),
+                    Err(e) => {
+                        eprintln!("loom: a page didn't open: {e}");
+                        crate::inline_page::opened(&key, &file, None);
+                    }
+                }
+            }
+            crate::inline_page::give_context(context);
+            let _ = cx.update(|cx| cx.refresh_windows());
+        })
+        .detach();
+    }
+
     /// The open panel's door: what came in goes to the instance as commands, or is
-    /// refused, and the answers that came back go to the panel. A page has no door:
-    /// everything through it is refused.
+    /// refused, and the answers that came back go to the panel. An agent's page has no
+    /// door (crate::inline_page).
     fn pump_door(&mut self) {
         let came: Vec<crate::panel::Message> = self.door_in.borrow_mut().drain(..).collect();
-        let page = self
-            .panel
-            .as_ref()
-            .is_some_and(|(id, _, _)| id.starts_with("page:"));
         for m in came {
-            if page {
-                self.model
-                    .door_answers
-                    .push((m.id, Err("A page has no way to loom.".into())));
-                continue;
-            }
             match self.model.door(m.id, &m.op, &m.args) {
                 Ok(frame) => self.send(frame),
                 Err(why) => self.model.door_answers.push((m.id, Err(why))),
@@ -21014,46 +21023,58 @@ fn file_view(
 ) -> AnyElement {
     let file = f.clone();
     let id = SharedString::from(format!("file-{key}"));
-    // A page an agent made opens beside the chat, walled off, not in a browser.
+    // A page an agent made is drawn in the message, across it and as tall as it is,
+    // walled off (crate::inline_page): its web view over its place while it all shows,
+    // and its picture there otherwise.
     if f.page() {
+        let slot = format!("{key}/{}", f.file);
+        // As wide as its place was drawn, which is the column less its margins; the
+        // column until it has been.
+        let width = crate::inline_page::width(&slot).unwrap_or(room as f32);
+        let tall = f.page_height(
+            width,
+            crate::inline_page::height(&f.file),
+            crate::inline_page::window_height(),
+        );
+        let path = files.get(&f.file).cloned();
+        let shot = f
+            .page_picture(p.dark)
+            .and_then(|pic| files.get(&pic.file).map(|path| (path.clone(), pic.clone())));
+        let picture = shot.map(|(path, pic)| {
+            // No wider than it was taken; its top while the page's place is shorter.
+            let w = width.min(pic.width as f32);
+            img(std::path::PathBuf::from(path))
+                .w(px(w))
+                .h(px(pic.height as f32 * w / pic.width as f32))
+                .flex_none()
+        });
         return div()
             .id(id)
             .w_full()
-            .max_w(px(320.0))
-            .flex()
-            .items_center()
-            .gap(px(space::M))
-            .px(px(space::M))
-            .py(px(space::M))
-            .rounded(px(radius::ROW))
-            .border_1()
-            .border_color(p.line)
-            .bg(p.bubble)
-            .cursor_pointer()
-            .soft_hover(p.bubble, p.hover, None)
-            .on_click(move |_, _, cx| {
-                let _ = this.update(cx, |loom, cx| loom.open_page(&file, cx));
+            .h(px(tall))
+            .overflow_hidden()
+            .relative()
+            .when_some(picture, |d, pic| {
+                d.child(div().absolute().top_0().left_0().child(pic))
             })
-            .child(Icon::new(Ico::AppWindow).text_color(p.ink_2))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(size::SMALL))
-                            .text_color(p.ink)
-                            .truncate()
-                            .child(f.title()),
+            .when_some(path, move |d, path| {
+                let file = file.file.clone();
+                d.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            let view = window.content_mask().bounds;
+                            if crate::inline_page::painted(&slot, &file, &path, bounds, view) {
+                                window.request_animation_frame();
+                            }
+                        },
                     )
-                    .child(
-                        div()
-                            .text_size(px(size::CAPTION))
-                            .text_color(p.ink_3)
-                            .child("Page"),
-                    ),
-            )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            })
             .into_any_element();
     }
     if f.image() {
@@ -27172,6 +27193,8 @@ mod picture_tests {
             size: 1,
             width: 4000,
             height: 4000,
+            picture: None,
+            picture_dark: None,
         };
         // As the instance said, whatever the thumbnail.
         let thumb = png("wide.thumb", 512, 288);
@@ -27748,6 +27771,7 @@ impl Render for Loom {
             _ => crate::perf::step("chat", || self.chat(window, cx)),
         };
         self.sync_panel(window, cx);
+        self.sync_pages(window, cx);
         self.swap_draft(window, cx);
         self.edit_composer(window, cx);
         self.sync_server_name(window, cx);
@@ -27838,7 +27862,13 @@ impl Render for Loom {
             .when_some(whole, |d, c| d.child(c))
             .when_some(splash, |d, s| d.child(s))
             .when_some(self.auto.at(), |d, at| d.child(auto_marker(p, at)))
-            .child(motion_ticker());
+            .child(motion_ticker())
+            // Pages' places are drawn by this frame, or gone (crate::inline_page::sync).
+            .child(
+                canvas(|_, _, _| {}, |_, _, _, _| crate::inline_page::drawn())
+                    .absolute()
+                    .size_0(),
+            );
         crate::perf::render_end();
         out
     }
@@ -29765,8 +29795,16 @@ fn chat_list(
             }),
         };
         // A reply still being written, and one with a card waiting for the person, whose
-        // thread moves, are drawn at every frame rather than from a cache.
-        let Some(m) = m.filter(|m| !m.live && !m.card_waits(inputs.show.newest)) else {
+        // thread moves, are drawn at every frame rather than from a cache. So is one with
+        // a page in it, whose web view goes where its place is drawn (crate::inline_page).
+        let Some(m) = m.filter(|m| {
+            !m.live
+                && !m.card_waits(inputs.show.newest)
+                && !m
+                    .blocks
+                    .iter()
+                    .any(|b| b.file.as_ref().is_some_and(|f| f.page()))
+        }) else {
             return motion::scoped(list, || chat_row(&inputs, this.clone())).into_any_element();
         };
         let view = views

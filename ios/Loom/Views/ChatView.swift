@@ -1375,8 +1375,18 @@ struct FileView: View {
     static let unknownInPin = CGSize(width: 160, height: 110)
 
     var body: some View {
+        if file.isPage, let picture = file.pagePicture(dark: scheme == .dark) {
+            PagePictureView(file: file, picture: picture)
+        } else {
+            plain
+        }
+    }
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var plain: some View {
         let path = file.isImage ? session.model.files["\(file.file).thumb"] : nil
-        Button {
+        return Button {
             if named.isEmpty {
                 session.send(session.model.open(file))
             } else {
@@ -1421,6 +1431,42 @@ struct FileView: View {
         .task(id: path) {
             guard let path, Pictures.kept(path) == nil else { return }
             thumb = await Pictures.load(path)
+        }
+    }
+}
+
+/// A page an agent made, drawn in the message by its picture in the light or the dark,
+/// across the column and as tall as the page, never wider than it was taken (PLAN.md,
+/// "Pages in the chat"). Its place is kept from the picture's size while it comes.
+/// Tapping it opens the page.
+struct PagePictureView: View {
+    @Environment(Session.self) private var session
+    var file: FileRef
+    var picture: PagePicture
+    @State private var image: UIImage?
+
+    var body: some View {
+        let path = session.model.files[picture.file]
+        let shown = path.flatMap { image ?? Pictures.kept($0) }
+        Button {
+            session.send(session.model.open(file))
+        } label: {
+            Group {
+                if let shown {
+                    Image(uiImage: shown).resizable()
+                } else {
+                    Color.clear
+                }
+            }
+            .aspectRatio(CGFloat(picture.width) / CGFloat(picture.height), contentMode: .fit)
+            .frame(maxWidth: CGFloat(picture.width), alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Page, \(file.name)")
+        .task(id: path) {
+            guard let path, Pictures.kept(path) == nil else { return }
+            image = await Pictures.load(path)
         }
     }
 }

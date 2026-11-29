@@ -254,6 +254,8 @@ struct FileRef: Equatable, Sendable {
         size = v["size"].int ?? 0
         width = v["width"].int ?? 0
         height = v["height"].int ?? 0
+        picture = PagePicture(v["picture"])
+        pictureDark = PagePicture(v["picture_dark"])
     }
 
     init(file: String, name: String, mime: String, size: Int, width: Int = 0, height: Int = 0) {
@@ -273,6 +275,35 @@ struct FileRef: Equatable, Sendable {
     /// Whether the chat shows it as a picture.
     var isImage: Bool {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mime)
+    }
+
+    /// Whether it's a page an agent made (html_render), which the chat shows by its
+    /// picture (PLAN.md, "Pages in the chat").
+    var isPage: Bool {
+        mime.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) } == "text/html"
+    }
+
+    /// A page's pictures, as its agent's browser took them, in the light and the dark.
+    var picture: PagePicture?
+    var pictureDark: PagePicture?
+
+    /// The page's picture for the light or the dark: the other one if it has only that.
+    func pagePicture(dark: Bool) -> PagePicture? {
+        dark ? (pictureDark ?? picture) : (picture ?? pictureDark)
+    }
+}
+
+/// A picture of a page: its file's SHA-256, and its size in the page's CSS pixels.
+struct PagePicture: Equatable, Sendable {
+    var file: String
+    var width: Int
+    var height: Int
+
+    init?(_ v: JSON) {
+        file = v["file"].text
+        width = v["width"].int ?? 0
+        height = v["height"].int ?? 0
+        if file.isEmpty || width <= 0 || height <= 0 { return nil }
     }
 }
 
@@ -2847,6 +2878,14 @@ final class Model {
             let id = id("app.get")
             getting[id] = (key, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "thumb": true])
+        }
+        // The pictures of the pages its agents made, whole, in the light and the dark.
+        let pages = (shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)).compactMap(\.file).filter(\.isPage)
+        for sha in Set(pages.flatMap { [$0.picture?.file, $0.pictureDark?.file].compactMap { $0 } }) {
+            if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
+            let id = id("app.get")
+            getting[id] = (sha, false)
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
         // The pictures of the person's own emoji, and anyone's in the chat.
         let words = shown.flatMap(\.blocks).map(\.text)
