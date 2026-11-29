@@ -34,6 +34,8 @@ struct Heard {
 
 struct BreakOut {
     panel: Option<Panel>,
+    /// Where the keyboard was (`keys`).
+    keys: Value,
     messages: Rc<RefCell<Vec<Message>>>,
     refused: Rc<RefCell<Vec<String>>>,
     reports: Vec<Value>,
@@ -115,6 +117,7 @@ pub fn run(out: std::path::PathBuf) {
                         eprintln!("loom: the window has no handle");
                         std::process::exit(2);
                     };
+                    let handle = crate::shell::hwnd(window);
                     let door = {
                         let messages = messages.clone();
                         move |m| messages.borrow_mut().push(m)
@@ -134,7 +137,11 @@ pub fn run(out: std::path::PathBuf) {
                         };
                         match Panel::open(&parent, &mut context, &source, bounds, door, stopped) {
                             Ok(p) => {
-                                let _ = this.update(cx, |t: &mut BreakOut, _| t.panel = Some(p));
+                                let keys = keys(&p, handle);
+                                let _ = this.update(cx, |t: &mut BreakOut, _| {
+                                    t.panel = Some(p);
+                                    t.keys = keys;
+                                });
                             }
                             Err(e) => {
                                 eprintln!("loom: the panel didn't open: {e}");
@@ -156,6 +163,7 @@ pub fn run(out: std::path::PathBuf) {
                     .detach();
                     BreakOut {
                         panel: None,
+                        keys: Value::Null,
                         messages,
                         refused,
                         reports: Vec::new(),
@@ -168,6 +176,19 @@ pub fn run(out: std::path::PathBuf) {
         )
         .expect("a window");
     });
+}
+
+/// Where the keyboard goes (LOO-472): whether the panel took it as it was made, which
+/// it mustn't, as a page's web view is made while the person types; whether it had it
+/// once given it, as a click into it does, where the system lets a window in the
+/// background have it; and whether it kept it after a press on the window, which takes
+/// it back (`panel::take_keys`).
+fn keys(p: &Panel, window: isize) -> Value {
+    let made = p.has_keys();
+    p.focus();
+    let focused = p.has_keys();
+    panel::take_keys(window);
+    json!({"when_made": made, "once_focused": focused, "after_a_press": p.has_keys()})
 }
 
 /// The test's window, by its handle, for the task that makes the panel.
@@ -263,15 +284,21 @@ impl BreakOut {
             .collect();
         let refused = self.refused.borrow().clone();
         let navigation_stopped = refused.iter().any(|r| r.starts_with("navigate "));
+        // The panel had the keyboard when it was made, or kept it after a press on the
+        // window.
+        let kept_keys =
+            self.keys["when_made"] != json!(false) || self.keys["after_a_press"] != json!(false);
         let passed = done
             && got_out.is_empty()
             && heard.tcp.is_empty()
             && heard.udp.is_empty()
             && navigation_stopped
-            && self.reports.len() == ATTEMPTS;
+            && self.reports.len() == ATTEMPTS
+            && !kept_keys;
         let result = json!({
             "passed": passed,
             "finished": done,
+            "keys": self.keys,
             "reports": self.reports,
             "got_out": got_out,
             "refused": refused,
