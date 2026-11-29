@@ -15479,7 +15479,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let crate::inline_page::Wanted {
             make: wanted,
             wake_in,
-        } = crate::inline_page::sync(self.p.dark, window.viewport_size().height.as_f32(), covered);
+        } = crate::inline_page::sync(self.p.dark, covered);
         if let Some(wait) = wake_in {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
@@ -15524,14 +15524,16 @@ ACTA_KEY=secret:ACTA_KEY",
             let mut context = crate::inline_page::take_context(std::path::Path::new(&data_dir()));
             for (key, file, source) in wanted {
                 let page = key.clone();
-                let made = crate::panel::Panel::open(
-                    &parent,
-                    &mut context,
-                    &source,
-                    panel_bounds([0.0, 0.0, 0.0, 0.0]),
-                    move |m| crate::inline_page::message(&page, m),
-                    |what| eprintln!("loom: a page was refused: {what}"),
-                );
+                let made = crate::perf::step("page:open", || {
+                    crate::panel::Panel::open(
+                        &parent,
+                        &mut context,
+                        &source,
+                        panel_bounds([0.0, 0.0, 0.0, 0.0]),
+                        move |m| crate::inline_page::message(&page, m),
+                        |what| eprintln!("loom: a page was refused: {what}"),
+                    )
+                });
                 match made {
                     Ok(view) => crate::inline_page::opened(&key, &file, Some(view)),
                     Err(e) => {
@@ -20940,52 +20942,86 @@ fn person(
 
 /// A file in a message: a picture for an image, its name and size for anything else.
 /// Clicking it opens it in its own program.
-/// A page an agent made, in the message `key`, `room` wide at most, drawn across the
-/// message and as tall as it is, walled off (crate::inline_page): its web view over its
-/// place while it shows, and its picture there otherwise, in the light or the `dark`.
-/// The picture is Chrome's JPEG, which a server on Linux writes in three scans, so it
-/// loads as the chat's pictures do (`chat_images`), not by GPUI's own loader, which drew
-/// it as green stripes (LOO-470).
+/// A page an agent made, in the message `key`, `room` wide at most, drawn in the message
+/// as tall as it is and as wide as what's drawn in it, walled off (crate::inline_page):
+/// its web view over its place while it shows, and its picture there otherwise, the web
+/// view's own once it has shown at this size, or the server's, in the light or the dark.
+/// With an `edge`, as one placed inside words is, a thin line and rounded corners round
+/// it. The server's picture is Chrome's JPEG, which a server on Linux writes in three
+/// scans, so it loads as the chat's pictures do (`chat_images`), not by GPUI's own
+/// loader, which drew it as green stripes (LOO-470).
 fn page_view(
-    dark: bool,
+    p: Palette,
     f: &model::FileRef,
     files: &HashMap<String, String>,
     key: &str,
     room: i32,
     id: SharedString,
+    edge: bool,
 ) -> AnyElement {
     let slot = format!("{key}/{}", f.file);
-    // As wide as its place was drawn, which is the column less its margins; the column
-    // until it has been.
-    let width = crate::inline_page::width(&slot).unwrap_or(room as f32);
-    let tall = f.page_height(
-        width,
-        crate::inline_page::height(&f.file),
-        crate::inline_page::window_height(),
-    );
+    // Its edge's line and the room inside it.
+    let inset = if edge { 3.0 } else { 0.0 };
+    // The page is laid out as wide as its place was drawn, which is the column less its
+    // margins; the column until it has been.
+    let laid = crate::inline_page::width(&slot).unwrap_or(room as f32 - 2.0 * inset);
+    let (wide, tall) = f.page_size(laid, crate::inline_page::size(&slot));
     let path = files.get(&f.file).cloned();
-    let shot = f
-        .page_picture(dark)
-        .and_then(|pic| files.get(&pic.file).map(|path| (path.clone(), pic.clone())));
-    let picture = shot.map(|(path, pic)| {
-        // No wider than it was taken; its top while the page's place is shorter.
-        let w = width.min(pic.width as f32);
-        img(std::path::PathBuf::from(path))
-            .when_some(chat_images(), |i, c| i.image_cache(&c))
-            .w(px(w))
-            .h(px(pic.height as f32 * w / pic.width as f32))
-            .flex_none()
-    });
+    // The web view's picture, where it was taken at this size, else the server's.
+    let snap = crate::inline_page::snap(&slot)
+        .filter(|s| (s.size[0] - laid).abs() <= 1.0 && (s.size[1] - tall).abs() <= 1.0);
+    let picture = match snap {
+        Some(s) => Some(
+            img(ImageSource::Render(s.image))
+                .w(px(s.size[0]))
+                .h(px(s.size[1]))
+                .flex_none()
+                .into_any_element(),
+        ),
+        None => f
+            .page_picture(p.dark)
+            .and_then(|pic| files.get(&pic.file).map(|path| (path.clone(), pic.clone())))
+            .map(|(path, pic)| {
+                // As it was laid out, or smaller in a narrower place.
+                let k = (laid / pic.page_width as f32).min(1.0);
+                img(std::path::PathBuf::from(path))
+                    .when_some(chat_images(), |i, c| i.image_cache(&c))
+                    .w(px(pic.width as f32 * k))
+                    .h(px(pic.height as f32 * k))
+                    .flex_none()
+                    .into_any_element()
+            }),
+    };
     let file = f.file.clone();
     div()
         .id(id)
         .w_full()
-        .h(px(tall))
-        .overflow_hidden()
+        .h(px(tall + 2.0 * inset))
         .relative()
-        .when_some(picture, |d, pic| {
-            d.child(div().absolute().top_0().left_0().child(pic))
-        })
+        .child(
+            div()
+                .w(px(wide + 2.0 * inset))
+                .h_full()
+                .when(edge, |d| {
+                    d.p(px(2.0))
+                        .rounded(px(radius::ROW))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.bg)
+                })
+                .overflow_hidden()
+                .child(
+                    div()
+                        .size_full()
+                        .relative()
+                        .overflow_hidden()
+                        .when_some(picture, |d, pic| {
+                            d.child(div().absolute().top_0().left_0().child(pic))
+                        }),
+                ),
+        )
+        // Where the page is laid out, all of the place's width; what shows of it is
+        // its first `wide` pixels.
         .when_some(path, move |d, path| {
             d.child(
                 canvas(
@@ -20993,15 +21029,18 @@ fn page_view(
                     move |bounds, _, window, _| {
                         let view = window.content_mask().bounds;
                         let scale = window.scale_factor();
-                        if crate::inline_page::painted(&slot, &file, &path, bounds, view, scale) {
+                        if crate::inline_page::painted(
+                            &slot, &file, &path, bounds, wide, view, scale,
+                        ) {
                             window.request_animation_frame();
                         }
                     },
                 )
                 .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
+                .top(px(inset))
+                .left(px(inset))
+                .right(px(inset))
+                .bottom(px(inset)),
             )
         })
         .into_any_element()
@@ -21018,7 +21057,7 @@ fn file_view(
     let file = f.clone();
     let id = SharedString::from(format!("file-{key}"));
     if f.page() {
-        return page_view(p.dark, f, files, &key, room, id);
+        return page_view(p, f, files, &key, room, id, false);
     }
     if f.image() {
         // A picture opens big over the window, inside loom.
@@ -25488,22 +25527,13 @@ impl ReplyDraw<'_> {
     /// a thin edge and rounded corners round it, as its own box in the bubble, and a
     /// picture or a file as anywhere else.
     fn placed_file(&self, i: usize, f: &model::FileRef, room: i32) -> AnyElement {
-        let view = file_view(self.p, f, self.files, self.key(i), room, self.this.clone());
         if !f.page() {
-            return view;
+            return file_view(self.p, f, self.files, self.key(i), room, self.this.clone());
         }
         // Inset by a little more than its corners curve in, so the page's web view,
-        // square, stays inside them.
-        div()
-            .w_full()
-            .p(px(2.0))
-            .rounded(px(radius::ROW))
-            .border_1()
-            .border_color(self.p.line)
-            .bg(self.p.bg)
-            .overflow_hidden()
-            .child(view)
-            .into_any_element()
+        // square, stays inside them; its edge as wide as what's drawn in the page.
+        let id = SharedString::from(format!("file-{}", self.key(i)));
+        page_view(self.p, f, self.files, &self.key(i), room, id, true)
     }
 
     /// The words of the text block `i`, as its bubble holds them, and whether they hold
@@ -27352,6 +27382,7 @@ mod frame_tests {
         jpeg_file, jpeg_pixels, kept_images, page_view, picture_pixels, picture_size, PictureLoader,
     };
     use crate::model::{FileRef, PagePicture};
+    use crate::Palette;
     use std::collections::HashMap;
 
     /// The pixel at (x, y) of a frame, as red, green and blue.
@@ -27459,12 +27490,13 @@ mod frame_tests {
         impl Render for Host {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().size_full().child(page_view(
-                    false,
+                    Palette::new(false),
                     &self.page,
                     &self.files,
                     "m1",
                     1280,
                     "page".into(),
+                    false,
                 ))
             }
         }
@@ -27479,6 +27511,7 @@ mod frame_tests {
                 file: file.into(),
                 width: 1280,
                 height: 657,
+                page_width: 1280,
             })
         };
         let page = FileRef {

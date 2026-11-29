@@ -96,3 +96,5 @@
   --surface: #161618;
   --accent: #ededee;
 }
+html { overflow: hidden !important; }
+body { overflow: visible !important; }

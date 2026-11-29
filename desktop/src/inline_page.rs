@@ -1,47 +1,69 @@
 //! Agents' pages in the chat (PLAN.md, "Pages in the chat"): each drawn in its place in
 //! the message by a web view of its own, walled off as a panel is (panel.rs), with no
 //! door. A web view is a window of the system's laid over the app's, which draws over
-//! everything, so it's shown only while its place is in view, still, and nothing of the
-//! app's is over the chat, and cut to the part of its place inside the chat's view
-//! (`Panel::place`); where it can't be cut, only while all of its place is in view.
-//! While the chat scrolls, and before it has loaded, the page's picture is drawn in its
-//! place, which is what the web view would show there.
+//! everything, so it's shown only while its place is in view, has been still a moment,
+//! and nothing of the app's is over the chat, and cut to the part of its place inside the
+//! chat's view (`Panel::place`); where it can't be cut, only while all of its place is
+//! in view. While the chat scrolls, and before it has loaded, a picture of the page is
+//! drawn in its place: the web view's own, taken once it has shown at that size, or the
+//! one the server took.
+//!
+//! A page is laid out at all the width its place has, and says how tall it is there and
+//! how wide what's drawn in it is (design/page.js), so a small chart's place is only as
+//! wide as the chart, cut from the page as it's laid out, which never lays out again at
+//! another width. It says so again whenever that changes, and its place follows.
 //!
 //! The chat draws each place (`painted`, from the place's paint), and the window's
-//! render keeps the web views as the places want them (`sync`): made for a place that
-//! shows, at most LIVE_MOST at once, and dropped once their place is gone.
+//! render keeps the web views as the places want them (`sync`). Making a web view holds
+//! the window up for a quarter of a second, so one is made only once the chat has been
+//! still a while, one at a time, and kept, hidden, while its page is out of view, at most
+//! LIVE_MOST of them (LOO-481).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Bounds, Pixels};
+use gpui_kit::{Bounds, Pixels, RenderImage};
 
+use crate::model::PageSize;
 use crate::panel::{Message, Panel, Source};
 
 /// How many pages have a web view at once.
 const LIVE_MOST: usize = 6;
-/// How often a page that shows is asked its height, which its scripts can change.
+/// How often a page in view is asked its size, which it also says itself as it changes
+/// while it draws; this is for one that's hidden, or hasn't loaded.
 const MEASURE_EVERY: Duration = Duration::from_millis(800);
+/// How often a page that hasn't said its size yet is asked, while its picture stands
+/// in for it.
+const FIRST_MEASURE_EVERY: Duration = Duration::from_millis(100);
+/// How long a place is still before its web view shows over it: a wheel's turns come a
+/// little apart, and showing and hiding a web view between them costs more than a frame.
+const SETTLE: Duration = Duration::from_millis(150);
+/// How long the chat is still before a web view is made, which holds the window up.
+const OPEN_AFTER: Duration = Duration::from_millis(350);
+/// How long a web view has shown at its size before its picture is taken.
+const SNAP_AFTER: Duration = Duration::from_millis(300);
 
 /// A page's place in a message, as the chat drew it.
 struct Place {
     /// The page's file, and where it is on this computer.
     file: String,
     path: String,
-    /// Where it was drawn, in the window's logical pixels: x, y, width and height.
+    /// Where its page is laid out, in the window's logical pixels: x, y, width and
+    /// height. What shows of it is its first `wide` pixels across.
     at: [f32; 4],
-    /// The part of it inside the chat's view, empty when none of it is.
+    wide: f32,
+    /// The part of what shows inside the chat's view, empty when none of it is.
     seen: [f32; 4],
     /// Whether all of it was inside the chat's view, clear of what the app draws over
     /// the chat's bottom.
     whole: bool,
     /// Whether some of what's seen of it is under what the app draws over the chat's
-    /// bottom (`chat_view`), so its web view can't show: cut off there, it would meet
-    /// its picture, laid out at another width, mid-page.
+    /// bottom (`chat_view`), so its web view can't show there.
     under: bool,
-    /// Whether it was where it was the frame before.
-    still: bool,
+    /// Since when it's been where it is.
+    since: Instant,
     /// The frame it was drawn in.
     frame: u64,
 }
@@ -51,31 +73,52 @@ struct Live {
     panel: std::rc::Rc<Panel>,
     file: String,
     /// Where its place is, for the wheels it passes on; where it was put, its place and
-    /// the part of that in view, none until it's first put there; and whether it shows.
+    /// the part of that in view, none until it's first put there; and since when it has
+    /// shown, if it does.
     at: [f32; 4],
     put: Option<([f32; 4], [f32; 4])>,
-    shown: bool,
-    /// Whether it has said its height, so it has loaded.
+    shown: Option<Instant>,
+    /// Whether it has said its size at its place's width, so it has loaded there.
     measured: bool,
     asked: Option<Instant>,
     dark: bool,
+    /// The size its picture was last taken at, and whether one is being taken.
+    snapped: Option<[f32; 2]>,
+    snapping: bool,
+    /// The frame its place was last drawn in.
+    drawn: u64,
+    /// Which page it has open, as `Panel::load` opened it: its URL's query, empty for
+    /// the one it was made with.
+    load: String,
+}
+
+/// A picture of a page as its web view showed it, `size` logical pixels big.
+#[derive(Clone)]
+pub struct Snap {
+    pub image: Arc<RenderImage>,
+    pub size: [f32; 2],
 }
 
 #[derive(Default)]
 struct Pages {
     places: HashMap<String, Place>,
     live: HashMap<String, Live>,
-    /// Places whose web view is being made.
-    opening: Vec<String>,
-    /// How tall each page said it is, by its file, in CSS pixels.
-    heights: HashMap<String, f32>,
-    /// How wide each place was drawn last, by its key, in logical pixels.
+    /// The place whose web view is being made.
+    opening: Option<String>,
+    /// How big each page said it is, by its place's key: the same page placed twice,
+    /// inside words and beside them, is laid out at two widths.
+    sizes: HashMap<String, PageSize>,
+    /// Each page's picture as its web view showed it, by its place's key.
+    snaps: HashMap<String, Snap>,
+    /// How wide each place's page was laid out last, by its key, in logical pixels.
     widths: HashMap<String, f32>,
     /// The wheels pages passed on to the chat: where, in the window, and how far.
     wheels: Vec<([f32; 2], [f32; 3])>,
     frame: u64,
-    /// The window's height, in logical pixels, which a page's place takes a share of.
-    window: f32,
+    /// When a place last moved, which is the chat scrolling, or something in it moving.
+    moved: Option<Instant>,
+    /// The window's scale, pixels to a logical one, as the chat last drew a place in it.
+    scale: f32,
     /// Whether something of the app's is over the chat, so no web view shows.
     covered: bool,
     /// The chat's list, how much of its bottom the app draws over, and the frame it was
@@ -86,15 +129,19 @@ struct Pages {
     context: Option<wry::WebContext>,
     /// Places whose web view couldn't be made, which get their picture for good.
     refused: std::collections::HashSet<String>,
-    /// Whether the window is to draw again soon, to ask a page that hasn't said its
-    /// height again: asking before it has loaded gets no answer.
-    waking: bool,
+    /// When the window is to draw again, as `Wanted::wake_in` asked last.
+    waking: Option<Instant>,
     /// Whether the window has drawn since the last `sync`.
     drew: bool,
 }
 
-/// What the window's render is to do for pages: the web views to make, each with its
-/// place's key, the page's file and its source, and whether to draw again in a while.
+/// Pictures taken of web views, decoded away from the window's thread, for `sync` to
+/// keep: each place's key, the size it was taken at, and the picture.
+type Taken = Vec<(String, [f32; 2], Arc<RenderImage>)>;
+static TAKEN: Mutex<Taken> = Mutex::new(Vec::new());
+
+/// What the window's render is to do for pages: the web view to make, with its place's
+/// key, the page's file and its source, and whether to draw again in a while.
 pub struct Wanted {
     pub make: Vec<(String, String, Source)>,
     pub wake_in: Option<Duration>,
@@ -108,7 +155,7 @@ pub fn drawn() {
 
 /// The window drew again, as `Wanted::wake_in` asked.
 pub fn woke() {
-    PAGES.with(|p| p.borrow_mut().waking = false);
+    PAGES.with(|p| p.borrow_mut().waking = None);
 }
 
 thread_local! {
@@ -138,19 +185,19 @@ fn seen_of(at: [f32; 4], mask: [f32; 4], chat: [f32; 4], cut: f32) -> ([f32; 4],
     (seen, inside(at, view) && inside(at, clear), under)
 }
 
-/// The window's height, as the last render had it.
-pub fn window_height() -> f32 {
-    PAGES.with(|p| p.borrow().window)
-}
-
-/// How wide the place `key` was drawn last, which its height follows.
+/// How wide the page in the place `key` was laid out last, which its size follows.
 pub fn width(key: &str) -> Option<f32> {
     PAGES.with(|p| p.borrow().widths.get(key).copied())
 }
 
-/// How tall the page `file` said it is, once it has.
-pub fn height(file: &str) -> Option<f32> {
-    PAGES.with(|p| p.borrow().heights.get(file).copied())
+/// How big the page in the place `key` said it is, once it has.
+pub fn size(key: &str) -> Option<PageSize> {
+    PAGES.with(|p| p.borrow().sizes.get(key).copied())
+}
+
+/// The page in the place `key` as its web view showed it, once it has.
+pub fn snap(key: &str) -> Option<Snap> {
+    PAGES.with(|p| p.borrow().snaps.get(key).cloned())
 }
 
 /// The wheels pages passed on since the last time, for the chat to scroll by: where in
@@ -199,28 +246,39 @@ fn in_view(place: &Place) -> bool {
     }
 }
 
-/// Whether a web view shows over its place: a place drawn this frame, in the chat's view
-/// and where it was, with nothing over the chat, once the page has loaded.
-fn shows(place: &Place, frame: u64, covered: bool, measured: bool) -> bool {
-    place.frame == frame && in_view(place) && place.still && !covered && measured
+/// Whether a place has been still long enough for its web view to show over it.
+fn settled(place: &Place, now: Instant) -> bool {
+    now.duration_since(place.since) >= SETTLE
 }
 
-/// The chat drew the page `file`, which is at `path`, in its place `key`, at `bounds`,
-/// inside `view`, the part of the chat that shows, in a window of `scale` pixels to a
-/// logical one. Its web view, if it has one, goes over it, cut to the part in view, or
-/// away while it doesn't show. Gives whether the window should draw again, for a place
-/// that moved and may be still next time.
+/// Whether a web view shows over its place: a place drawn this frame, in the chat's view
+/// and still a moment, with nothing over the chat, once the page has loaded.
+fn shows(place: &Place, frame: u64, covered: bool, measured: bool, now: Instant) -> bool {
+    place.frame == frame && in_view(place) && settled(place, now) && !covered && measured
+}
+
+/// The chat drew the page `file`, which is at `path`, in its place `key`, laid out at
+/// `bounds` with its first `wide` pixels across showing, inside `view`, the part of the
+/// chat that shows, in a window of `scale` pixels to a logical one. Its web view, if it
+/// has one, goes over it, cut to the part in view, or away while it doesn't show; one
+/// that shows stays as its place grows or shrinks, as a page that opens something does.
+/// Gives whether the window should draw again, for a place that moved and may settle.
+#[allow(clippy::too_many_arguments)]
 pub fn painted(
     key: &str,
     file: &str,
     path: &str,
     bounds: Bounds<Pixels>,
+    wide: f32,
     view: Bounds<Pixels>,
     scale: f32,
 ) -> bool {
     PAGES.with(|p| {
         let mut p = p.borrow_mut();
+        let now = Instant::now();
         let at = rect(bounds);
+        let wide = wide.clamp(0.0, at[2]);
+        let shown = [at[0], at[1], wide, at[3]];
         let frame = p.frame;
         // The chat's list, and how much of its bottom the app draws over.
         let mask = rect(view);
@@ -228,8 +286,22 @@ pub fn painted(
             Some((chat, cut, laid)) if laid == frame => (chat, cut),
             _ => (mask, 0.0),
         };
-        let (seen, whole, under) = seen_of(at, mask, chat, cut);
-        let still = p.places.get(key).is_some_and(|old| old.at == at);
+        let (seen, whole, under) = seen_of(shown, mask, chat, cut);
+        let old = p.places.get(key);
+        let moved = old.is_none_or(|o| o.at[0] != at[0] || o.at[1] != at[1]);
+        let resized = old.is_some_and(|o| o.at[2] != at[2] || o.at[3] != at[3] || o.wide != wide);
+        let showing = p.live.get(key).is_some_and(|l| l.shown.is_some());
+        // A web view that shows stays as its page grows or shrinks: what moves with it
+        // isn't the chat scrolling.
+        let keep = showing && resized;
+        let since = match old {
+            Some(o) if keep || !(moved || resized) => o.since,
+            _ => now,
+        };
+        if moved && old.is_some() && !keep {
+            p.moved = Some(now);
+        }
+        p.scale = scale;
         p.widths.insert(key.to_string(), at[2]);
         p.places.insert(
             key.to_string(),
@@ -237,49 +309,65 @@ pub fn painted(
                 file: file.to_string(),
                 path: path.to_string(),
                 at,
+                wide,
                 seen,
                 whole,
                 under,
-                still,
+                since,
                 frame,
             },
         );
         let covered = p.covered;
         let place = &p.places[key];
         let wanted = in_view(place);
-        let show = p
-            .live
-            .get(key)
-            .is_some_and(|l| shows(place, frame, covered, l.measured));
+        let waiting = wanted && !settled(place, now);
+        let show = p.live.get(key).is_some_and(|l| {
+            shows(place, frame, covered, l.measured, now)
+                || keep && place.frame == frame && in_view(place) && !covered
+        });
         if let Some(l) = p.live.get_mut(key) {
+            l.drawn = frame;
             if show {
                 if l.put != Some((at, seen)) {
-                    l.panel.place(at, seen, scale);
+                    crate::perf::step("page:place", || l.panel.place(at, seen, scale));
                     l.put = Some((at, seen));
                 }
                 l.at = at;
-                if !l.shown {
-                    l.panel.set_visible(true);
-                    l.shown = true;
+                if l.shown.is_none() {
+                    crate::perf::step("page:show", || l.panel.set_visible(true));
+                    l.shown = Some(now);
                 }
-            } else if l.shown {
-                l.panel.set_visible(false);
-                l.shown = false;
+            } else {
+                if l.shown.is_some() {
+                    crate::perf::step("page:hide", || l.panel.set_visible(false));
+                    l.shown = None;
+                }
+                // Hidden, it's kept the size of its place, so it's laid out as it will
+                // show and says its size at that width; where its place is goes with it
+                // once it shows.
+                if l.put
+                    .is_none_or(|(was, _)| was[2] != at[2] || was[3] != at[3])
+                {
+                    crate::perf::step("page:place", || l.panel.place(at, seen, scale));
+                    l.put = Some((at, seen));
+                }
             }
         }
-        wanted && !still
+        waiting
     })
 }
 
 /// What the window's render does for pages, before the chat draws: notes whether the
-/// app is `dark`, how tall the `window` is and whether anything is `covered`ing the
-/// chat, hides the web views of places that weren't drawn last frame, drops those that
-/// are gone, asks those that show their height now and then, and gives the places that
-/// want a web view made, at most LIVE_MOST at once.
-pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
-    let (out, ask, wake_in) = PAGES.with(|p| {
+/// app is `dark` and whether anything is `covered`ing the chat, hides the web views of
+/// places that weren't drawn last frame, asks those in view their size now and then,
+/// takes a picture of those that have shown a while, and once the chat has been still a
+/// while, makes a web view for a place in view that has none, one at a time, dropping
+/// the one drawn longest ago when there are LIVE_MOST.
+pub fn sync(dark: bool, covered: bool) -> Wanted {
+    let (out, ask, take, wake_in) = PAGES.with(|p| {
         let mut guard = p.borrow_mut();
         let p = &mut *guard;
+        let now = Instant::now();
         // A frame is over once the window has drawn it; until then this render is
         // still for the same one.
         let drew = std::mem::take(&mut p.drew);
@@ -287,106 +375,254 @@ pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
         if drew {
             p.frame += 1;
         }
-        p.window = window;
         p.covered = covered;
         p.dark = dark;
+        // Pictures taken meanwhile.
+        let taken = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(|e| e.into_inner()));
+        for (key, size, image) in taken {
+            if let Some(l) = p.live.get_mut(&key) {
+                l.snapping = false;
+                l.snapped = Some(size);
+            }
+            p.snaps.insert(key, Snap { image, size });
+        }
         // The places drawn last frame; the rest are gone from the chat, or off its list.
         if drew {
             p.places.retain(|_, place| place.frame == last);
         }
+        let idle = p.moved.is_none_or(|t| now.duration_since(t) >= OPEN_AFTER);
         let mut gone = Vec::new();
         for (key, l) in p.live.iter_mut() {
             if l.dark != dark {
                 l.panel.set_theme(dark);
                 l.dark = dark;
             }
-            if !drew {
-                continue;
-            }
             match p.places.get(key) {
-                Some(place) if place.file == l.file => {
-                    if l.shown && !shows(place, last, covered, l.measured) {
-                        l.panel.set_visible(false);
-                        l.shown = false;
+                Some(place) if place.file != l.file => gone.push(key.clone()),
+                Some(place) => {
+                    if drew && l.shown.is_some() && !shows(place, last, covered, l.measured, now) {
+                        crate::perf::step("page:hide", || l.panel.set_visible(false));
+                        l.shown = None;
                     }
                 }
-                _ => gone.push(key.clone()),
+                // Out of view: kept, hidden, for when it comes back.
+                None if drew && l.shown.is_some() => {
+                    crate::perf::step("page:hide", || l.panel.set_visible(false));
+                    l.shown = None;
+                }
+                None => {}
             }
         }
         for key in gone {
-            p.live.remove(&key);
+            crate::perf::step("page:drop", || drop(p.live.remove(&key)));
         }
-        // Heights, from those in view, asked once the borrow's over (below).
-        let now = Instant::now();
+        // Sizes, from those in view and still, and those that haven't said one yet,
+        // asked once the borrow's over (below); and pictures of those that have shown at
+        // their size a while.
         let mut ask = Vec::new();
+        let mut take = Vec::new();
+        let mut snapping = false;
         for (key, l) in p.live.iter_mut() {
-            let due = l.asked.is_none_or(|t| now - t >= MEASURE_EVERY);
-            if due && p.places.get(key).is_some_and(in_view) {
+            let Some(place) = p.places.get(key) else {
+                continue;
+            };
+            let every = if l.measured {
+                MEASURE_EVERY
+            } else {
+                FIRST_MEASURE_EVERY
+            };
+            let due = l.asked.is_none_or(|t| now.duration_since(t) >= every);
+            if due && in_view(place) && (settled(place, now) || !l.measured) {
                 l.asked = Some(now);
-                ask.push((key.clone(), l.file.clone(), l.panel.clone()));
+                ask.push((key.clone(), l.panel.clone()));
+            }
+            let size = [place.at[2], place.at[3]];
+            let long = l.shown.is_some_and(|t| now.duration_since(t) >= SNAP_AFTER);
+            let stale = l.shown.is_some() && !l.snapping && l.snapped != Some(size);
+            snapping |= stale;
+            if long && idle && stale {
+                l.snapping = true;
+                take.push((key.clone(), size, l.panel.clone()));
             }
         }
-        // Those that want one: in view and still, nearest the top first, so the page
-        // being read is first.
+        // A web view for the place in view nearest the top that has none, so the page
+        // being read is first, once it's been still a moment. Making one holds the window
+        // up, so one is made only once the chat has been still a while, and only up to
+        // LIVE_MOST; past that, or meanwhile, the one drawn longest ago whose page is out
+        // of view opens this page instead, which doesn't.
+        let mut out = Vec::new();
         let mut want: Vec<(&String, &Place)> = p
             .places
             .iter()
             .filter(|(k, pl)| {
                 in_view(pl)
-                    && pl.still
+                    && settled(pl, now)
                     && !p.live.contains_key(*k)
-                    && !p.opening.contains(k)
                     && !p.refused.contains(*k)
             })
             .collect();
         want.sort_by(|a, b| a.1.at[1].total_cmp(&b.1.at[1]));
-        let room = LIVE_MOST.saturating_sub(p.live.len() + p.opening.len());
-        let picked: Vec<(String, String, String)> = want
-            .into_iter()
-            .take(room)
-            .map(|(k, pl)| (k.clone(), pl.file.clone(), pl.path.clone()))
-            .collect();
-        let mut out = Vec::new();
-        for (key, file, path) in picked {
-            let Ok(html) = std::fs::read(&path) else {
-                continue;
-            };
-            p.made += 1;
-            p.opening.push(key.clone());
-            out.push((
-                key,
-                file.clone(),
-                Source {
-                    id: format!("page{}{}", p.made, file.get(..12).unwrap_or(&file)),
-                    files: std::sync::Arc::new(HashMap::from([("index.html".to_string(), html)])),
-                    entry: "index.html".into(),
-                    door: false,
-                    theme: Some(dark),
-                },
-            ));
-        }
-        let pending = p.live.values().any(|l| !l.measured);
-        let wake_in = (pending && !p.waking).then_some(MEASURE_EVERY);
-        p.waking |= wake_in.is_some();
-        (out, ask, wake_in)
-    });
-    for (key, file, panel) in ask {
-        panel.measure(move |h| {
-            PAGES.with(|p| {
-                let mut p = p.borrow_mut();
-                let changed = p.heights.insert(file.clone(), h) != Some(h);
-                let first = p.live.get_mut(&key).is_some_and(|l| {
-                    let was = l.measured;
-                    l.measured = true;
-                    !was
-                });
-                if changed || first {
-                    crate::wake::wake();
+        let picked = want.first().map(|(k, pl)| {
+            (
+                (*k).clone(),
+                pl.file.clone(),
+                pl.path.clone(),
+                pl.at,
+                pl.seen,
+            )
+        });
+        if let Some((key, file, path, at, seen)) = picked {
+            let make = idle && p.opening.is_none() && p.live.len() < LIVE_MOST;
+            let spare = p
+                .live
+                .iter()
+                .filter(|(k, _)| !p.places.get(*k).is_some_and(in_view))
+                .min_by_key(|(_, l)| l.drawn)
+                .map(|(k, _)| k.clone());
+            let html = std::fs::read(&path).ok();
+            match (html, spare) {
+                (Some(html), _) if make => {
+                    p.made += 1;
+                    p.opening = Some(key.clone());
+                    out.push((
+                        key,
+                        file.clone(),
+                        Source {
+                            id: format!("page{}{}", p.made, file.get(..12).unwrap_or(&file)),
+                            files: Arc::new(HashMap::from([("index.html".to_string(), html)])),
+                            entry: "index.html".into(),
+                            door: false,
+                            theme: Some(dark),
+                        },
+                    ));
                 }
-            });
+                (Some(html), Some(spare)) => {
+                    if let Some(mut l) = p.live.remove(&spare) {
+                        p.made += 1;
+                        let n = p.made;
+                        let files = Arc::new(HashMap::from([("index.html".to_string(), html)]));
+                        crate::perf::step("page:load", || l.panel.load(files, n));
+                        if l.shown.take().is_some() {
+                            l.panel.set_visible(false);
+                        }
+                        crate::perf::step("page:place", || l.panel.place(at, seen, p.scale));
+                        l.file = file;
+                        l.load = format!("?{n}");
+                        l.at = at;
+                        l.put = Some((at, seen));
+                        l.measured = false;
+                        l.asked = None;
+                        l.snapped = None;
+                        l.snapping = false;
+                        l.drawn = p.frame;
+                        p.live.insert(key, l);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Drawn again for what waits on time: a page that hasn't said its size, the chat
+        // being still long enough to make a web view, or a picture to take.
+        let pending = p.live.values().any(|l| !l.measured);
+        let wanting = p
+            .places
+            .iter()
+            .any(|(k, pl)| in_view(pl) && !p.live.contains_key(k) && !p.refused.contains(k));
+        let mut wait: Option<Duration> = None;
+        let mut sooner = |d: Duration| wait = Some(wait.map_or(d, |w| w.min(d)));
+        if pending {
+            sooner(FIRST_MEASURE_EVERY);
+        }
+        if wanting || snapping {
+            let since_move = p.moved.map_or(OPEN_AFTER, |t| now.duration_since(t));
+            sooner(
+                OPEN_AFTER
+                    .saturating_sub(since_move)
+                    .max(Duration::from_millis(16)),
+            );
+        }
+        if snapping {
+            sooner(SNAP_AFTER);
+        }
+        let wake_in = wait.filter(|_| p.waking.is_none_or(|t| t <= now));
+        if let Some(d) = wake_in {
+            p.waking = Some(now + d);
+        }
+        (out, ask, take, wake_in)
+    });
+    for (key, panel) in ask {
+        crate::perf::step("page:measure", || {
+            panel.measure(move |s, load| sized(&key, &load, s));
+        });
+    }
+    for (key, size, panel) in take {
+        crate::perf::step("page:snap", || {
+            panel.snapshot(move |png| took(key, size, png))
         });
     }
     Wanted { make: out, wake_in }
+}
+
+/// A picture the web view of the place `key` took of itself, `size` logical pixels big,
+/// as a PNG: decoded away from the window's thread, and kept by the next `sync`.
+fn took(key: String, size: [f32; 2], png: Vec<u8>) {
+    std::thread::spawn(move || {
+        let Some(image) = bgra(&png) else {
+            return;
+        };
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
+        TAKEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((key, size, image));
+        crate::wake::wake();
+    });
+}
+
+/// A PNG's pixels in the order GPUI draws them, blue first.
+fn bgra(png: &[u8]) -> Option<image::RgbaImage> {
+    let mut image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    for px in image.pixels_mut() {
+        px.0.swap(0, 2);
+    }
+    Some(image)
+}
+
+/// The page in the place `key` said how big it is (design/page.js), in CSS pixels, which
+/// are the window's logical ones. Only a size at the width of the place it's in counts:
+/// one from before the web view was put there, or from a width it had before, would size
+/// the place for another layout; and only one from the page it has open (`load`), not
+/// the one it had before it was kept for this one.
+fn sized(key: &str, load: &str, s: PageSize) {
+    PAGES.with(|p| {
+        let mut guard = p.borrow_mut();
+        let p = &mut *guard;
+        let Some(l) = p.live.get_mut(key) else {
+            return;
+        };
+        if l.load != load || !fits(l.put, s.laid) {
+            return;
+        }
+        let first = !l.measured;
+        l.measured = true;
+        // It opened in the theme it was made in: the app's now, once it has.
+        if first {
+            l.panel.set_theme(p.dark);
+            l.dark = p.dark;
+        }
+        let changed = p.sizes.insert(key.to_string(), s) != Some(s);
+        if changed || first {
+            crate::wake::wake();
+        }
+    });
+}
+
+/// Whether a page laid out `w` wide is at the width of the place it was `put` at, give
+/// or take the pixel the window's scale rounds it by.
+fn fits(put: Option<([f32; 4], [f32; 4])>, w: f32) -> bool {
+    put.is_some_and(|(at, _)| (at[2] - w).abs() <= 1.0)
 }
 
 /// The web views' context, which the window takes to make one and gives back.
@@ -401,51 +637,69 @@ pub fn give_context(context: wry::WebContext) {
 }
 
 /// The web view made for place `key`, of the page `file`, or none if it couldn't be.
-/// It starts hidden, until the page says its height, and is put in its place as it
-/// shows: it was made with no size, and its place may not have moved since.
+/// It starts hidden, until the page says its size, and is put in its place at once: it
+/// was made with no size, and a page laid out at none says a size that's no one's.
 pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
     PAGES.with(|p| {
         let mut p = p.borrow_mut();
-        p.opening.retain(|k| k != key);
+        if p.opening.as_deref() == Some(key) {
+            p.opening = None;
+        }
         let Some(panel) = panel else {
             p.refused.insert(key.to_string());
             return;
         };
-        let at = p.places.get(key).map_or([0.0; 4], |pl| pl.at);
+        let place = p.places.get(key).map(|pl| (pl.at, pl.seen));
+        let at = place.map_or([0.0; 4], |(at, _)| at);
         panel.set_visible(false);
+        if let Some((at, seen)) = place {
+            panel.place(at, seen, p.scale);
+        }
         let dark = p.dark;
+        let frame = p.frame;
         p.live.insert(
             key.to_string(),
             Live {
                 panel: std::rc::Rc::new(panel),
                 file: file.to_string(),
                 at,
-                put: None,
-                shown: false,
+                put: place,
+                shown: None,
                 measured: false,
                 asked: None,
                 dark,
+                snapped: None,
+                snapping: false,
+                drawn: frame,
+                load: String::new(),
             },
         );
     });
 }
 
-/// A message from a page's web view: a wheel it passes on, at `at` in the page.
+/// A message from a page's web view: a wheel it passes on, at `at` in the page, or its
+/// size (design/page.js).
 pub fn message(key: &str, m: Message) {
-    if m.op != "wheel" {
+    let numbers = |v: &serde_json::Value| -> Vec<f32> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_f64())
+                    .map(|v| v as f32)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    if m.op == "size" {
+        let n = numbers(&m.args["size"]);
+        if let [tall, laid, wide] = n[..] {
+            let load = m.args["load"].as_str().unwrap_or("");
+            sized(key, load, PageSize { tall, laid, wide });
+        }
         return;
     }
-    let n: Vec<f32> = m
-        .args
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_f64())
-                .map(|v| v as f32)
-                .collect()
-        })
-        .unwrap_or_default();
-    if n.len() != 5 {
+    let n = numbers(&m.args);
+    if m.op != "wheel" || n.len() != 5 {
         return;
     }
     PAGES.with(|p| {
@@ -464,24 +718,34 @@ mod tests {
     use super::*;
 
     /// A place at `at` in a chat whose view is `view`, `cut` of whose bottom the app
-    /// draws over.
+    /// draws over, still a while or only just come.
     fn place_cut(at: [f32; 4], view: [f32; 4], cut: f32, still: bool, frame: u64) -> Place {
         // Drawn in a box of its own, as the chat draws it, which cuts what's in it.
         let (seen, whole, under) = seen_of(at, overlap(at, view), view, cut);
+        let now = Instant::now();
         Place {
             file: "f".into(),
             path: "p".into(),
             at,
+            wide: at[2],
             seen,
             whole,
             under,
-            still,
+            since: if still {
+                now - Duration::from_secs(1)
+            } else {
+                now
+            },
             frame,
         }
     }
 
     fn place(at: [f32; 4], view: [f32; 4], still: bool, frame: u64) -> Place {
         place_cut(at, view, 0.0, still, frame)
+    }
+
+    fn shows_now(p: &Place, frame: u64, covered: bool, measured: bool) -> bool {
+        shows(p, frame, covered, measured, Instant::now())
     }
 
     #[test]
@@ -491,34 +755,38 @@ mod tests {
         let view = [0.0, 48.0, 800.0, 600.0];
         let clear = [10.0, 100.0, 700.0, 300.0];
         let p = place_cut(clear, view, 48.0, true, 3);
-        assert!(p.whole && !p.under && shows(&p, 3, false, true));
-        // Into the fade, or past it below the chat: not cut off there beside its
-        // picture, which is laid out at another width.
+        assert!(p.whole && !p.under && shows_now(&p, 3, false, true));
+        // Into the fade, or past it below the chat.
         for at in [[10.0, 320.0, 700.0, 300.0], [10.0, 400.0, 700.0, 630.0]] {
             let p = place_cut(at, view, 48.0, true, 3);
             assert!(p.under && !p.whole);
-            assert!(!shows(&p, 3, false, true));
+            assert!(!shows_now(&p, 3, false, true));
         }
         // Not scrolled up: no fade, and one past the chat's bottom is cut there.
         let p = place_cut([10.0, 400.0, 700.0, 630.0], view, 0.0, true, 3);
         assert!(!p.under);
-        assert_eq!(shows(&p, 3, false, true), crate::panel::CLIPS);
+        assert_eq!(shows_now(&p, 3, false, true), crate::panel::CLIPS);
         // Above the fade, with its top past the chat's top.
         let p = place_cut([10.0, -100.0, 700.0, 500.0], view, 48.0, true, 3);
         assert!(!p.under);
-        assert_eq!(shows(&p, 3, false, true), crate::panel::CLIPS);
+        assert_eq!(shows_now(&p, 3, false, true), crate::panel::CLIPS);
     }
 
     #[test]
-    fn a_page_shows_while_in_view_still_and_uncovered() {
+    fn a_page_shows_while_in_view_still_a_moment_and_uncovered() {
         let view = [0.0, 48.0, 800.0, 600.0];
         let at = [10.0, 100.0, 700.0, 300.0];
-        assert!(shows(&place(at, view, true, 3), 3, false, true));
-        // Scrolling, under a menu, drawn another frame, not loaded yet.
-        assert!(!shows(&place(at, view, false, 3), 3, false, true));
-        assert!(!shows(&place(at, view, true, 3), 3, true, true));
-        assert!(!shows(&place(at, view, true, 2), 3, false, true));
-        assert!(!shows(&place(at, view, true, 3), 3, false, false));
+        assert!(shows_now(&place(at, view, true, 3), 3, false, true));
+        // Scrolling, or only just stopped, under a menu, drawn another frame, not
+        // loaded yet.
+        assert!(!shows_now(&place(at, view, false, 3), 3, false, true));
+        assert!(!shows_now(&place(at, view, true, 3), 3, true, true));
+        assert!(!shows_now(&place(at, view, true, 2), 3, false, true));
+        assert!(!shows_now(&place(at, view, true, 3), 3, false, false));
+        // Still for less than SETTLE, between two turns of a wheel, and then longer.
+        let p = place(at, view, false, 3);
+        assert!(!shows(&p, 3, false, true, p.since + SETTLE / 2));
+        assert!(shows(&p, 3, false, true, p.since + SETTLE));
         // A tall page, more of it below the chat's view than in it, and one above it:
         // in view where the web view is cut to the part that shows, and only whole
         // where it isn't.
@@ -527,11 +795,11 @@ mod tests {
         for at in [tall, above] {
             let p = place(at, view, true, 3);
             assert!(!p.whole);
-            assert_eq!(shows(&p, 3, false, true), crate::panel::CLIPS);
+            assert_eq!(shows_now(&p, 3, false, true), crate::panel::CLIPS);
         }
         // None of it in view, or a sliver less than a pixel tall.
         for at in [[10.0, 700.0, 700.0, 300.0], [10.0, 647.6, 700.0, 300.0]] {
-            assert!(!shows(&place(at, view, true, 3), 3, false, true));
+            assert!(!shows_now(&place(at, view, true, 3), 3, false, true));
         }
     }
 
@@ -551,6 +819,29 @@ mod tests {
             [10.0, 100.0, 700.0, 300.0]
         );
         assert_eq!(overlap([10.0, 700.0, 700.0, 300.0], view)[3], 0.0);
+    }
+
+    #[test]
+    fn a_size_counts_only_at_the_width_of_its_place() {
+        let at = [10.0, 100.0, 716.0, 400.0];
+        let put = Some((at, at));
+        // Laid out at its place's width, or a pixel off as the scale rounds it.
+        assert!(fits(put, 716.0) && fits(put, 715.2) && fits(put, 717.0));
+        // Before the web view was put anywhere, at the width it was made with, or at
+        // one its place had before (LOO-481).
+        assert!(!fits(None, 716.0));
+        assert!(!fits(put, 0.0) && !fits(put, 699.0) && !fits(put, 2561.0));
+    }
+
+    #[test]
+    fn a_web_views_picture_is_turned_to_gpuis_order() {
+        let mut png = Vec::new();
+        let red = image::RgbaImage::from_pixel(2, 1, image::Rgba([200, 10, 20, 255]));
+        red.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let got = bgra(&png).unwrap();
+        assert_eq!(got.get_pixel(1, 0).0, [20, 10, 200, 255]);
+        assert!(bgra(b"not a picture").is_none());
     }
 
     #[test]

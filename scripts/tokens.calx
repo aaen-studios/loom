@@ -292,17 +292,23 @@ fn page_css(leaves: List<Leaf>) -> String {
     out.push_str("  \}\n\}\n:where(:root[data-loom-theme=\"dark\"]) \{\n")
     out.push_str(page_block(leaves.copy(), String("dark"), String("  ")))
     out.push_str("\}\n")
+    // The page's place in the chat is as tall as all of it, so its root never scrolls,
+    // whatever the page's own CSS says: a scrollbar there would narrow it, and it would
+    // be laid out again at another height. A box of its own still scrolls.
+    out.push_str("html \{ overflow: hidden !important; \}\nbody \{ overflow: visible !important; \}\n")
     return out
 }
 
 // page_css as a Calx module the server builds in, with loom's base sheet for a page
-// (design/page.css).
-fn page_calx(leaves: List<Leaf>, base: String) -> String {
+// (design/page.css) and the script that says how big the page is (design/page.js).
+fn page_calx(leaves: List<Leaf>, base: String, script: String) -> String {
     var out = header(String("//"))
     out.push_str("module server.page_theme\n\n// loom's colours, font and radii for an agent's page (server/pages.calx).\npub const THEME: str = #\"\n")
     out.push_str(page_css(leaves).replace(header(String("/*")).replace("\n", " */\n"), String()))
     out.push_str("\"#\n\n// loom's look for a page with no CSS of its own, in a cascade layer of its own.\npub const BASE: str = #\"\n")
     out.push_str(base)
+    out.push_str("\"#\n\n// How big the page is, which it says to whatever shows it (design/page.js).\npub const SCRIPT: str = #\"\n")
+    out.push_str(script)
     out.push_str("\"#\n")
     return out
 }
@@ -314,13 +320,15 @@ fn main() ! Error {
     var leaves = List<Leaf>()
     walk(doc, String(), mut leaves)
     let base = try fs.read_text(String("design/page.css")) ?? String()
+    let script = try fs.read_text(String("design/page.js")) ?? String()
+    if script.contains("\"#") { fail "design/page.js can't have \"# in it: it goes in a raw string." }
 
     let files: List<(String, String)> = [
         (String("design/generated/tokens.rs"), rust(leaves.copy())),
         (String("design/generated/Tokens.swift"), swift(leaves.copy())),
         (String("design/generated/tokens.css"), css(leaves.copy())),
         (String("design/generated/shapes.json"), json_shapes()),
-        (String("server/page_theme.calx"), page_calx(leaves.copy(), base.copy())),
+        (String("server/page_theme.calx"), page_calx(leaves.copy(), base.copy(), script.copy())),
         (String("design/generated/page.css"), page_css(leaves.copy())),
     ]
     if check {

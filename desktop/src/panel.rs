@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use wry::http::{header, Request, Response, StatusCode};
 use wry::{NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder};
 
+use crate::model::PageSize;
+
 /// A panel's files, by path, as its plugin has them.
 pub type Files = HashMap<String, Vec<u8>>;
 
@@ -60,6 +62,9 @@ const PRELUDE: &str = r#"(() => {
       }
       post(JSON.stringify({ wheel: [e.deltaX, e.deltaY, e.deltaMode, e.clientX, e.clientY] }));
     }, { passive: true, capture: true });
+    // And its size, as the script loom puts in it says it as it changes
+    // (design/page.js): how tall it is, at what width, and how wide what's drawn is.
+    Object.defineProperty(window, "__loom_tell", { value: (s) => post(JSON.stringify({ size: s, load: location.search })), configurable: false, writable: false });
     return;
   }
   const waiting = new Map();
@@ -149,6 +154,11 @@ fn prelude(origin: &str, door: bool) -> String {
     )
 }
 
+/// An agent's page's size, `[height, width, content]` in CSS pixels, as the script loom
+/// puts in it says it (design/page.js), or, for a page kept before it had one, its root's
+/// height at all of the web view's width; with which page it is (`Panel::load`).
+const PAGE_SIZE: &str = "({ size: window.__loom_size ? window.__loom_size() : [Math.ceil(document.documentElement.getBoundingClientRect().height), innerWidth, innerWidth], load: location.search })";
+
 /// A message through the door: what the panel asks the app for.
 #[derive(Debug, Clone)]
 pub struct Message {
@@ -164,6 +174,11 @@ pub struct Panel {
     /// of its place in the chat's view (`Panel::place`).
     #[cfg(target_os = "macos")]
     clip: Option<objc2::rc::Retained<objc2_app_kit::NSView>>,
+    /// What it serves, its origin and the page it opens on, for an agent's page's web
+    /// view kept for another page (`load`).
+    served: Arc<std::sync::Mutex<Arc<Files>>>,
+    origin: String,
+    entry: String,
 }
 
 /// Whether an agent's page's web view can be cut to the part of its place in the chat's
@@ -289,10 +304,14 @@ impl Panel {
         let config = mac::configuration(context.data_directory())?;
         let refused: Rc<dyn Fn(String)> = Rc::new(refused);
         let entry_path = source.entry.trim_start_matches('/').to_string();
+        // What it serves, which an agent's page's web view, kept for another page, has
+        // put in its place (`Panel::load`).
+        let served = Arc::new(std::sync::Mutex::new(source.files.clone()));
         let serve = {
-            let files = source.files.clone();
+            let files = served.clone();
             let entry_file = entry_path.split('?').next().unwrap_or("").to_string();
             move |_: wry::WebViewId, req: Request<Vec<u8>>| {
+                let files = files.lock().map(|f| f.clone()).unwrap_or_default();
                 serve(&files, &entry_file, req.uri().path())
             }
         };
@@ -331,9 +350,9 @@ impl Panel {
                     refused(format!("message from {from}"));
                     return;
                 }
-                // A page's one message: a wheel it passes on to the chat.
+                // A page's messages: a wheel it passes on to the chat, and its size.
                 if doorless {
-                    match read_wheel(req.body()) {
+                    match read_page_message(req.body()) {
                         Some(m) => door(m),
                         None => refused(String::from("message from a page")),
                     }
@@ -386,12 +405,15 @@ impl Panel {
         };
         let view = builder.build_as_child(window).map_err(|e| e.to_string())?;
         #[cfg(windows)]
-        refuse_the_rest(&view, origin, refused).map_err(|e| e.to_string())?;
+        refuse_the_rest(&view, origin.clone(), refused).map_err(|e| e.to_string())?;
         Ok(Panel {
             // An agent's page sits in the chat, and is cut to the part of it in view.
             #[cfg(target_os = "macos")]
             clip: if doorless { mac::clip(&view) } else { None },
             view,
+            served,
+            origin: origin.clone(),
+            entry: entry_path.clone(),
         })
     }
 
@@ -516,19 +538,84 @@ impl Panel {
         ));
     }
 
-    /// Asks how tall the page is, in CSS pixels, and gives it to `told`, once the
-    /// page answers.
-    pub fn measure(&self, told: impl Fn(f32) + Send + 'static) {
-        let _ = self.view.evaluate_script_with_callback(
-            // The root's own box, not its scroll height, which is never less than the
-            // web view's.
-            "Math.ceil(document.documentElement.getBoundingClientRect().height)",
-            move |said| {
-                if let Ok(h) = said.trim().trim_matches('"').parse::<f32>() {
-                    told(h);
+    /// Opens another page in an agent's page's web view, its `files`, as its `n`th: kept
+    /// for another page rather than made again, which holds the window up. The page loads
+    /// as the web view goes on drawing, and says which it is with its size (`measure`).
+    pub fn load(&self, files: Arc<Files>, n: u64) {
+        if let Ok(mut served) = self.served.lock() {
+            *served = files;
+        }
+        let _ = self
+            .view
+            .load_url(&format!("{}/{}?{n}", self.origin, self.entry));
+    }
+
+    /// Asks how big the page is (`PAGE_SIZE`), and gives it to `told`, with which page it
+    /// is, as `load` opened it (its URL's query, empty for the first), once it answers.
+    pub fn measure(&self, told: impl Fn(PageSize, String) + Send + 'static) {
+        let _ = self
+            .view
+            .evaluate_script_with_callback(PAGE_SIZE, move |said| {
+                let v: Value = serde_json::from_str(said.trim()).unwrap_or_default();
+                if let Some(s) = v.get("size").and_then(read_size) {
+                    told(s, v["load"].as_str().unwrap_or("").to_string());
                 }
-            },
-        );
+            });
+    }
+
+    /// Takes a picture of an agent's page as its web view shows it, all of its place, and
+    /// gives it to `done` as a PNG, once it's taken; nothing where a web view can't.
+    pub fn snapshot(&self, done: impl FnOnce(Vec<u8>) + 'static) {
+        #[cfg(windows)]
+        {
+            use webview2_com::CapturePreviewCompletedHandler;
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+            use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+            use windows::Win32::System::Com::STREAM_SEEK_SET;
+            use wry::WebViewExtWindows;
+            // SAFETY: WebView2's own calls, on the thread that made the web view; the
+            // stream is read once WebView2 says it has written it, on the same thread.
+            unsafe {
+                let Ok(core) = self.view.controller().CoreWebView2() else {
+                    return;
+                };
+                let Ok(stream) = CreateStreamOnHGlobal(Default::default(), true) else {
+                    return;
+                };
+                let written = stream.clone();
+                let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                    if result.is_ok() && written.Seek(0, STREAM_SEEK_SET, None).is_ok() {
+                        let mut png = Vec::new();
+                        let mut chunk = vec![0u8; 64 * 1024];
+                        loop {
+                            let mut read = 0u32;
+                            let hr = written.Read(
+                                chunk.as_mut_ptr().cast(),
+                                chunk.len() as u32,
+                                Some(&mut read),
+                            );
+                            if hr.is_err() || read == 0 {
+                                break;
+                            }
+                            png.extend_from_slice(&chunk[..read as usize]);
+                        }
+                        if !png.is_empty() {
+                            done(png);
+                        }
+                    }
+                    Ok(())
+                }));
+                let _ = core.CapturePreview(
+                    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                    &stream,
+                    &handler,
+                );
+            }
+        }
+        #[cfg(target_os = "macos")]
+        mac::snapshot(&self.view, done);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = done;
     }
 }
 
@@ -555,10 +642,20 @@ fn read_message(body: &str) -> Option<Message> {
     })
 }
 
-/// A page's wheel in `body`, `{"wheel": [dx, dy, mode, x, y]}`, as a message whose op
-/// is `wheel` and whose args are the five numbers; or none.
-fn read_wheel(body: &str) -> Option<Message> {
+/// A page's message in `body`: a wheel, `{"wheel": [dx, dy, mode, x, y]}`, or its size,
+/// `{"size": [height, width, content]}`, as a message whose op is `wheel` or `size` and
+/// whose args are its numbers; or none.
+fn read_page_message(body: &str) -> Option<Message> {
     let v: Value = serde_json::from_str(body).ok()?;
+    if let Some(size) = v.get("size") {
+        let s = read_size(size)?;
+        let load = v.get("load").and_then(Value::as_str).unwrap_or("");
+        return Some(Message {
+            id: 0,
+            op: "size".into(),
+            args: json!({"size": [s.tall, s.laid, s.wide], "load": load}),
+        });
+    }
     let w = v.get("wheel")?.as_array()?;
     let n: Vec<f64> = w.iter().map(Value::as_f64).collect::<Option<_>>()?;
     (n.len() == 5 && n.iter().all(|x| x.is_finite())).then(|| Message {
@@ -566,6 +663,20 @@ fn read_wheel(body: &str) -> Option<Message> {
         op: "wheel".into(),
         args: json!(n),
     })
+}
+
+/// A page's size, `[height, width, content]` in CSS pixels: its height and the width it's
+/// laid out at past 0, and how wide what's drawn in it is, which may be nothing.
+fn read_size(v: &Value) -> Option<PageSize> {
+    let n = v.as_array()?;
+    let at = |i: usize| n.get(i)?.as_f64().filter(|x| x.is_finite() && *x >= 0.0);
+    (n.len() == 3).then_some(())?;
+    let s = PageSize {
+        tall: at(0)? as f32,
+        laid: at(1)? as f32,
+        wide: at(2)? as f32,
+    };
+    (s.tall > 0.0 && s.laid > 0.0).then_some(s)
 }
 
 /// A file of the panel's, with the policy, or 404. Any origin may read it, as the
@@ -1008,6 +1119,49 @@ mod mac {
             NSSize::new(f(at[2]), f(at[3])),
         ));
     }
+
+    /// Takes a picture of the web view `view`, all of it, and gives it to `done` as a
+    /// PNG once WebKit has: its NSImage, turned to PNG through NSBitmapImageRep.
+    pub fn snapshot(view: &wry::WebView, done: impl FnOnce(Vec<u8>) + 'static) {
+        use objc2_foundation::NSData;
+        use wry::WebViewExtMacOS;
+        let done = RefCell::new(Some(done));
+        let block = RcBlock::new(move |image: *mut AnyObject, _error: *mut NSError| {
+            let Some(done) = done.borrow_mut().take() else {
+                return;
+            };
+            if image.is_null() {
+                return;
+            }
+            // SAFETY: AppKit's own calls, on the image WebKit gave, on the main thread.
+            let png: Option<Retained<NSData>> = unsafe {
+                let tiff: Option<Retained<NSData>> = msg_send![image, TIFFRepresentation];
+                let (Some(tiff), Some(reps), Some(dicts)) = (
+                    tiff,
+                    AnyClass::get(c"NSBitmapImageRep"),
+                    AnyClass::get(c"NSDictionary"),
+                ) else {
+                    return;
+                };
+                let rep: Option<Retained<AnyObject>> = msg_send![reps, imageRepWithData: &*tiff];
+                let Some(rep) = rep else {
+                    return;
+                };
+                let none: Retained<AnyObject> = msg_send![dicts, dictionary];
+                // NSBitmapImageFileTypePNG.
+                msg_send![&*rep, representationUsingType: 4usize, properties: &*none]
+            };
+            if let Some(png) = png {
+                done(png.to_vec());
+            }
+        });
+        let web = view.webview();
+        // SAFETY: WKWebView's own call, on the main thread; WebKit keeps the block until
+        // it calls it.
+        unsafe {
+            let _: () = msg_send![&*web, takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(), completionHandler: &*block];
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1051,11 +1205,30 @@ mod tests {
         let page = prelude("panel-a://localhost", false);
         assert!(panel.contains("if (!true) {") && page.contains("if (!false) {"));
         assert!(!page.contains("DOOR") && page.contains(r#""localStorage""#));
-        // Its one message: a wheel for the chat.
-        let w = read_wheel(r#"{"wheel":[0,120,0,40,50]}"#).unwrap();
+        assert!(
+            page.contains(r#"Object.defineProperty(window, "__loom_tell""#)
+                && page.contains("load: location.search")
+        );
+        // Its messages: a wheel for the chat, and its size.
+        let w = read_page_message(r#"{"wheel":[0,120,0,40,50]}"#).unwrap();
         assert_eq!((w.op.as_str(), w.args[1].as_f64()), ("wheel", Some(120.0)));
-        assert!(read_wheel(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());
-        assert!(read_wheel(r#"{"wheel":[0,1]}"#).is_none());
+        // With which page it is, in a web view kept for another (`Panel::load`).
+        let s = read_page_message(r#"{"size":[512,720,240],"load":"?3"}"#).unwrap();
+        assert_eq!(s.op, "size");
+        assert_eq!(s.args, json!({"size": [512.0, 720.0, 240.0], "load": "?3"}));
+        // A page with nothing drawn in it is nothing wide.
+        assert!(read_page_message(r#"{"size":[40,720,0]}"#).is_some());
+        assert!(read_page_message(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());
+        assert!(read_page_message(r#"{"wheel":[0,1]}"#).is_none());
+        // A size that isn't one: a width of nothing, as a page in a web view made with
+        // no size yet says, or not three numbers.
+        for bad in [
+            r#"{"size":[512,0,0]}"#,
+            r#"{"size":[512,720]}"#,
+            r#"{"size":"512"}"#,
+        ] {
+            assert!(read_page_message(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

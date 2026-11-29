@@ -2848,12 +2848,15 @@ pub struct FileRef {
     pub picture_dark: Option<PagePicture>,
 }
 
-/// A picture of a page: its file, and the page's width and height in CSS pixels.
+/// A picture of a page: its file, the width and height of what's drawn in the page in
+/// CSS pixels, which is the picture's size, and the width the page was laid out at, which
+/// is more than the picture's for a page narrower than its place (design/page.js).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PagePicture {
     pub file: String,
     pub width: u32,
     pub height: u32,
+    pub page_width: u32,
 }
 
 impl PagePicture {
@@ -2866,18 +2869,30 @@ impl PagePicture {
                 .map_or(0, |n| n.min(u64::from(u32::MAX)) as u32)
         };
         let (width, height) = (n("width"), n("height"));
+        // One taken before it was said is as wide as the page was laid out.
+        let page_width = n("page_width").max(width);
         (!file.is_empty() && width > 0 && height > 0).then_some(PagePicture {
             file,
             width,
             height,
+            page_width,
         })
     }
 }
 
-/// How tall a page's place in a message is before anything's known of it.
-pub const PAGE_UNKNOWN: f32 = 240.0;
-/// The share of the window a page's place takes at most; past it the page scrolls inside.
-pub const PAGE_MOST: f32 = 0.7;
+/// How big an agent's page said it is (design/page.js), in CSS pixels: how tall it is,
+/// the width it's laid out at, and how wide what's drawn in it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageSize {
+    pub tall: f32,
+    pub laid: f32,
+    pub wide: f32,
+}
+
+/// How tall a page's place in a message is before anything's known of it: a pixel, for
+/// it to be in view and its web view made, which then says its size, so it isn't drawn
+/// at a size it then leaves.
+pub const PAGE_UNKNOWN: f32 = 1.0;
 
 impl FileRef {
     fn of(v: &Value) -> FileRef {
@@ -2910,18 +2925,30 @@ impl FileRef {
         first.as_ref().or(second.as_ref())
     }
 
-    /// How tall a page's place in the message is, `width` wide, in a window `window`
-    /// tall: as tall as the page, as it said once it ran (`measured`) or as its
-    /// picture shows, at most PAGE_MOST of the window, where the page scrolls inside.
-    /// Its picture is drawn no wider than it was taken, so a narrower place makes it
-    /// shorter too.
-    pub fn page_height(&self, width: f32, measured: Option<f32>, window: f32) -> f32 {
-        let tall = match (measured, self.page_picture(false)) {
-            (Some(h), _) if h > 0.0 => h,
-            (_, Some(p)) => p.height as f32 * (width / p.width as f32).min(1.0),
-            _ => PAGE_UNKNOWN,
+    /// How big a page's place in the message is, its page laid out `room` wide: as tall
+    /// as all of the page, since it never scrolls, and as wide as what's drawn in it, at
+    /// most `room` (LOO-481). That's as the page `said` once it ran at that width, or as
+    /// its picture shows, which was laid out at the width the desktop usually gives it,
+    /// and is drawn smaller in a narrower place.
+    pub fn page_size(&self, room: f32, said: Option<PageSize>) -> (f32, f32) {
+        if let Some(s) = said.filter(|s| s.tall > 0.0) {
+            let wide = if (s.laid - room).abs() <= 1.0 {
+                s.wide
+            } else {
+                room
+            };
+            return (wide.min(room).ceil(), s.tall.ceil());
+        }
+        let Some(p) = self.page_picture(false) else {
+            return (room, PAGE_UNKNOWN);
         };
-        tall.min((window * PAGE_MOST).max(PAGE_UNKNOWN)).ceil()
+        let k = (room / p.page_width as f32).min(1.0);
+        let wide = if p.width < p.page_width {
+            p.width as f32 * k
+        } else {
+            room
+        };
+        (wide.min(room).ceil(), (p.height as f32 * k).ceil())
     }
 
     /// A picture's width and height, where the instance said them.
@@ -17470,18 +17497,41 @@ mod tests {
             page.page_picture(false).map(|p| p.file.as_str()),
             Some("p1")
         );
-        // As tall as its picture, in a window with room for it.
-        assert_eq!(page.page_height(740.0, None, 900.0), 400.0);
-        // A narrower place draws the picture narrower, and so shorter.
-        assert_eq!(page.page_height(360.0, None, 900.0), 200.0);
-        // Once it has run, as tall as it said.
-        assert_eq!(page.page_height(740.0, Some(512.4), 900.0), 513.0);
-        // At most seven tenths of the window: past that it scrolls inside.
-        assert_eq!(page.page_height(740.0, Some(2000.0), 900.0), 630.0);
-        // With no picture and no word from it yet, a place of its own.
+        // Laid out where the desktop usually draws it, its picture's size, or smaller in
+        // a narrower place; and across a wider one.
+        assert_eq!(page.page_size(720.0, None), (720.0, 400.0));
+        assert_eq!(page.page_size(360.0, None), (360.0, 200.0));
+        assert_eq!(page.page_size(900.0, None), (900.0, 400.0));
+        // Once it has run at the place's width, as big as it said, all of a tall one
+        // too: it never scrolls inside (LOO-481).
+        let said = |tall, laid, wide| Some(PageSize { tall, laid, wide });
+        assert_eq!(
+            page.page_size(740.0, said(512.4, 740.0, 740.0)),
+            (740.0, 513.0)
+        );
+        assert_eq!(
+            page.page_size(740.0, said(2000.0, 740.0, 740.0)),
+            (740.0, 2000.0)
+        );
+        // A small chart is as wide as it is; at another width than it was laid out at,
+        // its place is all of it until it says again.
+        assert_eq!(
+            page.page_size(740.0, said(120.0, 740.0, 240.5)),
+            (241.0, 120.0)
+        );
+        assert_eq!(
+            page.page_size(600.0, said(120.0, 740.0, 240.0)),
+            (600.0, 120.0)
+        );
+        // A small chart's picture: as wide as the chart, from a page laid out at 682.
+        let chart = FileRef::of(&json!({"file": "c", "mime": "text/html",
+            "picture": {"file": "p", "width": 240, "height": 120, "page_width": 682}}));
+        assert_eq!(chart.page_size(682.0, None), (240.0, 120.0));
+        assert_eq!(chart.page_size(341.0, None), (120.0, 60.0));
+        // With no picture and no word from it yet, a pixel, until it says its size.
         let bare = FileRef::of(&json!({"file": "cd34", "name": "x.html", "mime": "text/html"}));
         assert!(bare.picture.is_none() && bare.page_picture(false).is_none());
-        assert_eq!(bare.page_height(740.0, None, 900.0), PAGE_UNKNOWN);
+        assert_eq!(bare.page_size(740.0, None), (740.0, PAGE_UNKNOWN));
         // A picture missing its size isn't one.
         let odd = FileRef::of(
             &json!({"file": "x", "mime": "text/html", "picture": {"file": "p", "width": 0, "height": 10}}),

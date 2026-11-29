@@ -2236,11 +2236,15 @@ const ANSWER_FILE_CLOCK_MS: i64 = 50
 // How many screenshots an agent took are kept for attach_files, the newest.
 const SHOTS_KEPT: usize = 10
 
-// How wide a picture of an agent's page is taken, in CSS pixels: about the chat
-// column's width (PLAN.md, "Pages in the chat").
-const PAGE_WIDTH: i64 = 720
-// And of one placed beside its words (server/placing.calx), about as wide as it shows.
-const PAGE_BESIDE_WIDTH: i64 = 320
+// How wide a picture of an agent's page is taken, in CSS pixels: as wide as the
+// desktop draws the page across a message in its column at its usual width (740), so
+// the picture is laid out as the page will be, and the place the desktop keeps from it
+// is as tall as the page turns out (PLAN.md, "Pages in the chat"; LOO-481).
+const PAGE_WIDTH: i64 = 682
+// And of one placed inside its words, in their bubble, or beside them
+// (server/placing.calx).
+const PAGE_INSIDE_WIDTH: i64 = 644
+const PAGE_BESIDE_WIDTH: i64 = 306
 
 // Whether a file of this name is one an agent makes for its person, which its answer
 // naming it attaches: a picture, a PDF, an Office document, a table, text, sound or
@@ -4136,7 +4140,7 @@ impl Instance {
                             if let err(e) = i.page_shot_taken(shot, answer.copy()) { eprintln("loom: a picture of a page: {e}") }
                             continue
                         }
-                        let given = without(without(answer, "loom_width"), "loom_height")
+                        let given = without(without(without(answer, "loom_width"), "loom_height"), "loom_laid")
                         // A page on a site with notes tied to it: the agent is shown them, once a visit;
                         // and what it should know of secrets there.
                         // A picture of the page is kept, for attach_files.
@@ -4406,8 +4410,8 @@ impl Instance {
         if let why = try i.start_browser(shot.g.copy(), agent.copy(), hosts_of(agent) != none) { return some(why) }
         let key = "{shot.g.user}/{shot.g.agent}"
         let call = try i.store.new_id("bc")
-        let width = if shot.fit == "beside" { PAGE_BESIDE_WIDTH } else { PAGE_WIDTH }
-        let args = Obj.new().s("html", shot.html.copy()).i("width", width).i("height", 40).b("full_page", true).s("scheme", String(scheme)).i("scale", 2).done()
+        let width = if shot.fit == "beside" { PAGE_BESIDE_WIDTH } else if shot.fit == "inside" { PAGE_INSIDE_WIDTH } else { PAGE_WIDTH }
+        let args = Obj.new().s("html", shot.html.copy()).i("width", width).i("height", 40).b("full_page", true).s("scheme", String(scheme)).i("scale", 2).b("loom_fit", true).done()
         i.page_shots.insert(call.copy(), shot)
         if let b = mut i.browsers.find(key) {
             b.busy += 1
@@ -4432,8 +4436,10 @@ impl Instance {
                 if data.len() == 0 { continue }
                 let w = int_at(said.copy(), "loom_width") ?? PAGE_WIDTH
                 let h = int_at(said.copy(), "loom_height") ?? 0
+                // The width it was laid out at, where what's drawn in it is narrower.
+                let laid = int_at(said.copy(), "loom_laid") ?? w
                 let kept = try i.agent_file(shot.g.user.copy(), "{safe_name(shot.title.copy())}.jpg", String("image/jpeg"), data)
-                picture = Obj.new().s("file", str_at(kept, "file") ?? String()).i("width", w).i("height", h).done()
+                picture = Obj.new().s("file", str_at(kept, "file") ?? String()).i("width", w).i("height", h).i("page_width", laid).done()
             }
         }
         if picture == Json.Null { eprintln("loom: no picture of a page: {cut_short("{said}", 300)}") }
