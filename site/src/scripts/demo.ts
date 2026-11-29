@@ -1139,12 +1139,16 @@ export function play(app: HTMLElement) {
 			steps: reply.querySelector<HTMLElement>('[data-steps]'),
 		};
 	});
-	/** A reply's steps as its line shows them: the `n`th going now in plain words, shimmering,
-	 * with its number; or, with none, done, "Took N steps", which opens. */
+	/** A reply's steps as its line shows them: the `n`th going now in the agent's own line after
+	 * its kind's icon, shimmering, with its number; or, with none, done, "Took N steps", which
+	 * opens. */
 	const stepsAt = (at: HTMLElement, n?: number) => {
 		const all = [...at.querySelectorAll<HTMLElement>('.step')];
 		const line = at.querySelector<HTMLElement>('[data-steps-line]')!;
 		at.classList.toggle('working', n !== undefined);
+		const icon = at.querySelector<HTMLElement>('[data-steps-icon]')!;
+		icon.querySelector('svg')!.innerHTML = n === undefined ? '' : all[n - 1].querySelector('.step-icon')!.innerHTML;
+		icon.hidden = n === undefined;
 		at.querySelector('[data-steps-words]')!.textContent =
 			n === undefined ? `Took ${all.length} steps` : `${all[n - 1].dataset.doing}…`;
 		at.querySelector('[data-steps-count]')!.textContent = n === undefined ? '' : `step ${n}`;

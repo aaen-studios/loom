@@ -391,11 +391,18 @@ gpui_kit::assets::icon_assets!(
         Cloud,
         TextAlignStart,
         MicOff,
-        // The Secrets page's kinds, and a first use in a command.
+        // The Secrets page's kinds; a first use in a command takes Terminal, below.
         Key,
         CreditCard,
         StickyNote,
-        Terminal
+        // A reply's steps: the kinds the others here don't draw (app.rs, step_ico).
+        Terminal,
+        Code,
+        Mail,
+        FilePen,
+        NotebookPen,
+        AudioLines,
+        Wrench
     ]
 );
 

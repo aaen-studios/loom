@@ -3,12 +3,16 @@ module server.steps
 // A tool call in plain words (PLAN.md, "One answer at the end"): what it's
 // doing, for the line a turn shows while it works ("Checking the VPS's
 // Tailscale setup"), and what it did, for the list its steps fold to once it's
-// done ("Checked the VPS's Tailscale setup"). The words come from the agent's
-// own sentence just before the call, where it said what it's about to do, or
-// else from the call's title when that says what it does, or a template for
-// the tool. No model is asked, so they cost nothing and keep nothing waiting.
+// done ("Checked the VPS's Tailscale setup"), with the kind of step it is, for
+// the icon the apps draw before them. The words are the agent's own line for
+// the step where it wrote one: the call's title, the tool's own description
+// (Claude's for a shell command) or the `doing` loom's own tools take. Without
+// one, they come from the agent's sentence just before the call, where it said
+// what it's about to do, or else from the call's title when that says what it
+// does, or a template for the tool. No model is asked, so they cost nothing
+// and keep nothing waiting.
 import std.json.{Json}
-import shared.obj.{Obj, str_at}
+import shared.obj.{Obj, at, str_at}
 
 pub struct Words {
     pub doing: String
@@ -17,7 +21,27 @@ pub struct Words {
     // the one sentence that said so: the apps leave those words out of the steps,
     // since the step says them.
     pub said: bool
+    // The kind of step, for its icon: `command`, `script`, `web`, `device`,
+    // `mail` and the rest (KINDS).
+    pub icon: String
 }
+
+// Every kind of step, as `icon` names them.
+pub const KINDS: str = "command script web page device mail calendar file edit delete search board thread agent memory skill plan table voice notify routine plugin connect think tool"
+
+// The kind of step each tool is, by name: loom's own, and the agent programs'
+// built-in ones. loom's browser_ tools are all `web`.
+const ICONS: str = "run_code:script|search_tools:search|use_device:device|list_devices:device|run_command:command|list_commands:command|show_card:page|html_render:page|html_preview:web|draft_message:mail|attach_files:file|message_agent:agent|hand_off:agent|list_agents:agent|create_agent:agent|update_agent:agent|delete_agent:agent|edit_instructions:agent|list_acp_agents:agent|set_permission:agent|start_task:agent|search_messages:search|list_skills:skill|read_skill:skill|save_skill:skill|propose_skill:skill|skill_failed:skill|fix_skill:skill|delete_skill:skill|propose_note:memory|remember:memory|recall:memory|forget:memory|update_profile:memory|notify:notify|say:voice|voice_settings:voice|voice_setup:voice|schedule:routine|list_routines:routine|status_since:routine|delete_routine:routine|routine_post:routine|routine_quiet:routine|routine_failed:routine|pause_routine:routine|list_plugins:plugin|read_plugin:plugin|save_plugin:plugin|delete_plugin:plugin|list_tables:table|create_table:table|write_rows:table|query_rows:table|delete_rows:table|drop_table:table|add_server:connect|install_server:connect|add_mcp_server:connect|spool_connect:connect|move_instance:connect|t3_answer:thread|create_threads:thread|delegate_task:thread|Bash:command|BashOutput:command|KillShell:command|Read:file|NotebookRead:file|LS:file|Write:edit|Edit:edit|MultiEdit:edit|NotebookEdit:edit|Grep:search|Glob:search|WebSearch:search|WebFetch:web|TodoWrite:plan|ExitPlanMode:plan|Task:agent|Agent:agent|Skill:skill"
+
+// Acta's tools, whose steps are the board's wherever its server is.
+const ACTA: str = "create_tasks create_task update_task update_tasks get_task get_tasks list_tasks search_tasks add_comment edit_comment get_board list_boards"
+
+// Titles loom gives a call that has none (server/acp.calx, tool_title), which
+// aren't the agent's own line.
+const MADE: str = "Run a command|Search|Fetch a page|Think|Use a tool|Read a file|Edit a file|Delete a file|Move a file"
+
+// Marks that a command, a path, a file or code has in it, and a line of words doesn't.
+const NOT_WORDS: str = "/ \\ ` = | $ \{ \} < > * ~ _ && :: \" #"
 
 // The most bytes of a step's words, cut at a word with "…".
 const MOST: usize = 80
@@ -33,29 +57,197 @@ const THEN: str = " and then | then |, then |; |, and | and also "
 // Verbs that follow an intent but aren't a step.
 const NOT_STEPS: str = "know|be|have|do|try|summarize|explain|answer|reply|respond"
 
-// Verbs a title starts with when it says what the call does ("Read notes.md").
-const VERBS: str = "add apply archive ask build bump call capture change check choose clean clear click clone close commit compare compile configure connect convert copy count create delete deploy describe diff disable download draw edit enable explore export extract fetch fill find fix format generate get go grep hold import inspect install kill launch list load log look make mark measure merge message move navigate note open parse pick pin ping post prepare print probe pull push query read rebase record remove rename render replace reply reset resolve restart restore revert review rewrite run save scan schedule scroll search see select send set show sign sort start stop submit summarize switch take test think trace try turn type undo unzip update upload use validate verify view visit wait watch write zip"
+// Verbs a title starts with when it says what the call does ("Read notes.md"),
+// and an agent's own line for a step ("Pull the board's open cards").
+const VERBS: str = "add adjust analyse analyze answer apply archive arrange ask attach back book boot browse build bump buy calculate call cancel capture change check choose clean clear click clone close collect commit compare compile compress configure confirm connect convert copy count crop debug decide delete deploy describe design diff disable download draft drag draw drop edit email enable estimate explore export extract fetch figure fill filter find finish fix flag format forward gather generate get go grab grep group hold import inspect install invite join keep kill label launch lint list load log look make map mark match measure merge message mount move mute name navigate note open order organise organize pack parse pause pay pick pin ping plan play plot post prepare press price print probe profile publish pull push put query rank rate read reboot rebase record refresh reload remind remove rename render reorder repair replace reply report reset resize resolve restart restore resume retry revert review rewrite rotate run save scale scan schedule score scroll search see select send set share ship show shrink sign skip sort spell split start stop study submit sum summarise summarize swap swipe switch sync tag take tally tap tell test text think tidy time total trace track translate trim try turn tweak type undo unpack unzip update upload use validate verify view visit wait wake walk watch weigh word work wrap write zip zoom"
 
 // Verbs whose last letter doubles before -ing and -ed, beyond those the rule finds.
-const DOUBLED: str = "commit submit begin rerun unzip refer permit omit forget upset reset admit regret control quit"
+const DOUBLED: str = "commit submit debug begin rerun unzip refer permit omit forget upset reset admit regret control quit"
 
 // Past tenses that don't end in -ed.
-const PAST: str = "be:was begin:began bring:brought build:built buy:bought catch:caught choose:chose come:came cut:cut dig:dug do:did draw:drew feed:fed feel:felt find:found forget:forgot get:got give:gave go:went hang:hung have:had hear:heard hide:hid hit:hit hold:held keep:kept know:knew lay:laid lead:led leave:left let:let lose:lost make:made mean:meant meet:met pay:paid put:put read:read rebuild:rebuilt redo:redid rerun:reran reset:reset rewrite:rewrote run:ran say:said see:saw seek:sought sell:sold send:sent set:set shut:shut sit:sat speak:spoke spend:spent split:split stand:stood stick:stuck take:took teach:taught tell:told think:thought throw:threw understand:understood undo:undid upset:upset win:won write:wrote"
+const PAST: str = "be:was begin:began bring:brought build:built buy:bought catch:caught choose:chose come:came cut:cut dig:dug do:did draw:drew feed:fed feel:felt find:found forget:forgot get:got give:gave go:went hang:hung have:had hear:heard hide:hid hit:hit hold:held keep:kept know:knew lay:laid lead:led leave:left let:let lose:lost make:made mean:meant meet:met pay:paid put:put read:read rebuild:rebuilt redo:redid rerun:reran reset:reset rewrite:rewrote run:ran say:said see:saw seek:sought sell:sold send:sent set:set shut:shut sit:sat speak:spoke spend:spent split:split stand:stood stick:stuck take:took teach:taught tell:told think:thought throw:threw understand:understood undo:undid upset:upset wake:woke win:won write:wrote shrink:shrank"
 
 // Templates for tools with names that say little: loom's own, Acta's, T3's
 // and the agent programs' built-in ones, by name.
 const TEMPLATES: str = "run_code:Run a script|search_tools:Look for a tool|run_with_secrets:Run a command with a secret|fetch_with_secrets:Call an API with a secret|ask_secret:Ask you for a secret|list_secrets:List your secrets|use_device:Use a device|list_devices:List the devices|run_command:Run a command|screenshot:Take a screenshot|read_clipboard:Read the clipboard|write_clipboard:Copy to the clipboard|show_card:Show a card|message_agent:Message another agent|propose_note:Note something to remember|skill_failed:Note a skill that failed|fix_skill:Fix a skill|say:Say a short update|attach_files:Attach files|install_loom:Install loom|create_tasks:Make an Acta card|create_task:Make an Acta card|update_task:Update an Acta card|update_tasks:Update Acta cards|get_task:Read an Acta card|list_tasks:Look at the Acta board|search_tasks:Search Acta|add_comment:Comment on an Acta card|edit_comment:Edit a comment on Acta|get_board:Look at the Acta board|list_boards:List the Acta boards|t3_thread_launch:Start a T3 thread|create_threads:Start T3 threads|t3_thread_send:Message a T3 thread|t3_thread_read:Read a T3 thread|t3_thread_list:List the T3 threads|delegate_task:Hand a task to another agent|WebSearch:Search the web|WebFetch:Read a web page|Grep:Search the files|Glob:Look for files|TodoWrite:Update the plan|NotebookEdit:Edit a notebook|Bash:Run a command|Read:Read a file|Write:Write a file|Edit:Edit a file|Task:Hand work to a subagent|Agent:Hand work to a subagent"
 
-// The words for a tool call: `said` is the agent's words just before it (""
-// for none), `title` its title, `name` the tool's name ("" for none), `kind`
-// its kind (`read`, `execute`…), and `input` its arguments.
+// The words for a tool call, and its kind of step: `said` is the agent's words
+// just before it ("" for none), `title` its title, `name` the tool's name (""
+// for none), `kind` its kind (`read`, `execute`…), and `input` its arguments.
 pub fn words(said: String, title: String, name: String, kind: String, input: Json) -> Words {
+    var out = worded(said, title.copy(), name.copy(), kind.copy(), input)
+    out.icon = icon_of(title, name, kind)
+    return out
+}
+
+fn worded(said: String, title: String, name: String, kind: String, input: Json) -> Words {
+    if let w = own_line(title.copy(), name.copy(), input.copy()) { return w }
     if let w = from_said(said.copy()) {
         var out = w
         out.said = one_sentence(said)
         return out
     }
     return conjugated(imperative(title, name, kind, input))
+}
+
+// The agent's own short line for the step, where it wrote one: the call's
+// title, where that's a line of words that starts with what it does ("Check
+// the train times to Voss"), not a command, a path or a tool's name; the
+// tool's own description, for a program's own tool (Claude writes one for each
+// shell command), not an MCP tool's argument of that name; or the `doing`
+// loom's own tools take (shared/tools.calx).
+fn own_line(title: String, name: String, input: Json) -> Words? {
+    let t = title.trim()
+    let tool = name_of(title.copy(), name.copy())
+    let mcp = is_mcp(title.copy())
+    if not mcp and t != tool and not made(t.copy()) and wordy(t.copy()) and opens_with_verb(t.copy()) { return some(as_line(t.copy())) }
+    if not mcp {
+        let described = line_of(str_at(input.copy(), "description") ?? String())
+        if described.len() > 0 { return some(as_line(described)) }
+    }
+    let doing = line_of(str_at(input.copy(), "doing") ?? str_at(at(input, "arguments"), "doing") ?? String())
+    if doing.len() > 0 { return some(as_line(doing)) }
+    return none
+}
+
+fn made(title: String) -> bool {
+    for m in MADE.split("|") {
+        if m == title { return true }
+    }
+    return false
+}
+
+// Whether `t` is a line of words, with none of the marks a command, a path or
+// code has, and no dot inside a word, as a file's or a site's name has.
+fn wordy(t: String) -> bool {
+    for mark in NOT_WORDS.split(" ") {
+        if t.contains(mark) { return false }
+    }
+    if t.contains(" -") { return false }
+    var k: usize = 1
+    while k + 1 < t.len() {
+        if t.byte_at(k) == 46 and alpha(t.byte_at(k - 1)) and alpha(t.byte_at(k + 1)) { return false }
+        k += 1
+    }
+    return true
+}
+
+fn alpha(b: u8) -> bool {
+    return (b >= 97 and b <= 122) or (b >= 65 and b <= 90)
+}
+
+// Whether `t` starts with a verb loom knows: "Check…", "Checking…" or "Checks…".
+fn opens_with_verb(t: String) -> bool {
+    let (first, _) = t.split_once(" ") ?? (t.copy(), String())
+    let low = first.to_lower_root()
+    return is_verb(low.copy()) or third_person(low.copy()) != none or from_ing(low) != none
+}
+
+// The first line of `text` with words on it, without marks that aren't words
+// and the stop at its end.
+fn line_of(text: String) -> String {
+    for l in text.lines() {
+        var t = l.replace("**", "").replace("`", "").trim().copy()
+        while t.ends_with(".") or t.ends_with("…") or t.ends_with(":") {
+            t = if t.ends_with("…") { t[..t.len() - 3].trim_end().copy() } else { t[..t.len() - 1].trim_end().copy() }
+        }
+        if t.len() > 0 { return t }
+    }
+    return String()
+}
+
+// A line the agent wrote for its step, in both tenses: "Check the train times"
+// and "Checking the train times" are each "Checking the train times" while it
+// runs and "Checked the train times" once it's done. A line that starts some
+// other way is shown as it is, both times.
+fn as_line(line: String) -> Words {
+    let l = cut(line.trim().copy())
+    let (first, rest) = l.split_once(" ") ?? (l.copy(), String())
+    let low = first.to_lower_root()
+    if letters(low.copy()) {
+        if is_verb(low.copy()) { return both(low, rest.copy()) }
+        if let base = third_person(low.copy()) { return both(base, rest.copy()) }
+        if low.ends_with("ing") and low.len() >= 5 {
+            let tail = if rest.len() > 0 { " {rest}" } else { String() }
+            return Words { doing: capital(l.copy()), did: cut("{capital(past_of_ing(low))}{tail}"), said: false, icon: String() }
+        }
+    }
+    return Words { doing: capital(l.copy()), did: capital(l), said: false, icon: String() }
+}
+
+// A verb loom knows from its -s form: "lists" is "list", "fetches" "fetch",
+// "tallies" "tally".
+fn third_person(word: String) -> String? {
+    let n = word.len()
+    if n > 3 and word.ends_with("ies") {
+        let base = "{word[..n - 3]}y"
+        if is_verb(base.copy()) { return some(base) }
+    }
+    if n > 2 and word.ends_with("es") {
+        let base = word[..n - 2].copy()
+        if is_verb(base.copy()) { return some(base) }
+    }
+    if n > 1 and word.ends_with("s") {
+        let base = word[..n - 1].copy()
+        if is_verb(base.copy()) { return some(base) }
+    }
+    return none
+}
+
+// The past of a verb's -ing form, whether loom knows the verb or not:
+// "checking" is "checked", "tallying" "tallied", "writing" "wrote".
+fn past_of_ing(word: String) -> String {
+    if let base = from_ing(word.copy()) { return past(base) }
+    let stem = word[..word.len() - 3].copy()
+    let n = stem.len()
+    let single = if n > 2 and stem.byte_at(n - 1) == stem.byte_at(n - 2) { stem[..n - 1].copy() } else { stem.copy() }
+    for v in [stem.copy(), "{stem}e", single] {
+        if let p = irregular(v) { return p }
+    }
+    if n > 1 and stem.ends_with("y") and not vowel(stem.byte_at(n - 2)) { return "{stem[..n - 1]}ied" }
+    return "{stem}ed"
+}
+
+// The kind of step a call is, for the icon the apps draw before its words
+// (KINDS): by its tool (loom's own, Acta's, T3's and the agent programs'
+// built-in ones), by what its MCP server or tool is for (mail, a calendar, a
+// browser), or by the call's kind.
+pub fn icon_of(title: String, name: String, kind: String) -> String {
+    let tool = name_of(title.copy(), name.copy())
+    let server = if let (s, _) = mcp_parts(title.copy()) { s } else if let (s, _) = mcp_parts(name.copy()) { s } else { String() }
+    if tool.starts_with("browser_") { return String("web") }
+    if tool.len() > 0 {
+        for entry in ICONS.split("|") {
+            if let (named, icon) = entry.split_once(":") {
+                if named == tool { return icon.copy() }
+            }
+        }
+    }
+    let low = server.to_lower_root()
+    if low == "acta" or (tool.len() > 0 and " {ACTA} ".contains(" {tool} ")) { return String("board") }
+    if low.starts_with("t3") or tool.starts_with("t3_") { return String("thread") }
+    let named = "{low} {tool.to_lower_root()}"
+    for w in ["mail", "inbox", "outlook"] {
+        if named.contains(w) { return String("mail") }
+    }
+    if named.contains("calendar") or tool.ends_with("_event") or tool.ends_with("_events") { return String("calendar") }
+    for w in ["browser", "playwright", "puppeteer"] {
+        if named.contains(w) { return String("web") }
+    }
+    if kind == "read" { return String("file") }
+    if kind == "edit" or kind == "move" { return String("edit") }
+    if kind == "delete" { return String("delete") }
+    if kind == "search" { return String("search") }
+    if kind == "execute" { return String("command") }
+    if kind == "fetch" { return String("web") }
+    if kind == "think" { return String("think") }
+    return String("tool")
+}
+
+// Whether a tool's name or a call's title is an MCP tool's, as agent programs
+// name them: "mcp__acta__get_task", "acta: get_task" or "acta - get_task (MCP)".
+pub fn is_mcp(text: String) -> bool {
+    return mcp_parts(text) != none
 }
 
 // The tool's name to show beside its step: as its program names it, or else
@@ -135,8 +327,8 @@ fn last_sentence(said: String) -> String {
     }
     var start: usize = 0
     for stop in [". ", "! ", "? ", ": "] {
-        if let at = body.find_last(stop) {
-            if at + stop.len() > start { start = at + stop.len() }
+        if let found = body.find_last(stop) {
+            if found + stop.len() > start { start = found + stop.len() }
         }
     }
     return body[start..].trim().copy()
@@ -219,8 +411,8 @@ fn from_said(said: String) -> Words? {
 fn step_end(tail: String) -> String {
     var end = tail.len()
     for t in THEN.split("|") {
-        if let at = tail.find(t) {
-            if at < end { end = at }
+        if let found = tail.find(t) {
+            if found < end { end = found }
         }
     }
     return tail[..end].trim().copy()
@@ -289,13 +481,13 @@ fn conjugated(order: String) -> Words {
     let o = order.trim()
     let (verb, tail) = o.split_once(" ") ?? (o.copy(), String())
     let v = verb.to_lower_root()
-    if not letters(v.copy()) { return Words { doing: cut(o.copy()), did: cut(o.copy()), said: false } }
+    if not letters(v.copy()) { return Words { doing: cut(o.copy()), did: cut(o.copy()), said: false, icon: String() } }
     return both(v, tail.copy())
 }
 
 fn both(verb: String, tail: String) -> Words {
     let rest = if tail.len() > 0 { " {tail}" } else { String() }
-    return Words { doing: cut("{capital(ing(verb.copy()))}{rest}"), did: cut("{capital(past(verb))}{rest}"), said: false }
+    return Words { doing: cut("{capital(ing(verb.copy()))}{rest}"), did: cut("{capital(past(verb))}{rest}"), said: false, icon: String() }
 }
 
 fn capital(word: String) -> String {
@@ -352,12 +544,18 @@ fn ing(v: String) -> String {
     return "{v}ing"
 }
 
-fn past(v: String) -> String {
+// The past of a verb that doesn't end in -ed, from PAST.
+fn irregular(v: String) -> String? {
     for pair in PAST.split(" ") {
         if let (a, b) = pair.split_once(":") {
-            if a == v { return b.copy() }
+            if a == v { return some(b.copy()) }
         }
     }
+    return none
+}
+
+fn past(v: String) -> String {
+    if let p = irregular(v.copy()) { return p }
     let n = v.len()
     if v.ends_with("e") { return "{v}d" }
     if n > 1 and v.ends_with("y") and not vowel(v.byte_at(n - 2)) { return "{v[..n - 1]}ied" }
@@ -446,6 +644,51 @@ fn a_tool_with_a_bare_name_takes_its_template() {
     assert(k.doing == "Running a command" and k.did == "Ran a command")
     let n = words(String(), String(), String(), String(), Json.Null)
     assert(n.doing == "Using a tool" and n.did == "Used a tool")
+}
+
+@test
+fn the_agents_own_line_is_the_step() {
+    // The call's title, where it's a line of words: before the sentence ahead of it.
+    let t = words(String("Let me look at the trains."), String("Check train times from Oslo to Voss"), String("Task"), String("think"), Json.Null)
+    assert(t.doing == "Checking train times from Oslo to Voss" and t.did == "Checked train times from Oslo to Voss" and not t.said)
+    // A shell command's description, as Claude writes one, also with a verb loom
+    // doesn't know, and loom's own `doing`, written as it's going on.
+    let d = words(String(), String("curl -s https://api.entur.io"), String("Bash"), String("execute"), Obj.new().s("command", String("curl -s https://api.entur.io")).s("description", String("Curl the Entur API for trains to Voss.")).done())
+    assert(d.doing == "Curl the Entur API for trains to Voss" and d.did == "Curl the Entur API for trains to Voss", d.doing)
+    let s = words(String("Now let me compare them."), String("mcp__loom__run_code"), String(), String("other"), Obj.new().s("code", String("return 1")).s("doing", String("Comparing the three cabins by price and distance")).done())
+    assert(s.doing == "Comparing the three cabins by price and distance" and s.did == "Compared the three cabins by price and distance" and not s.said)
+    let y = words(String(), String("mcp__loom__use_device"), String(), String("other"), Obj.new().s("doing", String("Tallying the votes on your phone")).done())
+    assert(y.doing == "Tallying the votes on your phone" and y.did == "Tallied the votes on your phone", y.did)
+    let w = words(String(), String("mcp__loom__browser_open"), String(), String("other"), Obj.new().s("doing", String("Looks up Fjellro Cabin's free nights")).done())
+    assert(w.doing == "Looking up Fjellro Cabin's free nights" and w.did == "Looked up Fjellro Cabin's free nights")
+    // An MCP tool's argument named description isn't the step's.
+    let a = words(String(), String("mcp__acta__update_task"), String(), String("other"), Obj.new().s("description", String("## Decided\nC.")).done())
+    assert(a.doing == "Updating an Acta card")
+    // A command, a path and a tool's name aren't lines, nor a title loom made.
+    for title in ["find . -name notes", "Read notes.md", "Fetch https://loom.rip", "get_task"] {
+        assert(words(String("Let me check the notes."), String(title), String(), String("read"), Json.Null).doing == "Checking the notes", title)
+    }
+    assert(words(String("Let me check the disk."), String("Run a command"), String(), String("execute"), Json.Null).doing == "Checking the disk")
+}
+
+@test
+fn each_step_has_a_kind() {
+    let kind = |title: str, name: str, k: str| words(String(), String(title), String(name), String(k), Json.Null).icon
+    assert(kind("ls", "Bash", "execute") == "command")
+    assert(kind("mcp__loom__run_code", "", "other") == "script")
+    assert(kind("mcp__loom__browser_click", "", "other") == "web")
+    assert(kind("loom: use_device", "", "other") == "device")
+    assert(kind("mcp__gmail__search_threads", "", "other") == "mail")
+    assert(kind("mcp__acta__get_task", "", "other") == "board")
+    assert(kind("mcp__t3-vps__t3_thread_read", "", "other") == "thread")
+    assert(kind("mcp__google__create_event", "", "other") == "calendar")
+    assert(kind("Read notes.md", "Read", "read") == "file")
+    assert(kind("Edit notes.md", "", "edit") == "edit")
+    assert(kind("Fetch https://loom.rip", "WebFetch", "fetch") == "web")
+    assert(kind("mcp__weather__forecast", "", "other") == "tool")
+    for k in [kind("Task", "Task", "think"), kind("", "", "")] {
+        assert(" {KINDS} ".contains(" {k} "), k)
+    }
 }
 
 @test

@@ -61,6 +61,20 @@ import Testing
         #expect(Tool(call: "t_2", run: "r_1", title: "ls", status: nil).didWords == "ls")
     }
 
+    @Test func aStepShowsTheAgentsOwnLineAfterItsKind() {
+        let command = Tool(call: "t_1", run: "r_1", title: "Check train times from Oslo to Voss", status: "done", name: "Bash", doing: "Checking train times from Oslo to Voss", did: "Checked train times from Oslo to Voss", icon: "command")
+        let script = Tool(call: "t_2", run: "r_1", title: "mcp__loom__run_code", status: nil, name: "run_code", doing: "Comparing the three cabins by price and distance", did: "Compared the three cabins by price and distance", icon: "script")
+        // While it runs, the line is the call it's on, after its kind's icon.
+        let running = reply([tool("t_1"), tool("t_2")], live: true)
+        #expect(parts(running, tools: [command, script]) == [.fold(words: "Comparing the three cabins by price and distance…", icon: "script", working: true, parts: [.tools([0, 1])])])
+        // Words, and thinking, have none.
+        let words = reply([tool("t_1"), .text("text", "Two cabins are free.")], live: true)
+        #expect(parts(words, tools: [command, script]) == [.fold(words: "Two cabins are free.", working: true, parts: [.tools([0]), .words([1])])])
+        // Each kind has its symbol, and one loom doesn't know a wrench.
+        #expect(stepSymbol("command") == "terminal" && stepSymbol("device") == "iphone" && stepSymbol("web") == "globe")
+        #expect(stepSymbol("something new") == "wrench.adjustable")
+    }
+
     @Test func aTurnCutShortKeepsAllInView() {
         let m = reply([.text("thought", "Which run?"), .text("text", "Checking.")], status: "failed")
         #expect(parts(m, tools: []) == [.block(0), .words([1])])
@@ -77,6 +91,37 @@ import Testing
     @Test func picturesTogetherAreOneFan() {
         let m = reply([.text("text", "Here they are."), picture("a"), picture("b"), picture("c")])
         #expect(parts(m, tools: []) == [.words([0]), .pictures([1, 2, 3])])
+    }
+
+    /// A file block as a finished reply has it, placed with `fit`, and a piece of the
+    /// answer cut around what's placed in it (PLAN.md, "Where things go in a reply").
+    func fitted(_ name: String, _ fit: Fit, mime: String = "image/png") -> Block {
+        var b = picture(name, mime: mime)
+        b.fit = fit
+        return b
+    }
+
+    func piece(_ text: String) -> Block {
+        var b = Block.text("text", text)
+        b.answer = true
+        return b
+    }
+
+    @Test func placedFilesSitInsideOrBesideTheWords() {
+        var m = reply([piece("A weekend that works."), fitted("Voss weather.html", .inside, mime: "text/html"), piece("Saturday looks dry."), fitted("voss.png", .beside), piece("Sunday rains.")])
+        #expect(parts(m, tools: []) == [.held([0, 1, 2]), .beside(item: 3, words: [4])])
+        #expect(parts(m, tools: [])[0].words(m) == [0, 2])
+        // With no words after it, beside those before it.
+        m.blocks = [piece("One."), piece("Two."), fitted("a.png", .beside)]
+        #expect(parts(m, tools: []) == [.beside(item: 2, words: [0, 1])])
+        // Inside or beside no words at all, it's on its own, as one across is.
+        m.blocks = [fitted("p.html", .inside, mime: "text/html"), fitted("a.png", .beside)]
+        #expect(parts(m, tools: []) == [.block(0), .block(1)])
+        // Pictures inside or beside words aren't in a fan with those across.
+        m.blocks = [picture("a"), fitted("b", .inside), picture("c")]
+        #expect(parts(m, tools: []) == [.block(0), .block(1), .block(2)])
+        #expect(Block.of(["kind": "file", "file": "aa", "name": "a.png", "mime": "image/png", "fit": "beside"]).fit == .beside)
+        #expect(Block.of(["kind": "text", "text": "One.", "answer": true]).answer)
     }
 
     @Test func aPersonsFilesGoAboveTheirWordsWithPicturesAsOneFan() {

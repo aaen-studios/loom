@@ -28,10 +28,13 @@ pub fn sheet(style: String) -> String {
 }
 
 // `html` with loom's sheet first in it: in its head, after the doctype and the html
-// tag where it has them, so the page keeps its mode and its own CSS comes after.
+// tag where it has them, so its own CSS comes after. One with no doctype, as a page an
+// agent writes as a fragment, gets one first: in quirks mode its root is as tall as the
+// web view it's in, so a short page would never say it's shorter than that.
 pub fn themed(html: String, style: String) -> String {
     let tag = "<style data-loom>\n{sheet(style)}</style>\n"
     let lower = html.to_lower_root()
+    let doctype = if lower.trim_start().starts_with("<!doctype") { "" } else { "<!doctype html>" }
     var at: usize = 0
     for open in ["<head", "<html", "<!doctype"] {
         if let k = lower.find(open) {
@@ -41,7 +44,7 @@ pub fn themed(html: String, style: String) -> String {
             }
         }
     }
-    return "{html[..at]}{tag}{html[at..]}"
+    return "{doctype}{html[..at]}{tag}{html[at..]}"
 }
 
 @test
@@ -50,12 +53,14 @@ fn a_page_gets_loom_first() {
     assert(full.starts_with(#"<!DOCTYPE html><html lang="en"><head><style data-loom>"#))
     assert((full.find("<style data-loom>") ?? 0) < (full.find("color: red") ?? 0))
     assert(full.contains("@layer loom") and full.contains("--background: #ffffff;") and full.contains("[data-loom-theme=\"dark\"]"))
-    // A fragment gets it first; a page with only a doctype, after it.
-    assert(themed(String("<h1>Hi</h1>"), String("loom")).starts_with("<style data-loom>"))
+    // A fragment gets a doctype, then it; a page with only a doctype, after it.
+    assert(themed(String("<h1>Hi</h1>"), String("loom")).starts_with("<!doctype html><style data-loom>"))
     let bare = themed(String("<!doctype html>\n<p>x</p>"), String("loom"))
     assert(bare.starts_with("<!doctype html><style data-loom>") and bare.ends_with("</style>\n\n<p>x</p>"))
-    // Without loom's look: the variables, not the base sheet.
+    // Without loom's look: the variables, not the base sheet. An html tag with no
+    // doctype gets one too.
     let plain = themed(String(#"<html><body style="background: #123">x</body></html>"#), String("none"))
+    assert(plain.starts_with("<!doctype html><html><style data-loom>"))
     assert(plain.contains("--foreground:") and not plain.contains("@layer loom") and plain.contains("background: #123"))
     assert(known_style(String("loom")) and known_style(String("none")) and not known_style(String("fancy")))
 }

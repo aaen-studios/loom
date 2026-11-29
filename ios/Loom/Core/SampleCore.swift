@@ -53,6 +53,15 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         runs = s.runs
         tools = s.tools
         approvals = s.approvals + [s.vaultApproval]
+        // `-steps` adds a turn of the Builder's with a step of each kind, done, and `-steps
+        // working` holds it on its last step, for screenshots of steps.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-steps") {
+            let working = i + 1 < args.count && args[i + 1] == "working"
+            messages["c_1", default: []] += s.stepsTurn(working: working)
+            tools += s.stepsTools(working: working)
+            if working { runs.append(["run": "run_70", "conversation": "c_1", "agent": "a_1", "message": "msg_71", "kind": "run.started"]) }
+        }
         queue.async { [self] in
             if self.signedIn {
                 connect()
@@ -1046,6 +1055,20 @@ enum Sample {
             ["id": "msg_46", "conversation": "c_4", "role": "agent", "agent": "a_4", "run": "run_46", "at": 1795187210000,
              "mentions": [["path": "photos/seedlings.png", "name": "seedlings.png", "size": 361_000, "mime": "image/png", "thumb": "sample-sprout"]],
              "blocks": [["kind": "text", "text": "Last week's seedlings are in `photos/seedlings.png`."]]],
+            // A reply with what it made placed (PLAN.md, "Where things go in a reply"): a
+            // card at the start, a page inside its words, a picture beside them and a file
+            // at the end, its answer cut around them.
+            ["id": "msg_47", "conversation": "c_4", "role": "person", "from": "d_4", "at": 1795187215000,
+             "blocks": [["kind": "text", "text": "Should I bring the tomatoes in this weekend?"]]],
+            ["id": "msg_48", "conversation": "c_4", "role": "agent", "agent": "a_4", "run": "run_48", "at": 1795187225000,
+             "blocks": [["kind": "card", "card": ["id": "card_3", "type": "facts", "title": "Balcony this weekend", "items": [["label": "Coldest", "value": "2°, Saturday night"], ["label": "Rain", "value": "8 mm, Friday"]]]],
+                        ["kind": "text", "text": "Yes, on Saturday evening, not before.", "answer": true],
+                        ["kind": "file", "file": "sample-forecast-page", "name": "Forecast.html", "mime": "text/html", "size": 5_200, "fit": "inside",
+                         "picture": ["file": "sample-forecast", "width": 720, "height": 150], "picture_dark": ["file": "sample-forecast-dark", "width": 720, "height": 150]],
+                        ["kind": "text", "text": "Saturday night drops to 2°, which they won't like. Friday's rain is fine for them.", "answer": true],
+                        ["kind": "file", "file": "sample-dusk", "name": "balcony 2.png", "mime": "image/png", "size": 398_000, "fit": "beside"],
+                        ["kind": "text", "text": "The two pots by the railing are the ones to move. The basil can stay under the eaves.", "answer": true],
+                        ["kind": "file", "file": "sample-frost", "name": "frost plan.md", "mime": "text/markdown", "size": 1_100]]],
             // A reply naming an agent and a file, shown as the person's mentions are, and a
             // fan of more than five pictures, whose corner says how many there are. It's the
             // chat's last, so its form still takes answers.
@@ -1100,6 +1123,7 @@ enum Sample {
             "sample-sprout": (CGSize(width: 600, height: 600), UIColor(red: 0.95, green: 0.85, blue: 0.6, alpha: 1),
                               UIColor(red: 0.5, green: 0.35, blue: 0.2, alpha: 1), UIColor(red: 0.5, green: 0.75, blue: 0.3, alpha: 1)),
         ]
+        if sha.hasPrefix("sample-forecast") { return forecast(sha, dark: sha.hasSuffix("-dark")) }
         guard let look = looks[sha] else { return nil }
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
         if FileManager.default.fileExists(atPath: path) { return path }
@@ -1120,12 +1144,82 @@ enum Sample {
         return path
     }
 
+    /// The picture of Gardener's forecast page, in the light or the dark, as its browser
+    /// would take it: 720 CSS pixels wide, at a scale of 2.
+    static func forecast(_ sha: String, dark: Bool) -> String? {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
+        if FileManager.default.fileExists(atPath: path) { return path }
+        func hex(_ v: Int) -> UIColor {
+            UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+        }
+        let bg = hex(dark ? 0x0B0B0C : 0xFFFFFF)
+        let ink = hex(dark ? 0xEDEDEE : 0x111113)
+        let muted = hex(dark ? 0x86868F : 0x707079)
+        let line = hex(dark ? 0x222226 : 0xEBEBED)
+        let size = CGSize(width: 720, height: 150)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { c in
+            bg.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+            func say(_ s: String, _ x: CGFloat, _ y: CGFloat, _ pt: CGFloat, _ weight: UIFont.Weight, _ color: UIColor) {
+                (s as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: pt, weight: weight), .foregroundColor: color])
+            }
+            let days: [(String, String, String, CGFloat)] = [("Friday", "6°", "Rain, 8 mm", 0.8), ("Saturday", "2°", "Frost at night", 0.05), ("Sunday", "7°", "Dry, light wind", 0.1)]
+            let w = (size.width - 16) / 3
+            for (k, d) in days.enumerated() {
+                let box = CGRect(x: CGFloat(k) * (w + 8), y: 0, width: w, height: 118).insetBy(dx: 0.5, dy: 0.5)
+                line.setStroke()
+                let edge = UIBezierPath(roundedRect: box, cornerRadius: 6)
+                edge.lineWidth = 1
+                edge.stroke()
+                say(d.0, box.minX + 12, 10, 13, .semibold, ink)
+                say(d.1, box.minX + 12, 30, 22, .regular, ink)
+                say(d.2, box.minX + 12, 64, 12, .regular, muted)
+                line.setFill()
+                UIBezierPath(roundedRect: CGRect(x: box.minX + 12, y: 94, width: w - 24, height: 6), cornerRadius: 3).fill()
+                ink.setFill()
+                UIBezierPath(roundedRect: CGRect(x: box.minX + 12, y: 94, width: (w - 24) * d.3, height: 6), cornerRadius: 3).fill()
+            }
+            say("Rain each day. yr.no, 29 Nov.", 0, 128, 12, .regular, muted)
+        }
+        guard let data = image.pngData(), (try? data.write(to: URL(fileURLWithPath: path))) != nil else { return nil }
+        return path
+    }
+
     static let tools: [JSON] = [
         ["call": "tc_1", "run": "run_1", "tool": "execute", "title": "List the PRs merged since v0.2", "status": "done", "name": "Bash", "doing": "Listing the PRs merged since v0.2", "did": "Listed the PRs merged since v0.2"],
         ["call": "tc_40", "run": "run_41", "tool": "read", "title": "Look at balcony.png", "status": "done", "name": "Read", "doing": "Looking at balcony.png", "did": "Looked at balcony.png"],
         ["call": "tc_41", "run": "run_41", "tool": "execute", "title": "Measure the colour near the stem", "status": "done", "name": "Bash", "doing": "Measuring the colour near the stem", "did": "Measured the colour near the stem"],
         ["call": "tc_30", "run": "run_30", "tool": "edit", "title": "Edit notes/2026-11.md", "name": "Edit", "doing": "Editing notes/2026-11.md", "did": "Edited notes/2026-11.md"],
     ]
+
+    /// `-steps`' turn in the Builder's chat: a step of each kind in the agent's own words,
+    /// with its answer once it's done. While `working`, the reply isn't stored yet: the
+    /// chat draws it from its run's calls, still on the last.
+    static func stepsTurn(working: Bool) -> [JSON] {
+        let ask: JSON = ["id": "msg_70", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187140000,
+                         "blocks": [["kind": "text", "text": "The flashcards app breaks on the train. Can you make it work offline?"]]]
+        if working { return [ask] }
+        var blocks: [JSON] = (70...73).map { ["kind": "tool", "call": JSON("tc_\($0)")] }
+        blocks.append(["kind": "text", "text": "It works offline now. The decks are cached on the phone, and each loads in under 40 ms."])
+        return [ask, ["id": "msg_71", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_70", "at": 1795187150000, "blocks": .array(blocks)]]
+    }
+
+    /// The calls of `-steps`' turn, as the core gives them: what kind of step each is, and
+    /// the agent's own line for it.
+    static func stepsTools(working: Bool) -> [JSON] {
+        [
+            ["call": "tc_70", "run": "run_70", "tool": "execute", "title": "rg -n \"fetch(\" src", "status": "done", "name": "Bash", "icon": "command",
+             "doing": "Finding where the app loads its decks", "did": "Found where the app loads its decks", "input": ["command": "rg -n \"fetch(\" src", "description": "Find where the app loads its decks"]],
+            ["call": "tc_71", "run": "run_70", "tool": "other", "title": "mcp__loom__browser_open", "status": "done", "name": "browser_open", "icon": "web",
+             "doing": "Opening the app offline to see what breaks", "did": "Opened the app offline to see what breaks"],
+            ["call": "tc_72", "run": "run_70", "tool": "other", "title": "mcp__loom__run_code", "status": "done", "name": "run_code", "icon": "script",
+             "doing": "Timing how long each deck takes to load", "did": "Timed how long each deck takes to load"],
+            ["call": "tc_73", "run": "run_70", "tool": "other", "title": "mcp__loom__use_device", "status": working ? "running" : "done", "name": "use_device", "icon": "device",
+             "doing": "Trying the app on your phone with Wi-Fi off", "did": "Tried the app on your phone with Wi-Fi off"],
+        ]
+    }
 
     /// Questions as `core.get` gives them, each with what its card shows (core/asks.calx).
     static let approvals: [JSON] = [

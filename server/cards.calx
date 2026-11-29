@@ -128,16 +128,18 @@ pub fn card_of(args: Json, id: String) -> (Json, String) {
 }
 
 // Where a new card goes in its reply (PLAN.md, "Cards in the chat"): `end`,
-// after all the reply's words, shown once the reply is finished, or `here`,
-// after what the agent has said so far, at once. A question goes at the end
-// whatever order the agent called in, so the person reads the reply before
-// answering it: choices and forms go there unless `args` says `here`, and the
-// rest go here unless it says `end`. Or why `place` can't be.
+// after all the reply's words, shown once the reply is finished, `here`,
+// after what the agent has said so far, at once, or `start`, shown at once
+// where `here` would and moved to the top of the reply once it's finished
+// (server/placing.calx). A question goes at the end whatever order the agent
+// called in, so the person reads the reply before answering it: choices and
+// forms go there unless `args` says otherwise, and the rest go here unless it
+// says so. Or why `place` can't be.
 pub fn place_of(args: Json) -> (String, String) {
     let kind = (str_at(args.copy(), "type") ?? String()).trim().copy()
-    let asked = (str_at(args, "place") ?? String()).trim().copy()
-    if asked == "end" or asked == "here" { return (asked, String()) }
-    if asked.len() > 0 { return (String(), "place is \"{asked}\": it's end (after all you say, once your reply is done) or here (after what you've said so far, at once).") }
+    let asked = (str_at(args, "place") ?? String()).trim().to_lower_root().copy()
+    if asked == "end" or asked == "here" or asked == "start" { return (asked, String()) }
+    if asked.len() > 0 { return (String(), "place is \"{asked}\": it's start (at the top of your reply, once it's done), here (after what you've said so far, at once) or end (after all you say, once your reply is done).") }
     return (String(if kind == "choices" or kind == "form" { "end" } else { "here" }), String())
 }
 

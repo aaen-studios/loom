@@ -559,6 +559,9 @@ pub fn shown(e: Json) -> Json {
         if code.len() > 0 { _ = given.remove(String("command")) }
     }
     _ = given.remove(String("act"))
+    // The line loom's tools take for their step is what the steps show, not
+    // what the call is given (shared/tools.calx).
+    _ = given.remove(String("doing"))
     var whole = true
     // Where it goes, and the tool, for a tool of a server, a plugin or a device.
     let server = str_at(detail.copy(), "server") ?? str_at(detail.copy(), "device") ?? String()
@@ -654,6 +657,12 @@ fn lines_of(s: Json) -> String {
         }
     }
     return out.join("|")
+}
+
+@test
+fn a_steps_own_line_isnt_what_the_call_is_given() {
+    let s = ask(#"{"tool": "other", "title": "Use a device", "detail": {"device": "pc", "tool": "screenshot", "args": {"window": "Calendar", "doing": "Checking your calendar"}}}"#)
+    assert(lines_of(s) == "Window=Calendar")
 }
 
 @test
