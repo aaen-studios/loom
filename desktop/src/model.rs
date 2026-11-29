@@ -5127,11 +5127,13 @@ pub enum Part {
     /// Two or more pictures next to each other, drawn as one stack the viewer opens.
     Pictures(Vec<usize>),
     /// The turn's steps, folded under one quiet line that opens to show them. While the
-    /// turn runs (`working`), the line is the step it's on and changes as it goes, and
-    /// it's there even with no steps to open yet, with how many there have been (`count`).
-    /// Once it's done, it says how many it took.
+    /// turn runs (`working`), the line is the step it's on and changes as it goes, after
+    /// its kind's icon when it's a call (`icon`), and it's there even with no steps to
+    /// open yet, with how many there have been (`count`). Once it's done, it says how many
+    /// it took.
     Fold {
         words: String,
+        icon: String,
         working: bool,
         parts: Vec<Part>,
     },
@@ -5662,8 +5664,10 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     let mut out = Vec::new();
     if m.live {
         out.extend(lay_out(m, &kept));
+        let (words, icon) = working_line(m, tools);
         out.push(Part::Fold {
-            words: working_words(m, tools),
+            words,
+            icon,
             working: true,
             parts: lay_out(m, &steps),
         });
@@ -5672,6 +5676,7 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     if !steps.is_empty() {
         out.push(Part::Fold {
             words: took(steps.len()),
+            icon: String::new(),
             working: false,
             parts: lay_out(m, &steps),
         });
@@ -5768,9 +5773,10 @@ fn lay_out(m: &Message, shown: &[usize]) -> Vec<Part> {
 /// The most characters of a reply's first line its "working" line takes.
 const WORKING_MOST: usize = 160;
 
-/// The step a running turn is on, in a line: the first line of what it last said, the
-/// tool it last called, or that it's thinking.
-fn working_words(m: &Message, tools: &Tools) -> String {
+/// The step a running turn is on, in a line, with its kind of step when it's a call
+/// ("" otherwise): the first line of what it last said, the tool it last called, or
+/// that it's thinking.
+fn working_line(m: &Message, tools: &Tools) -> (String, String) {
     // While a subagent works, the line is its call, not what it says or does inside.
     let nested = inside_a_call(m);
     for (_, b) in m
@@ -5785,18 +5791,32 @@ fn working_words(m: &Message, tools: &Tools) -> String {
                 if let Some(line) = b.text.lines().map(str::trim).find(|l| !l.is_empty()) {
                     // More than the line can show is cut here: the whole of a long one
                     // would be shaped again at every frame, only to be truncated.
-                    return match line.char_indices().nth(WORKING_MOST) {
+                    let words = match line.char_indices().nth(WORKING_MOST) {
                         Some((end, _)) => format!("{}…", &line[..end]),
                         None => line.to_string(),
                     };
+                    return (words, String::new());
                 }
             }
-            "tool" => return format!("{}…", tool_doing(b.call.as_ref(), tools)),
-            "thought" => return "Thinking…".to_string(),
+            "tool" => {
+                return (
+                    format!("{}…", tool_doing(b.call.as_ref(), tools)),
+                    tool_icon(b.call.as_ref(), tools),
+                )
+            }
+            "thought" => return ("Thinking…".to_string(), String::new()),
             _ => {}
         }
     }
-    "Thinking…".to_string()
+    ("Thinking…".to_string(), String::new())
+}
+
+/// A tool call's kind of step, for the icon before its words, as the instance put it,
+/// or "" from an instance before it did.
+pub fn tool_icon(call: Option<&String>, tools: &Tools) -> String {
+    call.and_then(|c| tools.get(c))
+        .map(|t| t.icon.clone())
+        .unwrap_or_default()
 }
 
 /// Where a bubble sits in its group of bubbles from the same sender, one after another:
@@ -6036,6 +6056,10 @@ pub struct Tool {
     pub did: String,
     /// Its words came from all the agent said just before it, which the steps leave out.
     pub said: bool,
+    /// Its kind of step, for the icon before its words, as the instance put it
+    /// (server/steps.calx, `KINDS`): `command`, `script`, `web`, `device`… Empty from an
+    /// instance before them.
+    pub icon: String,
 }
 
 /// The tool calls, in order, and found by call: a reply's tool blocks look theirs up
@@ -9966,6 +9990,7 @@ impl Model {
                         doing: s(t, "doing"),
                         did: s(t, "did"),
                         said: t.get("said").and_then(Value::as_bool).unwrap_or(false),
+                        icon: s(t, "icon"),
                     })
                     .collect();
                 // A tool call in another chat asks again too: the chat keeps what it
@@ -14091,6 +14116,7 @@ mod tests {
     fn fold(words: &str, working: bool, parts: Vec<Part>) -> Part {
         Part::Fold {
             words: words.into(),
+            icon: String::new(),
             working,
             parts,
         }
@@ -14362,6 +14388,57 @@ mod tests {
         // A call from an instance before the words keeps its title.
         assert_eq!(tool_doing(Some(&"tc_2".into()), &tools()), "ls");
         assert_eq!(took(1), "Took 1 step");
+    }
+
+    #[test]
+    fn a_step_shows_the_agents_own_line_after_its_kind() {
+        let lines = Tools::new(vec![
+            Tool {
+                call: "tc_1".into(),
+                run: "run_1".into(),
+                title: "Check train times from Oslo to Voss".into(),
+                name: "Bash".into(),
+                doing: "Checking train times from Oslo to Voss".into(),
+                did: "Checked train times from Oslo to Voss".into(),
+                icon: "command".into(),
+                status: Some("done".into()),
+                ..Tool::default()
+            },
+            Tool {
+                call: "tc_2".into(),
+                run: "run_1".into(),
+                title: "mcp__loom__run_code".into(),
+                name: "run_code".into(),
+                doing: "Comparing the three cabins by price and distance".into(),
+                did: "Compared the three cabins by price and distance".into(),
+                icon: "script".into(),
+                ..Tool::default()
+            },
+        ]);
+        // While it runs, the line is the call it's on, after its kind's icon.
+        let running = turn(&["tool:tc_1", "tool:tc_2"], true, "");
+        assert_eq!(
+            parts(&running, &lines, EVERYTHING),
+            vec![Part::Fold {
+                words: "Comparing the three cabins by price and distance…".into(),
+                icon: "script".into(),
+                working: true,
+                parts: vec![Part::Tools(vec![0, 1])],
+            }]
+        );
+        // Words, or thinking, have no icon.
+        let words = turn(&["tool:tc_1", "text:Two cabins are free."], true, "");
+        assert!(
+            matches!(&parts(&words, &lines, EVERYTHING)[0], Part::Fold { icon, .. } if icon.is_empty())
+        );
+        // Each step in the list has its own.
+        assert_eq!(tool_icon(Some(&"tc_1".into()), &lines), "command");
+        assert_eq!(
+            tool_did(Some(&"tc_1".into()), &lines),
+            "Checked train times from Oslo to Voss"
+        );
+        // And one from an instance before kinds has none.
+        assert_eq!(tool_icon(Some(&"tc_2".into()), &tools()), "");
     }
 
     #[test]
@@ -15046,6 +15123,20 @@ mod tests {
         };
         let f = flow(&[Some(&mark), Some(&reply)], |_| 0);
         assert!(!f[0].head && f[1].head);
+    }
+
+    #[test]
+    fn a_calls_kind_of_step_comes_with_it() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.data", "what": "tools", "items": [
+            {"call": "tc_1", "run": "run_1", "title": "Check train times", "name": "Bash", "doing": "Checking train times", "did": "Checked train times", "icon": "command"},
+            {"call": "tc_2", "run": "run_1", "title": "ls"},
+        ]}));
+        assert_eq!(
+            m.tools.get("tc_1").map(|t| t.icon.as_str()),
+            Some("command")
+        );
+        assert_eq!(m.tools.get("tc_2").map(|t| t.icon.as_str()), Some(""));
     }
 
     #[test]

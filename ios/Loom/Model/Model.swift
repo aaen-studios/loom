@@ -1142,6 +1142,10 @@ struct Tool: Equatable, Sendable {
     var did = ""
     /// Its words came from all the agent said just before it, which the steps leave out.
     var said = false
+    /// Its kind of step, for the icon before its words, as the instance put it
+    /// (server/steps.calx, `KINDS`): `command`, `script`, `web`, `device`… Empty from an
+    /// instance before them.
+    var icon = ""
 
     /// What it's doing, or its title from an instance before the words.
     var doingWords: String { !doing.isEmpty ? doing : title.isEmpty ? "Using a tool" : title }
@@ -1160,7 +1164,7 @@ func stepCount(_ parts: [Part]) -> Int {
         switch p {
         case .words(let run), .tools(let run), .pictures(let run): return n + run.count
         case .block: return n + 1
-        case .fold(_, _, let inner): return n + stepCount(inner)
+        case .fold(_, _, _, let inner): return n + stepCount(inner)
         }
     }
 }
@@ -1202,9 +1206,10 @@ enum Part: Equatable, Sendable {
     /// Two or more pictures next to each other, drawn as one fan the viewer opens.
     case pictures([Int])
     /// The turn's steps, folded under one quiet line that opens to show them. While the
-    /// turn runs (`working`), the line is the step it's on, and it's there even with no
-    /// steps yet. Once it's done, it says how many.
-    case fold(words: String, working: Bool, parts: [Part])
+    /// turn runs (`working`), the line is the step it's on, after its kind's icon when
+    /// it's a call (`icon`), and it's there even with no steps yet. Once it's done, it says
+    /// how many.
+    case fold(words: String, icon: String = "", working: Bool, parts: [Part])
 }
 
 /// How a reply reads: one answer at the end (PLAN.md, "One answer at the end"), as
@@ -1254,7 +1259,8 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
     }
     let steps = all.filter { !stays($0) && !worded($0) }
     if m.live {
-        return layOut(m, kept) + [.fold(words: workingWords(m, tools: tools), working: true, parts: layOut(m, steps))]
+        let (words, icon) = workingLine(m, tools: tools)
+        return layOut(m, kept) + [.fold(words: words, icon: icon, working: true, parts: layOut(m, steps))]
     }
     var out: [Part] = []
     if !steps.isEmpty {
@@ -1416,26 +1422,28 @@ func unmarkStacked(_ text: String, _ stacked: [FileRef]) -> String {
     return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// The step a running turn is on, in a line: the first line of what it last said, the
-/// tool it last called, or that it's thinking.
-private func workingWords(_ m: Message, tools: [Tool]) -> String {
+/// The step a running turn is on, in a line, with its kind of step when it's a call (""
+/// otherwise): the first line of what it last said, the tool it last called, or that
+/// it's thinking.
+private func workingLine(_ m: Message, tools: [Tool]) -> (String, String) {
     // While a subagent works, the line is its call, not what it says or does inside.
     let nested = insideACall(m)
     for (i, b) in m.blocks.enumerated().reversed() where !nested[i] {
         switch b.kind {
         case "text":
             if let line = b.text.split(separator: "\n").lazy.map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) {
-                return line.count > 160 ? "\(line.prefix(160))…" : line
+                return (line.count > 160 ? "\(line.prefix(160))…" : line, "")
             }
         case "tool":
-            return "\(tools.first { $0.call == b.call }?.doingWords ?? "Using a tool")…"
+            let t = tools.first { $0.call == b.call }
+            return ("\(t?.doingWords ?? "Using a tool")…", t?.icon ?? "")
         case "thought":
-            return "Thinking…"
+            return ("Thinking…", "")
         default:
             break
         }
     }
-    return "Thinking…"
+    return ("Thinking…", "")
 }
 
 /// What an approval's card shows of the call, as the core shaped it (core/asks.calx):
@@ -2645,7 +2653,7 @@ final class Model {
             routedLive = Dictionary(items.compactMap { r in Routed.of(r).map { (r["message"].text, $0) } }, uniquingKeysWith: { a, _ in a })
         case .tools:
             tools = items.map {
-                Tool(call: $0["call"].text, run: $0["run"].text, title: $0["title"].text, status: $0["status"].string, block: $0["block"].int, parent: $0["parent"].string, name: $0["name"].text, doing: $0["doing"].text, did: $0["did"].text, said: $0["said"].bool ?? false)
+                Tool(call: $0["call"].text, run: $0["run"].text, title: $0["title"].text, status: $0["status"].string, block: $0["block"].int, parent: $0["parent"].string, name: $0["name"].text, doing: $0["doing"].text, did: $0["did"].text, said: $0["said"].bool ?? false, icon: $0["icon"].text)
             }
         case .approvals:
             approvals = items.map { a in

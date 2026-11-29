@@ -16,6 +16,7 @@ import std.text.utf8.{decode_lossy}
 import std.thread.{Task}
 import shared.obj.{Obj, at, str_at}
 import shared.tools
+import server.steps
 
 // A line an agent program wrote, or its end.
 pub struct Line {
@@ -426,11 +427,13 @@ const TITLE_MOST: usize = 100
 // A tool call's title as the apps show it: a few words on one line. Claude's
 // adapter titles a shell call with the command itself, heredoc and all, and
 // gives the few words Claude wrote for it as rawInput's `description`, so
-// those come first. Then the title's first line (without the backticks an
-// older adapter put round a command), and with no title, what kind of call it
-// is and the file it touches. The command stays in the call's `input`.
+// those come first, for the program's own tools: an MCP tool's argument of
+// that name is its own, such as an Acta card's description. Then the title's
+// first line (without the backticks an older adapter put round a command), and
+// with no title, what kind of call it is and the file it touches. The command
+// stays in the call's `input`.
 pub fn tool_title(call: Json) -> String {
-    if let said = str_at(at(call.copy(), "rawInput"), "description") {
+    if let said = described(call.copy()) {
         let line = first_line(said)
         if line.len() > 0 { return line }
     }
@@ -456,7 +459,15 @@ pub fn tool_name(call: Json) -> String {
 // Whether a tool call update says anything of the title: a title, or a
 // shell command's description.
 pub fn names_tool(call: Json) -> bool {
-    return str_at(call.copy(), "title") != none or str_at(at(call, "rawInput"), "description") != none
+    return str_at(call.copy(), "title") != none or described(call) != none
+}
+
+// The few words a call's program wrote for one of its own tools, its rawInput's
+// `description`, or none for an MCP tool's call, whose argument of that name
+// is the tool's own.
+fn described(call: Json) -> String? {
+    if steps.is_mcp(tool_name(call.copy())) or steps.is_mcp(str_at(call.copy(), "title") ?? String()) { return none }
+    return str_at(at(call, "rawInput"), "description")
 }
 
 // The subagent call an update came from, as Claude's adapter tags a subagent's
@@ -528,6 +539,11 @@ fn a_tool_call_is_titled_in_a_few_words_on_one_line() {
     let bash = Obj.new().s("title", String(heredoc)).s("kind", String("execute")).j("rawInput", Obj.new().s("command", String(heredoc)).s("description", String("Save a memory about spoons")).done()).done()
     assert(tool_title(bash) == "Save a memory about spoons")
     assert(names_tool(Obj.new().j("rawInput", Obj.new().s("description", String("x")).done()).done()))
+    // An MCP tool's argument of that name is the tool's own, such as an Acta card's.
+    let card = Obj.new().s("title", String("mcp__acta__update_task")).j("rawInput", Obj.new().s("description", String("## Decided")).done()).done()
+    assert(tool_title(card.copy()) == "mcp__acta__update_task" and names_tool(card))
+    let meta = Obj.new().j("claudeCode", Obj.new().s("toolName", String("mcp__acta__update_task")).done()).done()
+    assert(not names_tool(Obj.new().j("_meta", meta).j("rawInput", Obj.new().s("description", String("## Decided")).done()).done()))
     assert(not names_tool(Obj.new().s("status", String("completed")).done()))
     // Without one, the command's first line, marked as cut.
     let plain = Obj.new().s("title", String(heredoc)).s("kind", String("execute")).j("rawInput", Obj.new().s("command", String(heredoc)).done()).done()

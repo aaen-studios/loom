@@ -121,6 +121,26 @@ const ICON: Record<string, string> = {
 	square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
 };
 
+// The icon before each step's line, by its kind of step (server/steps.calx, KINDS), from Lucide
+// as the app draws them (app.rs, step_ico).
+const STEP: Record<string, string> = {
+	command: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
+	web: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+	script: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+	device: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+	thread: '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
+};
+
+// Moss's steps on the way to its answer: each the agent's own line for it, as it goes and as
+// it went, its kind of step, and the call it made, which a step opens to.
+const MOSS_STEPS = [
+	{ icon: 'command', doing: 'Finding where the app loads its decks', did: 'Found where the app loads its decks', call: 'rg -n "fetch(" src' },
+	{ icon: 'web', doing: 'Opening the app offline to see what breaks', did: 'Opened the app offline to see what breaks', call: 'browser_open localhost:5173' },
+	{ icon: 'script', doing: 'Timing how long each deck takes to load', did: 'Timed how long each deck takes to load', call: 'run_code' },
+	{ icon: 'device', doing: 'Trying the app on your phone with Wi-Fi off', did: 'Tried the app on your phone with Wi-Fi off', call: 'use_device iPhone · Safari' },
+	{ icon: 'thread', doing: 'Starting a T3 thread in flashcards', did: 'Started a T3 thread in flashcards', call: 't3_thread_launch flashcards' },
+];
+
 // Acta's own mark before a card's id, in one colour, the chat's ink, with no tile (app.rs,
 // board_icon; server/catalog/acta.svg).
 const ACTA = actaMark.replace('role="img"', 'aria-hidden="true"');
@@ -631,24 +651,33 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<div class="body">
 						<div class="who">Moss</div>
 						<!-- Its steps (app.rs, fold and step_row): while it works, the step going now in
-						     plain words, shimmering, with its number; once it's done, how many it took,
-						     which opens to what each did with its tool's name quiet on the right, and a
-						     step opens to its call. -->
+						     the agent's own line after its kind's icon, shimmering, with its number; once
+						     it's done, how many it took, which opens to what each did after its icon, and
+						     a step opens to its call. -->
 						<div class="steps" data-steps>
 							<button type="button" class="steps-line" aria-expanded="false" data-steps-line>
-								<span class="steps-words" data-steps-words>Took 2 steps</span>
+								<span class="steps-icon" data-steps-icon hidden><svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+								<span class="steps-words" data-steps-words>Took {MOSS_STEPS.length} steps</span>
 								<span class="steps-count" data-steps-count></span>
 								<span class="steps-chev" aria-hidden="true">›</span>
 							</button>
 							<div class="steps-list" data-steps-list hidden>
-								<div class="step" data-doing="Looking for where the app loads its decks">
-									<button type="button" class="step-line"><span class="step-did">Looked for where the app loads its decks</span><span class="step-ok">✓</span><span class="step-name">Grep</span></button>
-									<div class="step-call" hidden><span class="prompt">›_</span>rg -n fetch src<span class="step-ok">✓</span></div>
-								</div>
-								<div class="step" data-doing="Starting a T3 thread in flashcards">
-									<button type="button" class="step-line"><span class="step-did">Started a T3 thread in flashcards</span><span class="step-ok">✓</span><span class="step-name">t3_thread_launch</span></button>
-									<div class="step-call" hidden><span class="prompt">›_</span>Start a T3 thread<span class="step-ok">✓</span></div>
-								</div>
+								{
+									MOSS_STEPS.map((s) => (
+										<div class="step" data-doing={s.doing}>
+											<button type="button" class="step-line">
+												<svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true" set:html={STEP[s.icon]} />
+												<span class="step-did">{s.did}</span>
+												<span class="step-ok">✓</span>
+											</button>
+											<div class="step-call" hidden>
+												<span class="prompt">›_</span>
+												{s.call}
+												<span class="step-ok">✓</span>
+											</div>
+										</div>
+									))
+								}
 							</div>
 						</div>
 						<div class="said"><p>I started a T3 thread for it.</p></div>
@@ -1867,12 +1896,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		flex: none;
 		color: var(--ok);
 	}
-	.step-name {
-		flex: none;
-		margin-left: auto;
-		font-family: var(--mono);
-		font-size: var(--size-caption);
+	/* A step's kind as its icon, quiet, before its line (app.rs, step_icon). */
+	.step-icon {
 		color: var(--ink-3);
+	}
+	.steps-icon {
+		display: flex;
+		flex: none;
+	}
+	.steps-icon[hidden] {
+		display: none;
 	}
 	.step-call {
 		display: flex;

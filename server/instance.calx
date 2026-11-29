@@ -398,11 +398,12 @@ fn said_before(blocks: List<Block>, call: String) -> String {
 }
 
 // A tool event with the call's step in plain words (protocol.md, "Events"):
-// `name`, the tool's name, `doing`, what it's doing, `did`, what it did, and
-// `said`, whether the agent's sentence before it said it, all it said there.
+// `name`, the tool's name, `doing`, what it's doing, `did`, what it did,
+// `said`, whether the agent's sentence before it said it, all it said there,
+// and `icon`, the kind of step it is.
 fn step_words(o: own Obj, said: String, title: String, name: String, kind: String, input: Json) -> Obj {
     let w = plain_words.words(said, title, name.copy(), kind, input)
-    return o.s("name", name).s("doing", w.doing).s("did", w.did).b("said", w.said)
+    return o.s("name", name).s("doing", w.doing).s("did", w.did).b("said", w.said).s("icon", w.icon)
 }
 
 // A tool.updated or tool.finished from an ACP update that names the call
@@ -6308,7 +6309,9 @@ impl Instance {
             err(_) => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
         }
         let name = str_at(body.copy(), "name") ?? String()
-        let args = at(body, "arguments")
+        // The line a tool takes for its step (shared/tools.calx) is the agent's
+        // words for its person, not one of the tool's arguments.
+        let args = without(at(body, "arguments"), "doing")
         // What acts is recorded before it happens, and settled once it's done:
         // now, or when a held call is answered.
         var act: i64 = 0

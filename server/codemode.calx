@@ -20,6 +20,7 @@ import std.fs
 import std.json.{Json, parse}
 import std.process.{Child, Command, Stdio}
 import shared.obj.{Obj, at, bool_at, str_at}
+import shared.tools.{without_doing}
 
 // The Deno that runs scripts: a release of denoland/deno, fetched by the
 // instance the first time a script runs, into its acp/ folder, and checked
@@ -98,7 +99,10 @@ pub fn tools_of(server: String, listed: List<Json>) -> List<Tool> {
     for t in listed {
         let name = str_at(t.copy(), "name") ?? String()
         if name.len() == 0 { continue }
-        out.push(Tool { path: "{space}.{ident(name.copy())}", server: server.copy(), name: name, description: str_at(t.copy(), "description") ?? String(), input: at(t.copy(), "inputSchema"), output: at(t.copy(), "outputSchema"), read_only: bool_at(at(t.copy(), "annotations"), "readOnlyHint") ?? false, sends: str_at(at(t, "_meta"), "loom/sends") ?? String() })
+        // loom's own take the step's line beside their arguments, which a call in
+        // a script, not a step of its own, has no use for.
+        let input = if server == "loom" { without_doing(at(t.copy(), "inputSchema")) } else { at(t.copy(), "inputSchema") }
+        out.push(Tool { path: "{space}.{ident(name.copy())}", server: server.copy(), name: name, description: str_at(t.copy(), "description") ?? String(), input: input, output: at(t.copy(), "outputSchema"), read_only: bool_at(at(t.copy(), "annotations"), "readOnlyHint") ?? false, sends: str_at(at(t, "_meta"), "loom/sends") ?? String() })
     }
     return out
 }
@@ -604,6 +608,15 @@ fn signatures_come_from_schemas() {
     assert(s.contains("  Opens an issue.") and s.contains("  - title: Its title."))
     assert(signature(catalog[1].copy()) == "mcp.github.list(args?: Record<string, any>): Promise<any>\n  Only reads.")
     assert(find(catalog.copy(), String("mcp.github.list")) != none and find(catalog, String("mcp.github.nope")) == none)
+}
+
+@test
+fn loom_s_own_signatures_leave_out_the_steps_line() {
+    let listed = parse(#"[{"name":"notify","inputSchema":{"type":"object","properties":{"text":{"type":"string"},"doing":{"type":"string"}},"required":["text"]}}]"#)!
+    var tools = List<Json>()
+    if let Json.Array(l) = listed { tools = l.copy() }
+    assert(signature(tools_of(String("loom"), tools.copy())[0].copy()).starts_with(#"loom.notify(args: { text: string }): Promise<any>"#))
+    assert(signature(tools_of(String("github"), tools)[0].copy()).contains("doing?: string"))
 }
 
 @test
