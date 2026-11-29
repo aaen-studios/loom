@@ -429,8 +429,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
-						<div class="said"><p>You're down from 29:40 in April to 26:05 last week. Most of it came after you added the Tuesday intervals.</p></div>
-						<iframe class="agent-page" data-agent-page title="5 km, best each month" sandbox="allow-scripts" srcdoc={PAGE}></iframe>
+						<!-- Juniper placed its page inside its words, between two paragraphs (PLAN.md,
+						     "Where things go in a reply"; app.rs, held). -->
+						<div class="said wide">
+							<p>You're down from 29:40 in April to 26:05 last week.</p>
+							<div class="placed-page"><iframe class="agent-page" data-agent-page title="5 km, best each month" sandbox="allow-scripts" srcdoc={PAGE}></iframe></div>
+							<p>Most of it came after you added the Tuesday intervals.</p>
+						</div>
 					</div>
 				</div>
 				<div class="time-line">Today 09:02</div>
@@ -1916,6 +1921,24 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.said :global(p + p) {
 		margin-top: 12px;
+	}
+	/* Words with a page the agent placed inside them (PLAN.md, "Where things go in a reply";
+	   app.rs, held): one bubble across the message, the page in it with a thin edge and
+	   corners of its own. */
+	.said.wide {
+		align-self: stretch;
+		max-width: none;
+	}
+	.placed-page {
+		margin: 12px 0;
+		padding: 2px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-row);
+		background: var(--bg);
+		overflow: hidden;
+	}
+	.placed-page .agent-page {
+		margin-top: 0;
 	}
 	/* A link: its site's icon before it, underlined, its whole address on hover. */
 	/* An agent a message mentions (desktop/src/app.rs, linked_words): its thread and its name in

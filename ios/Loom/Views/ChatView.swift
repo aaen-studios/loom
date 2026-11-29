@@ -1068,13 +1068,7 @@ struct Reply: View {
         case .held(let run):
             held(run)
         case .beside(let item, let run):
-            // On a phone, over the words it's beside, as wide as it would be beside them.
-            VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                if let f = message.blocks[item].file {
-                    FileView(file: f).frame(maxWidth: besideWidth, alignment: .leading)
-                }
-                words(run, onTheWay: onTheWay)
-            }
+            beside(item, run)
         case .tools where pin != nil, .fold where pin != nil:
             EmptyView()
         case .tools(let run) where onTheWay:
@@ -1113,29 +1107,30 @@ struct Reply: View {
     private let besideWidth: CGFloat = 320
 
     /// Words with pages or files placed inside them (PLAN.md, "Where things go in a
-    /// reply"): one bubble the reply's width, holding them in order, a page in it with its
-    /// own thin edge and rounded corners. Its sources under it.
-    @ViewBuilder
+    /// reply"): one bubble the reply's width, holding them in order. Its sources under it.
     private func held(_ run: [Int]) -> some View {
-        let inside = VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            ForEach(run, id: \.self) { i in
-                let b = message.blocks[i]
-                if let f = b.file {
-                    if f.isPage {
-                        FileView(file: f)
-                            .padding(2)
-                            .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).stroke(P.line, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
-                    } else {
-                        FileView(file: f)
-                    }
-                } else {
-                    MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: message.live && i == message.blocks.count - 1, links: links)
-                }
-            }
+        wideBubble(run) {
+            ForEach(run, id: \.self) { i in placed(i) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A page or a file placed beside words, and those words (PLAN.md, "Where things go
+    /// in a reply"): one bubble the reply's width, it at the top, as it is on a desktop
+    /// too narrow to have it beside them, and the words under it.
+    private func beside(_ item: Int, _ run: [Int]) -> some View {
+        wideBubble(run) {
+            placed(item).frame(maxWidth: besideWidth, alignment: .leading)
+            ForEach(run, id: \.self) { i in placed(i) }
+        }
+    }
+
+    /// What `content` holds, one under another, in one bubble the reply's width, or as it
+    /// is where replies aren't bubbles, with the reply's sources under it when they hang
+    /// from one of `run`.
+    @ViewBuilder
+    private func wideBubble<Content: View>(_ run: [Int], @ViewBuilder _ content: () -> Content) -> some View {
+        let inside = VStack(alignment: .leading, spacing: Tokens.Space.m, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if replies == Prefs.bubbles {
                 inside
@@ -1146,6 +1141,26 @@ struct Reply: View {
                 inside
             }
             if run.contains(where: { $0 == sourcesAt }) { SourcesTab(message: message) }
+        }
+    }
+
+    /// Block `i` in a bubble with others: its words, or its page with a thin edge and
+    /// rounded corners of its own, or its file.
+    @ViewBuilder
+    private func placed(_ i: Int) -> some View {
+        let b = message.blocks[i]
+        if let f = b.file {
+            if f.isPage {
+                FileView(file: f)
+                    .padding(2)
+                    .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).stroke(P.line, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+            } else {
+                FileView(file: f)
+            }
+        } else {
+            MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: message.live && i == message.blocks.count - 1, links: links)
         }
     }
 
