@@ -24,6 +24,13 @@ module tests.fake_agent.main
 //                         titled NAME (Bash with its "command", Read, Edit and
 //                         Write with their "file_path", WebFetch with its "url"),
 //                         that runs and completes; with /slow, it runs that long
+//     /stream NAME JSON   the same, as Claude's adapter streams a call's input: a
+//                         tool_call with an empty rawInput, titled "Terminal" for
+//                         Bash and NAME for the rest, then an update with JSON's
+//                         first member and, where it changed, its title, then one
+//                         with all of JSON and nothing else, as the adapter sends
+//                         only what changed; with /slow, it waits that long before
+//                         each, and runs that long
 //     /selfprompt         a user_message_chunk, "Look into the spoons.", as a prompt
 //                         the program gives itself or a subagent
 //     /subagent TITLE; STEP; STEP ...
@@ -197,6 +204,7 @@ pub enum Step {
     Act(String, String)    // a kind, and the rawInput as JSON
     Shell(String)    // the rawInput as JSON
     Use(String, String)    // the tool's name, and the rawInput as JSON
+    Stream(String, String)    // the same, its input streamed as Claude's adapter streams it
     SelfPrompt
     Subagent(String, List<String>)    // its title, and its steps
     Named(String)
@@ -294,6 +302,9 @@ pub fn script(text: String) -> List<Step> {
         } else if word == "/use" {
             let (tool, input) = split_word(rest.copy())
             steps.push(Step.Use(tool, if input.len() > 0 { input } else { String(#"{}"#) }))
+        } else if word == "/stream" {
+            let (tool, input) = split_word(rest.copy())
+            steps.push(Step.Stream(tool, if input.len() > 0 { input } else { String(#"{}"#) }))
         } else if word == "/read" {
             steps.push(Step.Ask(String("read"), rest))
         } else if word == "/slow" {
@@ -1230,6 +1241,49 @@ impl Agent {
                     let call = a.new_tool()
                     update(session.copy(), use_of(call.copy(), tool.copy(), raw))
                     tool_update(session.copy(), call.copy(), "in_progress", String())
+                    if slow > 0 and a.idle(slow) {
+                        tool_update(session.copy(), call, "failed", String("cancelled"))
+                        reason = String("cancelled")
+                    } else {
+                        tool_update(session.copy(), call, "completed", "ran: {tool}")
+                    }
+                },
+                Step.Stream(tool, input) => {
+                    let raw = match parse(input.copy()) {
+                        ok(j) => j,
+                        err(_) => Json.Null,
+                    }
+                    let call = a.new_tool()
+                    // Its tool_call, with the input not known yet.
+                    var first = use_of(call.copy(), tool.copy(), Json.Object(LinkedMap<String, Json>()))
+                    let first_title = if tool == "Bash" { String("Terminal") } else { tool.copy() }
+                    first.insert("title", js(first_title.copy()))
+                    update(session.copy(), first)
+                    // Its first member, with its title where that changed.
+                    var some_of = LinkedMap<String, Json>()
+                    if let Json.Object(m) = raw.copy() {
+                        for (k, v) in m {
+                            if some_of.len() == 0 { some_of.insert(k.copy(), v.copy()) }
+                        }
+                    }
+                    if slow > 0 { _ = a.idle(slow) }
+                    let partial = use_of(call.copy(), tool.copy(), Json.Object(some_of.copy()))
+                    let partial_title = partial["title"].as_str() ?? String()
+                    var u = LinkedMap<String, Json>()
+                    u.insert("sessionUpdate", js(String("tool_call_update")))
+                    u.insert("toolCallId", js(call.copy()))
+                    u.insert("_meta", partial["_meta"].copy())
+                    u.insert("rawInput", Json.Object(some_of))
+                    if partial_title.len() > 0 and partial_title != first_title { u.insert("title", js(partial_title)) }
+                    update(session.copy(), u)
+                    // All of it, and nothing else: the title and the kind are as they were.
+                    if slow > 0 { _ = a.idle(slow) }
+                    var whole = LinkedMap<String, Json>()
+                    whole.insert("sessionUpdate", js(String("tool_call_update")))
+                    whole.insert("toolCallId", js(call.copy()))
+                    whole.insert("_meta", partial["_meta"].copy())
+                    whole.insert("rawInput", raw)
+                    update(session.copy(), whole)
                     if slow > 0 and a.idle(slow) {
                         tool_update(session.copy(), call, "failed", String("cancelled"))
                         reason = String("cancelled")

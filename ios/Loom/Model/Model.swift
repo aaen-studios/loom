@@ -1500,15 +1500,66 @@ private func workingLine(_ m: Message, tools: [Tool]) -> (String, String) {
                 return (line.count > 160 ? "\(line.prefix(160))…" : line, "")
             }
         case "tool":
+            // A call while it runs; once it has ended, with nothing after it yet, the
+            // agent is thinking about what it gave, though no thoughts stream.
             let t = tools.first { $0.call == b.call }
+            if let s = t?.status, ["done", "failed", "denied", "cancelled"].contains(s) { return (thinking, "think") }
             return ("\(t?.doingWords ?? "Using a tool")…", t?.icon ?? "")
         case "thought":
-            return ("Thinking…", "")
+            return (thoughtLine(b.text), "think")
         default:
             break
         }
     }
-    return ("Thinking…", "")
+    return (thinking, "think")
+}
+
+/// The working line while the agent thinks with nothing to say what about.
+private let thinking = "Thinking"
+
+/// What the agent is thinking about, in one short line, from its thoughts as they
+/// stream: the newest of the bold headings Claude's summarised thoughts start each part
+/// with ("**Checking the CI run**"), or else the first sentence of their newest part,
+/// cut at about 60 characters. Never more of the thought than that. As
+/// desktop/src/model.rs's `thought_line`.
+func thoughtLine(_ text: String) -> String {
+    var heading: Substring?
+    var part = ""
+    for para in text.components(separatedBy: "\n\n").map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !para.isEmpty {
+        part = para
+        let first = para.split(separator: "\n", omittingEmptySubsequences: false).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        if first.hasPrefix("**"), let close = first.dropFirst(2).range(of: "**") {
+            let h = first.dropFirst(2)[..<close.lowerBound].trimmingCharacters(in: .whitespaces)
+            if !h.isEmpty { heading = Substring(h) }
+        }
+    }
+    var line: String
+    if let h = heading {
+        line = String(h)
+        while let last = line.last, ".:…".contains(last) { line.removeLast() }
+    } else {
+        let flat = part.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacingOccurrences(of: "**", with: "")
+        var end = flat.endIndex
+        var i = flat.startIndex
+        while i < flat.endIndex {
+            let next = flat.index(after: i)
+            if ".!?".contains(flat[i]), next == flat.endIndex || flat[next].isWhitespace {
+                end = i
+                break
+            }
+            i = next
+        }
+        line = flat[..<end].trimmingCharacters(in: .whitespaces)
+    }
+    if line.isEmpty { return thinking }
+    let most = 60
+    guard line.count > most else { return line }
+    // At a word, where there's one in the last third.
+    let head = String(line.prefix(most))
+    if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) > most * 2 / 3 {
+        return "\(head[..<space])…"
+    }
+    return "\(head)…"
 }
 
 /// What an approval's card shows of the call, as the core shaped it (core/asks.calx):

@@ -1140,17 +1140,19 @@ export function play(app: HTMLElement) {
 		};
 	});
 	/** A reply's steps as its line shows them: the `n`th going now in the agent's own line after
-	 * its kind's icon, shimmering, with its number; or, with none, done, "Took N steps", which
-	 * opens. */
-	const stepsAt = (at: HTMLElement, n?: number) => {
+	 * its kind's icon, shimmering, with its number; after it, with `thought`, what the agent is
+	 * thinking about beside the brain (model.rs, working_line); or, with none, done, "Took N
+	 * steps", which opens. */
+	const stepsAt = (at: HTMLElement, n?: number, thought?: string) => {
 		const all = [...at.querySelectorAll<HTMLElement>('.step')];
 		const line = at.querySelector<HTMLElement>('[data-steps-line]')!;
 		at.classList.toggle('working', n !== undefined);
 		const icon = at.querySelector<HTMLElement>('[data-steps-icon]')!;
-		icon.querySelector('svg')!.innerHTML = n === undefined ? '' : all[n - 1].querySelector('.step-icon')!.innerHTML;
+		icon.querySelector('svg')!.innerHTML =
+			n === undefined ? '' : thought ? icon.dataset.think! : all[n - 1].querySelector('.step-icon')!.innerHTML;
 		icon.hidden = n === undefined;
 		at.querySelector('[data-steps-words]')!.textContent =
-			n === undefined ? `Took ${all.length} steps` : `${all[n - 1].dataset.doing}…`;
+			n === undefined ? `Took ${all.length} steps` : thought ? thought : `${all[n - 1].dataset.doing}…`;
 		at.querySelector('[data-steps-count]')!.textContent = n === undefined ? '' : `step ${n}`;
 		line.setAttribute('aria-expanded', 'false');
 		at.querySelector<HTMLElement>('[data-steps-list]')!.hidden = true;
@@ -1260,6 +1262,12 @@ export function play(app: HTMLElement) {
 				stepsAt(s.steps, i + 1);
 				work('tool', step.dataset.doing!);
 				await wait(1600, id);
+				// Thinking about what it gave, before the next.
+				if (step.dataset.thought) {
+					stepsAt(s.steps, i + 1, step.dataset.thought);
+					work('thinking', step.dataset.thought);
+					await wait(1800, id);
+				}
 			}
 			stepsAt(s.steps);
 			said.hidden = false;

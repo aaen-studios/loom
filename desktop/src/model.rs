@@ -5910,17 +5910,85 @@ fn working_line(m: &Message, tools: &Tools) -> (String, String) {
                     return (words, String::new());
                 }
             }
+            // A call while it runs; once it has ended, with nothing after it yet, the
+            // agent is thinking about what it gave, though no thoughts stream.
             "tool" => {
+                let ended = b
+                    .call
+                    .as_ref()
+                    .and_then(|c| tools.get(c))
+                    .is_some_and(|t| tool_went(t, true) != Went::Running);
+                if ended {
+                    return (THINKING.to_string(), "think".to_string());
+                }
                 return (
                     format!("{}…", tool_doing(b.call.as_ref(), tools)),
                     tool_icon(b.call.as_ref(), tools),
-                )
+                );
             }
-            "thought" => return ("Thinking…".to_string(), String::new()),
+            "thought" => return (thought_line(&b.text), "think".to_string()),
             _ => {}
         }
     }
-    ("Thinking…".to_string(), String::new())
+    (THINKING.to_string(), "think".to_string())
+}
+
+/// The working line while the agent thinks with nothing to say what about.
+const THINKING: &str = "Thinking";
+
+/// The most characters of a thought's first sentence its working line takes.
+const THOUGHT_MOST: usize = 60;
+
+/// What the agent is thinking about, in one short line, from its thoughts as they
+/// stream: the newest of the bold headings Claude's summarised thoughts start each
+/// part with ("**Checking the CI run**"), or else the first sentence of their newest
+/// part, cut at about 60 characters. Never more of the thought than that.
+pub fn thought_line(text: &str) -> String {
+    let mut heading = None;
+    let mut part = "";
+    for para in text.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        part = para;
+        let first = para.lines().next().unwrap_or("").trim();
+        if let Some(h) = first
+            .strip_prefix("**")
+            .and_then(|r| r.split_once("**"))
+            .map(|(h, _)| h.trim())
+            .filter(|h| !h.is_empty())
+        {
+            heading = Some(h);
+        }
+    }
+    let line = match heading {
+        Some(h) => h.trim_end_matches(['.', ':', '…']).to_string(),
+        None => {
+            let flat = part.split_whitespace().collect::<Vec<_>>().join(" ");
+            let flat = flat.replace("**", "");
+            let end = flat
+                .char_indices()
+                .find(|&(i, c)| {
+                    matches!(c, '.' | '!' | '?')
+                        && flat[i + c.len_utf8()..]
+                            .chars()
+                            .next()
+                            .is_none_or(char::is_whitespace)
+                })
+                .map(|(i, _)| i)
+                .unwrap_or(flat.len());
+            flat[..end].trim().to_string()
+        }
+    };
+    if line.is_empty() {
+        return THINKING.to_string();
+    }
+    match line.char_indices().nth(THOUGHT_MOST) {
+        Some((cut, _)) => {
+            // At a word, where there's one in the last third.
+            let head = &line[..cut];
+            let at = head.rfind(' ').filter(|&i| i > cut * 2 / 3).unwrap_or(cut);
+            format!("{}…", head[..at].trim_end())
+        }
+        None => line,
+    }
 }
 
 /// A tool call's kind of step, for the icon before its words, as the instance put it,
@@ -14204,6 +14272,13 @@ mod tests {
         Tools::new(vec![tool("tc_1", "Search the web"), tool("tc_2", "ls")])
     }
 
+    /// The same, with tc_1 still running.
+    fn running_tools() -> Tools {
+        let mut list = tools().list.clone();
+        list[0].status = None;
+        Tools::new(list)
+    }
+
     const QUIET: Shows = Shows {
         tools: false,
         thoughts: false,
@@ -14310,7 +14385,7 @@ mod tests {
         let empty = turn(&[], true, "");
         assert_eq!(
             parts(&empty, &tools, QUIET),
-            vec![fold("Thinking…", true, vec![])]
+            vec![thinking_fold("Thinking", vec![])]
         );
         let said = turn(&["text:Checking first.\nThen more."], true, "");
         assert_eq!(
@@ -14319,8 +14394,13 @@ mod tests {
         );
         let calling = turn(&["text:Checking first.", "tool:tc_1"], true, "");
         assert_eq!(
-            parts(&calling, &tools, QUIET),
+            parts(&calling, &running_tools(), QUIET),
             vec![fold("Search the web…", true, vec![Part::Bubbles(vec![0])])]
+        );
+        // Once that call has ended, with nothing after it yet, the agent is thinking.
+        assert_eq!(
+            parts(&calling, &tools, QUIET),
+            vec![thinking_fold("Thinking", vec![Part::Bubbles(vec![0])])]
         );
         let thinking = turn(
             &["text:Checking first.", "tool:tc_1", "thought:Hm."],
@@ -14329,12 +14409,52 @@ mod tests {
         );
         assert_eq!(
             parts(&thinking, &tools, EVERYTHING),
-            vec![fold(
-                "Thinking…",
-                true,
+            vec![thinking_fold(
+                "Hm",
                 vec![Part::Bubbles(vec![0]), Part::Tools(vec![1]), Part::Block(2)]
             )]
         );
+    }
+
+    /// A running turn's fold while its agent thinks: the brain, and its line.
+    fn thinking_fold(words: &str, parts: Vec<Part>) -> Part {
+        Part::Fold {
+            words: words.into(),
+            icon: "think".into(),
+            working: true,
+            parts,
+        }
+    }
+
+    #[test]
+    fn a_thought_is_one_short_line_of_what_its_about() {
+        // The newest of the bold headings Claude's summarised thoughts have.
+        assert_eq!(
+            thought_line("**Checking the CI run**\n\nThe last run on main failed in the e2e job."),
+            "Checking the CI run"
+        );
+        assert_eq!(
+            thought_line("**Checking the CI run**\n\nIt failed.\n\n**Reading the e2e log**\n\nThe"),
+            "Reading the e2e log"
+        );
+        // One still streaming keeps the heading before it.
+        assert_eq!(
+            thought_line("**Checking the CI run**\n\nIt failed.\n\n**Reading the e2"),
+            "Checking the CI run"
+        );
+        // Without one, the first sentence of its newest part, cut at about 60 characters.
+        assert_eq!(
+            thought_line("The user wants the cabins compared. I should look at prices first."),
+            "The user wants the cabins compared"
+        );
+        let long = thought_line(
+            "I need to figure out whether the upload failed because the token expired or because the file was too large",
+        );
+        assert!(long.ends_with('…') && long.chars().count() <= 61, "{long}");
+        assert!(!long.contains("too large"));
+        // Nothing to go on yet.
+        assert_eq!(thought_line(""), "Thinking");
+        assert_eq!(thought_line("  \n\n "), "Thinking");
     }
 
     #[test]
@@ -14400,7 +14520,7 @@ mod tests {
             "",
         );
         assert_eq!(
-            parts(&running, &tools(), QUIET),
+            parts(&running, &running_tools(), QUIET),
             vec![
                 Part::Block(1),
                 Part::Bubbles(vec![2]),
@@ -14530,6 +14650,13 @@ mod tests {
         let words = turn(&["tool:tc_1", "text:Two cabins are free."], true, "");
         assert!(
             matches!(&parts(&words, &lines, EVERYTHING)[0], Part::Fold { icon, .. } if icon.is_empty())
+        );
+        // Once its newest call has ended, with nothing after it yet, the agent is
+        // thinking, and not still on that call, though no thoughts stream.
+        let after = turn(&["tool:tc_2", "tool:tc_1"], true, "");
+        assert_eq!(
+            parts(&after, &lines, EVERYTHING),
+            vec![thinking_fold("Thinking", vec![Part::Tools(vec![0, 1])])]
         );
         // Each step in the list has its own.
         assert_eq!(tool_icon(Some(&"tc_1".into()), &lines), "command");
