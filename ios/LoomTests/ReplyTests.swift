@@ -40,7 +40,7 @@ import Testing
     }
 
     @Test func whileItWorksTheLineIsTheStepItsOn() {
-        #expect(parts(reply([], live: true), tools: []) == [.fold(words: "Thinking…", working: true, parts: [])])
+        #expect(parts(reply([], live: true), tools: []) == [.fold(words: "Thinking", icon: "think", working: true, parts: [])])
         let words = reply([.text("text", "Let me check the run.\nThen the notes.")], live: true)
         #expect(parts(words, tools: []) == [.fold(words: "Let me check the run.", working: true, parts: [.words([0])])])
         let calling = reply([.text("text", "Let me check."), tool("t_1")], live: true)
@@ -73,6 +73,27 @@ import Testing
         // Each kind has its symbol, and one loom doesn't know a wrench.
         #expect(stepSymbol("command") == "terminal" && stepSymbol("device") == "iphone" && stepSymbol("web") == "globe")
         #expect(stepSymbol("something new") == "wrench.adjustable")
+        // Once its newest call has ended, with nothing after it yet, the agent is
+        // thinking, and not still on that call, though no thoughts stream.
+        let after = reply([tool("t_2"), tool("t_1")], live: true)
+        #expect(parts(after, tools: [command, script]) == [.fold(words: "Thinking", icon: "think", working: true, parts: [.tools([0, 1])])])
+        #expect(stepSymbol("think") == "brain")
+    }
+
+    @Test func aThoughtIsOneShortLineOfWhatItsAbout() {
+        // The newest of the bold headings Claude's summarised thoughts have.
+        #expect(thoughtLine("**Checking the CI run**\n\nThe last run on main failed in the e2e job.") == "Checking the CI run")
+        #expect(thoughtLine("**Checking the CI run**\n\nIt failed.\n\n**Reading the e2e log**\n\nThe") == "Reading the e2e log")
+        // One still streaming keeps the heading before it.
+        #expect(thoughtLine("**Checking the CI run**\n\nIt failed.\n\n**Reading the e2") == "Checking the CI run")
+        // Without one, the first sentence of its newest part, cut at about 60 characters.
+        #expect(thoughtLine("The user wants the cabins compared. I should look at prices first.") == "The user wants the cabins compared")
+        let long = thoughtLine("I need to figure out whether the upload failed because the token expired or because the file was too large")
+        #expect(long.hasSuffix("…") && long.count <= 61 && !long.contains("too large"))
+        #expect(thoughtLine("") == "Thinking" && thoughtLine("  \n\n ") == "Thinking")
+        // While it thinks, the line is the thought's, after the brain.
+        let thinking = reply([tool("t_1"), .text("thought", "**Weighing the two cabins**\n\nFjellro is closer.")], live: true)
+        #expect(parts(thinking, tools: [])[0] == .fold(words: "Weighing the two cabins", icon: "think", working: true, parts: [.tools([0]), .block(1)]))
     }
 
     @Test func aTurnCutShortKeepsAllInView() {
