@@ -160,6 +160,25 @@ pub struct Message {
 /// A panel on screen. It goes when this is dropped.
 pub struct Panel {
     view: WebView,
+    /// On a Mac, the view an agent's page's web view sits in, which cuts it to the part
+    /// of its place in the chat's view (`Panel::place`).
+    #[cfg(target_os = "macos")]
+    clip: Option<objc2::rc::Retained<objc2_app_kit::NSView>>,
+}
+
+/// Whether an agent's page's web view can be cut to the part of its place in the chat's
+/// view (`Panel::place`), so it shows while only some of it is in view: on Windows and
+/// the Mac.
+pub const CLIPS: bool = cfg!(any(windows, target_os = "macos"));
+
+#[cfg(target_os = "macos")]
+impl Drop for Panel {
+    fn drop(&mut self) {
+        // The web view goes with wry's; the view it sat in is the panel's own.
+        if let Some(clip) = &self.clip {
+            clip.removeFromSuperview();
+        }
+    }
 }
 
 /// The origin a panel's pages have: its scheme's, which no other panel shares.
@@ -329,7 +348,12 @@ impl Panel {
         let view = builder.build_as_child(window).map_err(|e| e.to_string())?;
         #[cfg(windows)]
         refuse_the_rest(&view, origin, refused).map_err(|e| e.to_string())?;
-        Ok(Panel { view })
+        Ok(Panel {
+            // An agent's page sits in the chat, and is cut to the part of it in view.
+            #[cfg(target_os = "macos")]
+            clip: if doorless { mac::clip(&view) } else { None },
+            view,
+        })
     }
 
     /// Answers the message `id`: its value, or why it's refused.
@@ -348,9 +372,56 @@ impl Panel {
         let _ = self.view.set_bounds(bounds);
     }
 
+    /// Puts an agent's page at `at`, its place in the window, showing only `seen`, the
+    /// part of its place in the chat's view, each as x, y, width and height in logical
+    /// pixels, in a window of `scale` pixels to a logical one. The page is laid out at
+    /// its place's size, as it would be all in view, and what's outside `seen` is cut
+    /// off: on Windows the web view's window is `seen` and WebView2's own bounds in it
+    /// are the place's, which the window cuts; on a Mac the view it sits in is `seen`.
+    /// Elsewhere (`CLIPS`) it's put at its place, which is all in view.
+    pub fn place(&self, at: [f32; 4], seen: [f32; 4], scale: f32) {
+        #[cfg(windows)]
+        {
+            use wry::WebViewExtWindows;
+            let _ = self.view.set_bounds(logical(seen));
+            // As wry turns logical pixels into the window's: rounded, from the same
+            // scale.
+            let px = |v: f32| (v * scale).round() as i32;
+            let (left, top) = (px(at[0]) - px(seen[0]), px(at[1]) - px(seen[1]));
+            let bounds = windows::Win32::Foundation::RECT {
+                left,
+                top,
+                right: left + px(at[2]),
+                bottom: top + px(at[3]),
+            };
+            // SAFETY: WebView2's own setter, on the thread that made the web view.
+            let _ = unsafe { self.view.controller().SetBounds(bounds) };
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = scale;
+            match &self.clip {
+                Some(clip) => mac::place(clip, &self.view, at, seen),
+                None => {
+                    let _ = self.view.set_bounds(logical(at));
+                }
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let _ = (seen, scale);
+            let _ = self.view.set_bounds(logical(at));
+        }
+    }
+
     /// Shows or hides it, keeping it as it is.
     pub fn set_visible(&self, visible: bool) {
         let _ = self.view.set_visible(visible);
+        // A view left showing over the chat would take its clicks.
+        #[cfg(target_os = "macos")]
+        if let Some(clip) = &self.clip {
+            clip.setHidden(!visible);
+        }
     }
 
     /// Puts the app's theme on an agent's page (server/pages.calx): `data-loom-theme`
@@ -375,6 +446,14 @@ impl Panel {
                 }
             },
         );
+    }
+}
+
+/// `r`, x, y, width and height in logical pixels, as wry takes it.
+fn logical(r: [f32; 4]) -> Rect {
+    Rect {
+        position: wry::dpi::LogicalPosition::new(r[0] as f64, r[1] as f64).into(),
+        size: wry::dpi::LogicalSize::new(r[2].max(0.0) as f64, r[3].max(0.0) as f64).into(),
     }
 }
 
@@ -531,9 +610,10 @@ mod mac {
     use objc2::rc::{Allocated, Retained};
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2::{msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::NSView;
     use objc2_foundation::{
-        NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSObjectProtocol, NSRunLoop, NSSet,
-        NSString, NSURL,
+        NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSObjectProtocol, NSPoint, NSRect,
+        NSRunLoop, NSSet, NSSize, NSString, NSURL,
     };
     use objc2_web_kit::{
         WKContentRuleList, WKContentRuleListStore, WKWebViewConfiguration, WKWebsiteDataStore,
@@ -741,6 +821,65 @@ mod mac {
             .map_err(|e| format!("the panel's rule list didn't compile: {e}"))?;
         COMPILED.with(|c| *c.borrow_mut() = Some(compiled.clone()));
         Ok(compiled)
+    }
+
+    /// Puts an agent's page's web view in a view of its own, in the window's view where
+    /// wry put it, which cuts it to its bounds (`place`). None where it can't be.
+    pub fn clip(view: &wry::WebView) -> Option<Retained<NSView>> {
+        use wry::WebViewExtMacOS;
+        let mtm = MainThreadMarker::new()?;
+        let web = view.webview();
+        // SAFETY: the view wry put the web view in, the window's, on the main thread.
+        let parent = unsafe { web.superview() }?;
+        let frame = web.frame();
+        let clip = NSView::initWithFrame(NSView::alloc(mtm), frame);
+        clip.setWantsLayer(true);
+        // SAFETY: the layer AppKit made for a view that wants one, and CALayer's setter.
+        unsafe {
+            let layer: *mut AnyObject = msg_send![&*clip, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
+        }
+        clip.setHidden(web.isHidden());
+        parent.addSubview(&clip);
+        web.removeFromSuperview();
+        clip.addSubview(&web);
+        web.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
+        Some(clip)
+    }
+
+    /// Puts the page's view `clip` over `seen`, the part of its place in the chat's view,
+    /// and the web view in it at `at`, its place, so what's outside `seen` is cut off:
+    /// each as x, y, width and height from the window's top left, in points.
+    pub fn place(clip: &NSView, view: &wry::WebView, at: [f32; 4], seen: [f32; 4]) {
+        use wry::WebViewExtMacOS;
+        // SAFETY: the window's view, which `clip` put it in, on the main thread.
+        let Some(parent) = (unsafe { clip.superview() }) else {
+            return;
+        };
+        let f = |v: f32| f64::from(v);
+        // AppKit's y runs up from the bottom unless a view is flipped.
+        let y = if parent.isFlipped() {
+            f(seen[1])
+        } else {
+            parent.frame().size.height - f(seen[1]) - f(seen[3])
+        };
+        clip.setFrame(NSRect::new(
+            NSPoint::new(f(seen[0]), y),
+            NSSize::new(f(seen[2]), f(seen[3])),
+        ));
+        // The page's top is as far above the clip's as its place's is above what's seen.
+        let top = f(at[1]) - f(seen[1]);
+        let y = if clip.isFlipped() {
+            top
+        } else {
+            f(seen[3]) - top - f(at[3])
+        };
+        view.webview().setFrame(NSRect::new(
+            NSPoint::new(f(at[0]) - f(seen[0]), y),
+            NSSize::new(f(at[2]), f(at[3])),
+        ));
     }
 }
 
