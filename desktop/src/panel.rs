@@ -210,7 +210,8 @@ pub fn take_keys(handle: isize) {
 }
 
 /// Whether the keyboard is somewhere other than the window `me`, while `focus` has it: in
-/// a web view in it, or nowhere.
+/// a web view in it, or nowhere. Windows' (a Mac asks its views).
+#[cfg(any(windows, test))]
 fn keys_elsewhere(focus: isize, me: isize) -> bool {
     me != 0 && focus != me
 }
