@@ -1401,7 +1401,7 @@ Inside the instance, each agent runs as an ACP agent program ([PLAN.md](../PLAN.
 | `session/request_permission` | For a call its program never sent a `tool_call` for, first a `tool` block and `tool.started`, made from the request's `toolCall` as from a `tool_call`, so the call shows with its question; a `tool_call` for it later keeps them. Then the person's rules on what it touches ([Rules on what's touched](#rules-on-whats-touched)): a deny or an allow answers it at once, with `approval.answered` `by: "rule"`. Then `approval.needed`, or answered at once by the agent's permission mode, with `approval.answered` `by: "auto"`. A rule that asks asks even where the mode allows |
 | The person's `approve` | the permission request's answer, with the `allow_once`, `allow_always`, `reject_once` or `reject_always` option that matches `allow` and `always` |
 | The person's `cancel` | `session/cancel` |
-| `session/prompt`'s result, with its `stopReason` | `message.created` for the reply, then `run.finished`: `end_turn` is `done`, `cancelled` is `cancelled`, `max_tokens` and `max_turn_requests` are `limit`, and an error or a crash is `failed` |
+| `session/prompt`'s result, with its `stopReason` | `message.created` for the reply, then `run.finished`: `end_turn` is `done`, `cancelled` is `cancelled`, `max_tokens` and `max_turn_requests` are `limit`, and an error or a crash is `failed`. A program that stops says so with its exit status and the last lines it wrote on its standard error (up to 600 characters of them; loom keeps the last 4 KiB and passes all of it on to its own standard error), as "The agent program stopped (exit status 1):" and those lines |
 
 ### Sandboxes
 

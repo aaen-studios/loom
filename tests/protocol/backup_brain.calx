@@ -125,6 +125,16 @@ fn run(i: Instance) ! Error {
     }
     try check(str_at(last_block.copy(), "kind") == some(String("notice")) and str_at(last_block, "text") == some(why.trim().copy()), "and its reply in the chat ends with why")
 
+    // --- Its program stops: the reply says how, with the last it wrote on its errors ---
+    let crasher_id = try agent(mut app, "q_10b", Obj.new().s("name", String("Crasher")).s("acp_agent", String("fake")).s("backup", String("none")).s("instructions", String("You are a test.")).done())
+    let crasher_chat = try chat(mut app, "q_11b", crasher_id)
+    let crashed = try say(mut app, crasher_chat.copy(), "m_6b", "first\n/crash")
+    var crash_line = String()
+    if let Json.Array(bs) = at(crashed, "blocks") {
+        if bs.len() > 0 { crash_line = str_at(bs[bs.len() - 1].copy(), "text") ?? String() }
+    }
+    try check(crash_line.starts_with("The agent program stopped (exit status ") and crash_line.ends_with("):\nfake agent: crashing, as the prompt asked"), "a program that stops says why in the chat, with what it wrote on its errors")
+
     // --- It doesn't start: its own backup takes the turn ---
     let fragile_id = try agent(mut app, "q_12", Obj.new().s("name", String("Fragile")).s("acp_agent", String("broken")).s("backup", String("spare")).s("instructions", String("You are a test.")).done())
     let fragile_chat = try chat(mut app, "q_13", fragile_id)
