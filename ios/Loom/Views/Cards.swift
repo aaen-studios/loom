@@ -509,6 +509,7 @@ struct CardView: View {
         case "sign_in": signIn
         case "mcp_add": McpAddCard(card: card, tint: tint, agent: agent)
         case "secret_ask": SecretAskCard(card: card, tint: tint)
+        case "secret_new": SecretNewCard(card: card, tint: tint, agent: agent)
         case "spool_connect": SpoolConnectCard(card: card)
         case "voice_setup": VoiceSetupCard(card: card)
         case "form": FormCard(card: card, tint: tint)
@@ -1364,12 +1365,16 @@ struct ApprovalCard: View {
     @Environment(Session.self) private var session
     var approval: Approval
     var tint: Color
+    /// The agent's name, for a secret's first use.
+    var agent = ""
     @State private var open = false
 
     var body: some View {
         let shown = approval.shown
         let title = !shown.title.isEmpty ? shown.title : approval.title.isEmpty ? "Can it go ahead?" : approval.title
-        if let a = approval.answered {
+        if let use = approval.secret {
+            FirstUseCard(approval: approval, use: use, agent: agent, tint: tint)
+        } else if let a = approval.answered {
             let how = !a.allow ? "Denied" : a.always ? "Always allowed" : "Allowed once"
             CardDone(badge: shown.badges.first, icon: a.allow ? "checkmark" : "xmark", how: how, what: title)
         } else {

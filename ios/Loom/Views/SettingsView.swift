@@ -21,6 +21,8 @@ struct SettingsView: View {
     @State private var spoolsOpen = ProcessInfo.processInfo.arguments.contains("-spools")
     /// Settings → Routines, open at launch with `-routines`, for its screenshots.
     @State private var routinesOpen = ProcessInfo.processInfo.arguments.contains("-routines")
+    /// Settings → Secrets, open at launch with `-secrets`, for its screenshots.
+    @State private var secretsOpen = ProcessInfo.processInfo.arguments.contains("-secrets")
     /// Settings → Sounds, open at launch with `-sounds`, for its screenshots.
     @State private var soundsOpen = ProcessInfo.processInfo.arguments.contains("-sounds")
     /// Settings → Voice, open at launch with `-voice`, or from the mic with no engine set up.
@@ -186,6 +188,7 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $emojiSettings) { EmojiSettingsView() }
             .navigationDestination(isPresented: $spoolsOpen) { SpoolsView() }
             .navigationDestination(isPresented: $routinesOpen) { RoutinesView() }
+            .navigationDestination(isPresented: $secretsOpen) { SecretsView() }
             .navigationDestination(isPresented: $soundsOpen) { SoundsView() }
             .navigationDestination(isPresented: $voiceOpen) { VoiceView() }
         }
@@ -309,62 +312,6 @@ private struct SetPassword: View {
             } label: {
                 Text("Set a password").font(Fonts.body).foregroundStyle(P.ink)
             }
-        }
-    }
-}
-
-/// The person's secrets, sealed on the instance, of which only the names come here, each
-/// with the sites their agents' browsers may fill it in on: a swipe takes a site off, or
-/// removes the secret. And a form for one more.
-struct SecretsView: View {
-    @Environment(Session.self) private var session
-    @State private var name = ""
-    @State private var value = ""
-
-    var body: some View {
-        let model = session.model
-        List {
-            ForEach(model.secrets) { s in
-                Section {
-                    HStack {
-                        Image(systemName: "key").foregroundStyle(P.ink3).frame(width: 22)
-                        Text(s.name).font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                    .swipeActions {
-                        Button("Remove", role: .destructive) { session.send(model.deleteSecret(s.name)) }
-                    }
-                    ForEach(s.sites, id: \.self) { site in
-                        HStack {
-                            Image(systemName: "globe").foregroundStyle(P.ink3).frame(width: 22)
-                            Text(site.isEmpty ? "Files on this computer" : site).font(Fonts.small).foregroundStyle(P.ink2).lineLimit(1)
-                        }
-                        .swipeActions {
-                            Button("Take off", role: .destructive) { session.send(model.removeSecretSite(s.name, site)) }
-                        }
-                    }
-                }
-            }
-            Section {
-                TextField("ntnu-password", text: $name)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("Its value", text: $value)
-                Button("Add") {
-                    session.send(model.putSecret(name, value))
-                    name = ""
-                    value = ""
-                }
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || value.isEmpty)
-            }
-            .font(Fonts.body)
-        }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
-        .navigationTitle("Secrets")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            model.loadSecrets()
-            session.flush()
         }
     }
 }

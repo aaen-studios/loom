@@ -381,6 +381,9 @@ struct Card: Equatable, Sendable {
     var voice: VoiceCard?
     /// For choices, the answer the person sent once the chat went on.
     var chosen: Int?
+    /// For `secret_new` (Vault.swift): what an agent asks to be kept, and where it would
+    /// use it; `call`, `agent`, `state`, `sending` and `error` are its Save's.
+    var ask: SecretAsk?
     /// For a form: its fields, the reply it's in (for Send), what's picked on each
     /// choice and toggle so far, and the answers, by label, once they're sent. `sending`
     /// and `error` say while they're on their way, and what the instance said to them.
@@ -418,8 +421,9 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "routine_off", "model_fallback", "draft", "spool_connect", "voice_setup"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "draft", "spool_connect", "voice_setup"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
+        ask = type == "secret_new" ? SecretAsk(c) : nil
         voice = type == "voice_setup" ? VoiceCard(c) : nil
         entry = c["entry"].text
         name = c["name"].text
@@ -439,10 +443,11 @@ struct Card: Equatable, Sendable {
         }
         agent = c["agent"].text
         site = c["site"].text
-        fields = type == "form" ? [] : c["fields"].array.map {
+        fields = type == "form" || type == "secret_new" ? [] : c["fields"].array.map {
             CardField(label: $0["label"].text, kind: $0["kind"].text, masked: $0["masked"].bool ?? false, save: $0["save"].text)
         }
-        saved = c["saved"].array.map(\.text)
+        // A secret_new card's `saved` is one name, its `ask`'s.
+        saved = type == "secret_new" ? [] : c["saved"].array.map(\.text)
         call = c["call"].text
         url = c["url"].text
         command = c["command"].text
@@ -575,14 +580,6 @@ struct FormMissing: Error, Equatable {
 /// How long Allow on a risky question is held before it allows (PLAN.md, "Permissions"),
 /// as the desktop's `HOLD`.
 let holdTime: TimeInterval = 1.2
-
-/// One of the person's secrets, by name, and the sites it may be filled in on in their
-/// agents' browsers ("" for a file on the instance's computer).
-struct SecretItem: Equatable, Sendable, Identifiable {
-    var name: String
-    var sites: [String]
-    var id: String { name }
-}
 
 /// Which of a reply's blocks sit inside a subagent call of the same reply, as
 /// desktop/src/model.rs's `inside_a_call`: their parent is the call of one of its tool
@@ -1546,6 +1543,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     var risky = false
     /// How the person answered it here, while the instance hasn't said yet.
     var answered: Answer?
+    /// For a secret's first use in a place, what it asks (Vault.swift).
+    var secret: FirstUse?
     var id: String { call }
 
     struct Answer: Equatable, Sendable {
@@ -1711,7 +1710,7 @@ final class Model {
     var tools: [Tool] = []
     var approvals: [Approval] = []
     /// Answers given here, by call, until the instance takes them.
-    private var answering: [String: Approval.Answer] = [:]
+    var answering: [String: Approval.Answer] = [:]
     var devices: [Device] = []
     /// The code that adds a device, while Add a device shows one: the QR code's text, the
     /// code to paste on a computer, and when it expires (Unix ms).
@@ -1840,7 +1839,9 @@ final class Model {
     var mentionStack: (id: String, files: [FileRef??])?
     /// The person's secrets, for the Secrets page, read again when they change.
     var secrets: [SecretItem] = []
-    private var secretsStale = false
+    var secretsStale = false
+    /// The Secrets page's values shown and the ask cards' answers (Vault.swift).
+    var vault = VaultState()
     /// Secret cards whose answer went and hasn't come back, and what the instance said to
     /// one it refused, by call.
     private var secretSending: Set<String> = []
@@ -2095,6 +2096,10 @@ final class Model {
                     c.sending = secretSending.contains(c.call)
                     c.error = secretErrors[c.call] ?? ""
                 }
+                if c.type == "secret_new" {
+                    c.sending = vault.asksSending.contains(c.call)
+                    c.error = vault.asksErrors[c.call] ?? ""
+                }
                 if c.type == "spool_connect" {
                     c.message = out[i].id
                     c.sending = spoolSending.contains(c.id)
@@ -2321,6 +2326,7 @@ final class Model {
                 secretErrors[card.call] = nil
                 if !card.saved.isEmpty { secretsStale = true }
             }
+            vaultCard(card)
             var blocks = live.removeValue(forKey: message) ?? []
             while blocks.count <= block { blocks.append(.text("", "")) }
             blocks[block] = Block(kind: "card", text: "", call: nil, file: nil, card: card)
@@ -2474,7 +2480,7 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
-        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) { return }
+        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
         if f["id"].text == "app.acp" {
@@ -2589,7 +2595,7 @@ final class Model {
             if let error {
                 notice = error
             } else {
-                secrets = f["value"]["secrets"].array.map { SecretItem(name: $0["name"].text, sites: $0["sites"].array.map(\.text)) }
+                takeSecrets(f)
             }
         case let id where id.hasPrefix("app.secret_"):
             if let error { notice = error }
@@ -2649,7 +2655,7 @@ final class Model {
             }
         case .approvals:
             approvals = items.map { a in
-                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false)
+                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, secret: FirstUse(a))
             }
             // An answer given here is for a question that's still open.
             let open = Set(approvals.map(\.call))
@@ -3385,11 +3391,6 @@ final class Model {
 
     /// Has the Secrets page's list read again.
     func loadSecrets() { secretsStale = true }
-
-    func putSecret(_ name: String, _ value: String) -> JSON {
-        ["t": "cmd", "id": JSON(id("app.secret_put")), "name": "secret.put",
-         "args": ["name": JSON(name.trimmingCharacters(in: .whitespaces)), "value": JSON(value)]]
-    }
 
     func deleteSecret(_ name: String) -> JSON {
         secrets.removeAll { $0.name == name }
