@@ -8,7 +8,7 @@ module server.pages
 // base stylesheet (design/page.css) comes too, in a cascade layer of its own, so
 // whatever CSS the page has wins over it; `none` leaves it out, and the variables stay.
 
-import server.page_theme.{BASE, THEME}
+import server.page_theme.{BASE, SCRIPT, THEME}
 
 // The styles html_render takes: loom's look, or none of it.
 pub const STYLES: str = "loom none"
@@ -30,9 +30,11 @@ pub fn sheet(style: String) -> String {
 // `html` with loom's sheet first in it: in its head, after the doctype and the html
 // tag where it has them, so its own CSS comes after. One with no doctype, as a page an
 // agent writes as a fragment, gets one first: in quirks mode its root is as tall as the
-// web view it's in, so a short page would never say it's shorter than that.
+// web view it's in, so a short page would never say it's shorter than that. Then the
+// script that says how big the page is (design/page.js), which the apps size its frame
+// by and the server its picture.
 pub fn themed(html: String, style: String) -> String {
-    let tag = "<style data-loom>\n{sheet(style)}</style>\n"
+    let tag = "<style data-loom>\n{sheet(style)}</style>\n<script data-loom>\n{SCRIPT}</script>\n"
     let lower = html.to_lower_root()
     let doctype = if lower.trim_start().starts_with("<!doctype") { "" } else { "<!doctype html>" }
     var at: usize = 0
@@ -56,7 +58,9 @@ fn a_page_gets_loom_first() {
     // A fragment gets a doctype, then it; a page with only a doctype, after it.
     assert(themed(String("<h1>Hi</h1>"), String("loom")).starts_with("<!doctype html><style data-loom>"))
     let bare = themed(String("<!doctype html>\n<p>x</p>"), String("loom"))
-    assert(bare.starts_with("<!doctype html><style data-loom>") and bare.ends_with("</style>\n\n<p>x</p>"))
+    assert(bare.starts_with("<!doctype html><style data-loom>") and bare.ends_with("</script>\n\n<p>x</p>"))
+    // The script that says its size comes after loom's sheet, before the page's own.
+    assert((full.find("</style>\n<script data-loom>") ?? 0) > 0 and (full.find("__loom_size") ?? 0) < (full.find("color: red") ?? 0))
     // Without loom's look: the variables, not the base sheet. An html tag with no
     // doctype gets one too.
     let plain = themed(String(#"<html><body style="background: #123">x</body></html>"#), String("none"))

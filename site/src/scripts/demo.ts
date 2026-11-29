@@ -1593,11 +1593,32 @@ export function play(app: HTMLElement) {
 			if (f.srcdoc !== src) f.srcdoc = src;
 		});
 	};
+	// Each says its size as it changes (design/page.js): how tall it is, the width it's laid out
+	// at, and how wide what's drawn in it is. Its frame grows and shrinks with it, and a page
+	// narrower than its place keeps being laid out at all of it, its box cut to what's drawn.
+	// Its pixels are the frame's, scaled where a zoom reaches the page and not the frame.
+	const fitPage = (f: HTMLIFrameElement, [tall, laid, wide]: number[]) => {
+		const k = f.clientWidth > 0 ? f.clientWidth / laid : 1;
+		if (tall < 4000) f.style.height = `${Math.ceil(tall * k)}px`;
+		const box = f.closest<HTMLElement>('.placed-page');
+		const narrow = wide < laid - 1;
+		f.style.width = narrow ? `${f.clientWidth}px` : '';
+		if (box) box.style.width = narrow ? `${Math.ceil(wide * k) + box.offsetWidth - box.clientWidth + 4}px` : '';
+	};
 	addEventListener('message', (e) => {
 		const page = pages.find((f) => f.contentWindow === e.source);
-		const h = (e.data as { loomPage?: unknown } | null)?.loomPage;
-		if (page && typeof h === 'number' && h > 0 && h < 4000) page.style.height = `${Math.ceil(h)}px`;
+		const size = (e.data as { loomPage?: unknown } | null)?.loomPage;
+		if (!page || !Array.isArray(size) || size.length !== 3 || !size.every((n) => typeof n === 'number' && n > 0)) return;
+		fitPage(page, size as number[]);
 	});
+	// At another width, each is laid out again at all of its place.
+	addEventListener('resize', () =>
+		pages.forEach((f) => {
+			f.style.width = '';
+			const box = f.closest<HTMLElement>('.placed-page');
+			if (box) box.style.width = '';
+		}),
+	);
 	pageDark.addEventListener('change', themePages);
 	new MutationObserver(themePages).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 	themePages();

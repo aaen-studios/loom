@@ -113,6 +113,40 @@ fn no_scrolling(app: mut Session, chat: String) ! Error {
     try see(tall > 1000 and tall < 1200, "its picture is as tall as what's in it", said)
 }
 
+// A page is laid out at all the width it's given, and its picture cut to what's drawn
+// in it, which the apps size its frame by: a small card's is the card's width, with the
+// width it was laid out at, and a table's all of it (LOO-481).
+fn widths(app: mut Session, i: Instance, chat: String) ! Error {
+    let card = String(#"<!doctype html><div style="width: 240px; height: 60px; background: var(--surface); border-radius: 6px"></div>"#)
+    let m = try say(mut app, chat.copy(), "m_9", "/mcp html_render {Obj.new().s("html", card).s("title", String("Card")).done()}")
+    let shown = files_in(m)
+    try check(shown.len() == 1, "a small card goes in the chat")
+    let p = at(shown[0].copy(), "picture")
+    try see(int_at(p.copy(), "width") == some(240) and int_at(p.copy(), "page_width") == some(682) and int_at(p.copy(), "height") == some(60), "a small card's picture is as wide as the card, laid out at all of the width", "{p}")
+    let (_, _, jpeg) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(p, "file") ?? String()}")
+    let im = match Image.decode(jpeg) {
+        ok(im) => im,
+        err(e) => fail "the card's picture isn't one: {e}",
+    }
+    try see(im.width() == 480 and im.height() == 120, "its picture is the card at twice its size", "{im}")
+    let table = String("<!doctype html><table><tr><th>Run</th><th>Time</th></tr><tr><td>1</td><td>3 ms</td></tr></table>")
+    let t = files_in(try say(mut app, chat, "m_10", "/mcp html_render {Obj.new().s("html", table).s("title", String("Table")).done()}"))
+    let tp = at(t[0].copy(), "picture")
+    try see(int_at(tp.copy(), "width") == some(682) and int_at(tp, "page_width") == some(682), "a table across the page takes all of its width", "{t[0]}")
+}
+
+// A page that grows once it's drawn, as a <details> opening, says its new size, all of
+// it, and still has no scrollbar (LOO-481).
+fn growing(app: mut Session, chat: String) ! Error {
+    let page = String(#"<!doctype html><details><summary>Steps</summary><div style="height: 400px">All of them</div></details><script>window.__loom_tell = (s) => console.log("told " + s); addEventListener("load", () => { const before = window.__loom_size(); document.querySelector("details").open = true; const after = window.__loom_size(); console.log("grew from " + before[0] + " to " + after[0] + ", root " + getComputedStyle(document.documentElement).overflowY + ", scrollbar " + (innerWidth - document.documentElement.clientWidth)); })</script>"#)
+    let said = reply_text(try say(mut app, chat, "m_11", "/mcp html_preview {Obj.new().s("html", page).i("width", 682).i("height", 120).b("full_page", true).done()}"))
+    let grew = if let k = said.find("grew from ") { said[k + "grew from ".len()..].split(",")[0].copy() } else { String() }
+    let parts = grew.split(" to ")
+    let (before, after) = if parts.len() == 2 { (i64.parse(parts[0].trim().copy()) ?? 0, i64.parse(parts[1].trim().copy()) ?? 0) } else { (0, 0) }
+    try see(before > 0 and after >= before + 400 and said.contains("root hidden, scrollbar 0"), "a page that grows says all of its new height, with no scrollbar", said.copy())
+    try see(said.contains("told {after},682,"), "and tells whoever shows it", said)
+}
+
 // `check`, with what was found when it fails.
 fn see(passed: bool, what: str, found: String) ! Error {
     if not passed { fail "failed: {what} ({found})" }
@@ -153,12 +187,14 @@ fn run(i: Instance) ! Error {
         try check(at(f.copy(), "picture_dark") == Json.Null, "with no browser here, the page goes in without pictures")
     } else {
         let dark = at(f.copy(), "picture_dark")
-        try check(int_at(light.copy(), "width") == some(682) and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, at 682 CSS pixels wide, as the desktop draws it")
+        try check(int_at(light.copy(), "page_width") == some(682) and (int_at(light.copy(), "width") ?? 0) > 0 and (int_at(light.copy(), "width") ?? 0) < 682 and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, laid out 682 CSS pixels wide, as the desktop draws it, and cut to its words")
         let (shot_status, shot_mime, shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(light, "file") ?? String()}")
         let (_, _, dark_shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(dark, "file") ?? String()}")
         try check(shot_status == 200 and shot_mime == "image/jpeg" and shot.len() > 0 and shot != dark_shot, "kept as the person's pictures, the two not the same")
         try tall_pictures(mut app, i.copy(), chat.copy())
         try no_scrolling(mut app, chat.copy())
+        try widths(mut app, i.copy(), chat.copy())
+        try growing(mut app, chat.copy())
     }
 
     let empty = reply_text(try say(mut app, chat.copy(), "m_2", String(#"/mcp html_render {"html":"  ","title":"Nothing"}"#)))

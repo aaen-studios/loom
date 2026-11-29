@@ -16,6 +16,7 @@ import gmailMark from '../../../server/catalog/gmail.svg?raw';
 import t3Mark from '../../../server/catalog/t3.svg?raw';
 import pageTheme from '../../../design/generated/page.css?raw';
 import pageBase from '../../../design/page.css?raw';
+import pageScript from '../../../design/page.js?raw';
 import Knot from './Knot.astro';
 
 const agents = [
@@ -148,10 +149,11 @@ const ACTA = actaMark.replace('role="img"', 'aria-hidden="true"');
 // Gmail, in ink (server/catalog/gmail.svg).
 const GMAIL = gmailMark.replace('<svg ', '<svg aria-hidden="true" ');
 // The page Juniper made yesterday with html_render, as the instance puts it in the chat: loom's theme and
-// base sheet first (server/pages.calx), then the page. It says its height to the demo, which
-// sizes its frame by it, as the app does (desktop/src/inline_page.rs). It charts the best 5 km of
-// each month as a line, with the first and last labelled, and the runs each month as bars under
-// it, on the same months; each month's numbers show under the pointer.
+// base sheet first, and the script that says its size (server/pages.calx), then the page. It says
+// its height and its content's width to the demo, which sizes its frame by them, as the app does
+// (desktop/src/inline_page.rs). It charts the best 5 km of each month as a line, with the first
+// and last labelled, and the runs each month as bars under it, on the same months; each month's
+// numbers show under the pointer.
 const RUNS = [
 	{ month: 'Apr', best: '29:40', runs: 6 },
 	{ month: 'May', best: '29:05', runs: 8 },
@@ -168,7 +170,7 @@ const [FASTEST, SLOWEST] = [seconds('25:30'), seconds('30:00')];
 const heightOf = (t: string) => ((100 * (seconds(t) - FASTEST)) / (SLOWEST - FASTEST)).toFixed(1);
 const mostRuns = Math.max(...RUNS.map((r) => r.runs));
 const ends = (i: number) => i === 0 || i === RUNS.length - 1;
-const PAGE = `<!doctype html><html><head><style data-loom>${pageTheme}${pageBase}</style><style>
+const PAGE = `<!doctype html><html><head><style data-loom>${pageTheme}${pageBase}</style><script data-loom>${pageScript}</script><style>
 h3{margin:0;font-size:13px}
 .plot+h3{margin-top:16px}
 .cols{display:grid;grid-template-columns:repeat(${RUNS.length},minmax(0,1fr))}
@@ -186,7 +188,7 @@ h3{margin:0;font-size:13px}
 .months{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
 footer{display:block;margin-top:10px}
 </style><script>
-new ResizeObserver(() => parent.postMessage({ loomPage: document.documentElement.getBoundingClientRect().height }, '*')).observe(document.documentElement);
+window.__loom_tell = (size) => parent.postMessage({ loomPage: size }, '*');
 </script></head><body>
 <h3>5 km, best each month</h3>
 <div class="plot"><svg viewBox="0 0 ${RUNS.length * 100} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${RUNS.map((r, i) => `${i * 100 + 50},${(100 - Number(heightOf(r.best))).toFixed(1)}`).join(' ')}"/></svg>
