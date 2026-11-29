@@ -2,8 +2,8 @@
 // A live copy of loom's desktop app, for the first screen: the sidebar with the pinned agents as
 // tiles, centred, then one list of agents and group chats in the person's order, which a drag
 // rearranges, with a folder in it; and three chats, each with one scene that plays once: Juniper's,
-// under yesterday's page it made (html_render), whose answer names an Acta card; the Shop group chat, where the router picks who answers and
-// the line over the reply says so; and Moss's, where a T3 thread runs to done. Another agent's
+// under yesterday's page it made (html_render), whose answer names an Acta card; the Flat group chat, where the router picks who answers and
+// the line over the reply says so, under the email Biscuit drafted there earlier; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
 // (desktop/src/app.rs, design/tokens.toml); the script that plays it is src/scripts/demo.ts. The
 // card's pill, the context ring, the pins, a message's Reply and ⋯, the + and the sidebar's
@@ -25,12 +25,13 @@ const agents = [
 	{ name: 'Juniper', color: 'sky', shape: 'yarn', on: true },
 	{ name: 'Moss', color: 'mint', shape: 'heart' },
 	// Secluded: cut off from what the other agents share, with a lock after its name (PLAN.md, "Secluded agents").
-	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Home', private: true },
+	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Private', private: true },
 ];
 const pinned = agents.filter((a) => a.pinned);
 const rest = agents.filter((a) => !a.pinned && !a.folder);
 // A folder the person made, under its name (PLAN.md, "The sidebar").
-const home = agents.filter((a) => a.folder === 'Home');
+const FOLDER = 'Private';
+const inFolder = agents.filter((a) => a.folder === FOLDER);
 // The brain chip: the program's icon from the ACP Registry, and what the agent is set to on it.
 const [claude] = await brains(['claude-acp']);
 // Its plan and limits, as Claude reports them, in the context card under the ring: orange from
@@ -56,16 +57,19 @@ function mentionThread(shape: keyof typeof shapes): string {
 	return pts.map(([x, y], i) => `${i ? 'L' : 'M'}${(7 + x * scale).toFixed(2)} ${(7 + y * scale).toFixed(2)}`).join(' ');
 }
 const BISCUIT = mentionThread('star');
+// An agent with no shape of its own has the app's plain thread there (mention_thread).
+const PIP = 'M1 8 C 3.5 4, 5.5 4, 7 7 S 10.5 10.5, 13 6';
 // The group chats (PLAN.md, "Group chats"), each with its members' threads woven together,
-// four at most, as desktop/src/room_view.rs draws them with thread::weave.
+// four at most, as desktop/src/room_view.rs draws them with thread::weave: Flat has Pip and
+// Biscuit.
 const rooms = [
-	{ name: 'Shop', colors: ['sky', 'apricot'] },
+	{ name: 'Flat', colors: ['lavender', 'apricot'] },
 ];
 // The group chat the demo opens and writes in.
-const shop = rooms[0];
+const flat = rooms[0];
 // The one list under the tiles: agents and group chats in the person's order, as they dragged
 // them (PLAN.md, "The sidebar").
-const listed = ['Juniper', 'Shop', 'Moss'].map((name) => ({
+const listed = ['Juniper', 'Flat', 'Moss'].map((name) => ({
 	room: rooms.find((r) => r.name === name),
 	agent: rest.find((a) => a.name === name),
 }));
@@ -82,17 +86,17 @@ function wave(k: number, n: number): string {
 // the lists Recent files, Skills and Routines open beside it, each ending in its settings page.
 const PLUS_LISTS = {
 	recent: [
-		{ icon: 'file', name: 'notes-2.4.md', line: 'Today 09:12' },
-		{ icon: 'image', name: 'checkout-before.png', line: 'Yesterday 16:40' },
-		{ icon: 'file', name: 'october-orders.csv', line: 'Yesterday 11:05' },
+		{ icon: 'file', name: 'strava-export.csv', line: 'Yesterday 17:18' },
+		{ icon: 'file', name: 'lease.pdf', line: 'Yesterday 11:05' },
+		{ icon: 'image', name: 'route-map.png', line: 'Mon 19:40' },
 	],
 	skills: [
-		{ icon: 'book', name: 'deploy-shop', line: 'Ships main to production and checks its health' },
-		{ icon: 'book', name: 'release-notes', line: 'Writes the changelog from merged pull requests' },
+		{ icon: 'book', name: 'spanish-drill', line: '20 words a day, the hard ones again' },
+		{ icon: 'book', name: 'release-app', line: 'Builds the flashcards app and ships it' },
 	],
 	routines: [
 		{ icon: 'clock', name: 'Morning brief', line: 'Ran 08:00 ✓' },
-		{ icon: 'clock', name: 'Stock check', line: 'Moss · Ran 09:00 ✓' },
+		{ icon: 'clock', name: 'Weekly run plan', line: 'Juniper · Mon ✓' },
 	],
 };
 // Lucide's icons, as the app draws them (gpui-kit-assets).
@@ -117,43 +121,63 @@ const ICON: Record<string, string> = {
 	square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
 };
 
-// GitHub's mark, as its site icon on the reply's link.
-const GITHUB =
-	'M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z';
 // Acta's own mark before a card's id, in one colour, the chat's ink, with no tile (app.rs,
 // board_icon; server/catalog/acta.svg).
 const ACTA = actaMark.replace('role="img"', 'aria-hidden="true"');
-// Gmail's mark on the draft card, in the quiet ink (server/catalog/gmail.svg).
+// Gmail's mark on the draft card, in the quiet ink, and as its site's icon on the reply's link to
+// Gmail, in ink (server/catalog/gmail.svg).
 const GMAIL = gmailMark.replace('<svg ', '<svg aria-hidden="true" ');
 // The page Juniper made yesterday with html_render, as the instance puts it in the chat: loom's theme and
 // base sheet first (server/pages.calx), then the page. It says its height to the demo, which
-// sizes its frame by it, as the app does (desktop/src/inline_page.rs).
+// sizes its frame by it, as the app does (desktop/src/inline_page.rs). It charts the best 5 km of
+// each month as a line, with the first and last labelled, and the runs each month as bars under
+// it, on the same months; each month's numbers show under the pointer.
+const RUNS = [
+	{ month: 'Apr', best: '29:40', runs: 6 },
+	{ month: 'May', best: '29:05', runs: 8 },
+	{ month: 'Jun', best: '28:20', runs: 9 },
+	{ month: 'Jul', best: '27:50', runs: 11 },
+	{ month: 'Aug', best: '27:35', runs: 10 },
+	{ month: 'Sep', best: '27:00', runs: 12 },
+	{ month: 'Oct', best: '26:30', runs: 13 },
+	{ month: 'Nov', best: '26:05', runs: 14 },
+];
+const seconds = (t: string) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
+// The line's scale, 25:30 at the foot to 30:00 at the top.
+const [FASTEST, SLOWEST] = [seconds('25:30'), seconds('30:00')];
+const heightOf = (t: string) => ((100 * (seconds(t) - FASTEST)) / (SLOWEST - FASTEST)).toFixed(1);
+const mostRuns = Math.max(...RUNS.map((r) => r.runs));
+const ends = (i: number) => i === 0 || i === RUNS.length - 1;
 const PAGE = `<!doctype html><html><head><style data-loom>${pageTheme}${pageBase}</style><style>
-.row{display:grid;grid-template-columns:5.5rem 1fr 3rem;align-items:center;gap:10px;margin:5px 0;font-size:13px}
-.bar{height:12px;border-radius:4px}.a{background:var(--accent)}.b{background:var(--muted);opacity:.55}
-.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
-h3{margin:14px 0 4px;font-size:13px}
-.key{display:flex;gap:16px;font-size:12px;color:var(--muted)}
-.key span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
-.key .ka::before{background:var(--accent)}.key .kb::before{background:var(--muted);opacity:.55}
+h3{margin:0;font-size:13px}
+.plot+h3{margin-top:16px}
+.cols{display:grid;grid-template-columns:repeat(${RUNS.length},minmax(0,1fr))}
+.plot{position:relative;height:88px;margin-top:28px}
+.plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.plot polyline{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.plot .cols{position:absolute;inset:0}
+.dot{position:relative}
+.dot i{position:absolute;left:50%;bottom:calc(var(--y)*1%);width:9px;height:9px;margin:0 0 -4.5px -4.5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--background)}
+.dot b{position:absolute;left:calc(50% - 6px);bottom:calc(var(--y)*1% + 9px);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dot:last-child b{left:auto;right:calc(50% - 6px)}
+.runs{height:58px;align-items:end;margin-top:6px}
+.runs div{position:relative;justify-self:center;width:min(14px,60%);height:calc(var(--h)*0.4px);border-radius:4px 4px 0 0;background:color-mix(in srgb,var(--muted) 55%,var(--background))}
+.runs b{position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);font-size:12px;font-weight:500;color:var(--foreground);font-variant-numeric:tabular-nums}
+.months{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
 footer{display:block;margin-top:10px}
 </style><script>
 new ResizeObserver(() => parent.postMessage({ loomPage: document.documentElement.getBoundingClientRect().height }, '*')).observe(document.documentElement);
 </script></head><body>
-<div class="key"><span class="ka">Calcite</span><span class="kb">Pumpkin</span></div>
-<h3>Ticks per second, 200 players</h3>
-<div class="row"><span>Calcite</span><div class="bar a" style="width:100%"></div><span class="n">20.0</span></div>
-<div class="row"><span>Pumpkin</span><div class="bar b" style="width:86%"></div><span class="n">17.2</span></div>
-<h3>Memory, MB</h3>
-<div class="row"><span>Calcite</span><div class="bar a" style="width:41%"></div><span class="n">412</span></div>
-<div class="row"><span>Pumpkin</span><div class="bar b" style="width:58%"></div><span class="n">583</span></div>
-<h3>Chunk generation, chunks/s</h3>
-<div class="row"><span>Calcite</span><div class="bar a" style="width:92%"></div><span class="n">1 840</span></div>
-<div class="row"><span>Pumpkin</span><div class="bar b" style="width:100%"></div><span class="n">2 010</span></div>
-<footer>Same seed and world, 200 bots walking, 10-minute run.</footer>
+<h3>5 km, best each month</h3>
+<div class="plot"><svg viewBox="0 0 ${RUNS.length * 100} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${RUNS.map((r, i) => `${i * 100 + 50},${(100 - Number(heightOf(r.best))).toFixed(1)}`).join(' ')}"/></svg>
+<div class="cols">${RUNS.map((r, i) => `<div class="dot" style="--y:${heightOf(r.best)}" title="${r.month} · ${r.best}"><i></i>${ends(i) ? `<b>${r.best}</b>` : ''}</div>`).join('')}</div></div>
+<h3>Runs each month</h3>
+<div class="cols runs">${RUNS.map((r, i) => `<div style="--h:${((100 * r.runs) / mostRuns).toFixed(1)}" title="${r.month} · ${r.runs} runs">${ends(i) ? `<b>${r.runs}</b>` : ''}</div>`).join('')}</div>
+<div class="cols months">${RUNS.map((r) => `<span>${r.month}</span>`).join('')}</div>
+<footer>From strava-export.csv.</footer>
 </body></html>`;
 // The email Biscuit drafted, line by line as it goes out.
-const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. It's marked paid on our side.\nSam";
+const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in to let the plumber in.\nAlex';
 ---
 
 <div class="app" data-demo role="region" aria-label="loom's desktop app, with an agent at work">
@@ -219,11 +243,11 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 				)
 			}
 			<div class="group-head folder">
-				Home
+				{FOLDER}
 				<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
 			</div>
 			{
-				home.map((a) => (
+				inFolder.map((a) => (
 					<div class="agent" data-agent={a.name}>
 						<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
 						<span class="agent-text">
@@ -278,10 +302,10 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 				     it, which opens its settings (room_view.rs, room_head). -->
 				<span class="room-btn" aria-hidden="true">
 					<svg class="weave" width="26" height="14" viewBox="0 0 26 14">
-						{shop.colors.map((c, k) => <path d={wave(k, shop.colors.length)} style={`stroke: var(--thread-${c})`} />)}
+						{flat.colors.map((c, k) => <path d={wave(k, flat.colors.length)} style={`stroke: var(--thread-${c})`} />)}
 					</svg>
-					<span class="head-name">{shop.name}</span>
-					<span class="room-count">{shop.colors.length} agents</span>
+					<span class="head-name">{flat.name}</span>
+					<span class="room-count">{flat.colors.length} agents</span>
 				</span>
 				<span class="chips">
 					<!-- The chat's pins: how many, and the popover centred under it, with its nub on
@@ -391,7 +415,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 				     the light or the dark as the site is (PLAN.md, "Pages in the chat"; demo.ts). -->
 				<div class="time-line">Yesterday 17:20</div>
 				<div class="row you" data-msg data-when="Yesterday 17:20">
-					<div class="bubble">How does Calcite do against Pumpkin?</div>
+					<div class="bubble">How has my 5 km time come along since spring?</div>
 					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
 					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
 					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
@@ -405,8 +429,8 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
-						<div class="said"><p>Calcite holds 20 ticks a second with 200 players, on less memory. Pumpkin makes chunks a little faster.</p></div>
-						<iframe class="agent-page" data-agent-page title="Calcite vs Pumpkin" sandbox="allow-scripts" srcdoc={PAGE}></iframe>
+						<div class="said"><p>You're down from 29:40 in April to 26:05 last week. Most of it came after you added the Tuesday intervals.</p></div>
+						<iframe class="agent-page" data-agent-page title="5 km, best each month" sandbox="allow-scripts" srcdoc={PAGE}></iframe>
 					</div>
 				</div>
 				<div class="time-line">Today 09:02</div>
@@ -427,72 +451,73 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 						<div class="who">Juniper</div>
 						<div class="said">
 							<p>
-								Two things. <span class="acta-pill" tabindex="0" data-card="SHOP-31" style="--status: var(--thread-sky)"
+								Two things. <span class="acta-pill" tabindex="0" data-card="LIFE-4" style="--status: var(--thread-sky)"
 									><span class="acta-face"
 										><span class="acta-tile" set:html={ACTA}
-										/><span class="acta-id">SHOP-31</span><span class="acta-title">Write the release notes for 2.4</span><span class="acta-dot"></span></span
+										/><span class="acta-id">LIFE-4</span><span class="acta-title">Sign up for the Bergen half marathon</span><span class="acta-dot"></span></span
 									><span class="acta-preview" role="tooltip"
 										><span class="cp-place"
 											><span class="acta-tile" set:html={ACTA}
-											/>shop · SHOP-31</span
-										><span class="cp-title">Write the release notes for 2.4</span><span class="cp-chips"
-											><span class="cp-chip cp-status">In progress</span><span class="cp-chip">Sam</span><span class="cp-chip">S</span><span class="cp-chip">release</span></span
-										><span class="cp-text">What changed since 2.3, for the changelog and the store listing. The billing fix goes in once it's merged.</span><span class="cp-subtasks"
+											/>life · LIFE-4</span
+										><span class="cp-title">Sign up for the Bergen half marathon</span><span class="cp-chips"
+											><span class="cp-chip cp-status">In progress</span><span class="cp-chip">Alex</span><span class="cp-chip">S</span><span class="cp-chip">running</span></span
+										><span class="cp-text">The half on 25 April. Entries close at 15:00, and the club has a group entry that's cheaper.</span><span class="cp-subtasks"
 											>Subtasks 2 of 4<span class="cp-bar"><span style="width: 50%"></span></span></span
 										><span class="cp-buttons"><span class="cp-button" data-acta-open role="button">Open</span><span class="cp-button">Open in Acta</span></span></span
 									></span
 								> is due at 15:00, and <span class="mention" style="--from: var(--thread-apricot)"
 									><svg class="mention-thread" viewBox="0 0 14 14" aria-hidden="true"><path d={BISCUIT}></path></svg>Biscuit</span
-								> is waiting on your review of <span class="link" title="https://github.com/acme/shop/pull/212"
-									><svg class="site-icon gh" viewBox="0 0 16 16" aria-hidden="true"><path d={GITHUB}></path></svg>the billing fix</span
+								> is waiting on your OK for <span class="link" title="https://mail.google.com/mail/u/0/#drafts"
+									><span class="site-icon mark" set:html={GMAIL} />the reply to the landlord</span
 								>.
 							</p>
 						</div>
 					</div>
 				</div>
 			</div>
-			<!-- The Shop group chat, opened from its row: the reply has the line over it that says
-			     the router gave it to Biscuit and why, in Biscuit's shape and colour (room_view.rs,
-			     route_line). -->
+			<!-- The Flat group chat, opened from its row: each reply has the line over it that says
+			     whom the router gave it to and why, in that agent's thread and colour (room_view.rs,
+			     route_line). Earlier, Biscuit drafted the reply to the landlord; the scene's reply
+			     is Pip's. -->
 			<div class="msgs room" aria-live="off">
-				<div class="time-line">Today 10:40</div>
-				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 10:40">
-					<div class="bubble">Did the October invoice go out?</div>
+				<div class="time-line">Today 08:40</div>
+				<div class="row you" data-msg data-when="Today 08:40">
+					<div class="bubble">Has the landlord written back about the boiler?</div>
 					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
 					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
 					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
 					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
 				</div>
-				<div class="row reply unsent" data-msg data-scene="reply" data-by="Biscuit" data-when="Today 10:40">
+				<div class="row reply" data-msg data-by="Biscuit" data-when="Today 08:40">
 					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
 					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
 					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
 					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
 					<svg data-thread data-color="apricot" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
-						<div class="routed" role="button" aria-label="Answered by Biscuit, invoices"
+						<div class="routed" role="button" aria-label="Answered by Biscuit, mail"
 							>→<span class="routed-who" style="--from: var(--thread-apricot)"
 								><svg class="mention-thread" viewBox="0 0 14 14" aria-hidden="true"><path d={BISCUIT}></path></svg>Biscuit</span
-							><span>· invoices</span></div
+							><span>· mail</span></div
 						>
-						<div class="said"><p>It did, on 1 November. Northwind paid it on the 14th, so I drafted a thank-you.</p></div>
+						<div class="said"><p>She has. The plumber can come on Thursday at 10, so I drafted a reply saying that works.</p></div>
 						<!-- The email Biscuit drafted, for the visitor to send, edit or reject (draft_view.rs):
 						     its head with Gmail's mark and the thread it replies in, From, To and Subject as
 						     rows, the body, the message it answers folded, and Reject, Edit, Send and Send
 						     later. Sent, it's one line with Undo while the five seconds last (draft.ts). -->
-						<div class="draft" data-draft hidden>
+						<div class="draft" data-draft>
 							<div class="draft-open">
 								<div class="draft-head">
-									<span class="draft-mark" set:html={GMAIL} /><span class="draft-title">Draft email</span><span class="draft-thread">· replying in “October invoice”</span>
+									<span class="draft-mark" set:html={GMAIL} /><span class="draft-title">Draft email</span><span class="draft-thread">· replying in “Boiler service”</span>
 								</div>
 								<div class="draft-rows">
-									<div class="draft-row"><span class="draft-label">From</span><span class="draft-value">billing@example.com <span class="draft-via">(Gmail)</span></span></div>
-									<div class="draft-row"><span class="draft-label">To</span><span class="draft-value" data-field="to">accounts@example.com</span></div>
+									<div class="draft-row"><span class="draft-label">From</span><span class="draft-value">alex@example.com <span class="draft-via">(Gmail)</span></span></div>
+									<div class="draft-row"><span class="draft-label">To</span><span class="draft-value" data-field="to">ingrid@example.com</span></div>
 									<div class="draft-row draft-cc"><span class="draft-label">Cc</span><span class="draft-value" data-field="cc"></span></div>
-									<div class="draft-row"><span class="draft-label">Subject</span><span class="draft-value" data-field="subject">Thanks for the October payment</span></div>
+									<div class="draft-row"><span class="draft-label">Subject</span><span class="draft-value" data-field="subject">Re: Boiler service</span></div>
 								</div>
 								<div class="draft-body" data-field="body" set:text={DRAFT_BODY} />
-								<div class="draft-answers" hidden>Hi Sam, we've paid invoice 1042 today. Could you confirm it arrived? Ana</div>
+								<div class="draft-answers" hidden>Hi Alex, the plumber can do the boiler service on Thursday at 10 or Friday at 14. Which suits you? Ingrid</div>
 								<div class="draft-foot">
 									<button type="button" class="draft-fold" data-draft-fold>› The message it answers</button>
 									<span class="draft-buttons">
@@ -525,6 +550,29 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 								>
 							</div>
 						</div>
+					</div>
+				</div>
+				<div class="time-line">Today 10:40</div>
+				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 10:40">
+					<div class="bubble">Whose turn is it to buy coffee?</div>
+					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
+					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+				</div>
+				<div class="row reply unsent" data-msg data-scene="reply" data-by="Pip" data-when="Today 10:40">
+					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
+					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<svg data-thread data-color="lavender" width="14" height="10" class="reply-thread head"></svg>
+					<div class="body">
+						<div class="routed" role="button" aria-label="Answered by Pip, the flat's chores"
+							>→<span class="routed-who" style="--from: var(--thread-lavender)"
+								><svg class="mention-thread" viewBox="0 0 14 14" aria-hidden="true"><path d={PIP}></path></svg>Pip</span
+							><span>· the flat's chores</span></div
+						>
+						<div class="said"><p>Sam's. He's been told, and it's on the list for Friday.</p></div>
 					</div>
 				</div>
 			</div>
@@ -568,7 +616,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 				</div>
 				<div class="time-line">Today 11:15</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 11:15">
-					<div class="bubble">The checkout button says “Contiune”. Can you fix it?</div>
+					<div class="bubble">The flashcards app breaks on the train. Can you make it work offline?</div>
 					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
 					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
 					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
@@ -593,12 +641,12 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 								<span class="steps-chev" aria-hidden="true">›</span>
 							</button>
 							<div class="steps-list" data-steps-list hidden>
-								<div class="step" data-doing="Searching the shop's code for “Contiune”">
-									<button type="button" class="step-line"><span class="step-did">Searched the shop's code for “Contiune”</span><span class="step-ok">✓</span><span class="step-name">Grep</span></button>
-									<div class="step-call" hidden><span class="prompt">›_</span>rg -n Contiune src<span class="step-ok">✓</span></div>
+								<div class="step" data-doing="Looking for where the app loads its decks">
+									<button type="button" class="step-line"><span class="step-did">Looked for where the app loads its decks</span><span class="step-ok">✓</span><span class="step-name">Grep</span></button>
+									<div class="step-call" hidden><span class="prompt">›_</span>rg -n fetch src<span class="step-ok">✓</span></div>
 								</div>
-								<div class="step" data-doing="Starting a T3 thread in shop">
-									<button type="button" class="step-line"><span class="step-did">Started a T3 thread in shop</span><span class="step-ok">✓</span><span class="step-name">t3_thread_launch</span></button>
+								<div class="step" data-doing="Starting a T3 thread in flashcards">
+									<button type="button" class="step-line"><span class="step-did">Started a T3 thread in flashcards</span><span class="step-ok">✓</span><span class="step-name">t3_thread_launch</span></button>
 									<div class="step-call" hidden><span class="prompt">›_</span>Start a T3 thread<span class="step-ok">✓</span></div>
 								</div>
 							</div>
@@ -615,17 +663,17 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 							<div class="t3-main">
 								<div class="t3-head">
 									<span class="t3-mark" set:html={t3Mark} />
-									<span class="t3-title">Fix the typo on the checkout button</span>
+									<span class="t3-title">Make the Spanish flashcards app work offline</span>
 								</div>
-								<div class="t3-meta">t3-vps · shop · fix-checkout-typo · Opus 5.5 · high</div>
+								<div class="t3-meta">t3-vps · flashcards · offline-cards · Opus 5.5 · high</div>
 								<div class="t3-doing">
-									<span data-t3-doing>Running the checkout tests</span>
-									<span class="t3-raw" data-t3-raw>bun test checkout</span>
+									<span data-t3-doing>Running the offline tests</span>
+									<span class="t3-raw" data-t3-raw>bun test offline</span>
 								</div>
-								<div class="t3-summary">Fixed “Contiune” on the checkout button, and the checkout tests pass. Opened #215.</div>
+								<div class="t3-summary">Cached the decks so the app works offline, and the tests pass. Opened #42.</div>
 								<div class="t3-pr">
-									<span class="t3-pr-n">#215</span>
-									<span class="t3-pr-title">Fix “Contiune” on the checkout button</span>
+									<span class="t3-pr-n">#42</span>
+									<span class="t3-pr-title">Make the flashcards work offline</span>
 									<span class="t3-checks">✓ Checks pass</span>
 								</div>
 								<div class="t3-foot">
@@ -693,7 +741,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 					<button type="button" class="icon-btn c plus-btn" data-plus-btn aria-label="Add" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"></path></svg></button>
 					<span class="field"
 						><span class="typed"></span><span class="placeholder agent-ph">Reply to <span data-ph-name>Juniper</span></span><span class="placeholder room-ph"
-							>Message {shop.name}</span
+							>Message {flat.name}</span
 						></span
 					>
 					<!-- The smiley, which opens the emoji picker (app.rs, emoji_button). -->
@@ -746,10 +794,10 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 	     "Acta beside the chat"; acta_ui.rs, card_side): its head with Open in Acta and ⋯, its
 	     title, its properties as chips, and the tabs Details, Comments and Activity. The status
 	     chip's menu moves it, a tick ticks a subtask, and Comment adds a comment. -->
-	<aside class="acta-side" data-acta-side aria-label="SHOP-31" hidden>
+	<aside class="acta-side" data-acta-side aria-label="LIFE-4" hidden>
 		<div class="as-head">
 			<span class="acta-tile" set:html={ACTA} />
-			<span class="as-place">shop · <button type="button" class="as-id" title="Copy">SHOP-31</button></span>
+			<span class="as-place">life · <button type="button" class="as-id" title="Copy">LIFE-4</button></span>
 			<span class="as-open">Open in Acta</span>
 			<span class="as-more-at">
 				<button type="button" class="icon-btn as-icon" data-acta-more aria-expanded="false" aria-label="More" title="More"
@@ -776,7 +824,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 		</div>
 		<div class="as-body">
 			<div class="as-top">
-				<div class="as-title">Write the release notes for 2.4</div>
+				<div class="as-title">Sign up for the Bergen half marathon</div>
 				<div class="as-chips">
 					<span class="as-status-at">
 						<button type="button" class="as-chip as-status" data-acta-status aria-expanded="false" style="--status: var(--thread-sky)"
@@ -791,7 +839,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 						</span>
 					</span>
 					<span class="as-chip"><span class="as-bars" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></span>High</span>
-					<span class="as-chip"><span class="as-avatar" aria-hidden="true">S</span>Sam</span>
+					<span class="as-chip"><span class="as-avatar" aria-hidden="true">A</span>Alex</span>
 					<span class="as-chip">S</span>
 				</div>
 			</div>
@@ -802,31 +850,30 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 			</div>
 			<div class="as-pane" data-acta-pane="details">
 				<div class="as-text">
-					<p>What changed since 2.3, for the changelog and the store listing. The billing fix goes in once it's merged.</p>
+					<p>The half on 25 April. Entries close at 15:00, and the club has a group entry that's cheaper.</p>
 					<ul>
-						<li>Features and fixes from the merged pull requests</li>
-						<li>The store listing's <b>What's new</b></li>
+						<li>Enter through the club's group entry</li>
+						<li>Start in the <b>2:15</b> group</li>
 					</ul>
 				</div>
-				<div class="as-labels"><span>release</span><span>docs</span></div>
+				<div class="as-labels"><span>running</span><span>races</span></div>
 				<div class="as-subtasks">
 					<div class="as-label" data-acta-count>Subtasks · 2 of 4</div>
-					<button type="button" class="as-tick done" role="checkbox" aria-checked="true" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>List the merged pull requests</button>
-					<button type="button" class="as-tick done" role="checkbox" aria-checked="true" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Write the changelog</button>
-					<button type="button" class="as-tick" role="checkbox" aria-checked="false" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Add the billing fix</button>
-					<button type="button" class="as-tick" role="checkbox" aria-checked="false" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Update the store listing</button>
+					<button type="button" class="as-tick done" role="checkbox" aria-checked="true" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Check the date</button>
+					<button type="button" class="as-tick done" role="checkbox" aria-checked="true" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Ask the club about the group entry</button>
+					<button type="button" class="as-tick" role="checkbox" aria-checked="false" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Pay the entry fee</button>
+					<button type="button" class="as-tick" role="checkbox" aria-checked="false" data-tick><span class="as-box"><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></svg></span>Put the race in the calendar</button>
 				</div>
-				<div class="as-pr"><span class="as-pr-number">#412</span><span class="as-pr-title">Release notes for 2.4</span><span class="as-checks">✓ checks</span></div>
 			</div>
 			<div class="as-pane as-comments" data-acta-pane="comments" data-acta-comments hidden>
-				<div class="as-comment"><span class="as-avatar">S</span><div><div class="as-who"><b>Sam</b> · 25 Nov</div><p>The draft is in the release doc.</p></div></div>
-				<div class="as-comment"><span class="as-avatar">J</span><div><div class="as-who"><b>Juniper</b> · 26 Nov</div><p>The billing fix is waiting on review, so it goes in last.</p></div></div>
+				<div class="as-comment"><span class="as-avatar">A</span><div><div class="as-who"><b>Alex</b> · 25 Nov</div><p>The club's group entry saves 150 kr.</p></div></div>
+				<div class="as-comment"><span class="as-avatar">J</span><div><div class="as-who"><b>Juniper</b> · 26 Nov</div><p>At your pace now, the 2:15 group is the one to start in.</p></div></div>
 			</div>
 			<div class="as-pane as-activity" data-acta-pane="activity" hidden>
 				<p><b>Juniper</b> commented <span>· 26 Nov</span></p>
-				<p><b>Sam</b> moved it to In progress <span>· 25 Nov</span></p>
-				<p><b>Sam</b> commented <span>· 25 Nov</span></p>
-				<p><b>Sam</b> created the task <span>· 24 Nov</span></p>
+				<p><b>Alex</b> moved it to In progress <span>· 25 Nov</span></p>
+				<p><b>Alex</b> commented <span>· 25 Nov</span></p>
+				<p><b>Alex</b> created the task <span>· 24 Nov</span></p>
 			</div>
 		</div>
 		<form class="as-foot" data-acta-reply hidden>
@@ -1203,8 +1250,8 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 	.room {
 		cursor: pointer;
 	}
-	/* The Shop group chat, open in the chat's place: its row lit, its head, its messages and
-	   "Message Shop" in the composer. A group chat has no brain or mode of its own: its header
+	/* The Flat group chat, open in the chat's place: its row lit, its head, its messages and
+	   "Message Flat" in the composer. A group chat has no brain or mode of its own: its header
 	   has its pins and the context of the member that answered last (app.rs, header). */
 	.room-btn,
 	.msgs.room,
@@ -1241,7 +1288,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 	.app.in-room .agent.on {
 		background: none;
 	}
-	.app.in-room .room[data-room='Shop'] {
+	.app.in-room .room[data-room='Flat'] {
 		background: var(--active);
 	}
 	.room-btn {
@@ -1260,7 +1307,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 		font-weight: var(--weight-regular);
 		color: var(--ink-3);
 	}
-	/* The line over a reply in a group chat, in its name's place: "→ Biscuit · invoices",
+	/* The line over a reply in a group chat, in its name's place: "→ Pip · the flat's chores",
 	   quiet, with the agent's thread in its shape and its name in its colour. A click offers
 	   the chat's other members to send the message to instead. */
 	.routed {
@@ -1911,8 +1958,14 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 		flex: none;
 		border-radius: 3px;
 	}
-	.site-icon.gh {
-		fill: var(--ink);
+	/* A site's mark, in ink, as Gmail's on a link to Gmail. */
+	.site-icon.mark {
+		color: var(--ink);
+	}
+	.site-icon.mark :global(svg) {
+		display: block;
+		width: 100%;
+		height: 100%;
 	}
 	.link .site-icon {
 		display: inline-block;
@@ -2432,30 +2485,6 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 	}
 	.as-tick.done .as-box .i {
 		visibility: visible;
-	}
-	.as-pr {
-		display: flex;
-		align-items: center;
-		gap: var(--space-s);
-		font-size: var(--size-small);
-	}
-	.as-pr-number {
-		flex: none;
-		font-family: var(--mono);
-		color: var(--ink-2);
-	}
-	.as-pr-title {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		color: var(--ink);
-	}
-	.as-checks {
-		flex: none;
-		font-size: var(--size-caption);
-		color: var(--ok);
 	}
 	.as-comment {
 		display: flex;

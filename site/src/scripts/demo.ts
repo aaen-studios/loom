@@ -1,8 +1,8 @@
 // Plays the live copy of the app (src/components/AppDemo.astro) once, as three short scenes,
 // each in its own chat: the person's message typed and sent, then the reply written in. Juniper
-// answers with an Acta card's pill (app.rs, card_pill); in the Shop group chat the router picks
-// who answers, and the line over the reply names it (room_view.rs, route_line), and Biscuit's
-// reply ends with an email it drafted, to send, edit or reject (draft.ts); Moss starts a
+// answers with an Acta card's pill (app.rs, card_pill); in the Flat group chat the router picks
+// who answers, and the line over the reply names it (room_view.rs, route_line), under Biscuit's
+// earlier reply with an email it drafted, to send, edit or reject (draft.ts); Moss starts a
 // T3 thread, whose card works and then is done with its pull request (t3_view.rs,
 // thread_card). After a few seconds' rest the next chat opens from its row in the sidebar, and
 // after the last it stays still. A click in it ends every scene where it would end, and each
@@ -31,23 +31,23 @@
 // answers in two sentences, and listens again. End leaves the talk in the chat as messages.
 //
 // It plays only while it's on screen, and with reduced motion it shows each chat's end instead.
-import { draft, type Draft } from './draft';
+import { draft } from './draft';
 import { cue, listen } from './sounds';
 import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
 
-type Chat = 'juniper' | 'shop' | 'moss';
+type Chat = 'juniper' | 'flat' | 'moss';
 /** How full each chat's session is, in thousands of tokens of 200k, what its card's title
  * says, what the chat costs (its last turn's tokens and the last 24 hours') and its line, when
- * it was compacted: in the Shop group chat, the member that answered last's. */
+ * it was compacted: in the Flat group chat, the member that answered last's. */
 type Fill = { used: number; title: string; line: string; turn: string; day: string; who?: string };
-/** The Shop group chat's context once Biscuit has answered there. */
-const BISCUIT_FILL: Fill = { used: 61, title: "Biscuit's context", line: '', turn: '58k', day: '1.2M', who: 'Biscuit' };
+/** The Flat group chat's context once Pip has answered there. */
+const PIP_FILL: Fill = { used: 18, title: "Pip's context", line: '', turn: '31k', day: '240k', who: 'Pip' };
 /** The steps of Moss's T3 thread, a minute apart as its card counts them, before it's done:
  * what it does in plain words, and its call. */
 const T3_STEPS: [string, string][] = [
-	["Searching the shop's code for “Contiune”", 'rg -n Contiune src'],
-	['Editing PayButton.tsx', 'Edit src/checkout/PayButton.tsx'],
-	['Running the checkout tests', 'bun test checkout'],
+	['Reading how the decks load', 'Read src/decks/load.ts'],
+	['Caching the decks on the phone', 'Edit src/decks/cache.ts'],
+	['Running the offline tests', 'bun test offline'],
 ];
 
 /** Live mode's talk in each agent's chat: what you ask, and the two sentences of the answer. */
@@ -56,13 +56,13 @@ const LIVE_TALKS: Record<'juniper' | 'moss', { name: string; color: string; ask:
 		name: 'Juniper',
 		color: 'sky',
 		ask: "What's on my plate today?",
-		reply: ['Two things today.', 'The release notes for 2.4 are due at 15:00, and Biscuit is waiting on your review of the billing fix.'],
+		reply: ['Two things today.', 'The half marathon sign-up is due at 15:00, and Biscuit is waiting on your OK for the reply to the landlord.'],
 	},
 	moss: {
 		name: 'Moss',
 		color: 'mint',
-		ask: 'Is the checkout fix in?',
-		reply: ['It is.', 'The pull request fixes “Contiune” on the checkout button, and its checks pass.'],
+		ask: 'Do the flashcards work offline now?',
+		reply: ['They do.', "The decks are cached on the phone, and the pull request's checks pass."],
 	},
 };
 /** How the thread follows its level: rising in 0.08 s and falling in 0.25 s, nearly still while
@@ -168,11 +168,11 @@ export function play(app: HTMLElement) {
 	const head = threadOf(app.querySelector('svg[data-head]'))!;
 	const lists: Record<Chat, HTMLElement> = {
 		juniper: app.querySelector<HTMLElement>('.msgs.mine')!,
-		shop: app.querySelector<HTMLElement>('.msgs.room')!,
+		flat: app.querySelector<HTMLElement>('.msgs.room')!,
 		moss: app.querySelector<HTMLElement>('.msgs.moss')!,
 	};
 	const tpl = (id: string) => (document.getElementById(id) as HTMLTemplateElement).content.firstElementChild!.cloneNode(true) as HTMLElement;
-	const chatOf = (row: HTMLElement): Chat => (row.closest('.msgs.room') ? 'shop' : row.closest('.msgs.moss') ? 'moss' : 'juniper');
+	const chatOf = (row: HTMLElement): Chat => (row.closest('.msgs.room') ? 'flat' : row.closest('.msgs.moss') ? 'moss' : 'juniper');
 	let chat: Chat = 'juniper';
 
 	// An Acta card's preview, which the page's CSS opens under its pill, goes over it when
@@ -197,7 +197,7 @@ export function play(app: HTMLElement) {
 	// its pill's dot and preview with it; a tick ticks a subtask, and the counts follow; the tabs
 	// show Details, Comments and Activity, and Comment adds what was typed to the comments.
 	const actaSide = app.querySelector<HTMLElement>('[data-acta-side]');
-	const sidePill = app.querySelector<HTMLElement>('.acta-pill[data-card="SHOP-31"]');
+	const sidePill = app.querySelector<HTMLElement>('.acta-pill[data-card="LIFE-4"]');
 	if (actaSide && sidePill) {
 		const show = (open: boolean) => {
 			actaSide.hidden = !open;
@@ -317,12 +317,12 @@ export function play(app: HTMLElement) {
 	const cardLine = card.querySelector<HTMLElement>('[data-context-line]')!;
 	let cardKept = false;
 	let cardLeft = 0;
-	// Each chat's session: Juniper's, the Shop group chat's member that answered last, Juniper
-	// until Biscuit answers ("Juniper's context"), and Moss's (model.rs, context_title,
+	// Each chat's session: Juniper's, the Flat group chat's member that answered last, Biscuit
+	// until Pip answers ("Biscuit's context"), and Moss's (model.rs, context_title,
 	// ContextFill::costs, ContextFill::line).
 	const fills: Record<Chat, Fill> = {
 		juniper: { used: 82, title: 'Context', line: 'Compacted 2 h ago', turn: '410k', day: '6.2M' },
-		shop: { used: 23, title: "Juniper's context", line: '', turn: '96k', day: '1.1M', who: 'Juniper' },
+		flat: { used: 61, title: "Biscuit's context", line: '', turn: '58k', day: '1.2M', who: 'Biscuit' },
 		moss: { used: 24, title: 'Context', line: 'Compacted 15 h ago', turn: '64k', day: '380k' },
 	};
 	const drawContext = () => {
@@ -613,7 +613,7 @@ export function play(app: HTMLElement) {
 	});
 
 	// Each chat opens from its row in the chat's place, as the app's does (room_view.rs,
-	// open_room): Juniper's, the Shop group chat and Moss's. Each has its own head, pins and
+	// open_room): Juniper's, the Flat group chat and Moss's. Each has its own head, pins and
 	// session, and leaving one closes what's open over it.
 	const headName = header.querySelector<HTMLElement>('.agent-btn .head-name')!;
 	const phName = app.querySelector<HTMLElement>('[data-ph-name]')!;
@@ -626,7 +626,7 @@ export function play(app: HTMLElement) {
 		openPlus(false);
 		unreply();
 		chat = to;
-		app.classList.toggle('in-room', to === 'shop');
+		app.classList.toggle('in-room', to === 'flat');
 		app.classList.toggle('in-moss', to === 'moss');
 		if (to === 'moss') {
 			if (spool) tiesIn(spool);
@@ -647,7 +647,7 @@ export function play(app: HTMLElement) {
 	// then turning to ink; another click stops it with Dictation off's, and the words stay, all
 	// kept. With reduced motion they come all at once, with no blur or rise.
 	const mic = app.querySelector<HTMLElement>('[data-mic]');
-	const HEARD = 'Remind me to send the October invoice';
+	const HEARD = "Remind me to stretch after tonight's run";
 	let dictation = 0;
 	/** What this dictation has put in, a span a word, and the space before the first. */
 	let heard: HTMLElement | null = null;
@@ -696,7 +696,7 @@ export function play(app: HTMLElement) {
 			hear(words, 0);
 		})();
 	});
-	app.querySelector('[data-room="Shop"]')?.addEventListener('click', () => openChat('shop'));
+	app.querySelector('[data-room="Flat"]')?.addEventListener('click', () => openChat('flat'));
 	app.querySelector('.agent[data-agent="Moss"]')?.addEventListener('click', () => openChat('moss'));
 	app.querySelector('.agent[data-agent="Juniper"]')?.addEventListener('click', () => openChat('juniper'));
 
@@ -1090,7 +1090,7 @@ export function play(app: HTMLElement) {
 	};
 	headBar.addEventListener('click', () => drawer(true));
 	app.querySelector('[data-shade]')!.addEventListener('click', () => drawer(false));
-	for (const row of app.querySelectorAll('[data-room="Shop"], .agent[data-agent="Juniper"], .agent[data-agent="Moss"]')) {
+	for (const row of app.querySelectorAll('[data-room="Flat"], .agent[data-agent="Juniper"], .agent[data-agent="Moss"]')) {
 		row.addEventListener('click', () => drawer(false));
 	}
 	document.addEventListener('keydown', (e) => {
@@ -1121,15 +1121,14 @@ export function play(app: HTMLElement) {
 		words: ReturnType<typeof writing>;
 		thread?: Thread;
 		t3: HTMLElement | null;
-		draft?: Draft;
 		steps: HTMLElement | null;
 	};
-	const scenes: Scene[] = (['juniper', 'shop', 'moss'] as const).map((c) => {
+	// The email Biscuit drafted earlier in the Flat group chat, to send, edit or reject.
+	app.querySelectorAll<HTMLElement>('.draft').forEach(draft);
+	const scenes: Scene[] = (['juniper', 'flat', 'moss'] as const).map((c) => {
 		const ask = lists[c].querySelector<HTMLElement>('[data-scene="ask"]')!;
 		const reply = lists[c].querySelector<HTMLElement>('[data-scene="reply"]')!;
-		const card = reply.querySelector<HTMLElement>('.draft');
 		return {
-			draft: card ? draft(card) : undefined,
 			chat: c,
 			by: reply.dataset.by!,
 			ask,
@@ -1191,8 +1190,7 @@ export function play(app: HTMLElement) {
 		s.words.all();
 		s.thread?.set('idle');
 		preview(s.by, '', 'idle');
-		if (s.chat === 'shop') fills.shop = BISCUIT_FILL;
-		s.draft?.shown(true);
+		if (s.chat === 'flat') fills.flat = PIP_FILL;
 		if (s.steps) {
 			stepsAt(s.steps);
 			s.reply.querySelector<HTMLElement>('.said')!.hidden = false;
@@ -1238,10 +1236,10 @@ export function play(app: HTMLElement) {
 		cue('sent');
 		app.classList.add('busy');
 		// About a second for the router's pick, on its warm session.
-		if (s.chat === 'shop') await wait(900, id);
+		if (s.chat === 'flat') await wait(900, id);
 		const work = (mood: Mood, text: string) => {
 			preview(s.by, text, mood);
-			if (s.chat !== 'shop') head.set(mood);
+			if (s.chat !== 'flat') head.set(mood);
 		};
 		work('thinking', 'Thinking');
 		await wait(1300, id);
@@ -1273,16 +1271,11 @@ export function play(app: HTMLElement) {
 		work('idle', '');
 		app.classList.remove('busy');
 		// Another agent answering in a group chat has the Reply cue too.
-		cue(s.chat === 'shop' ? 'other' : 'reply');
+		cue(s.chat === 'flat' ? 'other' : 'reply');
 		// The header's ring is the member's that answered last.
-		if (s.chat === 'shop') {
-			fills.shop = BISCUIT_FILL;
+		if (s.chat === 'flat') {
+			fills.flat = PIP_FILL;
 			drawContext();
-		}
-		// Its draft comes under it, for the visitor to send, edit or reject.
-		if (s.draft) {
-			await wait(500, id);
-			s.draft.shown(true);
 		}
 		// Its T3 thread's card comes under it, works a step a minute, and then is done.
 		if (s.t3) {
@@ -1306,8 +1299,6 @@ export function play(app: HTMLElement) {
 			for (const row of [s.ask, s.reply]) row.classList.add('unsent');
 			s.words.clear();
 			if (s.t3) s.t3.hidden = true;
-			s.draft?.reset();
-			s.draft?.shown(false);
 		}
 		drawPins();
 		try {
@@ -1512,7 +1503,7 @@ export function play(app: HTMLElement) {
 	});
 
 	mainBtn.addEventListener('click', () => {
-		if (living || chat === 'shop' || mainBtn.dataset.main !== 'live') return;
+		if (living || chat === 'flat' || mainBtn.dataset.main !== 'live') return;
 		if (!pop.hidden) showPins(false);
 		showCard(false);
 		openPlus(false);
