@@ -23,6 +23,7 @@ mod rooms;
 pub mod routine_off;
 pub mod spool_card;
 pub mod t3;
+pub mod vault;
 pub mod voice;
 pub mod watch;
 pub use popover::pop_under;
@@ -2511,6 +2512,9 @@ pub enum CardBody {
         sending: bool,
         error: String,
     },
+    /// A secret an agent asks the person for, not tied to a page (ask_secret, loom's
+    /// own card; `model/vault.rs`).
+    SecretNew(Box<vault::Ask>),
     /// An email or a message an agent drafted, for the person to send, edit or reject
     /// (loom's own card; `model/draft_card.rs`).
     Draft(Box<draft_card::Draft>),
@@ -2661,13 +2665,8 @@ impl Hold {
     }
 }
 
-/// One of the person's secrets, by name, and the sites it may be filled in on in their
-/// agents' browsers ("" for a file on the instance's computer).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Secret {
-    pub name: String,
-    pub sites: Vec<String>,
-}
+/// One of the person's secrets (`model/vault.rs`).
+pub use vault::Secret;
 
 /// A header or environment variable a proposed MCP server is given: its text, or the
 /// name of one of the person's secrets, and whether they have that secret yet.
@@ -2746,6 +2745,7 @@ impl Card {
             "draft" => draft_card::body_of(v),
             "spool_connect" => spool_card::body_of(v),
             "voice_setup" => CardBody::VoiceSetup(Box::new(voice::card_of(v, ""))),
+            "secret_new" => vault::body_of(v),
             "secret_ask" => CardBody::SecretAsk {
                 call: s(v, "call"),
                 agent: s(v, "agent"),
@@ -6220,6 +6220,9 @@ pub struct Approval {
     /// How the person answered it here, while the instance hasn't said yet: allowed,
     /// and always.
     pub answered: Option<(bool, bool)>,
+    /// A secret's first use in a place, which the chat asks with the call it would
+    /// make (`model/vault.rs`).
+    pub secret: Option<vault::FirstUse>,
 }
 
 /// What an approval's card shows of the call: what kind of call it is, its arguments as
@@ -6943,6 +6946,8 @@ pub struct Model {
     /// filled in.
     pub mcp_servers: Vec<McpServer>,
     pub secrets: Vec<Secret>,
+    /// The Secrets page's own state, and the ask cards' answers on their way.
+    pub vault: vault::Vault,
     mcp_stale: bool,
     /// Spools, the integrations catalog, and connecting from it.
     pub spools: spools::Spools,
@@ -8551,6 +8556,7 @@ impl Model {
                 self.mcp_stale = true;
             }
         }
+        self.vault_card(&card);
         let message = s(f, "message");
         let block = f.get("block").and_then(Value::as_u64).unwrap_or(0) as usize;
         let blocks = self.live.entry(message).or_default();
@@ -8843,6 +8849,10 @@ impl Model {
                 self.secret_sending.remove(call);
                 self.secret_errors.insert(call.to_string(), s(e, "message"));
             }
+            return;
+        }
+        // A value shown on the Secrets page, and an ask card's answer.
+        if self.take_vault_answer(&id, f) {
             return;
         }
         // A card for the composer, the person's boards, or a refresh of cards.
@@ -9770,26 +9780,7 @@ impl Model {
                 .map(|ss| ss.iter().map(McpServer::of).collect())
                 .unwrap_or_default();
         } else if id.starts_with("app.secrets") {
-            self.secrets = f
-                .pointer("/value/secrets")
-                .and_then(Value::as_array)
-                .map(|ss| {
-                    ss.iter()
-                        .map(|k| Secret {
-                            name: s(k, "name"),
-                            sites: k
-                                .get("sites")
-                                .and_then(Value::as_array)
-                                .map(|xs| {
-                                    xs.iter()
-                                        .map(|x| x.as_str().unwrap_or_default().to_string())
-                                        .collect()
-                                })
-                                .unwrap_or_default(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            self.take_secrets(f);
         } else if id.starts_with("app.mcp_") || id.starts_with("app.secret_") {
             if let Some(e) = f.get("error") {
                 self.notices.push(s(e, "message"));
@@ -10126,6 +10117,7 @@ impl Model {
                             .unwrap_or(false),
                         risky: a.get("risky") == Some(&Value::Bool(true)),
                         answered: None,
+                        secret: vault::FirstUse::of(a),
                     })
                     .collect();
                 // An answer given here is for a question that's still open.
@@ -10280,6 +10272,8 @@ impl Model {
                 reply: None,
             });
         }
+        // An ask card, in a finished reply or one still being written.
+        self.vault_cards(&mut out);
         // A sign-in card says Signed in once the person has, and only waits quietly once
         // the chat has gone on past its reply; a choices card says which answer the
         // person sent, as the message after it.
@@ -11549,11 +11543,6 @@ impl Model {
                 SignIn::SignedIn(who) => Some(who.clone()),
                 _ => None,
             })
-    }
-
-    pub fn put_secret(&mut self, name: &str, value: &str) -> Value {
-        let id = self.id("app.secret_put");
-        json!({"t": "cmd", "id": id, "name": "secret.put", "args": {"name": name.trim(), "value": value}})
     }
 
     pub fn delete_secret(&mut self, name: &str) -> Value {
@@ -13326,12 +13315,11 @@ mod tests {
         );
         assert!(m.mcp_stale && !m.secret_sending.contains("bc_7"));
         m.take(&json!({"t": "result", "id": "app.secrets_1", "ok": true, "value": {"secrets": [{"name": "ntnu-password", "at": 1, "sites": ["innsida.ntnu.no", ""]}]}}));
+        assert_eq!(m.secrets.len(), 1);
+        assert_eq!(m.secrets[0].name, "ntnu-password");
         assert_eq!(
-            m.secrets,
-            vec![Secret {
-                name: "ntnu-password".into(),
-                sites: vec!["innsida.ntnu.no".into(), String::new()]
-            }]
+            m.secrets[0].sites,
+            vec!["innsida.ntnu.no".to_string(), String::new()]
         );
         let f = m.remove_secret_site("ntnu-password", "").unwrap();
         assert_eq!(f["name"], "secret.sites");

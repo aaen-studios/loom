@@ -17,9 +17,12 @@ struct CardFrame<Content: View>: View {
     var waits = false
     /// Its edge's colour, for a card that tints it by how it stands (a T3 thread's).
     var edge: Color?
+    /// The line under the title in words, not mono, for one that says who and why (the
+    /// desktop's `sub_words`).
+    var subWords = false
     var content: Content
 
-    init(_ title: String, sub: String = "", lead: AnyView? = nil, side: AnyView? = nil, tint: Color? = nil, waits: Bool = false, edge: Color? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, sub: String = "", lead: AnyView? = nil, side: AnyView? = nil, tint: Color? = nil, waits: Bool = false, edge: Color? = nil, subWords: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.sub = sub
         self.lead = lead
@@ -27,6 +30,7 @@ struct CardFrame<Content: View>: View {
         self.tint = tint
         self.waits = waits
         self.edge = edge
+        self.subWords = subWords
         self.content = content()
     }
 
@@ -49,7 +53,7 @@ struct CardFrame<Content: View>: View {
                         if !sub.isEmpty {
                             HStack(spacing: Tokens.Space.s) {
                                 Text(sub)
-                                    .font(Fonts.mono(Tokens.PhoneSize.caption - 0.5, relativeTo: .caption))
+                                    .font(subWords ? Fonts.caption : Fonts.mono(Tokens.PhoneSize.caption - 0.5, relativeTo: .caption))
                                     .foregroundStyle(P.ink3)
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -509,6 +513,7 @@ struct CardView: View {
         case "sign_in": signIn
         case "mcp_add": McpAddCard(card: card, tint: tint, agent: agent)
         case "secret_ask": SecretAskCard(card: card, tint: tint)
+        case "secret_new": SecretNewCard(card: card, tint: tint, agent: agent)
         case "spool_connect": SpoolConnectCard(card: card)
         case "voice_setup": VoiceSetupCard(card: card)
         case "form": FormCard(card: card, tint: tint)
@@ -1364,12 +1369,16 @@ struct ApprovalCard: View {
     @Environment(Session.self) private var session
     var approval: Approval
     var tint: Color
+    /// The agent's name, for a secret's first use.
+    var agent = ""
     @State private var open = false
 
     var body: some View {
         let shown = approval.shown
         let title = !shown.title.isEmpty ? shown.title : approval.title.isEmpty ? "Can it go ahead?" : approval.title
-        if let a = approval.answered {
+        if let use = approval.secret {
+            FirstUseCard(approval: approval, use: use, agent: agent, tint: tint)
+        } else if let a = approval.answered {
             let how = !a.allow ? "Denied" : a.always ? "Always allowed" : "Allowed once"
             CardDone(badge: shown.badges.first, icon: a.allow ? "checkmark" : "xmark", how: how, what: title)
         } else {

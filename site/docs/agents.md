@@ -58,7 +58,7 @@ Agents made before the defaults keep the permission mode they were made with unt
 
 ## MCP servers and secrets
 
-Set up MCP servers once, in **Spools**, and pick which each agent gets on its edit page. A setting can name one of your secrets, such as `ACTA_KEY=secret:ACTA_KEY`, which loom fills in only for the agent's process. Secrets are yours alone, sealed like program settings, and kept on the **Secrets** page.
+Set up MCP servers once, in **Spools**, and pick which each agent gets on its edit page. A setting can name one of your secrets, such as `ACTA_KEY=secret:ACTA_KEY`, which loom fills in only for the agent's process. Secrets are yours alone, sealed like program settings, and kept on the **Secrets** page ([Secrets](secrets.md)).
 
 **Spools**, in Settings, has Acta and T3 Code first, then MCP servers by category, and its search finds the MCP Registry's servers too, marked Community. Each shows what it can do, its tools marked as reading or changing something, where it runs and how it signs in. **Connect** signs in or asks for its key, then asks which agents get it. **Installed** lists your servers and how each stands, with **Try it** or **Reconnect**, **Disconnect** and **Remove**, and the form that changes how one is reached: its name, its command or address, and its settings, one `NAME=value` a line. **Add by hand…** adds one Spools doesn't have, by its command or its address. **Spools…** in the + menu and **Add from Spools** on an agent's edit page open it too.
 

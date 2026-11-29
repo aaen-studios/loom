@@ -1,0 +1,349 @@
+module tests.protocol.vault
+
+// The person's secrets as a vault (PLAN.md, "Secrets"). A secret is kept with
+// its kind, username, sites and note, and only the person's own device sees its
+// value, with secret.reveal. The fake agent lists the names and uses one by its
+// name: run_with_secrets puts it in a command's environment and fetch_with_secrets
+// in a call's header, the first use there asks the person (Deny, Allow once,
+// Allow), and what the command prints comes back with the value hidden, even
+// when it prints it. Taken off, it asks again. ask_secret asks for a new one on a
+// card, which Save keeps with the place picked and Not now doesn't. Through all
+// of it no value reaches the agent, its tool results, the chat, the activity
+// log, or any file in the instance's folder, where values, usernames and notes
+// are sealed. Exports leave values out unless asked, and so do imports.
+//
+//     calx tests/protocol/vault.calx
+import std.bytes
+import std.env.{os}
+import std.fs
+import std.fs.{Kind}
+import std.json.{Json}
+import std.process.{Child, Command, Stdio, exit}
+import shared.obj.{Obj, at, bool_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, loom}
+
+const TOKEN: str = "fk-7Hq2xVb9-not-for-agents-41"
+const ACTA: str = "acta-k3y-Pz81-only-on-the-card"
+const IMPORTED: str = "imp-Zr42-left-at-the-door"
+const USERNAME: str = "ada@books.example"
+const NOTE: str = "Made in Fiken on 1 March, for the books"
+
+fn reply_in(app: mut Session, conversation: String, wait_ms: u32 = 60000) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", wait_ms)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn send(app: Session, conversation: String, cid: str, text: String) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+    try send(app, conversation.copy(), cid, text)
+    return reply_text(try reply_in(mut app, conversation))
+}
+
+// The next card frame's card of `kind`.
+fn card_of(app: mut Session, kind: str) -> Json ! Error {
+    loop {
+        let f = try app.until("card", "")
+        let c = at(f, "card")
+        if str_at(c.copy(), "type") == some(String(kind)) { return c }
+    }
+}
+
+// The newest card frame for the card `id` read already, or the next to come.
+fn card_now(app: mut Session, mark: usize, id: String) -> Json ! Error {
+    var found = Json.Null
+    var k = mark
+    while k < app.frames.len() {
+        let c = at(app.frames[k].copy(), "card")
+        if str_at(app.frames[k].copy(), "t") == some(String("card")) and str_at(c.copy(), "id") == some(id.copy()) { found = c }
+        k += 1
+    }
+    if found != Json.Null { return found }
+    loop {
+        let f = try app.until("card", "")
+        let c = at(f, "card")
+        if str_at(c.copy(), "id") == some(id.copy()) { return c }
+    }
+}
+
+// Whether an approval was asked for in the frames read from the `mark`th on.
+fn asked_since(app: Session, mark: usize) -> bool {
+    var k = mark
+    while k < app.frames.len() {
+        if str_at(app.frames[k].copy(), "kind") == some(String("approval.needed")) { return true }
+        k += 1
+    }
+    return false
+}
+
+// check, saying what came when it fails.
+fn see(passed: bool, what: str, got: String) ! Error {
+    if not passed { fail "failed: {what}, from:\n{got}" }
+    println("ok    {what}")
+}
+
+// Whether `text` has none of the secrets' values, usernames and notes.
+fn clean(text: String) -> bool {
+    return not text.contains(TOKEN) and not text.contains(ACTA) and not text.contains(IMPORTED) and not text.contains(USERNAME) and not text.contains(NOTE)
+}
+
+// `name` with `args` as a loom command the agent runs with run_command.
+fn by_agent(name: str, args: Json) -> String {
+    return "/mcp run_command {Obj.new().s("name", String(name)).j("args", args).done()}"
+}
+
+// A command that prints the variable `name`, in the shell run_with_secrets uses.
+fn printing(name: str) -> String {
+    return if os() == "windows" { "echo token=%{name}%" } else { "echo token=${name}" }
+}
+
+fn run_with(command: String, var_name: str, secret: str) -> String {
+    return "/mcp run_with_secrets {Obj.new().s("command", command).j("secrets", Obj.new().s(var_name, String(secret)).done()).done()}"
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Books")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let conversation = str_at(at(c, "value"), "conversation") ?? String()
+
+    // --- Kept, and shown only to the person ---
+    let put = try app.cmd("q_p1", "secret.put", Obj.new().s("name", String("FIKEN_TOKEN")).s("kind", String("key")).s("value", String(TOKEN)).s("username", String(USERNAME)).s("note", String(NOTE)).j("sites", Json.Array([Json.Str(String("api.fiken.no"))])).done())
+    try see(bool_at(put.copy(), "ok") == some(true), "secret.put keeps a key with its username, note and site", "{put}")
+    let listed = try app.cmd("q_l1", "secret.list", Obj.new().done())
+    let first = "{at(at(listed.copy(), "value"), "secrets")}"
+    try see(first.contains(#""name":"FIKEN_TOKEN""#) and first.contains(#""kind":"key""#) and first.contains(USERNAME) and first.contains(NOTE) and first.contains(#""sites":["api.fiken.no"]"#) and first.contains(#""set":true"#) and not first.contains(TOKEN), "the person's list has what's kept with it, and not its value", first.copy())
+    let shown = try app.cmd("q_r1", "secret.reveal", Obj.new().s("name", String("FIKEN_TOKEN")).done())
+    try see(str_at(at(shown.copy(), "value"), "value") == some(String(TOKEN)), "secret.reveal gives the person's device its value", "{shown}")
+
+    // --- The agent knows the names, never the values ---
+    let names = try say(mut app, conversation.copy(), "m_1", String("/mcp list_secrets \{\}"))
+    try see(names.starts_with("list_secrets: ") and names.contains(#""name":"FIKEN_TOKEN""#) and names.contains(#""has_value":true"#) and clean(names.copy()), "list_secrets gives the agent the names and kinds, and no value, username or note", names.copy())
+    let its_list = try say(mut app, conversation.copy(), "m_2", by_agent("secret.list", Obj.new().done()))
+    try see(its_list.contains("FIKEN_TOKEN") and clean(its_list.copy()), "and so does secret.list, run by the agent", its_list.copy())
+    let its_reveal = try say(mut app, conversation.copy(), "m_3", by_agent("secret.reveal", Obj.new().s("name", String("FIKEN_TOKEN")).done()))
+    try see(its_reveal.starts_with("run_command failed") and clean(its_reveal.copy()), "secret.reveal is never the agent's", its_reveal.copy())
+    let its_export = try say(mut app, conversation.copy(), "m_4", by_agent("secret.export", Obj.new().b("values", true).done()))
+    try see(its_export.starts_with("run_command failed") and clean(its_export.copy()), "nor is secret.export", its_export.copy())
+
+    // --- Its first use in commands asks ---
+    let command = printing("FIKEN_TOKEN")
+    try send(app, conversation.copy(), "m_5", run_with(command.copy(), "FIKEN_TOKEN", "FIKEN_TOKEN"))
+    let asked = try app.until("event", "approval.needed")
+    let detail = at(asked.copy(), "secret")
+    try see(str_at(asked.copy(), "title") == some(String("Use FIKEN_TOKEN in a command?")) and str_at(detail.copy(), "name") == some(String("FIKEN_TOKEN")) and str_at(detail.copy(), "call") == some(command.copy()) and str_at(detail.copy(), "how") == some(String("env")) and clean("{asked}"), "its first use in a command asks the person, with the command and the secret named in it", "{asked}")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(asked, "call") ?? String()).b("allow", false).done())
+    let denied = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(denied.starts_with("run_with_secrets failed:") and denied.contains("said no") and clean(denied.copy()), "Deny runs nothing", denied.copy())
+
+    try send(app, conversation.copy(), "m_6", run_with(command.copy(), "FIKEN_TOKEN", "FIKEN_TOKEN"))
+    let again = try app.until("event", "approval.needed")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(again, "call") ?? String()).b("allow", true).b("once", true).done())
+    let once = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(once.starts_with("run_with_secrets: ") and once.contains("token=•••••") and once.contains("[loom: exit code 0]") and clean(once.copy()), "Allow once runs it, and what it prints has the value hidden", once.copy())
+
+    try send(app, conversation.copy(), "m_7", run_with(command.copy(), "FIKEN_TOKEN", "FIKEN_TOKEN"))
+    let third = try app.until("event", "approval.needed")
+    try see(str_at(third.copy(), "title") == some(String("Use FIKEN_TOKEN in a command?")), "Allow once keeps nothing, so the next use asks again", "{third}")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(third, "call") ?? String()).b("allow", true).done())
+    let allowed = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(allowed.contains("token=•••••") and clean(allowed.copy()), "Allow runs it", allowed.copy())
+
+    var mark = app.frames.len()
+    let quiet = try say(mut app, conversation.copy(), "m_8", run_with(command.copy(), "FIKEN_TOKEN", "FIKEN_TOKEN"))
+    try see(quiet.contains("token=•••••") and not asked_since(app, mark) and clean(quiet.copy()), "and from then on it runs without asking", quiet.copy())
+    try send(app, conversation.copy(), "m_9", run_with(printing("BOOKS"), "BOOKS", "FIKEN_TOKEN"))
+    let other_var = try app.until("event", "approval.needed")
+    try see(str_at(at(other_var.copy(), "secret"), "as") == some(String("BOOKS")), "in another variable it asks, as that's another place", "{other_var}")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(other_var, "call") ?? String()).b("allow", true).done())
+    let in_books = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(in_books.contains("token=•••••") and clean(in_books.copy()), "and runs once allowed", in_books.copy())
+
+    let with_uses = try app.cmd("q_l2", "secret.list", Obj.new().done())
+    let uses_text = "{at(at(with_uses.copy(), "value"), "secrets")}"
+    try see(uses_text.contains(#""how":"env""#) and uses_text.contains(#""as":"FIKEN_TOKEN""#) and uses_text.contains("Books") and uses_text.contains(#""used":"#), "the person's list says where the agent may use it", uses_text.copy())
+    var taken = Json.Null
+    if let Json.Array(ss) = at(at(with_uses, "value"), "secrets") {
+        for s in ss {
+            if str_at(s.copy(), "name") == some(String("FIKEN_TOKEN")) {
+                if let Json.Array(us) = at(s, "uses") {
+                    for u in us {
+                        if str_at(u.copy(), "as") == some(String("FIKEN_TOKEN")) { taken = u.copy() }
+                    }
+                }
+            }
+        }
+    }
+    let off = try app.cmd("q_u1", "secret.use_off", Obj.new().s("name", String("FIKEN_TOKEN")).j("use", taken).done())
+    try see(bool_at(off.copy(), "ok") == some(true) and not "{off}".contains(#""as":"FIKEN_TOKEN""#), "Take off takes one use off", "{off}")
+    try send(app, conversation.copy(), "m_10", run_with(command.copy(), "FIKEN_TOKEN", "FIKEN_TOKEN"))
+    let after_off = try app.until("event", "approval.needed")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(after_off, "call") ?? String()).b("allow", true).done())
+    let back = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(back.contains("token=•••••"), "and its next use there asks again", back.copy())
+
+    // --- Its first use in a call asks, and the call has it ---
+    let address = "{fake}/test/echo"
+    let call = "/mcp fetch_with_secrets {Obj.new().s("url", address.copy()).j("headers", Obj.new().j("Authorization", Obj.new().s("secret", String("FIKEN_TOKEN")).s("prefix", String("Bearer ")).done()).done()).done()}"
+    try send(app, conversation.copy(), "m_11", call.copy())
+    var to_host = try app.until("event", "approval.needed")
+    // A site the agent hasn't opened asks first, as any call there does.
+    while str_at(at(to_host.copy(), "secret"), "how") != some(String("header")) {
+        try app.send(Obj.new().s("t", String("approve")).s("call", str_at(to_host, "call") ?? String()).b("allow", true).done())
+        to_host = try app.until("event", "approval.needed")
+    }
+    let host = "127.0.0.1"
+    try see((str_at(to_host.copy(), "title") ?? String()).starts_with("Use FIKEN_TOKEN in a call to {host}") and (str_at(at(to_host.copy(), "secret"), "call") ?? String()).contains("Authorization: Bearer $FIKEN_TOKEN") and clean("{to_host}"), "its first use in a call asks, with the call as it goes and the secret named in it", "{to_host}")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(to_host, "call") ?? String()).b("allow", true).done())
+    let fetched = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(fetched.starts_with("fetch_with_secrets: HTTP 200") and fetched.contains("Bearer •••••") and fetched.contains(#""method":"GET""#) and clean(fetched.copy()), "the call sends it, and what comes back has it hidden", fetched.copy())
+    mark = app.frames.len()
+    let post_args = Obj.new().s("url", address.copy()).s("method", String("POST")).s("body", String(#"{"month":3}"#)).j("headers", Obj.new().s("Content-Type", String("application/json")).j("Authorization", Obj.new().s("secret", String("FIKEN_TOKEN")).s("prefix", String("Bearer ")).done()).done()).done()
+    let posted = try say(mut app, conversation.copy(), "m_12", "/mcp fetch_with_secrets {post_args}")
+    try see(posted.contains(#""method":"POST""#) and posted.contains(#"{\"month\":3}"#) and posted.contains("Bearer •••••") and not asked_since(app, mark) and clean(posted.copy()), "a POST with a body goes there without asking now", posted.copy())
+
+    // --- Asking for a new one on a card ---
+    let ask_args = Obj.new().s("name", String("ACTA_KEY")).s("what", String("your Acta key")).s("why", String("To read your boards")).j("use", Json.Array([Obj.new().s("in", String("commands")).done(), Obj.new().s("in", String("calls")).s("host", String("acta.example")).done()])).done()
+    try send(app, conversation.copy(), "m_13", "/mcp ask_secret {ask_args}")
+    let card = try card_of(mut app, "secret_new")
+    let id = str_at(card.copy(), "id") ?? String()
+    try see(str_at(card.copy(), "title") == some(String("Add your Acta key")) and str_at(card.copy(), "why") == some(String("To read your boards")) and str_at(card.copy(), "name") == some(String("ACTA_KEY")) and str_at(card.copy(), "kind") == some(String("key")) and str_at(card.copy(), "state") == some(String("asking")) and "{at(card.copy(), "offers")}".contains("In commands") and "{at(card.copy(), "offers")}".contains("In calls to acta.example"), "ask_secret puts a card in the reply: what's asked, why, its name and kind, and where it'd be used", "{card}")
+    let taken_name = try app.cmd("q_a0", "secret.answer", Obj.new().s("call", str_at(card.copy(), "call") ?? String()).s("name", String("FIKEN_TOKEN")).s("value", String(ACTA)).done())
+    try see(str_at(at(taken_name.copy(), "error"), "code") == some(String("exists")), "a name the person keeps already is refused, and the card still asks", "{taken_name}")
+    mark = app.frames.len()
+    let saved = try app.cmd("q_a1", "secret.answer", Obj.new().s("call", str_at(card.copy(), "call") ?? String()).s("name", String("ACTA_KEY")).s("kind", String("key")).s("value", String(ACTA)).i("use", 0).done())
+    try see(bool_at(saved.copy(), "ok") == some(true), "Save keeps what the person typed", "{saved}")
+    let saved_card = try card_now(mut app, mark, id.copy())
+    try see(str_at(saved_card.copy(), "state") == some(String("saved")) and str_at(saved_card.copy(), "saved") == some(String("ACTA_KEY")) and str_at(saved_card.copy(), "use") == some(String("In commands")) and clean("{saved_card}"), "and the card says what it's kept as and where the agent may use it", "{saved_card}")
+    let heard = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(heard.starts_with("ask_secret: Your person added the secret. They kept it as ACTA_KEY, and you may use it in commands, as ACTA_KEY without asking") and clean(heard.copy()), "the agent hears what it's kept as and where it may use it, never what it is", heard.copy())
+    mark = app.frames.len()
+    let acta_run = try say(mut app, conversation.copy(), "m_14", run_with(printing("ACTA_KEY"), "ACTA_KEY", "ACTA_KEY"))
+    try see(acta_run.contains("token=•••••") and not asked_since(app, mark) and clean(acta_run.copy()), "the place picked on the card runs without asking", acta_run.copy())
+
+    try send(app, conversation.copy(), "m_15", "/mcp ask_secret {Obj.new().s("name", String("MAIL_PASSWORD")).s("kind", String("password")).done()}")
+    let second = try card_of(mut app, "secret_new")
+    mark = app.frames.len()
+    _ = try app.cmd("q_a2", "secret.answer", Obj.new().s("call", str_at(second.copy(), "call") ?? String()).s("answer", String("not_now")).done())
+    let declined = try card_now(mut app, mark, str_at(second, "id") ?? String())
+    let no = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(no.starts_with("ask_secret failed: Your person said not now, so nothing was kept.") and str_at(declined, "state") == some(String("declined")), "Not now keeps nothing, and the card says so", no.copy())
+    let after_no = try app.cmd("q_l3", "secret.list", Obj.new().done())
+    try see(not "{after_no}".contains("MAIL_PASSWORD"), "with no secret kept", "{after_no}")
+
+    // --- Exports and imports leave values out unless asked ---
+    let plain = try app.cmd("q_e1", "secret.export", Obj.new().done())
+    try see("{plain}".contains("FIKEN_TOKEN") and "{plain}".contains(USERNAME) and not "{plain}".contains(TOKEN) and not "{plain}".contains(ACTA), "an export leaves the values out", "{plain}")
+    let full = try app.cmd("q_e2", "secret.export", Obj.new().b("values", true).done())
+    try see("{full}".contains(TOKEN) and "{full}".contains(ACTA), "unless the person asks for them", String("(values)"))
+    let one = Obj.new().s("name", String("OLD_KEY")).s("kind", String("key")).s("value", String(IMPORTED)).done()
+    let imported = try app.cmd("q_i1", "secret.import", Obj.new().j("secrets", Json.Array([one.copy(), Obj.new().s("name", String("FIKEN_TOKEN")).s("value", String("other")).done()])).done())
+    try see("{at(at(imported.copy(), "value"), "added")}" == #"["OLD_KEY"]"# and "{at(at(imported.copy(), "value"), "skipped")}" == #"["FIKEN_TOKEN"]"#, "an import adds the new ones and leaves one by a name kept already", "{imported}")
+    let no_value = try say(mut app, conversation.copy(), "m_16", run_with(printing("OLD_KEY"), "OLD_KEY", "OLD_KEY"))
+    try see(no_value.starts_with("run_with_secrets failed: OLD_KEY has no value yet"), "and brings no value in unless asked", no_value.copy())
+
+    // --- Renamed, it keeps its value ---
+    let renamed = try app.cmd("q_p2", "secret.put", Obj.new().s("was", String("OLD_KEY")).s("name", String("SPARE_KEY")).s("value", String(IMPORTED)).done())
+    let revealed = try app.cmd("q_r2", "secret.reveal", Obj.new().s("name", String("SPARE_KEY")).done())
+    try see(bool_at(renamed, "ok") == some(true) and str_at(at(revealed, "value"), "value") == some(String(IMPORTED)), "a secret renamed keeps its value under its new name", String())
+
+    // --- No value reaches the chat, the activity log, or a file ---
+    let messages = try app.cmd("q_m1", "messages.list", Obj.new().s("conversation", conversation.copy()).done())
+    try see("{messages}".contains("•••••") and clean("{messages}"), "the chat has no value, username or note", String())
+    let activity = try app.cmd("q_v1", "activity.list", Obj.new().done())
+    try see("{activity}".contains("Ran a command with FIKEN_TOKEN") and "{activity}".contains("Showed you the secret FIKEN_TOKEN") and clean("{activity}"), "nor does the activity log, which says each use", String())
+    var leaked = List<String>()
+    for f in app.frames.copy() {
+        let id_of = str_at(f.copy(), "id") ?? String()
+        if id_of == "q_r1" or id_of == "q_e2" or id_of == "q_r2" { continue }
+        let text = "{f}"
+        // The person's own list and export have the usernames and notes.
+        let theirs = id_of.starts_with("q_l") or id_of == "q_e1"
+        let has_value = text.contains(TOKEN) or text.contains(ACTA) or text.contains(IMPORTED)
+        if has_value or (not theirs and not clean(text.copy())) { leaked.push(text) }
+    }
+    try see(leaked.len() == 0, "nor any frame the app was sent, but the reveals and the export it asked for", leaked.join("\n"))
+    var in_files = List<String>()
+    for e in try fs.walk(i.data.copy()) {
+        if e.kind != Kind.File { continue }
+        let data = match fs.read(e.path.copy()) {
+            ok(d) => d,
+            err(_) => List<u8>(),
+        }
+        for v in [TOKEN, ACTA, IMPORTED, USERNAME, NOTE] {
+            if bytes.find(data.copy(), String(v).to_bytes()) != none { in_files.push("{e.path}: {v}") }
+        }
+    }
+    try see(in_files.len() == 0, "no value, username or note is in any file of the instance's, its database among them", in_files.join("\n"))
+    let printed = "{String.from_utf8(i.server.read(500)) ?? String()}{String.from_utf8(i.server.read_errors(500)) ?? String()}"
+    try see(clean(printed.copy()), "nor in what the server printed", printed.copy())
+
+    // --- An agent program's settings name one, and the program gets it ---
+    // Last, since the fake agent says its value in the chat, as a program that
+    // printed its own settings would.
+    let missing = try app.cmd("q_s0", "acp.settings", Obj.new().s("name", String("fake")).j("env", Obj.new().j("FAKE_TOKEN", Obj.new().s("secret", String("NOT_KEPT")).done()).done()).done())
+    try see(str_at(at(missing.copy(), "error"), "code") == some(String("not_found")), "a program's setting can't name a secret the owner doesn't keep", "{missing}")
+    let set = try app.cmd("q_s1", "acp.settings", Obj.new().s("name", String("fake")).j("env", Obj.new().j("FAKE_TOKEN", Obj.new().s("secret", String("FIKEN_TOKEN")).done()).done()).done())
+    try see(bool_at(set.copy(), "ok") == some(true) and not "{set}".contains(TOKEN), "a program's setting names one of the owner's secrets", "{set}")
+    let set_up = try app.cmd("q_l4", "secret.list", Obj.new().done())
+    try see("{set_up}".contains("fake's settings"), "and the secret's page says it's set up there", "{set_up}")
+    let c2 = try app.cmd("q_c2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let started = try say(mut app, str_at(at(c2, "value"), "conversation") ?? String(), "m_17", String("/env FAKE_TOKEN"))
+    try see(started == "FAKE_TOKEN={TOKEN}", "the program starts with its value", started.copy())
+
+    _ = try app.cmd("q_3", "agent.delete", Obj.new().s("agent", agent).done())
+    app.close()
+}
+
+fn start_fake() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_oauth/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake oauth: "), 120000) else {
+        child.kill()
+        fail "the fake OAuth server didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try start_fake()
+    var fake_server = fake_child
+    let inst = match start_instance() {
+        ok(x) => x,
+        err(e) => {
+            fake_server.kill()
+            _ = fake_server.wait()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake_server.kill()
+    _ = fake_server.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nvault: all good")
+}
+
+// An instance with the fake agent, as the kit starts one, whose errors are read
+// too, to see that no value is among them.
+fn start_instance() -> Instance ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).stderr(Stdio.Pipe)
+    return try Instance.launch(data, cmd)
+}

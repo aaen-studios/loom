@@ -174,6 +174,41 @@ const EYE =
 const EYE_OFF =
 	'<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path>';
 
+// The Secrets page as the app draws it (desktop/src/vault_ui.rs, secrets_page): the kinds as pills
+// over the list, and the secret picked beside it, its value hidden until Show, which asks Windows
+// Hello, Touch ID or Face ID first. Under it, the card Moss's first use of FIKEN_TOKEN in a command
+// puts in the chat (first_use_card), whose Allow adds Moss to the agents that may use it.
+const SECRET_PILLS = [
+	['All', ''],
+	['Passwords', 'password'],
+	['Keys', 'key'],
+	['Cards', 'card'],
+	['Notes', 'note'],
+];
+const KIND_WORDS: Record<string, string> = { password: 'Password', key: 'Key or token', card: 'Card', note: 'Note' };
+const KIND_ICONS: Record<string, string> = {
+	password: '<circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path>',
+	key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"></path><path d="m21 2-9.6 9.6"></path><circle cx="7.5" cy="15.5" r="5.5"></circle>',
+	card: '<rect width="20" height="14" x="2" y="5" rx="2"></rect><path d="M2 10h20"></path>',
+	note: '<path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"></path><path d="M15 3v4a2 2 0 0 0 2 2h4"></path>',
+};
+const LOCK = '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>';
+const PLUS = '<path d="M5 12h14"></path><path d="M12 5v14"></path>';
+const X = '<path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>';
+type Kept = { name: string; kind: string; value: string; username?: string; sites?: string[]; place?: string; uses?: { agent: string; color: string; words: string }[] };
+const secrets: Kept[] = [
+	{ name: 'FIKEN_TOKEN', kind: 'key', value: 'fk-2b7e91c0' },
+	{ name: 'GitHub', kind: 'password', value: 'horse-staple', username: 'you@example.com', sites: ['github.com'], uses: [{ agent: 'Juniper', color: 'sky', words: 'fills it in on github.com' }] },
+	{ name: 'google-recovery-codes', kind: 'note', value: '7310-4482' },
+	{ name: 'OPENAI_API_KEY', kind: 'key', value: 'sk-5d0c2a9e', place: 'MCP server openai-tools' },
+	{ name: 'Router', kind: 'password', value: 'tern-quartz', username: 'admin', sites: ['192.168.1.1'] },
+	{ name: 'visa-4242', kind: 'card', value: '4242 4242 4242 4242' },
+];
+// A secret's line in the list, as Secret::line words it (desktop/src/model/vault.rs).
+const secretLine = (s: Kept) =>
+	s.username ? [s.username, ...(s.sites ?? []).slice(0, 1)].join(' · ') : [KIND_WORDS[s.kind], ...(s.place ? [s.place] : [])].join(' · ');
+const FIRST_USE = 'curl -H "Authorization: Bearer $FIKEN_TOKEN" https://api.fiken.no/api/v2/companies/acme/invoices';
+
 // Each with an agent's thread, which works while the item is hovered.
 const more = [
 	{ title: 'Routines and webhooks', color: 'periwinkle', mood: 'thinking', text: 'An agent works on a schedule, a webhook or an event, out of the chat, and posts there only when it has something to say. A script can check first, through your connections, so the agent wakes only for something new, or do the job alone and spend no tokens.' },
@@ -815,6 +850,183 @@ const faq = {
 							</div>
 						))
 					}
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section class="feature" aria-labelledby="f-secrets">
+		<div class="wrap split flip">
+			<div class="copy" data-reveal>
+				<h2 id="f-secrets">Secrets agents use by name</h2>
+				<p>
+					Passwords, keys, cards and notes are sealed on your instance, and agents only see their names. An agent uses one by name, in a site's login, a command, an API call or an MCP server's settings, and loom puts the value in and hides it in whatever comes back. The first time an agent uses it somewhere new, you're asked, and when it needs one you haven't kept, it asks for it with a card in the chat. Showing a value asks for Windows Hello, Touch ID or Face ID first.
+				</p>
+			</div>
+			<div class="visual" data-reveal>
+				<div class="page secrets" aria-label="Secrets in loom's settings">
+					<div class="page-head">
+						<span class="page-title">Secrets</span>
+						<span class="btn-small primary"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={PLUS} />New secret</span>
+					</div>
+					<div class="vault">
+						<div class="vault-side">
+							<div class="pills">
+								{
+									SECRET_PILLS.map(([words, kind], i) => (
+										<span class:list={['pill', { on: i === 0 }]} data-pill={kind} role="button" tabindex="0">
+											{words}
+										</span>
+									))
+								}
+							</div>
+							<div class="vault-list" role="listbox" aria-label="Secrets">
+								{
+									secrets.map((s, i) => (
+										<div class:list={['vault-row', { on: i === 0 }]} data-secret={i} data-kind={s.kind} role="option" tabindex="0" aria-selected={i === 0 ? 'true' : 'false'}>
+											<span class="lead">
+												<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={KIND_ICONS[s.kind]} />
+											</span>
+											<span class="row-text">
+												<span class="row-title">{s.name}</span>
+												<span class="row-sub">{secretLine(s)}</span>
+											</span>
+										</div>
+									))
+								}
+							</div>
+						</div>
+						{
+							secrets.map((s, i) => (
+								<div class="box vault-pane" data-pane={i} hidden={i !== 0}>
+									<div class="vault-field">
+										<span class="vault-label">Name</span>
+										<span class="vault-value">{s.name}</span>
+									</div>
+									<div class="vault-field">
+										<span class="vault-label">Kind</span>
+										<span class="vault-value vault-kind">
+											{KIND_WORDS[s.kind]}
+											<svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+												<path d={CHEVRON} />
+											</svg>
+										</span>
+									</div>
+									{s.kind === 'password' && (
+										<div class="vault-field">
+											<span class="vault-label">Username</span>
+											<span class="vault-value">{s.username}</span>
+										</div>
+									)}
+									<div class="vault-field" data-value={s.value}>
+										<span class="vault-label">Value</span>
+										<span class="vault-value vault-hidden">••••••••••••</span>
+										<span class="vault-buttons">
+											<span class="btn-small" data-show role="button" tabindex="0">
+												<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={LOCK} />
+												<span>Show</span>
+											</span>
+											<span class="btn-small" data-hide role="button" tabindex="0" hidden>
+												Hide
+											</span>
+										</span>
+									</div>
+									{s.kind === 'password' && (
+										<div class="vault-field">
+											<span class="vault-label">Sites</span>
+											<span class="vault-chips">
+												{(s.sites ?? []).map((site) => (
+													<span class="vault-chip">
+														{site}
+														<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={X} />
+													</span>
+												))}
+												<span class="vault-chip add">
+													<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={PLUS} />
+													Site
+												</span>
+											</span>
+										</div>
+									)}
+									<div class="vault-field">
+										<span class="vault-label">Note</span>
+										<span class="vault-value quiet">Add a note</span>
+									</div>
+									<div class="vault-uses" data-uses>
+										<div class="vault-uses-label">Agents may use it</div>
+										{(s.uses ?? []).length === 0 && <div class="vault-nowhere">Nowhere yet. An agent asks you the first time.</div>}
+										{((s.uses ?? []).length > 0 || i === 0) && (
+											<div class="vault-agents" hidden={(s.uses ?? []).length === 0}>
+												{(s.uses ?? []).map((u) => (
+													<div class="vault-use">
+														<svg data-thread data-color={u.color} width="22" height="10" aria-hidden="true" />
+														<span class="vault-use-text">
+															<span class="vault-who">{u.agent}</span>
+															<span class="vault-where">{u.words}</span>
+														</span>
+														<span class="btn-small">Take off</span>
+													</div>
+												))}
+												{i === 0 &&
+													[
+														['always', 'Moss', 'mint'],
+														['every', 'Every agent', 'grey'],
+													].map(([how, who, color]) => (
+														<div class="vault-use" data-allowed={how} hidden>
+															<svg data-thread data-color={color} width="22" height="10" aria-hidden="true" />
+															<span class="vault-use-text">
+																<span class="vault-who">{who}</span>
+																<span class="vault-where">in commands, as FIKEN_TOKEN</span>
+															</span>
+															<span class="btn-small">Take off</span>
+														</div>
+													))}
+											</div>
+										)}
+									</div>
+									<div class="vault-foot">
+										<span class="btn-small danger">Delete</span>
+									</div>
+								</div>
+							))
+						}
+					</div>
+				</div>
+				<div class="use-card" data-first-use aria-label="Moss asking to use FIKEN_TOKEN in a command">
+					<div class="use-head">
+						<span class="lead">
+							<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6"></path><path d="M12 19h8"></path></svg>
+						</span>
+						<span class="use-words">
+							<span class="use-title">
+								Use FIKEN_TOKEN in a command?
+								<svg data-thread data-color="mint" data-mood="waiting" width="26" height="10" aria-hidden="true" />
+							</span>
+							<span class="use-sub">Moss · first time here</span>
+						</span>
+					</div>
+					<div class="use-call">
+						{FIRST_USE.split('$FIKEN_TOKEN')[0]}<b>$FIKEN_TOKEN</b>{FIRST_USE.split('$FIKEN_TOKEN')[1]}
+					</div>
+					<p class="use-note">The value goes in as an environment variable. Moss sees ••••• in what the command prints.</p>
+					<div class="use-buttons">
+						<span class="use-allow">
+							<span class="btn-small primary" data-allow="always" role="button" tabindex="0">Allow</span>
+							<span class="btn-small primary use-more" data-allow-menu role="button" tabindex="0" aria-label="More ways to allow">
+								<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d={CHEVRON}></path></svg>
+							</span>
+							<span class="use-menu" hidden>
+								<span class="use-item" data-allow="once" role="button" tabindex="0">Allow once</span>
+								<span class="use-item" data-allow="every" role="button" tabindex="0">Allow every agent</span>
+							</span>
+						</span>
+						<span class="btn-small" data-allow="deny" role="button" tabindex="0">Deny</span>
+					</div>
+				</div>
+				<div class="use-done" data-use-done hidden>
+					<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d={CHECK}></path></svg>
+					<b>Allowed</b>
+					<span>· Use FIKEN_TOKEN in a command?</span>
 				</div>
 			</div>
 		</div>
@@ -2280,6 +2492,360 @@ const faq = {
 		margin-top: 28px;
 	}
 
+	/* Secrets: the pills over the list, the picked secret beside it (desktop/src/vault_ui.rs). */
+	.secrets .i,
+	.use-card .i,
+	.use-done .i {
+		width: 14px;
+		height: 14px;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.secrets .page-head .btn-small {
+		gap: 6px;
+	}
+	.vault {
+		display: grid;
+		grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+		align-items: start;
+		gap: var(--space-m);
+	}
+	.vault-side {
+		display: grid;
+		gap: var(--space-s);
+		min-width: 0;
+	}
+	.vault .pill {
+		cursor: pointer;
+	}
+	.vault-list {
+		display: flex;
+		flex-direction: column;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-card);
+		background: var(--card);
+		overflow: hidden;
+	}
+	.vault-row {
+		min-height: var(--control-list-row);
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: var(--space-s) 10px;
+		cursor: pointer;
+		transition: background-color 0.15s;
+	}
+	.vault-row + .vault-row {
+		border-top: 1px solid var(--line);
+	}
+	.vault-row:hover {
+		background: var(--hover);
+	}
+	.vault-row.on {
+		background: var(--raised-2);
+	}
+	.vault-row[hidden] {
+		display: none;
+	}
+	.vault-row .row-title,
+	.vault-row .row-sub {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.vault-row .lead {
+		width: 28px;
+		height: 28px;
+		color: var(--ink);
+	}
+	.vault-pane[hidden] {
+		display: none;
+	}
+	.vault-field {
+		min-height: 42px;
+		display: flex;
+		align-items: center;
+		gap: var(--space-s);
+		padding: 6px var(--space-m);
+		font-size: var(--size-small);
+	}
+	.vault-label {
+		flex: none;
+		width: 72px;
+		color: var(--ink-2);
+	}
+	.vault-value {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.vault-value.quiet,
+	.vault-hidden {
+		color: var(--ink-3);
+	}
+	.vault-value.shown {
+		font-family: var(--mono);
+		color: var(--ink);
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.vault-kind {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.vault-kind .i {
+		width: 12px;
+		height: 12px;
+		color: var(--ink-3);
+	}
+	.vault-buttons {
+		flex: none;
+		display: flex;
+		gap: 6px;
+	}
+	.vault-buttons .btn-small {
+		gap: 6px;
+		cursor: pointer;
+	}
+	.vault-buttons .btn-small[hidden] {
+		display: none;
+	}
+	.vault-buttons .i {
+		width: 12px;
+		height: 12px;
+		color: var(--ink-2);
+	}
+	.vault-chips {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.vault-chip {
+		height: 24px;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 0 6px 0 var(--space-s);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-chip);
+		font-size: var(--size-caption);
+	}
+	.vault-chip .i {
+		width: 11px;
+		height: 11px;
+		color: var(--ink-3);
+	}
+	.vault-chip.add {
+		padding: 0 var(--space-s);
+		color: var(--ink-3);
+	}
+	.vault-uses {
+		display: flex;
+		flex-direction: column;
+		padding-bottom: 4px;
+	}
+	.vault-uses-label {
+		padding: 10px var(--space-m) 4px;
+		font-size: var(--size-caption);
+		font-weight: var(--weight-medium);
+		color: var(--ink-3);
+	}
+	.vault-nowhere {
+		padding: 6px var(--space-m) 8px;
+		font-size: var(--size-small);
+		color: var(--ink-3);
+	}
+	/* Each use as Spools' Agents list draws an agent (desktop/src/spools.rs, agent_list_row):
+	   its thread and name, in a box of their own, with where under the name and Take off. */
+	.vault-agents {
+		display: flex;
+		flex-direction: column;
+		margin: 0 var(--space-m) 6px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-card);
+		overflow: hidden;
+	}
+	.vault-agents[hidden],
+	.vault-use[hidden] {
+		display: none;
+	}
+	.vault-use {
+		display: flex;
+		align-items: center;
+		gap: var(--space-m);
+		padding: var(--space-s) var(--space-m);
+	}
+	.vault-use:not([hidden]) ~ .vault-use:not([hidden]) {
+		border-top: 1px solid var(--line);
+	}
+	.vault-use.arrived {
+		animation: arrive 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+	}
+	.vault-use svg {
+		flex: none;
+	}
+	.vault-use-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.vault-who {
+		font-size: var(--size-small);
+		color: var(--ink);
+	}
+	.vault-where {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.vault-foot {
+		display: flex;
+		justify-content: flex-end;
+		padding: var(--space-s) var(--space-m);
+	}
+	/* The card an agent's first use of a secret in a new place puts in the chat
+	   (desktop/src/vault_ui.rs, first_use_card), in the agent's colour. */
+	.use-card {
+		display: grid;
+		gap: var(--space-m);
+		padding: var(--space-l);
+		border: 1px solid color-mix(in srgb, var(--thread-mint) 55%, var(--line));
+		border-radius: 14px;
+		background: var(--bg);
+		box-shadow: var(--shadow);
+		text-align: left;
+	}
+	.use-card[hidden],
+	.use-done[hidden] {
+		display: none;
+	}
+	.use-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-m);
+	}
+	.use-head .lead {
+		width: 34px;
+		height: 34px;
+		border: 0;
+		background: var(--raised-2);
+		color: var(--ink);
+	}
+	.use-words {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+	.use-title {
+		display: flex;
+		align-items: center;
+		gap: var(--space-s);
+		font-size: var(--size-body);
+		font-weight: var(--weight-semibold);
+	}
+	.use-sub {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
+	.use-call {
+		padding: var(--space-s) var(--space-m);
+		border: 1px solid var(--line);
+		border-radius: var(--radius-input);
+		font-family: var(--mono);
+		font-size: var(--size-caption);
+		line-height: 1.55;
+		color: var(--ink-2);
+		overflow-wrap: anywhere;
+	}
+	.use-call b {
+		font-weight: var(--weight-medium);
+		color: var(--thread-mint);
+	}
+	.use-note {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
+	.use-buttons {
+		display: flex;
+		align-items: center;
+		gap: var(--space-s);
+	}
+	.use-buttons .btn-small {
+		cursor: pointer;
+	}
+	.use-allow {
+		position: relative;
+		display: flex;
+		gap: 1px;
+	}
+	.use-allow > .btn-small:first-child {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+	.use-more {
+		padding: 0 7px;
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
+	}
+	.use-menu {
+		position: absolute;
+		z-index: 2;
+		top: calc(100% + 4px);
+		left: 0;
+		display: flex;
+		flex-direction: column;
+		min-width: 170px;
+		padding: 4px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-card);
+		background: var(--bg);
+		box-shadow: var(--shadow);
+	}
+	.use-menu[hidden] {
+		display: none;
+	}
+	.use-item {
+		padding: 6px var(--space-s);
+		border-radius: var(--radius-row);
+		font-size: var(--size-small);
+		cursor: pointer;
+	}
+	.use-item:hover {
+		background: var(--hover);
+	}
+	.use-done {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 0 var(--space-xs);
+		font-size: var(--size-small);
+		color: var(--ink-3);
+	}
+	.use-done b {
+		font-weight: var(--weight-medium);
+		color: var(--ink-2);
+	}
+	/* On a phone the list goes over the secret picked. */
+	@media (max-width: 560px) {
+		.vault {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
 	@media (max-width: 900px) {
 		.split {
 			grid-template-columns: minmax(0, 1fr);
@@ -2719,6 +3285,99 @@ const faq = {
 			play.classList.add('pressed');
 			setTimeout(() => play.classList.remove('pressed'), 160);
 		});
+	}
+
+	// Secrets: a pill shows only its kind, a row picks its secret, and Show checks it's you for a
+	// moment, as Windows Hello, Touch ID or Face ID would, before the value shows in mono with Hide
+	// (desktop/src/vault_ui.rs).
+	const vault = document.querySelector<HTMLElement>('.secrets');
+	if (vault) {
+		const pills = [...vault.querySelectorAll<HTMLElement>('[data-pill]')];
+		const rows = [...vault.querySelectorAll<HTMLElement>('[data-secret]')];
+		const panes = [...vault.querySelectorAll<HTMLElement>('[data-pane]')];
+		const pickSecret = (row: HTMLElement) => {
+			rows.forEach((r) => {
+				r.classList.toggle('on', r === row);
+				r.setAttribute('aria-selected', String(r === row));
+			});
+			panes.forEach((p) => (p.hidden = p.dataset.pane !== row.dataset.secret));
+		};
+		const pickPill = (pill: HTMLElement) => {
+			pills.forEach((p) => p.classList.toggle('on', p === pill));
+			const kind = pill.dataset.pill ?? '';
+			rows.forEach((r) => (r.hidden = kind !== '' && r.dataset.kind !== kind));
+			const picked = rows.find((r) => r.classList.contains('on') && !r.hidden) ?? rows.find((r) => !r.hidden);
+			if (picked) pickSecret(picked);
+		};
+		const onPress = (el: HTMLElement, act: () => void) => {
+			el.addEventListener('click', act);
+			el.addEventListener('keydown', (e) => {
+				if (e.key !== 'Enter' && e.key !== ' ') return;
+				e.preventDefault();
+				act();
+			});
+		};
+		pills.forEach((p) => onPress(p, () => pickPill(p)));
+		rows.forEach((r) => onPress(r, () => pickSecret(r)));
+		for (const field of vault.querySelectorAll<HTMLElement>('[data-value]')) {
+			const value = field.querySelector<HTMLElement>('.vault-value');
+			const show = field.querySelector<HTMLElement>('[data-show]');
+			const hide = field.querySelector<HTMLElement>('[data-hide]');
+			const words = show?.querySelector('span');
+			if (!value || !show || !hide || !words) continue;
+			let checking = false;
+			const reveal = async () => {
+				if (checking) return;
+				checking = true;
+				show.classList.add('pressed');
+				words.textContent = 'Checking…';
+				await pause(still ? 0 : 900);
+				show.classList.remove('pressed');
+				words.textContent = 'Show';
+				show.hidden = true;
+				hide.hidden = false;
+				value.textContent = field.dataset.value ?? '';
+				value.classList.add('shown');
+				checking = false;
+			};
+			onPress(show, reveal);
+			onPress(hide, () => {
+				value.textContent = '••••••••••••';
+				value.classList.remove('shown');
+				hide.hidden = true;
+				show.hidden = false;
+			});
+		}
+
+		// The first-use card: Allow lets Moss use FIKEN_TOKEN in commands from now on, and adds it to
+		// the agents that may use it; Allow every agent adds every agent; Allow once and Deny add no
+		// one. Answered, the card is one quiet line.
+		const card = document.querySelector<HTMLElement>('[data-first-use]');
+		const done = document.querySelector<HTMLElement>('[data-use-done]');
+		const menu = card?.querySelector<HTMLElement>('.use-menu');
+		const more = card?.querySelector<HTMLElement>('[data-allow-menu]');
+		const uses = panes[0]?.querySelector<HTMLElement>('[data-uses]');
+		threadsIn(card ?? undefined);
+		threadsIn(vault);
+		if (more && menu) onPress(more, () => (menu.hidden = !menu.hidden));
+		const answer = (how: string) => {
+			if (!card || !done || !uses) return;
+			card.hidden = true;
+			done.hidden = false;
+			done.querySelector('b')!.textContent = { always: 'Allowed', every: 'Allowed', once: 'Allowed once', deny: 'Denied' }[how] ?? '';
+			if (how === 'deny') done.querySelector('path')?.setAttribute('d', 'M18 6 6 18M6 6l12 12');
+			if (how !== 'always' && how !== 'every') return;
+			const use = uses.querySelector<HTMLElement>(`[data-allowed="${how}"]`);
+			const box = uses.querySelector<HTMLElement>('.vault-agents');
+			if (!use || !box) return;
+			uses.querySelector('.vault-nowhere')?.remove();
+			box.hidden = false;
+			use.hidden = false;
+			use.classList.add('arrived');
+			const line = rows[0]?.querySelector('.row-sub');
+			if (line) line.textContent = 'Key or token · used just now';
+		};
+		card?.querySelectorAll<HTMLElement>('[data-allow]').forEach((b) => onPress(b, () => answer(b.dataset.allow ?? '')));
 	}
 
 	// The grid: each item's thread works while it's hovered, and they all twang as the grid arrives.

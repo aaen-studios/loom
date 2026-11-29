@@ -138,7 +138,7 @@ struct ChatView: View {
                         }
                     }
                     ForEach(approvals) { a in
-                        ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""))
+                        ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "")
                     }
                     Color.clear.frame(height: 1).id("end")
                 }

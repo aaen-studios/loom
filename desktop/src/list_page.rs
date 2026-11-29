@@ -200,6 +200,7 @@ impl Loom {
                     }
                 }
             }
+            Screen::Secrets => self.ready_secrets(window, cx),
             _ => {}
         }
     }

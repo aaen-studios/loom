@@ -19,6 +19,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var kept = SampleKept()
     /// Settings › Voice and the mic's dictation (SampleVoice.swift).
     var voice = SampleVoice()
+    /// Settings › Secrets, and the values `secret.reveal` gives (SampleVault.swift).
+    var vault = SampleVault()
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []
@@ -41,6 +43,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         messages = s.messages
         messages["c_2", default: []] += s.integrationMessages
         messages["c_2", default: []] += s.voiceMessages
+        messages["c_1", default: []] += s.vaultMessages
         // A few of the Gardener's messages are pinned, as they would be on an instance.
         for (n, id) in ["msg_42", "msg_43", "msg_40", "msg_44"].enumerated() {
             guard let i = messages["c_4"]?.firstIndex(where: { $0["id"].text == id }), case .object(var m) = messages["c_4"]![i] else { continue }
@@ -49,7 +52,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         }
         runs = s.runs
         tools = s.tools
-        approvals = s.approvals
+        approvals = s.approvals + [s.vaultApproval]
         // `-steps` adds a turn of the Builder's with a step of each kind, done, and `-steps
         // working` holds it on its last step, for screenshots of steps.
         let args = ProcessInfo.processInfo.arguments
@@ -315,7 +318,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["file": ["file": JSON(picture ? "sample-leaf" : "sample-\(name)"), "name": JSON(name), "mime": JSON(picture ? "image/png" : "text/markdown"), "size": 2_400]]])
             default:
                 // Acta, T3 and Spools, and the person's MCP servers.
-                _ = integrations(f)
+                if !vaultCmd(f) { _ = integrations(f) }
             }
         case "voice.listen", "voice.stop", "voice.cancel", "voice.voices", "voice.speak":
             voiceFrame(f)

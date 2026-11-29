@@ -30,6 +30,7 @@ mod smooth;
 mod sound;
 #[cfg(any(target_os = "macos", test))]
 mod swap;
+mod system_check;
 mod thread;
 #[path = "../../design/generated/tokens.rs"]
 #[allow(dead_code)]
@@ -390,6 +391,10 @@ gpui_kit::assets::icon_assets!(
         Cloud,
         TextAlignStart,
         MicOff,
+        // The Secrets page's kinds; a first use in a command takes Terminal, below.
+        Key,
+        CreditCard,
+        StickyNote,
         // A reply's steps: the kinds the others here don't draw (app.rs, step_ico).
         Terminal,
         Code,

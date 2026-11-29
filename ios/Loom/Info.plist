@@ -33,6 +33,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>loom checks it's you before it shows one of your secrets.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>loom reads the code your desktop app shows under Add a phone.</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -7,8 +7,9 @@ module core.asks
 //
 //     {"what": "mcp", "lines": [{"label": "Query", "value": "is:unread"}], "more": 0, "code": "", "raw": ""}
 //
-// - `what`: what kind of call it is, for the card's icon: `script` (Code Mode's,
-//   before it runs), `mcp` or `plugin` (a tool of one), `device` (one of the
+// - `what`: what kind of call it is, for the card's icon: `secret` (the first use
+//   of one of the person's secrets somewhere new, whose `code` is the call it goes
+//   into), `script` (Code Mode's, before it runs), `mcp` or `plugin` (a tool of one), `device` (one of the
 //   person's devices), `install` (loom put on one of their hosts), or empty.
 // - `lines`: what the call is given, at most six, each named in words and cut to
 //   one short line: a long text ends with "…", a list is its items or how many,
@@ -487,6 +488,14 @@ fn reason_of(given: LinkedMap<String, Json>) -> (String, String) {
 pub fn shown(e: Json) -> Json {
     let kind = str_at(e.copy(), "tool") ?? String()
     let asked = str_at(e.copy(), "title") ?? String()
+    // The first use of a secret somewhere new (PLAN.md, "Secrets"): the call it goes
+    // into is all the card shows, with the secret named in it, never its value.
+    let secret = at(e.copy(), "secret")
+    if let call = str_at(secret.copy(), "call") {
+        let (shown_code, _) = code_of(call)
+        let (effect, effect_words) = effect_of(kind, String("secret"))
+        return Obj.new().s("what", String("secret")).j("lines", Json.Array(List<Json>())).i("more", 0).s("code", shown_code).s("raw", String()).s("title", asked).s("place", String()).j("badges", Json.Array(List<Json>())).j("effect", Obj.new().s("kind", effect).s("words", effect_words).done()).j("steps", Json.Array(List<Json>())).i("steps_more", 0).s("reason", String()).done()
+    }
     let detail = at(e, "detail")
     var code = String()
     var what = String()
@@ -823,4 +832,11 @@ fn shows_nothing_for_nothing() {
     assert("{s}" == #"{"what":"","lines":[],"more":0,"code":"","raw":"","title":"Delete the agent Pip","place":"","badges":[],"effect":{"kind":"","words":""},"steps":[],"steps_more":0,"reason":""}"#)
     let text = ask(#"{"title": "Run a command", "detail": "gh run list --branch main"}"#)
     assert(str_at(text, "code") == some(String("gh run list --branch main")))
+}
+
+@test
+fn shows_a_secret_s_first_use_as_its_call() {
+    let s = ask(String(#"{"tool":"execute","title":"Use FIKEN_TOKEN in a command?","detail":{"tool":"run_with_secrets","arguments":{"command":"curl $FIKEN_TOKEN"}},"secret":{"name":"FIKEN_TOKEN","kind":"key","how":"env","place":"","as":"FIKEN_TOKEN","call":"curl -H \"Authorization: Bearer $FIKEN_TOKEN\" https://api.fiken.no"}}"#))
+    assert(str_at(s.copy(), "what") == some(String("secret")) and str_at(s.copy(), "code") == some(String("curl -H \"Authorization: Bearer $FIKEN_TOKEN\" https://api.fiken.no")))
+    assert(lines_of(s.copy()) == "" and str_at(s, "title") == some(String("Use FIKEN_TOKEN in a command?")))
 }
