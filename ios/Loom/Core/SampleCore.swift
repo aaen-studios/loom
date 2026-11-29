@@ -50,7 +50,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             m["pinned"] = ["at": JSON(1795187400000 + n * 60_000), "by": "d_4"]
             messages["c_4"]![i] = .object(m)
         }
-        runs = s.runs + [s.vaultRun]
+        runs = s.runs
         tools = s.tools
         approvals = s.approvals + [s.vaultApproval]
         queue.async { [self] in

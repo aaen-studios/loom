@@ -40,11 +40,10 @@ extension Sample {
                                               "state": "asking", "saved": "", "use": ""]]]],
     ]
 
-    /// Gardener's chat: a secret's first use in a command, waiting on the person.
-    static let vaultRun: JSON = ["run": "run_92", "conversation": "c_4", "agent": "a_4", "message": "msg_92", "kind": "run.started"]
-
+    /// Scribe's chat: a secret's first use in a command, waiting on the person beside the
+    /// questions its run asks already, so who's waiting stays as it was.
     static let vaultApproval: JSON = [
-        "call": "tc_92", "run": "run_92", "tool": "execute", "title": "Use FIKEN_TOKEN in a command?", "can_always": true,
+        "call": "tc_92", "run": "run_30", "tool": "execute", "title": "Use FIKEN_TOKEN in a command?", "can_always": true,
         "detail": ["secret": "FIKEN_TOKEN"],
         "shown": ["what": "", "lines": [], "more": 0, "code": "", "raw": "", "title": "Use FIKEN_TOKEN in a command?", "place": "", "badges": [],
                   "effect": ["kind": "", "words": ""], "steps": [], "steps_more": 0, "reason": ""],
