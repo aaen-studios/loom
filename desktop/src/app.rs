@@ -27715,6 +27715,12 @@ impl Render for Loom {
         let unroll = self.unroll(h);
         let root = div()
             .track_focus(&self.keys)
+            // A press anywhere in loom's own window gives it the keyboard back from a
+            // page's or a panel's web view, which kept it after a click into it, so the
+            // composer took no typing until the window was opened again (LOO-472).
+            .capture_any_mouse_down(|_, window, _| {
+                crate::panel::take_keys(crate::shell::hwnd(window))
+            })
             // While a picture is open big, ← and → go between the chat's pictures, and + −
             // and 0 zoom it, before the composer can take them.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {

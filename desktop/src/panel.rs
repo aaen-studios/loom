@@ -171,14 +171,48 @@ pub struct Panel {
 /// the Mac.
 pub const CLIPS: bool = cfg!(any(windows, target_os = "macos"));
 
-#[cfg(target_os = "macos")]
 impl Drop for Panel {
     fn drop(&mut self) {
+        // A web view that goes with the keyboard leaves it nowhere: the window has it.
+        self.give_back_keys();
         // The web view goes with wry's; the view it sat in is the panel's own.
+        #[cfg(target_os = "macos")]
         if let Some(clip) = &self.clip {
             clip.removeFromSuperview();
         }
     }
+}
+
+/// Gives the keyboard to loom's own window, `handle` (`crate::shell::hwnd`), where a web
+/// view in it has it, or nothing does: on each press of a mouse button on the window
+/// (LOO-472). On Windows a click into a page's or a panel's web view gives that web view
+/// the keyboard, and a click back on the window doesn't take it back, as the window never
+/// asks for it: only activating the window again did, so the composer took no typing
+/// until the app was minimised and opened. On a Mac, the window's view is made its first
+/// responder again.
+pub fn take_keys(handle: isize) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        let me = handle as HWND;
+        // SAFETY: the window's own handle, on its thread, which a press on it came to.
+        unsafe {
+            if keys_elsewhere(GetFocus() as isize, handle) {
+                SetFocus(me);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    mac::take_keys(handle);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = handle;
+}
+
+/// Whether the keyboard is somewhere other than the window `me`, while `focus` has it: in
+/// a web view in it, or nowhere.
+fn keys_elsewhere(focus: isize, me: isize) -> bool {
+    me != 0 && focus != me
 }
 
 /// The origin a panel's pages have: its scheme's, which no other panel shares.
@@ -322,6 +356,10 @@ impl Panel {
             .with_drag_drop_handler(|_| true)
             .with_ipc_handler(messages)
             .with_incognito(true)
+            // Made without the keyboard, which wry would otherwise give it: a page's web
+            // view is made as the page comes into view, and took the keys from the
+            // composer as the person typed (LOO-472).
+            .with_focused(false)
             .with_devtools(false)
             .with_clipboard(false)
             .with_hotkeys_zoom(false)
@@ -414,8 +452,52 @@ impl Panel {
         }
     }
 
-    /// Shows or hides it, keeping it as it is.
+    /// Whether it has the keyboard: the person clicked into it, or it took it.
+    pub fn has_keys(&self) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+            use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
+            use wry::WebViewExtWindows;
+            let mut parent = windows::Win32::Foundation::HWND::default();
+            // SAFETY: WebView2's getter and the system's, on the web view's thread.
+            unsafe {
+                if self.view.controller().ParentWindow(&mut parent).is_err() {
+                    return false;
+                }
+                // wry's window, which WebView2's windows are in.
+                let own = parent.0 as HWND;
+                let focus = GetFocus();
+                !own.is_null() && !focus.is_null() && (focus == own || IsChild(own, focus) != 0)
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            mac::has_keys(&self.view)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        false
+    }
+
+    /// Gives it the keyboard, as a click into it does.
+    pub fn focus(&self) {
+        let _ = self.view.focus();
+    }
+
+    /// Gives the keyboard to the window it's in, if it has it.
+    pub fn give_back_keys(&self) {
+        if self.has_keys() {
+            let _ = self.view.focus_parent();
+        }
+    }
+
+    /// Shows or hides it, keeping it as it is. Hidden, it gives the keyboard back to the
+    /// window, which would otherwise go to nothing.
     pub fn set_visible(&self, visible: bool) {
+        if !visible {
+            self.give_back_keys();
+        }
         let _ = self.view.set_visible(visible);
         // A view left showing over the chat would take its clicks.
         #[cfg(target_os = "macos")]
@@ -849,6 +931,50 @@ mod mac {
         Some(clip)
     }
 
+    /// Makes the window's view, `handle` (`crate::shell::hwnd`), its first responder again,
+    /// when it isn't (`super::take_keys`).
+    pub fn take_keys(handle: isize) {
+        use objc2_app_kit::NSResponder;
+        if handle == 0 {
+            return;
+        }
+        // SAFETY: the NSView of loom's own window, which a press on it came to, on the
+        // main thread.
+        let view: &NSView = unsafe { &*(handle as *const NSView) };
+        let Some(window) = view.window() else {
+            return;
+        };
+        let mine = window.firstResponder().is_some_and(|f| {
+            Retained::as_ptr(&f).cast::<AnyObject>() == (view as *const NSView).cast::<AnyObject>()
+        });
+        if !mine {
+            let responder: &NSResponder = view;
+            window.makeFirstResponder(Some(responder));
+        }
+    }
+
+    /// Whether the web view `view`, or a view in it, is its window's first responder, so
+    /// it has the keyboard.
+    pub fn has_keys(view: &wry::WebView) -> bool {
+        use wry::WebViewExtMacOS;
+        let web = view.webview();
+        let Some(window) = web.window() else {
+            return false;
+        };
+        let Some(first) = window.firstResponder() else {
+            return false;
+        };
+        // SAFETY: NSObject's and NSView's own questions, of the window's first responder.
+        unsafe {
+            let is_view: bool = msg_send![&*first, isKindOfClass: NSView::class()];
+            if !is_view {
+                return false;
+            }
+            let web_view: &NSView = &web;
+            msg_send![&*first, isDescendantOf: web_view]
+        }
+    }
+
     /// Puts the page's view `clip` over `seen`, the part of its place in the chat's view,
     /// and the web view in it at `at`, its place, so what's outside `seen` is cut off:
     /// each as x, y, width and height from the window's top left, in points.
@@ -929,6 +1055,17 @@ mod tests {
         assert_eq!((w.op.as_str(), w.args[1].as_f64()), ("wheel", Some(120.0)));
         assert!(read_wheel(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());
         assert!(read_wheel(r#"{"wheel":[0,1]}"#).is_none());
+    }
+
+    #[test]
+    fn a_press_on_the_window_takes_the_keys_from_anywhere_else() {
+        let window = 42;
+        // Nowhere, after the web view that had them was hidden, or in a web view.
+        assert!(keys_elsewhere(0, window));
+        assert!(keys_elsewhere(77, window));
+        // The window has them already, or there's no window.
+        assert!(!keys_elsewhere(window, window));
+        assert!(!keys_elsewhere(77, 0));
     }
 
     #[test]
