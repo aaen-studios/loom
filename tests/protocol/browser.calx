@@ -154,11 +154,11 @@ fn run(i: Instance) ! Error {
     var started = now()
     let previewed = try say_long(mut app, conversation.copy(), String("m_p1"), "/mcp html_preview {Obj.new().s("html", card.copy()).i("width", 640).i("height", 480).done()}")
     slowest = slowest.max(now() - started)
-    try see(previewed.starts_with("html_preview: [image image/jpeg] The page, at 640 × 480. Its console said:") and previewed.contains("log: drawn 2") and previewed.contains("error: oops") and previewed.contains("missing is not defined"), "html_preview gives a picture of the page and what its console said", previewed.copy())
+    try see(previewed.starts_with("html_preview: [image image/jpeg] The page, at 640 × 480, in the light. Its console said:") and previewed.contains("log: drawn 2") and previewed.contains("error: oops") and previewed.contains("missing is not defined"), "html_preview gives a picture of the page and what its console said", previewed.copy())
     started = now()
     let whole = try say_long(mut app, conversation.copy(), String("m_p2"), "/mcp html_preview {Obj.new().s("html", String(#"<!doctype html><div style="height:3000px">tall</div>"#)).i("width", 400).b("full_page", true).done()}")
     slowest = slowest.max(now() - started)
-    try see(whole.contains("The page, at 400 × 30") and whole.contains("the whole page. Its console said nothing."), "and of the whole page, past the window", whole.copy())
+    try see(whole.contains("The page, at 400 × 30") and whole.contains("the whole page, in the light. Its console said nothing."), "and of the whole page, past the window", whole.copy())
     for n in 0..4 {
         started = now()
         let again = try say_long(mut app, conversation.copy(), "m_pa{n}", "/mcp html_preview {Obj.new().s("html", "<!doctype html><h1>Again {n}</h1>").b("full_page", n % 2 == 0).done()}")

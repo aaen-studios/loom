@@ -2,7 +2,7 @@
 // A live copy of loom's desktop app, for the first screen: the sidebar with the pinned agents as
 // tiles, centred, then one list of agents and group chats in the person's order, which a drag
 // rearranges, with a folder in it; and three chats, each with one scene that plays once: Juniper's,
-// whose answer names an Acta card; the Shop group chat, where the router picks who answers and
+// under yesterday's page it made (html_render), whose answer names an Acta card; the Shop group chat, where the router picks who answers and
 // the line over the reply says so; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
 // (desktop/src/app.rs, design/tokens.toml); the script that plays it is src/scripts/demo.ts. The
@@ -14,6 +14,8 @@ import shapes from '../../../design/generated/shapes.json';
 import actaMark from '../../../server/catalog/acta.svg?raw';
 import gmailMark from '../../../server/catalog/gmail.svg?raw';
 import t3Mark from '../../../server/catalog/t3.svg?raw';
+import pageTheme from '../../../design/generated/page.css?raw';
+import pageBase from '../../../design/page.css?raw';
 import Knot from './Knot.astro';
 
 const agents = [
@@ -123,6 +125,33 @@ const GITHUB =
 const ACTA = actaMark.replace('role="img"', 'aria-hidden="true"');
 // Gmail's mark on the draft card, in the quiet ink (server/catalog/gmail.svg).
 const GMAIL = gmailMark.replace('<svg ', '<svg aria-hidden="true" ');
+// The page Juniper made yesterday with html_render, as the instance puts it in the chat: loom's theme and
+// base sheet first (server/pages.calx), then the page. It says its height to the demo, which
+// sizes its frame by it, as the app does (desktop/src/inline_page.rs).
+const PAGE = `<!doctype html><html><head><style data-loom>${pageTheme}${pageBase}</style><style>
+.row{display:grid;grid-template-columns:5.5rem 1fr 3rem;align-items:center;gap:10px;margin:5px 0;font-size:13px}
+.bar{height:12px;border-radius:4px}.a{background:var(--accent)}.b{background:var(--muted);opacity:.55}
+.n{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+h3{margin:14px 0 4px;font-size:13px}
+.key{display:flex;gap:16px;font-size:12px;color:var(--muted)}
+.key span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.key .ka::before{background:var(--accent)}.key .kb::before{background:var(--muted);opacity:.55}
+footer{display:block;margin-top:10px}
+</style><script>
+new ResizeObserver(() => parent.postMessage({ loomPage: document.documentElement.getBoundingClientRect().height }, '*')).observe(document.documentElement);
+</script></head><body>
+<div class="key"><span class="ka">Calcite</span><span class="kb">Pumpkin</span></div>
+<h3>Ticks per second, 200 players</h3>
+<div class="row"><span>Calcite</span><div class="bar a" style="width:100%"></div><span class="n">20.0</span></div>
+<div class="row"><span>Pumpkin</span><div class="bar b" style="width:86%"></div><span class="n">17.2</span></div>
+<h3>Memory, MB</h3>
+<div class="row"><span>Calcite</span><div class="bar a" style="width:41%"></div><span class="n">412</span></div>
+<div class="row"><span>Pumpkin</span><div class="bar b" style="width:58%"></div><span class="n">583</span></div>
+<h3>Chunk generation, chunks/s</h3>
+<div class="row"><span>Calcite</span><div class="bar a" style="width:92%"></div><span class="n">1 840</span></div>
+<div class="row"><span>Pumpkin</span><div class="bar b" style="width:100%"></div><span class="n">2 010</span></div>
+<footer>Same seed and world, 200 bots walking, 10-minute run.</footer>
+</body></html>`;
 // The email Biscuit drafted, line by line as it goes out.
 const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. It's marked paid on our side.\nSam";
 ---
@@ -357,6 +386,29 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 			<!-- Each chat's scene: the person's message, and the reply that comes (demo.ts). Until it
 			     plays, neither is there. -->
 			<div class="msgs mine" aria-live="off">
+				<!-- Yesterday, a page Juniper made with html_render, drawn in its reply across the column
+				     and as tall as it is, walled off in a sandboxed frame with loom's theme in it, in
+				     the light or the dark as the site is (PLAN.md, "Pages in the chat"; demo.ts). -->
+				<div class="time-line">Yesterday 17:20</div>
+				<div class="row you" data-msg data-when="Yesterday 17:20">
+					<div class="bubble">How does Calcite do against Pumpkin?</div>
+					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
+					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+				</div>
+				<div class="row reply" data-msg data-by="Juniper" data-when="Yesterday 17:20">
+					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
+					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
+					<div class="body">
+						<div class="who">Juniper</div>
+						<div class="said"><p>Calcite holds 20 ticks a second with 200 players, on less memory. Pumpkin makes chunks a little faster.</p></div>
+						<iframe class="agent-page" data-agent-page title="Calcite vs Pumpkin" sandbox="allow-scripts" srcdoc={PAGE}></iframe>
+					</div>
+				</div>
 				<div class="time-line">Today 09:02</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-pin="2" data-when="Today 09:02">
 					<div class="bubble">What's on my plate today?</div>
@@ -1803,6 +1855,17 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 	}
 	.said:empty {
 		display: none;
+	}
+	/* A page an agent made (app.rs, file_view): across the message, as tall as the page says
+	   it is (demo.ts), with no frame, title or buttons. */
+	.agent-page {
+		display: block;
+		width: 100%;
+		height: 360px;
+		margin-top: 12px;
+		border: 0;
+		background: transparent;
+		color-scheme: normal;
 	}
 	.said :global(p + p) {
 		margin-top: 12px;

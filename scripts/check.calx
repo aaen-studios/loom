@@ -11,7 +11,7 @@
 // 2. checks that every .calx file is formatted (calx fmt --check);
 // 3. checks every .calx file builds (calx check), several at once;
 // 4. runs the tests of each file that has any (calx test), two files at once;
-// 5. checks the generated design tokens are up to date;
+// 5. checks the generated design tokens and the page guide are up to date;
 // 6. builds the server and the fake ACP agent, then runs the protocol tests in
 //    tests/protocol/, each of which starts a real instance with the fake agent,
 //    several at once. One that fails runs again alone, and fails only if it
@@ -127,6 +127,9 @@ fn main() ! Error {
     // 5. Design tokens.
     let tokens = try Command.new(calx()).arg(String("scripts/tokens.calx")).arg(String("--check")).status()
     if not tokens.success() { failed.push(String("design tokens")) }
+    // And the page guide, as html_render's description has it.
+    let guide = try Command.new(calx()).arg(String("scripts/page_guide.calx")).arg(String("--check")).status()
+    if not guide.success() { failed.push(String("page guide")) }
 
     // 6. Protocol tests. The server and the fake agent are built once first, so the
     // tests don't all build them at the same time; each test's own build reuses it.

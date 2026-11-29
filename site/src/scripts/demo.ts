@@ -1585,6 +1585,28 @@ export function play(app: HTMLElement) {
 		fitHeader();
 	}
 
+	// Agents' pages (PLAN.md, "Pages in the chat"): each as tall as it says it is, and in the
+	// light or the dark as the site is, as the app sets `data-loom-theme` on a page it shows.
+	const pages = [...app.querySelectorAll<HTMLIFrameElement>('iframe[data-agent-page]')];
+	const pageSources = pages.map((f) => f.srcdoc);
+	const pageDark = matchMedia('(prefers-color-scheme: dark)');
+	const themePages = () => {
+		const set = document.documentElement.dataset.theme;
+		const dark = set ? set === 'dark' : pageDark.matches;
+		pages.forEach((f, k) => {
+			const src = pageSources[k].replace('<html>', `<html data-loom-theme="${dark ? 'dark' : 'light'}">`);
+			if (f.srcdoc !== src) f.srcdoc = src;
+		});
+	};
+	addEventListener('message', (e) => {
+		const page = pages.find((f) => f.contentWindow === e.source);
+		const h = (e.data as { loomPage?: unknown } | null)?.loomPage;
+		if (page && typeof h === 'number' && h > 0 && h < 4000) page.style.height = `${Math.ceil(h)}px`;
+	});
+	pageDark.addEventListener('change', themePages);
+	new MutationObserver(themePages).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+	themePages();
+
 	const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 	reduced.addEventListener('change', () => {
 		if (reduced.matches && playing) still();

@@ -54,6 +54,7 @@ import server.installer
 import server.icons
 import server.mcpregistry
 import server.pools
+import server.pages as agent_pages
 import server.mcptest
 import server.mcpcall
 import server.acta
@@ -734,6 +735,7 @@ pub struct Instance {
     closing_browsers: Map<String, u64>    // the browser of each agent still closing, by key: the next to start on its profile waits for it
     next_browser: u64    // the next browser thread's number
     fills: Map<String, Fill>    // browser_fill_secret calls on their browser
+    page_shots: Map<String, PageShot>    // html_render pictures being taken, by the browser call that takes each
     turns_ended: List<(String, String, String)>    // a person, a conversation and how its turn ended, for the queue
     next_browser_sweep: i64
     browser_pages: Map<String, String>    // "user/agent" -> the page its browser was last on, to open again
@@ -785,6 +787,18 @@ struct Browser {
 
 // A browser_fill_secret call, until its secret is in: what it fills, for the
 // person's yes when the page is on a site the secret hasn't gone to.
+// A page html_render shows, while the agent's browser takes its pictures: one in the
+// light, then one in the dark (PLAN.md, "Pages in the chat").
+struct PageShot {
+    g: Grant
+    call: String    // the html_render call, answered once both are in
+    run: String     // the run whose reply it goes in
+    file: Json      // the page's file block
+    title: String
+    html: String    // the page as kept, which the dark picture is taken of
+    light: Json     // the light picture, once it's in: `file`, `width` and `height`
+}
+
 struct Fill {
     user: String
     agent: String
@@ -2055,6 +2069,10 @@ const ANSWER_FILE_CLOCK_MS: i64 = 50
 // How many screenshots an agent took are kept for attach_files, the newest.
 const SHOTS_KEPT: usize = 10
 
+// How wide a picture of an agent's page is taken, in CSS pixels: about the chat
+// column's width (PLAN.md, "Pages in the chat").
+const PAGE_WIDTH: i64 = 720
+
 // Whether a file of this name is one an agent makes for its person, which its answer
 // naming it attaches: a picture, a PDF, an Office document, a table, text, sound or
 // video, or a zip.
@@ -2737,7 +2755,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -3934,13 +3952,19 @@ impl Instance {
                             if let slash = key.find("/") { i.log(key[..slash].copy(), key[slash + 1..].copy(), "browser", "Fetched a browser for this computer, which had none: {fetched}", String()) }
                         }
                         let field = bool_at(done.copy(), "loom_field") ?? false
-                        let given = without(without(without(without(done, "loom_site"), "loom_url"), "loom_field"), "loom_fetched")
+                        let answer = without(without(without(without(done, "loom_site"), "loom_url"), "loom_field"), "loom_fetched")
                         if let b = mut i.browsers.find(key.copy()) {
                             b.busy -= 1
                             b.used = now()
                             if let s = site.copy() { b.site = s }
                             if page_url.len() > 0 { i.browser_pages.insert(key.copy(), page_url) }
                         }
+                        // A picture of a page html_render shows.
+                        if let shot = i.page_shots.remove(call.copy()) {
+                            if let err(e) = i.page_shot_taken(shot, answer.copy()) { eprintln("loom: a picture of a page: {e}") }
+                            continue
+                        }
+                        let given = without(without(answer, "loom_width"), "loom_height")
                         // A page on a site with notes tied to it: the agent is shown them, once a visit;
                         // and what it should know of secrets there.
                         // A picture of the page is kept, for attach_files.
@@ -4129,26 +4153,7 @@ impl Instance {
                 }
             }
         }
-        if not i.browsers.contains(key.copy()) {
-            let profile = try fs.absolute("{i.data}/browsers/{g.user}/{g.agent}")
-            var proxy: u16 = 0
-            if hosts != none {
-                proxy = match i.door(g.user.copy(), agent.copy()) {
-                    ok(p) => p,
-                    err(e) => return some(tool_error("Your browser can't start, since your network's way out didn't: {e}")),
-                }
-            }
-            let reopen = if let p = i.browser_pages.find(key.copy()) { p.copy() } else { String() }
-            i.next_browser += 1
-            let n = i.next_browser
-            // One still closing on this profile holds it, so a browser started on it
-            // now would find it in use and stop: the new one waits for it first.
-            var before: Thread? = none
-            if let m = i.closing_browsers.remove(key.copy()) { before = i.stopped_browsers.remove(m) }
-            let (to, thread) = browser.start(n, key.copy(), try fs.absolute(i.data.copy()), profile, i.isolated(g.user.copy(), agent), proxy, reopen, before, browser.BackTo { to: i.browser_to.copy(), waker: i.waker })
-            i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0) })
-            i.watch_changed(key.copy())
-        }
+        if let why = try i.start_browser(g.copy(), agent.copy(), hosts != none) { return some(tool_error(why)) }
         let call = try i.store.new_id("bc")
         if op == "open" { i.log(g.user.copy(), g.agent.copy(), "browser", "Opened {cut_short(str_at(args.copy(), "url") ?? String(), 200)}", g.agent.copy()) }
         let why = (str_at(args.copy(), "why") ?? String()).trim().copy()
@@ -4193,6 +4198,95 @@ impl Instance {
             if b.person { b.held.push(o) } else { b.to.send(browser.In.Do(o)) }
         }
         return none
+    }
+
+    // Starts `g`'s agent's browser if it isn't running, with its network's way out when
+    // it's `closed` to the network. Gives why it couldn't, or none.
+    fn start_browser(i: mut Instance, g: Grant, agent: Json, closed: bool) -> String? ! Error {
+        let key = "{g.user}/{g.agent}"
+        if i.browsers.contains(key.copy()) { return none }
+        let profile = try fs.absolute("{i.data}/browsers/{g.user}/{g.agent}")
+        var proxy: u16 = 0
+        if closed {
+            proxy = match i.door(g.user.copy(), agent.copy()) {
+                ok(p) => p,
+                err(e) => return some("Your browser can't start, since your network's way out didn't: {e}"),
+            }
+        }
+        let reopen = if let p = i.browser_pages.find(key.copy()) { p.copy() } else { String() }
+        i.next_browser += 1
+        let n = i.next_browser
+        // One still closing on this profile holds it, so a browser started on it
+        // now would find it in use and stop: the new one waits for it first.
+        var before: Thread? = none
+        if let m = i.closing_browsers.remove(key.copy()) { before = i.stopped_browsers.remove(m) }
+        let (to, thread) = browser.start(n, key.copy(), try fs.absolute(i.data.copy()), profile, i.isolated(g.user.copy(), agent), proxy, reopen, before, browser.BackTo { to: i.browser_to.copy(), waker: i.waker })
+        i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0) })
+        i.watch_changed(key)
+        return none
+    }
+
+    // Has `g`'s agent's browser take a picture of `html`, an agent's page as it's kept,
+    // in `scheme` at the chat's width, the whole page, for the html_render `shot`.
+    // Gives why it couldn't start, or none.
+    fn take_page_shot(i: mut Instance, shot: own PageShot, scheme: str) -> String? ! Error {
+        let agent = i.agent_or_id(shot.g.user.copy(), shot.g.agent.copy())
+        if let why = try i.start_browser(shot.g.copy(), agent.copy(), hosts_of(agent) != none) { return some(why) }
+        let key = "{shot.g.user}/{shot.g.agent}"
+        let call = try i.store.new_id("bc")
+        let args = Obj.new().s("html", shot.html.copy()).i("width", PAGE_WIDTH).i("height", 40).b("full_page", true).s("scheme", String(scheme)).i("scale", 2).done()
+        i.page_shots.insert(call.copy(), shot)
+        if let b = mut i.browsers.find(key) {
+            b.busy += 1
+            b.used = now()
+            let o = browser.Op { call: call, name: String("preview"), args: args }
+            if b.person { b.held.push(o) } else { b.to.send(browser.In.Do(o)) }
+        }
+        return none
+    }
+
+    // A picture of a page html_render shows, as its browser took it: kept as the
+    // person's, then the dark one taken, or, once both are in, the page put in the
+    // reply with them and the agent answered. A picture that couldn't be taken leaves
+    // the page without one, which the apps draw once it's live.
+    fn page_shot_taken(i: mut Instance, s: own PageShot, said: Json) ! Error {
+        var shot = s
+        var picture = Json.Null
+        if let Json.Array(content) = at(said.copy(), "content") {
+            for c in content {
+                if str_at(c.copy(), "type") != some(String("image")) { continue }
+                let data = bytes.from_base64(str_at(c, "data") ?? String()) ?? List<u8>()
+                if data.len() == 0 { continue }
+                let w = int_at(said.copy(), "loom_width") ?? PAGE_WIDTH
+                let h = int_at(said.copy(), "loom_height") ?? 0
+                let kept = try i.agent_file(shot.g.user.copy(), "{safe_name(shot.title.copy())}.jpg", String("image/jpeg"), data)
+                picture = Obj.new().s("file", str_at(kept, "file") ?? String()).i("width", w).i("height", h).done()
+            }
+        }
+        if picture == Json.Null { eprintln("loom: no picture of a page: {cut_short("{said}", 300)}") }
+        // The light one in: the dark one next, unless the light one couldn't be had.
+        if shot.light == Json.Null and picture != Json.Null {
+            shot.light = picture
+            let why = try i.take_page_shot(shot.copy(), "dark")
+            if why == none { return }
+            picture = Json.Null
+        }
+        var file = shot.file.copy()
+        if shot.light != Json.Null { file = merge(file, Obj.new().j("picture", shot.light.copy()).done()) }
+        if picture != Json.Null { file = merge(file, Obj.new().j("picture_dark", picture).done()) }
+        i.put_page(shot, file)
+    }
+
+    // Puts html_render's page in its reply, after what the agent has said so far, and
+    // answers the agent.
+    fn put_page(i: mut Instance, shot: own PageShot, file: own Json) {
+        if let r = mut i.runs.find(shot.run.copy()) {
+            var b = new_block("file")
+            b.file = file
+            r.blocks.push(b)
+        }
+        i.log(shot.g.user.copy(), shot.g.agent.copy(), "page", "Showed you the page {shot.title}", shot.g.agent.copy())
+        i.answer_call(shot.call, tool_text("It's in the chat, as {shot.title}, after what you've said so far: your person sees it in your message."))
     }
 
     // The sites the person has let a secret be filled on, as a JSON list of hosts.
@@ -6886,11 +6980,17 @@ impl Instance {
         if name.starts_with("browser_") {
             return try i.browse(req, g, name, args)
         }
+        // html_preview draws the page as html_render would show it: with loom's theme.
         if name == "html_preview" {
-            return try i.browse(req, g, String("browser_preview"), args)
+            let style = str_at(args.copy(), "style") ?? String("loom")
+            if not agent_pages.known_style(style.copy()) { return some(tool_error("style is loom or none, not {style}.")) }
+            let given = str_at(args.copy(), "html") ?? String()
+            if given.trim().len() == 0 { return some(tool_error(String("html is empty: give the whole page."))) }
+            let themed = agent_pages.themed(given, style)
+            return try i.browse(req, g, String("browser_preview"), merge(args, Obj.new().s("html", themed).done()))
         }
         if name == "html_render" {
-            return some(try i.render_page(g, args))
+            return try i.render_page(req, g, args)
         }
         if name == "show_card" {
             return some(try i.show_card(g, args))
@@ -11133,30 +11233,37 @@ impl Instance {
         return Answer.Refused(String("unknown_command"), "There's no command {name}.")
     }
 
-    // html_render (PLAN.md, "Pages in the chat"): the page goes in the chat as a
-    // file block, after what the agent has said so far in its newest turn, and
-    // the apps open it beside the chat, walled off.
-    fn render_page(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
-        let html = str_at(args.copy(), "html") ?? String()
-        if html.trim().len() == 0 { return tool_error(String("html is empty: give the whole page.")) }
-        if html.len() > browser.HTML_MOST { return tool_error("The page is {html.len()} bytes, and html_render takes {browser.HTML_MOST} at most.") }
+    // html_render (PLAN.md, "Pages in the chat"): the page, with loom's theme in it
+    // (server/pages.calx), goes in the chat as a file block, after what the agent has
+    // said so far in its newest turn, and the apps draw it in the message, walled
+    // off. The agent's browser takes a picture of it first, in the light and in the
+    // dark, which the apps draw where the page can't run, and size its place by, so
+    // the agent's answered once they're in.
+    fn render_page(i: mut Instance, req: Request, g: Grant, args: Json) -> Json? ! Error {
+        let given = str_at(args.copy(), "html") ?? String()
+        if given.trim().len() == 0 { return some(tool_error(String("html is empty: give the whole page."))) }
+        let style = str_at(args.copy(), "style") ?? String("loom")
+        if not agent_pages.known_style(style.copy()) { return some(tool_error("style is loom or none, not {style}.")) }
+        let html = agent_pages.themed(given, style)
+        if html.len() > browser.HTML_MOST { return some(tool_error("The page is {html.len()} bytes with loom's theme in it, and html_render takes {browser.HTML_MOST} at most.")) }
         let said = cut_short((str_at(args, "title") ?? String()).trim().copy(), 80)
         let title = if said.len() > 0 { said } else { String("Page") }
         let run_id = i.calling_run(g.copy())
-        if run_id.len() == 0 { return tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it.")) }
+        if run_id.len() == 0 { return some(tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it."))) }
         let data = html.to_bytes()
         if let limit = try i.store.meta("file_limit") {
             let max = i64.parse(limit) ?? 0
-            if max > 0 and try i.store.file_usage(g.user.copy()) + i64.wrap(u64(data.len())) > max { return tool_error(String("Your person's files are at their limit, so the page can't be kept.")) }
+            if max > 0 and try i.store.file_usage(g.user.copy()) + i64.wrap(u64(data.len())) > max { return some(tool_error(String("Your person's files are at their limit, so the page can't be kept."))) }
         }
         let file = try i.agent_file(g.user.copy(), "{safe_name(title.copy())}.html", String("text/html"), data)
-        if let r = mut i.runs.find(run_id) {
-            var b = new_block("file")
-            b.file = file
-            r.blocks.push(b)
+        let call = try i.store.new_id("pg")
+        let shot = PageShot { g: g.copy(), call: call.copy(), run: run_id, file: file.copy(), title: title.copy(), html: html, light: Json.Null }
+        i.hold_call(call, req)
+        if let why = try i.take_page_shot(shot.copy(), "light") {
+            eprintln("loom: no picture of a page: {why}")
+            i.put_page(shot, file)
         }
-        i.log(g.user, g.agent.copy(), "page", "Showed you the page {title}", g.agent)
-        return tool_text("It's in the chat, as {title}, after what you've said so far. Your person opens it there.")
+        return none
     }
 
     // show_card (PLAN.md, "Cards in the chat"): a card goes in the reply where

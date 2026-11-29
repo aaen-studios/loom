@@ -145,4 +145,19 @@ import Testing
         #expect(emojiName(String(repeating: "a", count: 40)) == String(repeating: "a", count: 32))
         #expect(CustomEmoji(id: "e_1", name: "knot", file: "f", animated: true).token == "<a:knot:e_1>")
     }
+
+    // MARK: Pages (PLAN.md, "Pages in the chat")
+
+    @Test func aPageIsShownByItsPictureForTheLightOrTheDark() {
+        let given: JSON = ["file": "p", "name": "Sales.html", "mime": "text/html; charset=utf-8", "size": 900,
+                           "picture": ["file": "l", "width": 720, "height": 400],
+                           "picture_dark": ["file": "d", "width": 720, "height": 400]]
+        let page = FileRef(given)
+        #expect(page.isPage && !page.isImage)
+        #expect(page.pagePicture(dark: false)?.file == "l" && page.pagePicture(dark: true)?.file == "d")
+        // One taken in the light only is shown in the dark too; none at all, the page's card.
+        let light: JSON = ["file": "p", "name": "Sales.html", "mime": "text/html", "size": 900, "picture": ["file": "l", "width": 720, "height": 400]]
+        #expect(FileRef(light).pagePicture(dark: true)?.file == "l")
+        #expect(FileRef(file: "p", name: "Sales.html", mime: "text/html", size: 900).pagePicture(dark: false) == nil)
+    }
 }

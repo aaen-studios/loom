@@ -1,14 +1,14 @@
 module tests.protocol.pages
 
 // Pages in the chat (PLAN.md, "Pages in the chat"): html_render puts a page of
-// HTML the agent made in its reply, as a file block the apps open beside the
-// chat, kept as the person's file. html_preview, which needs a browser, is in
-// browser.calx.
+// HTML the agent made in its reply, with loom's theme in it, as a file block the
+// apps draw in the message, kept as the person's file, with its pictures where a
+// browser can take them. html_preview, which needs one, is in browser.calx.
 //
 //     calx tests/protocol/pages.calx
 import std.json.{Json}
 import std.process.{exit}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, check, fetch}
 
@@ -50,7 +50,31 @@ fn run(i: Instance) ! Error {
     let f = shown[0].copy()
     try check(str_at(f.copy(), "mime") == some(String("text/html")) and (str_at(f.copy(), "name") ?? String()).ends_with(".html"), "as a file block of text/html")
     let (status, mime, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(f, "file") ?? String()}")
-    try check(status == 200 and mime.starts_with("text/html") and body == page.to_bytes(), "kept as the person's file, as it was given")
+    let kept = String.from_utf8(body) ?? String()
+    try check(status == 200 and mime.starts_with("text/html") and kept.starts_with("<!doctype html><style data-loom>") and kept.ends_with(page[15..]), "kept as the person's file, with loom's theme first in it")
+    try check(kept.contains("--background:") and kept.contains("[data-loom-theme=\"dark\"]") and kept.contains("@layer loom"), "the theme is loom's colour variables, light and dark, and its base sheet")
+
+    // style none: loom's variables, not its look.
+    let own_look = try say(mut app, chat.copy(), "m_5", "/mcp html_render {Obj.new().s("html", String(#"<body style="background: var(--surface)">Mine</body>"#)).s("title", String("Own")).s("style", String("none")).done()}")
+    let own_file = files_in(own_look)
+    try check(own_file.len() == 1, "a page with style none goes in the chat too")
+    let (_, _, own_body) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(own_file[0].copy(), "file") ?? String()}")
+    let own_kept = String.from_utf8(own_body) ?? String()
+    try check(own_kept.contains("--surface:") and not own_kept.contains("@layer loom") and own_kept.contains("Mine</body>"), "style none keeps loom's variables and leaves out its look")
+    let fancy = reply_text(try say(mut app, chat.copy(), "m_6", "/mcp html_render {Obj.new().s("html", String("<p>x</p>")).s("title", String("x")).s("style", String("fancy")).done()}"))
+    try check(fancy.starts_with("html_render failed: style is loom or none"), "a style loom doesn't know is refused")
+    // Its pictures, light and dark, at the chat's width, where a browser can take them;
+    // without one, the page goes in without them.
+    let light = at(f.copy(), "picture")
+    if light == Json.Null {
+        try check(at(f.copy(), "picture_dark") == Json.Null, "with no browser here, the page goes in without pictures")
+    } else {
+        let dark = at(f.copy(), "picture_dark")
+        try check(int_at(light.copy(), "width") == some(720) and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, at 720 CSS pixels wide")
+        let (shot_status, shot_mime, shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(light, "file") ?? String()}")
+        let (_, _, dark_shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(dark, "file") ?? String()}")
+        try check(shot_status == 200 and shot_mime == "image/jpeg" and shot.len() > 0 and shot != dark_shot, "kept as the person's pictures, the two not the same")
+    }
 
     let empty = reply_text(try say(mut app, chat.copy(), "m_2", String(#"/mcp html_render {"html":"  ","title":"Nothing"}"#)))
     try check(empty.starts_with("html_render failed: html is empty"), "an empty page is refused")

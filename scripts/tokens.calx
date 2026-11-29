@@ -252,18 +252,76 @@ fn css(leaves: List<Leaf>) -> String {
     return out
 }
 
+// The colours of `theme` as an agent's page has them (PLAN.md, "Pages in the chat"):
+// loom's own names, and the plain ones docs/html-design.md gives agents.
+fn page_block(leaves: List<Leaf>, theme: String, indent: String) -> String {
+    var out = "{indent}color-scheme: {theme};\n"
+    var bg = String()
+    var ink = String()
+    var muted = String()
+    var line = String()
+    var raised = String()
+    for leaf in leaves {
+        if leaf.parent != "color.{theme}" { continue }
+        let v = css_value(leaf.copy())
+        out.push_str("{indent}{css_name(leaf.copy())}: {v};\n")
+        if leaf.key == "bg" { bg = v.copy() }
+        if leaf.key == "ink" { ink = v.copy() }
+        if leaf.key == "ink-3" { muted = v.copy() }
+        if leaf.key == "line" { line = v.copy() }
+        if leaf.key == "raised" { raised = v.copy() }
+    }
+    out.push_str("{indent}--background: {bg};\n{indent}--foreground: {ink};\n{indent}--muted: {muted};\n{indent}--border: {line};\n{indent}--surface: {raised};\n{indent}--accent: {ink};\n")
+    return out
+}
+
+// The theme every agent's page gets (server/page_theme.calx, which the server puts in
+// each page): loom's colours, font and radii as CSS variables, light unless the system
+// is dark, and as `data-loom-theme` on the page's root says once the app sets it.
+fn page_css(leaves: List<Leaf>) -> String {
+    var out = header(String("/*"))
+    out = out.replace("\n", " */\n")
+    out.push_str(":where(:root) \{\n")
+    for leaf in leaves {
+        if leaf.parent == "radius" and (leaf.key == "card" or leaf.key == "row") { out.push_str("  {css_name(leaf.copy())}: {css_value(leaf.copy())};\n") }
+    }
+    out.push_str("  --radius: var(--radius-row);\n  --font: \"Geist\", -apple-system, \"Segoe UI\", system-ui, sans-serif;\n  --font-mono: \"Geist Mono\", ui-monospace, \"Cascadia Mono\", Consolas, monospace;\n")
+    out.push_str(page_block(leaves.copy(), String("light"), String("  ")))
+    out.push_str("\}\n@media (prefers-color-scheme: dark) \{\n  :where(:root:not([data-loom-theme=\"light\"])) \{\n")
+    out.push_str(page_block(leaves.copy(), String("dark"), String("    ")))
+    out.push_str("  \}\n\}\n:where(:root[data-loom-theme=\"dark\"]) \{\n")
+    out.push_str(page_block(leaves.copy(), String("dark"), String("  ")))
+    out.push_str("\}\n")
+    return out
+}
+
+// page_css as a Calx module the server builds in, with loom's base sheet for a page
+// (design/page.css).
+fn page_calx(leaves: List<Leaf>, base: String) -> String {
+    var out = header(String("//"))
+    out.push_str("module server.page_theme\n\n// loom's colours, font and radii for an agent's page (server/pages.calx).\npub const THEME: str = #\"\n")
+    out.push_str(page_css(leaves).replace(header(String("/*")).replace("\n", " */\n"), String()))
+    out.push_str("\"#\n\n// loom's look for a page with no CSS of its own, in a cascade layer of its own.\npub const BASE: str = #\"\n")
+    out.push_str(base)
+    out.push_str("\"#\n")
+    return out
+}
+
 fn main() ! Error {
     let check = env.args().len() > 0 and env.args()[0] == "--check"
     let text = try fs.read_text(String("design/tokens.toml")) ?? String()
     let doc = try parse(text)
     var leaves = List<Leaf>()
     walk(doc, String(), mut leaves)
+    let base = try fs.read_text(String("design/page.css")) ?? String()
 
     let files: List<(String, String)> = [
         (String("design/generated/tokens.rs"), rust(leaves.copy())),
         (String("design/generated/Tokens.swift"), swift(leaves.copy())),
         (String("design/generated/tokens.css"), css(leaves.copy())),
         (String("design/generated/shapes.json"), json_shapes()),
+        (String("server/page_theme.calx"), page_calx(leaves.copy(), base.copy())),
+        (String("design/generated/page.css"), page_css(leaves.copy())),
     ]
     if check {
         var stale = 0

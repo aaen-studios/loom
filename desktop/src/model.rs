@@ -2810,7 +2810,43 @@ pub struct FileRef {
     /// and a picture kept before pictures kept them.
     pub width: u32,
     pub height: u32,
+    /// A page's pictures, as the instance had the agent's browser take them, in the
+    /// light and in the dark (PLAN.md, "Pages in the chat"): drawn where the page
+    /// isn't running, and what its place in the message is sized by.
+    pub picture: Option<PagePicture>,
+    pub picture_dark: Option<PagePicture>,
 }
+
+/// A picture of a page: its file, and the page's width and height in CSS pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePicture {
+    pub file: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PagePicture {
+    fn of(v: Option<&Value>) -> Option<PagePicture> {
+        let v = v?;
+        let file = s(v, "file");
+        let n = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_u64)
+                .map_or(0, |n| n.min(u64::from(u32::MAX)) as u32)
+        };
+        let (width, height) = (n("width"), n("height"));
+        (!file.is_empty() && width > 0 && height > 0).then_some(PagePicture {
+            file,
+            width,
+            height,
+        })
+    }
+}
+
+/// How tall a page's place in a message is before anything's known of it.
+pub const PAGE_UNKNOWN: f32 = 240.0;
+/// The share of the window a page's place takes at most; past it the page scrolls inside.
+pub const PAGE_MOST: f32 = 0.7;
 
 impl FileRef {
     fn of(v: &Value) -> FileRef {
@@ -2827,7 +2863,34 @@ impl FileRef {
                 .get("height")
                 .and_then(Value::as_u64)
                 .map_or(0, |n| n.min(u64::from(u32::MAX)) as u32),
+            picture: PagePicture::of(v.get("picture")),
+            picture_dark: PagePicture::of(v.get("picture_dark")),
         }
+    }
+
+    /// A page's picture for the app's theme: the one in the dark when it's dark, or
+    /// the other where there's only one.
+    pub fn page_picture(&self, dark: bool) -> Option<&PagePicture> {
+        let (first, second) = if dark {
+            (&self.picture_dark, &self.picture)
+        } else {
+            (&self.picture, &self.picture_dark)
+        };
+        first.as_ref().or(second.as_ref())
+    }
+
+    /// How tall a page's place in the message is, `width` wide, in a window `window`
+    /// tall: as tall as the page, as it said once it ran (`measured`) or as its
+    /// picture shows, at most PAGE_MOST of the window, where the page scrolls inside.
+    /// Its picture is drawn no wider than it was taken, so a narrower place makes it
+    /// shorter too.
+    pub fn page_height(&self, width: f32, measured: Option<f32>, window: f32) -> f32 {
+        let tall = match (measured, self.page_picture(false)) {
+            (Some(h), _) if h > 0.0 => h,
+            (_, Some(p)) => p.height as f32 * (width / p.width as f32).min(1.0),
+            _ => PAGE_UNKNOWN,
+        };
+        tall.min((window * PAGE_MOST).max(PAGE_UNKNOWN)).ceil()
     }
 
     /// A picture's width and height, where the instance said them.
@@ -3627,6 +3690,8 @@ impl Mention {
             // Not known from a mention: the viewer goes by the thumbnail's shape.
             width: 0,
             height: 0,
+            picture: None,
+            picture_dark: None,
         })
     }
 }
@@ -6506,8 +6571,6 @@ pub struct Model {
     pub to_open: Vec<String>,
     /// Frames an answer led to, for the app to send.
     pub to_send: Vec<Value>,
-    /// The page shown beside the chat, from an agent's html_render.
-    pub page: Option<FileRef>,
     /// The picture shown big over the window, from the chat.
     pub viewing: Option<FileRef>,
     /// The stack of pictures the viewer was opened on, which it steps through instead
@@ -6852,6 +6915,8 @@ impl Queued {
                             size: 0,
                             width: 0,
                             height: 0,
+                            picture: None,
+                            picture_dark: None,
                         })
                         .collect()
                 })
@@ -10675,6 +10740,19 @@ impl Model {
     pub fn file_fetches(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
         let blocks = self.shown_blocks();
+        // Each page in it whole, with its pictures, which it's drawn from in the
+        // message (PLAN.md, "Pages in the chat"), fetched below.
+        let mut whole: Vec<(String, String)> = Vec::new();
+        for f in blocks
+            .iter()
+            .filter_map(|b| b.file.as_ref())
+            .filter(|f| f.page())
+        {
+            whole.push((f.file.clone(), f.name.clone()));
+            for p in f.picture.iter().chain(f.picture_dark.iter()) {
+                whole.push((p.file.clone(), format!("{}.jpg", f.title())));
+            }
+        }
         let mut wanted: Vec<String> = blocks
             .iter()
             .filter_map(|b| b.file.as_ref())
@@ -10741,6 +10819,14 @@ impl Model {
             self.getting.insert(id.clone(), (key, false));
             out.push(json!({"t": "file.get", "id": id, "file": sha, "thumb": true}));
         }
+        for (sha, name) in whole {
+            if self.files.contains_key(&sha) || self.getting.values().any(|(k, _)| *k == sha) {
+                continue;
+            }
+            let id = self.id("app.get");
+            self.getting.insert(id.clone(), (sha.clone(), false));
+            out.push(json!({"t": "file.get", "id": id, "file": sha, "name": name}));
+        }
         out
     }
 
@@ -10774,17 +10860,6 @@ impl Model {
                 json!({"t": "cmd", "id": format!("{group}#{k}"), "name": "agent.file", "args": {"agent": m.agent, "path": m.path}})
             })
             .collect()
-    }
-
-    /// Shows a page beside the chat: fetched first, unless it's here already.
-    pub fn open_page(&mut self, f: &FileRef) -> Option<Value> {
-        self.page = Some(f.clone());
-        if self.files.contains_key(&f.file) {
-            return None;
-        }
-        let id = self.id("app.get");
-        self.getting.insert(id.clone(), (f.file.clone(), false));
-        Some(json!({"t": "file.get", "id": id, "file": f.file, "name": f.name}))
     }
 
     /// Shows a picture big over the window, fetched whole unless it's here already. Its
@@ -10839,11 +10914,6 @@ impl Model {
         self.show_picture(&next)
     }
 
-    /// Where the open page is on this computer, once it's fetched.
-    pub fn page_path(&self) -> Option<&String> {
-        self.files.get(&self.page.as_ref()?.file)
-    }
-
     /// Puts the files for the next message aside, for a chat the person leaves, and
     /// gives their ids.
     pub fn park_attachments(&mut self) -> Vec<String> {
@@ -10889,15 +10959,11 @@ impl Model {
                 Rc::make_mut(&mut self.files).insert(key, path.to_string());
             }
             (e, _) => {
-                let page = self.page.as_ref().is_some_and(|p| p.file == key);
-                if page {
-                    self.page = None;
-                }
                 let viewed = self.viewing.as_ref().is_some_and(|v| v.file == key);
                 if viewed {
                     self.viewing = None;
                 }
-                if open || page || viewed {
+                if open || viewed {
                     self.notices
                         .push(e.unwrap_or_else(|| "The file couldn't be fetched.".into()));
                 }
@@ -13617,6 +13683,8 @@ mod tests {
             size: 10,
             width: 0,
             height: 0,
+            picture: None,
+            picture_dark: None,
         };
         let notes = FileRef {
             file: "cd34".into(),
@@ -14349,6 +14417,8 @@ mod tests {
             size: 13,
             width: 0,
             height: 0,
+            picture: None,
+            picture_dark: None,
         };
         let attached = |name: &str| Attachment {
             id: name.into(),
@@ -14375,6 +14445,8 @@ mod tests {
             size: 13,
             width: 0,
             height: 0,
+            picture: None,
+            picture_dark: None,
         }
     }
 
@@ -14387,6 +14459,8 @@ mod tests {
             size: 4,
             width: 0,
             height: 0,
+            picture: None,
+            picture_dark: None,
         };
         let mut m = turn(&["text:Here."], false, "done");
         m.blocks.push(Block::file(picture("aa", "a.png")));
@@ -16724,6 +16798,8 @@ mod tests {
                 size: 3,
                 width: 0,
                 height: 0,
+                picture: None,
+                picture_dark: None,
             },
             at: 1,
         };
@@ -16793,6 +16869,8 @@ mod tests {
             size: 9,
             width: 0,
             height: 0,
+            picture: None,
+            picture_dark: None,
         };
         assert!(m.attach_sent(&f));
         assert!(!m.attach_sent(&f));
@@ -16975,32 +17053,36 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_fetched_and_shown_beside_the_chat() {
-        let page = FileRef::of(
-            &json!({"file": "ab12", "name": "Sales this week.html", "mime": "text/html", "size": 90}),
-        );
+    fn a_page_is_sized_by_what_it_said_or_its_picture() {
+        let page = FileRef::of(&json!({
+            "file": "ab12", "name": "Sales this week.html", "mime": "text/html", "size": 90,
+            "picture": {"file": "p1", "width": 720, "height": 400},
+            "picture_dark": {"file": "p2", "width": 720, "height": 400},
+        }));
         assert!(page.page() && !page.image());
         assert_eq!(page.title(), "Sales this week");
-        let mut m = Model::new();
-        let f = m.open_page(&page).expect("it's fetched first");
-        assert_eq!(f["t"], "file.get");
-        assert!(m.page_path().is_none(), "not until it's here");
-        m.take(&json!({"t": "core.file", "id": f["id"], "path": "C:/cache/ab12.html"}));
+        assert_eq!(page.page_picture(true).map(|p| p.file.as_str()), Some("p2"));
         assert_eq!(
-            m.page_path().map(String::as_str),
-            Some("C:/cache/ab12.html")
+            page.page_picture(false).map(|p| p.file.as_str()),
+            Some("p1")
         );
-        assert!(m.to_open.is_empty(), "it isn't opened in a browser");
-        assert!(m.open_page(&page).is_none(), "and isn't fetched again");
-        // One that can't be fetched closes, and says why.
-        let gone = FileRef {
-            file: "cd34".into(),
-            ..page
-        };
-        let f = m.open_page(&gone).unwrap();
-        m.take(&json!({"t": "core.file", "id": f["id"], "error": {"message": "gone"}}));
-        assert!(m.page.is_none());
-        assert_eq!(m.notices.last().map(String::as_str), Some("gone"));
+        // As tall as its picture, in a window with room for it.
+        assert_eq!(page.page_height(740.0, None, 900.0), 400.0);
+        // A narrower place draws the picture narrower, and so shorter.
+        assert_eq!(page.page_height(360.0, None, 900.0), 200.0);
+        // Once it has run, as tall as it said.
+        assert_eq!(page.page_height(740.0, Some(512.4), 900.0), 513.0);
+        // At most seven tenths of the window: past that it scrolls inside.
+        assert_eq!(page.page_height(740.0, Some(2000.0), 900.0), 630.0);
+        // With no picture and no word from it yet, a place of its own.
+        let bare = FileRef::of(&json!({"file": "cd34", "name": "x.html", "mime": "text/html"}));
+        assert!(bare.picture.is_none() && bare.page_picture(false).is_none());
+        assert_eq!(bare.page_height(740.0, None, 900.0), PAGE_UNKNOWN);
+        // A picture missing its size isn't one.
+        let odd = FileRef::of(
+            &json!({"file": "x", "mime": "text/html", "picture": {"file": "p", "width": 0, "height": 10}}),
+        );
+        assert!(odd.picture.is_none());
     }
 
     #[test]

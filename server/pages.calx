@@ -1,0 +1,61 @@
+module server.pages
+
+// An agent's page as the chat shows it (PLAN.md, "Pages in the chat"): its HTML with
+// loom's theme put in first, so a page with no CSS of its own looks like loom, in the
+// light or the dark as the app is. The theme is CSS variables (server/page_theme.calx,
+// from design/tokens.toml), light unless the system is dark, and as the app sets
+// `data-loom-theme` on the page's root once it shows it. With the `loom` style, a small
+// base stylesheet (design/page.css) comes too, in a cascade layer of its own, so
+// whatever CSS the page has wins over it; `none` leaves it out, and the variables stay.
+
+import server.page_theme.{BASE, THEME}
+
+// The styles html_render takes: loom's look, or none of it.
+pub const STYLES: str = "loom none"
+
+// Whether `style` is one html_render takes.
+pub fn known_style(style: String) -> bool {
+    for s in STYLES.split(" ") {
+        if s == style { return true }
+    }
+    return false
+}
+
+// The style sheet put in a page: the theme, and the base sheet unless `style` is none.
+pub fn sheet(style: String) -> String {
+    if style == "none" { return String(THEME) }
+    return "{THEME}{BASE}"
+}
+
+// `html` with loom's sheet first in it: in its head, after the doctype and the html
+// tag where it has them, so the page keeps its mode and its own CSS comes after.
+pub fn themed(html: String, style: String) -> String {
+    let tag = "<style data-loom>\n{sheet(style)}</style>\n"
+    let lower = html.to_lower_root()
+    var at: usize = 0
+    for open in ["<head", "<html", "<!doctype"] {
+        if let k = lower.find(open) {
+            if let end = lower[k..].find(">") {
+                at = k + end + 1
+                break
+            }
+        }
+    }
+    return "{html[..at]}{tag}{html[at..]}"
+}
+
+@test
+fn a_page_gets_loom_first() {
+    let full = themed(String(#"<!DOCTYPE html><html lang="en"><head><title>x</title><style>h1 { color: red }</style></head><body><h1>Hi</h1></body></html>"#), String("loom"))
+    assert(full.starts_with(#"<!DOCTYPE html><html lang="en"><head><style data-loom>"#))
+    assert((full.find("<style data-loom>") ?? 0) < (full.find("color: red") ?? 0))
+    assert(full.contains("@layer loom") and full.contains("--background: #ffffff;") and full.contains("[data-loom-theme=\"dark\"]"))
+    // A fragment gets it first; a page with only a doctype, after it.
+    assert(themed(String("<h1>Hi</h1>"), String("loom")).starts_with("<style data-loom>"))
+    let bare = themed(String("<!doctype html>\n<p>x</p>"), String("loom"))
+    assert(bare.starts_with("<!doctype html><style data-loom>") and bare.ends_with("</style>\n\n<p>x</p>"))
+    // Without loom's look: the variables, not the base sheet.
+    let plain = themed(String(#"<html><body style="background: #123">x</body></html>"#), String("none"))
+    assert(plain.contains("--foreground:") and not plain.contains("@layer loom") and plain.contains("background: #123"))
+    assert(known_style(String("loom")) and known_style(String("none")) and not known_style(String("fancy")))
+}

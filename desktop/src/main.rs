@@ -9,6 +9,7 @@ mod app;
 mod autoscroll;
 mod core;
 mod emoji;
+mod inline_page;
 #[cfg(test)]
 mod key_select_tests;
 #[cfg(target_os = "macos")]
