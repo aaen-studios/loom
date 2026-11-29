@@ -1134,15 +1134,15 @@ enum Sample {
     ]
 
     /// `-steps`' turn in the Builder's chat: a step of each kind in the agent's own words,
-    /// with its answer once it's done, or while `working`, still on its last step.
+    /// with its answer once it's done. While `working`, the reply isn't stored yet: the
+    /// chat draws it from its run's calls, still on the last.
     static func stepsTurn(working: Bool) -> [JSON] {
+        let ask: JSON = ["id": "msg_70", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187140000,
+                         "blocks": [["kind": "text", "text": "The flashcards app breaks on the train. Can you make it work offline?"]]]
+        if working { return [ask] }
         var blocks: [JSON] = (70...73).map { ["kind": "tool", "call": JSON("tc_\($0)")] }
-        if !working { blocks.append(["kind": "text", "text": "It works offline now. The decks are cached on the phone, and each loads in under 40 ms."]) }
-        return [
-            ["id": "msg_70", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187140000,
-             "blocks": [["kind": "text", "text": "The flashcards app breaks on the train. Can you make it work offline?"]]],
-            ["id": "msg_71", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_70", "at": 1795187150000, "blocks": .array(blocks)],
-        ]
+        blocks.append(["kind": "text", "text": "It works offline now. The decks are cached on the phone, and each loads in under 40 ms."])
+        return [ask, ["id": "msg_71", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_70", "at": 1795187150000, "blocks": .array(blocks)]]
     }
 
     /// The calls of `-steps`' turn, as the core gives them: what kind of step each is, and
