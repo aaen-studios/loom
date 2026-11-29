@@ -37,6 +37,16 @@ pub const MOST_BYTES: usize = 2000000
 // the person's devices, secrets and sign-in.
 const NEVER: [str; 38] = ["mcp.test", "mcp.sign_in", "mcp.signed_in", "mcp.sign_out", "password.set", "link.answer", "plugin.put", "plugin.allow", "plugin.delete", "plugin.cmd", "plugin.message", "instance.move", "instance.update", "instance.updates", "instance.phones", "invite.create", "invite.delete", "user.role", "user.remove", "account.delete", "password.reset", "link.create", "push.register", "push.unregister", "device.revoke", "device.rename", "secret.list", "secret.put", "secret.delete", "mcp.put", "acp.install", "acp.remove", "acp.settings", "acp.share", "acp.members", "instance.relay", "import.scan", "import.run"]
 
+// Whether a panel never gets `command`: one of NEVER, or any of the person's
+// secrets' commands (PLAN.md, "Secrets").
+fn never_for_panel(command: String) -> bool {
+    if command.starts_with("secret.") { return true }
+    for never in NEVER {
+        if command == never { return true }
+    }
+    return false
+}
+
 // Whether `id` is a plugin's id: lowercase letters, digits and hyphens, up
 // to 64, starting with a letter, as `build-board`.
 pub fn valid_id(id: String) -> bool {
@@ -126,9 +136,7 @@ pub fn manifest(files: Json) -> Json ! Error {
                 let c = list.at(n) else break
                 let command = c.as_str() ?? String()
                 if command.len() == 0 or command.contains(" ") { fail "[permissions] commands are loom's command names, such as \"routine.list\"" }
-                for never in NEVER {
-                    if command == never { fail "a panel can't be given {command}" }
-                }
+                if never_for_panel(command.copy()) { fail "a panel can't be given {command}" }
                 asks.push(Json.Str("cmd:{command}"))
                 n += 1
             }
@@ -157,11 +165,7 @@ pub fn waiting(asks: Json, allowed: Json) -> Json {
 // Whether a plugin, `p`, has `what` allowed: "agents", or "cmd:<name>" for
 // a command that isn't one a panel never gets.
 pub fn allows(p: Json, what: String) -> bool {
-    if what.starts_with("cmd:") {
-        for never in NEVER {
-            if what.trim_prefix("cmd:") == never { return false }
-        }
-    }
+    if what.starts_with("cmd:") and never_for_panel(what.trim_prefix("cmd:").copy()) { return false }
     if let Json.Array(g) = p.get(String("allowed")) ?? Json.Null {
         for y in g {
             if y.as_str() == some(what.copy()) { return true }

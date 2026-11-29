@@ -1,0 +1,83 @@
+module server.fetch
+
+// `loom fetch`: the HTTP call fetch_with_secrets makes for an agent (PLAN.md,
+// "Secrets"), run where the agent's own commands run, so it reaches only what
+// the agent could: on the instance's computer, or in the agent's sandbox. The
+// instance gives it LOOM_FETCH, the call as JSON (`url`, `method`, `headers`,
+// each `{name, text}` or `{name, env, prefix}`, `ms`, and `body_file`, a file in
+// the agent's folder), and each secret in a variable of its own, which no
+// argument has. It prints `HTTP <status>`, the response's content type, and the
+// body, and the instance hides every value of the person's in it before the
+// agent reads it.
+import std.env
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json, parse}
+import shared.obj.{at, int_at, str_at}
+
+// The most of a body it takes in.
+const MOST: usize = 1048576
+
+// Runs `loom fetch`, printing what came back, and gives the exit status: 0 for
+// any answer, 1 for none.
+pub fn fetch_command() -> u8 {
+    match run() {
+        ok(out) => {
+            println(out)
+            return 0
+        },
+        err(e) => {
+            eprintln("loom fetch: {e}")
+            return 1
+        },
+    }
+}
+
+// The headers a call is given, each text or a secret from its variable, after
+// its prefix.
+fn headers_of(listed: Json) -> List<Header> ! Error {
+    var out = List<Header>()
+    if let Json.Array(hs) = listed {
+        for h in hs {
+            let name = str_at(h.copy(), "name") ?? String()
+            if let var_name = str_at(h.copy(), "env") {
+                let value = env.variable(var_name.copy()) else { fail "{var_name} isn't set" }
+                out.push(Header { name: name, value: "{str_at(h, "prefix") ?? String()}{value}" })
+            } else {
+                out.push(Header { name: name, value: str_at(h, "text") ?? String() })
+            }
+        }
+    }
+    return out
+}
+
+fn run() -> String ! Error {
+    let given = env.variable(String("LOOM_FETCH")) else { fail "LOOM_FETCH isn't set: fetch_with_secrets runs this" }
+    let spec = try parse(given)
+    let address = str_at(spec.copy(), "url") ?? String()
+    let method = str_at(spec.copy(), "method") ?? String("GET")
+    let wait = u32.try_from(int_at(spec.copy(), "ms") ?? 60000) ?? 60000
+    let headers = try headers_of(at(spec.copy(), "headers"))
+    var req = if method == "POST" {
+        let body = if let path = str_at(spec, "body_file") { try fs.read(path) } else { List<u8>() }
+        post(address, headers, body, wait, MOST)
+    } else {
+        get(address, headers, wait, MOST)
+    }
+    let r = try req.wait()
+    let kind = r.header(String("content-type")) ?? String()
+    let text = String.from_utf8(r.body.copy()) ?? "[{r.body.len()} bytes that aren't text]"
+    return "HTTP {r.status}\ncontent-type: {kind}\n\n{text}"
+}
+
+@test
+fn takes_its_headers_from_their_variables() {
+    let listed = parse(String(#"[{"name":"Accept","text":"application/json"},{"name":"Authorization","env":"PATH","prefix":"Bearer "}]"#))!
+    let headers = headers_of(listed)!
+    assert(headers.len() == 2 and headers[0].value == "application/json" and headers[1].value.starts_with("Bearer ") and headers[1].value.len() > 7)
+    let missing = match headers_of(parse(String(#"[{"name":"X","env":"LOOM_NOT_SET_ANYWHERE"}]"#))!) {
+        ok(_) => false,
+        err(_) => true,
+    }
+    assert(missing)
+}

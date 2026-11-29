@@ -26,6 +26,7 @@ import shared.obj.{Obj, bool_at, int_at, merge, str_at, without}
 import server.defaults.{blank, filled}
 import server.routines.{RESTARTED_WAITING}
 import shared.checkpoint
+import server.vault
 
 // A search snippet as words, without the Markdown it was written in: a link
 // as its text, no code ticks, bold or strike marks, list and heading marks,
@@ -370,6 +371,26 @@ pub struct Store {
     sealer: XChaCha20Poly1305
 }
 
+// One of a person's secrets as it's kept, but for its value (PLAN.md, "Secrets"):
+// its kind, its username and note (opened), the sites it's for, where agents may
+// use it (server/vault.calx), and when one last did (0 for never).
+pub struct SecretRow {
+    pub name: String
+    pub at: i64
+    pub kind: String
+    pub username: String
+    pub note: String
+    pub sites: List<String>
+    pub uses: List<Json>
+    pub used: i64
+    pub set: bool    // whether it has a value: one imported without its value has none yet
+}
+
+// What a secret's username and note are sealed bound to, as its value is.
+fn secret_info_aad(user: String, name: String) -> String {
+    return "loom secret info {user}/{name}"
+}
+
 // How a sealed value starts, in the column that holds it.
 const SEALED: str = "sealed:"
 
@@ -667,6 +688,37 @@ impl Store {
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS proposals_by_message ON proposals (user, message) WHERE message != '';"))
         // What prune_rows looks for, by age.
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS runs_by_at ON runs (at); CREATE INDEX IF NOT EXISTS sent_by_at ON sent (at); CREATE INDEX IF NOT EXISTS usage_by_at ON usage (at);"))
+        // Secrets from before the vault (PLAN.md, "Secrets") get its columns: a kind,
+        // what's kept with the value, sealed (`info`), the sites each is for, where
+        // agents may use it, and when one last did. The sites a secret could be filled
+        // in on, which were kept apart, become its sites, and every agent may fill it
+        // in there still.
+        var vaulted = false
+        for r in try s.db.query(String("PRAGMA table_info(secrets)")) {
+            if text(r[1].copy()) == "kind" { vaulted = true }
+        }
+        if not vaulted {
+            try s.db.execute_script(String("ALTER TABLE secrets ADD COLUMN kind TEXT NOT NULL DEFAULT ''; ALTER TABLE secrets ADD COLUMN info TEXT NOT NULL DEFAULT ''; ALTER TABLE secrets ADD COLUMN sites TEXT NOT NULL DEFAULT '[]'; ALTER TABLE secrets ADD COLUMN uses TEXT NOT NULL DEFAULT '[]'; ALTER TABLE secrets ADD COLUMN used INTEGER NOT NULL DEFAULT 0;"))
+        }
+        for r in try s.db.query(String("SELECT key, value FROM meta WHERE key LIKE 'secret_hosts/%'")) {
+            let key = text(r[0].copy())
+            let rest = key["secret_hosts/".len()..].copy()
+            if let (user, name) = rest.split_once("/") {
+                let sites = vault.texts(match parse(text(r[1].copy())) {
+                    ok(j) => j,
+                    err(_) => Json.Null,
+                })
+                var listed = List<Json>()
+                var uses = List<Json>()
+                for site in sites {
+                    listed.push(Json.Str(site.copy()))
+                    uses.push(vault.use_of(String(), String("site"), site, String()))
+                }
+                _ = try s.db.execute(String("UPDATE secrets SET sites = ?, uses = ? WHERE user = ? AND name = ?"), [t("{Json.Array(listed)}"), t("{Json.Array(uses)}"), t(user), t(name)])
+            }
+            try s.delete_meta(key)
+        }
+        _ = try s.db.execute(String("UPDATE secrets SET kind = CASE WHEN sites != '[]' THEN 'password' ELSE 'key' END WHERE kind = ''"))
         // Settings kept before they were sealed are sealed once.
         for r in try s.db.query(String("SELECT name, env FROM acp_settings")) {
             let env = text(r[1].copy())
@@ -2162,9 +2214,68 @@ impl Store {
     // --- Secrets (PLAN.md, "Accounts and invites") ---
 
     // A secret as the instance sealed it: its nonce and the sealed bytes, in
-    // hex. Only the instance holds the key that opens it.
-    pub fn put_secret(self, user: String, name: String, nonce: String, sealed: String) ! Error {
-        _ = try self.db.execute(String("INSERT INTO secrets (user, name, nonce, sealed, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user, name) DO UPDATE SET nonce = excluded.nonce, sealed = excluded.sealed, at = excluded.at"), [t(user), t(name), t(nonce), t(sealed), Value.Int(now())])
+    // hex. Only the instance holds the key that opens it. A new one is of `kind`;
+    // one kept again keeps its own, and what's kept with it.
+    pub fn put_secret(self, user: String, name: String, nonce: String, sealed: String, kind: String) ! Error {
+        _ = try self.db.execute(String("INSERT INTO secrets (user, name, nonce, sealed, at, kind) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user, name) DO UPDATE SET nonce = excluded.nonce, sealed = excluded.sealed, at = excluded.at"), [t(user), t(name), t(nonce), t(sealed), Value.Int(now()), t(kind)])
+    }
+
+    // A secret of `user`'s as it's kept, but for its value, or none.
+    pub fn secret_row(self, user: String, name: String) -> SecretRow? ! Error {
+        let r = try self.db.query_one(String("SELECT name, at, kind, info, sites, uses, used, sealed != '' FROM secrets WHERE user = ? AND name = ?"), [t(user.copy()), t(name)]) else return none
+        return some(self.secret_of(user, r))
+    }
+
+    // Each of `user`'s secrets as it's kept, but for its value, by name.
+    pub fn secret_rows(self, user: String) -> List<SecretRow> ! Error {
+        var out = List<SecretRow>()
+        for r in try self.db.query(String("SELECT name, at, kind, info, sites, uses, used, sealed != '' FROM secrets WHERE user = ? ORDER BY name COLLATE NOCASE"), [t(user.copy())]) {
+            out.push(self.secret_of(user.copy(), r))
+        }
+        return out
+    }
+
+    // A secret from its row. What's kept with it is opened here; one that won't
+    // open has none.
+    fn secret_of(self, user: String, r: List<Value>) -> SecretRow {
+        let name = text(r[0].copy())
+        let kept = text(r[3].copy())
+        var info = Json.Null
+        if kept.len() > 0 {
+            if let ok(opened) = self.unseal(kept, secret_info_aad(user, name.copy())) {
+                info = match parse(opened) {
+                    ok(j) => j,
+                    err(_) => Json.Null,
+                }
+            }
+        }
+        return SecretRow { name: name, at: int(r[1].copy()), kind: text(r[2].copy()), username: field(info.copy(), "username"), note: field(info, "note"), sites: vault.texts(match parse(text(r[4].copy())) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }), uses: vault.list_of(text(r[5].copy())), used: int(r[6].copy()), set: int(r[7].copy()) != 0 }
+    }
+
+    // Changes what's kept with `user`'s secret `name`: its kind, its username and
+    // note (sealed), its sites and where agents may use it.
+    pub fn put_secret_info(self, user: String, name: String, kind: String, username: String, note: String, sites: List<String>, uses: List<Json>) ! Error {
+        let info = if username.len() == 0 and note.len() == 0 { String() } else { self.seal("{Obj.new().s("username", username).s("note", note).done()}", secret_info_aad(user.copy(), name.copy())) }
+        var listed = List<Json>()
+        for s in sites { listed.push(Json.Str(s.copy())) }
+        _ = try self.db.execute(String("UPDATE secrets SET kind = ?, info = ?, sites = ?, uses = ? WHERE user = ? AND name = ?"), [t(kind), t(info), t("{Json.Array(listed)}"), t("{Json.Array(uses.copy())}"), t(user), t(name)])
+    }
+
+    // Keeps when an agent last used `user`'s secret `name`.
+    pub fn secret_used(self, user: String, name: String, at: i64) ! Error {
+        _ = try self.db.execute(String("UPDATE secrets SET used = ? WHERE user = ? AND name = ?"), [Value.Int(at), t(user), t(name)])
+    }
+
+    // Renames `user`'s secret `from` to `to`, with its value sealed again for its
+    // new name, and what's kept with it. Gives whether there was one to rename.
+    pub fn rename_secret(self, user: String, from: String, to: String, nonce: String, sealed: String) -> bool ! Error {
+        let had = try self.secret_row(user.copy(), from.copy()) else return false
+        _ = try self.db.execute(String("UPDATE secrets SET name = ?, nonce = ?, sealed = ? WHERE user = ? AND name = ?"), [t(to.copy()), t(nonce), t(sealed), t(user.copy()), t(from)])
+        try self.put_secret_info(user, to, had.kind, had.username, had.note, had.sites, had.uses)
+        return true
     }
 
     pub fn sealed_secret(self, user: String, name: String) -> (String, String)? ! Error {

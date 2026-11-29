@@ -105,7 +105,7 @@ const COMMANDS: [Command; 108] = [
     Command { name: "mcp.test", args: "name", does: "Starts one of the person's MCP servers as a session would, with its secrets, and gives its tools' names, or why it didn't start." },
     Command { name: "mcp.delete", args: "name", does: "Removes an MCP server." },
     Command { name: "mcp.sign_out", args: "name", does: "Signs out of an MCP server your person signed in to. Only they sign in, in the app." },
-    Command { name: "secret.list", args: "", does: "The names of the person's secrets, and the sites each may be filled in on, never their values." },
+    Command { name: "secret.list", args: "", does: "The names of the person's secrets, each with its kind, the sites it's for and where you may use it without asking, never their values." },
     Command { name: "secret.delete", args: "name", does: "Deletes a secret." },
     Command { name: "acp.list", args: "", does: "The agent programs installed, with their settings' names." },
     Command { name: "acp.registry", args: "again?", does: "What the ACP Registry has to install." },
@@ -140,8 +140,9 @@ const COMMANDS: [Command; 108] = [
 // Whether an agent may run `name`, and how.
 pub fn access(name: String) -> Access {
     if name == "account.delete" or name == "password.reset" or name == "password.set" or name == "link.answer" { return Access.Never(String("That's your person's own to do, in the app.")) }
-    if name == "secret.put" { return Access.Never(String("A secret's value is never an agent's: ask your person to keep it in the app, or use browser_ask_secret.")) }
-    if name == "secret.sites" { return Access.Never(String("Where a secret may be filled in is your person's to say: browser_fill_secret asks them the first time on a site.")) }
+    if name == "secret.put" or name == "secret.import" { return Access.Never(String("A secret's value is never an agent's: ask your person for one with ask_secret, or browser_ask_secret on a page.")) }
+    if name == "secret.sites" or name == "secret.use_off" { return Access.Never(String("Where a secret may be used is your person's to say: its first use by you anywhere new asks them.")) }
+    if name.starts_with("secret.") and name != "secret.list" and name != "secret.delete" { return Access.Never(String("A secret's value is never an agent's. Use it by its name with run_with_secrets, fetch_with_secrets or browser_fill_secret.")) }
     if name == "mcp.sign_in" or name == "mcp.signed_in" { return Access.Never(String("Only your person signs in to an MCP server, in the app: loom shows them Sign in when a server needs it. Don't sign in yourself, in a browser or any other way.")) }
     if name == "mcp.add_answer" { return Access.Never(String("Only your person answers an MCP server you proposed, on its card. To propose one, use add_mcp_server.")) }
     if name == "voice.put" { return Access.Never(String("Use voice_setup: your person sees what you set on a card in your reply.")) }
@@ -227,7 +228,7 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "mcp.sign_in", "mcp.signed_in", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "mcp.agents", "spool.connect", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "queue.steer", "proposal.keep", "proposal.ask"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "mcp.agents", "spool.connect", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "queue.steer", "proposal.keep", "proposal.ask"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {

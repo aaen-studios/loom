@@ -31,7 +31,9 @@ module tests.fake_oauth.main
 // For tests: GET /test/stats gives what happened, with every token issued,
 // the last app that signed up's `grant_types` and `application_type`, and how
 // many sign-ins were by the metadata document's client (`by_document`);
-// /test/expire ends every access token there is; /test/life?s=N.
+// /test/expire ends every access token there is; /test/life?s=N; and /test/echo
+// gives back the method, the Authorization header and the body a call came with,
+// as fetch_with_secrets sends them (PLAN.md, "Secrets").
 //
 //     calx tests/fake_oauth/main.calx
 import std.bytes
@@ -397,6 +399,7 @@ impl Fake {
         if p == "/as3/authorize" { return self.authorize(req, issuer3, "{base}/mcp3", true) }
         if (p == "/token" or p == "/as2/token" or p == "/as3/token") and req.method == "POST" { return self.token(req) }
         if p == "/revoke" and req.method == "POST" { return self.revoke(req) }
+        if p == "/test/echo" { return json(200, object([("method", Json.Str(req.method.copy())), ("authorization", Json.Str(req.header(String("Authorization")) ?? String())), ("body", Json.Str(req.text() ?? String()))])) }
         if p == "/test/stats" {
             var issued = List<Json>()
             for t in self.issued {

@@ -40,6 +40,7 @@ import shared.obj.{Obj, at, bool_at, merge, str_at}
 import shared.protocol
 import shared.release.{newer}
 import server.instance.{Config, EventLife, Instance, SCRIPT_GRANT_MS, account_link_code, owner_link_code}
+import server.fetch
 import server.mcp
 import server.egress
 import server.backup
@@ -450,6 +451,8 @@ fn main() ! Error {
     // What a routine's script calls (PLAN.md, "Routines"), with its own arguments.
     let given = env.args()
     if given.len() > 0 and mcp.is_gate_command(given[0].copy()) { exit(mcp.gate_command(given)) }
+    // The call fetch_with_secrets makes, where an agent's commands run (PLAN.md, "Secrets").
+    if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
     let a = try read_args(env.args())
     if a.words.len() == 0 {
         if a.json { println("{failure("usage", String("Give a command, such as status."))}") } else { eprint(usage()) }

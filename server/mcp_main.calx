@@ -6,13 +6,16 @@ module server.mcp_main
 // carries it, built by desktop/build.rs, and writes it into the instance's
 // folder (PLAN.md, "Loom's own tools"). It's also the `loom` a routine's
 // script calls there, for `loom tool`, `loom state` and `loom post` (PLAN.md,
-// "Routines").
+// "Routines"), and `loom fetch`, the call fetch_with_secrets makes (PLAN.md,
+// "Secrets").
 import std.env
 import std.process.{exit}
+import server.fetch
 import server.mcp
 
 fn main() ! Error {
     let given = env.args()
     if given.len() > 0 and mcp.is_gate_command(given[0].copy()) { exit(mcp.gate_command(given)) }
+    if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
     try mcp.serve()
 }

@@ -611,6 +611,8 @@ pub fn secret_card_now(card: Json, state: str, saved: List<String>) -> Json {
 // asking is closed, since nothing can answer it now.
 pub fn ended(card: own Json) -> Json {
     if str_at(card.copy(), "type") == some(String("secret_ask")) and str_at(card.copy(), "state") == some(String("asking")) { return secret_card_now(card, "closed", List<String>()) }
+    // ask_secret's card (server/vault.calx) the same.
+    if str_at(card.copy(), "type") == some(String("secret_new")) and str_at(card.copy(), "state") == some(String("asking")) { return merge(card, Obj.new().s("state", String("closed")).done()) }
     return card
 }
 
