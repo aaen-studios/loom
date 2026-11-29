@@ -1,21 +1,21 @@
 module server.walls
 
-// Private agents (PLAN.md, "Private agents"): an agent marked private has only
+// Secluded agents (PLAN.md, "Secluded agents"): an agent marked private has only
 // its own notes, conversations, files and tools. It reaches nothing another
 // agent of the person's left for the rest, and no other agent reaches it. The
 // instance keeps the wall; this says where it runs.
 import std.json.{Json}
 import shared.obj.{Obj, str_at}
 
-// What a private agent's sessions are told once, in place of the shared folder.
-pub const TOLD: str = "[loom: You're private, a fresh start: you have only your own notes, chats, files and tools, and your folder, where you run. Your person's computer outside it, their profile, skills, devices, connections, other agents, shared notes, shared folder and shared tables are out of your reach, and their agents can't reach you. You have the internet, so you can clone a repository or install what you need into your folder. Keep what you learn with remember, which stays yours.]"
+// What a secluded agent's sessions are told once, in place of the shared folder.
+pub const TOLD: str = "[loom: You're secluded, a fresh start: you have only your own notes, chats, files and tools, and your folder, where you run. Your person's computer outside it, their profile, skills, devices, connections, other agents, shared notes, shared folder and shared tables are out of your reach, and their agents can't reach you. You have the internet, so you can clone a repository or install what you need into your folder. Keep what you learn with remember, which stays yours.]"
 
-// Why a private agent was refused, and why another agent was refused one.
-pub const MINE: str = "You're private: you reach only your own chats, notes, tables and files, never your person's other agents'. Your person can change that, in the app."
-pub const FRESH: str = "You're private, a fresh start: your person's profile, skills and the instructions they give every agent are out of your reach. You know what they tell you in your chat."
-pub const DEVICES: str = "You're private, so your person's devices are out of your reach."
+// Why a secluded agent was refused, and why another agent was refused one.
+pub const MINE: str = "You're secluded: you reach only your own chats, notes, tables and files, never your person's other agents'. Your person can change that, in the app."
+pub const FRESH: str = "You're secluded, a fresh start: your person's profile, skills and the instructions they give every agent are out of your reach. You know what they tell you in your chat."
+pub const DEVICES: str = "You're secluded, so your person's devices are out of your reach."
 
-// What another agent is told of what's a private agent's: nothing, as if it
+// What another agent is told of what's a secluded agent's: nothing, as if it
 // weren't there, so it doesn't learn the private one exists (LOO-462). `name`
 // is the command or tool asked for, whose first word says what it's about.
 pub fn not_there(name: String) -> String {
@@ -24,36 +24,36 @@ pub fn not_there(name: String) -> String {
 }
 
 // Whether `by` and `other` are walled apart: they aren't the same agent, and
-// either is private. An empty `other` is every agent's, as a shared note is,
-// so only a private agent is walled from it.
+// either is secluded. An empty `other` is every agent's, as a shared note is,
+// so only a secluded agent is walled from it.
 pub fn apart(by: String, other: String, private: List<String>) -> bool {
     if by == other { return false }
     return private.contains(by) or private.contains(other)
 }
 
-// Why a private agent never runs the command `name`, or none when it may:
+// Why a secluded agent never runs the command `name`, or none when it may:
 // what it would write is read by every agent of the person's.
 pub fn never(name: String) -> String? {
-    if name == "skill.put" or name == "skill.delete" { return some(String("You're private, so you don't write skills, which every agent of your person's reads. Propose one with propose_skill, and your person keeps it if they want.")) }
-    if name == "profile.put" { return some(String("You're private, so you don't write your person's profile, which every agent of theirs starts with. Keep it with remember.")) }
+    if name == "skill.put" or name == "skill.delete" { return some(String("You're secluded, so you don't write skills, which every agent of your person's reads. Propose one with propose_skill, and your person keeps it if they want.")) }
+    if name == "profile.put" { return some(String("You're secluded, so you don't write your person's profile, which every agent of theirs starts with. Keep it with remember.")) }
     if name == "profile.get" or name == "defaults.get" or name == "skill.list" or name == "skill.get" { return some(String(FRESH)) }
     if name.starts_with("device.") or name == "token.make_to_file" { return some(String(DEVICES)) }
-    if name.starts_with("mcp.") or name.starts_with("secret.") { return some(String("You're private, so your person's connections, MCP servers and secrets are out of your reach.")) }
-    if name == "plugin.put" { return some(String("You're private, so you don't write plugins, whose tools every agent of your person's gets.")) }
-    if name.starts_with("room.") { return some(String("You're private, so you aren't in group chats, where agents read each other.")) }
+    if name.starts_with("mcp.") or name.starts_with("secret.") { return some(String("You're secluded, so your person's connections, MCP servers and secrets are out of your reach.")) }
+    if name == "plugin.put" { return some(String("You're secluded, so you don't write plugins, whose tools every agent of your person's gets.")) }
+    if name.starts_with("room.") { return some(String("You're secluded, so you aren't in group chats, where agents read each other.")) }
     return none
 }
 
-// The tools a private agent's calls never reach: loom's own that write what
+// The tools a secluded agent's calls never reach: loom's own that write what
 // every agent reads, or reach another agent. Each says why.
 pub fn never_tool(name: String) -> String? {
-    if name == "message_agent" or name == "hand_off" { return some(String("You're private: you don't message your person's other agents, and they don't message you. Your person can change that, in the app.")) }
+    if name == "message_agent" or name == "hand_off" { return some(String("You're secluded: you don't message your person's other agents, and they don't message you. Your person can change that, in the app.")) }
     if name == "save_skill" or name == "fix_skill" { return never(String("skill.put")) }
     if name == "update_profile" { return never(String("profile.put")) }
     if name == "save_plugin" { return never(String("plugin.put")) }
     if name == "use_device" or name == "list_devices" { return some(String(DEVICES)) }
     if name == "list_skills" or name == "read_skill" { return some(String(FRESH)) }
-    if name == "browser_fill_secret" { return some(String("You're private, so the secrets your person keeps are out of your reach. Ask for one with browser_ask_secret: they type it on a card, and it goes into the page without you seeing it.")) }
+    if name == "browser_fill_secret" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. Ask for one with browser_ask_secret: they type it on a card, and it goes into the page without you seeing it.")) }
     return none
 }
 

@@ -22,7 +22,7 @@ const agents = [
 	// Open.
 	{ name: 'Juniper', color: 'sky', shape: 'yarn', on: true },
 	{ name: 'Moss', color: 'mint', shape: 'heart' },
-	// Private: cut off from what the other agents share, with a lock after its name (PLAN.md, "Private agents").
+	// Secluded: cut off from what the other agents share, with a lock after its name (PLAN.md, "Secluded agents").
 	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Home', private: true },
 ];
 const pinned = agents.filter((a) => a.pinned);
@@ -180,7 +180,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 								<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
 								<span class="agent-text">
 									<span class="agent-name">{a.name}</span>
-									{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Private"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
+									{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
 									<span class="agent-preview" />
 								</span>
 								{a.private && <span class="rail-lock" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>}
@@ -199,7 +199,7 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 						<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
 						<span class="agent-text">
 							<span class="agent-name">{a.name}</span>
-							{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Private"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
+							{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
 							<span class="agent-preview" />
 						</span>
 						{a.private && <span class="rail-lock" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>}
@@ -1024,13 +1024,13 @@ const DRAFT_BODY = "Hi Ana,\nThanks for paying the October invoice so quickly. I
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	/* A private agent's lock after its name, small and quiet (app.rs, lock_mark). */
+	/* A secluded agent's lock after its name, small and quiet (app.rs, lock_mark). */
 	.agent svg.lock {
 		width: 12px;
 		height: 12px;
 		color: var(--ink-3);
 	}
-	/* On the rail the name and its lock are hidden, so a private agent's thread has a small
+	/* On the rail the name and its lock are hidden, so a secluded agent's thread has a small
 	   lock badge on its corner (app.rs, rail_lock). */
 	.rail-lock {
 		display: none;

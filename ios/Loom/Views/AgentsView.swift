@@ -13,7 +13,7 @@ struct AgentsView: View {
     @State private var naming: Naming?
     /// The sheet that makes a group chat.
     @State private var newRoom = false
-    /// The agent Make private asks about, saying what it loses, in the system's dialog.
+    /// The agent Make secluded asks about, saying what it loses, in the system's dialog.
     @State private var makingPrivate: Agent?
 
     private static let insets = EdgeInsets(top: 0, leading: Tokens.PhoneSpace.gutter, bottom: 0, trailing: Tokens.Space.l)
@@ -70,8 +70,8 @@ struct AgentsView: View {
                     naming = nil
                 }
             }
-            .confirmationDialog("Make \(makingPrivate?.name ?? "it") private?", isPresented: Binding(get: { makingPrivate != nil }, set: { if !$0 { makingPrivate = nil } }), titleVisibility: .visible) {
-                Button("Make private") {
+            .confirmationDialog("Make \(makingPrivate?.name ?? "it") secluded?", isPresented: Binding(get: { makingPrivate != nil }, set: { if !$0 { makingPrivate = nil } }), titleVisibility: .visible) {
+                Button("Make secluded") {
                     if let a = makingPrivate { session.send(model.makePrivate(a.id, true)) }
                     makingPrivate = nil
                 }
@@ -290,15 +290,15 @@ struct AgentsView: View {
         }
     }
 
-    /// An agent's long-press menu: its folder, whether it's private, and whether it's
-    /// hidden. Make private asks first; normal again needs no asking. Where nothing keeps
-    /// a private agent to its own folder, Make private is greyed out, saying why (LOO-462).
+    /// An agent's long-press menu: its folder, whether it's secluded, and whether it's
+    /// hidden. Make secluded asks first; normal again needs no asking. Where nothing keeps
+    /// a secluded agent to its own folder, Make secluded is greyed out, saying why (LOO-462).
     @ViewBuilder
     private func agentMenu(_ agent: Agent) -> some View {
         let model = session.model
         folderMenu(agent.id)
         if agent.isPrivate || model.canPrivate {
-            Button(agent.isPrivate ? "Make normal" : "Make private", systemImage: agent.isPrivate ? "lock.open" : "lock") {
+            Button(agent.isPrivate ? "Make normal" : "Make secluded", systemImage: agent.isPrivate ? "lock.open" : "lock") {
                 if agent.isPrivate {
                     session.send(model.makePrivate(agent.id, false))
                 } else {
@@ -307,7 +307,7 @@ struct AgentsView: View {
             }
         } else {
             Button {} label: {
-                Label("Make private", systemImage: "lock")
+                Label("Make secluded", systemImage: "lock")
                 Text(Model.privateNotHere)
             }
             .disabled(true)
@@ -542,13 +542,13 @@ struct AgentRow: View {
     }
 }
 
-/// A private agent's lock, small and quiet after its name (PLAN.md, "Private agents").
+/// A secluded agent's lock, small and quiet after its name (PLAN.md, "Secluded agents").
 struct LockMark: View {
     var body: some View {
         Image(systemName: "lock")
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(P.ink3)
-            .accessibilityLabel("Private")
+            .accessibilityLabel("Secluded")
     }
 }
 

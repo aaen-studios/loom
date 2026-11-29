@@ -2241,7 +2241,7 @@ impl Store {
     }
 
     // As memories, and with `shared` false, only `agent`'s own notes: what a
-    // private agent recalls (PLAN.md, "Private agents").
+    // secluded agent recalls (PLAN.md, "Secluded agents").
     pub fn memories_of(self, user: String, agent: String?, query: String, limit: usize, shared: bool) -> List<Json> ! Error {
         var out = List<Json>()
         var sql = String()
@@ -2399,7 +2399,7 @@ impl Store {
     }
 
     // As forget, and with `shared` false, only one of `agent`'s own: what a
-    // private agent forgets (PLAN.md, "Private agents").
+    // secluded agent forgets (PLAN.md, "Secluded agents").
     pub fn forget_of(self, user: String, id: i64, agent: String?, shared: bool) -> bool ! Error {
         var sql = String("DELETE FROM memories WHERE id = ? AND user = ?")
         var args: List<Value> = [Value.Int(id), t(user)]
@@ -3670,8 +3670,8 @@ pub fn search_in(db: Database, user: String, query: String, agent: String?, afte
     return try search_walled_in(db, user, query, agent, after, before, limit, none, List<String>())
 }
 
-// As search_in, for an agent (PLAN.md, "Private agents"): with `only`, only in that
-// agent's own conversations, as a private agent searches, and never in those of
+// As search_in, for an agent (PLAN.md, "Secluded agents"): with `only`, only in that
+// agent's own conversations, as a secluded agent searches, and never in those of
 // the agents in `hide`, the private ones, as every other agent searches.
 pub fn search_walled_in(db: Database, user: String, query: String, agent: String?, after: i64?, before: i64?, limit: usize, only: String?, hide: List<String>) -> List<(Json, String)> ! Error {
     var out = List<(Json, String)>()
@@ -3735,7 +3735,7 @@ pub fn search_answer_in(db: Database, user: String, args: Json) -> Json ! Error 
     let found = match conversation {
         some(c) => try find_in(db, user, query, c, n),
         none => {
-            // What an agent's search is walled from, as the instance sets it (PLAN.md, "Private agents").
+            // What an agent's search is walled from, as the instance sets it (PLAN.md, "Secluded agents").
             var hide = List<String>()
             if let Json.Array(ids) = args.get(String("hide")) ?? Json.Null {
                 for h in ids { hide.push(h.as_str() ?? String()) }

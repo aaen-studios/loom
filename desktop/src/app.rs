@@ -685,7 +685,7 @@ pub struct Loom {
     menu_folders: bool,
     /// Whether the agent menu shows the agent's threads, to open one.
     menu_threads: bool,
-    /// Whether the agent menu asks "make it private?", listing what it loses, before it does.
+    /// Whether the agent menu asks "make it secluded?", listing what it loses, before it does.
     menu_private: bool,
     /// Whether the edit page asks the same, under its Private switch.
     private_armed: bool,
@@ -7323,8 +7323,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(div().size(px(6.0)).flex_none().rounded_full().bg(p.warn))
     }
 
-    /// A private agent's lock, small and quiet after its name wherever agents are listed
-    /// (PLAN.md, "Private agents").
+    /// A secluded agent's lock, small and quiet after its name wherever agents are listed
+    /// (PLAN.md, "Secluded agents").
     fn lock_mark(&self) -> Div {
         div()
             .flex_none()
@@ -7412,7 +7412,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .truncate()
                             .child(a.name.clone()),
                     )
-                    // A private agent's lock, and a muted one's quiet mark.
+                    // A secluded agent's lock, and a muted one's quiet mark.
                     .when(a.private, |d| d.child(self.lock_mark()))
                     .when(a.muted, |d| {
                         d.child(
@@ -9957,8 +9957,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .when_some(right, |d, r| d.child(r))
     }
 
-    /// What Make private asks before it does, in the agent menu and under the edit page's
-    /// switch: what the agent loses, then Cancel and Make private (PLAN.md, "Private
+    /// What Make secluded asks before it does, in the agent menu and under the edit page's
+    /// switch: what the agent loses, then Cancel and Make secluded (PLAN.md, "Secluded
     /// agents"). It runs in a sandbox of its own from then on (LOO-462).
     fn private_confirm(
         &self,
@@ -9981,7 +9981,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .text_size(px(size::SMALL))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.ink)
-                    .child(format!("Make {name} private?")),
+                    .child(format!("Make {name} secluded?")),
             )
             .child(
                 div()
@@ -10004,7 +10004,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .child(
                         self.small_button(
                             SharedString::from(format!("{id}-yes")),
-                            "Make private",
+                            "Make secluded",
                             true,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -11239,7 +11239,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .as_ref()
             .and_then(|id| self.model.agent(id))
             .is_some_and(|a| a.private);
-        // Make private asks first, in the menu's place, saying what it loses.
+        // Make secluded asks first, in the menu's place, saying what it loses.
         if menu == Menu::Agent && self.menu_private {
             let name = self
                 .model
@@ -11361,7 +11361,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         if private {
                             "Make normal"
                         } else {
-                            "Make private"
+                            "Make secluded"
                         },
                         false,
                     )
@@ -12596,7 +12596,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 div()
                     .id("make-private")
                     .role(Role::Switch)
-                    .aria_label("Private")
+                    .aria_label("Secluded")
                     .flex()
                     .items_center()
                     .gap(px(space::S))
@@ -12604,7 +12604,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .text_color(if self.make.private { p.ink } else { p.ink_2 })
                     .cursor_pointer()
                     .child(Icon::new(Ico::Lock).small())
-                    .child("Private")
+                    .child("Secluded")
                     .child(self.switch("make-private-switch", self.make.private))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.make.private = !this.make.private;
@@ -13868,7 +13868,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .flex_col()
             .child(
-                self.switch_row("edit-private", "Private", "", private, cx, |this| {
+                self.switch_row("edit-private", "Secluded", "", private, cx, |this| {
                     let Some(agent) = this.model.editing.clone() else {
                         return;
                     };
@@ -13881,7 +13881,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     }
                 }),
             )
-            // Where nothing keeps it to its own folder, it can't be made private, and
+            // Where nothing keeps it to its own folder, it can't be made secluded, and
             // the switch says why (LOO-462). One private already can be made normal.
             .when(!private && !self.model.can_private, |d| {
                 d.opacity(0.5).child(
@@ -26598,7 +26598,7 @@ fn rail_dot(p: Palette) -> Div {
         .bg(p.ink)
 }
 
-/// A private agent's lock on its tile in the collapsed sidebar: a small round badge on
+/// A secluded agent's lock on its tile in the collapsed sidebar: a small round badge on
 /// the bottom right corner, on `bg`, the tile's own colour.
 fn rail_lock(p: Palette, bg: Hsla) -> Div {
     div()
@@ -28116,7 +28116,7 @@ struct Making {
     picked_at: Option<Instant>,
     /// Whether it's the person's first agent, made full-window before the app opens.
     first: bool,
-    /// Whether it's made private (PLAN.md, "Private agents").
+    /// Whether it's made secluded (PLAN.md, "Secluded agents").
     private: bool,
 }
 
@@ -28130,12 +28130,12 @@ impl Making {
     }
 }
 
-/// What an agent made private loses, as Make private says before it does (LOO-462).
+/// What an agent made secluded loses, as Make secluded says before it does (LOO-462).
 const PRIVATE_LOSES: &str = "It starts fresh, in a sandbox of its own: only its own folder \
      and the internet. It loses your profile, skills, devices and connections, the shared \
      notes, folder and tables, and messages with your other agents.";
 
-/// Why an agent can't be made private on this computer (LOO-462).
+/// Why an agent can't be made secluded on this computer (LOO-462).
 const PRIVATE_NOT_HERE: &str = "This computer can't keep an agent to its own folder yet.";
 
 /// What a new chat offers to ask, under the composer.

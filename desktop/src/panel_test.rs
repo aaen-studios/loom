@@ -80,7 +80,7 @@ pub fn run(out: std::path::PathBuf) {
             }
         });
     }
-    // One folder for every run: each panel is private, so it keeps nothing there.
+    // One folder for every run: each panel is secluded, so it keeps nothing there.
     let data = std::env::temp_dir().join("loom-panel-test");
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);

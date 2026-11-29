@@ -112,7 +112,7 @@ pub struct Config {
     pub release: update.Source    // where its own updates come from: loom's releases, but for tests
     pub in_app: bool    // an instance inside the desktop app, which updates with the app
     pub mcp: String    // the program each session's `loom mcp` runs: the desktop app's own small one (server/mcp_main.calx), or "" for this one
-    pub private_unconfined: bool    // for tests only: private agents run with no sandbox (`--test-private-unconfined`)
+    pub private_unconfined: bool    // for tests only: secluded agents run with no sandbox (`--test-private-unconfined`)
     pub acta: String    // a test's fake Acta, whose MCP server counts as Acta's (`--test-acta`), or ""
 }
 
@@ -669,8 +669,8 @@ pub struct Instance {
     sealer: XChaCha20Poly1305    // seals and opens secrets, with secret.key, which only the instance reads
     next_sweep: i64
     minute_ms: i64
-    private_unconfined: bool    // the config's: private agents run with no sandbox, in tests
-    local_gates: Map<String, (Thread, Stop)>    // each confined private agent's gate, by its confinement's name (LOO-462)
+    private_unconfined: bool    // the config's: secluded agents run with no sandbox, in tests
+    local_gates: Map<String, (Thread, Stop)>    // each confined secluded agent's gate, by its confinement's name (LOO-462)
     next_due: i64    // when to look for routines that are due
     routine_runs: Map<String, RoutineRun>    // run -> the routine it's for
     routine_work: RoutineWork    // routine runs' gates, and their sessions to close
@@ -2477,14 +2477,14 @@ fn no_sandboxes() -> String {
     return String("This instance runs no sandboxes, so it can't keep an agent isolated or hold it to a network of its own. On Linux, the owner starts it with --sandboxes podman or --sandboxes docker.")
 }
 
-// A private agent runs in a sandbox of its own, which sees only its folder
-// (PLAN.md, "Private agents", LOO-462). Why one can't be made private here, and
-// why one made private before that held doesn't run.
-const PRIVATE_NOT_HERE: str = "This computer can't keep an agent to its own folder yet, so it can't be made private here. A private agent runs in a sandbox of its own: on Linux, the owner starts loom with --sandboxes podman or --sandboxes docker."
-const PRIVATE_CANT_RUN: str = "This agent is private, and this computer can't keep it to its own folder yet, so it doesn't run here. Make it normal to use it."
-const PRIVATE_NOT_ISOLATED: str = "This agent is private, but it isn't kept to its own folder, so it doesn't run. Make it private again to give it a sandbox of its own, or make it normal."
+// A secluded agent runs in a sandbox of its own, which sees only its folder
+// (PLAN.md, "Secluded agents", LOO-462). Why one can't be made secluded here, and
+// why one made secluded before that held doesn't run.
+const PRIVATE_NOT_HERE: str = "This computer can't keep an agent to its own folder yet, so it can't be made secluded here. A secluded agent runs in a sandbox of its own: on Linux, the owner starts loom with --sandboxes podman or --sandboxes docker."
+const PRIVATE_CANT_RUN: str = "This agent is secluded, and this computer can't keep it to its own folder yet, so it doesn't run here. Make it normal to use it."
+const PRIVATE_NOT_ISOLATED: str = "This agent is secluded, but it isn't kept to its own folder, so it doesn't run. Make it secluded again to give it a sandbox of its own, or make it normal."
 
-// The name of the confinement `user`'s private agent `agent` runs in on a desktop,
+// The name of the confinement `user`'s secluded agent `agent` runs in on a desktop,
 // and of its gate's local socket.
 fn confined_name(user: String, agent: String) -> String {
     return "loom-{user}-{agent}"
@@ -2513,7 +2513,7 @@ fn find_on(path: String, name: String, windows: bool) -> String? {
     return none
 }
 
-// A confined private agent's PATH: `dirs`, the folders of the programs it may run,
+// A confined secluded agent's PATH: `dirs`, the folders of the programs it may run,
 // which it was let into, first, then of `path` only the system's own folders, so
 // nothing in it names a folder of the person's it can't reach anyway. Its programs
 // come first because a system folder may still be closed to it: an installer can
@@ -2540,7 +2540,7 @@ fn a_confined_path_has_its_programs_then_only_the_systems_folders() {
     assert(mac == "/opt/homebrew/bin:/usr/bin:/bin")
 }
 
-// What a confined private agent's program is given as its home, so its logins,
+// What a confined secluded agent's program is given as its home, so its logins,
 // caches and temporary files are in its own folder, never the person's.
 fn confined_env(folder: String) -> Json {
     let tmp = "{folder}/.tmp"
@@ -2948,7 +2948,7 @@ impl Instance {
     }
 
     // How much a person's sandbox folders hold, in bytes: their own folder and each
-    // of their private agents' (PLAN.md, "Private agents"), which `p`'s is one of.
+    // of their secluded agents' (PLAN.md, "Secluded agents"), which `p`'s is one of.
     // `p`'s is measured in its sandbox at most once every DISK_LOOK_MS, and the
     // others are as they were last measured, or 0 when they can't be told.
     fn sandbox_used(i: mut Instance, p: sandbox.Place) -> i64 {
@@ -3005,8 +3005,8 @@ impl Instance {
         }
     }
 
-    // The shared folder as `agent` sees it. A private agent has none (PLAN.md,
-    // "Private agents"): its own folder stands in, so whatever names the
+    // The shared folder as `agent` sees it. A secluded agent has none (PLAN.md,
+    // "Secluded agents"): its own folder stands in, so whatever names the
     // shared folder reaches only its own files.
     fn shared_of(i: Instance, user: String, agent: String) -> String {
         let a = i.agent_or_id(user.copy(), agent)
@@ -3014,21 +3014,21 @@ impl Instance {
         return i.shared_folder(user.copy(), i.isolated(user, a))
     }
 
-    // Whether a private agent is confined by the system itself here (LOO-462): on a
+    // Whether a secluded agent is confined by the system itself here (LOO-462): on a
     // desktop, which has no sandboxes, where the system can (an AppContainer on
     // Windows, Seatbelt on macOS, Landlock on Linux). Not in the tests that run
-    // private agents unconfined.
+    // secluded agents unconfined.
     fn confines(i: Instance) -> bool {
         return i.boxes == none and not i.private_unconfined and confine_supported()
     }
 
-    // Whether an agent can be made private here: something keeps it to its own
+    // Whether an agent can be made secluded here: something keeps it to its own
     // folder, a sandbox of its own or the system's confinement.
     fn keeps_private(i: Instance) -> bool {
         return i.boxes != none or i.confines() or i.private_unconfined
     }
 
-    // Before an agent is made private where the system confines it: the machine's
+    // Before an agent is made secluded where the system confines it: the machine's
     // setup for that, once (CLX-482). On Windows a confined program can't pass
     // through C:\ or C:\Users without it, so git can't clone into its folder, and
     // Windows asks for an administrator's yes to it. Why not, if it can't be done.
@@ -3036,11 +3036,11 @@ impl Instance {
         if i.boxes != none or not i.confines() or Confine.is_set_up() { return none }
         return match Confine.setup() {
             ok => none,
-            err(e) => some("A private agent on this computer needs an administrator's yes, once, to be kept to its own folder ({e}). Make it private again to be asked again."),
+            err(e) => some("A secluded agent on this computer needs an administrator's yes, once, to be kept to its own folder ({e}). Make it secluded again to be asked again."),
         }
     }
 
-    // The confinement `user`'s private agent `agent` runs in, in `folder`: it reads
+    // The confinement `user`'s secluded agent `agent` runs in, in `folder`: it reads
     // and writes its folder, reads the agent programs, its program and loom mcp
     // where they're not the system's own, and Deno, and has the internet. Its gate
     // is started first, so loom mcp reaches loom's tools.
@@ -3089,10 +3089,10 @@ impl Instance {
             t.join()
         }
         if not confine_supported() { return }
-        if let err(e) = Confine.remove(name) { eprintln("loom: taking back a private agent's confinement: {e}") }
+        if let err(e) = Confine.remove(name) { eprintln("loom: taking back a secluded agent's confinement: {e}") }
     }
 
-    // Whether `user`'s agent `agent` is private (PLAN.md, "Private agents").
+    // Whether `user`'s agent `agent` is secluded (PLAN.md, "Secluded agents").
     fn is_private(i: Instance, user: String, agent: String) -> bool {
         return match i.store.agent(user, agent) {
             ok(some(a)) => bool_at(a, "private") == some(true),
@@ -3100,7 +3100,7 @@ impl Instance {
         }
     }
 
-    // The ids of `user`'s private agents.
+    // The ids of `user`'s secluded agents.
     fn private_ids(i: Instance, user: String) -> List<String> {
         var out = List<String>()
         let all = match i.store.agents(user) {
@@ -3130,7 +3130,7 @@ impl Instance {
             if let b = i.boxes { return "{b.home(user)}/agents/{id}" }
             return "{i.data}/sandboxes/{user}/agents/{id}"
         }
-        // Confined on a desktop, a private agent starts fresh in a folder of its own,
+        // Confined on a desktop, a secluded agent starts fresh in a folder of its own,
         // whatever folder it names (LOO-462).
         if bool_at(agent.copy(), "private") == some(true) and i.confines() { return "{i.data}/private/{user}/{id}" }
         return str_at(agent, "folder") ?? "{i.data}/agents/{id}"
@@ -3198,9 +3198,9 @@ impl Instance {
         }
     }
 
-    // What moving `user`'s isolated agent's folder takes when it's made private or normal
+    // What moving `user`'s isolated agent's folder takes when it's made secluded or normal
     // again, and so moves between its person's folder and one of its own (PLAN.md,
-    // "Private agents"): from where `old` had it to where `new` has it, through the
+    // "Secluded agents"): from where `old` had it to where `new` has it, through the
     // sandboxes that see each, never following a link (sandbox.move_folder). The
     // sandboxes, the one that sees the old folder, it, the one that sees the new, and it;
     // none when nothing moves, as for an agent that isn't isolated before and after,
@@ -3307,7 +3307,7 @@ impl Instance {
             let where_now = if not isolated { String("on the instance's computer") } else if let list = hosts_of(agent.copy()) { if list.len() == 0 { String("isolated, with no network") } else { "isolated, reaching only {list.join(", ")}" } } else { String("isolated, with the internet") }
             i.log(user.copy(), id.copy(), "agent", "Runs {where_now}", device.copy())
         }
-        if now_private != was_private { i.log(user.copy(), id.copy(), "agent", if now_private { "Made private" } else { "Made normal" }, device.copy()) }
+        if now_private != was_private { i.log(user.copy(), id.copy(), "agent", if now_private { "Made secluded" } else { "Made normal" }, device.copy()) }
         // Confined on a desktop, it runs from its next message in its other folder, in or
         // out of its confinement, and one it's left goes (LOO-462).
         if now_private != was_private and i.confines() {
@@ -4635,7 +4635,7 @@ impl Instance {
         }
         if not fresh { return plain }
         let (user, agent) = key.split_once("/") ?? (String(), String())
-        // A private agent is shown only its own (PLAN.md, "Private agents").
+        // A secluded agent is shown only its own (PLAN.md, "Secluded agents").
         let mine = i.is_private(user.copy(), agent.copy())
         let notes = match i.store.site_notes(user, agent, here.copy()) {
             ok(n) => n,
@@ -5386,7 +5386,7 @@ impl Instance {
             ok(some(a)) => a,
             _ => Json.Null,
         }
-        // A private agent confined on a desktop reaches the instance through a gate of
+        // A secluded agent confined on a desktop reaches the instance through a gate of
         // its own, on a local socket only its confinement reaches (LOO-462).
         if not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true) { base = "local://{confined_name(user.copy(), agent.copy())}" }
         if boxed {
@@ -5932,9 +5932,9 @@ impl Instance {
     // instance's own folders, so not in a sandbox.
     fn agent_servers(i: Instance, user: String, agent: Json, http: bool, boxed: bool) -> List<Json> {
         var out = List<Json>()
-        // A private agent gets none of its person's MCP servers, which reach their
+        // A secluded agent gets none of its person's MCP servers, which reach their
         // accounts with their secrets, and none of the plugins' that every agent
-        // gets (PLAN.md, "Private agents", LOO-462): only loom's own tools.
+        // gets (PLAN.md, "Secluded agents", LOO-462): only loom's own tools.
         if bool_at(agent.copy(), "private") == some(true) { return out }
         if let Json.Array(names) = at(agent, "mcp") {
             for n in names {
@@ -6655,8 +6655,8 @@ impl Instance {
     // Does what a tool call says: its MCP result, or none when it's answered
     // later (message_agent, when the other agent's run ends).
     fn tool(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
-        // A private agent's calls never reach another agent, or write what
-        // every agent reads (PLAN.md, "Private agents").
+        // A secluded agent's calls never reach another agent, or write what
+        // every agent reads (PLAN.md, "Secluded agents").
         let private = i.private_ids(g.user.copy())
         let mine = private.contains(g.agent.copy())
         if mine {
@@ -6665,7 +6665,7 @@ impl Instance {
         if name == "list_agents" {
             var out = List<Json>()
             for a in try i.store.agents(g.user.copy()) {
-                // A private agent lists only itself, and no other lists it.
+                // A secluded agent lists only itself, and no other lists it.
                 if walls.apart(g.agent.copy(), str_at(a.copy(), "id") ?? String(), private.copy()) { continue }
                 out.push(Obj.new().s("id", str_at(a.copy(), "id") ?? String()).s("name", str_at(a.copy(), "name") ?? String()).s("acp_agent", str_at(a.copy(), "acp_agent") ?? String()).s("instructions", str_at(a, "instructions") ?? String()).done())
             }
@@ -6680,7 +6680,7 @@ impl Instance {
                 let found = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}."))
                 a = a.s("agent", str_at(found, "id") ?? String())
             }
-            // A private agent finds only its own chats, and no other finds a private one's.
+            // A secluded agent finds only its own chats, and no other finds a private one's.
             if mine { a = a.s("own", g.agent.copy()) } else if private.len() > 0 { a = a.j("hide", Json.Array(private.map(|p| Json.Str(p.copy())))) }
             // Off the loop, as the app's search is: the call is answered when it's done.
             let call = try i.store.new_id("sc")
@@ -6915,13 +6915,13 @@ impl Instance {
         if name == "remember" {
             let what = (str_at(args.copy(), "text") ?? String()).trim().copy()
             if what.len() == 0 { return some(tool_error(String("text is empty."))) }
-            // A private agent's notes are its own, even one it asks to share.
+            // A secluded agent's notes are its own, even one it asks to share.
             let asked_shared = bool_at(args.copy(), "shared") ?? false
             let shared = asked_shared and not mine
             let site = site_of(str_at(args, "site") ?? String())
             let id = try i.store.remember_on(g.user.copy(), if shared { String() } else { g.agent.copy() }, what.copy(), g.agent.copy(), site.copy())
             i.log(g.user, g.agent.copy(), "memory", "Remembered: {cut_short(what, 120)}", g.agent)
-            let kept = if asked_shared and mine { " It's yours alone: you're private, so you don't share notes." } else { "" }
+            let kept = if asked_shared and mine { " It's yours alone: you're secluded, so you don't share notes." } else { "" }
             return some(tool_text(if site.len() > 0 { "Remembered, as note {id}, for {site}: you're shown it when your browser's there.{kept}" } else { "Remembered, as note {id}.{kept}" }))
         }
         if name == "update_profile" {
@@ -7015,7 +7015,7 @@ impl Instance {
         }
         if name == "recall" {
             let query = str_at(args, "query") ?? String()
-            // A private agent recalls only its own notes, never the shared ones.
+            // A secluded agent recalls only its own notes, never the shared ones.
             let notes = try i.store.memories_of(g.user, some(g.agent.copy()), query.copy(), 20, not mine)
             if notes.len() == 0 { return some(tool_text(if query.trim().len() > 0 { "Nothing remembered about {query}." } else { String("Nothing remembered yet.") })) }
             var lines = List<String>()
@@ -7248,8 +7248,8 @@ impl Instance {
         let to = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}. list_agents gives their names."))
         let to_id = str_at(to.copy(), "id") ?? String()
         if to_id == g.agent { return some(tool_error(String("That's you."))) }
-        // No agent messages a private one (PLAN.md, "Private agents").
-        if bool_at(to.copy(), "private") == some(true) { return some(rule_refusal("private", "{str_at(to.copy(), "name") ?? key} is private: no other agent messages it, and it messages none.")) }
+        // No agent messages a private one (PLAN.md, "Secluded agents").
+        if bool_at(to.copy(), "private") == some(true) { return some(rule_refusal("private", "{str_at(to.copy(), "name") ?? key} is secluded: no other agent messages it, and it messages none.")) }
         // The agents that asked on the way here, oldest first (PLAN.md, "Agents
         // talking to agents have limits"): at most CHAIN_MOST deep, and never
         // back to one already in it.
@@ -8096,11 +8096,11 @@ impl Instance {
     // they name a narrower one. The text is why not, when it isn't empty.
     fn reach_for(i: Instance, g: Grant, asked: Json, making: bool) -> (Json, String) ! Error {
         let me = try i.store.agent(g.user.copy(), g.agent.copy()) ?? Json.Null
-        // A private agent's new agents are private too, or it would reach the
-        // rest through them (PLAN.md, "Private agents").
+        // A secluded agent's new agents are secluded too, or it would reach the
+        // rest through them (PLAN.md, "Secluded agents").
         var a = asked.copy()
         if bool_at(me.copy(), "private") == some(true) {
-            if bool_at(a.copy(), "private") == some(false) { return (a.copy(), String("You're private, so an agent you make is private too: no more than you have yourself. Your person can change that, in the app.")) }
+            if bool_at(a.copy(), "private") == some(false) { return (a.copy(), String("You're secluded, so an agent you make is secluded too: no more than you have yourself. Your person can change that, in the app.")) }
             if making { a = merge(a, Obj.new().b("private", true).done()) }
         }
         if not i.isolated(g.user.copy(), me.copy()) { return (a.copy(), String()) }
@@ -8171,10 +8171,10 @@ impl Instance {
             if let why = try i.more_than_it_has(g.copy(), m) { return some(rule_refusal("no-more-than-its-own", why)) }
         }
         if name == "agent.delete" and str_at(a.copy(), "agent") == some(g.agent.copy()) { return some(rule_refusal("not-itself", String("An agent can't delete itself. Your person can, in the app."))) }
-        // Whether an agent is private is the person's (PLAN.md, "Private agents"):
+        // Whether an agent is secluded is the person's (PLAN.md, "Secluded agents"):
         // an agent never changes its own, and asks them to change another's.
         if (name == "agent.update" or name == "agent.create") and defaults.has(a.copy(), "private") {
-            if name == "agent.update" and str_at(a.copy(), "agent") == some(g.agent.copy()) { return some(rule_refusal("own-private", String("An agent can't change whether it's private. Your person can, in the app."))) }
+            if name == "agent.update" and str_at(a.copy(), "agent") == some(g.agent.copy()) { return some(rule_refusal("own-private", String("An agent can't change whether it's secluded. Your person can, in the app."))) }
             if name == "agent.update" { access = commands.Access.Asks(String("other")) }
         }
         // The wall holds before the person is asked, too.
@@ -8901,8 +8901,8 @@ impl Instance {
     fn table_command(i: Instance, user: String, device: String, name: String, args: Json) -> Answer ! Error {
         // The agent writing, or empty for the person.
         let writer = if device.starts_with("a_") { device.copy() } else { String() }
-        // A private agent's tables are its own, and it reaches no other's
-        // (PLAN.md, "Private agents"); the person reaches all of them.
+        // A secluded agent's tables are its own, and it reaches no other's
+        // (PLAN.md, "Secluded agents"); the person reaches all of them.
         let private = if writer.len() > 0 { i.private_ids(user.copy()) } else { List<String>() }
         if name == "table.list" {
             var listed = List<Json>()
@@ -8927,9 +8927,9 @@ impl Instance {
         let owner = str_at(found.copy(), "owner") ?? String()
         if writer.len() > 0 and walls.apart(writer.copy(), owner.copy(), private.copy()) {
             // Another agent is told it isn't there, as if it weren't, so it doesn't learn
-            // a private agent exists (LOO-462).
+            // a secluded agent exists (LOO-462).
             if not private.contains(writer.copy()) { return Answer.Refused(String("not_found"), "There's no table {table}. table.list gives their names.") }
-            return Answer.Refused(String("private"), "You're private, so {table}, another agent's table, is out of your reach: make one of your own.")
+            return Answer.Refused(String("private"), "You're secluded, so {table}, another agent's table, is out of your reach: make one of your own.")
         }
         if name == "table.rows" {
             let q = match tables.query_of(args) {
@@ -13900,9 +13900,9 @@ impl Instance {
                 }
                 let other = try i.store.agent(user.copy(), m.target.copy()) else continue
                 let name = str_at(other.copy(), "name") ?? m.shown.copy()
-                // Neither reaches the other when either is private (PLAN.md, "Private agents").
+                // Neither reaches the other when either is secluded (PLAN.md, "Secluded agents").
                 if i.is_private(user.copy(), agent.copy()) or bool_at(other, "private") == some(true) {
-                    parts.push("@{m.shown} is {name}, another of your person's agents, which you can't reach: one of you is private")
+                    parts.push("@{m.shown} is {name}, another of your person's agents, which you can't reach: one of you is secluded")
                     continue
                 }
                 parts.push("@{m.shown} is {name}, another of your person's agents: message_agent with agent \"{name}\" reaches it")
@@ -14383,11 +14383,11 @@ impl Instance {
     // room.create, room.update, room.resend and room.forget.
     fn room_cmd(i: Instance, user: String, _device: String, name: String, args: Json) -> Answer ! Error {
         let all = try i.agent_ids(user.copy())
-        // A private agent isn't in group chats, where agents read each other
-        // (PLAN.md, "Private agents").
+        // A secluded agent isn't in group chats, where agents read each other
+        // (PLAN.md, "Secluded agents").
         for m in rooms.ids_in(at(args.copy(), "members")) {
             if let a = try i.store.agent(user.copy(), m) {
-                if bool_at(a.copy(), "private") == some(true) { return Answer.Refused(String("private"), "{str_at(a, "name") ?? String("That agent")} is private, so it isn't in group chats, where agents read each other.") }
+                if bool_at(a.copy(), "private") == some(true) { return Answer.Refused(String("private"), "{str_at(a, "name") ?? String("That agent")} is secluded, so it isn't in group chats, where agents read each other.") }
             }
         }
         if name == "room.create" {
@@ -14981,8 +14981,8 @@ impl Instance {
         // runs in one of its own, which reaches out only through its egress.
         let place = i.place(user.copy(), agent.copy())
         let boxed = place != none
-        // A private agent runs only where the computer keeps it to its own folder
-        // (PLAN.md, "Private agents", LOO-462). One made private before that held, or
+        // A secluded agent runs only where the computer keeps it to its own folder
+        // (PLAN.md, "Secluded agents", LOO-462). One made secluded before that held, or
         // on an instance with no sandboxes, doesn't run as the person.
         let private = bool_at(agent.copy(), "private") == some(true)
         // On a desktop, which has no sandboxes, it's confined to its folder by the
@@ -15050,7 +15050,7 @@ impl Instance {
         }
         // Without the skills, if they can't be read: the folders loom made for them stay.
         // The group chats' router reads only what it's given, so it has none.
-        // A private agent has none of its person's skills either: its folder's
+        // A secluded agent has none of its person's skills either: its folder's
         // are taken away (LOO-462).
         var skill_names: List<String>? = if private { some(List<String>()) } else { none }
         if not id.starts_with("router-") and not private {
@@ -15079,9 +15079,9 @@ impl Instance {
     }
 
     // The tools an agent's sessions start with: "code" in Code Mode, the
-    // default, or "plain" (PLAN.md, "Code Mode"), and a private agent's
+    // default, or "plain" (PLAN.md, "Code Mode"), and a secluded agent's
     // "code private" or "plain private", which have no plugins' tools and
-    // were told they're private (PLAN.md, "Private agents").
+    // were told they're secluded (PLAN.md, "Secluded agents").
     fn tools_of(i: Instance, user: String, agent: String) -> str {
         let wanted = match i.store.agent(user, agent) {
             ok(some(a)) => a,
@@ -15572,13 +15572,13 @@ impl Instance {
             err(_) => Json.Object(LinkedMap<String, Json>()),
         }
         var told = had.copy()
-        // A private agent is a fresh start (PLAN.md, "Private agents", LOO-462): it's
+        // A secluded agent is a fresh start (PLAN.md, "Secluded agents", LOO-462): it's
         // told nothing of its person's but what they say in its chat, not their
         // device's name, profile or the instructions they give every agent.
         let private = i.is_private(user.copy(), agent.copy())
         // Where the person is writing from, when the session hasn't been told
         // yet (PLAN.md, "Your devices"): with the prompt, never in the
-        // instructions. A private agent is told only the time.
+        // instructions. A secluded agent is told only the time.
         if from.len() > 0 and str_at(told.copy(), "from") != some(from.copy()) {
             let utc = Timestamp { unix_ms: now() }.date_time(0).format("%Y-%m-%d %H:%M")
             let said = if private { "[loom: It's {utc} UTC.]" } else { "[loom: This message comes from {from}. It's {utc} UTC.]" }
@@ -15587,8 +15587,8 @@ impl Instance {
         }
         // The folder the person's agents share (PLAN.md, "Sharing and
         // learning"), once a session.
-        // A private agent is told it has none, and what it can't reach (PLAN.md,
-        // "Private agents"); its sessions start fresh when that changes.
+        // A secluded agent is told it has none, and what it can't reach (PLAN.md,
+        // "Secluded agents"); its sessions start fresh when that changes.
         if private {
             if str_at(told.copy(), "shared") != some(String("private")) {
                 prompt.push(Obj.new().s("type", String("text")).s("text", String(walls.TOLD)).done())
@@ -19120,7 +19120,7 @@ impl Instance {
     }
 
     // A command's value, or its error's code and message. One an agent runs is
-    // walled (PLAN.md, "Private agents"): when the person has a private agent,
+    // walled (PLAN.md, "Secluded agents"): when the person has a secluded agent,
     // it never reaches across between that agent and the rest.
     fn command(i: mut Instance, user: String, device: String, name: String, args: Json) -> Answer ! Error {
         if not device.starts_with("a_") { return try i.command_of(user, device, name, args) }
@@ -19135,9 +19135,9 @@ impl Instance {
     }
 
     // What an agent `by` may do of command `name` with `args`, while `private`
-    // are the person's private agents: the args it runs with, a private agent's
+    // are the person's secluded agents: the args it runs with, a secluded agent's
     // lists narrowed to its own, or why it can't, when either it or an agent
-    // the command is about is private and they aren't the same.
+    // the command is about is secluded and they aren't the same.
     fn walled(i: Instance, user: String, by: String, name: String, args: Json, private: List<String>) -> (Json, Answer?) ! Error {
         let mine = private.contains(by.copy())
         if mine {
@@ -19179,13 +19179,13 @@ impl Instance {
                 none => named.copy(),
             }
             if walls.apart(by.copy(), a, private.copy()) {
-                // A private agent is told why; another is told nothing's there, so it
-                // doesn't learn a private agent exists (LOO-462).
+                // A secluded agent is told why; another is told nothing's there, so it
+                // doesn't learn a secluded agent exists (LOO-462).
                 if mine { return (args.copy(), some(Answer.Refused(String("private"), String(walls.MINE)))) }
                 return (args.copy(), some(Answer.Refused(String("not_found"), walls.not_there(what))))
             }
         }
-        // A private agent's notes are its own, and what it searches is its own
+        // A secluded agent's notes are its own, and what it searches is its own
         // chats; no other agent's search finds a private one's.
         var given = args.copy()
         if name == "messages.search" {
@@ -19531,13 +19531,13 @@ impl Instance {
             let member = i.sandboxed(user.copy())
             let asked_isolated = bool_at(args.copy(), "isolated")
             if member and asked_isolated == some(false) { return Answer.Refused(String("not_allowed"), String("A member's agents always run in their sandbox.")) }
-            // A private agent always runs in a sandbox of its own (LOO-462).
+            // A secluded agent always runs in a sandbox of its own (LOO-462).
             let private = bool_at(args.copy(), "private") ?? false
             if private and not i.keeps_private() { return Answer.Refused(String("not_here"), String(PRIVATE_NOT_HERE)) }
             if private {
                 if let why = i.set_up_confinement() { return Answer.Refused(String("not_here"), why) }
             }
-            if private and asked_isolated == some(false) { return Answer.Refused(String("bad_request"), String("A private agent always runs in a sandbox of its own.")) }
+            if private and asked_isolated == some(false) { return Answer.Refused(String("bad_request"), String("A secluded agent always runs in a sandbox of its own.")) }
             let isolated = member or (private and i.boxes != none) or asked_isolated == some(true)
             let (network, network_why) = network_arg(args.copy())
             if network_why.len() > 0 { return Answer.Refused(String("bad_request"), network_why) }
@@ -19633,7 +19633,7 @@ impl Instance {
             }
             if let Json.Array(_) = at(args.copy(), "mcp") { o.m.insert(String("mcp"), names_of(at(args.copy(), "mcp"))) }
             if let on = bool_at(args.copy(), "code_mode") { o.m.insert(String("code_mode"), Json.Bool(on)) }
-            // Private or not (PLAN.md, "Private agents"). Agents in a group chat read
+            // Private or not (PLAN.md, "Secluded agents"). Agents in a group chat read
             // each other, so one in any is taken out of them first. Its next
             // message goes to a fresh session, which has its new tools.
             let was_private = bool_at(old.copy(), "private") == some(true)
@@ -19660,7 +19660,7 @@ impl Instance {
             }
             // Private is a fresh start, kept by the computer too (LOO-462): a private
             // agent always runs in a sandbox of its own, which sees only its folder.
-            // Made private, it's isolated, and made normal again, it's taken back out
+            // Made secluded, it's isolated, and made normal again, it's taken back out
             // when that's what put it in.
             let will_private = bool_at(args.copy(), "private") ?? was_private
             if let on = bool_at(args.copy(), "private") {
@@ -19676,7 +19676,7 @@ impl Instance {
                     if bool_at(args.copy(), "isolated") == none and not member { isolated = false }
                 }
             }
-            if will_private and bool_at(args.copy(), "isolated") == some(false) { return Answer.Refused(String("bad_request"), String("A private agent always runs in a sandbox of its own: make it normal first.")) }
+            if will_private and bool_at(args.copy(), "isolated") == some(false) { return Answer.Refused(String("bad_request"), String("A secluded agent always runs in a sandbox of its own: make it normal first.")) }
             var network = at(old.copy(), "network")
             if defaults.has(args.copy(), "network") {
                 let (given, why) = network_arg(args.copy())
@@ -19738,7 +19738,7 @@ impl Instance {
             }
             let agent = o.i("revision", (int_at(old.copy(), "revision") ?? 0) + 1).done()
             let instructions = str_at(args, "instructions") != none
-            // Made private or normal again, an isolated agent's files go with it to its
+            // Made secluded or normal again, an isolated agent's files go with it to its
             // other folder, on a thread of their own, and the change is made once they're
             // there; or nothing changes. Who asked hears then: a device, or an agent's
             // run_command (`waited_command`).

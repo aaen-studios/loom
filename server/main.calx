@@ -149,7 +149,7 @@ struct Args {
     registry: String
     mcp_registry: String
     minute_ms: i64
-    private_unconfined: bool    // for tests only: private agents run with no sandbox
+    private_unconfined: bool    // for tests only: secluded agents run with no sandbox
     allow_root: bool
     json: bool
     domain: String
@@ -326,7 +326,7 @@ fn read_args(given: List<String>) -> Args ! Error {
             i += 3
             continue
         }
-        // For tests only: private agents run with no sandbox, so the walls between
+        // For tests only: secluded agents run with no sandbox, so the walls between
         // agents are tested where there are none. serve refuses it without
         // --test-fast-hashes, as --test-release.
         if w == "--test-private-unconfined" {
@@ -386,7 +386,7 @@ fn serve(a: Args) ! Error {
         exit(2)
     }
     if a.private_unconfined and not a.fast_hashes {
-        eprintln("loom: --test-private-unconfined is for loom's own tests, which give --test-fast-hashes too: it lets a private agent run as the person")
+        eprintln("loom: --test-private-unconfined is for loom's own tests, which give --test-fast-hashes too: it lets a secluded agent run as the person")
         exit(2)
     }
     if env.is_elevated() and not a.allow_root {

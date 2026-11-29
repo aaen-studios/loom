@@ -166,8 +166,8 @@ pub struct Agent {
     /// Whether it runs in a sandbox: every member's agent does, and the owner's marked
     /// isolated.
     pub isolated: bool,
-    /// Whether it's private: cut off from everything the person's other agents share,
-    /// and they from it (PLAN.md, "Private agents"). A lock marks it in the sidebar.
+    /// Whether it's secluded: cut off from everything the person's other agents share,
+    /// and they from it (PLAN.md, "Secluded agents"). A lock marks it in the sidebar.
     pub private: bool,
     /// The hosts it may reach from its sandbox, or None for everything; empty is none.
     pub network: Option<Vec<String>>,
@@ -6722,8 +6722,8 @@ pub struct Model {
     pub programs_owner: bool,
     /// Whether the instance runs sandboxes, which an isolated agent needs, as acp.list said.
     pub sandboxes: bool,
-    /// Whether this computer keeps a private agent to its own folder, so an agent can be
-    /// made private here (LOO-462), as acp.list said.
+    /// Whether this computer keeps a secluded agent to its own folder, so an agent can be
+    /// made secluded here (LOO-462), as acp.list said.
     pub can_private: bool,
     /// The ACP Registry's agents, once it's been read.
     pub registry: Vec<Listed>,
@@ -9706,7 +9706,7 @@ impl Model {
                 .unwrap_or(false);
         } else if id.starts_with("app.place") || id.starts_with("app.private") {
             // Where it runs was refused, as on an instance without sandboxes, or
-            // while it answers, or making it private, while it's in a group chat:
+            // while it answers, or making it secluded, while it's in a group chat:
             // the list as the instance has it again.
             if let Some(e) = f.get("error") {
                 self.notices.push(s(e, "message"));
@@ -11065,9 +11065,9 @@ impl Model {
         json!({"t": "cmd", "id": id, "name": "agent.create", "args": args})
     }
 
-    /// Makes `agent` private, or normal again (PLAN.md, "Private agents"). The
+    /// Makes `agent` private, or normal again (PLAN.md, "Secluded agents"). The
     /// instance refuses one in a group chat, or where nothing keeps it to its own
-    /// folder, and the list goes back to what it has. Made private, the instance runs
+    /// folder, and the list goes back to what it has. Made secluded, the instance runs
     /// it in a sandbox of its own (LOO-462), whose answer says so.
     pub fn set_private(&mut self, agent: &str, on: bool) -> Value {
         if let Some(a) = Rc::make_mut(&mut self.agents)
@@ -17989,7 +17989,7 @@ mod tests {
     fn private_is_offered_only_where_the_computer_keeps_it_apart() {
         let mut m = Model::new();
         // No sandboxes, as on the desktop's own instance on Windows: nothing keeps a
-        // private agent to its own folder, so it can't be made private.
+        // secluded agent to its own folder, so it can't be made secluded.
         m.result(&json!({"t": "result", "id": "app.acp_1", "ok": true, "value": {"programs": [], "owner": true, "sandboxes": false, "private": false}}));
         assert!(!m.can_private);
         m.result(&json!({"t": "result", "id": "app.acp_2", "ok": true, "value": {"programs": [], "owner": true, "sandboxes": true, "private": true}}));
