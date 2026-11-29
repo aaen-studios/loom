@@ -4633,7 +4633,7 @@ impl Instance {
         _ = i.secret_news.remove(call.copy())
         try i.keep_secret(user.copy(), name.copy(), value, kind)
         var used = String()
-        var told = "They kept it as {name}. Each time you use it, they're asked first."
+        var told = "They kept it as {name}. The first time you use it in each place, they're asked, and once they allow a place you may use it there without asking."
         if picked != Json.Null {
             let how = str_at(picked.copy(), "how") ?? String()
             let as_name = str_at(picked.copy(), "as") ?? String()
