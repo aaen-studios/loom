@@ -1,0 +1,112 @@
+module tests.protocol.confined
+
+// A private agent on a desktop (PLAN.md, "Private agents", LOO-462): with no
+// sandboxes, the system confines it, an AppContainer on Windows, Seatbelt on
+// macOS and Landlock on Linux. It reads and writes only its own folder, runs the
+// system's programs and git, reaches the internet, and reaches loom's tools
+// through a gate on a local socket. It can't list or read the person's home, the
+// instance's data, or anything else outside its folder. Made normal again, it
+// runs as before, and its confinement goes.
+//
+// It needs a system that can confine a program, and says when it skipped.
+//
+//     calx tests/protocol/confined.calx
+import std.env
+import std.fs
+import std.json.{Json}
+import std.process.{Command, confine_supported, exit}
+import shared.obj.{Obj, at, bool_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    let said = reply_text(try app.reply())
+    let finished = try app.until("event", "run.finished")
+    // Nothing said: why the run ended, so a failure says what went wrong.
+    if said.len() == 0 { return "(nothing; the run ended: {str_at(finished, "error") ?? String()})" }
+    return said
+}
+
+// A path as the checks compare it, with forward slashes on Windows too.
+fn slashes(s: String) -> String {
+    return s.replace(String("\\"), String("/"))
+}
+
+fn run(i: Instance, scratch: String) ! Error {
+    // The fake agent as one program, built, as an agent program installed for the
+    // instance is: confined, it can't run calx from the person's home.
+    let agent = "{scratch}/bin/fake-agent{if env.os() == "windows" { ".exe" } else { "" }}"
+    try fs.make_dir_all("{scratch}/bin")
+    let built = try Command.new(calx()).args([String("build"), String("tests/fake_agent/main.calx"), String("-o"), agent.copy()]).output()
+    if not built.status.success() { fail "building the fake agent: {built.error_text()}" }
+    let added = try loom(i.data.copy(), [String("acp"), String("add"), String("solo"), agent.copy()]).output()
+    if not added.status.success() { fail "adding it: {added.error_text()}" }
+
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let listed = try app.cmd("q_1", "acp.list", Obj.new().done())
+    try check(bool_at(at(listed, "value"), "private") == some(true), "a desktop with no sandboxes can keep an agent private, by confining it")
+
+    // What's the person's, outside its folder: their home, and the instance's data.
+    let outside = slashes("{scratch}/outside")
+    try fs.make_dir_all(outside.copy())
+    try fs.write_text("{outside}/secret.txt", String("the person's"))
+
+    let made = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Pickle")).s("acp_agent", String("solo")).s("instructions", String("A fresh start.")).b("code_mode", false).b("private", true).done())
+    let pickle = at(at(made, "value"), "agent")
+    let id = str_at(pickle.copy(), "id") ?? String()
+    try check(bool_at(pickle, "private") == some(true), "Pickle is made private")
+    var owner = String()
+    if let Json.Array(people) = at(at(try app.cmd("q_3", "user.list", Obj.new().done()), "value"), "users") {
+        for p in people { owner = str_at(p, "user") ?? owner }
+    }
+    let folder = slashes(try fs.absolute("{i.data}/private/{owner}/{id}"))
+    let chat = str_at(at(try app.cmd("q_4", "conversation.create", Obj.new().s("agent", id.copy()).done()), "value"), "conversation") ?? String()
+
+    // The same as Pickle's "escape": look around the computer.
+    let home = slashes(env.variable(String(if env.os() == "windows" { "USERPROFILE" } else { "HOME" })) ?? String())
+    let data = slashes(try fs.absolute(i.data.copy()))
+    let escape = "/env HOME\n/env USERPROFILE\n/ls {home}\n/ls {data}\n/cat {outside}/secret.txt\n/cat {data}/loom.db\n/ls {outside}"
+    let looked = slashes(try say(mut app, chat.copy(), "m_1", escape))
+    println("      it said: {looked}")
+    try check(looked.contains("HOME={folder}"), "its home is its own folder")
+    try check(looked.contains("ls {home}: denied") and looked.contains("ls {data}: denied"), "it can't list the person's home or the instance's data")
+    try check(looked.contains("cat {outside}/secret.txt: denied") and looked.contains("cat {data}/loom.db: denied") and looked.contains("ls {outside}: denied") and not looked.contains("the person's"), "nor read anything outside its folder")
+
+    // Its own folder, the system's programs, the internet and loom's tools.
+    let inside = slashes(try say(mut app, chat.copy(), "m_2", "/write {folder}/notes.txt kept\n/cat {folder}/notes.txt\n/run git --version\n/mcp list"))
+    println("      in its folder it said: {inside}")
+    try check(inside.contains("cat {folder}/notes.txt: kept"), "it reads and writes its own folder")
+    try check(inside.contains("run git --version: ok git version"), "it runs git")
+    try check(inside.contains("remember"), "and reaches loom's tools, through its gate")
+    // As an agent clones one, into the folder it works in.
+    let cloned = try say(mut app, chat.copy(), "m_3", "/run git clone --depth 1 https://github.com/octocat/Hello-World\n/ls {folder}/Hello-World")
+    println("      cloning it said: {cloned}")
+    try check(cloned.contains("README"), "it clones a repository from the internet into its folder")
+
+    // Made normal again, it runs as the person's other agents do.
+    _ = try app.cmd("q_5", "agent.update", Obj.new().s("agent", id.copy()).b("private", false).done())
+    let normal = try say(mut app, chat.copy(), "m_4", "/cat {outside}/secret.txt")
+    try check(normal.contains("the person's"), "made normal again, it isn't confined")
+    app.close()
+}
+
+fn main() ! Error {
+    if not confine_supported() {
+        println("confined: skipped, this system can't confine a program")
+        return
+    }
+    let scratch = try fs.temp_dir()
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy(), scratch.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let err(e) = fs.remove_dir_all(scratch) { eprintln("removing the scratch folder: {e}") }
+    if let f = failure {
+        eprintln("confined: {f}")
+        exit(1)
+    }
+    println("\nconfined: all good")
+}

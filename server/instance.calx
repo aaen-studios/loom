@@ -19,7 +19,8 @@ import std.json.{Json, parse}
 import std.net.{Waker as LoopWaker}
 import std.env.{os, variable}
 import std.process
-import std.process.{current_exe}
+import std.path.{parent_dir}
+import std.process.{Confine, confine_supported, current_exe}
 import std.signal
 import std.text.utf8.{decode_lossy_unicode}
 import std.time.{DateTime, Timestamp}
@@ -669,6 +670,7 @@ pub struct Instance {
     next_sweep: i64
     minute_ms: i64
     private_unconfined: bool    // the config's: private agents run with no sandbox, in tests
+    local_gates: Map<String, (Thread, Stop)>    // each confined private agent's gate, by its confinement's name (LOO-462)
     next_due: i64    // when to look for routines that are due
     routine_runs: Map<String, RoutineRun>    // run -> the routine it's for
     routine_work: RoutineWork    // routine runs' gates, and their sessions to close
@@ -2482,6 +2484,76 @@ const PRIVATE_NOT_HERE: str = "This computer can't keep an agent to its own fold
 const PRIVATE_CANT_RUN: str = "This agent is private, and this computer can't keep it to its own folder yet, so it doesn't run here. Make it normal to use it."
 const PRIVATE_NOT_ISOLATED: str = "This agent is private, but it isn't kept to its own folder, so it doesn't run. Make it private again to give it a sandbox of its own, or make it normal."
 
+// The name of the confinement `user`'s private agent `agent` runs in on a desktop,
+// and of its gate's local socket.
+fn confined_name(user: String, agent: String) -> String {
+    return "loom-{user}-{agent}"
+}
+
+// Whether `p` is one of the system's own folders, which every confined program
+// reads already: Windows and Program Files, or /usr, /bin and the like.
+fn system_folder(p: String, windows: bool) -> bool {
+    let low = p.to_lower_root()
+    return if windows { low.starts_with("c:\\windows") or low.starts_with("c:\\program files") } else { p.starts_with("/usr/") or p.starts_with("/bin") or p.starts_with("/sbin") or p.starts_with("/opt/") or p.starts_with("/nix/") or p.starts_with("/snap/") }
+}
+
+// The program `name` in one of `path`'s folders, as a shell finds it, or none
+// when it isn't there or `name` is a path already.
+fn find_on(path: String, name: String, windows: bool) -> String? {
+    if name.contains("/") or name.contains("\\") { return none }
+    let sep = if windows { ";" } else { ":" }
+    let ends: List<str> = if windows { [".exe", ".cmd", ".bat", ""] } else { [""] }
+    for dir in path.split(sep) {
+        if dir.trim().len() == 0 { continue }
+        for end in ends {
+            let there = "{dir.trim()}{if windows { "\\" } else { "/" }}{name}{end}"
+            if fs.is_file(there.copy()) { return some(there) }
+        }
+    }
+    return none
+}
+
+// A confined private agent's PATH: `dirs`, the folders of the programs it may run,
+// which it was let into, first, then of `path` only the system's own folders, so
+// nothing in it names a folder of the person's it can't reach anyway. Its programs
+// come first because a system folder may still be closed to it: an installer can
+// leave a folder in Program Files, such as Node's, without the ACE for apps.
+fn confined_path(path: String, dirs: List<String>) -> String {
+    let windows = path.contains(";")
+    let sep = if windows { ";" } else { ":" }
+    var out = List<String>()
+    for d in dirs {
+        if not out.contains(d.copy()) { out.push(d.copy()) }
+    }
+    for raw in path.split(sep) {
+        let p = raw.trim().copy()
+        if system_folder(p.copy(), windows) and not out.contains(p.copy()) { out.push(p) }
+    }
+    return out.join(sep)
+}
+
+@test
+fn a_confined_path_has_its_programs_then_only_the_systems_folders() {
+    let win = confined_path(String("C:\\Windows\\system32;C:\\Users\\Ann\\bin;C:\\Program Files\\Git\\cmd;C:\\Users\\Ann\\.cargo\\bin"), [String("C:\\nvm4w\\nodejs")])
+    assert(win == "C:\\nvm4w\\nodejs;C:\\Windows\\system32;C:\\Program Files\\Git\\cmd")
+    let mac = confined_path(String("/Users/ann/.local/bin:/opt/homebrew/bin:/usr/bin:/bin"), List<String>())
+    assert(mac == "/opt/homebrew/bin:/usr/bin:/bin")
+}
+
+// What a confined private agent's program is given as its home, so its logins,
+// caches and temporary files are in its own folder, never the person's.
+fn confined_env(folder: String) -> Json {
+    let tmp = "{folder}/.tmp"
+    return Obj.new().s("HOME", folder.copy()).s("USERPROFILE", folder.copy()).s("APPDATA", "{folder}/.config").s("LOCALAPPDATA", "{folder}/.local").s("XDG_CONFIG_HOME", "{folder}/.config").s("TEMP", tmp.copy()).s("TMP", tmp.copy()).s("TMPDIR", tmp).s("DENO_DIR", "{folder}/.deno").done()
+}
+
+@test
+fn a_confined_agent_is_at_home_in_its_folder() {
+    assert(confined_name(String("u_1"), String("a_2")) == "loom-u_1-a_2")
+    let e = confined_env(String("/d/private/u_1/a_2"))
+    assert(str_at(e.copy(), "HOME") == some(String("/d/private/u_1/a_2")) and str_at(e.copy(), "USERPROFILE") == some(String("/d/private/u_1/a_2")) and str_at(e, "TEMP") == some(String("/d/private/u_1/a_2/.tmp")))
+}
+
 // Why a person's agent can't run on `program`: the owner kept it to others.
 fn not_given(program: String) -> String {
     return "The owner hasn't given you the agent program {program}. Ask them for it, or switch this agent to one you have."
@@ -2665,7 +2737,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -2925,6 +2997,84 @@ impl Instance {
         return i.shared_folder(user.copy(), i.isolated(user, a))
     }
 
+    // Whether a private agent is confined by the system itself here (LOO-462): on a
+    // desktop, which has no sandboxes, where the system can (an AppContainer on
+    // Windows, Seatbelt on macOS, Landlock on Linux). Not in the tests that run
+    // private agents unconfined.
+    fn confines(i: Instance) -> bool {
+        return i.boxes == none and not i.private_unconfined and confine_supported()
+    }
+
+    // Whether an agent can be made private here: something keeps it to its own
+    // folder, a sandbox of its own or the system's confinement.
+    fn keeps_private(i: Instance) -> bool {
+        return i.boxes != none or i.confines() or i.private_unconfined
+    }
+
+    // Before an agent is made private where the system confines it: the machine's
+    // setup for that, once (CLX-482). On Windows a confined program can't pass
+    // through C:\ or C:\Users without it, so git can't clone into its folder, and
+    // Windows asks for an administrator's yes to it. Why not, if it can't be done.
+    fn set_up_confinement(i: Instance) -> String? {
+        if i.boxes != none or not i.confines() or Confine.is_set_up() { return none }
+        return match Confine.setup() {
+            ok => none,
+            err(e) => some("A private agent on this computer needs an administrator's yes, once, to be kept to its own folder ({e}). Make it private again to be asked again."),
+        }
+    }
+
+    // The confinement `user`'s private agent `agent` runs in, in `folder`: it reads
+    // and writes its folder, reads the agent programs, its program and loom mcp
+    // where they're not the system's own, and Deno, and has the internet. Its gate
+    // is started first, so loom mcp reaches loom's tools.
+    fn jail_for(i: mut Instance, user: String, agent: String, folder: String) -> (Confine, String) ! Error {
+        let name = confined_name(user.copy(), agent.copy())
+        try fs.make_dir_all(folder.copy())
+        try fs.make_dir_all("{folder}/.tmp")
+        let acp_folder = "{i.data}/acp"
+        try fs.make_dir_all(acp_folder.copy())
+        let deno = try i.deno_folder()
+        try fs.make_dir_all(deno.copy())
+        var c = Confine.new(name.copy()).write(folder).read(acp_folder).read(deno).internet(true)
+        // The programs it starts: loom mcp, node and git. Each one's folder is on its
+        // PATH, and it's let into the folder where that isn't the system's, which it
+        // reads already. A folder is the one its program is really in, past any link:
+        // Windows lets the container into a folder only for the folder's owner, and a
+        // link such as nvm's C:\nvm4w\nodejs is the administrators'.
+        let windows = os() == "windows"
+        let mcp = if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { i.mcp_exe.copy() } else { current_exe() }
+        var dirs = List<String>()
+        for p in [mcp, process.which(String("node")) ?? String(), process.which(String("git")) ?? String()] {
+            if p.len() == 0 { continue }
+            let real = match fs.real_path(p.copy()) {
+                ok(r) => r,
+                err(_) => p.copy(),
+            }
+            let dir = parent_dir(real.copy()) ?? real
+            if dirs.contains(dir.copy()) { continue }
+            if not system_folder(dir.copy(), windows) { c = c.read(dir.copy()) }
+            dirs.push(dir)
+        }
+        if not i.local_gates.contains(name.copy()) {
+            let (t, stop) = try gate.start_local(name.copy(), i.server.port)
+            i.local_gates.insert(name, (t, stop))
+        }
+        return (c, confined_path(variable(String("PATH")) ?? String(), dirs))
+    }
+
+    // Takes back what `user`'s agent `agent` was given to run confined, once nothing
+    // runs in it: its gate, and its confinement. Nothing, if it had none.
+    fn unconfine(i: mut Instance, user: String, agent: String) {
+        let name = confined_name(user, agent)
+        if let (t, stop) = i.local_gates.remove(name.copy()) {
+            var s = stop
+            s.send(true)
+            t.join()
+        }
+        if not confine_supported() { return }
+        if let err(e) = Confine.remove(name) { eprintln("loom: taking back a private agent's confinement: {e}") }
+    }
+
     // Whether `user`'s agent `agent` is private (PLAN.md, "Private agents").
     fn is_private(i: Instance, user: String, agent: String) -> bool {
         return match i.store.agent(user, agent) {
@@ -2963,6 +3113,9 @@ impl Instance {
             if let b = i.boxes { return "{b.home(user)}/agents/{id}" }
             return "{i.data}/sandboxes/{user}/agents/{id}"
         }
+        // Confined on a desktop, a private agent starts fresh in a folder of its own,
+        // whatever folder it names (LOO-462).
+        if bool_at(agent.copy(), "private") == some(true) and i.confines() { return "{i.data}/private/{user}/{id}" }
         return str_at(agent, "folder") ?? "{i.data}/agents/{id}"
     }
 
@@ -3138,6 +3291,12 @@ impl Instance {
             i.log(user.copy(), id.copy(), "agent", "Runs {where_now}", device.copy())
         }
         if now_private != was_private { i.log(user.copy(), id.copy(), "agent", if now_private { "Made private" } else { "Made normal" }, device.copy()) }
+        // Confined on a desktop, it runs from its next message in its other folder, in or
+        // out of its confinement, and one it's left goes (LOO-462).
+        if now_private != was_private and i.confines() {
+            i.stop_programs(user.copy(), id.copy())
+            if was_private { i.unconfine(user.copy(), id.copy()) }
+        }
         // New sessions start with the new instructions.
         if instructions { i.write_instructions(user.copy(), agent.copy()) }
         i.log(user.copy(), id.copy(), "agent", "Changed: revision {int_at(agent.copy(), "revision") ?? 0}", device.copy())
@@ -5210,6 +5369,9 @@ impl Instance {
             ok(some(a)) => a,
             _ => Json.Null,
         }
+        // A private agent confined on a desktop reaches the instance through a gate of
+        // its own, on a local socket only its confinement reaches (LOO-462).
+        if not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true) { base = "local://{confined_name(user.copy(), agent.copy())}" }
         if boxed {
             if let b = i.boxes {
                 // The gate, or in a sandbox closed to the network, its egress.
@@ -6464,6 +6626,15 @@ impl Instance {
         return none
     }
 
+    // The agent `key` names, as the agent `by` sees them: one walled apart from it
+    // isn't there, so an agent doesn't learn a private one exists, nor a private
+    // one the rest (LOO-462).
+    fn seen_agent(i: Instance, user: String, by: String, key: String) -> Json? ! Error {
+        let found = try i.find_agent(user.copy(), key) else return none
+        if walls.apart(by, str_at(found.copy(), "id") ?? String(), i.private_ids(user)) { return none }
+        return some(found)
+    }
+
     // Does what a tool call says: its MCP result, or none when it's answered
     // later (message_agent, when the other agent's run ends).
     fn tool(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
@@ -6489,10 +6660,8 @@ impl Instance {
         if name == "search_messages" {
             var a = Obj.new().s("query", str_at(args.copy(), "query") ?? String())
             if let key = str_at(args, "agent") {
-                let found = try i.find_agent(g.user.copy(), key.copy()) else return some(tool_error("There's no agent {key}."))
-                let found_id = str_at(found, "id") ?? String()
-                if walls.apart(g.agent.copy(), found_id.copy(), private.copy()) { return some(rule_refusal("private", String(if mine { walls.MINE } else { walls.THEIRS }))) }
-                a = a.s("agent", found_id)
+                let found = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}."))
+                a = a.s("agent", str_at(found, "id") ?? String())
             }
             // A private agent finds only its own chats, and no other finds a private one's.
             if mine { a = a.s("own", g.agent.copy()) } else if private.len() > 0 { a = a.j("hide", Json.Array(private.map(|p| Json.Str(p.copy())))) }
@@ -6514,7 +6683,7 @@ impl Instance {
             var id = g.agent.copy()
             if name == "update_agent" {
                 let key = str_at(args.copy(), "agent") ?? String()
-                let found = try i.find_agent(g.user.copy(), key.copy()) else return some(tool_error("There's no agent {key}."))
+                let found = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}."))
                 id = str_at(found, "id") ?? String()
             }
             // Only the name and the instructions: never a permission mode.
@@ -6847,7 +7016,7 @@ impl Instance {
         // These three ask the person first, every time.
         if name == "delete_agent" or name == "set_permission" {
             let key = str_at(args.copy(), "agent") ?? String()
-            let found = try i.find_agent(g.user.copy(), key.copy()) else return some(tool_error("There's no agent {key}. list_agents gives their names."))
+            let found = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}. list_agents gives their names."))
             let id = str_at(found.copy(), "id") ?? String()
             let agent_name = str_at(found, "name") ?? key
             if name == "delete_agent" {
@@ -7059,7 +7228,7 @@ impl Instance {
         }
         if paths.len() > HANDOFF_MOST { return some(tool_error("Hand over {HANDOFF_MOST} files at most at once.")) }
         if text.len() == 0 and paths.len() == 0 { return some(tool_error(String("Say something: text and task are empty."))) }
-        let to = try i.find_agent(g.user.copy(), key.copy()) else return some(tool_error("There's no agent {key}. list_agents gives their names."))
+        let to = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}. list_agents gives their names."))
         let to_id = str_at(to.copy(), "id") ?? String()
         if to_id == g.agent { return some(tool_error(String("That's you."))) }
         // No agent messages a private one (PLAN.md, "Private agents").
@@ -8740,8 +8909,10 @@ impl Instance {
         let found = try i.store.shared_table(user.copy(), table.copy()) else return Answer.Refused(String("not_found"), "There's no table {table}. table.list gives their names.")
         let owner = str_at(found.copy(), "owner") ?? String()
         if writer.len() > 0 and walls.apart(writer.copy(), owner.copy(), private.copy()) {
-            let why = if private.contains(writer.copy()) { "You're private, so {table}, another agent's table, is out of your reach: make one of your own." } else { "{table} is a private agent's table: no other agent reaches it." }
-            return Answer.Refused(String("private"), why)
+            // Another agent is told it isn't there, as if it weren't, so it doesn't learn
+            // a private agent exists (LOO-462).
+            if not private.contains(writer.copy()) { return Answer.Refused(String("not_found"), "There's no table {table}. table.list gives their names.") }
+            return Answer.Refused(String("private"), "You're private, so {table}, another agent's table, is out of your reach: make one of your own.")
         }
         if name == "table.rows" {
             let q = match tables.query_of(args) {
@@ -14797,7 +14968,17 @@ impl Instance {
         // (PLAN.md, "Private agents", LOO-462). One made private before that held, or
         // on an instance with no sandboxes, doesn't run as the person.
         let private = bool_at(agent.copy(), "private") == some(true)
-        if private and not boxed and not i.private_unconfined { fail if i.boxes == none { String(PRIVATE_CANT_RUN) } else { String(PRIVATE_NOT_ISOLATED) } }
+        // On a desktop, which has no sandboxes, it's confined to its folder by the
+        // system itself: an AppContainer on Windows, Seatbelt on macOS (Command.confine).
+        let confined = private and not boxed and i.confines()
+        var jail: Confine? = none
+        var jail_path = String()
+        if confined {
+            let (c, p) = try i.jail_for(user.copy(), id.copy(), folder.copy())
+            jail = some(c)
+            jail_path = p
+        }
+        if private and not boxed and not confined and not i.private_unconfined { fail if i.boxes == none { String(PRIVATE_CANT_RUN) } else { String(PRIVATE_NOT_ISOLATED) } }
         let shared = try i.share_for(user.copy(), program.copy()) != none
         var command = acp_agent.command.copy()
         var args = acp_agent.args.copy()
@@ -14817,6 +14998,28 @@ impl Instance {
             let (c, a) = b.wrap(p, folder.copy(), names, command, args)
             command = c
             args = a
+        }
+        if confined {
+            // Its program as its own PATH finds it, in the folder it was let into: the
+            // instance's PATH may find it through a link it can't pass, as nvm's
+            // C:\nvm4w\nodejs for npx.
+            if let found = find_on(jail_path.copy(), command.copy(), os() == "windows") { command = found }
+            // A program named by its path, as one added with `acp add NAME PATH` is, is
+            // read where it is, past any link, unless that's the system's already.
+            if command.contains("/") or command.contains("\\") {
+                let real = match fs.real_path(command.copy()) {
+                    ok(r) => r,
+                    err(_) => command.copy(),
+                }
+                let dir = parent_dir(real.copy()) ?? real
+                if let j = jail.copy() {
+                    if not system_folder(dir.copy(), os() == "windows") { jail = some(j.read(dir)) }
+                }
+            }
+            settings = merge(settings, merge(confined_env(folder.copy()), Obj.new().s("PATH", jail_path).done()))
+            // Git Bash's MSYS runtime doesn't start in an AppContainer (CLX-486), so on
+            // Windows Claude Code's shell is PowerShell, which does.
+            if os() == "windows" { settings = merge(Obj.new().s("CLAUDE_CODE_USE_POWERSHELL_TOOL", String("1")).done(), settings) }
         }
         // Its folder, and its instructions and skills where they changed, together: in a
         // sandbox, one exec rather than one for each file.
@@ -14844,7 +15047,7 @@ impl Instance {
         }
         try i.put_files(place.copy(), [folder.copy()], writes)
         if let names = skill_names { i.drop_old_skills(place.copy(), folder.copy(), names.copy()) }
-        let to = try acp.start(key.copy(), command, args, settings, folder, i.lines_to.copy(), i.waker, i.stopped_to.copy())
+        let to = try acp.start(key.copy(), command, args, settings, folder, jail, i.lines_to.copy(), i.waker, i.stopped_to.copy())
         var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>() }
         p.pending.insert(1, Pending.Init)
         p.to.send(Out.Send(acp.request(1, "initialize", acp.initialize_params())))
@@ -18918,11 +19121,12 @@ impl Instance {
         }
         // Who it's about: the agent it names, a group chat's members, and whose
         // the conversation, the message, the task or the routine it names is.
-        var about = List<String>()
+        // Each with what named it, for what another agent is told isn't there.
+        var about = List<(String, String)>()
         if let a = str_at(args.copy(), "agent") {
-            if a.len() > 0 { about.push(a) }
+            if a.len() > 0 { about.push((a, String("agent.x"))) }
         }
-        about.extend(rooms.ids_in(at(args.copy(), "members")))
+        for m in rooms.ids_in(at(args.copy(), "members")) { about.push((m.copy(), String("agent.x"))) }
         var conversation = str_at(args.copy(), "conversation") ?? String()
         if let m = str_at(args.copy(), "message") {
             if let found = try i.store.message(user.copy(), m) { conversation = str_at(found, "conversation") ?? conversation }
@@ -18930,22 +19134,32 @@ impl Instance {
         if conversation.len() > 0 {
             if let c = try i.store.conversation(user.copy(), conversation.copy()) {
                 if let a = str_at(c.copy(), "agent") {
-                    if a.len() > 0 { about.push(a) }
+                    if a.len() > 0 { about.push((a, String("conversation.x"))) }
                 }
                 if let a = str_at(c.copy(), "asked_by") {
-                    if a.len() > 0 { about.push(a) }
+                    if a.len() > 0 { about.push((a, String("conversation.x"))) }
                 }
-                about.extend(rooms.ids_in(at(at(c, "room"), "members")))
+                for m in rooms.ids_in(at(at(c, "room"), "members")) { about.push((m.copy(), String("conversation.x"))) }
             }
         }
         if let id = str_at(args.copy(), "id") {
             let owned = if name.starts_with("task.") { try i.store.task(user.copy(), id) } else if name.starts_with("routine.") { try i.store.routine(user.copy(), id) } else if name.starts_with("watch.") { try i.store.watch(user.copy(), id) } else { none }
             if let o = owned {
-                if let a = str_at(o, "agent") { about.push(a) }
+                if let a = str_at(o, "agent") { about.push((a, name.copy())) }
             }
         }
-        for a in about {
-            if walls.apart(by.copy(), a, private.copy()) { return (args.copy(), some(Answer.Refused(String("private"), String(if mine { walls.MINE } else { walls.THEIRS })))) }
+        for (named, what) in about {
+            // By its id, where it's named by its name.
+            let a = match try i.find_agent(user.copy(), named.copy()) {
+                some(found) => str_at(found, "id") ?? named.copy(),
+                none => named.copy(),
+            }
+            if walls.apart(by.copy(), a, private.copy()) {
+                // A private agent is told why; another is told nothing's there, so it
+                // doesn't learn a private agent exists (LOO-462).
+                if mine { return (args.copy(), some(Answer.Refused(String("private"), String(walls.MINE)))) }
+                return (args.copy(), some(Answer.Refused(String("not_found"), walls.not_there(what))))
+            }
         }
         // A private agent's notes are its own, and what it searches is its own
         // chats; no other agent's search finds a private one's.
@@ -19295,7 +19509,10 @@ impl Instance {
             if member and asked_isolated == some(false) { return Answer.Refused(String("not_allowed"), String("A member's agents always run in their sandbox.")) }
             // A private agent always runs in a sandbox of its own (LOO-462).
             let private = bool_at(args.copy(), "private") ?? false
-            if private and i.boxes == none and not i.private_unconfined { return Answer.Refused(String("not_here"), String(PRIVATE_NOT_HERE)) }
+            if private and not i.keeps_private() { return Answer.Refused(String("not_here"), String(PRIVATE_NOT_HERE)) }
+            if private {
+                if let why = i.set_up_confinement() { return Answer.Refused(String("not_here"), why) }
+            }
             if private and asked_isolated == some(false) { return Answer.Refused(String("bad_request"), String("A private agent always runs in a sandbox of its own.")) }
             let isolated = member or (private and i.boxes != none) or asked_isolated == some(true)
             let (network, network_why) = network_arg(args.copy())
@@ -19424,7 +19641,8 @@ impl Instance {
             let will_private = bool_at(args.copy(), "private") ?? was_private
             if let on = bool_at(args.copy(), "private") {
                 if on {
-                    if i.boxes == none and not i.private_unconfined { return Answer.Refused(String("not_here"), String(PRIVATE_NOT_HERE)) }
+                    if not i.keeps_private() { return Answer.Refused(String("not_here"), String(PRIVATE_NOT_HERE)) }
+                    if let why = i.set_up_confinement() { return Answer.Refused(String("not_here"), why) }
                     if not isolated and i.boxes != none {
                         isolated = true
                         o.m.insert(String("isolated_for_private"), Json.Bool(true))
@@ -19448,7 +19666,8 @@ impl Instance {
             o.m.insert(String("isolated"), Json.Bool(isolated))
             if network == Json.Null { _ = o.m.remove(String("network")) } else { o.m.insert(String("network"), network.copy()) }
             let new_place = i.place(user.copy(), Json.Object(o.m.copy()))
-            let moves = old_place != new_place
+            // Confined on a desktop, private or not is another folder and confinement too.
+            let moves = old_place != new_place or (i.confines() and will_private != was_private)
             if moves {
                 for (_, r) in i.runs {
                     if r.user == user and r.agent == id { return Answer.Refused(String("busy"), String("The agent is answering. Change where it runs once it's done, or stop it.")) }
@@ -20242,8 +20461,11 @@ impl Instance {
             if i.file_moves.contains("{user}/{id}") { return Answer.Refused(String("busy"), String(FILES_MOVING)) }
             let gone = i.place(user.copy(), try i.store.agent(user.copy(), id.copy()) ?? Json.Null)
             try i.store.delete_agent(user.copy(), id.copy())
-            // Its own sandbox, closed to the network, goes with it, and its egress.
+            // Its own sandbox, closed to the network, goes with it, and its egress, and
+            // its confinement on a desktop.
             i.close_doors(user.copy(), some(id.copy()))
+            i.stop_programs(user.copy(), id.copy())
+            i.unconfine(user.copy(), id.copy())
             if let p = gone {
                 if let b = i.boxes { b.drop_place(p) }
             }
@@ -20290,7 +20512,7 @@ impl Instance {
                 programs.push(program)
             }
             // Whether they're the owner, who gives programs and their settings to people.
-            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.boxes != none or i.private_unconfined).done())
+            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).done())
         }
         if name == "acp.pool" {
             // Links an agent program to the usage pool it draws from, or unlinks it

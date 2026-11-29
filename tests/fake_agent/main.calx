@@ -217,6 +217,9 @@ pub enum Step {
     McpQuiet(String, String)
     McpNew(String, String)
     Env(String)
+    Cat(String)     // says what the file holds, or why it can't, as a confined agent's reads (LOO-462)
+    Ls(String)      // says what the folder holds, or why it can't
+    Run(String)     // runs a program with its arguments, split on spaces, and says what it printed
     Net(String)
     Servers
     Config
@@ -339,6 +342,12 @@ pub fn script(text: String) -> List<Step> {
             steps.push(Step.Compact(i64.parse(before) ?? 0, i64.parse(after) ?? 0, i64.parse(size) ?? 0))
         } else if word == "/env" {
             steps.push(Step.Env(rest))
+        } else if word == "/cat" {
+            steps.push(Step.Cat(rest))
+        } else if word == "/ls" {
+            steps.push(Step.Ls(rest))
+        } else if word == "/run" {
+            steps.push(Step.Run(rest))
         } else if word == "/net" {
             steps.push(Step.Net(rest))
         } else if word == "/image" {
@@ -1235,6 +1244,24 @@ impl Agent {
                 Step.Uptime => chunk(session.copy(), "agent_message_chunk", "up {unsafe { Instant.now() }.nanos_since(a.born) / 1000000} ms"),
                 Step.Env(name) => chunk(session.copy(), "agent_message_chunk", "{name}={env.variable(name.copy()) ?? String()}"),
                 Step.Net(target) => chunk(session.copy(), "agent_message_chunk", reach(target)),
+                Step.Cat(file) => chunk(session.copy(), "agent_message_chunk", match fs.read_text(file.copy()) {
+                    ok(some(held)) => "cat {file}: {held}\n",
+                    ok(none) => "cat {file}: not text\n",
+                    err(e) => "cat {file}: denied ({e})\n",
+                }),
+                Step.Ls(dir) => chunk(session.copy(), "agent_message_chunk", match fs.list(dir.copy()) {
+                    ok(names) => "ls {dir}: {names.join(", ")}\n",
+                    err(e) => "ls {dir}: denied ({e})\n",
+                }),
+                Step.Run(line) => {
+                    let words = line.split(" ")
+                    var c = Command.new(words[0].copy())
+                    for w in words[1..] { c = c.arg(w.copy()) }
+                    chunk(session.copy(), "agent_message_chunk", match c.output() {
+                        ok(o) => "run {line}: {if o.status.success() { String("ok") } else { String("failed") }} {o.text().trim()}{o.error_text().trim()}\n",
+                        err(e) => "run {line}: failed to start ({e})\n",
+                    })
+                },
                 Step.Servers => chunk(session.copy(), "agent_message_chunk", a.servers(session.copy())),
                 Step.Usage(used, size) => {
                     var u = LinkedMap<String, Json>()

@@ -14,7 +14,14 @@ pub const TOLD: str = "[loom: You're private, a fresh start: you have only your 
 pub const MINE: str = "You're private: you reach only your own chats, notes, tables and files, never your person's other agents'. Your person can change that, in the app."
 pub const FRESH: str = "You're private, a fresh start: your person's profile, skills and the instructions they give every agent are out of your reach. You know what they tell you in your chat."
 pub const DEVICES: str = "You're private, so your person's devices are out of your reach."
-pub const THEIRS: str = "That agent is private: no other agent reaches it, its chats, its notes or its tables."
+
+// What another agent is told of what's a private agent's: nothing, as if it
+// weren't there, so it doesn't learn the private one exists (LOO-462). `name`
+// is the command or tool asked for, whose first word says what it's about.
+pub fn not_there(name: String) -> String {
+    let thing = if name.contains(".") { name.split(".")[0].replace(String("_"), String(" ")) } else { String("agent") }
+    return "There's no such {thing}."
+}
 
 // Whether `by` and `other` are walled apart: they aren't the same agent, and
 // either is private. An empty `other` is every agent's, as a shared note is,
@@ -52,7 +59,9 @@ pub fn never_tool(name: String) -> String? {
 
 // `answer` without what's walled off from `by`: each item of a list in it with
 // an `agent` that `by` is walled apart from, as another agent's chats, notes,
-// routines and activity are from a private one, and a private one's from the rest.
+// routines and activity are from a private one, and a private one's from the rest,
+// and each agent of a list of agents walled apart from it, so another agent
+// doesn't learn a private one exists.
 pub fn strip(answer: Json, by: String, private: List<String>) -> Json {
     let Json.Object(m) = answer.copy() else return answer.copy()
     var out = LinkedMap<String, Json>()
@@ -60,8 +69,9 @@ pub fn strip(answer: Json, by: String, private: List<String>) -> Json {
         if let Json.Array(items) = v.copy() {
             var kept = List<Json>()
             for item in items {
-                if let whose = str_at(item.copy(), "agent") {
-                    if apart(by.copy(), whose, private.copy()) { continue }
+                let whose = if k == "agents" { str_at(item.copy(), "id") } else { str_at(item.copy(), "agent") }
+                if let w = whose {
+                    if apart(by.copy(), w, private.copy()) { continue }
                 }
                 kept.push(item.copy())
             }
@@ -87,7 +97,12 @@ fn lists_lose_what_is_walled_off() {
     let notes = Obj.new().j("memories", Json.Array([Obj.new().i("id", 1).s("agent", String("a_2")).done(), Obj.new().i("id", 2).s("agent", String()).done(), Obj.new().i("id", 3).s("agent", String("a_1")).done(), Obj.new().i("id", 4).done()])).b("more", false).done()
     let private: List<String> = [String("a_2")]
     assert("{strip(notes.copy(), String("a_2"), private.copy())}" == #"{"memories":[{"id":1,"agent":"a_2"},{"id":4}],"more":false}"#)
-    assert("{strip(notes, String("a_1"), private)}" == #"{"memories":[{"id":2,"agent":""},{"id":3,"agent":"a_1"},{"id":4}],"more":false}"#)
+    assert("{strip(notes, String("a_1"), private.copy())}" == #"{"memories":[{"id":2,"agent":""},{"id":3,"agent":"a_1"},{"id":4}],"more":false}"#)
+    // Nor does another agent learn a private one exists.
+    let agents = Obj.new().j("agents", Json.Array([Obj.new().s("id", String("a_1")).done(), Obj.new().s("id", String("a_2")).done()])).done()
+    assert("{strip(agents.copy(), String("a_1"), private.copy())}" == #"{"agents":[{"id":"a_1"}]}"#)
+    assert("{strip(agents, String("a_2"), private)}" == #"{"agents":[{"id":"a_2"}]}"#)
+    assert(not_there(String("conversation.messages")) == "There's no such conversation." and not_there(String("message_agent")) == "There's no such agent.")
 }
 
 @test
