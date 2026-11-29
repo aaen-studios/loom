@@ -40,8 +40,8 @@ extension Sample {
                                               "state": "asking", "saved": "", "use": ""]]]],
     ]
 
-    /// Postmaster's chat: a secret's first use in a command, waiting on the person.
-    static let vaultRun: JSON = ["run": "run_92", "conversation": "c_3", "agent": "a_3", "message": "msg_92", "kind": "run.started"]
+    /// Gardener's chat: a secret's first use in a command, waiting on the person.
+    static let vaultRun: JSON = ["run": "run_92", "conversation": "c_4", "agent": "a_4", "message": "msg_92", "kind": "run.started"]
 
     static let vaultApproval: JSON = [
         "call": "tc_92", "run": "run_92", "tool": "execute", "title": "Use FIKEN_TOKEN in a command?", "can_always": true,
@@ -69,7 +69,7 @@ extension SampleCore {
             ok(["secrets": .array(vault.secrets)])
         case "secret.reveal":
             guard let value = vault.values[name] else {
-                tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "not_found", "message": "You have no secret called \(name)."]])
+                tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "not_found", "message": JSON("You have no secret called \(name).")]])
                 return true
             }
             ok(["name": JSON(name), "value": JSON(value)])
@@ -122,7 +122,7 @@ extension SampleCore {
             card["state"] = "declined"
         } else {
             if vault.secrets.contains(where: { $0["name"].text == name }) {
-                tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "exists", "message": "You keep a secret called \(name) already."]])
+                tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "exists", "message": JSON("You keep a secret called \(name) already.")]])
                 return
             }
             let offers = (card["offers"] ?? .null).array

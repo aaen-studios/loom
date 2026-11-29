@@ -118,19 +118,25 @@ func secretKindSymbol(_ kind: String) -> String {
     }
 }
 
+/// What the phone's own check said: it's the person, it isn't, or why it couldn't ask.
+enum ItsYou: Equatable {
+    case yes
+    case no
+    case cannot(String)
+}
+
 /// Asks Face ID or Touch ID, or the phone's passcode, that it's the person, saying `why`.
-/// Gives whether they were, or why it couldn't ask.
 @MainActor
-func confirmItsYou(_ why: String) async -> Result<Bool, String> {
+func confirmItsYou(_ why: String) async -> ItsYou {
     let context = LAContext()
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-        return .failure("Set up Face ID, Touch ID or a passcode on this phone first")
+        return .cannot("Set up Face ID, Touch ID or a passcode on this phone first")
     }
     do {
-        return .success(try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why))
+        return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why) ? .yes : .no
     } catch {
-        return .success(false)
+        return .no
     }
 }
 
@@ -170,13 +176,20 @@ struct SecretPage: View {
                             }
                     }
                     field("Kind") {
-                        Picker("Kind", selection: Binding(get: { s.kind }, set: { k in
-                            if let f = model.changeSecret(s.name, "kind", k) { session.send(f) }
-                        })) {
-                            ForEach(secretKinds, id: \.kind) { Text($0.words).tag($0.kind) }
+                        Menu {
+                            ForEach(secretKinds, id: \.kind) { k in
+                                Button(k.words) {
+                                    if let f = model.changeSecret(s.name, "kind", k.kind) { session.send(f) }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: Tokens.Space.xs) {
+                                Text(secretKindWords(s.kind)).foregroundStyle(P.ink)
+                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
+                            }
                         }
-                        .labelsHidden()
-                        .tint(P.ink)
+                        .buttonStyle(.borderless)
+                        Spacer(minLength: 0)
                     }
                     if s.kind == "password" || !s.username.isEmpty {
                         field("Username") {
@@ -256,6 +269,8 @@ struct SecretPage: View {
             Text(label).foregroundStyle(P.ink2).frame(width: 84, alignment: .leading)
             content()
         }
+        // The line under the row starts at the label, whatever comes after it.
+        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
     }
 
     /// The value: dots, with Show, which asks Face ID first; shown, in mono, changed
@@ -286,10 +301,12 @@ struct SecretPage: View {
                 Button {
                     show(s.name)
                 } label: {
-                    Label(model.vault.checking == s.name ? "Checking…" : "Show", systemImage: "lock")
+                    HStack(spacing: 5) {
+                        Image(systemName: "lock").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink2)
+                        Text(model.vault.checking == s.name ? "Checking…" : "Show")
+                    }
                 }
-                .buttonStyle(.borderless)
-                .font(Fonts.small)
+                .buttonStyle(CardButtonStyle())
                 .disabled(!s.set || model.vault.checking == s.name)
             }
         }
@@ -302,11 +319,11 @@ struct SecretPage: View {
         model.vault.checking = name
         Task { @MainActor in
             switch await confirmItsYou("Show \(name)") {
-            case .success(true):
+            case .yes:
                 session.send(model.revealSecret(name))
-            case .success(false):
+            case .no:
                 model.vault.checking = nil
-            case .failure(let why):
+            case .cannot(let why):
                 model.vault.checking = nil
                 model.notice = why
             }
@@ -431,7 +448,7 @@ struct SecretNewCard: View {
         case "closed":
             CardDone(icon: "xmark", how: "Not answered", what: card.title)
         default:
-            CardFrame(card.title, sub: ask.why.isEmpty ? who : "\(who) · \(ask.why)", lead: AnyView(CardIcon(icon: "key", tint: tint)), tint: tint, waits: true) {
+            CardFrame(card.title, sub: ask.why.isEmpty ? who : "\(who) · \(ask.why)", lead: AnyView(CardIcon(icon: "key", tint: tint)), tint: tint, waits: true, subWords: true) {
                 VStack(alignment: .leading, spacing: Tokens.Space.s) {
                     HStack(alignment: .top, spacing: Tokens.Space.s) {
                         labelled("Name") {
@@ -550,7 +567,7 @@ struct FirstUseCard: View {
             CardDone(icon: a.allow ? "checkmark" : "xmark", how: !a.allow ? "Denied" : a.always ? "Allowed" : "Allowed once", what: approval.title)
         } else {
             CardFrame(approval.title, sub: "\(agent.isEmpty ? "The agent" : agent) · first time here",
-                      lead: AnyView(CardIcon(icon: use.how == "env" ? "terminal" : "globe", tint: tint)), tint: tint, waits: true) {
+                      lead: AnyView(CardIcon(icon: use.how == "env" ? "terminal" : "globe", tint: tint)), tint: tint, waits: true, subWords: true) {
                 if !use.call.isEmpty {
                     Text(marked)
                         .font(Fonts.code)

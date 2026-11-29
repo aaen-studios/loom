@@ -17,9 +17,12 @@ struct CardFrame<Content: View>: View {
     var waits = false
     /// Its edge's colour, for a card that tints it by how it stands (a T3 thread's).
     var edge: Color?
+    /// The line under the title in words, not mono, for one that says who and why (the
+    /// desktop's `sub_words`).
+    var subWords = false
     var content: Content
 
-    init(_ title: String, sub: String = "", lead: AnyView? = nil, side: AnyView? = nil, tint: Color? = nil, waits: Bool = false, edge: Color? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, sub: String = "", lead: AnyView? = nil, side: AnyView? = nil, tint: Color? = nil, waits: Bool = false, edge: Color? = nil, subWords: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.sub = sub
         self.lead = lead
@@ -27,6 +30,7 @@ struct CardFrame<Content: View>: View {
         self.tint = tint
         self.waits = waits
         self.edge = edge
+        self.subWords = subWords
         self.content = content()
     }
 
@@ -49,7 +53,7 @@ struct CardFrame<Content: View>: View {
                         if !sub.isEmpty {
                             HStack(spacing: Tokens.Space.s) {
                                 Text(sub)
-                                    .font(Fonts.mono(Tokens.PhoneSize.caption - 0.5, relativeTo: .caption))
+                                    .font(subWords ? Fonts.caption : Fonts.mono(Tokens.PhoneSize.caption - 0.5, relativeTo: .caption))
                                     .foregroundStyle(P.ink3)
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
