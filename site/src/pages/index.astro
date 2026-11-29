@@ -2381,9 +2381,45 @@ const faq = {
 			transition: none;
 		}
 	}
+	/* On a phone the tiles stay two to a row, their buttons under their words at the left, and
+	   the rows stay on one line: the mic's name is cut where it runs out, and the shortcut goes
+	   under its name only when it doesn't fit beside it. */
 	@media (max-width: 560px) {
-		.voice-tiles {
-			grid-template-columns: minmax(0, 1fr);
+		.voice,
+		.voice-pane,
+		.voice-rows {
+			min-width: 0;
+		}
+		.voice .spool-foot {
+			flex-wrap: wrap;
+		}
+		.voice .spool-actions {
+			margin-left: 0;
+		}
+		.voice-bar {
+			flex-basis: 100%;
+		}
+		.voice-tile:nth-child(2n) .voice-models {
+			left: auto;
+			right: 0;
+		}
+		.voice .row:has([data-mic]) .row-text {
+			flex: none;
+		}
+		.voice-pick {
+			flex: 0 1 auto;
+			min-width: 0;
+			margin-left: auto;
+		}
+		.mic-level {
+			width: 36px;
+			margin-right: var(--space-xs);
+		}
+		.voice .row:has([data-shortcut]) .row-text {
+			flex-basis: auto;
+		}
+		.voice [data-shortcut] {
+			width: auto;
 		}
 	}
 
