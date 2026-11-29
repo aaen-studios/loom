@@ -1152,7 +1152,7 @@ export function play(app: HTMLElement) {
 			n === undefined ? '' : thought ? icon.dataset.think! : all[n - 1].querySelector('.step-icon')!.innerHTML;
 		icon.hidden = n === undefined;
 		at.querySelector('[data-steps-words]')!.textContent =
-			n === undefined ? `Took ${all.length} steps` : thought ? thought : `${all[n - 1].dataset.doing}…`;
+			n === undefined ? `Took ${all.length} steps` : `${thought ?? all[n - 1].dataset.doing}…`;
 		at.querySelector('[data-steps-count]')!.textContent = n === undefined ? '' : `step ${n}`;
 		line.setAttribute('aria-expanded', 'false');
 		at.querySelector<HTMLElement>('[data-steps-list]')!.hidden = true;
