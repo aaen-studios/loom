@@ -97,6 +97,9 @@ const NETWORK: str = "loom"
 // What the `loom.gate` label of an agent's own sandbox says, in place of the gate.
 const CLOSED: str = "closed"
 
+// What the `loom.runs` label says of a sandbox whose user is loom's own (`isolation`).
+const RUNS_AS: str = "loom"
+
 pub struct Sandboxes {
     pub runtime: String    // podman or docker
     pub image: String
@@ -192,11 +195,16 @@ fn isolation(runtime: String, gate: u16, closed: bool) -> List<String> {
         // Node's own fetch and http follow the proxy only when told to.
         out.extend([String("-e"), String("NODE_USE_ENV_PROXY=1")])
     } else if runtime != "docker" {
-        return [String("--network"), "pasta:-T,{gate}"]
+        out.extend([String("--network"), "pasta:-T,{gate}"])
     } else {
         out.extend([String("--network"), String(NETWORK)])
     }
-    if runtime != "docker" { return out }
+    // In rootless Podman, the image's user (node, 1000) is loom's own user, so it
+    // reads and writes the folders it's given, which are loom's alone (mode 0700).
+    if runtime != "docker" {
+        out.extend([String("--userns"), String("keep-id:uid=1000,gid=1000")])
+        return out
+    }
     out.extend([String("--cap-drop"), String("ALL"), String("--security-opt"), String("no-new-privileges")])
     // Its group too, once std.env gives it (CLX-425).
     if let uid = env.user_id() {
@@ -216,6 +224,9 @@ fn a_closed_sandbox_has_no_network_but_the_relay() {
     assert(docker[1] == "none" and docker.contains(String("--cap-drop")))
     let open = isolation(String("podman"), 4000, false)
     assert(open[1] == "pasta:-T,4000")
+    // The image's user is loom's own in rootless Podman, closed or not.
+    assert(open.contains(String("keep-id:uid=1000,gid=1000")) and podman.contains(String("keep-id:uid=1000,gid=1000")))
+    assert(not docker.contains(String("--userns")))
 }
 
 // What `exec` runs to make `dirs` and write a tar stream's files in the sandbox `box`:
@@ -529,19 +540,24 @@ impl Sandboxes {
         let box = place.name()
         let closed = place.closed
         let label = if closed { String(CLOSED) } else { self.gate_url() }
-        // Made for a gate somewhere else, or seeing another folder (an agent's own
-        // that was made private, or normal again): made again, keeping the folders.
-        let looked = try Command.new(self.runtime.copy()).args([String("inspect"), String("--format"), String(#"{{.State.Running}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.sees"}}"#), box.copy()]).output()
+        let runs_as = String(RUNS_AS)
+        // Made for a gate somewhere else, seeing another folder (an agent's own
+        // that was made private, or normal again), or by a loom whose sandboxes ran
+        // as another user: made again, keeping the folders.
+        let looked = try self.command().args([String("inspect"), String("--format"), String(#"{{.State.Running}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.sees"}} {{index .Config.Labels "loom.runs"}}"#), box.copy()]).output()
         if looked.status.success() {
             let said = looked.text().trim().copy()
-            if said == "true {label} {home}" { return }
-            if said == "false {label} {home}" {
+            if said == "true {label} {home} {runs_as}" { return }
+            if said == "false {label} {home} {runs_as}" {
                 try self.run([String("start"), box])
                 return
             }
             try self.run([String("rm"), String("-f"), box.copy()])
+            // Before 0.5.4, Podman's sandboxes ran as a user of their own, so what
+            // their agents wrote is that user's: it becomes loom's, as it now is in them.
+            if self.runtime != "docker" and not said.ends_with(" {runs_as}") { self.own_again(home.copy()) }
         }
-        let head: List<String> = [String("run"), String("-d"), String("--name"), box.copy(), String("--label"), "loom.gate={label}", String("--label"), "loom.sees={home}", String("--label"), "loom.user={user}", String("--init")]
+        let head: List<String> = [String("run"), String("-d"), String("--name"), box.copy(), String("--label"), "loom.gate={label}", String("--label"), "loom.sees={home}", String("--label"), "loom.user={user}", String("--label"), "loom.runs={runs_as}", String("--init")]
         let rest: List<String> = [String("-v"), "{home}:{home}:Z", String("-v"), "{self.acp}:{self.acp}:ro,z", String("-e"), "HOME={home}", String("-w"), home.copy(), String("--entrypoint"), String("sleep"), self.image.copy(), String("infinity")]
         // With every limit first. Where the system doesn't let loom set one (no
         // cgroup controllers delegated to its user, or storage without quotas), the
@@ -558,10 +574,10 @@ impl Sandboxes {
                 args.extend([String("--storage-opt"), "size={DISK}"])
             }
             args.extend(rest.copy())
-            let made = try Command.new(self.runtime.copy()).args(args).output()
+            let made = try self.command().args(args).output()
             if made.status.success() { return }
             let why = made.error_text().trim().copy()
-            match Command.new(self.runtime.copy()).args([String("rm"), String("-f"), box.copy()]).output() {
+            match self.command().args([String("rm"), String("-f"), box.copy()]).output() {
                 ok(_) => {},
                 err(_) => {},
             }
@@ -572,9 +588,63 @@ impl Sandboxes {
             } else if limits and lower.contains("cgroup") {
                 eprintln("loom: {box} runs without limits on memory and CPU, which this system doesn't let loom set: {why}")
                 limits = false
+            } else if self.image_id() == none {
+                fail "the sandbox image {self.image} isn't on this server and couldn't be fetched: {why}"
             } else {
                 fail "{self.runtime} didn't start the sandbox: {why}"
             }
+        }
+    }
+
+    // A Podman command, with its temporary files in the data folder. Rootless
+    // Podman's pause process outlives the service and keeps the mount namespace
+    // the service had when it started, so after a restart the service's private
+    // /var/tmp it would copy images through isn't there anymore (LOO-468).
+    fn command(self) -> Command {
+        let c = Command.new(self.runtime.copy())
+        if self.runtime == "docker" { return c }
+        let tmp = self.tmp()
+        match fs.make_dir_all(tmp.copy()) {
+            ok => {},
+            err(e) => eprintln("loom: making {tmp}: {e}"),
+        }
+        return c.env(String("TMPDIR"), tmp)
+    }
+
+    // Makes rootless Podman's namespace this service's again, when it was an earlier
+    // one's: its pause process outlives a restart and keeps the mount namespace the
+    // service had then, whose private /tmp systemd removed as it stopped, so pasta,
+    // which mounts a tmpfs on /tmp, can't start a sandbox (LOO-468). `podman system
+    // migrate` ends that process and stops the sandboxes, which the next agent in each
+    // starts again. Only at the start, when no agent program runs in one.
+    pub fn fresh_namespace(self) {
+        if self.runtime == "docker" { return }
+        let probe = String(#"d=$(mktemp -d /tmp/loom-probe.XXXXXX) && rmdir "$d""#)
+        let ok_tmp = match self.command().args([String("unshare"), String("sh"), String("-c"), probe]).output() {
+            ok(o) => o.status.success(),
+            err(_) => true,
+        }
+        if ok_tmp { return }
+        println("loom: Podman's namespace is from before loom last started, so it's made again (podman system migrate)")
+        match self.command().args([String("system"), String("migrate")]).output() {
+            ok(o) => if not o.status.success() { eprintln("loom: podman system migrate didn't work: {o.error_text().trim()}") },
+            err(e) => eprintln("loom: podman system migrate: {e}"),
+        }
+    }
+
+    // Where Podman keeps its temporary files: in sandboxes/, under a name no
+    // person's folder has, since no user's id has a dot in it.
+    fn tmp(self) -> String {
+        return "{self.root}/.tmp"
+    }
+
+    // Makes what's in `home` loom's own again, in the sandboxes' user namespace,
+    // where loom is root, without following a link in it.
+    fn own_again(self, home: String) {
+        if not home.starts_with("{self.root}/") { return }
+        match self.command().args([String("unshare"), String("chown"), String("-R"), String("-P"), String("-h"), String("0:0"), String("--"), home.copy()]).output() {
+            ok(out) => if not out.status.success() { eprintln("loom: making {home} loom's own: {out.error_text().trim()}") },
+            err(e) => eprintln("loom: making {home} loom's own: {e}"),
         }
     }
 
@@ -582,7 +652,7 @@ impl Sandboxes {
     // sandbox, or none when it can't be told (the sandbox isn't running).
     pub fn used(self, place: Place) -> i64? {
         let home = self.seen(place.copy())
-        let out = match Command.new(self.runtime.copy()).args([String("exec"), place.name(), String("du"), String("-sk"), String("--"), home]).output() {
+        let out = match self.command().args([String("exec"), place.name(), String("du"), String("-sk"), String("--"), home]).output() {
             ok(o) => o,
             err(_) => return none,
         }
@@ -614,7 +684,7 @@ impl Sandboxes {
     // Stops and removes the sandbox `box`. The folders it sees stay.
     pub fn drop_box(self, box: own String) {
         let stop: List<String> = if self.runtime == "docker" { [String("rm"), String("-f"), box.copy()] } else { [String("rm"), String("-f"), String("-t"), String("0"), box] }
-        match Command.new(self.runtime.copy()).args(stop).output() {
+        match self.command().args(stop).output() {
             ok(_) => {},
             err(e) => eprintln("loom: removing a sandbox: {e}"),
         }
@@ -623,7 +693,7 @@ impl Sandboxes {
     // The id of the image sandboxes are made from, or none while the runtime doesn't
     // have it here.
     pub fn image_id(self) -> String? {
-        let out = match Command.new(self.runtime.copy()).args([String("image"), String("inspect"), String("--format"), String(#"{{.Id}}"#), self.image.copy()]).output() {
+        let out = match self.command().args([String("image"), String("inspect"), String("--format"), String(#"{{.Id}}"#), self.image.copy()]).output() {
             ok(o) => o,
             err(_) => return none,
         }
@@ -640,7 +710,7 @@ impl Sandboxes {
     // The sandboxes made from another image than `id`, the image's they're made from
     // now: from an image an older loom ran, whose `loom` is the older one's.
     pub fn stale_boxes(self, id: String) -> List<String> {
-        let listed = match Command.new(self.runtime.copy()).args([String("ps"), String("-a"), String("--filter"), String("label=loom.user"), String("--format"), String(#"{{.Names}}"#)]).output() {
+        let listed = match self.command().args([String("ps"), String("-a"), String("--filter"), String("label=loom.user"), String("--format"), String(#"{{.Names}}"#)]).output() {
             ok(o) => o.text(),
             err(_) => return List<String>(),
         }
@@ -652,7 +722,7 @@ impl Sandboxes {
         if names.len() == 0 { return names }
         var args: List<String> = [String("container"), String("inspect"), String("--format"), String(#"{{.Name}} {{.Image}}"#)]
         args.extend(names)
-        return match Command.new(self.runtime.copy()).args(args).output() {
+        return match self.command().args(args).output() {
             ok(o) => stale(o.text(), id),
             err(_) => List<String>(),
         }
@@ -668,7 +738,7 @@ impl Sandboxes {
         if user.len() == 0 or user.contains("/") or user.contains(".") { return }
         let docker = self.runtime == "docker"
         var boxes: List<String> = [name(user.copy())]
-        match Command.new(self.runtime.copy()).args([String("ps"), String("-a"), String("--filter"), "label=loom.user={user}", String("--format"), String(#"{{.Names}}"#)]).output() {
+        match self.command().args([String("ps"), String("-a"), String("--filter"), "label=loom.user={user}", String("--format"), String(#"{{.Names}}"#)]).output() {
             ok(out) => {
                 for line in out.text().split("\n") {
                     let n = line.trim().copy()
@@ -679,7 +749,7 @@ impl Sandboxes {
         }
         for box in boxes {
             let stop: List<String> = if docker { [String("rm"), String("-f"), box.copy()] } else { [String("rm"), String("-f"), String("-t"), String("0"), box.copy()] }
-            match Command.new(self.runtime.copy()).args(stop).output() {
+            match self.command().args(stop).output() {
                 ok(_) => {},
                 err(e) => eprintln("loom: removing a sandbox: {e}"),
             }
@@ -698,7 +768,7 @@ impl Sandboxes {
                 err(_) => {},
             }
         }
-        let removing = if docker { Command.new(String("rm")).args([String("-rf"), String("--"), home.copy()]) } else { Command.new(self.runtime.copy()).args([String("unshare"), String("rm"), String("-rf"), String("--"), home.copy()]) }
+        let removing = if docker { Command.new(String("rm")).args([String("-rf"), String("--"), home.copy()]) } else { self.command().args([String("unshare"), String("rm"), String("-rf"), String("--"), home.copy()]) }
         match removing.output() {
             ok(out) => if not out.status.success() { eprintln("loom: removing {home}: {out.error_text().trim()}") },
             err(e) => eprintln("loom: removing {home}: {e}"),
@@ -710,7 +780,7 @@ impl Sandboxes {
     // agent put there could lead it to the instance's own files.
     pub fn write(self, place: Place, path: String, data: List<u8>) ! Error {
         let script = String(#"mkdir -p -- "$(dirname -- "$1")" && cat > "$1""#)
-        let out = try Command.new(self.runtime.copy()).args([String("exec"), String("-i"), place.name(), String("sh"), String("-c"), script, String("loom"), path.copy()]).input(data).output()
+        let out = try self.command().args([String("exec"), String("-i"), place.name(), String("sh"), String("-c"), script, String("loom"), path.copy()]).input(data).output()
         if not out.status.success() { fail "writing {path} in the sandbox didn't work: {out.error_text().trim()}" }
     }
 
@@ -719,7 +789,7 @@ impl Sandboxes {
     // takes apart, rather than an exec for each file, which took 50-150 ms each.
     pub fn write_all(self, place: Place, dirs: List<String>, files: List<(String, List<u8>)>) ! Error {
         if dirs.len() == 0 and files.len() == 0 { return }
-        let out = try Command.new(self.runtime.copy()).args(write_all_args(place.name(), dirs)).input(archive(files)).output()
+        let out = try self.command().args(write_all_args(place.name(), dirs)).input(archive(files)).output()
         if not out.status.success() { fail "writing in the sandbox didn't work: {out.error_text().trim()}" }
     }
 
@@ -746,7 +816,7 @@ impl Sandboxes {
         var args: List<String> = [String("exec")]
         if input { args.push(String("-i")) }
         args.extend([place.name(), String("sh"), String("-c"), String(script), String("loom"), folder])
-        return Command.new(self.runtime.copy()).args(args)
+        return self.command().args(args)
     }
 
     // Removes the file `path` in `place`'s sandbox, or the folder, if it's empty.
@@ -761,7 +831,7 @@ impl Sandboxes {
     // The file at `path` as `place`'s sandbox sees it, for a file its agent
     // sends: read in the sandbox, so a link can't lead to the instance's own files.
     pub fn read(self, place: Place, path: String) -> List<u8>? {
-        let out = match Command.new(self.runtime.copy()).args([String("exec"), place.name(), String("cat"), String("--"), path.copy()]).output() {
+        let out = match self.command().args([String("exec"), place.name(), String("cat"), String("--"), path.copy()]).output() {
             ok(o) => o,
             err(_) => return none,
         }
@@ -770,7 +840,7 @@ impl Sandboxes {
     }
 
     fn run(self, args: List<String>) ! Error {
-        let out = try Command.new(self.runtime.copy()).args(args.copy()).output()
+        let out = try self.command().args(args.copy()).output()
         if not out.status.success() { fail "{self.runtime} {args.join(" ")} didn't work: {out.error_text().trim()}" }
     }
 }

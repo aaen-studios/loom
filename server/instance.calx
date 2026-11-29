@@ -2850,6 +2850,7 @@ impl Instance {
         try fs.make_dir_all(root.copy())
         i.boxes = some(sandbox.Sandboxes { runtime: runtime.copy(), image: if image.len() > 0 { image.copy() } else { sandbox.image_for(i.version.copy()) }, root: root, acp: acp_folder, gate_host: host.copy(), gate: port })
         println("loom: the agents of everyone but the owner run in sandboxes, which reach loom's tools at {host}:{port}")
+        if let b = i.boxes.copy() { b.fresh_namespace() }
         i.refresh_boxes()
     }
 
@@ -2875,6 +2876,22 @@ impl Instance {
         let said = i.boxes_pulled.next() else return
         let b = i.boxes.copy() else return
         if said.len() > 0 {
+            // With no image of this version here, the newest release's is better than
+            // none: its `loom mcp` may be older, but agents start (LOO-468).
+            if b.image_id() == none and b.image != sandbox.IMAGE {
+                var newest = b.copy()
+                newest.image = String(sandbox.IMAGE)
+                eprintln("loom: {b.image} couldn't be fetched, so the sandboxes run {sandbox.IMAGE} until loom starts again: {said}")
+                i.boxes = some(newest.copy())
+                if newest.image_id() == none {
+                    sandbox.pull_on_thread(newest, i.boxes_pulled.sender())
+                    return
+                }
+                let id = newest.image_id() else return
+                i.stale_boxes = newest.stale_boxes(id)
+                i.drop_stale_boxes()
+                return
+            }
             eprintln("loom: {b.image} couldn't be fetched, so the sandboxes stay on the image they have until loom starts again: {said}")
             return
         }
@@ -17706,6 +17723,13 @@ impl Instance {
             // Its questions go after all of it, whenever the agent made them.
             for b in r.ending {
                 blocks.push(Obj.new().s("kind", b.kind.copy()).j("card", b.card.copy()).done())
+            }
+            // Why a turn failed or hit a limit goes at its end, as loom's own line, so
+            // the chat says it, not only the run's event (LOO-468).
+            if status == "failed" or status == "limit" {
+                if let reason = error.copy() {
+                    if reason.trim().len() > 0 { blocks.push(Obj.new().s("kind", String("notice")).s("text", reason.trim().copy()).done()) }
+                }
             }
             var o = Obj.new().s("id", r.message.copy()).s("conversation", r.conversation.copy()).s("role", String("agent")).s("agent", r.agent.copy()).s("run", r.id.copy()).i("at", now()).s("status", status.copy()).j("blocks", Json.Array(blocks.copy()))
             if sources.len() > 0 { o = o.j("sources", Json.Array(sources)) }

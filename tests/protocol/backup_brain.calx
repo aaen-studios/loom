@@ -115,9 +115,15 @@ fn run(i: Instance) ! Error {
     // --- No backup: the turn fails as before ---
     let solo_id = try agent(mut app, "q_10", Obj.new().s("name", String("Solo")).s("acp_agent", String("limited")).s("backup", String("none")).s("instructions", String("You are a test.")).done())
     let solo_chat = try chat(mut app, "q_11", solo_id)
-    _ = try say(mut app, solo_chat.copy(), "m_6", "hello")
+    let failed_reply = try say(mut app, solo_chat.copy(), "m_6", "hello")
     let failed = try app.until("event", "run.finished")
-    try check(str_at(failed.copy(), "status") == some(String("failed")) and (str_at(failed, "error") ?? String()).contains("usage limit"), "an agent whose backup is none fails the turn, saying why")
+    let why = str_at(failed.copy(), "error") ?? String()
+    try check(str_at(failed, "status") == some(String("failed")) and why.contains("usage limit"), "an agent whose backup is none fails the turn, saying why")
+    var last_block = Json.Null
+    if let Json.Array(bs) = at(failed_reply, "blocks") {
+        if bs.len() > 0 { last_block = bs[bs.len() - 1].copy() }
+    }
+    try check(str_at(last_block.copy(), "kind") == some(String("notice")) and str_at(last_block, "text") == some(why.trim().copy()), "and its reply in the chat ends with why")
 
     // --- It doesn't start: its own backup takes the turn ---
     let fragile_id = try agent(mut app, "q_12", Obj.new().s("name", String("Fragile")).s("acp_agent", String("broken")).s("backup", String("spare")).s("instructions", String("You are a test.")).done())
