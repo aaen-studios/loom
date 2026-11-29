@@ -1055,7 +1055,7 @@ struct Reply: View {
 
     private func sourcesAt(_ laid: [Part]) -> Int? {
         for part in laid.reversed() {
-            if case .words(let run) = part { return run.last }
+            if let last = part.words(message).last { return last }
         }
         return nil
     }
@@ -1064,37 +1064,16 @@ struct Reply: View {
     private func part(_ part: Part, onTheWay: Bool) -> some View {
         switch part {
         case .words(let run):
-            ForEach(run, id: \.self) { i in
-                let b = message.blocks[i]
-                // Only the last block grows while a reply is written.
-                let live = message.live && i == message.blocks.count - 1
-                if onTheWay {
-                    // What it said on its way to the answer: smaller and quieter, never a
-                    // bubble, so it doesn't read as a message.
-                    MarkdownView(withCardPills(session.model.replyWords(message, b.text), message.cards), font: Fonts.small, ink: P.ink2, live: live, links: links)
-                } else if replies == Prefs.bubbles {
-                    // Grey, never the agent's colour, which is the person's: its corner by
-                    // the thread small, as a speech bubble's tail.
-                    let bubble = MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links)
-                        .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
-                        .padding(.horizontal, Tokens.Space.l)
-                        .padding(.vertical, Tokens.Space.s + 3)
-                        .background(P.bubble, in: UnevenRoundedRectangle(topLeadingRadius: Tokens.Radius.bubbleJoined, bottomLeadingRadius: Tokens.Radius.bubble, bottomTrailingRadius: Tokens.Radius.bubble, topTrailingRadius: Tokens.Radius.bubble, style: .continuous))
-                    if i == sourcesAt {
-                        // Its sources on a tab hanging from its bottom-left corner, tucked
-                        // under it.
-                        ZStack(alignment: .bottomLeading) {
-                            SourcesTab(message: message).padding(.leading, 14)
-                            bubble.padding(.bottom, SourcesTab.hang)
-                        }
-                    } else {
-                        bubble
-                    }
-                } else {
-                    MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links)
-                        .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
-                    if i == sourcesAt { SourcesTab(message: message) }
+            words(run, onTheWay: onTheWay)
+        case .held(let run):
+            held(run)
+        case .beside(let item, let run):
+            // On a phone, over the words it's beside, as wide as it would be beside them.
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                if let f = message.blocks[item].file {
+                    FileView(file: f).frame(maxWidth: besideWidth, alignment: .leading)
                 }
+                words(run, onTheWay: onTheWay)
             }
         case .tools where pin != nil, .fold where pin != nil:
             EmptyView()
@@ -1125,6 +1104,84 @@ struct Reply: View {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                     AnyView(self.part(step, onTheWay: true))
                 }
+            }
+        }
+    }
+
+    /// How wide a page or a file the agent placed beside words is at most, as on the
+    /// desktop (PLAN.md, "Where things go in a reply").
+    private let besideWidth: CGFloat = 320
+
+    /// Words with pages or files placed inside them (PLAN.md, "Where things go in a
+    /// reply"): one bubble the reply's width, holding them in order, a page in it with its
+    /// own thin edge and rounded corners. Its sources under it.
+    @ViewBuilder
+    private func held(_ run: [Int]) -> some View {
+        let inside = VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            ForEach(run, id: \.self) { i in
+                let b = message.blocks[i]
+                if let f = b.file {
+                    if f.isPage {
+                        FileView(file: f)
+                            .padding(2)
+                            .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).stroke(P.line, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+                    } else {
+                        FileView(file: f)
+                    }
+                } else {
+                    MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: message.live && i == message.blocks.count - 1, links: links)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            if replies == Prefs.bubbles {
+                inside
+                    .padding(.horizontal, Tokens.Space.l)
+                    .padding(.vertical, Tokens.Space.s + 3)
+                    .background(P.bubble, in: UnevenRoundedRectangle(topLeadingRadius: Tokens.Radius.bubbleJoined, bottomLeadingRadius: Tokens.Radius.bubble, bottomTrailingRadius: Tokens.Radius.bubble, topTrailingRadius: Tokens.Radius.bubble, style: .continuous))
+            } else {
+                inside
+            }
+            if run.contains(where: { $0 == sourcesAt }) { SourcesTab(message: message) }
+        }
+    }
+
+    /// Words one after another, a bubble each, or on the way to the answer, quieter.
+    @ViewBuilder
+    private func words(_ run: [Int], onTheWay: Bool) -> some View {
+        ForEach(run, id: \.self) { i in
+            let b = message.blocks[i]
+            // Only the last block grows while a reply is written.
+            let live = message.live && i == message.blocks.count - 1
+            if onTheWay {
+                // What it said on its way to the answer: smaller and quieter, never a
+                // bubble, so it doesn't read as a message.
+                MarkdownView(withCardPills(session.model.replyWords(message, b.text), message.cards), font: Fonts.small, ink: P.ink2, live: live, links: links)
+            } else if replies == Prefs.bubbles {
+                // Grey, never the agent's colour, which is the person's: its corner by
+                // the thread small, as a speech bubble's tail.
+                let bubble = MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links)
+                    .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
+                    .padding(.horizontal, Tokens.Space.l)
+                    .padding(.vertical, Tokens.Space.s + 3)
+                    .background(P.bubble, in: UnevenRoundedRectangle(topLeadingRadius: Tokens.Radius.bubbleJoined, bottomLeadingRadius: Tokens.Radius.bubble, bottomTrailingRadius: Tokens.Radius.bubble, topTrailingRadius: Tokens.Radius.bubble, style: .continuous))
+                if i == sourcesAt {
+                    // Its sources on a tab hanging from its bottom-left corner, tucked
+                    // under it.
+                    ZStack(alignment: .bottomLeading) {
+                        SourcesTab(message: message).padding(.leading, 14)
+                        bubble.padding(.bottom, SourcesTab.hang)
+                    }
+                } else {
+                    bubble
+                }
+            } else {
+                MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links)
+                    .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
+                if i == sourcesAt { SourcesTab(message: message) }
             }
         }
     }

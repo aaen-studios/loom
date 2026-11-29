@@ -480,6 +480,11 @@ struct Block: Equatable, Sendable {
     var card: Card?
     /// A watch's line, a `loom` message's `update` block (Watches.swift).
     var update: WatchLine?
+    /// How a page or a file the agent placed sits among its words (protocol.md, "Where
+    /// things go in a reply").
+    var fit: Fit = .across
+    /// Words that are a piece of the answer, cut around what the agent placed in it.
+    var answer = false
 
     static func text(_ kind: String, _ text: String) -> Block {
         Block(kind: kind, text: text, call: nil, file: nil)
@@ -495,9 +500,18 @@ struct Block: Equatable, Sendable {
             plan: b["entries"].array.map { PlanEntry(content: $0["content"].text, status: $0["status"].text) },
             parent: b["parent"].string,
             card: kind == "card" ? Card(b["card"]) : nil,
-            update: kind == "update" ? WatchLine(b) : nil
+            update: kind == "update" ? WatchLine(b) : nil,
+            fit: Fit(rawValue: b["fit"].text) ?? .across,
+            answer: b["answer"].bool == true
         )
     }
+}
+
+/// How a page or a file the agent placed sits among its words (PLAN.md, "Where things go
+/// in a reply"): across the reply, outside them; inside their bubble; or beside them,
+/// which on a phone is over them.
+enum Fit: String, Equatable, Sendable {
+    case across, inside, beside
 }
 
 /// A header or environment variable of an MCP server an agent proposed: its text, or the
@@ -1158,7 +1172,8 @@ func tookSteps(_ n: Int) -> String {
 func stepCount(_ parts: [Part]) -> Int {
     parts.reduce(0) { n, p in
         switch p {
-        case .words(let run), .tools(let run), .pictures(let run): return n + run.count
+        case .words(let run), .tools(let run), .pictures(let run), .held(let run): return n + run.count
+        case .beside(_, let words): return n + words.count + 1
         case .block: return n + 1
         case .fold(_, _, let inner): return n + stepCount(inner)
         }
@@ -1201,10 +1216,23 @@ enum Part: Equatable, Sendable {
     case block(Int)
     /// Two or more pictures next to each other, drawn as one fan the viewer opens.
     case pictures([Int])
+    /// Words with pages or files placed inside them, in order: one bubble holding them.
+    case held([Int])
+    /// A page or a file placed beside words, and those words: over them, on a phone.
+    case beside(item: Int, words: [Int])
     /// The turn's steps, folded under one quiet line that opens to show them. While the
     /// turn runs (`working`), the line is the step it's on, and it's there even with no
     /// steps yet. Once it's done, it says how many.
     case fold(words: String, working: Bool, parts: [Part])
+
+    /// The words in it, as desktop/src/model.rs's `Part::words`.
+    func words(_ m: Message) -> [Int] {
+        switch self {
+        case .words(let run), .beside(_, let run): return run
+        case .held(let run): return run.filter { m.blocks[$0].kind == "text" }
+        default: return []
+        }
+    }
 }
 
 /// How a reply reads: one answer at the end (PLAN.md, "One answer at the end"), as
@@ -1239,7 +1267,7 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
     // words still coming don't show and then fold away.
     func stays(_ i: Int) -> Bool {
         switch m.blocks[i].kind {
-        case "text": return i == answer || (asks(m.blocks[i].text) && (!m.live || i + 1 < n))
+        case "text": return i == answer || (m.blocks[i].answer && !m.live) || (asks(m.blocks[i].text) && (!m.live || i + 1 < n))
         case "thought", "tool": return false
         default: return true
         }
@@ -1270,11 +1298,25 @@ private func asks(_ text: String) -> Bool {
 
 /// The blocks `shown`, in order, with words next to each other as one group, tool calls
 /// next to each other as one run, and two or more pictures next to each other as one
-/// fan.
+/// fan. Words with pages or files placed `inside` them are one bubble holding them all,
+/// and one placed `beside` words goes with those after it, or else those before it, as
+/// desktop/src/model.rs's `lay_out` (PLAN.md, "Where things go in a reply").
 private func layOut(_ m: Message, _ shown: [Int]) -> [Part] {
-    func picture(_ i: Int) -> Bool { m.blocks[i].file?.isImage == true }
+    func fit(_ i: Int) -> Fit { m.blocks[i].file == nil ? .across : m.blocks[i].fit }
+    func picture(_ i: Int) -> Bool { fit(i) == .across && m.blocks[i].file?.isImage == true }
     var out: [Part] = []
     for i in shown {
+        if fit(i) == .inside {
+            switch out.last {
+            case .held(let run)?, .words(let run)?: out[out.count - 1] = .held(run + [i])
+            default: out.append(.held([i]))
+            }
+            continue
+        }
+        if m.blocks[i].kind == "text", case .held(let run)? = out.last {
+            out[out.count - 1] = .held(run + [i])
+            continue
+        }
         if picture(i) {
             if case .pictures(let run)? = out.last {
                 out[out.count - 1] = .pictures(run + [i])
@@ -1296,7 +1338,33 @@ private func layOut(_ m: Message, _ shown: [Int]) -> [Part] {
         default: out.append(.block(i))
         }
     }
-    return out
+    // Pages or files inside no words are each on their own, as across.
+    let held = out.flatMap { part -> [Part] in
+        if case .held(let run) = part, !run.contains(where: { m.blocks[$0].kind == "text" }) {
+            return run.map { .block($0) }
+        }
+        return [part]
+    }
+    // One beside words goes with those after it, or else before it.
+    var placed: [Part] = []
+    var k = 0
+    while k < held.count {
+        let part = held[k]
+        k += 1
+        guard case .block(let item) = part, fit(item) == .beside else {
+            placed.append(part)
+            continue
+        }
+        if k < held.count, case .words(let words) = held[k] {
+            placed.append(.beside(item: item, words: words))
+            k += 1
+        } else if case .words(let words)? = placed.last {
+            placed[placed.count - 1] = .beside(item: item, words: words)
+        } else {
+            placed.append(part)
+        }
+    }
+    return placed
 }
 
 /// A person's message's files as they're drawn, above its words, as

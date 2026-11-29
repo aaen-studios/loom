@@ -1,0 +1,133 @@
+module tests.protocol.placing
+
+// Where things go in a reply (PLAN.md, "Where things go in a reply"): a page,
+// a file or a card an agent places at the `start` of its reply goes before the
+// rest, one at the `end` after all it says, and one whose marker, [[name]], is
+// on a line of its own in its answer goes there, the answer cut around it, each
+// part marked as the answer. A page or file `inside` or `beside` its words says
+// so in its block, and a bad place or fit is refused.
+//
+//     calx tests/protocol/placing.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, bool_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+// The agent's next reply in `conversation`.
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// The message's blocks as one line each: a text's words (with * when it's marked
+// as the answer), a file's name (with its fit), a card's id; tool calls left out.
+fn shape(m: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            let kind = str_at(b.copy(), "kind") ?? String()
+            if kind == "text" {
+                let mark = if bool_at(b.copy(), "answer") == some(true) { "*" } else { "" }
+                out.push("text{mark} {str_at(b, "text") ?? String()}")
+            } else if kind == "file" {
+                let fit = if let f = str_at(b.copy(), "fit") { "/{f}" } else { String() }
+                out.push("file {str_at(b, "name") ?? String()}{fit}")
+            } else if kind == "card" {
+                out.push("card {str_at(at(b, "card"), "id") ?? String()}")
+            }
+        }
+    }
+    return out
+}
+
+// Whether any block of the message still has its place or name for the instance.
+fn told_too_much(m: Json) -> bool {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if at(b.copy(), "place") != Json.Null or at(b, "name_in_reply") != Json.Null { return true }
+        }
+    }
+    return false
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Placer")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let mine = (try fs.absolute("{i.data}/agents/{agent}")).replace("\\", "/")
+    try fs.make_dir_all(mine.copy())
+
+    // --- start, end, a marker, and the fits ---
+    let steps = [
+        "/picture {mine}/photo.png 40 30",
+        "/write {mine}/trip.ics BEGIN:VCALENDAR",
+        "/mcp attach_files \{\"paths\":[\"photo.png\"],\"place\":\"start\"\}",
+        "/mcp html_render \{\"html\":\"<p>Rain on Friday</p>\",\"title\":\"Voss weather\",\"fit\":\"inside\"\}",
+        "/mcp attach_files \{\"paths\":[\"trip.ics\"],\"place\":\"end\",\"fit\":\"beside\"\}",
+        "/say A weekend that works.\\n\\n[[voss-weather]]\\n\\nSaturday looks dry.\\n[[nothing]]",
+    ]
+    let placed = try say(mut app, chat.copy(), "m_1", steps.join("\n"))
+    let got = shape(placed.copy())
+    try see(got.len() >= 5 and got[0] == "file photo.png", "a file placed at the start goes before the rest", got.join(" | "))
+    let n = got.len()
+    try see(got[n - 4].starts_with("text* ") and got[n - 4].ends_with("A weekend that works.") and got[n - 3] == "file Voss weather.html/inside" and got[n - 2] == "text* Saturday looks dry.", "a page goes at its marker in the answer, the answer cut around it and marked, with its fit", got.join(" | "))
+    try check(got[n - 1] == "file trip.ics/beside", "one placed at the end goes after all the reply says")
+    try check(not got.join("\n").contains("[[nothing]]"), "a marker that names nothing comes out of the words")
+    try check(not told_too_much(placed.copy()), "and no block keeps its place or name")
+    let said = reply_text(placed)
+    try check(said.contains("[[photo.png]]") and said.contains("[[voss-weather]]"), "each tool's result gives the marker's name")
+
+    // --- A card at a marker, and one at the start ---
+    let facts = "\{\"type\":\"facts\",\"items\":[\{\"label\":\"Train\",\"value\":\"08:25\"\}]\}"
+    let progress = "\{\"type\":\"progress\",\"label\":\"Packing\",\"value\":0.5,\"place\":\"start\"\}"
+    let carded = try say(mut app, chat.copy(), "m_2", "/mcp show_card {facts}\n/mcp show_card {progress}\n/say One.\\n[[card_1]]\\nTwo.")
+    let cards_got = shape(carded)
+    let m = cards_got.len()
+    try see(m >= 4 and cards_got[0] == "card card_2", "a card placed at the start goes first", cards_got.join(" | "))
+    try see(cards_got[m - 3].starts_with("text* ") and cards_got[m - 3].ends_with("One.") and cards_got[m - 2] == "card card_1" and cards_got[m - 1] == "text* Two.", "a card goes at the marker of its id", cards_got.join(" | "))
+
+    // --- Nothing placed: as before ---
+    let plain = try say(mut app, chat.copy(), "m_3", "/mcp attach_files \{\"paths\":[\"photo.png\"]\}\n/say Here it is.")
+    let plain_got = shape(plain)
+    try see(plain_got[plain_got.len() - 2] == "file photo.png" and plain_got[plain_got.len() - 1].starts_with("text attach_files") and plain_got[plain_got.len() - 1].ends_with("Here it is."), "a file not placed goes after what was said so far, the answer whole", plain_got.join(" | "))
+
+    // --- Bad places and fits ---
+    let bad = reply_text(try say(mut app, chat.copy(), "m_4", String(#"/mcp attach_files {"paths":["photo.png"],"place":"top"}"#)))
+    try see(bad.starts_with("attach_files failed: place is \"top\""), "a place there isn't is refused", bad.copy())
+    let bad_fit = reply_text(try say(mut app, chat.copy(), "m_5", String(#"/mcp html_render {"html":"<p>x</p>","title":"x","fit":"float"}"#)))
+    try see(bad_fit.starts_with("html_render failed: fit is \"float\""), "and so is a fit", bad_fit.copy())
+    let bad_card = reply_text(try say(mut app, chat.copy(), "m_6", String(#"/mcp show_card {"type":"facts","items":[],"place":"top"}"#)))
+    try check(bad_card.starts_with("show_card failed: place is \"top\""), "and a card's place")
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nplacing: all good")
+}
+
+// `check`, saying what was found when it fails.
+fn see(passed: bool, what: str, found: String) ! Error {
+    if not passed { eprintln("found: {found}") }
+    try check(passed, what)
+}

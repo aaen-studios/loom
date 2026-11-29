@@ -79,6 +79,37 @@ import Testing
         #expect(parts(m, tools: []) == [.words([0]), .pictures([1, 2, 3])])
     }
 
+    /// A file block as a finished reply has it, placed with `fit`, and a piece of the
+    /// answer cut around what's placed in it (PLAN.md, "Where things go in a reply").
+    func fitted(_ name: String, _ fit: Fit, mime: String = "image/png") -> Block {
+        var b = picture(name, mime: mime)
+        b.fit = fit
+        return b
+    }
+
+    func piece(_ text: String) -> Block {
+        var b = Block.text("text", text)
+        b.answer = true
+        return b
+    }
+
+    @Test func placedFilesSitInsideOrBesideTheWords() {
+        var m = reply([piece("A weekend that works."), fitted("Voss weather.html", .inside, mime: "text/html"), piece("Saturday looks dry."), fitted("voss.png", .beside), piece("Sunday rains.")])
+        #expect(parts(m, tools: []) == [.held([0, 1, 2]), .beside(item: 3, words: [4])])
+        #expect(parts(m, tools: [])[0].words(m) == [0, 2])
+        // With no words after it, beside those before it.
+        m.blocks = [piece("One."), piece("Two."), fitted("a.png", .beside)]
+        #expect(parts(m, tools: []) == [.beside(item: 2, words: [0, 1])])
+        // Inside or beside no words at all, it's on its own, as one across is.
+        m.blocks = [fitted("p.html", .inside, mime: "text/html"), fitted("a.png", .beside)]
+        #expect(parts(m, tools: []) == [.block(0), .block(1)])
+        // Pictures inside or beside words aren't in a fan with those across.
+        m.blocks = [picture("a"), fitted("b", .inside), picture("c")]
+        #expect(parts(m, tools: []) == [.block(0), .block(1), .block(2)])
+        #expect(Block.of(["kind": "file", "file": "aa", "name": "a.png", "mime": "image/png", "fit": "beside"]).fit == .beside)
+        #expect(Block.of(["kind": "text", "text": "One.", "answer": true]).answer)
+    }
+
     @Test func aPersonsFilesGoAboveTheirWordsWithPicturesAsOneFan() {
         let m = Message(id: "m_2", role: "person", at: 0, blocks: [picture("notes.pdf", mime: "application/pdf"), picture("a"), .text("text", "These?"), picture("b")])
         #expect(fileParts(m) == [.pictures([1, 3]), .block(0)])
