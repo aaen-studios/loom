@@ -167,7 +167,7 @@ fn mounts(runtime: own String, box: own String) -> String ! Error {
     return "{out.text().trim()} "
 }
 
-// A private agent (PLAN.md, "Private agents"): one of hers runs in a sandbox of
+// A secluded agent (PLAN.md, "Secluded agents"): one of hers runs in a sandbox of
 // its own, which sees only its own folder, beside hers, and acp/, so it reaches
 // none of her folder, and her other agents none of its. Its instructions, her
 // skills and what it writes are in its folder, and a file it links to is read
@@ -184,8 +184,8 @@ fn private_agent(runtime: String, ann: mut Session, data: String, ann_id: String
     try ann.send(Obj.new().s("t", String("send")).s("cid", String("m_30")).s("conversation", chat.copy()).s("text", steps).done())
     let reply = try ann.reply()
     let said = reply_text(reply.copy())
-    println("      the private agent said: {said}")
-    try check(said.contains("HOME={mine}") and said.contains("remember"), "a private agent's home is its own folder, beside hers, with loom's tools through the gate")
+    println("      the secluded agent said: {said}")
+    try check(said.contains("HOME={mine}") and said.contains("remember"), "a secluded agent's home is its own folder, beside hers, with loom's tools through the gate")
     let box = "loom-{ann_id}-{kept}"
     let seen = try mounts(runtime.copy(), box.copy())
     println("      its sandbox sees: {seen}")
@@ -227,7 +227,7 @@ fn private_agent(runtime: String, ann: mut Session, data: String, ann_id: String
 // What the instance says of an agent while its files move.
 const MOVING: str = "Its files are moving; try again in a moment."
 
-// An agent of hers made private takes its files with it (PLAN.md, "Private agents"):
+// An agent of hers made secluded takes its files with it (PLAN.md, "Secluded agents"):
 // what its folder in hers held goes to its own folder beside hers, out of her other
 // agents' reach, and back when it's made normal again. Links her sandbox put in its
 // folder aren't followed or moved: one to a file of the instance's, one to her shared
@@ -250,7 +250,7 @@ fn moving_files(runtime: String, ann: mut Session, data: String, ann_id: String)
     // Enough that the move takes a moment, which the instance goes on through.
     try sh(runtime.copy(), [String("exec"), "loom-{ann_id}", String("dd"), String("if=/dev/zero"), "of={old}/big.bin", String("bs=1M"), String("count=64"), String("status=none")])
 
-    // Made private, it moves on a thread of its own: a message meanwhile, and another
+    // Made secluded, it moves on a thread of its own: a message meanwhile, and another
     // change to it, are refused, saying why, and the change is answered once its files
     // are there.
     try ann.send(Obj.new().s("t", String("cmd")).s("id", String("q_42")).s("name", String("agent.update")).j("args", Obj.new().s("agent", id.copy()).b("private", true).done()).done())
@@ -389,16 +389,16 @@ fn run(runtime: String) ! Error {
     try check(owner_box.status.success(), "in the owner's sandbox")
 
     // Private is a fresh start the computer keeps too (LOO-462): an agent of the
-    // owner's made private is isolated, in a sandbox of its own, and made normal
+    // owner's made secluded is isolated, in a sandbox of its own, and made normal
     // again, it's taken back out.
     let plain_made = try owner.cmd("q_6p", "agent.create", Obj.new().s("name", String("Plain")).s("acp_agent", String("boxed")).s("instructions", String("")).b("code_mode", false).done())
     let plain = str_at(at(at(plain_made, "value"), "agent"), "id") ?? String()
     let made_private = at(at(try owner.cmd("q_6q", "agent.update", Obj.new().s("agent", plain.copy()).b("private", true).done()), "value"), "agent")
-    try check(bool_at(made_private, "isolated") == some(true), "an agent of the owner's made private is isolated with it")
+    try check(bool_at(made_private, "isolated") == some(true), "an agent of the owner's made secluded is isolated with it")
     let made_normal = at(at(try owner.cmd("q_6r", "agent.update", Obj.new().s("agent", plain.copy()).b("private", false).done()), "value"), "agent")
     try check(bool_at(made_normal, "isolated") == some(false), "and made normal again, it isn't")
     let pickle_made = at(at(try owner.cmd("q_6s", "agent.create", Obj.new().s("name", String("Pickle")).s("acp_agent", String("boxed")).s("instructions", String("")).b("code_mode", false).b("private", true).done()), "value"), "agent")
-    try check(bool_at(pickle_made, "isolated") == some(true), "and one made private is isolated from the start")
+    try check(bool_at(pickle_made, "isolated") == some(true), "and one made secluded is isolated from the start")
 
     // An update: the instance starts again as a newer loom, whose image is another.
     // The sandboxes made from the older one's go, so their loom mcp and loom egress

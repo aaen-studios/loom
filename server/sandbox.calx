@@ -23,10 +23,10 @@ module server.sandbox
 // egress.calx) passes loom's tools on to the gate and lets out only what the
 // agent's list lets. Its HTTP_PROXY and HTTPS_PROXY name the egress.
 //
-// A private agent has a container of its own too, `loom-<user>-<agent>`, which
+// A secluded agent has a container of its own too, `loom-<user>-<agent>`, which
 // sees only that agent's own folder, `sandboxes/<user>.private/<agent>`, and
 // `acp/`: none of its person's folder, so neither it nor their other agents
-// reach the other's files (PLAN.md, "Private agents"). Its network is the
+// reach the other's files (PLAN.md, "Secluded agents"). Its network is the
 // person's sandbox's, or none but its egress, as any agent's is.
 //
 // Each has at most 2 GB of memory, two CPUs and 512 processes, and its own
@@ -110,7 +110,7 @@ pub struct Sandboxes {
 }
 
 // Which sandbox an agent runs in: its person's, or one of its own, for an
-// agent closed to the network or a private one (PLAN.md, "Private agents").
+// agent closed to the network or a private one (PLAN.md, "Secluded agents").
 pub struct Place {
     pub user: String
     pub agent: String    // the agent whose own sandbox it is, or "" for the person's
@@ -515,7 +515,7 @@ impl Sandboxes {
         return "{self.root}/{user}"
     }
 
-    // Where `user`'s private agent `agent` has its folder, which its own sandbox
+    // Where `user`'s secluded agent `agent` has its folder, which its own sandbox
     // sees: beside its person's folder, not in it, since their other agents see
     // theirs, and a link one of them put at its path would have its sandbox
     // mount wherever the link led. No user's id has a dot in it.
@@ -524,7 +524,7 @@ impl Sandboxes {
     }
 
     // The one folder `place`'s sandbox sees of the person's, besides acp/: its
-    // private agent's own, or else its person's.
+    // secluded agent's own, or else its person's.
     pub fn seen(self, place: Place) -> String {
         if place.private and place.its_own() { return self.private_folder(place.user.copy(), place.agent.copy()) }
         return self.home(place.user.copy())
@@ -542,7 +542,7 @@ impl Sandboxes {
         let label = if closed { String(CLOSED) } else { self.gate_url() }
         let runs_as = String(RUNS_AS)
         // Made for a gate somewhere else, seeing another folder (an agent's own
-        // that was made private, or normal again), or by a loom whose sandboxes ran
+        // that was made secluded, or normal again), or by a loom whose sandboxes ran
         // as another user: made again, keeping the folders.
         let looked = try self.command().args([String("inspect"), String("--format"), String(#"{{.State.Running}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.sees"}} {{index .Config.Labels "loom.runs"}}"#), box.copy()]).output()
         if looked.status.success() {
@@ -794,8 +794,8 @@ impl Sandboxes {
     }
 
     // Moves what an agent's folder holds from `from`, which `out`'s sandbox sees, to `to`,
-    // which `into`'s sees: as an agent made private goes from its person's folder to its
-    // own, and back (PLAN.md, "Private agents"). The instance touches neither folder
+    // which `into`'s sees: as an agent made secluded goes from its person's folder to its
+    // own, and back (PLAN.md, "Secluded agents"). The instance touches neither folder
     // itself, since the sandboxes can put links in them: tar in `out` reads the old one
     // without following a link at its path or in it, the instance passes on only its
     // folders and regular files (`only_files`), and tar in `into` writes them, so nothing

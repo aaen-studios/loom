@@ -37,8 +37,8 @@ struct Agent: Identifiable, Equatable, Sendable {
     /// person picked for it, by option id; the rest follow the defaults.
     var options: [ConfigOption] = []
     var config: [String: String] = [:]
-    /// Whether it's private: cut off from what the person's other agents share, and they
-    /// from it (PLAN.md, "Private agents"). A lock marks it in the list.
+    /// Whether it's secluded: cut off from what the person's other agents share, and they
+    /// from it (PLAN.md, "Secluded agents"). A lock marks it in the list.
     var isPrivate = false
     /// Whether it runs in a sandbox, as every member's agent does.
     var isolated = false
@@ -1701,8 +1701,8 @@ final class Model {
     var programTitles: [String: String] = [:]
     /// Whether the instance runs sandboxes, as `acp.list` says.
     var sandboxes = false
-    /// Whether the instance keeps a private agent to its own folder, so an agent can be
-    /// made private there (LOO-462), as `acp.list` says.
+    /// Whether the instance keeps a secluded agent to its own folder, so an agent can be
+    /// made secluded there (LOO-462), as `acp.list` says.
     var canPrivate = false
     private var programsWanted = false
     /// The selected agent's messages, oldest first, with the queued ones last.
@@ -3393,13 +3393,13 @@ final class Model {
         ["t": "cmd", "id": JSON(id("app.hide_agent")), "name": "agent.hide", "args": ["agent": JSON(agent), "hidden": JSON(hidden)]]
     }
 
-    /// What an agent made private loses, as Make private says before it does (LOO-462).
+    /// What an agent made secluded loses, as Make secluded says before it does (LOO-462).
     static let privateLoses = "It starts fresh, in a sandbox of its own: only its own folder and the internet. It loses your profile, skills, devices and connections, the shared notes, folder and tables, and messages with your other agents."
 
-    /// Why an agent can't be made private on this instance (LOO-462).
+    /// Why an agent can't be made secluded on this instance (LOO-462).
     static let privateNotHere = "This computer can't keep an agent to its own folder yet."
 
-    /// Makes an agent private, or normal again (PLAN.md, "Private agents"). Made
+    /// Makes an agent private, or normal again (PLAN.md, "Secluded agents"). Made
     /// private, the instance runs it in a sandbox of its own (LOO-462). It refuses one
     /// in a group chat, or where nothing keeps it to its own folder, and says why.
     func makePrivate(_ agent: String, _ on: Bool) -> JSON {

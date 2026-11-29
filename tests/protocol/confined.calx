@@ -1,6 +1,6 @@
 module tests.protocol.confined
 
-// A private agent on a desktop (PLAN.md, "Private agents", LOO-462): with no
+// A secluded agent on a desktop (PLAN.md, "Secluded agents", LOO-462): with no
 // sandboxes, the system confines it, an AppContainer on Windows, Seatbelt on
 // macOS and Landlock on Linux. It reads and writes only its own folder, runs the
 // system's programs and git, reaches the internet, and reaches loom's tools
@@ -55,7 +55,7 @@ fn run(i: Instance, scratch: String) ! Error {
     let made = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Pickle")).s("acp_agent", String("solo")).s("instructions", String("A fresh start.")).b("code_mode", false).b("private", true).done())
     let pickle = at(at(made, "value"), "agent")
     let id = str_at(pickle.copy(), "id") ?? String()
-    try check(bool_at(pickle, "private") == some(true), "Pickle is made private")
+    try check(bool_at(pickle, "private") == some(true), "Pickle is made secluded")
     var owner = String()
     if let Json.Array(people) = at(at(try app.cmd("q_3", "user.list", Obj.new().done()), "value"), "users") {
         for p in people { owner = str_at(p, "user") ?? owner }

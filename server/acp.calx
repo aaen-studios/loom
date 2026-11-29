@@ -126,7 +126,7 @@ fn confined_keeps() -> List<str> {
 // object of the environment variables it gets on top of the instance's. It
 // runs in a group of its own, so stopping it stops what it started too, and
 // `stopped` hears once a stop has ended them. With `jail`, it and what it starts
-// see only the folders that gives, as a private agent on a desktop does (LOO-462).
+// see only the folders that gives, as a secluded agent on a desktop does (LOO-462).
 pub fn start(agent: String, command: String, args: List<String>, env: Json, dir: String, jail: Confine?, lines: Sender<Line>, wake: LoopWaker, stopped: Sender<String>) -> To ! Error {
     var c = Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).own_group()
     // Confined, it gets none of the instance's environment, which is the person's,

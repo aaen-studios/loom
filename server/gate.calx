@@ -10,7 +10,7 @@ module server.gate
 // /api/mcp/sign_in, /api/mcp/icon and /api/mcp/listed, and for a routine's
 // script /api/mcp/state and /api/mcp/post. Everything else it
 // turns away, so a sandbox never reaches the instance's sign-in, its sessions
-// or its files. A private agent confined on a desktop (LOO-462) has a gate of
+// or its files. A secluded agent confined on a desktop (LOO-462) has a gate of
 // its own on a local socket, which only its confinement reaches, since on
 // Windows it can't reach 127.0.0.1.
 import std.http.{Header, Request, get, post}
@@ -62,16 +62,16 @@ pub fn start(host: String, port: u16, instance: u16) -> (Thread, Stop, u16) ! Er
 
 // Starts a gate for the instance on `instance` on the local socket `name`, which
 // only the confinement of the same name reaches (std.process's Confine): a
-// private agent's on a desktop. Gives its thread and what stops it.
+// secluded agent's on a desktop. Gives its thread and what stops it.
 pub fn start_local(name: String, instance: u16) -> (Thread, Stop) ! Error {
     var ready = Receiver<String>()
     var wakers = Receiver<Waker>()
     let stop = Receiver<bool>()
     let stop_to = stop.sender()
     let t = unsafe { Thread.spawn(Gate { host: String(), local: name.copy(), port: 0, instance: instance, ready: ready.sender(), wakers: wakers.sender(), stop: stop, calls: List<Call>(), asked: Map<i64, server.Request>(), next: 0 }) }
-    let said = unsafe { ready.wait_for(10000000000) } else { fail "the private agent's gate didn't start" }
-    if said.starts_with("error:") { fail "the private agent's gate can't listen: {said[6..]}" }
-    let w = wakers.next() else { fail "the private agent's gate can't be stopped" }
+    let said = unsafe { ready.wait_for(10000000000) } else { fail "the secluded agent's gate didn't start" }
+    if said.starts_with("error:") { fail "the secluded agent's gate can't listen: {said[6..]}" }
+    let w = wakers.next() else { fail "the secluded agent's gate can't be stopped" }
     return (t, Stop.new(stop_to, w))
 }
 
@@ -82,7 +82,7 @@ fn refuse(message: str) -> Response {
 impl Task for Gate {
     fn run(own self) {
         var g = self
-        // A private agent's, on its local socket: there's no other to try.
+        // A secluded agent's, on its local socket: there's no other to try.
         let local = g.local.len() > 0
         var listening = if local {
             match Server.listen_local(g.local.copy(), [g.local.copy()]) {

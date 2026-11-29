@@ -490,7 +490,7 @@ mod mac {
     /// Lets the web view reach no host over HTTP or WebSockets. WebKit checks this
     /// before every load, and before it connects to a link's host as it's clicked,
     /// which nothing else stops for this computer's addresses or its network's. It's
-    /// WebKit's private `_allowedNetworkHosts`, an empty set, so the panel doesn't open
+    /// WebKit's secluded `_allowedNetworkHosts`, an empty set, so the panel doesn't open
     /// when this macOS doesn't have it, or doesn't keep it.
     fn no_hosts(config: &WKWebViewConfiguration) -> Result<(), String> {
         const MISSING: &str = "this version of macOS can't keep a panel off the network";
