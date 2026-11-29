@@ -30,19 +30,6 @@ final class ChatUITests: XCTestCase {
         return XCTWaiter().wait(for: [says], timeout: timeout) == .completed
     }
 
-    private func shot(_ app: XCUIApplication, _ name: String) {
-        let picture = app.screenshot()
-        let a = XCTAttachment(screenshot: picture)
-        a.name = name
-        a.lifetime = .keepAlways
-        add(a)
-        if let dir = ProcessInfo.processInfo.environment["LOOM_UI_SHOTS"], !dir.isEmpty {
-            let file = URL(fileURLWithPath: dir).appendingPathComponent(name.replacingOccurrences(of: " ", with: "-") + ".png")
-            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            try? picture.pngRepresentation.write(to: file)
-        }
-    }
-
     /// Opens the emoji picker with the composer's smiley.
     private func openPicker(_ app: XCUIApplication) -> XCUIElement {
         smiley(app).tap()

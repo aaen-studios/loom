@@ -49,7 +49,7 @@ calx tests/ios/live.calx
 
 ## Driving it
 
-[`LoomUITests/`](LoomUITests/) drives the app as a person does, with taps and swipes, on sample frames, in its own scheme, `LoomUI`: the emoji picker put away by a swipe down while its grid is at its top and by a tap in the chat, the keyboard glyph swapping the keyboard and the picker, and the long reply in the Builder's chat opened by Show more or a tap on its words and folded again by Show less. Each step keeps a screenshot in the result bundle.
+[`LoomUITests/`](LoomUITests/) drives the app as a person does, with taps and swipes, on sample frames, in its own scheme, `LoomUI`: the emoji picker put away by a swipe down while its grid is at its top and by a tap in the chat, the keyboard glyph swapping the keyboard and the picker, the long reply in the Builder's chat opened by Show more or a tap on its words and folded again by Show less, and the menu beside + on the Secrets page, whose Export opens with Include values off. Each step keeps a screenshot in the result bundle.
 
 ```sh
 calx scripts/ios.calx --sample
