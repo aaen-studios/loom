@@ -955,22 +955,32 @@ const faq = {
 									<div class="vault-uses" data-uses>
 										<div class="vault-uses-label">Agents may use it</div>
 										{(s.uses ?? []).length === 0 && <div class="vault-nowhere">Nowhere yet. An agent asks you the first time.</div>}
-										{(s.uses ?? []).map((u) => (
-											<div class="vault-use">
-												<span class="vault-dot" style={`background: var(--thread-${u.color})`} />
-												<span class="vault-use-text">
-													<b>{u.agent}</b> {u.words}
-												</span>
-												<span class="btn-small">Take off</span>
-											</div>
-										))}
-										{i === 0 && (
-											<div class="vault-use" data-allowed hidden>
-												<span class="vault-dot" />
-												<span class="vault-use-text">
-													<b>Moss</b> in commands, as FIKEN_TOKEN
-												</span>
-												<span class="btn-small">Take off</span>
+										{((s.uses ?? []).length > 0 || i === 0) && (
+											<div class="vault-agents" hidden={(s.uses ?? []).length === 0}>
+												{(s.uses ?? []).map((u) => (
+													<div class="vault-use">
+														<svg data-thread data-color={u.color} width="22" height="10" aria-hidden="true" />
+														<span class="vault-use-text">
+															<span class="vault-who">{u.agent}</span>
+															<span class="vault-where">{u.words}</span>
+														</span>
+														<span class="btn-small">Take off</span>
+													</div>
+												))}
+												{i === 0 &&
+													[
+														['always', 'Moss', 'mint'],
+														['every', 'Every agent', 'grey'],
+													].map(([how, who, color]) => (
+														<div class="vault-use" data-allowed={how} hidden>
+															<svg data-thread data-color={color} width="22" height="10" aria-hidden="true" />
+															<span class="vault-use-text">
+																<span class="vault-who">{who}</span>
+																<span class="vault-where">in commands, as FIKEN_TOKEN</span>
+															</span>
+															<span class="btn-small">Take off</span>
+														</div>
+													))}
 											</div>
 										)}
 									</div>
@@ -2655,33 +2665,51 @@ const faq = {
 		font-size: var(--size-small);
 		color: var(--ink-3);
 	}
+	/* Each use as Spools' Agents list draws an agent (desktop/src/spools.rs, agent_list_row):
+	   its thread and name, in a box of their own, with where under the name and Take off. */
+	.vault-agents {
+		display: flex;
+		flex-direction: column;
+		margin: 0 var(--space-m) 6px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-card);
+		overflow: hidden;
+	}
+	.vault-agents[hidden],
+	.vault-use[hidden] {
+		display: none;
+	}
 	.vault-use {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		padding: 6px var(--space-m);
-		font-size: var(--size-small);
+		gap: var(--space-m);
+		padding: var(--space-s) var(--space-m);
 	}
-	.vault-use[hidden] {
-		display: none;
+	.vault-use:not([hidden]) ~ .vault-use:not([hidden]) {
+		border-top: 1px solid var(--line);
 	}
 	.vault-use.arrived {
 		animation: arrive 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both;
 	}
-	.vault-dot {
+	.vault-use svg {
 		flex: none;
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
 	}
 	.vault-use-text {
 		flex: 1;
 		min-width: 0;
-		color: var(--ink-3);
+		display: flex;
+		flex-direction: column;
 	}
-	.vault-use-text b {
-		font-weight: var(--weight-medium);
+	.vault-who {
+		font-size: var(--size-small);
 		color: var(--ink);
+	}
+	.vault-where {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.vault-foot {
 		display: flex;
@@ -3330,6 +3358,7 @@ const faq = {
 		const more = card?.querySelector<HTMLElement>('[data-allow-menu]');
 		const uses = panes[0]?.querySelector<HTMLElement>('[data-uses]');
 		threadsIn(card ?? undefined);
+		threadsIn(vault);
 		if (more && menu) onPress(more, () => (menu.hidden = !menu.hidden));
 		const answer = (how: string) => {
 			if (!card || !done || !uses) return;
@@ -3338,11 +3367,11 @@ const faq = {
 			done.querySelector('b')!.textContent = { always: 'Allowed', every: 'Allowed', once: 'Allowed once', deny: 'Denied' }[how] ?? '';
 			if (how === 'deny') done.querySelector('path')?.setAttribute('d', 'M18 6 6 18M6 6l12 12');
 			if (how !== 'always' && how !== 'every') return;
-			const use = uses.querySelector<HTMLElement>('[data-allowed]');
-			if (!use) return;
+			const use = uses.querySelector<HTMLElement>(`[data-allowed="${how}"]`);
+			const box = uses.querySelector<HTMLElement>('.vault-agents');
+			if (!use || !box) return;
 			uses.querySelector('.vault-nowhere')?.remove();
-			use.querySelector<HTMLElement>('.vault-dot')!.style.background = how === 'every' ? 'var(--ink-3)' : 'var(--thread-mint)';
-			use.querySelector('b')!.textContent = how === 'every' ? 'Every agent' : 'Moss';
+			box.hidden = false;
 			use.hidden = false;
 			use.classList.add('arrived');
 			const line = rows[0]?.querySelector('.row-sub');

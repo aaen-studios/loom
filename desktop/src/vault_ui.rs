@@ -727,13 +727,14 @@ impl Loom {
             rows.push(self.secret_field("Sites", chips, None));
         }
         rows.push(self.secret_field("Note", self.plain_input(&self.vault_ui.note_in), None));
-        // Where agents may use it, by agent.
-        let mut uses = div().flex().flex_col();
+        // Where agents may use it: a use a row, drawn as Spools' Agents list draws an
+        // agent, with where under its name and Take off.
+        let mut uses = div().flex().flex_col().pb(px(space::XS));
         uses = uses.child(
             div()
                 .px(px(space::L - 2.0))
                 .pt(px(space::S + 2.0))
-                .pb(px(space::XS))
+                .pb(px(space::XS + 2.0))
                 .text_size(px(size::CAPTION))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.ink_3)
@@ -743,66 +744,58 @@ impl Loom {
             uses = uses.child(
                 div()
                     .px(px(space::L - 2.0))
-                    .py(px(space::S))
+                    .pb(px(space::S))
                     .text_size(px(size::SMALL))
                     .text_color(p.ink_3)
                     .child("Nowhere yet. An agent asks you the first time."),
             );
-        }
-        for (n, u) in k.uses.iter().enumerate() {
-            let dot = match self.model.agent(&u.agent) {
-                Some(a) => thread::color(&a.color, p.dark),
-                None => p.ink_3,
-            };
-            let who = if u.agent.is_empty() {
-                "Every agent".to_string()
-            } else if u.agent_name.is_empty() {
-                self.who(&u.agent)
-            } else {
-                u.agent_name.clone()
-            };
-            let name = k.name.clone();
-            uses = uses.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(space::M - 2.0))
-                    .px(px(space::L - 2.0))
-                    .py(px(space::S))
-                    .text_size(px(size::SMALL + 0.5))
-                    .child(div().size(px(8.0)).flex_none().rounded_full().bg(dot))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .gap(px(space::XS + 1.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.ink)
-                                    .child(who),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(size::CAPTION))
-                                    .text_color(p.ink_3)
-                                    .child(u.words.clone()),
-                            ),
-                    )
-                    .child(
-                        self.small_button(format!("use-off-{n}"), "Take off", false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(f) = this.model.take_secret_use_off(&name, n) {
-                                    this.send(f);
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
+        } else {
+            let mut list = self.switch_box();
+            for (n, u) in k.uses.iter().enumerate() {
+                let agent = self.model.agent(&u.agent).cloned();
+                let who = if u.agent.is_empty() {
+                    "Every agent".to_string()
+                } else if u.agent_name.is_empty() {
+                    self.who(&u.agent)
+                } else {
+                    u.agent_name.clone()
+                };
+                let name = k.name.clone();
+                list = list.child(
+                    self.agent_list_row(format!("secret-use-{n}"), agent.as_ref(), n == 0)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(size::SMALL))
+                                        .text_color(p.ink)
+                                        .child(who),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(size::CAPTION))
+                                        .text_color(p.ink_3)
+                                        .child(u.words.clone()),
+                                ),
+                        )
+                        .child(
+                            self.small_button(format!("use-off-{n}"), "Take off", false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(f) = this.model.take_secret_use_off(&name, n) {
+                                        this.send(f);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+            uses = uses.child(div().px(px(space::M)).child(list));
         }
         rows.push(uses.into_any_element());
         let name = k.name.clone();

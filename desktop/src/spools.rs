@@ -1017,6 +1017,39 @@ impl Loom {
         out
     }
 
+    /// An agent as a row of a list of agents, in `switch_box`: its thread, then what the
+    /// list adds. `a` is none for a row that's every agent's, with a plain grey thread.
+    /// Spools' switches and a secret's Agents may use it are these rows.
+    pub(super) fn agent_list_row(
+        &self,
+        id: String,
+        a: Option<&model::Agent>,
+        first: bool,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        let (tint, outline) = match a {
+            Some(a) => (thread::color(&a.color, p.dark), a.outline()),
+            None => (p.ink_3, None),
+        };
+        div()
+            .id(SharedString::from(id.clone()))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .px(px(space::M))
+            .py(px(space::S))
+            .when(!first, |d| d.border_t_1().border_color(p.line))
+            .child(thread::strand(
+                format!("{id}-thread"),
+                Mood::Idle,
+                tint,
+                outline,
+                22.0,
+                10.0,
+                None,
+            ))
+    }
+
     /// An agent as a row of a list of switches: its thread, its name, and whether it has
     /// the server. A click anywhere on the row turns it.
     fn agent_switch_row(
@@ -1027,27 +1060,11 @@ impl Loom {
         first: bool,
     ) -> Stateful<Div> {
         let p = self.p;
-        div()
-            .id(SharedString::from(id.clone()))
+        self.agent_list_row(id.clone(), Some(a), first)
             .role(Role::Switch)
             .aria_label(a.name.clone())
-            .flex()
-            .items_center()
-            .gap(px(space::M))
-            .px(px(space::M))
-            .py(px(space::S))
             .cursor_pointer()
-            .when(!first, |d| d.border_t_1().border_color(p.line))
             .soft_hover(transparent_black(), p.hover, None)
-            .child(thread::strand(
-                format!("{id}-thread"),
-                Mood::Idle,
-                thread::color(&a.color, p.dark),
-                a.outline(),
-                22.0,
-                10.0,
-                None,
-            ))
             .child(
                 div()
                     .flex_1()
@@ -1060,8 +1077,8 @@ impl Loom {
             .child(self.switch(format!("{id}-switch"), on))
     }
 
-    /// The box the agent switch rows sit in.
-    fn switch_box(&self) -> Div {
+    /// The box the agent rows sit in.
+    pub(super) fn switch_box(&self) -> Div {
         div()
             .flex()
             .flex_col()
