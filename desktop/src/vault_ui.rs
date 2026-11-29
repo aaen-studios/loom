@@ -1,8 +1,10 @@
 //! The person's secrets (PLAN.md, "Secrets"), as `model/vault.rs` works them out. The
 //! Secrets page: the kinds as pills over the list, and the secret picked beside it, each
 //! field changed where it is; a value shows only once the system's own check has passed
-//! (`system_check`). In the chat, the card an agent asks for a new secret on, and a
-//! secret's first use in a place, asked with the call it would make.
+//! (`system_check`). Its … menu has Export, a popup whose Include values asks the same
+//! check before the file is saved, and Import, which says what it added and skipped. In
+//! the chat, the card an agent asks for a new secret on, and a secret's first use in a
+//! place, asked with the call it would make.
 
 use super::*;
 use crate::model::vault::{self, FirstUse, Form, Secret, KINDS, PILLS};
@@ -37,6 +39,8 @@ pub(super) struct VaultUi {
     pub new_site_in: Entity<InputState>,
     pub new_note_in: Entity<InputState>,
     pub new_kind: String,
+    /// When a press outside the … menu last closed it.
+    pub menu_closed: Option<Instant>,
 }
 
 /// Which of the picked secret's fields a box is.
@@ -101,8 +105,18 @@ impl VaultUi {
             new_site_in: field(window, cx, "github.com, api.fiken.no", false),
             new_note_in: field(window, cx, "Optional", false),
             new_kind: "key".into(),
+            menu_closed: None,
         }
     }
+}
+
+/// In the perf build, the file in `var` (`LOOM_IMPORT`, `LOOM_EXPORT`), taken in place
+/// of the system's file dialog, so Import and Export can be checked off screen.
+fn perf_file(var: &str) -> Option<std::path::PathBuf> {
+    if !cfg!(feature = "perf") {
+        return None;
+    }
+    std::env::var(var).ok().map(std::path::PathBuf::from)
 }
 
 /// A secret's icon, by its kind: a site's globe for a password, as the render has it.
@@ -243,9 +257,412 @@ impl Loom {
         cx.notify();
     }
 
-    /// The Secrets page (PLAN.md, "Secrets"): its title and New secret, then the kinds as
-    /// pills over the list, and the secret picked beside it; or, without room for both,
-    /// the list until one is picked, and then the one picked with the way back.
+    /// Export, in the Export popup: with Include values, the system's own check first, off
+    /// the app's thread, as Show has it; then the export from the instance, which the app
+    /// saves where the person says (`save_secrets`).
+    fn export_secrets(&mut self, values: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !values {
+            let f = self.model.export_secrets(false);
+            self.send(f);
+            cx.notify();
+            return;
+        }
+        if self.model.vault.export_checking {
+            return;
+        }
+        self.model.vault.export_checking = true;
+        let handle = shell::hwnd(window);
+        let task = cx.background_executor().spawn(async move {
+            crate::system_check::confirm(handle, "Export your secrets with their values")
+        });
+        cx.spawn(async move |this, cx| {
+            let passed = task.await;
+            let _ = this.update(cx, |loom, cx| {
+                match passed {
+                    Ok(true) => {
+                        let f = loom.model.export_secrets(true);
+                        loom.send(f);
+                    }
+                    Ok(false) => loom.model.vault.export_checking = false,
+                    Err(e) => {
+                        loom.model.vault.export_checking = false;
+                        loom.model.notices.push(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Asks where to save the export `secret.export` gave, and saves it there.
+    pub(super) fn save_secrets(&mut self, file: vault::Exported, cx: &mut Context<Self>) {
+        if let Some(path) = perf_file("LOOM_EXPORT") {
+            self.write_secrets(&file, &path);
+            return;
+        }
+        let name = vault::export_file(&chrono::Local::now().format("%Y-%m-%d").to_string());
+        let picked = cx.prompt_for_new_path(&downloads(), Some(&name));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = picked.await {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.write_secrets(&file, &path);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The export written to `path`, and what came of it said.
+    fn write_secrets(&mut self, file: &vault::Exported, path: &std::path::Path) {
+        match std::fs::write(path, file.text.as_bytes()) {
+            Ok(()) => self.model.said.push(format!(
+                "Saved {} to {}",
+                vault::secrets_words(file.count),
+                path.display()
+            )),
+            Err(e) => self
+                .model
+                .notices
+                .push(format!("The secrets couldn't be saved: {e}")),
+        }
+    }
+
+    /// Import…, in the … menu: the system's file picker, then the file's secrets to the
+    /// instance, which says what it added and skipped.
+    fn import_secrets(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = perf_file("LOOM_IMPORT") {
+            self.import_from(&path);
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |loom, cx| {
+                loom.import_from(&path);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The secrets in the file at `path`, sent to the instance to import.
+    fn import_from(&mut self, path: &std::path::Path) {
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                if let Some(f) = self.model.import_secrets(&file, &text) {
+                    self.send(f);
+                }
+            }
+            Err(e) => self
+                .model
+                .notices
+                .push(format!("{file} couldn't be read: {e}")),
+        }
+    }
+
+    /// The … button beside New secret, and its menu: Export… and Import….
+    fn secrets_more(&mut self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let open = self.model.vault.menu;
+        let button = div()
+            .id("secrets-more")
+            .role(Role::Button)
+            .aria_label("More")
+            .size(px(control::ICON))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::ROW))
+            .cursor_pointer()
+            .when(open, |d| d.bg(p.active).text_color(p.ink))
+            .when(!open, |d| {
+                d.text_color(p.ink_2).soft_hover(
+                    transparent_black(),
+                    p.hover,
+                    Some((p.ink_2, p.ink)),
+                )
+            })
+            .child(Icon::new(Ico::Ellipsis).small())
+            .on_click(cx.listener(|this, _, _, cx| {
+                // The press that just closed it was on this button, which leaves it closed.
+                let just_closed = this
+                    .vault_ui
+                    .menu_closed
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(300));
+                this.model.vault.menu = !this.model.vault.menu && !just_closed;
+                this.model.vault.export = None;
+                cx.notify();
+            }));
+        let menu = open.then(|| {
+            div()
+                .occlude()
+                .w(px(180.0))
+                .p(px(space::XS))
+                .flex()
+                .flex_col()
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.line_strong)
+                .rounded(px(radius::CARD))
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.model.vault.menu = false;
+                    this.vault_ui.menu_closed = Some(Instant::now());
+                    cx.notify();
+                }))
+                .child(
+                    self.menu_item("secrets-export", Ico::ArrowUpFromLine, "Export…", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.vault.menu = false;
+                            this.model.vault.export = Some(false);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    self.menu_item("secrets-import", Ico::ArrowDownToLine, "Import…", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.vault.menu = false;
+                            this.import_secrets(cx);
+                            cx.notify();
+                        })),
+                )
+        });
+        div().relative().child(button).when_some(menu, |d, menu| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(control::ICON + space::XS))
+                    .right_0()
+                    .child(
+                        deferred(anchored().anchor(Anchor::TopRight).child(menu)).with_priority(1),
+                    ),
+            )
+        })
+    }
+
+    /// The Export popup under the head: "Export 6 secrets", Include values (off at first),
+    /// and Cancel and Export, which carries the face check while the values go too.
+    fn export_popup(&mut self, values: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let checking = self.model.vault.export_checking;
+        let tick = div()
+            .id("export-values")
+            .role(Role::CheckBox)
+            .aria_label("Include values")
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .cursor_pointer()
+            .text_size(px(size::SMALL))
+            .text_color(p.ink)
+            .child(
+                div()
+                    .size(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .border_1()
+                    .when(values, |d| {
+                        d.border_color(p.button)
+                            .bg(p.button)
+                            .text_color(p.button_ink)
+                            .child(Icon::new(Ico::Check).xsmall())
+                    })
+                    .when(!values, |d| d.border_color(p.line_strong)),
+            )
+            .child("Include values")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.model.vault.export_checking {
+                    if let Some(v) = this.model.vault.export.as_mut() {
+                        *v = !*v;
+                    }
+                }
+                cx.notify();
+            }));
+        let mut export = self.small_button(
+            "export-go",
+            if checking { "Checking…" } else { "Export" },
+            true,
+        );
+        if values {
+            export = export
+                .child(Icon::new(Ico::ScanFace).xsmall())
+                .flex_row_reverse()
+                .gap(px(space::XS + 2.0));
+        }
+        div()
+            .occlude()
+            .w(px(260.0))
+            .p(px(space::L - 2.0))
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.model.vault.export_checking {
+                    this.model.vault.export = None;
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .text_size(px(size::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(vault::export_title(self.model.secrets.len())),
+            )
+            .child(tick)
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(space::S))
+                    .child(
+                        self.small_button("export-cancel", "Cancel", false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.model.vault.export = None;
+                                this.model.vault.export_checking = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(export.on_click(cx.listener(move |this, _, window, cx| {
+                        this.export_secrets(values, window, cx)
+                    }))),
+            )
+    }
+
+    /// What an import did, over the page until Done: "Imported loom-secrets.json", then
+    /// Added with the names it added and Skipped with those the person keeps already.
+    fn imported_popup(&mut self, done: &vault::Imported, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let group = |icon: Ico, title: String, names: &[String]| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS + 2.0))
+                        .text_size(px(size::SMALL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.ink)
+                        .child(Icon::new(icon).small())
+                        .child(title),
+                )
+                .when(!names.is_empty(), |d| {
+                    // Each name whole on its line, a comma after each but the last.
+                    let mut listed = div()
+                        .pl(px(20.0))
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(space::XS))
+                        .text_size(px(size::SMALL))
+                        .text_color(p.ink_2);
+                    for (k, name) in names.iter().enumerate() {
+                        let last = k + 1 == names.len();
+                        listed = listed.child(div().whitespace_nowrap().child(if last {
+                            name.clone()
+                        } else {
+                            format!("{name},")
+                        }));
+                    }
+                    d.child(listed)
+                })
+        };
+        let mut card = div()
+            .id("imported")
+            .occlude()
+            .w(px(320.0))
+            .p(px(space::L - 2.0))
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.model.vault.imported = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(size::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(format!("Imported {}", done.file)),
+            );
+        if !done.added.is_empty() || done.skipped.is_empty() {
+            card = card.child(group(
+                Ico::CircleCheck,
+                format!("Added {}", done.added.len()),
+                &done.added,
+            ));
+        }
+        if !done.skipped.is_empty() {
+            card = card.child(group(
+                Ico::CircleMinus,
+                format!("Skipped {} you keep already", done.skipped.len()),
+                &done.skipped,
+            ));
+        }
+        card = card.child(
+            div().flex().justify_end().child(
+                self.small_button("imported-done", "Done", true)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.vault.imported = None;
+                        cx.notify();
+                    })),
+            ),
+        );
+        let dim: Hsla = rgb(0x000000).into();
+        // Over the popup's whole pane, the room over the page too.
+        div()
+            .absolute()
+            .top(px(-space::L))
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .pt(px(space::L + space::XL + control::BUTTON + space::S))
+            .bg(dim.opacity(if p.dark { 0.5 } else { 0.18 }))
+            .child(div().child(card))
+    }
+
+    /// The Secrets page (PLAN.md, "Secrets"): its title, the … menu and New secret, then
+    /// the kinds as pills over the list, and the secret picked beside it; or, without room
+    /// for both, the list until one is picked, and then the one picked with the way back.
+    /// The Export popup opens under the head, and what an import did over the page.
     pub(super) fn secrets_page(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let split = self.list_split();
@@ -259,6 +676,12 @@ impl Loom {
                 this.vault_ui.filled = None;
                 cx.notify();
             }));
+        let more = self.secrets_more(cx);
+        let export = self
+            .model
+            .vault
+            .export
+            .map(|values| self.export_popup(values, cx));
         let head = div()
             .min_h(px(control::BUTTON))
             .flex()
@@ -272,7 +695,32 @@ impl Loom {
                     .text_color(p.ink)
                     .child("Secrets"),
             )
-            .child(new);
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS + 2.0))
+                    .child(more)
+                    .child(new)
+                    .when_some(export, |d, pop| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(control::BUTTON_SMALL + space::S))
+                                .right_0()
+                                .child(
+                                    deferred(
+                                        anchored()
+                                            .anchor(Anchor::TopRight)
+                                            .snap_to_window_with_margin(px(space::S))
+                                            .child(pop),
+                                    )
+                                    .with_priority(1),
+                                ),
+                        )
+                    }),
+            );
         let picking_new = self.model.vault.open == Some(None);
         let open = self.vault_ui.filled.clone();
         let detail_shown = picking_new || open.is_some();
@@ -323,17 +771,28 @@ impl Loom {
                     .child(column.child(pane)),
             );
         }
-        div().flex_1().min_h_0().child(
-            div()
-                .id("secrets-page")
-                .size_full()
-                .flex()
-                .flex_col()
-                .gap(px(space::L))
-                .p(px(space::XL))
-                .child(head)
-                .child(body),
-        )
+        let imported = self
+            .model
+            .vault
+            .imported
+            .clone()
+            .map(|done| self.imported_popup(&done, cx));
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(
+                div()
+                    .id("secrets-page")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::L))
+                    .p(px(space::XL))
+                    .child(head)
+                    .child(body),
+            )
+            .children(imported)
     }
 
     /// The list: the kinds as pills, then each secret of the kind picked, with its icon,

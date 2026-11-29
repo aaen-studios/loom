@@ -195,7 +195,23 @@ const KIND_ICONS: Record<string, string> = {
 const LOCK = '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>';
 const PLUS = '<path d="M5 12h14"></path><path d="M12 5v14"></path>';
 const X = '<path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>';
-type Kept = { name: string; kind: string; value: string; username?: string; sites?: string[]; place?: string; uses?: { agent: string; color: string; words: string }[] };
+// The … menu by New secret, its Export and Import, the face check on Export with values, and
+// what an import added and skipped (Lucide: ellipsis, arrow-up-from-line, arrow-down-to-line,
+// scan-face, circle-check, circle-minus).
+const ELLIPSIS = '<circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle>';
+const EXPORT = '<path d="m18 9-6-6-6 6"></path><path d="M12 3v14"></path><path d="M5 21h14"></path>';
+const IMPORT = '<path d="M12 17V3"></path><path d="m6 11 6 6 6-6"></path><path d="M19 21H5"></path>';
+const FACE =
+	'<path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><path d="M9 9h.01"></path><path d="M15 9h.01"></path>';
+const ADDED = '<circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path>';
+const SKIPPED = '<circle cx="12" cy="12" r="10"></circle><path d="M8 12h8"></path>';
+type Kept = { name: string; kind: string; value: string; username?: string; sites?: string[]; place?: string; uses?: { agent: string; color: string; words: string }[]; later?: boolean };
+// The secrets kept, and those Import brings in from loom-secrets.json (`later`), which also has
+// FIKEN_TOKEN and GitHub, kept already, so it skips them. The list is by name, as the instance
+// gives it (secret.list, ORDER BY name COLLATE NOCASE).
+const IMPORT_FILE = 'loom-secrets.json';
+const IMPORT_SKIPS = ['FIKEN_TOKEN', 'GitHub'];
+const FIRST = 'FIKEN_TOKEN';
 const secrets: Kept[] = [
 	{ name: 'FIKEN_TOKEN', kind: 'key', value: 'fk-2b7e91c0' },
 	{ name: 'GitHub', kind: 'password', value: 'horse-staple', username: 'you@example.com', sites: ['github.com'], uses: [{ agent: 'Juniper', color: 'sky', words: 'fills it in on github.com' }] },
@@ -203,7 +219,12 @@ const secrets: Kept[] = [
 	{ name: 'OPENAI_API_KEY', kind: 'key', value: 'sk-5d0c2a9e', place: 'MCP server openai-tools' },
 	{ name: 'Router', kind: 'password', value: 'tern-quartz', username: 'admin', sites: ['192.168.1.1'] },
 	{ name: 'visa-4242', kind: 'card', value: '4242 4242 4242 4242' },
-];
+	{ name: 'DEEPGRAM_KEY', kind: 'key', value: 'dg-41c7', later: true },
+	{ name: 'Hetzner', kind: 'password', value: 'lark-violet', username: 'you@example.com', sites: ['hetzner.com'], later: true },
+	{ name: 'STRIPE_KEY', kind: 'key', value: 'sk-live-0a2f', later: true },
+	{ name: 'wifi-cabin', kind: 'password', value: 'pine-cones-42', later: true },
+].sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1));
+const kept = secrets.filter((s) => !s.later).length;
 // A secret's line in the list, as Secret::line words it (desktop/src/model/vault.rs).
 const secretLine = (s: Kept) =>
 	s.username ? [s.username, ...(s.sites ?? []).slice(0, 1)].join(' · ') : [KIND_WORDS[s.kind], ...(s.place ? [s.place] : [])].join(' · ');
@@ -860,14 +881,45 @@ const faq = {
 			<div class="copy" data-reveal>
 				<h2 id="f-secrets">Secrets agents use by name</h2>
 				<p>
-					Passwords, keys, cards and notes are sealed on your instance, and agents only see their names. An agent uses one by name, in a site's login, a command, an API call or an MCP server's settings, and loom puts the value in and hides it in whatever comes back. The first time an agent uses it somewhere new, you're asked, and when it needs one you haven't kept, it asks for it with a card in the chat. Showing a value asks for Windows Hello, Touch ID or Face ID first.
+					Passwords, keys, cards and notes are sealed on your instance, and agents only see their names. An agent uses one by name, in a site's login, a command, an API call or an MCP server's settings, and loom puts the value in and hides it in whatever comes back. The first time an agent uses it somewhere new, you're asked, and when it needs one you haven't kept, it asks for it with a card in the chat. Showing a value, or exporting your secrets with their values, asks for Windows Hello, Touch ID or Face ID first.
 				</p>
 			</div>
 			<div class="visual" data-reveal>
 				<div class="page secrets" aria-label="Secrets in loom's settings">
 					<div class="page-head">
 						<span class="page-title">Secrets</span>
-						<span class="btn-small primary"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={PLUS} />New secret</span>
+						<span class="vault-head">
+							<span class="vault-more">
+								<button type="button" class="vault-more-button" data-vault-more aria-label="More" aria-haspopup="menu" aria-expanded="false">
+									<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={ELLIPSIS} />
+								</button>
+								<span class="vault-menu" role="menu" data-vault-menu hidden>
+									<button type="button" role="menuitem" data-vault-export>
+										<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={EXPORT} />Export…
+									</button>
+									<button type="button" role="menuitem" data-vault-import>
+										<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={IMPORT} />Import…
+									</button>
+								</span>
+							</span>
+							<span class="btn-small primary"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={PLUS} />New secret</span>
+							<div class="vault-pop vault-export" role="dialog" aria-label="Export your secrets" data-export hidden>
+								<div class="vault-pop-title" data-export-title>Export {kept} secrets</div>
+								<span class="vault-check" role="checkbox" aria-checked="false" tabindex="0" data-export-values>
+									<span class="vault-tick">
+										<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d={CHECK} /></svg>
+									</span>
+									Include values
+								</span>
+								<div class="vault-pop-buttons">
+									<span class="btn-small" role="button" tabindex="0" data-export-cancel>Cancel</span>
+									<span class="btn-small primary" role="button" tabindex="0" data-export-go>
+										<span class="vault-face" data-export-face hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={FACE} /></span>
+										<span data-export-words>Export</span>
+									</span>
+								</div>
+							</div>
+						</span>
 					</div>
 					<div class="vault">
 						<div class="vault-side">
@@ -882,8 +934,17 @@ const faq = {
 							</div>
 							<div class="vault-list" role="listbox" aria-label="Secrets">
 								{
-									secrets.map((s, i) => (
-										<div class:list={['vault-row', { on: i === 0 }]} data-secret={i} data-kind={s.kind} role="option" tabindex="0" aria-selected={i === 0 ? 'true' : 'false'}>
+									secrets.map((s) => (
+										<div
+											class:list={['vault-row', { on: s.name === FIRST }]}
+											data-secret={s.name}
+											data-kind={s.kind}
+											data-later={s.later ? '' : undefined}
+											hidden={s.later}
+											role="option"
+											tabindex="0"
+											aria-selected={s.name === FIRST ? 'true' : 'false'}
+										>
 											<span class="lead">
 												<svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={KIND_ICONS[s.kind]} />
 											</span>
@@ -897,8 +958,8 @@ const faq = {
 							</div>
 						</div>
 						{
-							secrets.map((s, i) => (
-								<div class="box vault-pane" data-pane={i} hidden={i !== 0}>
+							secrets.map((s) => (
+								<div class="box vault-pane" data-pane={s.name} hidden={s.name !== FIRST}>
 									<div class="vault-field">
 										<span class="vault-label">Name</span>
 										<span class="vault-value">{s.name}</span>
@@ -955,7 +1016,7 @@ const faq = {
 									<div class="vault-uses" data-uses>
 										<div class="vault-uses-label">Agents may use it</div>
 										{(s.uses ?? []).length === 0 && <div class="vault-nowhere">Nowhere yet. An agent asks you the first time.</div>}
-										{((s.uses ?? []).length > 0 || i === 0) && (
+										{((s.uses ?? []).length > 0 || s.name === FIRST) && (
 											<div class="vault-agents" hidden={(s.uses ?? []).length === 0}>
 												{(s.uses ?? []).map((u) => (
 													<div class="vault-use">
@@ -967,7 +1028,7 @@ const faq = {
 														<span class="btn-small">Take off</span>
 													</div>
 												))}
-												{i === 0 &&
+												{s.name === FIRST &&
 													[
 														['always', 'Moss', 'mint'],
 														['every', 'Every agent', 'grey'],
@@ -990,6 +1051,22 @@ const faq = {
 								</div>
 							))
 						}
+					</div>
+					<div class="vault-dim" data-imported data-file={[...secrets.filter((s) => s.later).map((s) => s.name), ...IMPORT_SKIPS].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1)).join(',')} hidden>
+						<div class="vault-pop vault-imported" role="dialog" aria-label={`Imported ${IMPORT_FILE}`}>
+							<div class="vault-pop-title">Imported {IMPORT_FILE}</div>
+							<div class="vault-group" data-group="added">
+								<span class="vault-group-head"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={ADDED} /><span data-group-words>Added {secrets.filter((s) => s.later).length}</span></span>
+								<span class="vault-names" data-group-names>{secrets.filter((s) => s.later).map((s) => s.name).join(', ')}</span>
+							</div>
+							<div class="vault-group" data-group="skipped">
+								<span class="vault-group-head"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={SKIPPED} /><span data-group-words>Skipped {IMPORT_SKIPS.length} you keep already</span></span>
+								<span class="vault-names" data-group-names>{IMPORT_SKIPS.join(', ')}</span>
+							</div>
+							<div class="vault-pop-buttons">
+								<span class="btn-small primary" role="button" tabindex="0" data-imported-done>Done</span>
+							</div>
+						</div>
 					</div>
 				</div>
 				<div class="use-card" data-first-use aria-label="Moss asking to use FIKEN_TOKEN in a command">
@@ -2544,6 +2621,183 @@ const faq = {
 	.secrets .page-head .btn-small {
 		gap: 6px;
 	}
+	/* The … menu beside New secret, with Export… and Import…; the Export popup under the head,
+	   Include values and Cancel and Export, which carries the face check with the values; and what
+	   an import did, over the page (desktop/src/vault_ui.rs: secrets_more, export_popup,
+	   imported_popup). */
+	.secrets {
+		position: relative;
+	}
+	:where(.secrets button) {
+		font: inherit;
+		color: inherit;
+		background: none;
+		border: 0;
+		padding: 0;
+		cursor: pointer;
+	}
+	.vault-head {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.vault-more {
+		position: relative;
+		display: flex;
+	}
+	.vault-more-button {
+		width: var(--control-icon);
+		height: var(--control-icon);
+		display: grid;
+		place-items: center;
+		border-radius: var(--radius-row);
+		color: var(--ink-2);
+		transition:
+			background-color 0.12s,
+			color 0.12s;
+	}
+	.vault-more-button:hover,
+	.vault-more-button[aria-expanded='true'] {
+		color: var(--ink);
+	}
+	.vault-more-button:hover {
+		background: var(--hover);
+	}
+	.vault-more-button[aria-expanded='true'] {
+		background: var(--active);
+	}
+	.vault-menu,
+	.vault-pop {
+		position: absolute;
+		z-index: 5;
+		background: var(--raised);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-card);
+		box-shadow: var(--shadow);
+	}
+	.vault-menu {
+		right: 0;
+		top: calc(100% + var(--space-xs));
+		display: flex;
+		flex-direction: column;
+		width: 180px;
+		padding: var(--space-xs);
+	}
+	.vault-menu button {
+		display: flex;
+		align-items: center;
+		gap: var(--space-m);
+		padding: var(--space-s) var(--space-m);
+		border-radius: var(--radius-row);
+		font-size: var(--size-small);
+		text-align: left;
+		color: var(--ink);
+	}
+	.vault-menu button:hover {
+		background: var(--hover);
+	}
+	.vault-menu .i {
+		color: var(--ink-2);
+	}
+	.vault-menu[hidden],
+	.vault-pop[hidden],
+	.vault-dim[hidden],
+	.vault-group[hidden],
+	.vault-pop [hidden] {
+		display: none;
+	}
+	.vault-pop {
+		display: grid;
+		gap: var(--space-m);
+		padding: 14px;
+	}
+	.vault-export {
+		right: 0;
+		top: calc(100% + var(--space-s));
+		width: 260px;
+	}
+	.vault-pop-title {
+		font-size: var(--size-body);
+		font-weight: var(--weight-semibold);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.vault-check {
+		display: flex;
+		align-items: center;
+		gap: var(--space-s);
+		font-size: var(--size-small);
+		cursor: pointer;
+	}
+	.vault-tick {
+		width: 16px;
+		height: 16px;
+		flex: none;
+		display: grid;
+		place-items: center;
+		border: 1px solid var(--line-strong);
+		border-radius: 4px;
+		color: transparent;
+	}
+	.vault-tick .i {
+		width: 11px;
+		height: 11px;
+		stroke-width: 3;
+	}
+	.vault-check[aria-checked='true'] .vault-tick {
+		border-color: var(--button);
+		background: var(--button);
+		color: var(--button-ink);
+	}
+	.vault-pop-buttons {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-s);
+	}
+	.vault-pop-buttons .btn-small {
+		gap: 6px;
+		cursor: pointer;
+	}
+	.vault-face {
+		display: flex;
+	}
+	.vault-dim {
+		position: absolute;
+		inset: 0;
+		z-index: 6;
+		display: flex;
+		justify-content: center;
+		align-items: flex-start;
+		padding: 66px var(--space-m) 0;
+		border-radius: 14px;
+		background: var(--dim);
+	}
+	.vault-imported {
+		position: static;
+		width: min(320px, 100%);
+	}
+	.vault-group {
+		display: grid;
+		gap: 3px;
+	}
+	.vault-group-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--size-small);
+		font-weight: var(--weight-medium);
+	}
+	.vault-names {
+		padding-left: 20px;
+		font-size: var(--size-small);
+		color: var(--ink-2);
+	}
+	/* Each name on one line, as the script lists them. */
+	.vault-names :global(.vault-name) {
+		white-space: nowrap;
+	}
 	.vault {
 		display: grid;
 		grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
@@ -2586,6 +2840,9 @@ const faq = {
 	}
 	.vault-row[hidden] {
 		display: none;
+	}
+	.vault-row.arrived {
+		animation: arrive 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both;
 	}
 	.vault-row .row-title,
 	.vault-row .row-sub {
@@ -3341,7 +3598,8 @@ const faq = {
 		const pickPill = (pill: HTMLElement) => {
 			pills.forEach((p) => p.classList.toggle('on', p === pill));
 			const kind = pill.dataset.pill ?? '';
-			rows.forEach((r) => (r.hidden = kind !== '' && r.dataset.kind !== kind));
+			// One an import hasn't brought in yet isn't kept, so no pill shows it.
+			rows.forEach((r) => (r.hidden = r.hasAttribute('data-later') || (kind !== '' && r.dataset.kind !== kind)));
 			const picked = rows.find((r) => r.classList.contains('on') && !r.hidden) ?? rows.find((r) => !r.hidden);
 			if (picked) pickSecret(picked);
 		};
@@ -3392,7 +3650,8 @@ const faq = {
 		const done = document.querySelector<HTMLElement>('[data-use-done]');
 		const menu = card?.querySelector<HTMLElement>('.use-menu');
 		const more = card?.querySelector<HTMLElement>('[data-allow-menu]');
-		const uses = panes[0]?.querySelector<HTMLElement>('[data-uses]');
+		const first = rows.find((r) => r.dataset.secret === 'FIKEN_TOKEN');
+		const uses = panes.find((p) => p.dataset.pane === 'FIKEN_TOKEN')?.querySelector<HTMLElement>('[data-uses]');
 		threadsIn(card ?? undefined);
 		threadsIn(vault);
 		if (more && menu) onPress(more, () => (menu.hidden = !menu.hidden));
@@ -3410,10 +3669,127 @@ const faq = {
 			box.hidden = false;
 			use.hidden = false;
 			use.classList.add('arrived');
-			const line = rows[0]?.querySelector('.row-sub');
+			const line = first?.querySelector('.row-sub');
 			if (line) line.textContent = 'Key or token · used just now';
 		};
 		card?.querySelectorAll<HTMLElement>('[data-allow]').forEach((b) => onPress(b, () => answer(b.dataset.allow ?? '')));
+
+		// The … menu by New secret. Export… opens the Export popup: Include values, off at first,
+		// puts the face check on Export, which then checks it's you for a moment, as Show does, before
+		// the file is saved. Import… brings loom-secrets.json in as if it were picked: what it has that
+		// isn't kept comes into the list, and what is, is skipped, as the popup over the page says.
+		// A pick, Esc or a click outside closes the menu and the popups.
+		const moreButton = vault.querySelector<HTMLElement>('[data-vault-more]');
+		const vaultMenu = vault.querySelector<HTMLElement>('[data-vault-menu]');
+		const vaultMore = moreButton?.parentElement;
+		const exportPop = vault.querySelector<HTMLElement>('[data-export]');
+		const exportTitle = vault.querySelector<HTMLElement>('[data-export-title]');
+		const exportValues = vault.querySelector<HTMLElement>('[data-export-values]');
+		const exportGo = vault.querySelector<HTMLElement>('[data-export-go]');
+		const exportCancel = vault.querySelector<HTMLElement>('[data-export-cancel]');
+		const exportFace = exportGo?.querySelector<HTMLElement>('[data-export-face]');
+		const exportWords = exportGo?.querySelector<HTMLElement>('[data-export-words]');
+		const imported = vault.querySelector<HTMLElement>('[data-imported]');
+		const importedDone = vault.querySelector<HTMLElement>('[data-imported-done]');
+		if (moreButton && vaultMenu && vaultMore && exportPop && exportTitle && exportValues && exportGo && exportCancel && exportFace && exportWords && imported && importedDone) {
+			let checking = false;
+			const showMenu = (open: boolean) => {
+				vaultMenu.hidden = !open;
+				moreButton.setAttribute('aria-expanded', String(open));
+			};
+			const tick = (on: boolean) => {
+				exportValues.setAttribute('aria-checked', String(on));
+				exportFace.hidden = !on;
+			};
+			const closeExport = () => {
+				if (!checking) exportPop.hidden = true;
+			};
+			const keptRows = () => rows.filter((r) => !r.hasAttribute('data-later'));
+			moreButton.addEventListener('click', () => {
+				closeExport();
+				showMenu(vaultMenu.hasAttribute('hidden'));
+			});
+			vault.querySelector('[data-vault-export]')?.addEventListener('click', () => {
+				showMenu(false);
+				const n = keptRows().length;
+				exportTitle.textContent = `Export ${n} secret${n === 1 ? '' : 's'}`;
+				tick(false);
+				exportPop.hidden = false;
+			});
+			onPress(exportValues, () => {
+				if (!checking) tick(exportValues.getAttribute('aria-checked') !== 'true');
+			});
+			onPress(exportCancel, closeExport);
+			onPress(exportGo, async () => {
+				if (checking) return;
+				if (exportValues.getAttribute('aria-checked') === 'true') {
+					checking = true;
+					exportGo.classList.add('pressed');
+					exportWords.textContent = 'Checking…';
+					await pause(still ? 0 : 900);
+					exportGo.classList.remove('pressed');
+					exportWords.textContent = 'Export';
+					checking = false;
+				}
+				exportPop.hidden = true;
+			});
+			const fileNames = (imported.dataset.file ?? '').split(',').filter((n) => n !== '');
+			let arriving: string[] = [];
+			const group = (which: string, names: string[], words: string, shown: boolean) => {
+				const g = imported.querySelector<HTMLElement>(`[data-group="${which}"]`);
+				if (!g) return;
+				g.hidden = !shown;
+				g.querySelector('[data-group-words]')!.textContent = words;
+				const listed = g.querySelector<HTMLElement>('[data-group-names]')!;
+				listed.replaceChildren(
+					...names.flatMap((n, k) => {
+						const name = document.createElement('span');
+						name.className = 'vault-name';
+						name.textContent = n;
+						return k === 0 ? [name] : [', ', name];
+					}),
+				);
+				listed.hidden = names.length === 0;
+			};
+			vault.querySelector('[data-vault-import]')?.addEventListener('click', () => {
+				showMenu(false);
+				closeExport();
+				const kept = new Set(keptRows().map((r) => r.dataset.secret));
+				const added = fileNames.filter((n) => !kept.has(n));
+				const skipped = fileNames.filter((n) => kept.has(n));
+				group('added', added, `Added ${added.length}`, added.length > 0 || skipped.length === 0);
+				group('skipped', skipped, `Skipped ${skipped.length} you keep already`, skipped.length > 0);
+				arriving = added;
+				imported.hidden = false;
+				importedDone.focus({ preventScroll: true });
+			});
+			// What came in joins the list as the popup goes, so the card keeps its place under it.
+			const closeImported = () => {
+				if (imported.hidden) return;
+				imported.hidden = true;
+				for (const r of rows.filter((r) => arriving.includes(r.dataset.secret ?? ''))) {
+					r.removeAttribute('data-later');
+					r.classList.add('arrived');
+				}
+				arriving = [];
+				pickPill(pills.find((p) => p.classList.contains('on')) ?? pills[0]);
+			};
+			onPress(importedDone, closeImported);
+			imported.addEventListener('pointerdown', (e) => {
+				if (e.target === imported) closeImported();
+			});
+			document.addEventListener('pointerdown', (e) => {
+				const on = e.target as Node;
+				if (!vaultMore.contains(on)) showMenu(false);
+				if (!vaultMore.contains(on) && !exportPop.contains(on)) closeExport();
+			});
+			document.addEventListener('keydown', (e) => {
+				if (e.key !== 'Escape') return;
+				showMenu(false);
+				closeExport();
+				closeImported();
+			});
+		}
 	}
 
 	// The grid: each item's thread works while it's hovered, and they all twang as the grid arrives.

@@ -1568,6 +1568,9 @@ ACTA_KEY=secret:ACTA_KEY",
                     if let Some(csv) = loom.model.exported.take() {
                         loom.save_export(csv, cx);
                     }
+                    if let Some(file) = loom.model.vault.to_save.take() {
+                        loom.save_secrets(file, cx);
+                    }
                     while let Ok(answer) = loom.device_rx.try_recv() {
                         loom.send(answer);
                     }
@@ -18451,15 +18454,11 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// Asks where to save the activity log `activity.export` gave, and saves it there.
     fn save_export(&mut self, csv: String, cx: &mut Context<Self>) {
-        let downloads = std::env::var("USERPROFILE")
-            .or_else(|_| std::env::var("HOME"))
-            .map(|h| std::path::Path::new(&h).join("Downloads"))
-            .unwrap_or_else(|_| std::path::PathBuf::from("."));
         let name = format!(
             "loom activity {}.csv",
             chrono::Local::now().format("%Y-%m-%d")
         );
-        let picked = cx.prompt_for_new_path(&downloads, Some(&name));
+        let picked = cx.prompt_for_new_path(&downloads(), Some(&name));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = picked.await {
                 let written = std::fs::write(&path, csv.as_bytes());
@@ -21901,6 +21900,14 @@ fn card_inset(p: Palette) -> Hsla {
     } else {
         p.raised
     }
+}
+
+/// The person's Downloads folder, where a file the app saves is offered to go first.
+fn downloads() -> std::path::PathBuf {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(|h| std::path::Path::new(&h).join("Downloads"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
 }
 
 /// How a card sits on the chat: a soft shadow under it, deeper in the dark.

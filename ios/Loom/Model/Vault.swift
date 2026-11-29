@@ -3,9 +3,11 @@ import Foundation
 // The person's secrets as a vault (PLAN.md, "Secrets"), as desktop/src/model/vault.rs has
 // them. The Secrets page: the kinds as pills over the list, as `secret.list` gives them,
 // each secret's page with what it sends to change one; a value shows only after Face ID
-// or Touch ID (`secret.reveal`). The card an agent asks for a new one on (`ask_secret`'s
-// `secret_new`), and a secret's first use in a place, which the chat asks as a question
-// with the call it would make, the secret named in it.
+// or Touch ID (`secret.reveal`). Export (`secret.export`), with the values only once the
+// person turns Include values on and Face ID passes, for the page to save in Files, and
+// Import (`secret.import`), with what it added and skipped. The card an agent asks for a
+// new one on (`ask_secret`'s `secret_new`), and a secret's first use in a place, which
+// the chat asks as a question with the call it would make, the secret named in it.
 
 /// What an agent sees in place of a value.
 let secretHidden = "•••••"
@@ -188,12 +190,44 @@ struct FirstUse: Equatable, Sendable {
     }
 }
 
+/// The ids an export's `secret.export` and an import's `secret.import` go as.
+let secretExportAnswer = "app.secret_export"
+let secretImportAnswer = "app.secret_import"
+
+/// How many secrets, in words: "1 secret", "6 secrets".
+func secretsWords(_ n: Int) -> String { n == 1 ? "1 secret" : "\(n) secrets" }
+
+/// The Export sheet's title: "Export 6 secrets".
+func secretsExportTitle(_ n: Int) -> String { "Export \(secretsWords(n))" }
+
+/// The name an export is offered to be saved as, on `day` (YYYY-MM-DD).
+func secretsExportName(_ day: String) -> String { "loom secrets \(day)" }
+
+/// An export the instance gave, for the app to save in Files: the file's words, and how
+/// many secrets are in it.
+struct SecretsExport: Equatable {
+    var text: String
+    var count: Int
+}
+
+/// What an import did, until Done: the file it came from, and the secrets it added and
+/// those it skipped, by name.
+struct SecretsImported: Equatable, Identifiable {
+    var file: String
+    var added: [String]
+    var skipped: [String]
+    var id: String { file }
+}
+
 /// The Secrets page's own state: the values shown after Face ID, the secret it's checking
-/// for, and the answers on their way to ask cards, with what the instance said to ones
-/// it refused.
+/// for, an export to save, the file an import is on its way from and what it did, and the
+/// answers on their way to ask cards, with what the instance said to ones it refused.
 struct VaultState: Equatable {
     var shown: [String: String] = [:]
     var checking: String?
+    var exported: SecretsExport?
+    var importing: String?
+    var imported: SecretsImported?
     var asksSending: Set<String> = []
     var asksErrors: [String: String] = [:]
 }
@@ -255,6 +289,25 @@ extension Model {
     func revealSecret(_ name: String) -> JSON {
         vault.checking = nil
         return ["t": "cmd", "id": JSON("\(secretRevealAnswer)\(name)"), "name": "secret.reveal", "args": ["name": JSON(name)]]
+    }
+
+    /// Export, on the Export sheet: the secrets as the instance keeps them, with their
+    /// values only with `values`, once Face ID or Touch ID has passed. The page saves what
+    /// comes in Files (`vault.exported`).
+    func exportSecrets(values: Bool) -> JSON {
+        ["t": "cmd", "id": JSON(id(secretExportAnswer)), "name": "secret.export", "args": ["values": JSON(values)]]
+    }
+
+    /// An export read from the file `file`, to import: its secrets as it has them, their
+    /// values with them when it has them. Nil, with a notice, for a file that isn't one.
+    func importSecrets(file: String, data: Data) -> JSON? {
+        guard let read = try? JSON(parsing: data), case .array(let secrets) = read["secrets"] else {
+            notice = "\(file) isn't an export of loom's secrets"
+            return nil
+        }
+        let values = secrets.contains { !$0["value"].isNull }
+        vault.importing = file
+        return ["t": "cmd", "id": JSON(id(secretImportAnswer)), "name": "secret.import", "args": ["secrets": .array(secrets), "values": JSON(values)]]
     }
 
     /// Hides every value shown, as the page closes.
@@ -319,11 +372,30 @@ extension Model {
         if !(card.ask?.saved.isEmpty ?? true) { secretsStale = true }
     }
 
-    /// The answers to what the page and the ask cards sent: a value shown, and a refusal
-    /// on a card, which still asks.
+    /// The answers to what the page and the ask cards sent: a value shown, an export to
+    /// save, what an import did, and a refusal on a card, which still asks.
     func vaultResult(_ f: JSON) -> Bool {
         let id = f["id"].text
         let error = f["error"].isNull ? nil : (f["error"]["message"].string ?? f["error"]["code"].text)
+        if id.hasPrefix(secretExportAnswer) {
+            if let error {
+                notice = error
+            } else {
+                vault.exported = SecretsExport(text: f["value"].pretty, count: f["value"]["secrets"].array.count)
+            }
+            return true
+        }
+        if id.hasPrefix(secretImportAnswer) {
+            let file = vault.importing ?? ""
+            vault.importing = nil
+            if let error {
+                notice = error
+            } else {
+                vault.imported = SecretsImported(file: file, added: f["value"]["added"].array.map(\.text), skipped: f["value"]["skipped"].array.map(\.text))
+                secretsStale = true
+            }
+            return true
+        }
         if id.hasPrefix(secretRevealAnswer) {
             let name = String(id.dropFirst(secretRevealAnswer.count))
             if let error { notice = error } else { vault.shown[name] = f["value"]["value"].text }
