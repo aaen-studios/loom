@@ -13,6 +13,9 @@
 	   up off its track (desktop/src/app.rs, card_fill and segment). */
 	--card: var(--side);
 	--picked: var(--bg);
+	/* What's behind a dialog over a page, as the app dims it (desktop/src/vault_ui.rs,
+	   imported_popup). */
+	--dim: rgb(0 0 0 / 0.18);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -20,12 +23,14 @@
 		--shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 24px 64px -16px rgb(0 0 0 / 0.7);
 		--card: var(--raised);
 		--picked: var(--line-strong);
+		--dim: rgb(0 0 0 / 0.5);
 	}
 }
 :root[data-theme='dark'] {
 	--shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 24px 64px -16px rgb(0 0 0 / 0.7);
 	--card: var(--raised);
 	--picked: var(--line-strong);
+	--dim: rgb(0 0 0 / 0.5);
 }
 
 @media (max-width: 640px) {

@@ -1,21 +1,31 @@
 import LocalAuthentication
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // Settings › Secrets (PLAN.md, "Secrets"), as desktop/src/vault_ui.rs draws it, on the
 // phone: the kinds as pills over the list, each secret opening on its own page with the
-// same rows; Show asks Face ID or Touch ID first. And the two cards secrets put in the
-// chat: an agent asking for a new one, and a secret's first use in a place.
+// same rows; Show asks Face ID or Touch ID first. Its menu has Export, a sheet whose
+// Include values asks the same check before Files saves it, and Import, from Files, with
+// what it added and skipped. And the two cards secrets put in the chat: an agent asking
+// for a new one, and a secret's first use in a place.
 
 /// The person's secrets, sealed on the instance, of which only the names and what's kept
 /// beside them come here: the kinds as pills, then each secret with its kind's icon, its
-/// name and its line, and New secret.
+/// name and its line, New secret, and a menu with Export and Import.
 struct SecretsView: View {
     @Environment(Session.self) private var session
     @State private var pill = 0
     @State private var adding = false
     /// A secret's page, open at launch with `-secret NAME`, for its screenshot.
     @State private var open: String?
+    /// The Export sheet, with Include values on at first (only at launch, with
+    /// `-secretsExport`, for its screenshot), and what it asked for once it's gone.
+    @State private var exporting = false
+    @State private var exportValues = false
+    @State private var asked: Bool?
+    /// Files' picker, for Import.
+    @State private var picking = false
 
     var body: some View {
         let model = session.model
@@ -47,6 +57,24 @@ struct SecretsView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        exportValues = false
+                        exporting = true
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        picking = true
+                    } label: {
+                        Label("Import", systemImage: "square.and.arrow.down")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("More")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     adding = true
                 } label: {
@@ -56,6 +84,40 @@ struct SecretsView: View {
             }
         }
         .sheet(isPresented: $adding) { NewSecretView() }
+        // Export asks the instance once its sheet has gone, so Files' sheet can come up.
+        .sheet(isPresented: $exporting, onDismiss: {
+            if let values = asked {
+                asked = nil
+                session.send(model.exportSecrets(values: values))
+            }
+        }) {
+            ExportSecretsSheet(count: model.secrets.count, values: exportValues) { values in
+                asked = values
+                exporting = false
+            }
+        }
+        .fileExporter(isPresented: Binding(get: { model.vault.exported != nil }, set: { if !$0 { model.vault.exported = nil } }),
+                      document: SecretsFile(text: model.vault.exported?.text ?? ""), contentType: .json,
+                      defaultFilename: secretsExportName(Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()))) { result in
+            if case .failure(let error) = result { model.notice = "The secrets couldn't be saved: \(error.localizedDescription)" }
+            model.vault.exported = nil
+        }
+        .background {
+            // Not beside the exporter: one view takes only one of Files' two sheets.
+            Color.clear.fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url) else {
+                    model.notice = "\(url.lastPathComponent) couldn't be read"
+                    return
+                }
+                if let f = model.importSecrets(file: url.lastPathComponent, data: data) { session.send(f) }
+            }
+        }
+        .sheet(item: Binding(get: { model.vault.imported }, set: { model.vault.imported = $0 })) { done in
+            ImportedSecretsSheet(done: done)
+        }
         .onAppear {
             model.loadSecrets()
             session.flush()
@@ -64,6 +126,21 @@ struct SecretsView: View {
                 let name = args[i + 1]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { open = name }
             }
+            #if DEBUG
+            // For their screenshots: the Export sheet with Include values on, and what
+            // importing the sample's file says.
+            if args.contains("-secretsExport") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    exportValues = true
+                    exporting = true
+                }
+            }
+            if args.contains("-secretsImport") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if let f = model.importSecrets(file: "loom-secrets.json", data: Sample.secretsFile.encoded) { session.send(f) }
+                }
+            }
+            #endif
         }
         .onDisappear { model.hideSecrets() }
     }
@@ -91,6 +168,137 @@ struct SecretsView: View {
             }
         }
         .scrollClipDisabled()
+    }
+}
+
+/// Export, from the Secrets page's menu, as the desktop's Export popup: "Export 6
+/// secrets", Include values (off at first), and Export across the sheet, which carries
+/// Face ID or Touch ID while the values go too and asks it before the sheet goes.
+struct ExportSecretsSheet: View {
+    @Environment(Session.self) private var session
+    var count: Int
+    @State private var values: Bool
+    /// Export, with or without the values, once the check has passed.
+    var export: (Bool) -> Void
+    @State private var checking = false
+    /// The phone's own check, as its symbol: Face ID, or Touch ID.
+    @State private var check = "faceid"
+
+    init(count: Int, values: Bool, export: @escaping (Bool) -> Void) {
+        self.count = count
+        _values = State(initialValue: values)
+        self.export = export
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            Text(secretsExportTitle(count))
+                .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
+                .foregroundStyle(P.ink)
+            Toggle("Include values", isOn: $values)
+                .font(Fonts.body)
+                .foregroundStyle(P.ink)
+                .tint(P.button)
+                .disabled(checking)
+                .padding(.horizontal, Tokens.Space.l)
+                .padding(.vertical, Tokens.Space.s + 2)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
+            Button(action: go) {
+                HStack(spacing: Tokens.Space.s) {
+                    if values { Image(systemName: check) }
+                    Text(checking ? "Checking…" : "Export")
+                }
+            }
+            .buttonStyle(.loomWide)
+            .disabled(checking)
+            .padding(.top, Tokens.Space.xs)
+        }
+        .padding(.horizontal, Tokens.PhoneSpace.gutter)
+        .padding(.top, Tokens.Space.xl)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(P.side)
+        .presentationDetents([.height(210)])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            let context = LAContext()
+            _ = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+            check = context.biometryType == .touchID ? "touchid" : "faceid"
+        }
+    }
+
+    /// Export: without the values at once; with them, Face ID first, as Show has it.
+    private func go() {
+        guard values else {
+            export(false)
+            return
+        }
+        checking = true
+        Task { @MainActor in
+            switch await confirmItsYou("Export your secrets with their values") {
+            case .yes:
+                export(true)
+            case .no:
+                checking = false
+            case .cannot(let why):
+                checking = false
+                session.model.notice = why
+            }
+        }
+    }
+}
+
+/// What an import did, as the desktop's popup has it: Added, and Skipped, kept already,
+/// each by name, with Done in its bar.
+struct ImportedSecretsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var done: SecretsImported
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !done.added.isEmpty || done.skipped.isEmpty {
+                    Section("Added \(done.added.count)") { names(done.added) }
+                }
+                if !done.skipped.isEmpty {
+                    Section("Skipped, kept already") { names(done.skipped) }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(P.side)
+            .navigationTitle("Imported")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func names(_ names: [String]) -> some View {
+        ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+            Text(name).font(Fonts.body).foregroundStyle(P.ink).lineLimit(1)
+        }
+    }
+}
+
+/// An export, as Files saves it.
+struct SecretsFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    var text: String
+
+    init(text: String) {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 

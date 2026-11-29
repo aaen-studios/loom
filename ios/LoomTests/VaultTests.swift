@@ -78,6 +78,36 @@ import Testing
         #expect(made["args"]["value"] == "1234")
     }
 
+    @Test func anExportHasValuesOnlyWhenAskedAndAnImportSaysWhatItDid() throws {
+        let m = caughtUp()
+        listed(m, used: 0)
+        #expect(secretsExportTitle(1) == "Export 1 secret")
+        #expect(secretsExportTitle(4) == "Export 4 secrets")
+        #expect(secretsExportName("2026-11-29") == "loom secrets 2026-11-29")
+        let plain = m.exportSecrets(values: false)
+        #expect(plain["name"] == "secret.export")
+        #expect(plain["args"] == ["values": false])
+        m.take(["t": "result", "id": plain["id"], "ok": true, "value": ["secrets": [["name": "FIKEN_TOKEN", "kind": "key", "username": "", "sites": [], "note": ""]], "values": false]])
+        let saved = try #require(m.vault.exported)
+        #expect(saved.count == 1)
+        #expect(try JSON(parsing: Data(saved.text.utf8))["secrets"][0]["name"] == "FIKEN_TOKEN")
+        // Any other file is refused here.
+        #expect(m.importSecrets(file: "notes.txt", data: Data("hello".utf8)) == nil)
+        #expect(m.notice == "notes.txt isn't an export of loom's secrets")
+        // An export without values brings none, and one with them brings them.
+        let without = try #require(m.importSecrets(file: "loom secrets.json", data: Data(saved.text.utf8)))
+        #expect(without["args"]["values"] == false)
+        let with: JSON = ["secrets": [["name": "STRIPE_KEY", "kind": "key", "value": "sk-1"], ["name": "FIKEN_TOKEN", "kind": "key", "value": "fk-2"]], "values": true]
+        let f = try #require(m.importSecrets(file: "loom secrets.json", data: with.encoded))
+        #expect(f["name"] == "secret.import")
+        #expect(f["args"]["values"] == true)
+        #expect(f["args"]["secrets"] == with["secrets"])
+        m.take(["t": "result", "id": f["id"], "ok": true, "value": ["added": ["STRIPE_KEY"], "skipped": ["FIKEN_TOKEN"]]])
+        #expect(m.vault.imported == SecretsImported(file: "loom secrets.json", added: ["STRIPE_KEY"], skipped: ["FIKEN_TOKEN"]))
+        // And the list is read again, with what came in.
+        #expect(m.secretsStale)
+    }
+
     /// An agent's ask card, as the instance stores it, with how it stands.
     func ask(_ state: String, saved: String = "") -> JSON {
         ["id": "msg_9", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1_795_187_000_000,

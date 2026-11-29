@@ -391,10 +391,16 @@ gpui_kit::assets::icon_assets!(
         Cloud,
         TextAlignStart,
         MicOff,
-        // The Secrets page's kinds; a first use in a command takes Terminal, below.
+        // The Secrets page's kinds; a first use in a command takes Terminal, below. Its
+        // menu's Export and Import, the face check on Export with values, and what an
+        // import skipped.
         Key,
         CreditCard,
         StickyNote,
+        ArrowUpFromLine,
+        ArrowDownToLine,
+        ScanFace,
+        CircleMinus,
         // A reply's steps: the kinds the others here don't draw (app.rs, step_ico).
         Terminal,
         Code,

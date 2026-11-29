@@ -1,9 +1,12 @@
 //! The person's secrets as a vault (PLAN.md, "Secrets"). The Secrets page: the kinds as
 //! pills over a list, and the secret picked beside it, as `secret.list` gives them, with
 //! what the page sends to change one; a value shows only after the system's own check
-//! (`secret.reveal`). The card an agent asks for a new one on (`ask_secret`'s
-//! `secret_new`), and a secret's first use in a place, which the chat asks as a question
-//! with the call it would make, the secret named in it.
+//! (`secret.reveal`). Export and Import, in the menu by New secret: an export
+//! (`secret.export`) with the values only once the person ticks Include values and the
+//! system's check passes, for the app to save; and a file read back in
+//! (`secret.import`), with what it added and skipped. The card an agent asks for a new
+//! one on (`ask_secret`'s `secret_new`), and a secret's first use in a place, which the
+//! chat asks as a question with the call it would make, the secret named in it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -166,16 +169,41 @@ pub struct Form {
     pub note: String,
 }
 
+/// An export the instance gave, for the app to save: the file's words, and how many
+/// secrets are in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exported {
+    pub text: String,
+    pub count: usize,
+}
+
+/// What an import did, until Done: the file it came from, and the secrets it added and
+/// those it skipped, by name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Imported {
+    pub file: String,
+    pub added: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
 /// The Secrets page's own state: the pill picked, the secret open beside the list (or
 /// `Some(None)`, a new one's form), the values shown after the system's check, the one
-/// it's checking for, and the answers on their way to ask cards, with what the
-/// instance said to ones it refused.
+/// it's checking for, the … menu, the Export popup (with whether Include values is
+/// ticked) and whether it waits on the system's check, an export to save, the file an
+/// import is on its way from and what it did, and the answers on their way to ask cards,
+/// with what the instance said to ones it refused.
 #[derive(Clone, Debug, Default)]
 pub struct Vault {
     pub pill: usize,
     pub open: Option<Option<String>>,
     pub shown: HashMap<String, String>,
     pub checking: Option<String>,
+    pub menu: bool,
+    pub export: Option<bool>,
+    pub export_checking: bool,
+    pub to_save: Option<Exported>,
+    importing: Option<String>,
+    pub imported: Option<Imported>,
     asks_sending: HashSet<String>,
     asks_errors: HashMap<String, String>,
     /// On the ask cards, the kind and place the person picked, by call, and the card
@@ -186,6 +214,27 @@ pub struct Vault {
 
 const REVEAL: &str = "app.secret_reveal:";
 const ASK: &str = "app.secret_new:";
+const EXPORT: &str = "app.secret_export";
+const IMPORT: &str = "app.secret_import";
+
+/// How many secrets, in words: "1 secret", "6 secrets".
+pub fn secrets_words(n: usize) -> String {
+    if n == 1 {
+        "1 secret".into()
+    } else {
+        format!("{n} secrets")
+    }
+}
+
+/// The Export popup's title: "Export 6 secrets".
+pub fn export_title(n: usize) -> String {
+    format!("Export {}", secrets_words(n))
+}
+
+/// The name an export is offered to be saved as, on `day` (YYYY-MM-DD).
+pub fn export_file(day: &str) -> String {
+    format!("loom secrets {day}.json")
+}
 
 /// An agent asking for a new secret on a card (`ask_secret`): the call, the agent and
 /// its name, why, the name it offers and the kind picked (the one it offers until the
@@ -404,6 +453,37 @@ impl Model {
         json!({"t": "cmd", "id": format!("{REVEAL}{name}"), "name": "secret.reveal", "args": {"name": name}})
     }
 
+    /// Export, in the Export popup: the secrets as the instance keeps them, with their
+    /// values only with `values`, once the system's own check has passed. The app saves
+    /// what comes (`to_save`).
+    pub fn export_secrets(&mut self, values: bool) -> Value {
+        self.vault.export = None;
+        self.vault.export_checking = false;
+        let id = self.id(EXPORT);
+        json!({"t": "cmd", "id": id, "name": "secret.export", "args": {"values": values}})
+    }
+
+    /// An export read from the file `file`, to import: its secrets as it has them, their
+    /// values with them when it has them. None, with a notice, for a file that isn't one.
+    pub fn import_secrets(&mut self, file: &str, text: &str) -> Option<Value> {
+        let read: Option<Value> = serde_json::from_str(text).ok();
+        let Some(secrets) = read
+            .as_ref()
+            .and_then(|v| v.get("secrets"))
+            .and_then(Value::as_array)
+        else {
+            self.notices
+                .push(format!("{file} isn't an export of loom's secrets"));
+            return None;
+        };
+        let values = secrets.iter().any(|s| s.get("value").is_some());
+        self.vault.importing = Some(file.to_string());
+        let id = self.id(IMPORT);
+        Some(
+            json!({"t": "cmd", "id": id, "name": "secret.import", "args": {"secrets": secrets, "values": values}}),
+        )
+    }
+
     /// Hides every value shown, as the page closes.
     pub fn hide_secrets(&mut self) {
         self.vault.shown.clear();
@@ -533,9 +613,41 @@ impl Model {
         }
     }
 
-    /// The answers to what the page and the ask cards sent: a value shown, and a
-    /// refusal on a card, which still asks.
+    /// The answers to what the page and the ask cards sent: a value shown, an export to
+    /// save, what an import did, and a refusal on a card, which still asks.
     pub(super) fn take_vault_answer(&mut self, id: &str, f: &Value) -> bool {
+        if id.starts_with(EXPORT) {
+            match f.get("error") {
+                Some(e) => self.notices.push(s(e, "message")),
+                None => {
+                    let value = f.get("value").cloned().unwrap_or(Value::Null);
+                    let count = value
+                        .get("secrets")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    self.vault.to_save = Some(Exported {
+                        text: serde_json::to_string_pretty(&value).unwrap_or_default(),
+                        count,
+                    });
+                }
+            }
+            return true;
+        }
+        if id.starts_with(IMPORT) {
+            let file = self.vault.importing.take().unwrap_or_default();
+            match f.get("error") {
+                Some(e) => self.notices.push(s(e, "message")),
+                None => {
+                    self.vault.imported = Some(Imported {
+                        file,
+                        added: strings(f.pointer("/value/added")),
+                        skipped: strings(f.pointer("/value/skipped")),
+                    });
+                    self.mcp_stale = true;
+                }
+            }
+            return true;
+        }
         if let Some(name) = id.strip_prefix(REVEAL) {
             match f.get("error") {
                 Some(e) => self.notices.push(s(e, "message")),
@@ -694,6 +806,57 @@ mod tests {
                 ..Form::default()
             })
             .is_none());
+    }
+
+    #[test]
+    fn exports_values_only_when_asked_and_imports_what_a_file_has() {
+        let mut m = Model::new();
+        m.take(&listed());
+        assert_eq!(export_title(1), "Export 1 secret");
+        assert_eq!(export_title(4), "Export 4 secrets");
+        m.vault.export = Some(true);
+        let f = m.export_secrets(false);
+        assert_eq!(f["name"], "secret.export");
+        assert_eq!(f["args"], json!({"values": false}));
+        assert!(m.vault.export.is_none());
+        m.take(
+            &json!({"t": "result", "id": f["id"], "ok": true, "value": {"secrets": [
+            {"name": "FIKEN_TOKEN", "kind": "key", "username": "", "sites": [], "note": ""}
+        ], "values": false}}),
+        );
+        let saved = m.vault.to_save.take().unwrap();
+        assert_eq!(saved.count, 1);
+        let back: Value = serde_json::from_str(&saved.text).unwrap();
+        assert_eq!(back["secrets"][0]["name"], "FIKEN_TOKEN");
+        // Any other file is refused here.
+        assert!(m.import_secrets("notes.txt", "hello").is_none());
+        assert_eq!(
+            m.notices.last().map(String::as_str),
+            Some("notes.txt isn't an export of loom's secrets")
+        );
+        // An export without values brings none, and one with them brings them.
+        let f = m.import_secrets("loom secrets.json", &saved.text).unwrap();
+        assert_eq!(f["args"]["values"], false);
+        let with = json!({"secrets": [{"name": "STRIPE_KEY", "kind": "key", "value": "sk-1"},
+            {"name": "FIKEN_TOKEN", "kind": "key", "value": "fk-2"}], "values": true});
+        let f = m
+            .import_secrets("loom secrets.json", &with.to_string())
+            .unwrap();
+        assert_eq!(f["name"], "secret.import");
+        assert_eq!(f["args"]["values"], true);
+        assert_eq!(f["args"]["secrets"], with["secrets"]);
+        m.fetches();
+        m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {"added": ["STRIPE_KEY"], "skipped": ["FIKEN_TOKEN"]}}));
+        assert_eq!(
+            m.vault.imported,
+            Some(Imported {
+                file: "loom secrets.json".into(),
+                added: vec!["STRIPE_KEY".into()],
+                skipped: vec!["FIKEN_TOKEN".into()],
+            })
+        );
+        // And the list is read again, with what came in.
+        assert!(m.fetches().iter().any(|f| f["name"] == "secret.list"));
     }
 
     #[test]

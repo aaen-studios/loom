@@ -1,7 +1,7 @@
 //! The system's own check that it's the person, before a secret's value shows on the
-//! Secrets page (PLAN.md, "Secrets"): Windows Hello on Windows, and Touch ID, or the
-//! Mac's password, on a Mac. It waits for the person's answer, so the app runs it off
-//! its own thread.
+//! Secrets page or goes out in an export (PLAN.md, "Secrets"): Windows Hello on Windows,
+//! and Touch ID, or the Mac's password, on a Mac. It waits for the person's answer, so
+//! the app runs it off its own thread.
 
 /// Asks the person to confirm it's them, over the window `window` (its HWND, or its
 /// NSView on a Mac), saying `why`. Gives whether they did, or why it couldn't ask.
@@ -71,5 +71,5 @@ pub fn confirm(_window: isize, why: &str) -> Result<bool, String> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn confirm(_window: isize, _why: &str) -> Result<bool, String> {
-    Err("Showing a secret needs Windows Hello or Touch ID, which this computer hasn't".into())
+    Err("A secret's value needs Windows Hello or Touch ID, which this computer hasn't".into())
 }
