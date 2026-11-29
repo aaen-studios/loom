@@ -829,7 +829,8 @@ mod mac {
         use wry::WebViewExtMacOS;
         let mtm = MainThreadMarker::new()?;
         let web = view.webview();
-        let parent = web.superview()?;
+        // SAFETY: the view wry put the web view in, the window's, on the main thread.
+        let parent = unsafe { web.superview() }?;
         let frame = web.frame();
         let clip = NSView::initWithFrame(NSView::alloc(mtm), frame);
         clip.setWantsLayer(true);
@@ -853,7 +854,8 @@ mod mac {
     /// each as x, y, width and height from the window's top left, in points.
     pub fn place(clip: &NSView, view: &wry::WebView, at: [f32; 4], seen: [f32; 4]) {
         use wry::WebViewExtMacOS;
-        let Some(parent) = clip.superview() else {
+        // SAFETY: the window's view, which `clip` put it in, on the main thread.
+        let Some(parent) = (unsafe { clip.superview() }) else {
             return;
         };
         let f = |v: f32| f64::from(v);
