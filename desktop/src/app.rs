@@ -23922,6 +23922,14 @@ fn badge_icon(sha: &str) -> Option<String> {
 /// under the bubble.
 const SOURCES_HANG: f32 = 19.0;
 
+/// How wide a page or a file the agent placed beside words is at most, and how much of
+/// their bubble's inside it takes at most when that's narrower (PLAN.md, "Where things
+/// go in a reply"); and how wide that inside is at least for it to sit beside them,
+/// rather than over them.
+const BESIDE_W: f32 = 320.0;
+const BESIDE_SHARE: f32 = 0.44;
+const BESIDE_LEAST: f32 = 520.0;
+
 /// A reply's steps lines, each as tall as this, so the one beside its agent's thread
 /// has its middle on the thread's middle.
 const STEP_ROW: f32 = 22.0;
@@ -25348,6 +25356,8 @@ impl ReplyDraw<'_> {
         use model::Part;
         match part {
             Part::Bubbles(run) => self.bubbles(run),
+            Part::Held(run) => self.held(run),
+            Part::Beside { item, words } => self.beside(*item, words),
             Part::Tools(run) => self.tool_run(run),
             Part::Block(i) => self.block(*i),
             Part::Pictures(run) => {
@@ -25393,6 +25403,168 @@ impl ReplyDraw<'_> {
                 .flex_col()
                 .gap(px(if show.bubbles { space::XS } else { space::S }));
         for (k, &i) in run.iter().enumerate() {
+            let (words, wide) = self.words_of(i);
+            let sources = (self.sources_at == Some(i)).then(|| self.sources_tab());
+            group = group.child(if show.bubbles {
+                // A grey bubble, never the agent's colour, which is the person's: its
+                // corner by the thread squared off as a speech bubble's tail, and
+                // smaller where it joins the next.
+                let c = model::corners(false, model::Joined::at(k, run.len()));
+                let bubble = words
+                    .px(px(space::L))
+                    .py(px(space::S + 2.0))
+                    .rounded_tl(px(c.tl))
+                    .rounded_tr(px(c.tr))
+                    .rounded_br(px(c.br))
+                    .rounded_bl(px(c.bl))
+                    .bg(p.bubble);
+                // Its sources on a tab hanging from its bottom-left corner, tucked
+                // under it: drawn first, so the bubble lies over its top.
+                div().flex().child(match sources {
+                    Some(tab) => div()
+                        .relative()
+                        .max_w(relative(0.94))
+                        .when(wide, |d| d.w(relative(0.94)))
+                        .pb(px(SOURCES_HANG))
+                        .child(div().absolute().left(px(14.0)).bottom_0().child(tab))
+                        .child(bubble),
+                    None => bubble
+                        .max_w(relative(0.94))
+                        .when(wide, |d| d.w(relative(0.94))),
+                })
+            } else {
+                let words = words.when(wide, |d| d.w_full());
+                match sources {
+                    Some(tab) => div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(space::S))
+                        .child(words)
+                        .child(tab),
+                    None => words,
+                }
+            });
+        }
+        group.into_any_element()
+    }
+
+    /// Words with pages or files the agent placed inside them (PLAN.md, "Where things
+    /// go in a reply"): one bubble across the reply holding them all in order, each page
+    /// or file in it with its own rounded corners. Its sources under it.
+    fn held(&self, run: &[usize]) -> AnyElement {
+        // What's in it is as wide as the bubble less its sides.
+        let inner = self.show.room - 2 * space::L as i32;
+        let mut held = div().flex().flex_col().gap(px(space::M));
+        for &i in run {
+            let b = &self.m.blocks[i];
+            held = match &b.file {
+                Some(f) => held.child(self.placed_file(i, f, inner)),
+                None => held.child(self.words_of(i).0),
+            };
+        }
+        self.wide_bubble(held, run)
+    }
+
+    /// A page or a file the agent placed beside words, and those words (PLAN.md, "Where
+    /// things go in a reply"): one bubble across the reply with the words and, at their
+    /// right, it, BESIDE_SHARE of the bubble and BESIDE_W at most; or it over the words,
+    /// where the bubble is narrower than BESIDE_LEAST, as a phone's is.
+    fn beside(&self, item: usize, words: &[usize]) -> AnyElement {
+        let Some(f) = &self.m.blocks[item].file else {
+            return self.bubbles(words);
+        };
+        let inner = (self.show.room - 2 * space::L as i32) as f32;
+        let mut said = div().flex().flex_col().gap(px(space::M));
+        for &i in words {
+            said = said.child(self.words_of(i).0);
+        }
+        let narrow = inner < BESIDE_LEAST;
+        let w = BESIDE_W.min(if narrow { inner } else { inner * BESIDE_SHARE });
+        // At the bubble's right edge when it's narrower than its place.
+        let it = div()
+            .w(px(w))
+            .flex_none()
+            .flex()
+            .when(!narrow, |d| d.justify_end())
+            .child(self.placed_file(item, f, w as i32));
+        let both = if narrow {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::M))
+                .child(it)
+                .child(said)
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(space::L))
+                .child(said.flex_1().min_w_0())
+                .child(it)
+        };
+        self.wide_bubble(both, words)
+    }
+
+    /// `inside` as one bubble the reply's width, or as it is where replies aren't
+    /// bubbles, with the reply's sources under it when they hang from one of `run`.
+    fn wide_bubble(&self, inside: Div, run: &[usize]) -> AnyElement {
+        let p = self.p;
+        let sources = run
+            .iter()
+            .any(|&i| self.sources_at == Some(i))
+            .then(|| self.sources_tab());
+        let bubble = if self.show.bubbles {
+            let c = model::corners(false, model::Joined::at(0, 1));
+            inside
+                .w_full()
+                .px(px(space::L))
+                .py(px(space::S + 2.0))
+                .rounded_tl(px(c.tl))
+                .rounded_tr(px(c.tr))
+                .rounded_br(px(c.br))
+                .rounded_bl(px(c.bl))
+                .bg(p.bubble)
+        } else {
+            inside.w_full()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(space::S))
+            .child(bubble)
+            .children(sources)
+            .into_any_element()
+    }
+
+    /// A page or a file placed inside or beside words, `room` wide at most: a page with
+    /// a thin edge and rounded corners round it, as its own box in the bubble, and a
+    /// picture or a file as anywhere else.
+    fn placed_file(&self, i: usize, f: &model::FileRef, room: i32) -> AnyElement {
+        let view = file_view(self.p, f, self.files, self.key(i), room, self.this.clone());
+        if !f.page() {
+            return view;
+        }
+        // Inset by a little more than its corners curve in, so the page's web view,
+        // square, stays inside them.
+        div()
+            .w_full()
+            .p(px(2.0))
+            .rounded(px(radius::ROW))
+            .border_1()
+            .border_color(self.p.line)
+            .bg(self.p.bg)
+            .overflow_hidden()
+            .child(view)
+            .into_any_element()
+    }
+
+    /// The words of the text block `i`, as its bubble holds them, and whether they hold
+    /// a table, which takes the column's width.
+    fn words_of(&self, i: usize) -> (Div, bool) {
+        let (p, show) = (self.p, self.show);
+        {
             // What it mentions shows as the person's mentions do (PLAN.md, "Mentions").
             let said = model::with_reply_mentions(
                 &self.m.blocks[i].text,
@@ -25466,49 +25638,8 @@ impl ReplyDraw<'_> {
                 .line_height(relative(line::REPLY))
                 .text_color(p.ink)
                 .child(cut);
-            let sources = (self.sources_at == Some(i)).then(|| self.sources_tab());
-            group = group.child(if show.bubbles {
-                // A grey bubble, never the agent's colour, which is the person's: its
-                // corner by the thread squared off as a speech bubble's tail, and
-                // smaller where it joins the next.
-                let c = model::corners(false, model::Joined::at(k, run.len()));
-                let bubble = words
-                    .px(px(space::L))
-                    .py(px(space::S + 2.0))
-                    .rounded_tl(px(c.tl))
-                    .rounded_tr(px(c.tr))
-                    .rounded_br(px(c.br))
-                    .rounded_bl(px(c.bl))
-                    .bg(p.bubble);
-                // Its sources on a tab hanging from its bottom-left corner, tucked
-                // under it: drawn first, so the bubble lies over its top.
-                div().flex().child(match sources {
-                    Some(tab) => div()
-                        .relative()
-                        .max_w(relative(0.94))
-                        .when(wide, |d| d.w(relative(0.94)))
-                        .pb(px(SOURCES_HANG))
-                        .child(div().absolute().left(px(14.0)).bottom_0().child(tab))
-                        .child(bubble),
-                    None => bubble
-                        .max_w(relative(0.94))
-                        .when(wide, |d| d.w(relative(0.94))),
-                })
-            } else {
-                let words = words.when(wide, |d| d.w_full());
-                match sources {
-                    Some(tab) => div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(space::S))
-                        .child(words)
-                        .child(tab),
-                    None => words,
-                }
-            });
+            (words, wide)
         }
-        group.into_any_element()
     }
 
     /// The tab with a reply's sources (PLAN.md, "Links and sources"): the first three
@@ -26135,10 +26266,10 @@ fn reply(
     // Its sources hang from the bubble of its last words, or else sit under it all.
     let sources_at = (!m.sources.is_empty())
         .then(|| {
-            parts.iter().rev().find_map(|part| match part {
-                model::Part::Bubbles(run) => run.last().copied(),
-                _ => None,
-            })
+            parts
+                .iter()
+                .rev()
+                .find_map(|part| part.words(m).last().copied())
         })
         .flatten();
     let drawing = ReplyDraw {
@@ -28945,6 +29076,8 @@ mod row_tests {
             parent: None,
             update: None,
             mark: String::new(),
+            fit: model::Fit::Across,
+            answer: false,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {

@@ -1052,6 +1052,20 @@ enum Sample {
             ["id": "msg_46", "conversation": "c_4", "role": "agent", "agent": "a_4", "run": "run_46", "at": 1795187210000,
              "mentions": [["path": "photos/seedlings.png", "name": "seedlings.png", "size": 361_000, "mime": "image/png", "thumb": "sample-sprout"]],
              "blocks": [["kind": "text", "text": "Last week's seedlings are in `photos/seedlings.png`."]]],
+            // A reply with what it made placed (PLAN.md, "Where things go in a reply"): a
+            // card at the start, a page inside its words, a picture beside them and a file
+            // at the end, its answer cut around them.
+            ["id": "msg_47", "conversation": "c_4", "role": "person", "from": "d_4", "at": 1795187215000,
+             "blocks": [["kind": "text", "text": "Should I bring the tomatoes in this weekend?"]]],
+            ["id": "msg_48", "conversation": "c_4", "role": "agent", "agent": "a_4", "run": "run_48", "at": 1795187225000,
+             "blocks": [["kind": "card", "card": ["id": "card_3", "type": "facts", "title": "Balcony this weekend", "items": [["label": "Coldest", "value": "2°, Saturday night"], ["label": "Rain", "value": "8 mm, Friday"]]]],
+                        ["kind": "text", "text": "Yes, on Saturday evening, not before.", "answer": true],
+                        ["kind": "file", "file": "sample-forecast-page", "name": "Forecast.html", "mime": "text/html", "size": 5_200, "fit": "inside",
+                         "picture": ["file": "sample-forecast", "width": 720, "height": 150], "picture_dark": ["file": "sample-forecast-dark", "width": 720, "height": 150]],
+                        ["kind": "text", "text": "Saturday night drops to 2°, which they won't like. Friday's rain is fine for them.", "answer": true],
+                        ["kind": "file", "file": "sample-dusk", "name": "balcony 2.png", "mime": "image/png", "size": 398_000, "fit": "beside"],
+                        ["kind": "text", "text": "The two pots by the railing are the ones to move. The basil can stay under the eaves.", "answer": true],
+                        ["kind": "file", "file": "sample-frost", "name": "frost plan.md", "mime": "text/markdown", "size": 1_100]]],
             // A reply naming an agent and a file, shown as the person's mentions are, and a
             // fan of more than five pictures, whose corner says how many there are. It's the
             // chat's last, so its form still takes answers.
@@ -1106,6 +1120,7 @@ enum Sample {
             "sample-sprout": (CGSize(width: 600, height: 600), UIColor(red: 0.95, green: 0.85, blue: 0.6, alpha: 1),
                               UIColor(red: 0.5, green: 0.35, blue: 0.2, alpha: 1), UIColor(red: 0.5, green: 0.75, blue: 0.3, alpha: 1)),
         ]
+        if sha.hasPrefix("sample-forecast") { return forecast(sha, dark: sha.hasSuffix("-dark")) }
         guard let look = looks[sha] else { return nil }
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
         if FileManager.default.fileExists(atPath: path) { return path }
@@ -1121,6 +1136,49 @@ enum Sample {
             c.fill(CGRect(x: 0, y: h * 0.65, width: w, height: h * 0.35))
             look.fruit.setFill()
             UIBezierPath(ovalIn: CGRect(x: w / 2 - 60, y: h * 0.45, width: 120, height: 120)).fill()
+        }
+        guard let data = image.pngData(), (try? data.write(to: URL(fileURLWithPath: path))) != nil else { return nil }
+        return path
+    }
+
+    /// The picture of Gardener's forecast page, in the light or the dark, as its browser
+    /// would take it: 720 CSS pixels wide, at a scale of 2.
+    static func forecast(_ sha: String, dark: Bool) -> String? {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
+        if FileManager.default.fileExists(atPath: path) { return path }
+        func hex(_ v: Int) -> UIColor {
+            UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+        }
+        let bg = hex(dark ? 0x0B0B0C : 0xFFFFFF)
+        let ink = hex(dark ? 0xEDEDEE : 0x111113)
+        let muted = hex(dark ? 0x86868F : 0x707079)
+        let line = hex(dark ? 0x222226 : 0xEBEBED)
+        let size = CGSize(width: 720, height: 150)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { c in
+            bg.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+            func say(_ s: String, _ x: CGFloat, _ y: CGFloat, _ pt: CGFloat, _ weight: UIFont.Weight, _ color: UIColor) {
+                (s as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: pt, weight: weight), .foregroundColor: color])
+            }
+            let days: [(String, String, String, CGFloat)] = [("Friday", "6°", "Rain, 8 mm", 0.8), ("Saturday", "2°", "Frost at night", 0.05), ("Sunday", "7°", "Dry, light wind", 0.1)]
+            let w = (size.width - 16) / 3
+            for (k, d) in days.enumerated() {
+                let box = CGRect(x: CGFloat(k) * (w + 8), y: 0, width: w, height: 118).insetBy(dx: 0.5, dy: 0.5)
+                line.setStroke()
+                let edge = UIBezierPath(roundedRect: box, cornerRadius: 6)
+                edge.lineWidth = 1
+                edge.stroke()
+                say(d.0, box.minX + 12, 10, 13, .semibold, ink)
+                say(d.1, box.minX + 12, 30, 22, .regular, ink)
+                say(d.2, box.minX + 12, 64, 12, .regular, muted)
+                line.setFill()
+                UIBezierPath(roundedRect: CGRect(x: box.minX + 12, y: 94, width: w - 24, height: 6), cornerRadius: 3).fill()
+                ink.setFill()
+                UIBezierPath(roundedRect: CGRect(x: box.minX + 12, y: 94, width: (w - 24) * d.3, height: 6), cornerRadius: 3).fill()
+            }
+            say("Rain each day. yr.no, 29 Nov.", 0, 128, 12, .regular, muted)
         }
         guard let data = image.pngData(), (try? data.write(to: URL(fileURLWithPath: path))) != nil else { return nil }
         return path

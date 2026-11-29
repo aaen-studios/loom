@@ -2157,6 +2157,33 @@ pub struct Block {
     pub update: Option<std::sync::Arc<watch::WatchLine>>,
     /// A `loom` line's mark (`compacted`, `fresh`, `t3_thread`), or empty.
     pub mark: String,
+    /// How a page or a file the agent placed sits among its words (protocol.md, "Where
+    /// things go in a reply").
+    pub fit: Fit,
+    /// Words of the answer cut around something placed between them, shown as the
+    /// answer rather than folded with the steps.
+    pub answer: bool,
+}
+
+/// How a page or a file sits among a reply's words (PLAN.md, "Where things go in a
+/// reply"): across the reply, outside them, as before; inside their bubble, which
+/// widens to hold it; or beside them, next to the words after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    #[default]
+    Across,
+    Inside,
+    Beside,
+}
+
+impl Fit {
+    fn of(v: &Value) -> Fit {
+        match v.get("fit").and_then(Value::as_str) {
+            Some("inside") => Fit::Inside,
+            Some("beside") => Fit::Beside,
+            _ => Fit::Across,
+        }
+    }
 }
 
 impl Block {
@@ -2170,6 +2197,8 @@ impl Block {
             parent: None,
             update: None,
             mark: String::new(),
+            fit: Fit::Across,
+            answer: false,
         }
     }
 
@@ -2204,6 +2233,8 @@ impl Block {
             } else {
                 String::new()
             },
+            fit: Fit::of(b),
+            answer: b.get("answer").and_then(Value::as_bool) == Some(true),
             kind,
         }
     }
@@ -3111,12 +3142,8 @@ pub fn find_pieces(m: &Message, tools: &Tools) -> Vec<(usize, String)> {
     };
     parts(m, tools, shows)
         .iter()
-        .filter_map(|part| match part {
-            Part::Bubbles(run) => Some(run),
-            _ => None,
-        })
-        .flatten()
-        .map(|&i| (i, spoken(&m.blocks[i].text)))
+        .flat_map(|part| part.words(m))
+        .map(|i| (i, spoken(&m.blocks[i].text)))
         .collect()
 }
 
@@ -5126,6 +5153,12 @@ pub enum Part {
     Block(usize),
     /// Two or more pictures next to each other, drawn as one stack the viewer opens.
     Pictures(Vec<usize>),
+    /// Words with pages or files placed `inside` them, in order: one bubble across the
+    /// reply that holds them all.
+    Held(Vec<usize>),
+    /// A page or a file placed `beside` words, and those words: side by side, or the
+    /// page or file over them where the reply is narrow.
+    Beside { item: usize, words: Vec<usize> },
     /// The turn's steps, folded under one quiet line that opens to show them. While the
     /// turn runs (`working`), the line is the step it's on and changes as it goes, after
     /// its kind's icon when it's a call (`icon`), and it's there even with no steps to
@@ -5141,6 +5174,22 @@ pub enum Part {
     Quiet(String),
 }
 
+impl Part {
+    /// The blocks of words it draws as words, in order: a group of bubbles', and the
+    /// words with a page or file inside or beside them.
+    pub fn words(&self, m: &Message) -> Vec<usize> {
+        match self {
+            Part::Bubbles(run) | Part::Beside { words: run, .. } => run.clone(),
+            Part::Held(run) => run
+                .iter()
+                .copied()
+                .filter(|&i| m.blocks[i].kind == "text")
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// What Copy puts on the clipboard for a message: the words it shows, a paragraph each.
 /// For a reply that's its answer, not what it said on the way, folded under it. The
 /// person's own emoji are their `:name:`, but in code they stay as written, as copying a
@@ -5152,12 +5201,8 @@ pub fn copy_text(m: &Message, tools: &Tools) -> String {
     };
     let words = parts(m, tools, shows)
         .iter()
-        .filter_map(|part| match part {
-            Part::Bubbles(run) => Some(run),
-            _ => None,
-        })
-        .flatten()
-        .map(|&i| m.blocks[i].text.trim())
+        .flat_map(|part| part.words(m))
+        .map(|i| m.blocks[i].text.trim())
         .collect::<Vec<_>>()
         .join("\n\n");
     crate::emoji::names_outside_code(&words)
@@ -5533,7 +5578,10 @@ pub fn step_count(parts: &[Part]) -> usize {
     parts
         .iter()
         .map(|p| match p {
-            Part::Bubbles(run) | Part::Tools(run) | Part::Pictures(run) => run.len(),
+            Part::Bubbles(run) | Part::Tools(run) | Part::Pictures(run) | Part::Held(run) => {
+                run.len()
+            }
+            Part::Beside { words, .. } => words.len() + 1,
             Part::Fold { parts, .. } => step_count(parts),
             Part::Block(_) | Part::Quiet(_) => 1,
         })
@@ -5641,7 +5689,11 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     // What stays in view. While the turn runs, words that ask only count once more has
     // come after them, so words still coming don't show and then fold away.
     let stays = |i: usize| match m.blocks[i].kind.as_str() {
-        "text" => Some(i) == answer || (asks(&m.blocks[i].text) && (!m.live || i + 1 < n)),
+        "text" => {
+            Some(i) == answer
+                || (m.blocks[i].answer && !m.live)
+                || (asks(&m.blocks[i].text) && (!m.live || i + 1 < n))
+        }
         "thought" | "tool" => false,
         _ => true,
     };
@@ -5738,11 +5790,39 @@ pub fn inside(m: &Message, i: usize, shows: Shows) -> (Vec<Part>, usize) {
 
 /// The blocks `shown`, in order, with words next to each other as one group of
 /// bubbles, tool calls next to each other as one run, and two or more pictures next to
-/// each other as one stack.
+/// each other as one stack. Words with pages or files placed `inside` them are one
+/// bubble holding them all, and one placed `beside` words goes next to those after it,
+/// or else those before it (PLAN.md, "Where things go in a reply").
 fn lay_out(m: &Message, shown: &[usize]) -> Vec<Part> {
-    let picture = |i: usize| m.blocks[i].file.as_ref().is_some_and(FileRef::image);
+    let fit = |i: usize| {
+        if m.blocks[i].file.is_some() {
+            m.blocks[i].fit
+        } else {
+            Fit::Across
+        }
+    };
+    let picture =
+        |i: usize| fit(i) == Fit::Across && m.blocks[i].file.as_ref().is_some_and(FileRef::image);
     let mut out: Vec<Part> = Vec::new();
     for &i in shown {
+        if fit(i) == Fit::Inside {
+            match out.last_mut() {
+                Some(Part::Held(run)) => run.push(i),
+                Some(last @ Part::Bubbles(_)) => {
+                    if let Part::Bubbles(run) = std::mem::replace(last, Part::Held(Vec::new())) {
+                        *last = Part::Held(run.into_iter().chain([i]).collect());
+                    }
+                }
+                _ => out.push(Part::Held(vec![i])),
+            }
+            continue;
+        }
+        if m.blocks[i].kind == "text" {
+            if let Some(Part::Held(run)) = out.last_mut() {
+                run.push(i);
+                continue;
+            }
+        }
         if picture(i) {
             match out.last_mut() {
                 Some(Part::Pictures(run)) => {
@@ -5765,6 +5845,38 @@ fn lay_out(m: &Message, shown: &[usize]) -> Vec<Part> {
             ("text", _) => out.push(Part::Bubbles(vec![i])),
             ("tool", _) => out.push(Part::Tools(vec![i])),
             _ => out.push(Part::Block(i)),
+        }
+    }
+    // Pages or files inside no words are each on their own, as across.
+    let worded = |run: &[usize]| run.iter().any(|&i| m.blocks[i].kind == "text");
+    let mut held = Vec::with_capacity(out.len());
+    for part in out {
+        match part {
+            Part::Held(run) if !worded(&run) => held.extend(run.into_iter().map(Part::Block)),
+            other => held.push(other),
+        }
+    }
+    // One beside words goes next to those after it, or else before it.
+    let mut out: Vec<Part> = Vec::with_capacity(held.len());
+    let mut parts = held.into_iter().peekable();
+    while let Some(part) = parts.next() {
+        let item = match part {
+            Part::Block(i) if fit(i) == Fit::Beside => i,
+            other => {
+                out.push(other);
+                continue;
+            }
+        };
+        if let Some(Part::Bubbles(_)) = parts.peek() {
+            if let Some(Part::Bubbles(words)) = parts.next() {
+                out.push(Part::Beside { item, words });
+            }
+        } else if let Some(Part::Bubbles(_)) = out.last() {
+            if let Some(Part::Bubbles(words)) = out.pop() {
+                out.push(Part::Beside { item, words });
+            }
+        } else {
+            out.push(Part::Block(item));
         }
     }
     out
@@ -14564,6 +14676,92 @@ mod tests {
         // One picture stays as it is.
         m.blocks = vec![Block::file(picture("aa", "a.png")), Block::file(doc)];
         assert_eq!(file_parts(&m), vec![Part::Block(0), Part::Block(1)]);
+    }
+
+    /// A file block as a finished reply has it, placed with `fit`.
+    fn fitted(f: FileRef, fit: &str) -> Block {
+        let mut b = Block::file(f);
+        b.fit = Fit::of(&json!({ "fit": fit }));
+        b
+    }
+
+    /// A piece of the answer, as a finished reply has it cut around what's placed in it.
+    fn piece(text: &str) -> Block {
+        Block {
+            answer: true,
+            ..Block::text("text", text.into())
+        }
+    }
+
+    #[test]
+    fn placed_files_sit_inside_or_beside_the_words() {
+        let page = FileRef {
+            mime: "text/html".into(),
+            ..picture("pp", "Voss weather.html")
+        };
+        let mut m = turn(&[], false, "done");
+        m.blocks = vec![
+            piece("A weekend that works."),
+            fitted(page.clone(), "inside"),
+            piece("Saturday looks dry."),
+            fitted(picture("aa", "voss.png"), "beside"),
+            piece("Sunday rains."),
+        ];
+        // The page in the bubble with the words around it, each piece of the answer in
+        // view, and the picture beside the words after it.
+        assert_eq!(
+            parts(&m, &tools(), QUIET),
+            vec![
+                Part::Held(vec![0, 1, 2]),
+                Part::Beside {
+                    item: 3,
+                    words: vec![4]
+                },
+            ]
+        );
+        assert_eq!(parts(&m, &tools(), QUIET)[0].words(&m), vec![0, 2]);
+        // With no words after it, beside those before it.
+        m.blocks.truncate(4);
+        m.blocks.remove(1);
+        assert_eq!(
+            parts(&m, &tools(), QUIET),
+            vec![Part::Beside {
+                item: 2,
+                words: vec![0, 1]
+            }]
+        );
+        // Beside or inside no words at all, it's across, as a picture across is.
+        m.blocks = vec![
+            fitted(page, "inside"),
+            fitted(picture("aa", "a.png"), "beside"),
+        ];
+        assert_eq!(
+            parts(&m, &tools(), QUIET),
+            vec![Part::Block(0), Part::Block(1)]
+        );
+        // Pictures inside or beside words aren't stacked with those across.
+        m.blocks = vec![
+            Block::file(picture("aa", "a.png")),
+            fitted(picture("bb", "b.png"), "inside"),
+            Block::file(picture("cc", "c.png")),
+        ];
+        assert_eq!(
+            parts(&m, &tools(), QUIET),
+            vec![Part::Block(0), Part::Block(1), Part::Block(2)]
+        );
+    }
+
+    #[test]
+    fn a_reply_with_nothing_placed_shows_only_its_answer() {
+        // Words it said on the way that aren't pieces of the answer fold into its steps.
+        let m = turn(&["text:Looking.", "text:Here it is."], false, "done");
+        assert_eq!(
+            parts(&m, &tools(), QUIET),
+            vec![
+                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![1]),
+            ]
+        );
     }
 
     #[test]
