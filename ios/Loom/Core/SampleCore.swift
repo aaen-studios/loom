@@ -1064,7 +1064,7 @@ enum Sample {
              "blocks": [["kind": "card", "card": ["id": "card_3", "type": "facts", "title": "Balcony this weekend", "items": [["label": "Coldest", "value": "2°, Saturday night"], ["label": "Rain", "value": "8 mm, Friday"]]]],
                         ["kind": "text", "text": "Yes, on Saturday evening, not before.", "answer": true],
                         ["kind": "file", "file": "sample-forecast-page", "name": "Forecast.html", "mime": "text/html", "size": 5_200, "fit": "inside",
-                         "picture": ["file": "sample-forecast", "width": 682, "height": 150], "picture_dark": ["file": "sample-forecast-dark", "width": 682, "height": 150]],
+                         "picture": ["file": "sample-forecast", "width": 644, "height": 150], "picture_dark": ["file": "sample-forecast-dark", "width": 644, "height": 150]],
                         ["kind": "text", "text": "Saturday night drops to 2°, which they won't like. Friday's rain is fine for them.", "answer": true],
                         ["kind": "file", "file": "sample-dusk", "name": "balcony 2.png", "mime": "image/png", "size": 398_000, "fit": "beside"],
                         ["kind": "text", "text": "The two pots by the railing are the ones to move. The basil can stay under the eaves.", "answer": true],
@@ -1145,7 +1145,7 @@ enum Sample {
     }
 
     /// The picture of Gardener's forecast page, in the light or the dark, as its browser
-    /// would take it: 682 CSS pixels wide, at a scale of 2.
+    /// would take it inside words: 644 CSS pixels wide, at a scale of 2.
     static func forecast(_ sha: String, dark: Bool) -> String? {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
         if FileManager.default.fileExists(atPath: path) { return path }
@@ -1156,7 +1156,7 @@ enum Sample {
         let ink = hex(dark ? 0xEDEDEE : 0x111113)
         let muted = hex(dark ? 0x86868F : 0x707079)
         let line = hex(dark ? 0x222226 : 0xEBEBED)
-        let size = CGSize(width: 682, height: 150)
+        let size = CGSize(width: 644, height: 150)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         let image = UIGraphicsImageRenderer(size: size, format: format).image { c in
