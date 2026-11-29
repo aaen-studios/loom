@@ -15709,9 +15709,12 @@ impl Instance {
             for (id, r) in i.runs {
                 if r.proc == line.agent { ended.push(id.copy()) }
             }
+            // With the last of what it wrote on its standard error, which says why.
+            let last = acp.last_words(line.said.copy())
+            let why = if last.len() > 0 { "The agent program stopped (exit status {line.exit ?? -1}):\n{last}" } else { "The agent program stopped (exit status {line.exit ?? -1})." }
             for id in ended {
                 if not p.ready and try i.fail_over(id.copy(), "start") { continue }
-                try i.finish(id, String("failed"), some("The agent program stopped (exit status {line.exit ?? -1})."))
+                try i.finish(id, String("failed"), some(why.copy()))
             }
             return
         }

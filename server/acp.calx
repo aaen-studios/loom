@@ -12,6 +12,7 @@ import std.json.{Json, parse}
 import std.net.{Waker as LoopWaker}
 import std.process.{Child, Command, Confine, Stdio, Waker}
 import std.env.{variable}
+import std.text.utf8.{decode_lossy}
 import std.thread.{Task}
 import shared.obj.{Obj, at, str_at}
 import shared.tools
@@ -21,6 +22,60 @@ pub struct Line {
     pub agent: String
     pub text: String?
     pub exit: i32?    // set once, when the program has ended
+    pub said: String  // and then the end of what it wrote to its standard error
+}
+
+// How much of the end of an agent program's standard error loom keeps, to say why
+// it stopped.
+const ERRORS_KEPT: usize = 4096
+
+// `tail` with `more` after it, cut to its last ERRORS_KEPT bytes.
+fn kept_errors(tail: List<u8>, more: List<u8>) -> List<u8> {
+    var all = tail.copy()
+    all.extend(more)
+    if all.len() <= ERRORS_KEPT { return all }
+    return all[all.len() - ERRORS_KEPT..].copy()
+}
+
+// What a program's last words on its standard error say, for the chat: its last
+// lines that have something on them, up to 600 characters, from a whole line.
+pub fn last_words(said: String) -> String {
+    var lines = List<String>()
+    for l in said.lines() {
+        let t = l.trim()
+        if t.len() > 0 { lines.push(t.copy()) }
+    }
+    var out = String()
+    var k = lines.len()
+    while k > 0 {
+        let next = if out.len() == 0 { lines[k - 1].copy() } else { "{lines[k - 1]}\n{out}" }
+        if chars(next.copy()) > 600 { break }
+        out = next
+        k -= 1
+    }
+    if out.len() == 0 and lines.len() > 0 {
+        var cut = String()
+        let last = lines[lines.len() - 1].copy()
+        let n = chars(last.copy())
+        var i: usize = 0
+        for r in last.runes() {
+            if i + 600 >= n { cut.push(r) }
+            i += 1
+        }
+        out = "…{cut}"
+    }
+    return out
+}
+
+@test
+fn a_programs_last_words_are_its_last_lines() {
+    assert(last_words(String("debug 1\n\nError: EACCES: permission denied\n")) == "debug 1\nError: EACCES: permission denied")
+    assert(last_words(String()) == "")
+    let long = "x".repeat(700)
+    assert(last_words("first\n{long}\nlast") == "last")
+    assert(last_words(long.copy()).starts_with("…") and chars(last_words(long)) == 601)
+    let kept = kept_errors("a".repeat(4000).to_bytes(), "b".repeat(200).to_bytes())
+    assert(kept.len() == ERRORS_KEPT and kept[kept.len() - 1] == 98u8)
 }
 
 // An image sent to an agent, which its thread reads and puts in base64 as the
@@ -61,6 +116,7 @@ struct Worker {
     lines: Sender<Line>
     wake: LoopWaker    // the loop's, woken after each line
     stopped: Sender<String>    // told once a program the loop stopped has ended, with what it started
+    errors: List<u8>    // the end of what it wrote to its standard error (ERRORS_KEPT)
 }
 
 impl Task for Worker {
@@ -95,22 +151,47 @@ impl Task for Worker {
                     },
                 }
             }
+            // What it writes to its standard error goes to loom's, as it did when it was
+            // loom's own, and its end is kept, to say why it stopped.
+            w.take_errors()
             // The loop's sends wake this read, so it can wait long.
             if let line = w.child.read_line(1000) {
-                w.lines.send(Line { agent: w.agent.copy(), text: some(line), exit: none })
+                w.lines.send(Line { agent: w.agent.copy(), text: some(line), exit: none, said: String() })
                 w.wake.wake()
                 continue
             }
             if w.child.ended() {
                 // Nothing it started outlives it.
                 w.child.kill_tree()
+                w.take_errors()
                 let out = w.child.wait()
-                w.lines.send(Line { agent: w.agent.copy(), text: none, exit: some(out.status.code ?? -1) })
+                w.pass_errors(out.stderr.copy())
+                w.lines.send(Line { agent: w.agent.copy(), text: none, exit: some(out.status.code ?? -1), said: lossy(w.errors.copy()) })
                 w.wake.wake()
                 return
             }
         }
     }
+}
+
+impl Worker {
+    // Takes what the program has written to its standard error since the last time.
+    fn take_errors(mut self) {
+        let more = self.child.read_errors(0)
+        if more.len() > 0 { self.pass_errors(more) }
+    }
+
+    // Passes `more` of its standard error on to loom's, and keeps the end.
+    fn pass_errors(mut self, more: List<u8>) {
+        if more.len() == 0 { return }
+        eprint(lossy(more.copy()))
+        self.errors = kept_errors(self.errors.copy(), more)
+    }
+}
+
+// `data` as text, each byte that doesn't start valid UTF-8 becoming U+FFFD.
+fn lossy(data: List<u8>) -> String {
+    return decode_lossy(data.copy(), 0, data.len())
 }
 
 // What a confined agent program keeps of the instance's environment (LOO-462): what
@@ -128,7 +209,7 @@ fn confined_keeps() -> List<str> {
 // `stopped` hears once a stop has ended them. With `jail`, it and what it starts
 // see only the folders that gives, as a secluded agent on a desktop does (LOO-462).
 pub fn start(agent: String, command: String, args: List<String>, env: Json, dir: String, jail: Confine?, lines: Sender<Line>, wake: LoopWaker, stopped: Sender<String>) -> To ! Error {
-    var c = Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).own_group()
+    var c = Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group()
     // Confined, it gets none of the instance's environment, which is the person's,
     // but what the system's programs need to run and the model's login; `env` gives
     // the rest, and its settings win over the login.
@@ -146,7 +227,7 @@ pub fn start(agent: String, command: String, args: List<String>, env: Json, dir:
     let child = try c.spawn()
     let outbox = Receiver<Out>()
     let to = To { out: outbox.sender(), waker: child.waker() }
-    _ = unsafe { Thread.spawn(Worker { agent: agent.copy(), child: child, outbox: outbox, lines: lines.copy(), wake: wake, stopped: stopped.copy() }) }
+    _ = unsafe { Thread.spawn(Worker { agent: agent.copy(), child: child, outbox: outbox, lines: lines.copy(), wake: wake, stopped: stopped.copy(), errors: List<u8>() }) }
     return to
 }
 
@@ -652,4 +733,11 @@ fn a_prompts_images_are_read_into_it_on_the_agents_thread() {
     let text = prompt(7, String("s_1"), blocks, images)
     assert(text == #"{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s_1","prompt":[{"type":"text","text":"look"},{"type":"image","mimeType":"image/png","data":"iVBORw=="},{"type":"resource_link","uri":"file:///gone"}]}}"#)
     fs.remove_dir_all(dir)!
+}
+
+// How many characters `s` has.
+fn chars(s: String) -> usize {
+    var n: usize = 0
+    for _ in s.runes() { n += 1 }
+    return n
 }
