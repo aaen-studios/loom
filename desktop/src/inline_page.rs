@@ -21,8 +21,12 @@ use crate::panel::{Message, Panel, Source};
 
 /// How many pages have a web view at once.
 const LIVE_MOST: usize = 6;
-/// How often a page that shows is asked its height, which its scripts can change.
+/// How often a page that shows is asked its height, which its scripts can change. It
+/// says so itself as it changes, while it draws; this is for one that's hidden.
 const MEASURE_EVERY: Duration = Duration::from_millis(800);
+/// How often a page that hasn't said its height yet is asked, while its picture stands
+/// in for it.
+const FIRST_MEASURE_EVERY: Duration = Duration::from_millis(100);
 
 /// A page's place in a message, as the chat drew it.
 struct Place {
@@ -55,7 +59,7 @@ struct Live {
     at: [f32; 4],
     put: Option<([f32; 4], [f32; 4])>,
     shown: bool,
-    /// Whether it has said its height, so it has loaded.
+    /// Whether it has said its height at its place's width, so it has loaded there.
     measured: bool,
     asked: Option<Instant>,
     dark: bool,
@@ -67,15 +71,16 @@ struct Pages {
     live: HashMap<String, Live>,
     /// Places whose web view is being made.
     opening: Vec<String>,
-    /// How tall each page said it is, by its file, in CSS pixels.
+    /// How tall each page said it is, by its place's key, in CSS pixels: the same page
+    /// placed twice, inside words and beside them, is laid out at two widths.
     heights: HashMap<String, f32>,
     /// How wide each place was drawn last, by its key, in logical pixels.
     widths: HashMap<String, f32>,
     /// The wheels pages passed on to the chat: where, in the window, and how far.
     wheels: Vec<([f32; 2], [f32; 3])>,
     frame: u64,
-    /// The window's height, in logical pixels, which a page's place takes a share of.
-    window: f32,
+    /// The window's scale, pixels to a logical one, as the chat last drew a place in it.
+    scale: f32,
     /// Whether something of the app's is over the chat, so no web view shows.
     covered: bool,
     /// The chat's list, how much of its bottom the app draws over, and the frame it was
@@ -138,19 +143,14 @@ fn seen_of(at: [f32; 4], mask: [f32; 4], chat: [f32; 4], cut: f32) -> ([f32; 4],
     (seen, inside(at, view) && inside(at, clear), under)
 }
 
-/// The window's height, as the last render had it.
-pub fn window_height() -> f32 {
-    PAGES.with(|p| p.borrow().window)
-}
-
 /// How wide the place `key` was drawn last, which its height follows.
 pub fn width(key: &str) -> Option<f32> {
     PAGES.with(|p| p.borrow().widths.get(key).copied())
 }
 
-/// How tall the page `file` said it is, once it has.
-pub fn height(file: &str) -> Option<f32> {
-    PAGES.with(|p| p.borrow().heights.get(file).copied())
+/// How tall the page in the place `key` said it is, once it has.
+pub fn height(key: &str) -> Option<f32> {
+    PAGES.with(|p| p.borrow().heights.get(key).copied())
 }
 
 /// The wheels pages passed on since the last time, for the chat to scroll by: where in
@@ -230,6 +230,7 @@ pub fn painted(
         };
         let (seen, whole, under) = seen_of(at, mask, chat, cut);
         let still = p.places.get(key).is_some_and(|old| old.at == at);
+        p.scale = scale;
         p.widths.insert(key.to_string(), at[2]);
         p.places.insert(
             key.to_string(),
@@ -262,9 +263,20 @@ pub fn painted(
                     l.panel.set_visible(true);
                     l.shown = true;
                 }
-            } else if l.shown {
-                l.panel.set_visible(false);
-                l.shown = false;
+            } else {
+                if l.shown {
+                    l.panel.set_visible(false);
+                    l.shown = false;
+                }
+                // Hidden, it's kept the size of its place, so it's laid out as it will
+                // show and says its height at that width; where its place is goes with
+                // it once it shows.
+                if l.put
+                    .is_none_or(|(was, _)| was[2] != at[2] || was[3] != at[3])
+                {
+                    l.panel.place(at, seen, scale);
+                    l.put = Some((at, seen));
+                }
             }
         }
         wanted && !still
@@ -272,11 +284,11 @@ pub fn painted(
 }
 
 /// What the window's render does for pages, before the chat draws: notes whether the
-/// app is `dark`, how tall the `window` is and whether anything is `covered`ing the
-/// chat, hides the web views of places that weren't drawn last frame, drops those that
-/// are gone, asks those that show their height now and then, and gives the places that
-/// want a web view made, at most LIVE_MOST at once.
-pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
+/// app is `dark` and whether anything is `covered`ing the chat, hides the web views of
+/// places that weren't drawn last frame, drops those that are gone, asks those in view
+/// their height now and then, and gives the places that want a web view made, at most
+/// LIVE_MOST at once.
+pub fn sync(dark: bool, covered: bool) -> Wanted {
     let (out, ask, wake_in) = PAGES.with(|p| {
         let mut guard = p.borrow_mut();
         let p = &mut *guard;
@@ -287,7 +299,6 @@ pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
         if drew {
             p.frame += 1;
         }
-        p.window = window;
         p.covered = covered;
         p.dark = dark;
         // The places drawn last frame; the rest are gone from the chat, or off its list.
@@ -320,10 +331,15 @@ pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
         let now = Instant::now();
         let mut ask = Vec::new();
         for (key, l) in p.live.iter_mut() {
-            let due = l.asked.is_none_or(|t| now - t >= MEASURE_EVERY);
+            let every = if l.measured {
+                MEASURE_EVERY
+            } else {
+                FIRST_MEASURE_EVERY
+            };
+            let due = l.asked.is_none_or(|t| now - t >= every);
             if due && p.places.get(key).is_some_and(in_view) {
                 l.asked = Some(now);
-                ask.push((key.clone(), l.file.clone(), l.panel.clone()));
+                ask.push((key.clone(), l.panel.clone()));
             }
         }
         // Those that want one: in view and still, nearest the top first, so the page
@@ -366,27 +382,43 @@ pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
             ));
         }
         let pending = p.live.values().any(|l| !l.measured);
-        let wake_in = (pending && !p.waking).then_some(MEASURE_EVERY);
+        let wake_in = (pending && !p.waking).then_some(FIRST_MEASURE_EVERY);
         p.waking |= wake_in.is_some();
         (out, ask, wake_in)
     });
-    for (key, file, panel) in ask {
-        panel.measure(move |h| {
-            PAGES.with(|p| {
-                let mut p = p.borrow_mut();
-                let changed = p.heights.insert(file.clone(), h) != Some(h);
-                let first = p.live.get_mut(&key).is_some_and(|l| {
-                    let was = l.measured;
-                    l.measured = true;
-                    !was
-                });
-                if changed || first {
-                    crate::wake::wake();
-                }
-            });
-        });
+    for (key, panel) in ask {
+        panel.measure(move |h, w| sized(&key, h, w));
     }
     Wanted { make: out, wake_in }
+}
+
+/// The page in the place `key` said it's `h` tall laid out `w` wide, in CSS
+/// pixels, which are the window's logical ones. Only a height at the width of the place
+/// it's in counts: one from before the web view was put there, or from a width it had
+/// before, would size the place for another layout, and it would change again once the
+/// page said its height at this one.
+fn sized(key: &str, h: f32, w: f32) {
+    PAGES.with(|p| {
+        let mut p = p.borrow_mut();
+        let Some(l) = p.live.get_mut(key) else {
+            return;
+        };
+        if !fits(l.put, w) {
+            return;
+        }
+        let first = !l.measured;
+        l.measured = true;
+        let changed = p.heights.insert(key.to_string(), h) != Some(h);
+        if changed || first {
+            crate::wake::wake();
+        }
+    });
+}
+
+/// Whether a page laid out `w` wide is at the width of the place it was `put` at, give
+/// or take the pixel the window's scale rounds it by.
+fn fits(put: Option<([f32; 4], [f32; 4])>, w: f32) -> bool {
+    put.is_some_and(|(at, _)| (at[2] - w).abs() <= 1.0)
 }
 
 /// The web views' context, which the window takes to make one and gives back.
@@ -401,8 +433,9 @@ pub fn give_context(context: wry::WebContext) {
 }
 
 /// The web view made for place `key`, of the page `file`, or none if it couldn't be.
-/// It starts hidden, until the page says its height, and is put in its place as it
-/// shows: it was made with no size, and its place may not have moved since.
+/// It starts hidden, until the page says its height, and is put in its place at once:
+/// it was made with no size, and a page laid out at none says a height that's no one's
+/// (LOO-481).
 pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
     PAGES.with(|p| {
         let mut p = p.borrow_mut();
@@ -411,8 +444,13 @@ pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
             p.refused.insert(key.to_string());
             return;
         };
-        let at = p.places.get(key).map_or([0.0; 4], |pl| pl.at);
+        let place = p.places.get(key).map(|pl| (pl.at, pl.seen));
+        let at = place.map_or([0.0; 4], |(at, _)| at);
         panel.set_visible(false);
+        if let Some((at, seen)) = place {
+            panel.place(at, seen, p.scale);
+        }
+        let put = place;
         let dark = p.dark;
         p.live.insert(
             key.to_string(),
@@ -420,7 +458,7 @@ pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
                 panel: std::rc::Rc::new(panel),
                 file: file.to_string(),
                 at,
-                put: None,
+                put,
                 shown: false,
                 measured: false,
                 asked: None,
@@ -430,11 +468,9 @@ pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
     });
 }
 
-/// A message from a page's web view: a wheel it passes on, at `at` in the page.
+/// A message from a page's web view: a wheel it passes on, at `at` in the page, or its
+/// height and the width it's laid out at.
 pub fn message(key: &str, m: Message) {
-    if m.op != "wheel" {
-        return;
-    }
     let n: Vec<f32> = m
         .args
         .as_array()
@@ -445,7 +481,11 @@ pub fn message(key: &str, m: Message) {
                 .collect()
         })
         .unwrap_or_default();
-    if n.len() != 5 {
+    if m.op == "size" && n.len() == 2 {
+        sized(key, n[0], n[1]);
+        return;
+    }
+    if m.op != "wheel" || n.len() != 5 {
         return;
     }
     PAGES.with(|p| {
@@ -551,6 +591,18 @@ mod tests {
             [10.0, 100.0, 700.0, 300.0]
         );
         assert_eq!(overlap([10.0, 700.0, 700.0, 300.0], view)[3], 0.0);
+    }
+
+    #[test]
+    fn a_height_counts_only_at_the_width_of_its_place() {
+        let at = [10.0, 100.0, 716.0, 400.0];
+        let put = Some((at, at));
+        // Laid out at its place's width, or a pixel off as the scale rounds it.
+        assert!(fits(put, 716.0) && fits(put, 715.2) && fits(put, 717.0));
+        // Before the web view was put anywhere, at the width it was made with, or at
+        // one its place had before (LOO-481).
+        assert!(!fits(None, 716.0));
+        assert!(!fits(put, 0.0) && !fits(put, 699.0) && !fits(put, 740.0));
     }
 
     #[test]

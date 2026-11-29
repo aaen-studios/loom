@@ -63,4 +63,9 @@ fn a_page_gets_loom_first() {
     assert(plain.starts_with("<!doctype html><html><style data-loom>"))
     assert(plain.contains("--foreground:") and not plain.contains("@layer loom") and plain.contains("background: #123"))
     assert(known_style(String("loom")) and known_style(String("none")) and not known_style(String("fancy")))
+    // In either style, its root never scrolls, whatever its own CSS says (LOO-481).
+    for style in ["loom", "none"] {
+        let s = sheet(String(style))
+        assert(s.contains("html \{ overflow: hidden !important; \}") and s.contains("body \{ overflow: visible !important; \}"))
+    }
 }

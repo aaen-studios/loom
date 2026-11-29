@@ -292,6 +292,10 @@ fn page_css(leaves: List<Leaf>) -> String {
     out.push_str("  \}\n\}\n:where(:root[data-loom-theme=\"dark\"]) \{\n")
     out.push_str(page_block(leaves.copy(), String("dark"), String("  ")))
     out.push_str("\}\n")
+    // The page's place in the chat is as tall as all of it, so its root never scrolls,
+    // whatever the page's own CSS says: a scrollbar there would narrow it, and it would
+    // be laid out again at another height. A box of its own still scrolls.
+    out.push_str("html \{ overflow: hidden !important; \}\nbody \{ overflow: visible !important; \}\n")
     return out
 }
 

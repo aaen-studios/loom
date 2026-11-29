@@ -60,6 +60,18 @@ const PRELUDE: &str = r#"(() => {
       }
       post(JSON.stringify({ wheel: [e.deltaX, e.deltaY, e.deltaMode, e.clientX, e.clientY] }));
     }, { passive: true, capture: true });
+    // And it says how tall it is, and at what width, as it changes: once it's laid
+    // out, as its pictures and fonts come in, and as its scripts change it.
+    const size = () => post(JSON.stringify({ size: SIZE }));
+    const watch = () => {
+      const seen = new ResizeObserver(size);
+      seen.observe(document.documentElement);
+      if (document.body) seen.observe(document.body);
+      size();
+    };
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", watch, { once: true }); else watch();
+    addEventListener("load", size);
+    if (document.fonts) document.fonts.ready.then(size);
     return;
   }
   const waiting = new Map();
@@ -144,10 +156,19 @@ fn prelude(origin: &str, door: bool) -> String {
     let home = serde_json::to_string(&format!("{origin}/")).unwrap_or_default();
     format!(
         "{}\n{}",
-        PRELUDE.replacen("DOOR", if door { "true" } else { "false" }, 1),
+        PRELUDE
+            .replacen("DOOR", if door { "true" } else { "false" }, 1)
+            .replacen("SIZE", PAGE_SIZE, 1),
         LINKS.replacen("HOME", &home, 1)
     )
 }
+
+/// An agent's page's height and the width it's laid out at, in CSS pixels, as
+/// `[height, width]`: its root's own box, not its scroll height, which is never less
+/// than the web view's, or its body's bottom where what's in it reaches past it, as a
+/// body made as tall as the window (`100vh`) does. loom's theme keeps the root from
+/// scrolling (server/pages.calx), so the width is all of the web view's.
+const PAGE_SIZE: &str = "(() => { const r = document.documentElement, b = document.body; let h = r ? r.getBoundingClientRect().height : 0; if (b) h = Math.max(h, b.getBoundingClientRect().top + b.scrollHeight + (parseFloat(getComputedStyle(b).marginBottom) || 0)); return [Math.ceil(h), innerWidth]; })()";
 
 /// A message through the door: what the panel asks the app for.
 #[derive(Debug, Clone)]
@@ -331,9 +352,9 @@ impl Panel {
                     refused(format!("message from {from}"));
                     return;
                 }
-                // A page's one message: a wheel it passes on to the chat.
+                // A page's messages: a wheel it passes on to the chat, and its size.
                 if doorless {
-                    match read_wheel(req.body()) {
+                    match read_page_message(req.body()) {
                         Some(m) => door(m),
                         None => refused(String::from("message from a page")),
                     }
@@ -516,19 +537,18 @@ impl Panel {
         ));
     }
 
-    /// Asks how tall the page is, in CSS pixels, and gives it to `told`, once the
-    /// page answers.
-    pub fn measure(&self, told: impl Fn(f32) + Send + 'static) {
-        let _ = self.view.evaluate_script_with_callback(
-            // The root's own box, not its scroll height, which is never less than the
-            // web view's.
-            "Math.ceil(document.documentElement.getBoundingClientRect().height)",
-            move |said| {
-                if let Ok(h) = said.trim().trim_matches('"').parse::<f32>() {
-                    told(h);
+    /// Asks how tall the page is and the width it's laid out at, in CSS pixels
+    /// (`PAGE_SIZE`), and gives them to `told`, once the page answers.
+    pub fn measure(&self, told: impl Fn(f32, f32) + Send + 'static) {
+        let _ = self
+            .view
+            .evaluate_script_with_callback(PAGE_SIZE, move |said| {
+                if let Some([h, w]) =
+                    read_size(&serde_json::from_str(said.trim()).unwrap_or_default())
+                {
+                    told(h, w);
                 }
-            },
-        );
+            });
     }
 }
 
@@ -555,10 +575,19 @@ fn read_message(body: &str) -> Option<Message> {
     })
 }
 
-/// A page's wheel in `body`, `{"wheel": [dx, dy, mode, x, y]}`, as a message whose op
-/// is `wheel` and whose args are the five numbers; or none.
-fn read_wheel(body: &str) -> Option<Message> {
+/// A page's message in `body`: a wheel, `{"wheel": [dx, dy, mode, x, y]}`, or its size,
+/// `{"size": [height, width]}`, as a message whose op is `wheel` or `size` and whose
+/// args are its numbers; or none.
+fn read_page_message(body: &str) -> Option<Message> {
     let v: Value = serde_json::from_str(body).ok()?;
+    if let Some(size) = v.get("size") {
+        let [h, w] = read_size(size)?;
+        return Some(Message {
+            id: 0,
+            op: "size".into(),
+            args: json!([h, w]),
+        });
+    }
     let w = v.get("wheel")?.as_array()?;
     let n: Vec<f64> = w.iter().map(Value::as_f64).collect::<Option<_>>()?;
     (n.len() == 5 && n.iter().all(|x| x.is_finite())).then(|| Message {
@@ -566,6 +595,14 @@ fn read_wheel(body: &str) -> Option<Message> {
         op: "wheel".into(),
         args: json!(n),
     })
+}
+
+/// A page's height and width, `[height, width]` in CSS pixels, each a number past 0.
+fn read_size(v: &Value) -> Option<[f32; 2]> {
+    let n = v.as_array()?;
+    let at = |i: usize| n.get(i)?.as_f64().filter(|x| x.is_finite() && *x > 0.0);
+    (n.len() == 2).then_some(())?;
+    Some([at(0)? as f32, at(1)? as f32])
 }
 
 /// A file of the panel's, with the policy, or 404. Any origin may read it, as the
@@ -1051,11 +1088,26 @@ mod tests {
         let page = prelude("panel-a://localhost", false);
         assert!(panel.contains("if (!true) {") && page.contains("if (!false) {"));
         assert!(!page.contains("DOOR") && page.contains(r#""localStorage""#));
-        // Its one message: a wheel for the chat.
-        let w = read_wheel(r#"{"wheel":[0,120,0,40,50]}"#).unwrap();
+        assert!(!page.contains("SIZE") && page.contains("{ size: (() =>"));
+        // Its messages: a wheel for the chat, and its size.
+        let w = read_page_message(r#"{"wheel":[0,120,0,40,50]}"#).unwrap();
         assert_eq!((w.op.as_str(), w.args[1].as_f64()), ("wheel", Some(120.0)));
-        assert!(read_wheel(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());
-        assert!(read_wheel(r#"{"wheel":[0,1]}"#).is_none());
+        let s = read_page_message(r#"{"size":[512,720]}"#).unwrap();
+        assert_eq!(
+            (s.op.as_str(), s.args[0].as_f64(), s.args[1].as_f64()),
+            ("size", Some(512.0), Some(720.0))
+        );
+        assert!(read_page_message(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());
+        assert!(read_page_message(r#"{"wheel":[0,1]}"#).is_none());
+        // A size that isn't one: a width of nothing, as a page in a web view made with
+        // no size yet says, or not two numbers.
+        for bad in [
+            r#"{"size":[512,0]}"#,
+            r#"{"size":[512]}"#,
+            r#"{"size":"512"}"#,
+        ] {
+            assert!(read_page_message(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

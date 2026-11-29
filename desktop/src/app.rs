@@ -15479,7 +15479,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let crate::inline_page::Wanted {
             make: wanted,
             wake_in,
-        } = crate::inline_page::sync(self.p.dark, window.viewport_size().height.as_f32(), covered);
+        } = crate::inline_page::sync(self.p.dark, covered);
         if let Some(wait) = wake_in {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
@@ -20958,11 +20958,7 @@ fn page_view(
     // As wide as its place was drawn, which is the column less its margins; the column
     // until it has been.
     let width = crate::inline_page::width(&slot).unwrap_or(room as f32);
-    let tall = f.page_height(
-        width,
-        crate::inline_page::height(&f.file),
-        crate::inline_page::window_height(),
-    );
+    let tall = f.page_height(width, crate::inline_page::height(&slot));
     let path = files.get(&f.file).cloned();
     let shot = f
         .page_picture(dark)

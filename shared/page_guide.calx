@@ -3,7 +3,7 @@ module shared.page_guide
 
 // How agents' pages look, as html_render's description gives it.
 pub const GUIDE: str = #"
-Shows your person a page of HTML you made, in your message: a report, a chart, a comparison, a small tool. It's as tall as it is, and scrolls inside past about two thirds of the window. It's walled off: its scripts run, but it reaches no network and keeps nothing, so put everything it needs inline. A picture of it is kept too, for where it can't run, so it should make sense without hovering. Check it with html_preview first, in the light and the dark.
+Shows your person a page of HTML you made, in your message: a report, a chart, a comparison, a small tool. It's as tall as it is, and never scrolls as a whole: what's wider or longer than it should be goes in a box of its own that scrolls (overflow: auto, with a max-height for a long one). It's walled off: its scripts run, but it reaches no network and keeps nothing, so put everything it needs inline. A picture of it is kept too, for where it can't run, so it should make sense without hovering. Check it with html_preview first, in the light and the dark.
 
 Where it goes:
 - place: start puts it at the top of your message, end after all you say, and here, the default, after what you've said so far.

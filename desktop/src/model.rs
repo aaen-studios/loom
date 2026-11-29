@@ -2876,8 +2876,6 @@ impl PagePicture {
 
 /// How tall a page's place in a message is before anything's known of it.
 pub const PAGE_UNKNOWN: f32 = 240.0;
-/// The share of the window a page's place takes at most; past it the page scrolls inside.
-pub const PAGE_MOST: f32 = 0.7;
 
 impl FileRef {
     fn of(v: &Value) -> FileRef {
@@ -2910,18 +2908,17 @@ impl FileRef {
         first.as_ref().or(second.as_ref())
     }
 
-    /// How tall a page's place in the message is, `width` wide, in a window `window`
-    /// tall: as tall as the page, as it said once it ran (`measured`) or as its
-    /// picture shows, at most PAGE_MOST of the window, where the page scrolls inside.
-    /// Its picture is drawn no wider than it was taken, so a narrower place makes it
-    /// shorter too.
-    pub fn page_height(&self, width: f32, measured: Option<f32>, window: f32) -> f32 {
+    /// How tall a page's place in the message is, `width` wide: as tall as all of the
+    /// page, as it said once it ran (`measured`) or as its picture shows, since the page
+    /// never scrolls (LOO-481). Its picture is drawn no wider than it was taken, so a
+    /// narrower place makes it shorter too.
+    pub fn page_height(&self, width: f32, measured: Option<f32>) -> f32 {
         let tall = match (measured, self.page_picture(false)) {
             (Some(h), _) if h > 0.0 => h,
             (_, Some(p)) => p.height as f32 * (width / p.width as f32).min(1.0),
             _ => PAGE_UNKNOWN,
         };
-        tall.min((window * PAGE_MOST).max(PAGE_UNKNOWN)).ceil()
+        tall.ceil()
     }
 
     /// A picture's width and height, where the instance said them.
@@ -17343,18 +17340,18 @@ mod tests {
             page.page_picture(false).map(|p| p.file.as_str()),
             Some("p1")
         );
-        // As tall as its picture, in a window with room for it.
-        assert_eq!(page.page_height(740.0, None, 900.0), 400.0);
+        // As tall as its picture.
+        assert_eq!(page.page_height(740.0, None), 400.0);
         // A narrower place draws the picture narrower, and so shorter.
-        assert_eq!(page.page_height(360.0, None, 900.0), 200.0);
+        assert_eq!(page.page_height(360.0, None), 200.0);
         // Once it has run, as tall as it said.
-        assert_eq!(page.page_height(740.0, Some(512.4), 900.0), 513.0);
-        // At most seven tenths of the window: past that it scrolls inside.
-        assert_eq!(page.page_height(740.0, Some(2000.0), 900.0), 630.0);
+        assert_eq!(page.page_height(740.0, Some(512.4)), 513.0);
+        // All of a tall one too: it never scrolls inside (LOO-481).
+        assert_eq!(page.page_height(740.0, Some(2000.0)), 2000.0);
         // With no picture and no word from it yet, a place of its own.
         let bare = FileRef::of(&json!({"file": "cd34", "name": "x.html", "mime": "text/html"}));
         assert!(bare.picture.is_none() && bare.page_picture(false).is_none());
-        assert_eq!(bare.page_height(740.0, None, 900.0), PAGE_UNKNOWN);
+        assert_eq!(bare.page_height(740.0, None), PAGE_UNKNOWN);
         // A picture missing its size isn't one.
         let odd = FileRef::of(
             &json!({"file": "x", "mime": "text/html", "picture": {"file": "p", "width": 0, "height": 10}}),

@@ -100,6 +100,8 @@ pub const THEME: str = #"
   --surface: #161618;
   --accent: #ededee;
 }
+html { overflow: hidden !important; }
+body { overflow: visible !important; }
 "#
 
 // loom's look for a page with no CSS of its own, in a cascade layer of its own.

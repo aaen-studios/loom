@@ -79,21 +79,38 @@ fn tall_pictures(app: mut Session, i: Instance, chat: String) ! Error {
             err(e) => fail "the {scheme} picture isn't one: {e}",
         }
         let h = im.height()
-        try see(tall > 1200 and im.width() == 1440 and usize.try_from(2 * tall) == some(h), "the picture is the whole page at twice its size", "{scheme}: {im} for {tall} CSS pixels")
+        try see(tall > 1200 and im.width() == 1364 and usize.try_from(2 * tall) == some(h), "the picture is the whole page at twice its size", "{scheme}: {im} for {tall} CSS pixels")
         // Down its right edge, past the table's rows: the background, or a row's line.
         var off = List<String>()
         var y: usize = 0
         while y < h - 64 {
-            let c = im.get(1430, y)
+            let c = im.get(1354, y)
             let right = if scheme == "light" { c.luma() >= 0xe0 } else { c.luma() <= 0x30 }
             if not (gray(c) and right) { off.push("{y}: {c}") }
             y += 7
         }
         try see(off.len() == 0, "it's loom's background all the way down, with no stripes", "{scheme}: {off.join(", ")}")
-        try see(near(im.get(1430, 4), background), "its background is loom's, in the light and the dark", "{scheme}: {im.get(1430, 4)}")
+        try see(near(im.get(1354, 4), background), "its background is loom's, in the light and the dark", "{scheme}: {im.get(1354, 4)}")
         try see(near(im.get(1260, 24), Color.rgb(255, 0, 0)), "it was taken once the page's script had run", "{scheme}: {im.get(1260, 24)}")
         try see(near(im.get(120, h - 30), Color.rgb(0, 0, 255)) and near(im.get(400, h - 30), background), "its end is the page's end", "{scheme}: {im.get(120, h - 30)}, {im.get(400, h - 30)}")
     }
+}
+
+// A page's root never scrolls, whatever its own CSS says, so it has no scrollbar and is
+// laid out at all of its width, and it's as tall as what's in it, a body made as short
+// as 100 pixels too; a box of its own that scrolls still does (LOO-481). Its script says
+// what it found, which html_preview gives with its picture.
+fn no_scrolling(app: mut Session, chat: String) ! Error {
+    var lines = String()
+    for n in 1..41 { lines.push_str("line {n}&#10;") }
+    let head = #"<!doctype html><style>html { overflow-y: scroll } body { overflow: auto; height: 100px } p { height: 900px; margin: 0 }</style><p>Tall</p><pre id="log" style="max-height: 120px">"#
+    let tail = #"</pre><script>const s = (n) => getComputedStyle(n).overflowY; const r = document.documentElement, log = document.getElementById("log"); console.log("root " + s(r) + ", body " + s(document.body) + ", scrollbar " + (innerWidth - r.clientWidth) + ", box " + s(log) + ", box scrolls " + (log.scrollHeight > log.clientHeight))</script>"#
+    let page = "{head}{lines}{tail}"
+    let said = reply_text(try say(mut app, chat, "m_8", "/mcp html_preview {Obj.new().s("html", page).i("width", 682).i("height", 300).b("full_page", true).done()}"))
+    try see(said.contains("log: root hidden, body visible, scrollbar 0, box auto, box scrolls true"), "a page's root doesn't scroll and has no scrollbar, and its own scrolling box does", said.copy())
+    // All of it: its 900-pixel paragraph and the box under it, past the body's 100.
+    let tall = if let k = said.find("682 × ") { i64.parse(said[k + "682 × ".len()..].split(",")[0].trim().copy()) ?? 0 } else { 0 }
+    try see(tall > 1000 and tall < 1200, "its picture is as tall as what's in it", said)
 }
 
 // `check`, with what was found when it fails.
@@ -136,11 +153,12 @@ fn run(i: Instance) ! Error {
         try check(at(f.copy(), "picture_dark") == Json.Null, "with no browser here, the page goes in without pictures")
     } else {
         let dark = at(f.copy(), "picture_dark")
-        try check(int_at(light.copy(), "width") == some(720) and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, at 720 CSS pixels wide")
+        try check(int_at(light.copy(), "width") == some(682) and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, at 682 CSS pixels wide, as the desktop draws it")
         let (shot_status, shot_mime, shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(light, "file") ?? String()}")
         let (_, _, dark_shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(dark, "file") ?? String()}")
         try check(shot_status == 200 and shot_mime == "image/jpeg" and shot.len() > 0 and shot != dark_shot, "kept as the person's pictures, the two not the same")
         try tall_pictures(mut app, i.copy(), chat.copy())
+        try no_scrolling(mut app, chat.copy())
     }
 
     let empty = reply_text(try say(mut app, chat.copy(), "m_2", String(#"/mcp html_render {"html":"  ","title":"Nothing"}"#)))
