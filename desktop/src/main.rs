@@ -389,7 +389,15 @@ gpui_kit::assets::icon_assets!(
         // Settings › Voice: a service's tile; and live mode's Text and Mute.
         Cloud,
         TextAlignStart,
-        MicOff
+        MicOff,
+        // A reply's steps: the kinds the others here don't draw (app.rs, step_ico).
+        Terminal,
+        Code,
+        Mail,
+        FilePen,
+        NotebookPen,
+        AudioLines,
+        Wrench
     ]
 );
 

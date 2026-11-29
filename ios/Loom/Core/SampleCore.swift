@@ -50,6 +50,15 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         runs = s.runs
         tools = s.tools
         approvals = s.approvals
+        // `-steps` adds a turn of the Builder's with a step of each kind, done, and `-steps
+        // working` holds it on its last step, for screenshots of steps.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-steps") {
+            let working = i + 1 < args.count && args[i + 1] == "working"
+            messages["c_1", default: []] += s.stepsTurn(working: working)
+            tools += s.stepsTools(working: working)
+            if working { runs.append(["run": "run_70", "conversation": "c_1", "agent": "a_1", "message": "msg_71", "kind": "run.started"]) }
+        }
         queue.async { [self] in
             if self.signedIn {
                 connect()
@@ -1181,6 +1190,33 @@ enum Sample {
         ["call": "tc_41", "run": "run_41", "tool": "execute", "title": "Measure the colour near the stem", "status": "done", "name": "Bash", "doing": "Measuring the colour near the stem", "did": "Measured the colour near the stem"],
         ["call": "tc_30", "run": "run_30", "tool": "edit", "title": "Edit notes/2026-11.md", "name": "Edit", "doing": "Editing notes/2026-11.md", "did": "Edited notes/2026-11.md"],
     ]
+
+    /// `-steps`' turn in the Builder's chat: a step of each kind in the agent's own words,
+    /// with its answer once it's done. While `working`, the reply isn't stored yet: the
+    /// chat draws it from its run's calls, still on the last.
+    static func stepsTurn(working: Bool) -> [JSON] {
+        let ask: JSON = ["id": "msg_70", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187140000,
+                         "blocks": [["kind": "text", "text": "The flashcards app breaks on the train. Can you make it work offline?"]]]
+        if working { return [ask] }
+        var blocks: [JSON] = (70...73).map { ["kind": "tool", "call": JSON("tc_\($0)")] }
+        blocks.append(["kind": "text", "text": "It works offline now. The decks are cached on the phone, and each loads in under 40 ms."])
+        return [ask, ["id": "msg_71", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_70", "at": 1795187150000, "blocks": .array(blocks)]]
+    }
+
+    /// The calls of `-steps`' turn, as the core gives them: what kind of step each is, and
+    /// the agent's own line for it.
+    static func stepsTools(working: Bool) -> [JSON] {
+        [
+            ["call": "tc_70", "run": "run_70", "tool": "execute", "title": "rg -n \"fetch(\" src", "status": "done", "name": "Bash", "icon": "command",
+             "doing": "Finding where the app loads its decks", "did": "Found where the app loads its decks", "input": ["command": "rg -n \"fetch(\" src", "description": "Find where the app loads its decks"]],
+            ["call": "tc_71", "run": "run_70", "tool": "other", "title": "mcp__loom__browser_open", "status": "done", "name": "browser_open", "icon": "web",
+             "doing": "Opening the app offline to see what breaks", "did": "Opened the app offline to see what breaks"],
+            ["call": "tc_72", "run": "run_70", "tool": "other", "title": "mcp__loom__run_code", "status": "done", "name": "run_code", "icon": "script",
+             "doing": "Timing how long each deck takes to load", "did": "Timed how long each deck takes to load"],
+            ["call": "tc_73", "run": "run_70", "tool": "other", "title": "mcp__loom__use_device", "status": working ? "running" : "done", "name": "use_device", "icon": "device",
+             "doing": "Trying the app on your phone with Wi-Fi off", "did": "Tried the app on your phone with Wi-Fi off"],
+        ]
+    }
 
     /// Questions as `core.get` gives them, each with what its card shows (core/asks.calx).
     static let approvals: [JSON] = [

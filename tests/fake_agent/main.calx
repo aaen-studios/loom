@@ -19,6 +19,11 @@ module tests.fake_agent.main
 //     /shell JSON         a shell command as Claude's adapter plays one: a tool call
 //                         titled "Terminal", then an update with JSON as its
 //                         rawInput and its "command" as the title, then completed
+//     /use NAME JSON      a call of the tool NAME as Claude's adapter reports one:
+//                         NAME in _meta.claudeCode.toolName, JSON as its rawInput,
+//                         titled NAME (Bash with its "command", Read, Edit and
+//                         Write with their "file_path", WebFetch with its "url"),
+//                         that runs and completes; with /slow, it runs that long
 //     /selfprompt         a user_message_chunk, "Look into the spoons.", as a prompt
 //                         the program gives itself or a subagent
 //     /subagent TITLE; STEP; STEP ...
@@ -191,6 +196,7 @@ pub enum Step {
     Ask(String, String)
     Act(String, String)    // a kind, and the rawInput as JSON
     Shell(String)    // the rawInput as JSON
+    Use(String, String)    // the tool's name, and the rawInput as JSON
     SelfPrompt
     Subagent(String, List<String>)    // its title, and its steps
     Named(String)
@@ -285,6 +291,9 @@ pub fn script(text: String) -> List<Step> {
             steps.push(Step.AskOpen(if rest.len() > 0 { rest } else { String(#"{}"#) }))
         } else if word == "/shell" {
             steps.push(Step.Shell(rest))
+        } else if word == "/use" {
+            let (tool, input) = split_word(rest.copy())
+            steps.push(Step.Use(tool, if input.len() > 0 { input } else { String(#"{}"#) }))
         } else if word == "/read" {
             steps.push(Step.Ask(String("read"), rest))
         } else if word == "/slow" {
@@ -756,6 +765,35 @@ fn chunk_of(kind: str, text: String) -> LinkedMap<String, Json> {
     return u
 }
 
+// A call of the tool `tool` as Claude's adapter reports one (/use): named so in
+// _meta, with `raw` as its rawInput, its kind the tool's, and titled with the
+// tool's name, a shell command with the command itself and a file's tool with
+// the file, as the adapter titles them.
+fn use_of(id: String, tool: String, raw: Json) -> LinkedMap<String, Json> {
+    let command = (raw.get(String("command")) ?? Json.Null).as_str() ?? String()
+    let file = (raw.get(String("file_path")) ?? Json.Null).as_str() ?? String()
+    let page = (raw.get(String("url")) ?? Json.Null).as_str() ?? String()
+    let (kind, title) = if tool == "Bash" {
+        (String("execute"), command)
+    } else if tool == "Read" {
+        (String("read"), "Read {file}")
+    } else if tool == "Edit" or tool == "Write" {
+        (String("edit"), "{tool} {file}")
+    } else if tool == "WebFetch" {
+        (String("fetch"), "Fetch {page}")
+    } else {
+        (String("other"), tool.copy())
+    }
+    var u = tool_call_of(id, kind, title)
+    var claude = LinkedMap<String, Json>()
+    claude.insert("toolName", js(tool))
+    var meta = LinkedMap<String, Json>()
+    meta.insert("claudeCode", Json.Object(claude))
+    u.insert("_meta", Json.Object(meta))
+    u.insert("rawInput", raw.copy())
+    return u
+}
+
 impl Agent {
     fn tool_call(a: mut Agent, session: String, kind: String, title: String) -> String {
         let id = a.new_tool()
@@ -1183,6 +1221,21 @@ impl Agent {
                     u.insert("rawInput", raw)
                     update(session.copy(), u)
                     tool_update(session.copy(), tool, "completed", String("ran"))
+                },
+                Step.Use(tool, input) => {
+                    let raw = match parse(input.copy()) {
+                        ok(j) => j,
+                        err(_) => Json.Null,
+                    }
+                    let call = a.new_tool()
+                    update(session.copy(), use_of(call.copy(), tool.copy(), raw))
+                    tool_update(session.copy(), call.copy(), "in_progress", String())
+                    if slow > 0 and a.idle(slow) {
+                        tool_update(session.copy(), call, "failed", String("cancelled"))
+                        reason = String("cancelled")
+                    } else {
+                        tool_update(session.copy(), call, "completed", "ran: {tool}")
+                    }
                 },
                 Step.Ask(kind, title) => {
                     let tool = a.tool_call(session.copy(), kind.copy(), title.copy())
@@ -1698,6 +1751,18 @@ fn reads_a_subagents_steps() {
     assert(steps[0] == Step.Subagent(String("Explore the notes"), inner))
     assert(steps[1] == Step.Named(String("Save it")))
     assert(steps[2] == Step.AskOnly(String("rm x")))
+}
+
+@test
+fn a_tool_is_used_as_claudes_adapter_reports_it() {
+    let steps = script(String(#"/use Bash {"command":"ls","description":"List the notes"}"#))
+    assert(steps[0] == Step.Use(String("Bash"), String(#"{"command":"ls","description":"List the notes"}"#)))
+    let shell = use_of(String("tool_1"), String("Bash"), parse(#"{"command":"ls -la"}"#)!)
+    let said = "{Json.Object(shell)}"
+    assert(said.contains(#""title":"ls -la""#) and said.contains(#""toolName":"Bash""#) and said.contains(#""kind":"execute""#))
+    let code = use_of(String("tool_2"), String("mcp__loom__run_code"), parse(#"{"code":"1","doing":"Sum it"}"#)!)
+    let text = "{Json.Object(code)}"
+    assert(text.contains(#""title":"mcp__loom__run_code""#) and text.contains(#""kind":"other""#) and text.contains(#""rawInput":{"code":"1","doing":"Sum it"}"#))
 }
 
 @test

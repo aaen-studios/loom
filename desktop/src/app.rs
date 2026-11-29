@@ -23782,6 +23782,46 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
 
 /// One tool call: its title, and how it went. `live` is a reply still being written,
 /// where a call nothing finished yet is running.
+/// The icon a step's kind has (server/steps.calx, `KINDS`), from Lucide, as the steps
+/// draw it before their words.
+fn step_ico(kind: &str) -> Ico {
+    match kind {
+        "command" => Ico::Terminal,
+        "script" => Ico::Code,
+        "web" => Ico::Globe,
+        "page" => Ico::AppWindow,
+        "device" => Ico::Smartphone,
+        "mail" => Ico::Mail,
+        "calendar" => Ico::CalendarDays,
+        "file" => Ico::FileText,
+        "edit" => Ico::FilePen,
+        "delete" => Ico::Trash,
+        "search" => Ico::Search,
+        "board" => Ico::Layers,
+        "thread" => Ico::GitBranch,
+        "agent" => Ico::Bot,
+        "memory" => Ico::NotebookPen,
+        "skill" => Ico::BookOpen,
+        "plan" => Ico::ListTodo,
+        "table" => Ico::Table2,
+        "voice" => Ico::AudioLines,
+        "notify" => Ico::Bell,
+        "routine" => Ico::Clock,
+        "plugin" => Ico::Puzzle,
+        "connect" => Ico::Plug,
+        "think" => Ico::Brain,
+        _ => Ico::Wrench,
+    }
+}
+
+/// A step's kind as its icon, small and quiet, before its words.
+fn step_icon(p: Palette, kind: &str) -> Div {
+    div()
+        .flex_none()
+        .text_color(p.ink_3)
+        .child(Icon::new(step_ico(kind)).small())
+}
+
 fn tool_line(p: Palette, b: &model::Block, tools: &model::Tools, live: bool) -> Div {
     let t = b.call.as_ref().and_then(|c| tools.get(c));
     let (title, mark, color) = match t {
@@ -25338,9 +25378,10 @@ impl ReplyDraw<'_> {
             }
             Part::Fold {
                 words,
+                icon,
                 working,
                 parts,
-            } => self.fold(words, *working, parts),
+            } => self.fold(words, icon, *working, parts),
             Part::Quiet(words) => div()
                 .h(px(STEP_ROW))
                 .flex()
@@ -25888,9 +25929,10 @@ impl ReplyDraw<'_> {
     }
 
     /// The turn's steps under one quiet line, which opens to show them: while it runs,
-    /// the step it's on in plain words, shimmering, with its number; and once it's done,
-    /// how many it took. Opened, each call is a line of what it did.
-    fn fold(&self, words: &str, working: bool, parts: &[model::Part]) -> AnyElement {
+    /// the step it's on in plain words, shimmering, after its kind's icon when it's a
+    /// call, with its number; and once it's done, how many it took. Opened, each call is
+    /// a line of what it did.
+    fn fold(&self, words: &str, icon: &str, working: bool, parts: &[model::Part]) -> AnyElement {
         let p = self.p;
         let key = format!("steps/{}", self.m.id);
         let can_open = !parts.is_empty();
@@ -25918,6 +25960,7 @@ impl ReplyDraw<'_> {
                 format!("{}…", words.trim_end_matches(['.', ':']))
             };
             line = line
+                .when(!icon.is_empty(), |d| d.child(step_icon(p, icon)))
                 .child(div().min_w_0().truncate().child(shimmer(
                     format!("shine-{}", self.m.id),
                     words,
@@ -25973,9 +26016,9 @@ impl ReplyDraw<'_> {
         out.into_any_element()
     }
 
-    /// A call among a turn's steps, in a line: what it did in plain words and how it went,
-    /// with its tool's name quiet on the right. A click opens the call as the chat draws
-    /// it, with what it ran.
+    /// A call among a turn's steps, in a line: its kind's icon, then what it did in plain
+    /// words and how it went. A click opens the call as the chat draws it, with what it
+    /// ran.
     fn step_row(&self, i: usize) -> AnyElement {
         let p = self.p;
         let b = &self.m.blocks[i];
@@ -25994,7 +26037,7 @@ impl ReplyDraw<'_> {
             Some(model::Went::Stopped) => ("stopped", p.ink_3),
             _ => ("", p.ink_3),
         };
-        let name = t.map(|t| t.name.clone()).unwrap_or_default();
+        let icon = model::tool_icon(b.call.as_ref(), self.tools);
         let key = format!("step/{}", self.key(i));
         let opened = self.open.contains(&key);
         let this = self.this.clone();
@@ -26007,21 +26050,9 @@ impl ReplyDraw<'_> {
             .text_size(px(size::SMALL))
             .cursor_pointer()
             .soft_ink(p.ink_2, p.ink)
+            .when(!icon.is_empty(), |d| d.child(step_icon(p, &icon)))
             .child(div().min_w_0().truncate().child(words))
             .child(div().flex_none().text_color(color).child(mark))
-            .child(div().flex_1())
-            .when(!name.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .max_w(px(160.0))
-                        .truncate()
-                        .font_family(crate::prefs::mono_font())
-                        .text_size(px(size::CAPTION))
-                        .text_color(p.ink_3)
-                        .child(name),
-                )
-            })
             .on_click(move |_, _, cx| {
                 let _ = this.update(cx, |loom, cx| loom.toggle_thought(key.clone(), cx));
             });

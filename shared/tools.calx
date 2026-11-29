@@ -6,7 +6,7 @@ module shared.tools
 // person's yes, every time. Each is an MCP tool definition, with its
 // arguments as JSON Schema.
 import std.json.{Json}
-import shared.obj.{Obj, str_at}
+import shared.obj.{Obj, at, merge, str_at}
 import shared.page_guide.{GUIDE}
 
 // A page's `style`, as html_render and html_preview take it.
@@ -14,6 +14,12 @@ const STYLE: str = "loom (the default): loom's look, as the guide in html_render
 // Where a page or a file goes in the reply, and how it sits there (server/placing.calx).
 const PLACE: str = "start (at the top of your reply), here (after what you've said so far) or end (after all you say). here if left out. Or write [[its name]] on a line of its own in your answer, between paragraphs, to put it there: the result gives the name."
 const FIT: str = "across (the reply's width, outside your words), inside (in the bubble with your words around it) or beside (next to the paragraph after it, for something narrow: a photo, a small chart; above it on a phone). across if left out."
+
+// What every tool takes beside its own arguments: the agent's line for the
+// step, which its person sees while it runs and in the steps after (PLAN.md,
+// "Steps in plain words"). The instance takes it off before the tool sees its
+// arguments, and scripts' signatures leave it out (`without_doing`).
+const DOING: str = "What this step does and why, which your person sees while it runs: one plain, specific line of under 10 words, such as \"Comparing the three cabins by price and distance\". Always give it."
 
 fn text_arg(description: str) -> Json {
     return Obj.new().s("type", String("string")).s("description", String(description)).done()
@@ -28,7 +34,23 @@ fn object(properties: own Obj, required: List<str>) -> Json {
 }
 
 fn tool(name: str, description: str, input: Json) -> Json {
-    return Obj.new().s("name", String(name)).s("description", String(description)).j("inputSchema", input).done()
+    var properties = LinkedMap<String, Json>()
+    if let Json.Object(p) = at(input.copy(), "properties") { properties = p.copy() }
+    properties.insert("doing", text_arg(DOING))
+    let schema = merge(input, Obj.new().j("properties", Json.Object(properties)).done())
+    return Obj.new().s("name", String(name)).s("description", String(description)).j("inputSchema", schema).done()
+}
+
+// A tool's schema without the step's line, for a script's signature: a call in
+// a script isn't a step of its own (server/codemode.calx).
+pub fn without_doing(schema: Json) -> Json {
+    let Json.Object(p) = at(schema.copy(), "properties") else return schema.copy()
+    if not p.contains("doing") { return schema.copy() }
+    var properties = LinkedMap<String, Json>()
+    for (k, v) in p {
+        if k != "doing" { properties.insert(k.copy(), v.copy()) }
+    }
+    return merge(schema, Obj.new().j("properties", Json.Object(properties)).done())
 }
 
 // Every tool, for tools/list.
@@ -194,5 +216,18 @@ fn every_tool_has_a_schema() {
     assert(tools.len() == 72)
     for t in tools {
         assert("{t}".contains("\"inputSchema\":\{\"type\":\"object\""))
+    }
+}
+
+@test
+fn every_tool_takes_its_steps_line() {
+    var tools = all()
+    tools.extend(code_tools())
+    for t in tools {
+        let schema = at(t.copy(), "inputSchema")
+        assert(str_at(at(at(schema.copy(), "properties"), "doing"), "description") == some(String(DOING)), "{str_at(t, "name") ?? String()}")
+        assert(not "{at(schema.copy(), "required")}".contains("doing"))
+        let bare = without_doing(schema.copy())
+        assert(at(at(bare.copy(), "properties"), "doing") == Json.Null and str_at(bare, "type") == some(String("object")))
     }
 }

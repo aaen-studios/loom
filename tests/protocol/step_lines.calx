@@ -1,0 +1,98 @@
+module tests.protocol.step_lines
+
+// Each step's own line (PLAN.md, "Steps in plain words"): a tool call's step is
+// the line the agent wrote for it, from the call's title, the tool's own
+// description (Claude's for a shell command) or the `doing` loom's own tools
+// take, with the kind of step it is for its icon; and the words loom makes from
+// the agent's sentence before it, its title or its tool only where it wrote no
+// line. loom's tools take `doing` beside their arguments and never see it.
+//
+//     calx tests/protocol/step_lines.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, bool_at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, check}
+
+// The step tool.started gave a call: what it's doing, what it did, its tool's
+// name and its kind of step, as "doing|did|name|icon".
+fn step(e: Json) -> String {
+    return "{str_at(e.copy(), "doing") ?? String()}|{str_at(e.copy(), "did") ?? String()}|{str_at(e.copy(), "name") ?? String()}|{str_at(e, "icon") ?? String()}"
+}
+
+// The next call that starts, as tool.started gives it.
+fn next_step(app: mut Session) -> Json ! Error {
+    return try app.until("event", "tool.started")
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Juniper")).s("acp_agent", String("fake")).s("instructions", String("")).b("code_mode", false).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let conversation = str_at(at(c, "value"), "conversation") ?? String()
+    let script = [
+        // The call's title, where it's a line: before the sentence ahead of it.
+        "Let me look at the trains.",
+        "/tool Check train times from Oslo to Voss",
+        // A shell command's description, with the command as its title.
+        #"/use Bash {"command":"curl -s https://api.entur.io/journey-planner/v3/graphql -d @trip.json","description":"Check train times from Oslo to Voss"}"#,
+        // loom's own tools' `doing`, as an order or going on.
+        #"/use mcp__loom__run_code {"code":"return 3","doing":"Compare the three cabins by price and distance"}"#,
+        #"/use mcp__loom__browser_open {"url":"https://fjellro.no/booking","doing":"Looking up Fjellro Cabin's free nights"}"#,
+        #"/use mcp__loom__use_device {"device":"phone","tool":"calendar.add","doing":"Adding the trip to your phone's calendar"}"#,
+        // No line: loom's words, from the tool, or the sentence before it.
+        #"/use mcp__loom__run_code {"code":"return 3"}"#,
+        ###"/use mcp__acta__update_task {"task":"LIFE-4","description":"## Decided\nThe half on 25 April."}"###,
+        "Now let me read the notes.",
+        "/tool cat notes.md",
+        "Done.",
+    ]
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", conversation.copy()).s("text", script.join("\n")).done())
+    let titled = try next_step(mut app)
+    try check(step(titled.copy()) == "Checking train times from Oslo to Voss|Checked train times from Oslo to Voss|Bash|command" and bool_at(titled, "said") == some(false), "a call's title that's a line is its step, before the sentence ahead of it")
+    let described = try next_step(mut app)
+    try check(str_at(described.copy(), "title") == some(String("Check train times from Oslo to Voss")) and step(described.copy()) == "Checking train times from Oslo to Voss|Checked train times from Oslo to Voss|Bash|command", "a shell command's description is its step")
+    try check("{at(described, "input")}".contains("curl -s https://api.entur.io"), "and the command stays in its input")
+    let script_step = try next_step(mut app)
+    try check(step(script_step) == "Comparing the three cabins by price and distance|Compared the three cabins by price and distance|run_code|script", "a script's doing is its step, as it's going on and once it's done")
+    let browsed = try next_step(mut app)
+    try check(step(browsed) == "Looking up Fjellro Cabin's free nights|Looked up Fjellro Cabin's free nights|browser_open|web", "and a browser's")
+    let device = try next_step(mut app)
+    try check(step(device) == "Adding the trip to your phone's calendar|Added the trip to your phone's calendar|use_device|device", "and a device's")
+    let bare = try next_step(mut app)
+    try check(step(bare) == "Running a script|Ran a script|run_code|script", "without a line, a tool's step is loom's words for it")
+    let card = try next_step(mut app)
+    try check(str_at(card.copy(), "title") == some(String("mcp__acta__update_task")) and step(card) == "Updating an Acta card|Updated an Acta card|update_task|board", "and an MCP tool's argument named description is the tool's, not the step")
+    let worded = try next_step(mut app)
+    try check(step(worded.copy()) == "Reading the notes|Read the notes|Bash|command" and bool_at(worded, "said") == some(true), "and a command's is in the sentence before it")
+    _ = try app.until("event", "run.finished")
+
+    // A tool takes its step's line beside its arguments, and never sees it.
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_2")).s("conversation", conversation.copy()).s("text", String(#"/mcp list_devices {"doing":"Looking for your devices"}"#)).done())
+    var said = String()
+    loop {
+        let e = try app.until("event", "message.created")
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) {
+            said = "{at(m, "blocks")}"
+            break
+        }
+    }
+    if not said.contains("list_devices: None of your person's devices offers tools right now") { eprintln("said: {said}") }
+    try check(said.contains("list_devices: None of your person's devices offers tools right now"), "a loom tool given its step's line does what it's asked")
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nstep_lines: all good")
+}
