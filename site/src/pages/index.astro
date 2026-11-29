@@ -22,8 +22,8 @@ import fishAudioMark from '../../../shared/voice/fish-audio.svg?raw';
 import nvidiaMark from '../../../shared/voice/nvidia.svg?raw';
 
 // The Brains page as the app draws it (desktop/src/app.rs, programs_page): one column, Your brains
-// with a row for each brain, its tile, name, version and settings, and Claude Agent open in place
-// under its row (program_open_rows); then the ACP Registry's programs as cards, two across, with the
+// with a row for each brain, its tile, name, version and settings, and Claude Agent's row opening it
+// in place under it (program_open_rows); then the ACP Registry's programs as cards, two across, with the
 // registry's own names, versions, descriptions and icons. When the panel comes into view, the first
 // card installs and joins the brains, and the next card in the registry takes its place.
 const MINE = ['claude-acp', 'codex-acp'];
@@ -40,46 +40,6 @@ const LIMITS = [
 	{ name: 'This week', used: 78, resets: 'Mon' },
 ];
 const level = (used: number) => ({ warn: used >= 75 && used < 90, bad: used >= 90 });
-type Limit = { label: string; used: number; resets: string };
-// The usage pool it draws from (app.rs, program_pool; server/pools.calx): the whole pool's windows,
-// then each account with how it stands, in its state's colour, and the windows it reports, which
-// differ between accounts.
-const POOL: { total: Limit[]; accounts: { name: string; state: string; ink?: 'warn' | 'bad'; limits: Limit[] }[] } = {
-	total: [
-		{ label: '5 hours', used: 61, resets: '16:12' },
-		{ label: 'Week', used: 47, resets: 'Mon' },
-	],
-	accounts: [
-		{
-			name: 'you@example.com',
-			state: 'Ready',
-			limits: [
-				{ label: '5 hours', used: 22, resets: '17:40' },
-				{ label: 'Week', used: 41, resets: 'Mon' },
-			],
-		},
-		{
-			name: 'work@example.com',
-			state: 'Over its quota · 42 min',
-			ink: 'bad',
-			limits: [
-				{ label: '5 hours', used: 100, resets: '16:12' },
-				{ label: 'Week', used: 64, resets: 'Tue' },
-			],
-		},
-		{
-			name: 'team@example.com',
-			state: 'Cooling down · 1 min',
-			ink: 'warn',
-			limits: [
-				{ label: 'Week', used: 30, resets: 'Thu' },
-				{ label: 'Week · Fable', used: 81, resets: 'Thu' },
-			],
-		},
-		{ name: 'old@example.com', state: 'Signed out at the pool', ink: 'warn', limits: [] },
-	],
-};
-const ready = POOL.accounts.filter((a) => a.state === 'Ready').length;
 
 // Agent defaults as the app draws it (desktop/src/app.rs, defaults_page): the permission mode in
 // the app's words (desktop/src/model.rs, mode_name), then the rules every agent follows
@@ -128,7 +88,8 @@ const tiles = [
 // models on the device have Download, then a thin bar with its percent and Cancel while it
 // downloads, then Delete and Use (voice_ui.rs, tile_state); Kokoro, Supertonic and Pocket TTS,
 // whose authors have no logo, have Lucide's laptop. Parakeet Ultra is downloading, and carries on
-// when the panel comes into view.
+// when the panel comes into view. Each tab shows its first four engines, and a dashed bar under
+// them, "4 more", shows the rest in place.
 const LAPTOP =
 	'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"></path><path d="M20.054 15.987H3.946"></path></svg>';
 type Model = { name: string; line: string };
@@ -150,6 +111,8 @@ const VOICE: { id: string; name: string; engines: Engine[] }[] = [
 				{ name: 'Flux English', line: "English, hears when you're done" },
 				{ name: 'Flux multilingual', line: "Ten languages, hears when you're done" },
 			]),
+			{ id: 'parakeet-ultra', name: 'Parakeet Ultra', line: '25 languages, 670 MB', mark: nvidiaMark, key: true, on: false, model: 62 },
+			{ id: 'whisper', name: 'Whisper large v3 turbo', line: '99 languages, 1 GB', mark: openaiMark, key: true, on: false, model: 'absent' },
 			service('openai-transcribe', 'OpenAI', openaiMark, false, false, [
 				{ name: 'gpt-live-transcribe', line: 'Words as you say them' },
 				{ name: 'gpt-transcribe', line: 'Most accurate, writes once you stop' },
@@ -159,9 +122,7 @@ const VOICE: { id: string; name: string; engines: Engine[] }[] = [
 				{ name: 'Whisper large v3 turbo', line: 'Writes once you stop, quicker' },
 				{ name: 'Whisper large v3', line: 'Writes once you stop, more accurate' },
 			]),
-			{ id: 'parakeet-ultra', name: 'Parakeet Ultra', line: '25 languages, 670 MB', mark: nvidiaMark, key: true, on: false, model: 62 },
 			{ id: 'parakeet-v3', name: 'Parakeet v3', line: '25 languages, 670 MB', mark: nvidiaMark, key: true, on: false, model: 'absent' },
-			{ id: 'whisper', name: 'Whisper large v3 turbo', line: '99 languages, 1 GB', mark: openaiMark, key: true, on: false, model: 'absent' },
 			{ id: 'parakeet', name: 'Parakeet v2', line: 'English, 660 MB', mark: nvidiaMark, key: true, on: false, model: 'absent' },
 		],
 	},
@@ -193,6 +154,8 @@ const VOICE: { id: string; name: string; engines: Engine[] }[] = [
 	},
 	{ id: 'live', name: 'Live', engines: [] },
 ];
+/** How many of a tab's engines show before its "4 more". */
+const SHOWN = 4;
 const MODEL_BUTTON = { absent: 'Download', downloading: 'Cancel', ready: 'Delete' };
 const modelState = (e: Engine) => (typeof e.model === 'number' ? 'downloading' : (e.model ?? 'absent'));
 const engineButton = (e: Engine) => (e.on ? 'Change key' : e.key ? 'Use' : 'Add key');
@@ -290,7 +253,7 @@ const faq = {
 			<div class="copy" data-reveal>
 				<h2 id="f-programs">Every agent runs on an agent program</h2>
 				<p>
-					Claude Agent, Codex, OpenCode, goose, Gemini CLI, or any other program that speaks the Agent Client Protocol. loom installs them from the ACP Registry, and gives each agent a name, a colour, its instructions and a folder to work in. A brain can draw from a usage pool of several accounts, and its page shows how each one stands.
+					Claude Agent, Codex, OpenCode, goose, Gemini CLI, or any other program that speaks the Agent Client Protocol. loom installs them from the ACP Registry, and gives each agent a name, a colour, its instructions and a folder to work in.
 				</p>
 			</div>
 			<div class="visual" data-reveal>
@@ -301,19 +264,19 @@ const faq = {
 						<div class="box mine">
 							{
 								claude && (
-									<div class="row brain-row" data-program role="button" tabindex="0" aria-expanded="true">
+									<div class="row brain-row" data-program role="button" tabindex="0" aria-expanded="false">
 										<span class="tile" style={`--icon: url(${claude.icon})`} />
 										<span class="row-text">
 											<span class="row-title">{claude.name}</span>
 											<span class="row-sub">{`Version ${claude.version} · ${claude.settings}`}</span>
 										</span>
-										<svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+										<svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
 									</div>
 								)
 							}
 							{
 								claude && (
-									<div class="open-rows" data-open-rows>
+									<div class="open-rows" data-open-rows hidden>
 										<div class="field-row inset">
 											<span class="field-name">Signed in</span>
 											<span class="plan-name">Claude Max</span>
@@ -325,30 +288,6 @@ const faq = {
 													<span style={`width: ${l.used}%`} />
 												</span>
 												<span class="limit-words">{`${l.used}% · ${l.resets}`}</span>
-											</div>
-										))}
-										<div class="row inset">
-											<span class="row-text">
-												<span class="row-title">Usage pool · CLIProxyAPI</span>
-												<span class="row-sub">Read just now</span>
-											</span>
-											<span class="btn-small">Unlink</span>
-										</div>
-										{[{ name: 'All accounts', state: `${ready} of ${POOL.accounts.length} ready`, ink: 'total', limits: POOL.total, whole: true }, ...POOL.accounts].map((a) => (
-											<div class="pool-line inset">
-												<div class="pool-head">
-													<span class:list={['pool-name', { account: !('whole' in a) }]}>{a.name}</span>
-													<span class:list={['pool-state', a.ink]}>{a.state}</span>
-												</div>
-												{a.limits.map((l) => (
-													<div class:list={['pool-limit', 'limit', level(l.used)]}>
-														<span class="pool-label">{l.label}</span>
-														<span class="limit-bar">
-															<span style={`width: ${l.used}%`} />
-														</span>
-														<span class="limit-words">{`${l.used}% · ${l.resets}`}</span>
-													</div>
-												))}
 											</div>
 										))}
 										<div class="row inset">
@@ -611,9 +550,11 @@ const faq = {
 							<div class="voice-pane" data-voice-pane={t.id} role="tabpanel" aria-label={t.name} hidden={i !== 0}>
 								{t.engines.length > 0 && (
 								<div class="voice-tiles">
-									{t.engines.map((e) => (
+									{t.engines.map((e, j) => (
 										<div
 											class:list={['voice-tile', { on: e.on }]}
+											hidden={j >= SHOWN}
+											data-more={j >= SHOWN ? '' : undefined}
 											data-engine={e.id}
 											data-key={e.key ? '' : undefined}
 											data-model={e.model === undefined ? undefined : modelState(e)}
@@ -691,6 +632,14 @@ const faq = {
 											</div>
 										</div>
 									))}
+									{t.engines.length > SHOWN && (
+										<button type="button" class="voice-more" data-voice-more>
+											{`${t.engines.length - SHOWN} more`}
+											<svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+												<path d={CHEVRON} />
+											</svg>
+										</button>
+									)}
 								</div>
 								)}
 								<div class="box voice-rows">
@@ -1321,69 +1270,6 @@ const faq = {
 	.limit.bad .limit-words {
 		color: var(--bad);
 	}
-	/* The pool: a line for the whole of it and one for each account, its name and how it stands,
-	   then a bar for each window it reports (pool_line). */
-	.pool-line {
-		display: flex;
-		flex-direction: column;
-		gap: calc(var(--space-xs) + 2px);
-		padding: calc(var(--space-s) + 2px) var(--space-l);
-	}
-	.pool-head,
-	.pool-limit {
-		min-width: 0;
-		display: flex;
-		align-items: center;
-		gap: var(--space-m);
-	}
-	.pool-head {
-		font-size: var(--size-small);
-	}
-	.pool-name,
-	.pool-label {
-		flex: none;
-		width: min(150px, 34%);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.pool-name {
-		font-weight: var(--weight-medium);
-		color: var(--ink);
-	}
-	/* An account's name is hidden until the pointer is over it (hidden_name). */
-	.pool-name.account {
-		filter: blur(5px);
-		transition: filter 0.15s;
-	}
-	.pool-name.account:hover {
-		filter: none;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.pool-name.account {
-			transition: none;
-		}
-	}
-	.pool-label {
-		font-size: var(--size-caption);
-		color: var(--ink-3);
-	}
-	.pool-state {
-		min-width: 0;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		color: var(--ink-3);
-	}
-	.pool-state.total {
-		color: var(--ink-2);
-	}
-	.pool-state.warn {
-		color: var(--warn);
-	}
-	.pool-state.bad {
-		color: var(--bad);
-	}
 	/* Its settings: one there, the form that adds one, sharing it, and removing it. */
 	.add-setting {
 		display: flex;
@@ -1886,6 +1772,31 @@ const faq = {
 	/* The engine in use, outlined in ink. */
 	.voice-tile.on {
 		border-color: var(--ink);
+	}
+	.voice-tile[hidden] {
+		display: none;
+	}
+	/* The rest of the tab's engines folded under the first four: a dashed bar across both
+	   columns saying how many, which shows them in place and goes. */
+	.voice-more {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-xs);
+		height: 36px;
+		border: 1px dashed var(--line-strong);
+		border-radius: var(--radius-card);
+		font-size: var(--size-small);
+		font-weight: var(--weight-medium);
+		color: var(--ink-2);
+		transition: background-color 0.15s;
+	}
+	.voice-more:hover {
+		background: var(--hover);
+	}
+	.voice-more[hidden] {
+		display: none;
 	}
 	/* Its maker's logo on a small tile in ink, black in light and white in dark. */
 	.voice-mark {
@@ -2433,7 +2344,7 @@ const faq = {
 
 	const ease = 'cubic-bezier(0.2, 0.7, 0.3, 1)';
 
-	// Brains: Claude Agent's row closes it, and opens it again in place, the chevron turning with it
+	// Brains: Claude Agent's row opens it in place, and closes it again, the chevron turning with it
 	// (desktop/src/app.rs, programs_page).
 	const brains = document.querySelector<HTMLElement>('.brains');
 	const opener = brains?.querySelector<HTMLElement>('[data-program]');
@@ -2599,7 +2510,7 @@ const faq = {
 		}
 	});
 
-	// Voice: the tabs switch between Dictation, Speech and Live; Use moves In use to its tile; Add key
+	// Voice: the tabs switch between Dictation, Speech and Live; "4 more" shows a tab's other engines; Use moves In use to its tile; Add key
 	// and Change key open the masked key field, whose eye shows it and whose Save keeps it, so the
 	// tile offers Use; the menus pick a language or a voice; the choices and the switch set
 	// themselves.
@@ -2680,6 +2591,13 @@ const faq = {
 			tile.classList.remove('on');
 			draw(tile);
 		};
+		// A tab's "4 more" shows the rest of its engines in place, and goes.
+		for (const more of voice.querySelectorAll<HTMLElement>('[data-voice-more]')) {
+			more.addEventListener('click', () => {
+				more.parentElement?.querySelectorAll<HTMLElement>('.voice-tile[data-more]').forEach((t) => (t.hidden = false));
+				more.hidden = true;
+			});
+		}
 		const downloading = voice.querySelector<HTMLElement>('.voice-tile[data-model="downloading"]');
 		if (downloading) whenShown(voice.closest('[data-reveal]'), () => download(downloading));
 		const keyForm = (tile: HTMLElement, open: boolean) => {

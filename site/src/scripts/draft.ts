@@ -1,4 +1,4 @@
-// The draft card in the Shop chat, as the desktop app's works it (desktop/src/draft_view.rs,
+// The draft card in the Flat group chat, as the desktop app's works it (desktop/src/draft_view.rs,
 // PLAN.md "Drafts"): Send waits five seconds with Undo and then says Sent with the time,
 // Send later says when it goes, Edit makes the rows and the body editable where they are,
 // and Reject asks for a note and leaves one line. Nothing is sent anywhere.
@@ -8,13 +8,7 @@ import { cue } from './sounds';
 /** How long Undo lasts after Send, in seconds (server/drafts.calx, UNDO_MS). */
 const UNDO = 5;
 
-export type Draft = {
-	/** The card as the agent wrote it, open, before anything was done with it. */
-	reset: () => void;
-	shown: (on: boolean) => void;
-};
-
-export function draft(card: HTMLElement): Draft {
+export function draft(card: HTMLElement) {
 	const open = card.querySelector<HTMLElement>('.draft-open')!;
 	const line = card.querySelector<HTMLElement>('.draft-line')!;
 	const answers = card.querySelector<HTMLElement>('.draft-answers')!;
@@ -116,18 +110,4 @@ export function draft(card: HTMLElement): Draft {
 				break;
 		}
 	});
-
-	return {
-		reset: () => {
-			reopen();
-			editing(false);
-			for (const [f, text] of first) f.textContent = text;
-			answers.hidden = true;
-			fold.textContent = '› The message it answers';
-			later.hidden = true;
-			note.hidden = true;
-			foot.hidden = false;
-		},
-		shown: (on) => (card.hidden = !on),
-	};
 }
