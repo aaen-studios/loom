@@ -21013,6 +21013,73 @@ fn person(
 
 /// A file in a message: a picture for an image, its name and size for anything else.
 /// Clicking it opens it in its own program.
+/// A page an agent made, in the message `key`, `room` wide at most, drawn across the
+/// message and as tall as it is, walled off (crate::inline_page): its web view over its
+/// place while it shows, and its picture there otherwise, in the light or the `dark`.
+/// The picture is Chrome's JPEG, which a server on Linux writes in three scans, so it
+/// loads as the chat's pictures do (`chat_images`), not by GPUI's own loader, which drew
+/// it as green stripes (LOO-470).
+fn page_view(
+    dark: bool,
+    f: &model::FileRef,
+    files: &HashMap<String, String>,
+    key: &str,
+    room: i32,
+    id: SharedString,
+) -> AnyElement {
+    let slot = format!("{key}/{}", f.file);
+    // As wide as its place was drawn, which is the column less its margins; the column
+    // until it has been.
+    let width = crate::inline_page::width(&slot).unwrap_or(room as f32);
+    let tall = f.page_height(
+        width,
+        crate::inline_page::height(&f.file),
+        crate::inline_page::window_height(),
+    );
+    let path = files.get(&f.file).cloned();
+    let shot = f
+        .page_picture(dark)
+        .and_then(|pic| files.get(&pic.file).map(|path| (path.clone(), pic.clone())));
+    let picture = shot.map(|(path, pic)| {
+        // No wider than it was taken; its top while the page's place is shorter.
+        let w = width.min(pic.width as f32);
+        img(std::path::PathBuf::from(path))
+            .when_some(chat_images(), |i, c| i.image_cache(&c))
+            .w(px(w))
+            .h(px(pic.height as f32 * w / pic.width as f32))
+            .flex_none()
+    });
+    let file = f.file.clone();
+    div()
+        .id(id)
+        .w_full()
+        .h(px(tall))
+        .overflow_hidden()
+        .relative()
+        .when_some(picture, |d, pic| {
+            d.child(div().absolute().top_0().left_0().child(pic))
+        })
+        .when_some(path, move |d, path| {
+            d.child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let view = window.content_mask().bounds;
+                        let scale = window.scale_factor();
+                        if crate::inline_page::painted(&slot, &file, &path, bounds, view, scale) {
+                            window.request_animation_frame();
+                        }
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+        })
+        .into_any_element()
+}
+
 fn file_view(
     p: Palette,
     f: &model::FileRef,
@@ -21023,59 +21090,8 @@ fn file_view(
 ) -> AnyElement {
     let file = f.clone();
     let id = SharedString::from(format!("file-{key}"));
-    // A page an agent made is drawn in the message, across it and as tall as it is,
-    // walled off (crate::inline_page): its web view over its place while it all shows,
-    // and its picture there otherwise.
     if f.page() {
-        let slot = format!("{key}/{}", f.file);
-        // As wide as its place was drawn, which is the column less its margins; the
-        // column until it has been.
-        let width = crate::inline_page::width(&slot).unwrap_or(room as f32);
-        let tall = f.page_height(
-            width,
-            crate::inline_page::height(&f.file),
-            crate::inline_page::window_height(),
-        );
-        let path = files.get(&f.file).cloned();
-        let shot = f
-            .page_picture(p.dark)
-            .and_then(|pic| files.get(&pic.file).map(|path| (path.clone(), pic.clone())));
-        let picture = shot.map(|(path, pic)| {
-            // No wider than it was taken; its top while the page's place is shorter.
-            let w = width.min(pic.width as f32);
-            img(std::path::PathBuf::from(path))
-                .w(px(w))
-                .h(px(pic.height as f32 * w / pic.width as f32))
-                .flex_none()
-        });
-        return div()
-            .id(id)
-            .w_full()
-            .h(px(tall))
-            .overflow_hidden()
-            .relative()
-            .when_some(picture, |d, pic| {
-                d.child(div().absolute().top_0().left_0().child(pic))
-            })
-            .when_some(path, move |d, path| {
-                let file = file.file.clone();
-                d.child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            let view = window.content_mask().bounds;
-                            if crate::inline_page::painted(&slot, &file, &path, bounds, view) {
-                                window.request_animation_frame();
-                            }
-                        },
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
-            })
-            .into_any_element();
+        return page_view(p.dark, f, files, &key, room, id);
     }
     if f.image() {
         // A picture opens big over the window, inside loom.
@@ -27219,7 +27235,11 @@ mod picture_tests {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{jpeg_file, jpeg_pixels, picture_pixels, picture_size};
+    use super::{
+        jpeg_file, jpeg_pixels, kept_images, page_view, picture_pixels, picture_size, PictureLoader,
+    };
+    use crate::model::{FileRef, PagePicture};
+    use std::collections::HashMap;
 
     /// The pixel at (x, y) of a frame, as red, green and blue.
     fn rgb(frame: &image::RgbaImage, x: u32, y: u32) -> [u8; 3] {
@@ -27306,6 +27326,77 @@ mod frame_tests {
                 .dimensions(),
             (4, 4)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The picture of an agent's page that a server on Linux took, which Chrome there
+    /// writes in three scans, is drawn in the message as the page, not as green stripes
+    /// (LOO-470): it loads as the chat's pictures do, and its pixels are the page's.
+    #[gpui::test]
+    fn a_pages_picture_from_a_server_on_linux_is_drawn_as_the_page(cx: &mut gpui::TestAppContext) {
+        use gpui::{
+            div, Context, IntoElement, ParentElement as _, Render, Resource, Styled as _, Window,
+        };
+
+        struct Host {
+            page: FileRef,
+            files: HashMap<String, String>,
+        }
+
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(page_view(
+                    false,
+                    &self.page,
+                    &self.files,
+                    "m1",
+                    1280,
+                    "page".into(),
+                ))
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("loom-page-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Kept as a chat's file is, by its SHA-256 with no extension.
+        let path = dir.join("9c1e");
+        std::fs::write(&path, include_bytes!("../testdata/frame-chrome-linux.jpg")).unwrap();
+        let picture = |file: &str| {
+            Some(PagePicture {
+                file: file.into(),
+                width: 1280,
+                height: 657,
+            })
+        };
+        let page = FileRef {
+            file: "ab12".into(),
+            name: "Runs.html".into(),
+            mime: "text/html".into(),
+            size: 900,
+            width: 0,
+            height: 0,
+            picture: picture("9c1e"),
+            picture_dark: picture("9c1e"),
+        };
+        let files = HashMap::from([("9c1e".to_string(), path.to_string_lossy().to_string())]);
+        cx.update(|cx| {
+            kept_images(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Host { page, files });
+        cx.run_until_parked();
+        let resource = Resource::Path(path.clone().into());
+        let drawn = cx.update(|_, cx| {
+            assert!(
+                cx.has_asset::<PictureLoader>(&resource),
+                "the page's picture loads as the chat's pictures do"
+            );
+            cx.fetch_asset::<PictureLoader>(&resource)
+        });
+        let drawn = drawn.expect("it has loaded").expect("and it's a picture");
+        let at = drawn.size(0);
+        let (w, h) = (at.width.0 as u32, at.height.0 as u32);
+        let pixels = image::RgbaImage::from_raw(w, h, drawn.as_bytes(0).unwrap().to_vec());
+        shows_the_page("a page's picture", &pixels.unwrap(), (1280, 657));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -29367,7 +29458,7 @@ fn jump_count(p: Palette, tint: Hsla, came: usize, size: f32) -> Div {
 }
 
 impl Render for ChatList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(i) = self.inputs.clone() else {
             return div().into_any_element();
         };
@@ -29394,9 +29485,26 @@ impl Render for ChatList {
         let up = self.scroller.read(cx).is_scrolled_up();
         let came = self.came_since(&i.rows, up);
         let (p, tint) = (i.p, i.tint);
+        // While it's scrolled up, the list's fade, 3 rem, and the jump button over it
+        // are drawn over its bottom, which a page's web view mustn't cover.
+        let cut = if up {
+            3.0 * window.rem_size().as_f32()
+        } else {
+            0.0
+        };
         div()
             .size_full()
             .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| crate::inline_page::chat_view(bounds, cut),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .child(
                 chat_list(
                     i,

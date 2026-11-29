@@ -1,9 +1,10 @@
 //! Agents' pages in the chat (PLAN.md, "Pages in the chat"): each drawn in its place in
 //! the message by a web view of its own, walled off as a panel is (panel.rs), with no
 //! door. A web view is a window of the system's laid over the app's, which draws over
-//! everything and can't be clipped by the chat, so it's shown only while its place is
-//! wholly in view, still, and nothing of the app's is over the chat. Everywhere else,
-//! while the chat scrolls, and before it has loaded, the page's picture is drawn in its
+//! everything, so it's shown only while its place is in view, still, and nothing of the
+//! app's is over the chat, and cut to the part of its place inside the chat's view
+//! (`Panel::place`); where it can't be cut, only while all of its place is in view.
+//! While the chat scrolls, and before it has loaded, the page's picture is drawn in its
 //! place, which is what the web view would show there.
 //!
 //! The chat draws each place (`painted`, from the place's paint), and the window's
@@ -30,8 +31,15 @@ struct Place {
     path: String,
     /// Where it was drawn, in the window's logical pixels: x, y, width and height.
     at: [f32; 4],
-    /// Whether all of it was inside the chat's view.
+    /// The part of it inside the chat's view, empty when none of it is.
+    seen: [f32; 4],
+    /// Whether all of it was inside the chat's view, clear of what the app draws over
+    /// the chat's bottom.
     whole: bool,
+    /// Whether some of what's seen of it is under what the app draws over the chat's
+    /// bottom (`chat_view`), so its web view can't show: cut off there, it would meet
+    /// its picture, laid out at another width, mid-page.
+    under: bool,
     /// Whether it was where it was the frame before.
     still: bool,
     /// The frame it was drawn in.
@@ -42,8 +50,10 @@ struct Place {
 struct Live {
     panel: std::rc::Rc<Panel>,
     file: String,
-    /// Where it is, and whether it shows.
+    /// Where its place is, for the wheels it passes on; where it was put, its place and
+    /// the part of that in view, none until it's first put there; and whether it shows.
     at: [f32; 4],
+    put: Option<([f32; 4], [f32; 4])>,
     shown: bool,
     /// Whether it has said its height, so it has loaded.
     measured: bool,
@@ -68,6 +78,9 @@ struct Pages {
     window: f32,
     /// Whether something of the app's is over the chat, so no web view shows.
     covered: bool,
+    /// The chat's list, how much of its bottom the app draws over, and the frame it was
+    /// laid out in (`chat_view`).
+    chat: Option<([f32; 4], f32, u64)>,
     dark: bool,
     made: u64,
     context: Option<wry::WebContext>,
@@ -100,6 +113,29 @@ pub fn woke() {
 
 thread_local! {
     static PAGES: RefCell<Pages> = RefCell::new(Pages::default());
+}
+
+/// The chat's list was laid out at `bounds`, with `cut` of its bottom under something
+/// of the app's (the fade and the button that goes down to the newest message, while
+/// it's scrolled up), which a web view mustn't cover: a page with some of what's seen of
+/// it there shows its picture.
+pub fn chat_view(bounds: Bounds<Pixels>, cut: f32) {
+    PAGES.with(|p| {
+        let mut p = p.borrow_mut();
+        p.chat = Some((rect(bounds), cut, p.frame));
+    });
+}
+
+/// What's seen of a place at `at`, drawn inside `mask`, in a chat whose list is `chat`,
+/// `cut` of whose bottom the app draws over: the part in view, whether all of it is in
+/// view clear of the cut, and whether some of what's seen is under the cut.
+fn seen_of(at: [f32; 4], mask: [f32; 4], chat: [f32; 4], cut: f32) -> ([f32; 4], bool, bool) {
+    let view = overlap(mask, chat);
+    let seen = overlap(at, view);
+    let clear = [chat[0], chat[1], chat[2], (chat[3] - cut).max(0.0)];
+    let band = [chat[0], chat[1] + clear[3], chat[2], chat[3] - clear[3]];
+    let under = cut > 0.0 && overlap(seen, band)[3] > 0.0;
+    (seen, inside(at, view) && inside(at, clear), under)
 }
 
 /// The window's height, as the last render had it.
@@ -140,28 +176,59 @@ fn rect(b: Bounds<Pixels>) -> [f32; 4] {
     ]
 }
 
-/// Whether a web view shows over its place: a place drawn this frame, wholly in the
-/// chat's view and where it was, with nothing over the chat, once the page has loaded.
+/// The part of `inner` inside `outer`, with no width or height when they don't meet.
+fn overlap(inner: [f32; 4], outer: [f32; 4]) -> [f32; 4] {
+    let x = inner[0].max(outer[0]);
+    let y = inner[1].max(outer[1]);
+    let right = (inner[0] + inner[2]).min(outer[0] + outer[2]);
+    let bottom = (inner[1] + inner[3]).min(outer[1] + outer[3]);
+    [x, y, (right - x).max(0.0), (bottom - y).max(0.0)]
+}
+
+/// Whether a place can have its web view: some of it in view, at least a pixel's height
+/// of it, where a web view can be cut to that part (`Panel::place`), or all of it; and
+/// none of what's seen under what the app draws over the chat.
+fn in_view(place: &Place) -> bool {
+    if place.under {
+        return false;
+    }
+    if crate::panel::CLIPS {
+        place.seen[2] >= 1.0 && place.seen[3] >= 1.0
+    } else {
+        place.whole
+    }
+}
+
+/// Whether a web view shows over its place: a place drawn this frame, in the chat's view
+/// and where it was, with nothing over the chat, once the page has loaded.
 fn shows(place: &Place, frame: u64, covered: bool, measured: bool) -> bool {
-    place.frame == frame && place.whole && place.still && !covered && measured
+    place.frame == frame && in_view(place) && place.still && !covered && measured
 }
 
 /// The chat drew the page `file`, which is at `path`, in its place `key`, at `bounds`,
-/// inside `view`, the part of the chat that shows. Its web view, if it has one, goes
-/// over it, or away while it doesn't show. Gives whether the window should draw again,
-/// for a place that moved and may be still next time.
+/// inside `view`, the part of the chat that shows, in a window of `scale` pixels to a
+/// logical one. Its web view, if it has one, goes over it, cut to the part in view, or
+/// away while it doesn't show. Gives whether the window should draw again, for a place
+/// that moved and may be still next time.
 pub fn painted(
     key: &str,
     file: &str,
     path: &str,
     bounds: Bounds<Pixels>,
     view: Bounds<Pixels>,
+    scale: f32,
 ) -> bool {
     PAGES.with(|p| {
         let mut p = p.borrow_mut();
         let at = rect(bounds);
-        let whole = inside(at, rect(view));
         let frame = p.frame;
+        // The chat's list, and how much of its bottom the app draws over.
+        let mask = rect(view);
+        let (chat, cut) = match p.chat {
+            Some((chat, cut, laid)) if laid == frame => (chat, cut),
+            _ => (mask, 0.0),
+        };
+        let (seen, whole, under) = seen_of(at, mask, chat, cut);
         let still = p.places.get(key).is_some_and(|old| old.at == at);
         p.widths.insert(key.to_string(), at[2]);
         p.places.insert(
@@ -170,23 +237,27 @@ pub fn painted(
                 file: file.to_string(),
                 path: path.to_string(),
                 at,
+                seen,
                 whole,
+                under,
                 still,
                 frame,
             },
         );
         let covered = p.covered;
         let place = &p.places[key];
+        let wanted = in_view(place);
         let show = p
             .live
             .get(key)
             .is_some_and(|l| shows(place, frame, covered, l.measured));
         if let Some(l) = p.live.get_mut(key) {
             if show {
-                if l.at != at {
-                    l.panel.set_bounds(bounds_of(at));
-                    l.at = at;
+                if l.put != Some((at, seen)) {
+                    l.panel.place(at, seen, scale);
+                    l.put = Some((at, seen));
                 }
+                l.at = at;
                 if !l.shown {
                     l.panel.set_visible(true);
                     l.shown = true;
@@ -196,15 +267,8 @@ pub fn painted(
                 l.shown = false;
             }
         }
-        whole && !still
+        wanted && !still
     })
-}
-
-fn bounds_of(r: [f32; 4]) -> wry::Rect {
-    wry::Rect {
-        position: wry::dpi::LogicalPosition::new(r[0] as f64, r[1] as f64).into(),
-        size: wry::dpi::LogicalSize::new(r[2].max(0.0) as f64, r[3].max(0.0) as f64).into(),
-    }
 }
 
 /// What the window's render does for pages, before the chat draws: notes whether the
@@ -252,23 +316,23 @@ pub fn sync(dark: bool, window: f32, covered: bool) -> Wanted {
         for key in gone {
             p.live.remove(&key);
         }
-        // Heights, from those wholly in view, asked once the borrow's over (below).
+        // Heights, from those in view, asked once the borrow's over (below).
         let now = Instant::now();
         let mut ask = Vec::new();
         for (key, l) in p.live.iter_mut() {
             let due = l.asked.is_none_or(|t| now - t >= MEASURE_EVERY);
-            if due && p.places.get(key).is_some_and(|pl| pl.whole) {
+            if due && p.places.get(key).is_some_and(in_view) {
                 l.asked = Some(now);
                 ask.push((key.clone(), l.file.clone(), l.panel.clone()));
             }
         }
-        // Those that want one: wholly in view and still, nearest the top first, so
-        // the page being read is first.
+        // Those that want one: in view and still, nearest the top first, so the page
+        // being read is first.
         let mut want: Vec<(&String, &Place)> = p
             .places
             .iter()
             .filter(|(k, pl)| {
-                pl.whole
+                in_view(pl)
                     && pl.still
                     && !p.live.contains_key(*k)
                     && !p.opening.contains(k)
@@ -337,7 +401,8 @@ pub fn give_context(context: wry::WebContext) {
 }
 
 /// The web view made for place `key`, of the page `file`, or none if it couldn't be.
-/// It starts hidden, at its place, until the page says its height.
+/// It starts hidden, until the page says its height, and is put in its place as it
+/// shows: it was made with no size, and its place may not have moved since.
 pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
     PAGES.with(|p| {
         let mut p = p.borrow_mut();
@@ -355,6 +420,7 @@ pub fn opened(key: &str, file: &str, panel: Option<Panel>) {
                 panel: std::rc::Rc::new(panel),
                 file: file.to_string(),
                 at,
+                put: None,
                 shown: false,
                 measured: false,
                 asked: None,
@@ -397,27 +463,94 @@ pub fn message(key: &str, m: Message) {
 mod tests {
     use super::*;
 
-    fn place(at: [f32; 4], whole: bool, still: bool, frame: u64) -> Place {
+    /// A place at `at` in a chat whose view is `view`, `cut` of whose bottom the app
+    /// draws over.
+    fn place_cut(at: [f32; 4], view: [f32; 4], cut: f32, still: bool, frame: u64) -> Place {
+        // Drawn in a box of its own, as the chat draws it, which cuts what's in it.
+        let (seen, whole, under) = seen_of(at, overlap(at, view), view, cut);
         Place {
             file: "f".into(),
             path: "p".into(),
             at,
+            seen,
             whole,
+            under,
             still,
             frame,
         }
     }
 
+    fn place(at: [f32; 4], view: [f32; 4], still: bool, frame: u64) -> Place {
+        place_cut(at, view, 0.0, still, frame)
+    }
+
     #[test]
-    fn a_page_shows_only_whole_still_and_uncovered() {
-        let at = [10.0, 20.0, 700.0, 300.0];
-        assert!(shows(&place(at, true, true, 3), 3, false, true));
-        // Scrolling, partly out of view, under a menu, drawn another frame, not loaded yet.
-        assert!(!shows(&place(at, true, false, 3), 3, false, true));
-        assert!(!shows(&place(at, false, true, 3), 3, false, true));
-        assert!(!shows(&place(at, true, true, 3), 3, true, true));
-        assert!(!shows(&place(at, true, true, 2), 3, false, true));
-        assert!(!shows(&place(at, true, true, 3), 3, false, false));
+    fn a_page_under_the_chats_fade_shows_its_picture() {
+        // Scrolled up: the chat's bottom 48 pixels are its fade, with the button that
+        // goes down to the newest message.
+        let view = [0.0, 48.0, 800.0, 600.0];
+        let clear = [10.0, 100.0, 700.0, 300.0];
+        let p = place_cut(clear, view, 48.0, true, 3);
+        assert!(p.whole && !p.under && shows(&p, 3, false, true));
+        // Into the fade, or past it below the chat: not cut off there beside its
+        // picture, which is laid out at another width.
+        for at in [[10.0, 320.0, 700.0, 300.0], [10.0, 400.0, 700.0, 630.0]] {
+            let p = place_cut(at, view, 48.0, true, 3);
+            assert!(p.under && !p.whole);
+            assert!(!shows(&p, 3, false, true));
+        }
+        // Not scrolled up: no fade, and one past the chat's bottom is cut there.
+        let p = place_cut([10.0, 400.0, 700.0, 630.0], view, 0.0, true, 3);
+        assert!(!p.under);
+        assert_eq!(shows(&p, 3, false, true), crate::panel::CLIPS);
+        // Above the fade, with its top past the chat's top.
+        let p = place_cut([10.0, -100.0, 700.0, 500.0], view, 48.0, true, 3);
+        assert!(!p.under);
+        assert_eq!(shows(&p, 3, false, true), crate::panel::CLIPS);
+    }
+
+    #[test]
+    fn a_page_shows_while_in_view_still_and_uncovered() {
+        let view = [0.0, 48.0, 800.0, 600.0];
+        let at = [10.0, 100.0, 700.0, 300.0];
+        assert!(shows(&place(at, view, true, 3), 3, false, true));
+        // Scrolling, under a menu, drawn another frame, not loaded yet.
+        assert!(!shows(&place(at, view, false, 3), 3, false, true));
+        assert!(!shows(&place(at, view, true, 3), 3, true, true));
+        assert!(!shows(&place(at, view, true, 2), 3, false, true));
+        assert!(!shows(&place(at, view, true, 3), 3, false, false));
+        // A tall page, more of it below the chat's view than in it, and one above it:
+        // in view where the web view is cut to the part that shows, and only whole
+        // where it isn't.
+        let tall = [10.0, 300.0, 700.0, 630.0];
+        let above = [10.0, -400.0, 700.0, 630.0];
+        for at in [tall, above] {
+            let p = place(at, view, true, 3);
+            assert!(!p.whole);
+            assert_eq!(shows(&p, 3, false, true), crate::panel::CLIPS);
+        }
+        // None of it in view, or a sliver less than a pixel tall.
+        for at in [[10.0, 700.0, 700.0, 300.0], [10.0, 647.6, 700.0, 300.0]] {
+            assert!(!shows(&place(at, view, true, 3), 3, false, true));
+        }
+    }
+
+    #[test]
+    fn the_part_of_a_place_in_view() {
+        let view = [0.0, 48.0, 800.0, 600.0];
+        assert_eq!(
+            overlap([10.0, 300.0, 700.0, 630.0], view),
+            [10.0, 300.0, 700.0, 348.0]
+        );
+        assert_eq!(
+            overlap([10.0, -400.0, 700.0, 630.0], view),
+            [10.0, 48.0, 700.0, 182.0]
+        );
+        assert_eq!(
+            overlap([10.0, 100.0, 700.0, 300.0], view),
+            [10.0, 100.0, 700.0, 300.0]
+        );
+        assert_eq!(overlap([10.0, 700.0, 700.0, 300.0], view)[3], 0.0);
     }
 
     #[test]

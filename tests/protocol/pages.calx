@@ -6,6 +6,7 @@ module tests.protocol.pages
 // browser can take them. html_preview, which needs one, is in browser.calx.
 //
 //     calx tests/protocol/pages.calx
+import std.image.{Color, Image}
 import std.json.{Json}
 import std.process.{exit}
 import shared.obj.{Obj, at, int_at, str_at}
@@ -34,6 +35,71 @@ fn files_in(m: Json) -> List<Json> {
         }
     }
     return out
+}
+
+// A tall page, as an agent's comparison is: fifty rows of a table, a mark at the top
+// right that only its script paints red, and a blue one that ends it.
+fn tall_page() -> String {
+    var rows = String()
+    for n in 1..51 {
+        rows.push_str("<tr><td>Run {n}</td><td>{n * 3} ms</td><td>{n * 5} ms</td></tr>")
+    }
+    return "<!doctype html><title>Runs</title><h2>Calcite vs Pumpkin</h2><div id=\"mark\" style=\"position:absolute;top:0;left:600px;width:60px;height:24px\"></div><table><tr><th>Run</th><th>Calcite</th><th>Pumpkin</th></tr>{rows}</table><div style=\"width:120px;height:30px;background:#0000ff\"></div><script>document.getElementById(\"mark\").style.background = \"#ff0000\"</script>"
+}
+
+// Whether `got` is `want`, give or take what a JPEG changes.
+fn near(got: Color, want: Color) -> bool {
+    return apart(got.r, want.r) <= 24 and apart(got.g, want.g) <= 24 and apart(got.b, want.b) <= 24
+}
+
+fn apart(a: u8, b: u8) -> i64 {
+    return (i64(a) - i64(b)).abs()
+}
+
+// Whether `c` is a gray, with no colour in it.
+fn gray(c: Color) -> bool {
+    let most = c.r.max(c.g).max(c.b)
+    let least = c.r.min(c.g).min(c.b)
+    return most - least <= 12
+}
+
+// The pictures of a tall page are the page, pixel for pixel where it's known: as tall as
+// it is at twice its size, its background loom's in the light and the dark all the way
+// down, the mark its script painted, and the mark at its end.
+fn tall_pictures(app: mut Session, i: Instance, chat: String) ! Error {
+    let m = try say(mut app, chat, "m_7", "/mcp html_render {Obj.new().s("html", tall_page()).s("title", String("Runs")).done()}")
+    let shown = files_in(m)
+    try check(shown.len() == 1, "a tall page goes in the chat")
+    for (scheme, background) in [("light", Color.rgb(255, 255, 255)), ("dark", Color.rgb(11, 11, 12))] {
+        let p = at(shown[0].copy(), if scheme == "light" { "picture" } else { "picture_dark" })
+        let tall = int_at(p.copy(), "height") ?? 0
+        let (_, _, jpeg) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(p, "file") ?? String()}")
+        let im = match Image.decode(jpeg) {
+            ok(im) => im,
+            err(e) => fail "the {scheme} picture isn't one: {e}",
+        }
+        let h = im.height()
+        try see(tall > 1200 and im.width() == 1440 and usize.try_from(2 * tall) == some(h), "the picture is the whole page at twice its size", "{scheme}: {im} for {tall} CSS pixels")
+        // Down its right edge, past the table's rows: the background, or a row's line.
+        var off = List<String>()
+        var y: usize = 0
+        while y < h - 64 {
+            let c = im.get(1430, y)
+            let right = if scheme == "light" { c.luma() >= 0xe0 } else { c.luma() <= 0x30 }
+            if not (gray(c) and right) { off.push("{y}: {c}") }
+            y += 7
+        }
+        try see(off.len() == 0, "it's loom's background all the way down, with no stripes", "{scheme}: {off.join(", ")}")
+        try see(near(im.get(1430, 4), background), "its background is loom's, in the light and the dark", "{scheme}: {im.get(1430, 4)}")
+        try see(near(im.get(1260, 24), Color.rgb(255, 0, 0)), "it was taken once the page's script had run", "{scheme}: {im.get(1260, 24)}")
+        try see(near(im.get(120, h - 30), Color.rgb(0, 0, 255)) and near(im.get(400, h - 30), background), "its end is the page's end", "{scheme}: {im.get(120, h - 30)}, {im.get(400, h - 30)}")
+    }
+}
+
+// `check`, with what was found when it fails.
+fn see(passed: bool, what: str, found: String) ! Error {
+    if not passed { fail "failed: {what} ({found})" }
+    println("ok    {what}")
 }
 
 fn run(i: Instance) ! Error {
@@ -74,6 +140,7 @@ fn run(i: Instance) ! Error {
         let (shot_status, shot_mime, shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(light, "file") ?? String()}")
         let (_, _, dark_shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(dark, "file") ?? String()}")
         try check(shot_status == 200 and shot_mime == "image/jpeg" and shot.len() > 0 and shot != dark_shot, "kept as the person's pictures, the two not the same")
+        try tall_pictures(mut app, i.copy(), chat.copy())
     }
 
     let empty = reply_text(try say(mut app, chat.copy(), "m_2", String(#"/mcp html_render {"html":"  ","title":"Nothing"}"#)))
