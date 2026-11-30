@@ -836,6 +836,7 @@ pub struct Instance {
     route_counts: Map<String, i64>    // a router session -> the picks it has made
     handoffs: Map<String, (String, String)>    // a run whose agent called hand_off -> the member it goes to next, and why
     fallback_cards: Map<String, (String, String, Json)>    // a run whose session went to another model -> its chat, its agent and the model it's on, for the card under its reply
+    backup_cards: Map<String, (String, String, String, String)>    // a group chat member's run that went to its backup -> its chat, the member, and the programs it went from and to, for the card under its reply
 }
 
 // An agent's browser (server/browser.calx), on its thread.
@@ -2943,7 +2944,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -14912,7 +14913,14 @@ impl Instance {
     // Keeps a group chat's room as `room`, and tells every device.
     fn room_changed(i: Instance, user: String, id: String, room: Json) ! Error {
         try i.store.put_room(user.copy(), id.copy(), room.copy())
-        try i.event(user, "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", id).j("room", room).done()).done())
+        try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", id.copy()).j("room", room.copy()).done()).done())
+        // A member on its backup there that left, or was deleted: its card says so.
+        let members = rooms.ids_in(at(room, "members"))
+        for agent in try i.store.members_on_backup(user.copy(), id.copy()) {
+            if members.contains(agent.copy()) { continue }
+            let state = if try i.store.agent(user.copy(), agent.copy()) == none { "deleted" } else { "removed" }
+            try i.member_moved(user.copy(), id.copy(), agent, state, String())
+        }
     }
 
     // What the member `agent` is told once a session in a group chat (prompt),
@@ -15821,7 +15829,12 @@ impl Instance {
         if backup.len() == 0 or backup == program or tried.contains(backup.copy()) { return false }
         if try i.store.acp_agent(backup.copy()) == none or not try i.may_use(user.copy(), backup.copy()) { return false }
         let summary = try i.summary_of(user.copy(), conversation.copy(), answering, program.copy(), agent_id.copy())
-        let line = brains.moved_line(program.copy(), backup.copy(), why)
+        let in_room = match try i.store.conversation(user.copy(), conversation.copy()) {
+            some(c) => at(c, "room") != Json.Null,
+            none => false,
+        }
+        // In a group chat the line names the member, since the others stay put.
+        let line = if in_room { brains.member_line(program.copy(), backup.copy(), why, str_at(agent.copy(), "name") ?? String()) } else { brains.moved_line(program.copy(), backup.copy(), why) }
         if let r = mut i.runs.find(run_id.copy()) {
             r.tried.push(program.copy())
             r.program = backup.copy()
@@ -15832,13 +15845,14 @@ impl Instance {
         i.notice(run_id.copy(), line.copy())
         // The chat stays on the backup, until the person moves it back. In a group
         // chat it's the member's own seat there that stays on it, and the other
-        // members answer on their own programs.
-        let in_room = match try i.store.conversation(user.copy(), conversation.copy()) {
-            some(c) => at(c, "room") != Json.Null,
-            none => false,
-        }
+        // members answer on their own programs; once the reply is in, loom's card
+        // under it moves the member back.
         try i.store.set_conversation_program(user.copy(), program_seat(conversation.copy(), agent_id.copy(), in_room), backup.copy(), String())
-        if not in_room {
+        if in_room {
+            // The program it was on: the first one this turn tried.
+            let from = if tried.len() > 0 { tried[0].copy() } else { program.copy() }
+            i.backup_cards.insert(run_id.copy(), (conversation.copy(), agent_id.copy(), from, backup.copy()))
+        } else {
             try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", conversation).s("program", backup).done()).done())
         }
         i.log(user.copy(), agent_id.copy(), "session", line, agent_id)
@@ -17358,6 +17372,49 @@ impl Instance {
         try i.event(user, "message.created", Obj.new().s("conversation", conversation).j("message", message).done())
     }
 
+    // Loom's card that group chat member `agent` is on its backup `to` there now: a
+    // `loom` message with one `member_backup` card, under the reply it happened in.
+    // A card it had there before, still with its button, is done with as `moved`.
+    fn member_backup_card(i: Instance, user: String, conversation: String, agent: String, from: String, to: String) ! Error {
+        try i.member_moved(user.copy(), conversation.copy(), agent.copy(), "moved", to.copy())
+        let name = str_at(try i.store.agent(user.copy(), agent.copy()) ?? Json.Null, "name") ?? String()
+        let id = try i.store.new_id("msg")
+        let block = Obj.new().s("kind", String("card")).j("card", brains.member_card(id.copy(), conversation.copy(), agent.copy(), name, from, to)).done()
+        let message = Obj.new().s("id", id.copy()).s("conversation", conversation.copy()).s("role", String("loom")).i("at", now()).j("blocks", Json.Array([block])).done()
+        try i.store.put_message(user.copy(), message.copy())
+        try i.store.put_member_backup_card(user.copy(), conversation.copy(), agent, id)
+        try i.event(user, "message.created", Obj.new().s("conversation", conversation).j("message", message).done())
+    }
+
+    // Group chat member `agent` is off its backup there: `state` `back` or `moved`
+    // (on `program` now), `removed` (it left the group chat) or `deleted`. Its
+    // card, while it has its button, says so with message.updated, and has none.
+    fn member_moved(i: Instance, user: String, conversation: String, agent: String, state: str, program: String) ! Error {
+        let id = try i.store.member_backup_card(user.copy(), conversation.copy(), agent.copy())
+        if id.len() == 0 { return }
+        try i.store.put_member_backup_card(user.copy(), conversation.copy(), agent, String())
+        let kept = try i.store.message(user.copy(), id) else return
+        var blocks = List<Json>()
+        var changed = false
+        if let Json.Array(bs) = at(kept.copy(), "blocks") {
+            for b in bs {
+                let card = at(b.copy(), "card")
+                if str_at(card.copy(), "type") == some(String("member_backup")) and str_at(card.copy(), "state") == some(String("backup")) {
+                    // Moved to the program it was on before is back.
+                    let how = if state == "moved" and str_at(card.copy(), "from") == some(program.copy()) { "back" } else { state }
+                    blocks.push(merge(b.copy(), Obj.new().j("card", brains.member_card_done(card, how, program.copy())).done()))
+                    changed = true
+                } else {
+                    blocks.push(b.copy())
+                }
+            }
+        }
+        if not changed { return }
+        let message = merge(kept, Obj.new().j("blocks", Json.Array(blocks)).done())
+        try i.store.put_message(user.copy(), message.copy())
+        try i.event(user, "message.updated", Obj.new().s("conversation", conversation).j("message", message).done())
+    }
+
     // A chat on a fallback is on its own model again, or another took over:
     // `state` `back` (on `name` again), `picked` (its person picked `name`) or
     // `moved` (a new chat). Its `model_now` goes for `back` and `picked`, and
@@ -18830,6 +18887,9 @@ impl Instance {
         // Its session went to another model: loom's card goes under the reply (PLAN.md,
         // "A model fallback").
         if let (chat, agent, on) = i.fallback_cards.remove(run_id.copy()) { try i.fallback_card(r.user.copy(), chat, agent, on) }
+        // A group chat member went on on its backup: loom's card goes under the reply,
+        // to move it back (PLAN.md, "A backup brain").
+        if let (chat, member, from, to) = i.backup_cards.remove(run_id.copy()) { try i.member_backup_card(r.user.copy(), chat, member, from, to) }
         // A run an update stopped to restart keeps its reply so far, and the restart
         // does the rest, as for any run a restart cuts short: the run is failed, saying
         // so, its task carries on, its flow's step goes again and its queue goes on.
@@ -20465,7 +20525,12 @@ impl Instance {
             if i.answering(user.copy(), id.copy()) != none { return Answer.Refused(String("busy"), String("The agent is answering in it. Move it once the turn is over, or stop the turn first.")) }
             try i.store.set_conversation_program(user.copy(), seat, program.copy(), now_on.copy())
             i.log(user.copy(), agent_id.copy(), "session", "Moved a chat from {brains.title(now_on)} to {brains.title(program.copy())}", device)
-            if not in_room { try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", id.copy()).s("program", program).done()).done()) }
+            if in_room {
+                // Its card that it's on its backup there says where it is now.
+                try i.member_moved(user.copy(), id.copy(), agent_id.copy(), "moved", program.copy())
+            } else {
+                try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", id.copy()).s("program", program).done()).done())
+            }
             return Answer.Value(Obj.new().j("conversation", try i.store.conversation(user, id) ?? c).done())
         }
         // The person compacts a chat's session now, or starts its next turn in a

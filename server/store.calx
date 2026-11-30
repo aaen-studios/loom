@@ -153,6 +153,11 @@ CREATE TABLE IF NOT EXISTS conversation_programs (
 CREATE TABLE IF NOT EXISTS model_fallbacks (
     conversation TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), now TEXT NOT NULL DEFAULT '',
     card TEXT NOT NULL DEFAULT '', back TEXT NOT NULL DEFAULT '');
+-- A group chat member on its backup program there, while its `member_backup` card
+-- (the loom message `card`) still has its Move back button.
+CREATE TABLE IF NOT EXISTS member_backups (
+    conversation TEXT NOT NULL, agent TEXT NOT NULL, user TEXT NOT NULL REFERENCES users(id),
+    card TEXT NOT NULL, PRIMARY KEY (conversation, agent));
 CREATE TABLE IF NOT EXISTS routine_threads (
     conversation TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), routine TEXT NOT NULL);
 -- A conversation another agent (by its id) or a plugin's panel (plugin:ID) keeps with
@@ -1549,6 +1554,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM conversation_programs WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM conversation_programs WHERE substr(conversation, 1, length(?) + 1) = ? || '/' AND user = ?"), [t(id.copy()), t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM model_fallbacks WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
+        _ = try self.db.execute(String("DELETE FROM member_backups WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM deleted_untold WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM posts_untold WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM rooms WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
@@ -1684,6 +1690,31 @@ impl Store {
 
     pub fn summary_handed(self, conversation: String) ! Error {
         _ = try self.db.execute(String("UPDATE conversation_programs SET summary_from = '' WHERE conversation = ?"), [t(conversation)])
+    }
+
+    // The message of the card that says member `agent` of group chat
+    // `conversation` is on its backup there, while it has its button; "" for none.
+    pub fn member_backup_card(self, user: String, conversation: String, agent: String) -> String ! Error {
+        let r = try self.db.query_one(String("SELECT card FROM member_backups WHERE conversation = ? AND agent = ? AND user = ?"), [t(conversation), t(agent), t(user)]) else return String()
+        return text(r[0].copy())
+    }
+
+    // Keeps `card` as that card, or with "", that it's done with.
+    pub fn put_member_backup_card(self, user: String, conversation: String, agent: String, card: String) ! Error {
+        if card.len() == 0 {
+            _ = try self.db.execute(String("DELETE FROM member_backups WHERE conversation = ? AND agent = ? AND user = ?"), [t(conversation), t(agent), t(user)])
+            return
+        }
+        _ = try self.db.execute(String("INSERT INTO member_backups (conversation, agent, user, card) VALUES (?, ?, ?, ?) ON CONFLICT (conversation, agent) DO UPDATE SET card = excluded.card"), [t(conversation), t(agent), t(user), t(card)])
+    }
+
+    // The members of group chat `conversation` whose card still has its button.
+    pub fn members_on_backup(self, user: String, conversation: String) -> List<String> ! Error {
+        var out = List<String>()
+        for r in try self.db.query(String("SELECT agent FROM member_backups WHERE conversation = ? AND user = ? ORDER BY agent"), [t(conversation), t(user)]) {
+            out.push(text(r[0].copy()))
+        }
+        return out
     }
 
     // --- Scripts (PLAN.md, "Scripts") ---
@@ -4937,6 +4968,21 @@ fn usage_is_counted_by_model_and_a_chat_keeps_its_fallback() {
     assert(after.get(String("model_now")) == none)
     assert(s.fallback_card(a.id.copy(), chat.copy())! == "msg_9" and s.model_back(a.id.copy(), chat.copy())! == "default")
     assert(s.fallback_chats(a.id.copy(), String("a_1"))!.len() == 0)
+}
+
+@test
+fn a_member_on_its_backup_keeps_its_card_until_its_done() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let room = String("c_room")
+    assert(s.member_backup_card(a.id.copy(), room.copy(), String("a_1"))! == "")
+    s.put_member_backup_card(a.id.copy(), room.copy(), String("a_1"), String("msg_1"))!
+    s.put_member_backup_card(a.id.copy(), room.copy(), String("a_2"), String("msg_2"))!
+    s.put_member_backup_card(a.id.copy(), room.copy(), String("a_1"), String("msg_3"))!
+    assert(s.member_backup_card(a.id.copy(), room.copy(), String("a_1"))! == "msg_3")
+    assert(s.members_on_backup(a.id.copy(), room.copy())! == [String("a_1"), String("a_2")])
+    s.put_member_backup_card(a.id.copy(), room.copy(), String("a_1"), String())!
+    assert(s.members_on_backup(a.id.copy(), room)! == [String("a_2")])
 }
 
 @test

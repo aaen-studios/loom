@@ -312,6 +312,8 @@ gpui_kit::assets::icon_assets!(
         Activity,
         Brain,
         RotateCcw,
+        // Move back, on a group chat member's backup card (member_backup_view.rs).
+        Undo2,
         Trash,
         Hand,
         ShieldCheck,
