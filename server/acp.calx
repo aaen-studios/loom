@@ -118,6 +118,7 @@ struct Worker {
     wake: LoopWaker    // the loop's, woken after each line
     stopped: Sender<String>    // told once a program the loop stopped has ended, with what it started
     errors: List<u8>    // the end of what it wrote to its standard error (ERRORS_KEPT)
+    ender: Command?    // in a sandbox, what ends the program there (sandbox.ender)
 }
 
 impl Task for Worker {
@@ -143,7 +144,10 @@ impl Task for Worker {
                         // The loop has let go of this program already, and
                         // may have started the agent again: nothing more
                         // comes from this one. What it started goes too: npx's
-                        // node, Claude Code, its loom mcp and their Deno.
+                        // node, Claude Code, its loom mcp and their Deno. In a
+                        // sandbox, the child is only the runtime's `exec`, so
+                        // they're ended there first.
+                        w.end_inside()
                         w.child.kill_tree()
                         _ = w.child.wait()
                         w.stopped.send(w.agent.copy())
@@ -163,6 +167,7 @@ impl Task for Worker {
             }
             if w.child.ended() {
                 // Nothing it started outlives it.
+                w.end_inside()
                 w.child.kill_tree()
                 w.take_errors()
                 let out = w.child.wait()
@@ -176,6 +181,15 @@ impl Task for Worker {
 }
 
 impl Worker {
+    // Ends the program, and what it started, in its sandbox, if it runs in one.
+    fn end_inside(self) {
+        let c = self.ender.copy() else return
+        match c.output() {
+            ok(out) => if not out.status.success() { eprintln("loom: ending agent {self.agent} in its sandbox: {out.error_text().trim()}") },
+            err(e) => eprintln("loom: ending agent {self.agent} in its sandbox: {e}"),
+        }
+    }
+
     // Takes what the program has written to its standard error since the last time.
     fn take_errors(mut self) {
         let more = self.child.read_errors(0)
@@ -209,7 +223,8 @@ fn confined_keeps() -> List<str> {
 // runs in a group of its own, so stopping it stops what it started too, and
 // `stopped` hears once a stop has ended them. With `jail`, it and what it starts
 // see only the folders that gives, as a secluded agent on a desktop does (LOO-462).
-pub fn start(agent: String, command: String, args: List<String>, env: Json, dir: String, jail: Confine?, lines: Sender<Line>, wake: LoopWaker, stopped: Sender<String>) -> To ! Error {
+// In a sandbox, `ender` ends it there, where stopping its `exec` doesn't (LOO-157).
+pub fn start(agent: String, command: String, args: List<String>, env: Json, dir: String, jail: Confine?, ender: Command?, lines: Sender<Line>, wake: LoopWaker, stopped: Sender<String>) -> To ! Error {
     var c = Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group()
     // Confined, it gets none of the instance's environment, which is the person's,
     // but what the system's programs need to run and the model's login; `env` gives
@@ -228,7 +243,7 @@ pub fn start(agent: String, command: String, args: List<String>, env: Json, dir:
     let child = try c.spawn()
     let outbox = Receiver<Out>()
     let to = To { out: outbox.sender(), waker: child.waker() }
-    _ = unsafe { Thread.spawn(Worker { agent: agent.copy(), child: child, outbox: outbox, lines: lines.copy(), wake: wake, stopped: stopped.copy(), errors: List<u8>() }) }
+    _ = unsafe { Thread.spawn(Worker { agent: agent.copy(), child: child, outbox: outbox, lines: lines.copy(), wake: wake, stopped: stopped.copy(), errors: List<u8>(), ender: ender.copy() }) }
     return to
 }
 

@@ -17,6 +17,7 @@ import std.env
 import std.fs
 import std.json.{Json}
 import std.process.{Command, exit}
+import std.thread.{sleep}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check, loom}
@@ -416,6 +417,29 @@ fn run(runtime: String) ! Error {
     try owner.send(Obj.new().s("t", String("send")).s("cid", String("m_2")).s("conversation", isolated_chat.copy()).s("text", String("/env HOME")).done())
     let again = reply_text(try owner.reply())
     try check(again.contains("HOME={data}/sandboxes/{owner_id}") and image_of(runtime.copy(), "loom-{owner_id}") == newer, "the next agent makes the owner's sandbox again from the new image, with the owner's folder")
+    _ = try owner.until("event", "run.finished")
+
+    // Stopped as a service is, mid-turn, the instance ends its agent programs in
+    // their sandboxes too, and what they started there, not only the `exec` that
+    // runs each (LOO-157): here a command the agent waits on.
+    try owner.send(Obj.new().s("t", String("send")).s("cid", String("m_3")).s("conversation", isolated_chat.copy()).s("text", String("/run sleep 600")).done())
+    let stopping_box = "loom-{owner_id}"
+    var running = String()
+    var tries = 0
+    while not running.contains("sleep 600") and tries < 120 {
+        running = marked_in(runtime.copy(), stopping_box.copy())
+        if not running.contains("sleep 600") { unsafe { sleep(500000000) } }
+        tries += 1
+    }
+    println("      marked in the sandbox, mid-turn: {running.trim().replace("\n", "; ")}")
+    try check(running.contains("sleep 600"), "an agent program in a sandbox, and what it starts there, carry its mark")
+    owner.close()
+    let halted = try inst.halt()
+    let left = marked_in(runtime.copy(), stopping_box.copy())
+    println("      marked in the sandbox, once stopped: {left.trim().replace("\n", "; ")}")
+    try check(left.trim().len() == 0 and image_of(runtime.copy(), stopping_box.copy()) == newer, "once the instance has stopped, none of it runs on in the sandbox, which stays")
+    inst = try halted.start_with([String("--sandboxes"), runtime.copy(), String("--sandbox-image"), String(IMAGE)])
+    owner = try Session.connect(inst.base.copy(), inst.token.copy(), 0)
 
     _ = try owner.cmd("q_3", "user.remove", Obj.new().s("user", ann_id.copy()).done())
     let there = try Command.new(runtime).args([String("container"), String("inspect"), "loom-{ann_id}"]).output()
@@ -442,6 +466,17 @@ fn main() {
         }
     }
     if ran > 0 { println("\nsandbox: all good") }
+}
+
+// The command lines of the processes in the sandbox `box` that carry an agent
+// program's mark (LOOM_PROC), one a line. The `exec` that looks carries none.
+const MARKED: str = #"for p in /proc/[0-9]*; do if tr '\000' '\n' < "$p/environ" 2>/dev/null | grep -q '^LOOM_PROC='; then tr '\000' ' ' < "$p/cmdline"; echo; fi; done"#
+
+fn marked_in(runtime: own String, box: own String) -> String {
+    return match Command.new(runtime).args([String("exec"), box, String("sh"), String("-c"), String(MARKED)]).output() {
+        ok(o) => if o.status.success() { o.text() } else { "(exec failed: {o.error_text().trim()})" },
+        err(e) => "(exec failed: {e})",
+    }
 }
 
 // The id of the image the sandbox `box` was made from, or "" when there's no such sandbox.

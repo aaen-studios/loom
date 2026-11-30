@@ -105,6 +105,27 @@ impl Instance {
         old.kill_tree()
         _ = old.wait()
         if off_ms > 0 { unsafe { sleep(u64.wrap(off_ms) * 1000000) } }
+        return try Stopped { data: self.data, token: self.token }.start_with(extra)
+    }
+
+    /// Asks the instance to stop, as a service is (`end`), so it stops its agents
+    /// first, and keeps its data, to start again with `Stopped.start_with`.
+    pub fn halt(own self) -> Stopped ! Error {
+        if not end(self.server) { fail "the server didn't stop when asked" }
+        return Stopped { data: self.data, token: self.token }
+    }
+}
+
+/// An instance that has stopped, with its data kept.
+pub struct Stopped {
+    pub data: String
+    pub token: String
+}
+
+impl Stopped {
+    /// Starts it again on the same data, with `extra` options for `loom serve`. The
+    /// token still works; the address is a new one.
+    pub fn start_with(own self, extra: List<String>) -> Instance ! Error {
         var args: List<String> = [String("serve"), String("--port"), String("0"), String("--allow-root")]
         args.extend(extra)
         let server = try loom(self.data.copy(), args).own_group().stdout(Stdio.Pipe).spawn()
@@ -116,7 +137,9 @@ impl Instance {
         let base = if address.ends_with("/") { address[7..address.len() - 1].copy() } else { address[7..].copy() }
         return Instance { server: server, data: self.data, base: base, token: self.token }
     }
+}
 
+impl Instance {
     /// Stops the instance, and removes the folder the kit made for its data, with
     /// everything in it. A folder anywhere else is left as it is.
     pub fn stop(own self) {
