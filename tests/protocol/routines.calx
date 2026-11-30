@@ -228,6 +228,21 @@ fn run(i: Instance) -> i64 ! Error {
     _ = try app.cmd("q_w7", "routine.delete", Obj.new().s("id", beside).done())
     _ = try app.cmd("q_w8", "routine.delete", Obj.new().s("id", slow).done())
 
+    // A run that ends without posting while its answer reads like a report is
+    // marked unposted; a short quiet one isn't.
+    let digest_put = try app.cmd("q_u1", "routine.put", Obj.new().s("name", String("Digest")).s("agent", String("Main")).s("prompt", String("/say # Nightly digest\\nTwo players joined.\\nThe server restarted once.")).j("schedule", Obj.new().i("every", 5).done()).done())
+    let digest = str_at(at(at(digest_put, "value"), "routine"), "id") ?? String()
+    let digest_last = try last_is(mut app, digest.copy(), "quiet")
+    let digest_run = try run_of(mut app, "q_u2", digest.copy(), str_at(at(digest_last, "last"), "run") ?? String())
+    try check(str_at(digest_run.copy(), "status") == some(String("quiet")) and bool_at(digest_run.copy(), "unposted") == some(true) and (str_at(digest_run, "said") ?? String()).starts_with("# Nightly digest"), "a run that wrote a report and didn't post it stays quiet, marked unposted")
+    _ = try app.cmd("q_u3", "routine.delete", Obj.new().s("id", digest).done())
+    let hush_put = try app.cmd("q_u4", "routine.put", Obj.new().s("name", String("Hush")).s("agent", String("Main")).s("prompt", String("Nothing new.")).j("schedule", Obj.new().i("every", 5).done()).done())
+    let hush = str_at(at(at(hush_put, "value"), "routine"), "id") ?? String()
+    let hush_last = try last_is(mut app, hush.copy(), "quiet")
+    let hush_run = try run_of(mut app, "q_u5", hush.copy(), str_at(at(hush_last, "last"), "run") ?? String())
+    try check(str_at(hush_run.copy(), "status") == some(String("quiet")) and at(hush_run, "unposted") == Json.Null, "a short quiet one isn't")
+    _ = try app.cmd("q_u6", "routine.delete", Obj.new().s("id", hush).done())
+
     // Two more, for while the instance is off: one catches up, one doesn't.
     _ = try app.cmd("q_12", "routine.put", Obj.new().s("name", String("Quiet")).s("agent", String("Main")).s("prompt", String("quiet")).j("schedule", Obj.new().i("every", 5).done()).b("catch_up", false).done())
     _ = try app.cmd("q_13", "routine.put", Obj.new().s("name", String("Loud")).s("agent", String("Main")).s("prompt", String("loud")).j("schedule", Obj.new().i("every", 5).done()).done())

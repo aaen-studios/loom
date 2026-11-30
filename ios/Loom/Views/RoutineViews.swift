@@ -309,7 +309,7 @@ struct RoutinePage: View {
         // `-history` at launch scrolls down to its History once it's here, for screenshots.
         .onChange(of: runsShown, initial: true) { _, shown in
             if shown, ProcessInfo.processInfo.arguments.contains("-history") {
-                proxy.scrollTo("history", anchor: .bottom)
+                proxy.scrollTo("history", anchor: .top)
             }
         }
         }
@@ -622,12 +622,22 @@ private struct RunHistory: View {
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(runs.prefix(20).reversed()) { r in
                 RoundedRectangle(cornerRadius: 3).fill(tint(r.mark)).frame(width: 9, height: 22)
+                    .overlay(alignment: .bottom) {
+                        if r.unposted { Rectangle().fill(P.warn).frame(height: 5) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
                     .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(open == r.run ? P.ink : Color.clear, lineWidth: 2))
                     .onTapGesture { open = open == r.run ? nil : r.run }
             }
         }
         .padding(.vertical, Tokens.Space.xs)
         .accessibilityHidden(true)
+        if runs.prefix(20).contains(where: \.unposted) {
+            HStack(spacing: 5) {
+                unpostedIcon
+                Text("Wrote a report, didn't post it").font(Fonts.caption).foregroundStyle(P.ink3)
+            }
+        }
         ForEach(runs) { r in
             Button {
                 open = open == r.run ? nil : r.run
@@ -640,6 +650,7 @@ private struct RunHistory: View {
                             .foregroundStyle(tint(r.mark))
                             .padding(.horizontal, 6).padding(.vertical, 1)
                             .background(tint(r.mark).opacity(0.16), in: RoundedRectangle(cornerRadius: Tokens.Radius.row))
+                        if r.unposted { unpostedIcon.accessibilityLabel("Wrote a report, didn't post it") }
                         Text(r.line).font(Fonts.small).foregroundStyle(P.ink2).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(r.took).font(Fonts.caption).foregroundStyle(P.ink3)
@@ -675,6 +686,11 @@ private struct RunHistory: View {
             Text(label).font(Fonts.ui(Tokens.PhoneSize.caption, .medium)).foregroundStyle(P.ink3)
             Text(text).font(Fonts.small).foregroundStyle(ink).textSelection(.enabled)
         }
+    }
+
+    /// The mark of a run that wrote a report and didn't post it.
+    private var unpostedIcon: some View {
+        Image(systemName: "exclamationmark.circle").font(.system(size: 12, weight: .semibold)).foregroundStyle(P.warn)
     }
 
     private func tint(_ mark: RunMark) -> Color {
