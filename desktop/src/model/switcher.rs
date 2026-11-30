@@ -332,7 +332,9 @@ impl Model {
                 rows: chats,
             });
         }
-        if q.chars().count() >= 2 {
+        // Only the messages found for these very words: ones found for what was typed
+        // before would change the rows under the lit one once the new ones came.
+        if q.chars().count() >= 2 && self.switch.found == q {
             let messages: Vec<Row> = self
                 .switch
                 .hits
@@ -382,6 +384,14 @@ impl Model {
             out.push(Jump::SearchAll);
         }
         out
+    }
+
+    /// Where the lit row is among `jumps`: the one that goes where `lit` does, so rows
+    /// coming or going around it don't move the light to another; the first when it's
+    /// gone, or none was lit.
+    pub fn lit_place(jumps: &[Jump], lit: Option<&Jump>) -> usize {
+        lit.and_then(|l| jumps.iter().position(|j| j == l))
+            .unwrap_or(0)
     }
 
     /// Asks the instance for the messages with what's typed in the switcher, unless it's
@@ -593,6 +603,40 @@ mod tests {
         // Cleared, the messages go.
         assert!(m.switch_search("").is_none());
         assert!(m.switch.hits.is_empty());
+    }
+
+    /// Typing fast, then changing the words: what the list shows is only ever for the
+    /// words typed now, and the lit row stays on what it was on as answers come in.
+    #[test]
+    fn the_lit_row_keeps_to_the_rows_for_what_is_typed_now() {
+        let mut m = Model::new();
+        with_chats(&mut m);
+        let f = m.switch_search("budget").unwrap();
+        m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {"results": [
+            {"message": {"id": "m_7", "conversation": "c_3", "role": "agent", "agent": "a_3", "at": 33}, "snippet": "the \u{2}budget\u{3} for May"}
+        ]}}));
+        assert_eq!(groups(&m, "budget"), [Group::Chats, Group::Messages]);
+        // Changed before the search for the new words went: the old words' messages
+        // aren't shown for them.
+        assert_eq!(groups(&m, "bud"), [Group::Chats]);
+        assert_eq!(groups(&m, "money"), [Group::Agents, Group::Chats]);
+        // The new answer lands after the person lit a row: the light stays on it.
+        let jumps = m.switcher_jumps("money");
+        let lit = jumps[1].clone();
+        let f = m.switch_search("money").unwrap();
+        m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {"results": [
+            {"message": {"id": "m_9", "conversation": "c_3", "role": "agent", "agent": "a_3", "at": 95}, "snippet": "\u{2}money\u{3} talk"}
+        ]}}));
+        let after = m.switcher_jumps("money");
+        assert_eq!(after.len(), jumps.len() + 1);
+        assert_eq!(after[Model::lit_place(&after, Some(&lit))], lit);
+        // A row that's gone, or none lit: the first.
+        assert_eq!(
+            Model::lit_place(&after, Some(&Jump::Room("c_404".into()))),
+            0
+        );
+        assert_eq!(Model::lit_place(&after, None), 0);
+        assert_eq!(Model::lit_place(&[], None), 0);
     }
 
     #[test]
