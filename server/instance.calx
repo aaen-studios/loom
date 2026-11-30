@@ -10252,8 +10252,10 @@ impl Instance {
     }
 
     // Runs the store has running that the loop no longer does: those an update
-    // stopped for a restart that didn't come. Each is cancelled, as stopped, and a
-    // task whose turn it was carries on, as it does after a restart.
+    // stopped for a restart that didn't come. Each is cancelled, as stopped, and
+    // what waited on it goes on as after a restart: a task whose turn it was
+    // carries on, a flow's step goes again, a routine's run fails, saying so, and
+    // whoever asked for the turn hears it didn't answer.
     fn finish_cut_runs(i: mut Instance) ! Error {
         for (user, run, conversation) in try i.store.unfinished_runs() {
             if i.runs.contains(run.copy()) { continue }
@@ -10263,9 +10265,40 @@ impl Instance {
                     i.resumes.push((user.copy(), str_at(task, "id") ?? String(), String(TASK_UPDATE_FAILED)))
                 }
             }
-            try i.event(user.copy(), "run.finished", Obj.new().s("run", run).s("conversation", conversation.copy()).s("status", String("cancelled")).done())
+            try i.event(user.copy(), "run.finished", Obj.new().s("run", run.copy()).s("conversation", conversation.copy()).s("status", String("cancelled")).done())
             i.turns_ended.push((user.copy(), conversation.copy(), String("cancelled")))
+            i.answer_cut_askers(run.copy())
+            // A flow's step goes again, as flows.picked_up has it after a restart.
+            if let (flow_id, k) = i.flow_steps.remove(run.copy()) {
+                var changed: flows.Flow? = none
+                if let f = mut i.running_flows.find(flow_id.copy()) {
+                    if k < f.steps.len() and f.steps[k].run == run {
+                        f.steps[k].state = flows.State.Waiting
+                        f.steps[k].run = String()
+                        changed = some(f.copy())
+                    }
+                }
+                if let f = changed { i.keep_flow(f) }
+                if not i.flows_due.contains(flow_id.copy()) { i.flows_due.push(flow_id) }
+            }
+            // A routine's run fails, as a restart fails it, and its routine says so.
+            if let rr = i.routine_runs.remove(run.copy()) {
+                let agent = str_at(try i.store.conversation(user.copy(), conversation.copy()) ?? Json.Null, "agent") ?? String()
+                try i.routine_done(rr, run.copy(), agent, conversation.copy(), String("failed"), some(String(routines.UPDATE_CUT)), String(), String(), List<String>(), String())
+            }
         }
+    }
+
+    // What asked for run `run`, which an update stopped and which never answered:
+    // a message_agent call, a script's ask, a panel's plugin.message.
+    fn answer_cut_askers(i: mut Instance, run: String) {
+        let why = String("It couldn't answer: loom stopped its turn for an update, which then didn't go in. Ask again.")
+        if let req = i.calls.remove(run.copy()) {
+            let answer = i.settle_call(run.copy(), tool_error(why.copy()))
+            i.server.respond(req, json_response(200, answer))
+        }
+        if let req = i.script_calls.remove(run.copy()) { i.server.respond(req, http_error(502, "agent_failed", why.copy())) }
+        if let w = i.panel_calls.remove(run) { i.answer_cmd(w, Answer.Refused(String("agent_failed"), why)) }
     }
 
     /// Whether the loop stopped to start again as the program an update swapped in.
