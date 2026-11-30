@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 pub mod acta;
+pub mod attached;
 pub mod context;
 pub mod draft_card;
 pub mod drafts;
