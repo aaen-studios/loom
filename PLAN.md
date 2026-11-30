@@ -915,6 +915,14 @@ Emoji work as they do in Discord: typed by name, `:sob:`, picked from a picker, 
 
 Full-text search over every conversation, with FTS5 as memory uses, filtered by agent and date. On the desktop, Ctrl+Shift+F (⌘⇧F) opens it in the sidebar.
 
+## Keyboard shortcuts
+
+On the desktop. On a Mac, Ctrl is ⌘ and Alt is ⌥. They work with the composer focused too, where they insert nothing and leave its caret where it was.
+
+- **Ctrl+K: the quick switcher.** A wide palette in the middle of the window over a scrim, with a search field at its top. With nothing typed it shows the agents as the sidebar does and the newest chats. Typed, it finds under **Agents** (the agent's thread, its name and what it's for), **Chats** (a group chat, a task, a thread beside an agent's chat, a branch or a routine's thread: its title, whose it is or "Group chat", and when it last had a message) and **Messages** (the matching words, who and when). Agents and chats are found in the app's own lists: a name or title that is the words, starts with them, has each at a word's start, or has them anywhere, in that order, and as good a match keeps the sidebar's order, or the newest chat first; an agent's name counts before what it's for. Messages are the instance's search (`messages.search`), asked once typing pauses and apart from the sidebar's search. It ends with **Search every chat for "…"** and its keys, Ctrl+Shift+F, which hands the words to the search in the sidebar. ↑ and ↓ choose, Enter opens, Esc or a click outside closes it; a message opens its chat scrolled to it.
+- **Ctrl+/: the shortcut list.** A narrow popup with **Find a shortcut** at its top, then one list of every shortcut with its keys on the right. It scrolls.
+- **The keys.** Ctrl+K, the switcher; Ctrl+/, the list; Alt+↓ and Alt+↑ (⌥⌘↓ and ⌥⌘↑ on a Mac), the next and the previous agent or group chat as the sidebar shows them, round from the last to the first; Ctrl+N, a new agent; Ctrl+L, write a message (the composer); Ctrl+., stop the reply, as the composer's stop button does; Ctrl+,, settings, and again to shut them. And those from before: Ctrl+Shift+F, Ctrl+F, Ctrl+B, Ctrl+U, Ctrl+Shift+V, Ctrl+1–9 (an answer on a choices card), Ctrl+Shift+P and Ctrl+Shift+Space (Ctrl on a Mac too).
+
 ## Finding in a chat
 
 - **Ctrl+F** (⌘F on a Mac) opens a small find box over the open chat at its top right, about 330 pixels wide: the field with a search icon, where it is ("3 of 7"), up and down arrows, and ×. The chat keeps its place under it.

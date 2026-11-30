@@ -161,6 +161,7 @@ fn main() {
         gpui_kit::init(cx);
         app::bind_page_keys(cx);
         app::bind_composer_keys(cx);
+        app::bind_app_keys(cx);
         // A loom started while this one stops runs as soon as this one has let go.
         cx.on_app_quit(|_| {
             single::let_go();

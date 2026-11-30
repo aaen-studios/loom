@@ -72,6 +72,8 @@ mod routine_off_view;
 mod routines;
 #[path = "spools.rs"]
 mod spools;
+#[path = "switcher_ui.rs"]
+mod switcher_ui;
 #[path = "vault_ui.rs"]
 mod vault_ui;
 #[path = "voice_ui.rs"]
@@ -81,6 +83,7 @@ mod watch_view;
 use crate::model::drafts::Page as DraftPage;
 use crate::model::popup::{self, Pane};
 use list_page::ListPage;
+pub use switcher_ui::bind_app_keys;
 
 /// An agent or a group chat being dragged in the sidebar to a new place, with what its
 /// floating copy under the pointer shows: the row lifted, its thread in its shape (or a
@@ -564,6 +567,17 @@ pub struct Loom {
     plus_bounds: Rc<RefCell<PlusBounds>>,
     plus_scroll: ScrollHandle,
     plus_sub_scroll: ScrollHandle,
+    /// The quick switcher (Ctrl+K) while it's open, its search, how far its list is
+    /// scrolled, and which of its searches is the newest; and the shortcut list (Ctrl+/)
+    /// and its search.
+    switcher: Option<switcher_ui::Switcher>,
+    switch_in: Entity<InputState>,
+    switch_scroll: ScrollHandle,
+    switch_gen: u64,
+    keys_open: bool,
+    keys_in: Entity<InputState>,
+    /// The perf build opened one of them for a look (`LOOM_OPEN`).
+    keys_sampled: bool,
     /// The settings or server popup over the window, open at this page.
     popup: Option<Screen>,
     /// The panel beside the chat on the right: an agent's page, or a plugin's panel.
@@ -1154,6 +1168,29 @@ impl Loom {
                     menu.sub_lit = None;
                     menu.confirm = None;
                     this.plus_scroll.scroll_to_item(0);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        // The quick switcher's search, and the shortcut list's.
+        let switch_in = input(window, cx, "Find an agent, a chat or a message", false);
+        cx.subscribe_in(
+            &switch_in,
+            window,
+            |this: &mut Loom, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && this.switcher.is_some() {
+                    this.switch_typed(cx);
+                }
+            },
+        )
+        .detach();
+        let keys_in = input(window, cx, "Find a shortcut", false);
+        cx.subscribe_in(
+            &keys_in,
+            window,
+            |_: &mut Loom, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
             },
@@ -1836,6 +1873,13 @@ ACTA_KEY=secret:ACTA_KEY",
             plus_bounds: Rc::default(),
             plus_scroll: ScrollHandle::new(),
             plus_sub_scroll: ScrollHandle::new(),
+            switcher: None,
+            switch_in,
+            switch_scroll: ScrollHandle::new(),
+            switch_gen: 0,
+            keys_open: false,
+            keys_in,
+            keys_sampled: false,
             popup: None,
             side: None,
             settings_last: Screen::Profile,
@@ -2046,7 +2090,11 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Esc steps back: closes a menu, the server form, a page, or a step of making an
     /// agent, whichever is on top.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.viewing.is_some() {
+        if self.switcher.is_some() {
+            self.close_switcher(window, cx);
+        } else if self.keys_open {
+            self.close_keys(window, cx);
+        } else if self.model.viewing.is_some() {
             self.model.viewing = None;
         } else if self.browser_big {
             self.browser_big = false;
@@ -15597,7 +15645,11 @@ ACTA_KEY=secret:ACTA_KEY",
     /// open big or the browser full size. The web views of panels and pages, which draw
     /// over everything the app does, are hidden under it.
     fn over_window(&self) -> bool {
-        self.popup.is_some() || self.model.viewing.is_some() || self.browser_big
+        self.popup.is_some()
+            || self.model.viewing.is_some()
+            || self.browser_big
+            || self.switcher.is_some()
+            || self.keys_open
     }
 
     /// Shows the open plugin's panel beside the chat, or takes it away when there's none
@@ -19893,6 +19945,10 @@ ACTA_KEY=secret:ACTA_KEY",
         let Some(message) = self.jumping.clone() else {
             return;
         };
+        // A chat just opened, from the quick switcher, waits for its messages first.
+        if !self.model.chat_known() {
+            return;
+        }
         // Found, or the page asked for came without it: further back again, or not at all.
         let here = self
             .rows
@@ -28018,6 +28074,7 @@ impl Render for Loom {
         self.take_voice(window, cx);
         self.tick_heard(window, cx);
         self.take_live(cx);
+        self.sample_keys(window, cx);
         let signed_out = self.model.conn == Some(Conn::SignedOut);
         // The opening weave plays once the app knows it's signed in. Signed out, the
         // welcome comes in on its own instead.
@@ -28286,6 +28343,8 @@ impl Render for Loom {
             .text_color(p.ink)
             .font_family(crate::prefs::ui_font())
             .text_size(px(size::BODY));
+        // Ctrl+K, Ctrl+/, Alt+↑ and ↓, Ctrl+N, Ctrl+L, Ctrl+. and Ctrl+, (switcher_ui.rs).
+        let root = self.on_app_keys(root, cx);
         // Until the core says how things are, only the window's background: nothing to
         // pop in and out.
         // The welcome and making the first agent fill the window, with no app around them.
@@ -28370,6 +28429,8 @@ impl Render for Loom {
         let ctx_menu = self.ctx_menu(cx);
         let picked_bar = self.picked_bar(window, cx);
         let popup = self.popup_view(window, cx);
+        let switcher = self.switcher_view(window, cx);
+        let keys_list = self.keys_view(window, cx);
         let ask = self.ask_view(cx);
         let browser_full = self.browser_full(window, cx);
         let viewer = self.viewer(window, cx);
@@ -28402,6 +28463,8 @@ impl Render for Loom {
                 |d, pop| d.child(pop),
             )
             .when_some(popup, |d, p| d.child(p))
+            .when_some(switcher, |d, s| d.child(s))
+            .when_some(keys_list, |d, k| d.child(k))
             .when_some(ask, |d, a| d.child(a))
             .when_some(browser_full, |d, b| d.child(b))
             .when_some(viewer, |d, v| d.child(v))

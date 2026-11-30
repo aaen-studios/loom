@@ -20,13 +20,13 @@ import pageScript from '../../../design/page.js?raw';
 import Knot from './Knot.astro';
 
 const agents = [
-	{ name: 'Biscuit', color: 'apricot', shape: 'star', pinned: true },
-	{ name: 'Pip', color: 'lavender', pinned: true },
+	{ name: 'Biscuit', color: 'apricot', shape: 'star', pinned: true, for: 'Mail' },
+	{ name: 'Pip', color: 'lavender', pinned: true, for: "The flat's chores" },
 	// Open.
-	{ name: 'Juniper', color: 'sky', shape: 'yarn', on: true },
-	{ name: 'Moss', color: 'mint', shape: 'heart' },
+	{ name: 'Juniper', color: 'sky', shape: 'yarn', on: true, for: 'Plans, running and the week' },
+	{ name: 'Moss', color: 'mint', shape: 'heart', for: 'Code' },
 	// Secluded: cut off from what the other agents share, with a lock after its name (PLAN.md, "Secluded agents").
-	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Private', private: true },
+	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Private', private: true, for: 'Bank and taxes' },
 ];
 const pinned = agents.filter((a) => a.pinned);
 const rest = agents.filter((a) => !a.pinned && !a.folder);
@@ -231,7 +231,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			<div class="pins">
 				{
 					pinned.map((a) => (
-						<div class:list={['tile', { on: a.on }]} data-agent={a.name} title={a.name}>
+						<div class:list={['tile', { on: a.on }]} data-agent={a.name} data-for={a.for} title={a.name}>
 							<svg data-thread data-color={a.color} data-shape={a.shape} width="52" height="36" />
 							<span class="tile-name">{a.name}</span>
 						</div>
@@ -254,7 +254,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						</div>
 					) : (
 						a && (
-							<div class:list={['agent', { on: a.on }]} data-agent={a.name}>
+							<div class:list={['agent', { on: a.on }]} data-agent={a.name} data-for={a.for}>
 								<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
 								<span class="agent-text">
 									<span class="agent-name">{a.name}</span>
@@ -273,7 +273,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			</div>
 			{
 				inFolder.map((a) => (
-					<div class="agent" data-agent={a.name}>
+					<div class="agent" data-agent={a.name} data-for={a.for}>
 						<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
 						<span class="agent-text">
 							<span class="agent-name">{a.name}</span>
@@ -920,6 +920,25 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			<button type="submit" class="as-send">Comment</button>
 		</form>
 	</aside>
+	<!-- Ctrl+K, the quick switcher, and Ctrl+/, the shortcut list, over a scrim (switcher_ui.rs,
+	     keys.ts). A click on the scrim or Esc closes them. -->
+	<div class="keys-scrim" data-switcher hidden>
+		<div class="switcher" role="dialog" aria-label="Quick switcher">
+			<label class="sw-field"
+				><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.search} /><input type="text" placeholder="Find an agent, a chat or a message" aria-label="Find" /></label
+			>
+			<div class="sw-list" data-switch-list></div>
+			<div class="sw-foot"><span>↑↓ choose</span><span>Enter open</span><span>Esc close</span></div>
+		</div>
+	</div>
+	<div class="keys-scrim" data-shortcuts hidden>
+		<div class="switcher shortcuts" role="dialog" aria-label="Keyboard shortcuts">
+			<label class="sw-field"
+				><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.search} /><input type="text" placeholder="Find a shortcut" aria-label="Find a shortcut" /></label
+			>
+			<div class="sw-list" data-keys-list></div>
+		</div>
+	</div>
 </div>
 
 <!-- A pin in the Pinned popover (app.rs, pin_row): who said it and when, a line in their colour
@@ -2798,6 +2817,178 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.pins-pop[hidden],
 	.pins-pop[hidden] + .pp-nub {
 		display: none;
+	}
+	/* The quick switcher and the shortcut list (switcher_ui.rs): a scrim of the window's
+	   background over the whole app, the palette 600 wide and the list 360, a little over the
+	   middle. */
+	.keys-scrim {
+		position: absolute;
+		inset: 0;
+		z-index: 40;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		padding: max(32px, 16%) 16px 16px;
+		background: color-mix(in srgb, var(--bg) 70%, transparent);
+		border-radius: inherit;
+	}
+	.keys-scrim[hidden] {
+		display: none;
+	}
+	.switcher {
+		width: 100%;
+		max-width: 600px;
+		max-height: 66%;
+		display: flex;
+		flex-direction: column;
+		background: var(--raised);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-card);
+		box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+		overflow: hidden;
+		text-align: left;
+		font-size: var(--size-body);
+		color: var(--ink);
+		animation: pins-in 0.16s cubic-bezier(0.2, 0.7, 0.3, 1);
+	}
+	.switcher.shortcuts {
+		max-width: 360px;
+		max-height: 70%;
+	}
+	.sw-field {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 12px 16px;
+		border-bottom: 1px solid var(--line);
+		color: var(--ink-3);
+	}
+	.sw-field input {
+		flex: 1;
+		min-width: 0;
+		border: 0;
+		outline: 0;
+		background: none;
+		font: inherit;
+		color: var(--ink);
+	}
+	.sw-field input::placeholder {
+		color: var(--ink-3);
+	}
+	.sw-list {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 8px;
+		display: flex;
+		flex-direction: column;
+	}
+	.sw-list :global(.sw-group) {
+		padding: 12px 12px 4px;
+		font-size: var(--size-caption);
+		font-weight: var(--weight-medium);
+		color: var(--ink-3);
+	}
+	.sw-list :global(.sw-group:first-child) {
+		padding-top: 4px;
+	}
+	.sw-list :global(.sw-row) {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		width: 100%;
+		padding: 8px 12px;
+		border: 0;
+		border-radius: var(--radius-row);
+		background: none;
+		font: inherit;
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.sw-list :global(.sw-row.still) {
+		cursor: default;
+	}
+	.sw-list :global(.sw-row:not(.still):hover) {
+		background: var(--hover);
+	}
+	.sw-list :global(.sw-row.lit) {
+		background: var(--active);
+	}
+	.sw-list :global(.sw-mark) {
+		flex: none;
+		width: 20px;
+		display: flex;
+		justify-content: center;
+		color: var(--ink-3);
+	}
+	.sw-list :global(.sw-mark svg) {
+		max-width: 20px;
+	}
+	.sw-list :global(.sw-thread) {
+		width: 16px;
+		height: 2px;
+		border-radius: 1px;
+		background: var(--c);
+	}
+	.sw-list :global(.sw-all) {
+		margin-top: 4px;
+		color: var(--ink-2);
+	}
+	.sw-list :global(.sw-name) {
+		flex: none;
+		max-width: 50%;
+		font-weight: var(--weight-medium);
+	}
+	.sw-list :global(.sw-name),
+	.sw-list :global(.sw-title),
+	.sw-list :global(.sw-line),
+	.sw-list :global(.sw-text) {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.sw-list :global(.sw-line) {
+		font-size: var(--size-small);
+		color: var(--ink-3);
+	}
+	.sw-list :global(.grow) {
+		flex: 1;
+	}
+	.sw-list :global(.sw-col) {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.sw-list :global(.sw-text) {
+		font-size: var(--size-small);
+		color: var(--ink-2);
+	}
+	.sw-list :global(.sw-col .sw-line) {
+		font-size: var(--size-caption);
+	}
+	.sw-list :global(.sw-keys) {
+		flex: none;
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
+	.sw-list :global(.sw-none) {
+		padding: 8px 12px;
+		font-size: var(--size-small);
+		color: var(--ink-3);
+	}
+	.sw-foot {
+		flex: none;
+		display: flex;
+		gap: 16px;
+		padding: 8px 16px;
+		border-top: 1px solid var(--line);
+		font-size: var(--size-caption);
+		color: var(--ink-3);
 	}
 	/* The nub: a square turned 45°, its top half standing on the popover's edge over its line,
 	   in its fill, with the line down its outer sides and its tip a little rounded. */

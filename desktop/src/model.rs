@@ -33,6 +33,8 @@ use rooms::Making;
 pub use rooms::{MembersCount, Room, RoomForm, RoomUsage, Routed, MAKE_WAIT};
 mod sidebar;
 pub use sidebar::{Drop, Section, SideItem, SidePart};
+pub mod shortcuts;
+pub mod switcher;
 
 /// What the app asks the core for, and when.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -3189,6 +3191,9 @@ pub fn unmark_stacked(text: &str, stacked: &[FileRef]) -> String {
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub agent: String,
+    /// Where it is: its conversation and the message.
+    pub conversation: String,
+    pub message: String,
     /// The words around the match, and where in them the matched words are.
     pub snippet: String,
     pub marks: Vec<std::ops::Range<usize>>,
@@ -6901,6 +6906,8 @@ pub struct Model {
     pub query: String,
     pub hits: Vec<Hit>,
     search_id: String,
+    /// The quick switcher's own search, apart from the sidebar's (`switcher.rs`).
+    pub switch: switcher::SwitchSearch,
     /// A newer release, downloaded and checked: its version and where it is.
     pub update: Option<(String, String)>,
     /// Whether that release may go in on its own, with "put updates in on their own":
@@ -9357,6 +9364,19 @@ impl Model {
             self.take_found(&id, &results);
             return;
         }
+        if id.starts_with("app.switch") {
+            if id == self.switch.asked {
+                let results = f
+                    .pointer("/value/results")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                self.switch.hits = self.hits_of(&results);
+                self.switch.found = std::mem::take(&mut self.switch.asked_for);
+                self.switch.asked.clear();
+            }
+            return;
+        }
         if id.starts_with("app.search") {
             if id != self.search_id {
                 return;
@@ -9366,33 +9386,7 @@ impl Model {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            self.hits = results
-                .iter()
-                .filter_map(|r| {
-                    let m = r.get("message")?;
-                    let conversation = s(m, "conversation");
-                    let person = s(m, "role") == "person";
-                    // A person's message is its conversation's agent's.
-                    let agent = if person {
-                        self.conversations
-                            .iter()
-                            .find(|c| c.id == conversation)?
-                            .agent
-                            .clone()
-                    } else {
-                        s(m, "agent")
-                    };
-                    self.agent(&agent)?;
-                    let (snippet, marks) = unmark(&s(r, "snippet"));
-                    Some(Hit {
-                        agent,
-                        snippet,
-                        marks,
-                        person,
-                        at: m.get("at").and_then(Value::as_i64).unwrap_or(0),
-                    })
-                })
-                .collect();
+            self.hits = self.hits_of(&results);
         } else if id.starts_with("app.door") {
             let Some((message, at)) = self.door_waiting.remove(&id) else {
                 return;
@@ -11294,6 +11288,39 @@ impl Model {
                 }
             }
         }
+    }
+
+    /// What `messages.search` found, as hits: each with its agent, a person's message
+    /// being its conversation's agent's, and only those of agents the person has.
+    fn hits_of(&self, results: &[Value]) -> Vec<Hit> {
+        results
+            .iter()
+            .filter_map(|r| {
+                let m = r.get("message")?;
+                let conversation = s(m, "conversation");
+                let person = s(m, "role") == "person";
+                let agent = if person {
+                    self.conversations
+                        .iter()
+                        .find(|c| c.id == conversation)?
+                        .agent
+                        .clone()
+                } else {
+                    s(m, "agent")
+                };
+                self.agent(&agent)?;
+                let (snippet, marks) = unmark(&s(r, "snippet"));
+                Some(Hit {
+                    agent,
+                    conversation,
+                    message: s(m, "id"),
+                    snippet,
+                    marks,
+                    person,
+                    at: m.get("at").and_then(Value::as_i64).unwrap_or(0),
+                })
+            })
+            .collect()
     }
 
     /// Searches every chat for `query`. None when it's too short to search.
