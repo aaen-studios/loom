@@ -15,10 +15,12 @@ import server.browser
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check, loom, remove_scratch}
 
+// Each call here starts the browser, which on a busy runner can take well past 30 s,
+// so its turn is waited on two minutes.
 fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
     try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
     loop {
-        let created = try app.until("event", "message.created", 30000)
+        let created = try app.until("event", "message.created", 120000)
         let m = at(created, "message")
         if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
     }

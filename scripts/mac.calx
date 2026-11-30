@@ -112,7 +112,8 @@ fn dmg(args: List<String>) ! Error {
     let root = try fs.temp_dir()
     try Command.new(String("ditto")).args([bundle.copy(), "{root}/loom.app"]).run()
     try fs.make_link(String("/Applications"), "{root}/Applications")
-    let create = Command.new(String("hdiutil")).args([String("create"), String("-volname"), String("loom"), String("-srcfolder"), root.copy(), String("-fs"), String("HFS+"), String("-format"), String("UDZO"), String("-ov"), out.copy()])
+    let image = try fs.absolute(out.copy())
+    let create = Command.new(String("hdiutil")).args([String("create"), String("-volname"), String("loom"), String("-srcfolder"), root.copy(), String("-fs"), String("HFS+"), String("-format"), String("UDZO"), String("-ov"), image.copy()])
     var tries = 0
     loop {
         tries += 1
@@ -123,15 +124,63 @@ fn dmg(args: List<String>) ! Error {
             },
             err(e) => eprintln("hdiutil create, try {tries}: {e}"),
         }
+        // A try that found the disk busy can leave the image it was filling attached.
+        detach(image.copy())
         if tries == 5 {
             try fs.remove_dir_all(root)
             fail "hdiutil couldn't make {out}"
         }
         unsafe { thread.sleep(3000000000) }
     }
+    detach(image)
     try fs.remove_dir_all(root)
     let size = try fs.metadata(out.copy())
     println("made {out}: {size.size} bytes")
+}
+
+/// The devices of the disk images attached from the file `image`, as `hdiutil info`
+/// lists them. hdiutil create attaches the image it makes while it fills it.
+fn attached(image: String) -> List<String> {
+    let said = match Command.new(String("hdiutil")).arg(String("info")).read() {
+        ok(t) => t,
+        err(_) => return List<String>(),
+    }
+    var devices = List<String>()
+    var ours = false
+    var device = String()
+    for line in said.lines() {
+        if line.starts_with("=====") {
+            if ours and device.len() > 0 { devices.push(device.copy()) }
+            ours = false
+            device = String()
+        } else if line.starts_with("image-path") {
+            let named = line[(line.find(":") ?? 0) + 1..].trim().copy()
+            ours = named == image or named == "/private{image}" or "/private{named}" == image
+        } else if device.len() == 0 and line.starts_with("/dev/disk") {
+            device = line.split("\t")[0].trim().copy()
+        }
+    }
+    if ours and device.len() > 0 { devices.push(device) }
+    return devices
+}
+
+/// Detaches every disk image attached from the file `image`, trying again while
+/// hdiutil finds it busy, and by force after a while.
+fn detach(image: String) {
+    for tries in 0..20 {
+        let devices = attached(image.copy())
+        if devices.len() == 0 { return }
+        for d in devices {
+            var args = [String("detach"), d.copy()].to_list()
+            if tries >= 10 { args.push(String("-force")) }
+            match Command.new(String("hdiutil")).args(args).output() {
+                ok(o) => if not o.status.success() { eprintln("hdiutil detach {d}, try {tries + 1}: {String.from_utf8(o.stderr.copy()) ?? String()}") },
+                err(e) => eprintln("hdiutil detach {d}, try {tries + 1}: {e}"),
+            }
+        }
+        unsafe { thread.sleep(1000000000) }
+    }
+    eprintln("{image} stays attached")
 }
 
 fn main() ! Error {

@@ -336,11 +336,19 @@ pub fn program_env(env: Json) -> Json {
 }
 
 // Whether a program is Claude Code's adapter, by its name, the registry agent it
-// was installed from, or its command line.
+// was installed from, or the last part of its command and each argument (the
+// program or package, not the folders it sits in: a `.claude` folder on the
+// way to some other program doesn't make it Claude).
 pub fn runs_claude(name: String, command: String, args: List<String>, source: String) -> bool {
-    var said = "{name} {source} {command}"
-    for a in args { said.push_str(" {a}") }
+    var said = "{name} {source} {last_part(command)}"
+    for a in args { said.push_str(" {last_part(a)}") }
     return said.to_lower_root().contains("claude")
+}
+
+// What follows the last `/` or `\` in `path`, or all of it where there's none.
+fn last_part(path: String) -> String {
+    let parts = path.replace("\\", "/").split("/")
+    return parts[parts.len() - 1].copy()
 }
 
 // Whether a program keeps its prompt cache an hour rather than five minutes,
@@ -360,6 +368,8 @@ fn claude_code_keeps_its_cache_an_hour() {
     assert(runs_claude(String("claude"), String("npx"), [String("@agentclientprotocol/claude-agent-acp")], String("")))
     assert(runs_claude(String("work"), String("node"), List<String>(), String("claude-acp")))
     assert(not runs_claude(String("codex"), String("npx"), [String("@zed-industries/codex-acp")], String("codex-acp")))
+    assert(runs_claude(String("work"), String("/usr/local/bin/claude-agent-acp"), List<String>(), String("")))
+    assert(not runs_claude(String("rec"), String("C:\\Users\\a\\.claude\\worktrees\\x\\build\\fake_acp.exe"), [String("/home/a/.claude/worktrees/x/rec.json")], String("")))
     assert(caches_an_hour(true, Json.Null))
     assert(not caches_an_hour(true, Obj.new().s("FORCE_PROMPT_CACHING_5M", String("1")).done()))
     assert(not caches_an_hour(true, Obj.new().s(CACHE_HOUR, String("0")).done()))

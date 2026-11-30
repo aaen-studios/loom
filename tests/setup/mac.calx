@@ -95,6 +95,19 @@ fn running(app: String) -> bool {
     }
 }
 
+/// The disk images attached from files in `root`, as `hdiutil info` names them.
+fn images_in(root: String) -> List<String> {
+    let said = match Command.new(String("hdiutil")).arg(String("info")).read() {
+        ok(t) => t,
+        err(_) => return List<String>(),
+    }
+    var found = List<String>()
+    for line in said.lines() {
+        if line.starts_with("image-path") and line.contains(root.copy()) { found.push(line.trim().copy()) }
+    }
+    return found
+}
+
 /// What the app's update.log says so far.
 fn log_of(data: String) -> String {
     return match fs.read_text("{data}/update.log") {
@@ -260,9 +273,16 @@ fn run(root: String, given: String) ! Error {
     try check(version_of(app.copy()) == NEW, "the app in its place is loom 0.0.3-dev")
     try check(running(app.copy()), "and it's running")
     try check(not fs.exists("{data}/update/{NEW}/previous.app"), "the old bundle is cleared away")
-    // Nothing of the disk images is left mounted.
-    let mounted = try Command.new(String("hdiutil")).arg(String("info")).read()
-    try check(not mounted.contains(root.copy()), "no disk image is left mounted")
+    // Nothing of the disk images is left mounted. A detach hdiutil is still busy with
+    // goes in a few seconds.
+    var left = images_in(root.copy())
+    for _ in 0..30 {
+        if left.len() == 0 { break }
+        wait_ms(1000)
+        left = images_in(root.copy())
+    }
+    if left.len() > 0 { eprintln("still mounted:\n{left.join("\n")}") }
+    try check(left.len() == 0, "no disk image is left mounted")
 
     stop(app.copy())
     server.kill()
