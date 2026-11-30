@@ -49,22 +49,30 @@ const PRELUDE: &str = r#"(() => {
   for (const k of ["localStorage", "sessionStorage", "indexedDB", "caches", "openDatabase", "RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) off(window, k);
   off(navigator, "serviceWorker");
   const post = (window.chrome && window.chrome.webview) ? (m) => window.chrome.webview.postMessage(m) : (m) => window.ipc.postMessage(m);
-  // An agent's page has no door. It sits in the chat, so a wheel it can't scroll with
-  // goes on to the chat's: where it is and how far, and nothing else.
+  // An agent's page has no door. It sits in the chat, so a wheel goes on to the chat's,
+  // where it is and how far and nothing else, unless a box the page made scroll keeps
+  // it (design/wheel.js, LOO-483).
   if (!DOOR) {
+    const keeps = KEEPS;
     addEventListener("wheel", (e) => {
       if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
-      const up = e.deltaY < 0;
-      const can = (n) => up ? n.scrollTop > 0 : n.scrollTop + n.clientHeight < n.scrollHeight - 1;
-      for (let n = e.target; n && n.nodeType === 1; n = n.parentNode) {
-        const root = n === document.scrollingElement || n === document.documentElement || n === document.body;
-        if (root ? can(document.scrollingElement || document.documentElement) : (/(auto|scroll)/.test(getComputedStyle(n).overflowY) && can(n))) return;
-      }
+      if (keeps(e.target, e.deltaY < 0)) return;
       post(JSON.stringify({ wheel: [e.deltaX, e.deltaY, e.deltaMode, e.clientX, e.clientY] }));
     }, { passive: true, capture: true });
     // And its size, as the script loom puts in it says it as it changes
-    // (design/page.js): how tall it is, at what width, and how wide what's drawn is.
-    Object.defineProperty(window, "__loom_tell", { value: (s) => post(JSON.stringify({ size: s, load: location.search })), configurable: false, writable: false });
+    // (design/page.js): how tall it is, at what width, and how wide what's drawn is;
+    // and whether it's ready, loaded with its pictures and fonts, as a page made before
+    // the script said so only once it was doesn't (LOO-482).
+    // Ready is loaded, its pictures and fonts in, and nothing in it changed for a
+    // moment, as a script that fills it after it loads does; or a while since it began.
+    // Once ready, it stays so.
+    let loaded = 0, changed = 0, was = false;
+    addEventListener("load", () => { loaded = performance.now(); }, { once: true });
+    const watch = () => new MutationObserver(() => { changed = performance.now(); }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", watch, { once: true }); else watch();
+    const ready = () => (was ||= (loaded > 0 && performance.now() - Math.max(loaded, changed) > 300 && (!document.fonts || document.fonts.status === "loaded") && [...document.images].every((i) => i.complete)) || performance.now() > 2500);
+    Object.defineProperty(window, "__loom_ready", { value: ready, configurable: false, writable: false });
+    Object.defineProperty(window, "__loom_tell", { value: (s) => post(JSON.stringify({ size: s, load: location.search, ready: ready() })), configurable: false, writable: false });
     return;
   }
   const waiting = new Map();
@@ -145,11 +153,17 @@ const LINKS: &str = r#"(() => {
 
 /// The prelude and the link guard for a panel whose origin is `origin`: with the door,
 /// or, for an agent's page, which has none, without it.
+/// Whether an agent's page keeps a wheel rather than passing it on to the chat
+/// (design/wheel.js), a function of the wheel's target and whether it turns up.
+const WHEEL: &str = include_str!("../../design/wheel.js");
+
 fn prelude(origin: &str, door: bool) -> String {
     let home = serde_json::to_string(&format!("{origin}/")).unwrap_or_default();
     format!(
         "{}\n{}",
-        PRELUDE.replacen("DOOR", if door { "true" } else { "false" }, 1),
+        PRELUDE
+            .replacen("DOOR", if door { "true" } else { "false" }, 1)
+            .replacen("KEEPS", WHEEL.trim(), 1),
         LINKS.replacen("HOME", &home, 1)
     )
 }
@@ -157,7 +171,7 @@ fn prelude(origin: &str, door: bool) -> String {
 /// An agent's page's size, `[height, width, content]` in CSS pixels, as the script loom
 /// puts in it says it (design/page.js), or, for a page kept before it had one, its root's
 /// height at all of the web view's width; with which page it is (`Panel::load`).
-const PAGE_SIZE: &str = "({ size: window.__loom_size ? window.__loom_size() : [Math.ceil(document.documentElement.getBoundingClientRect().height), innerWidth, innerWidth], load: location.search })";
+const PAGE_SIZE: &str = "({ size: window.__loom_size ? window.__loom_size() : [Math.ceil(document.documentElement.getBoundingClientRect().height), innerWidth, innerWidth], load: location.search, ready: window.__loom_ready ? window.__loom_ready() : document.readyState === 'complete' })";
 
 /// A message through the door: what the panel asks the app for.
 #[derive(Debug, Clone)]
@@ -552,13 +566,14 @@ impl Panel {
 
     /// Asks how big the page is (`PAGE_SIZE`), and gives it to `told`, with which page it
     /// is, as `load` opened it (its URL's query, empty for the first), once it answers.
-    pub fn measure(&self, told: impl Fn(PageSize, String) + Send + 'static) {
+    pub fn measure(&self, told: impl Fn(PageSize, String, bool) + Send + 'static) {
         let _ = self
             .view
             .evaluate_script_with_callback(PAGE_SIZE, move |said| {
                 let v: Value = serde_json::from_str(said.trim()).unwrap_or_default();
                 if let Some(s) = v.get("size").and_then(read_size) {
-                    told(s, v["load"].as_str().unwrap_or("").to_string());
+                    let ready = v["ready"].as_bool().unwrap_or(true);
+                    told(s, v["load"].as_str().unwrap_or("").to_string(), ready);
                 }
             });
     }
@@ -643,17 +658,19 @@ fn read_message(body: &str) -> Option<Message> {
 }
 
 /// A page's message in `body`: a wheel, `{"wheel": [dx, dy, mode, x, y]}`, or its size,
-/// `{"size": [height, width, content]}`, as a message whose op is `wheel` or `size` and
-/// whose args are its numbers; or none.
+/// `{"size": [height, width, content], "load", "ready"}`, as a message whose op is
+/// `wheel` or `size` and whose args are its numbers, or its size, which page it is and
+/// whether it's ready (LOO-482); or none.
 fn read_page_message(body: &str) -> Option<Message> {
     let v: Value = serde_json::from_str(body).ok()?;
     if let Some(size) = v.get("size") {
         let s = read_size(size)?;
         let load = v.get("load").and_then(Value::as_str).unwrap_or("");
+        let ready = v.get("ready").and_then(Value::as_bool).unwrap_or(true);
         return Some(Message {
             id: 0,
             op: "size".into(),
-            args: json!({"size": [s.tall, s.laid, s.wide], "load": load}),
+            args: json!({"size": [s.tall, s.laid, s.wide], "load": load, "ready": ready}),
         });
     }
     let w = v.get("wheel")?.as_array()?;
@@ -1205,6 +1222,9 @@ mod tests {
         let page = prelude("panel-a://localhost", false);
         assert!(panel.contains("if (!true) {") && page.contains("if (!false) {"));
         assert!(!page.contains("DOOR") && page.contains(r#""localStorage""#));
+        // What decides whether it keeps a wheel is design/wheel.js, all of it.
+        assert!(!page.contains("KEEPS") && page.contains("const keeps = // Whether"));
+        assert!(page.contains("!top.includes(n)") && page.contains("ready: ready()"));
         assert!(
             page.contains(r#"Object.defineProperty(window, "__loom_tell""#)
                 && page.contains("load: location.search")
@@ -1213,9 +1233,15 @@ mod tests {
         let w = read_page_message(r#"{"wheel":[0,120,0,40,50]}"#).unwrap();
         assert_eq!((w.op.as_str(), w.args[1].as_f64()), ("wheel", Some(120.0)));
         // With which page it is, in a web view kept for another (`Panel::load`).
-        let s = read_page_message(r#"{"size":[512,720,240],"load":"?3"}"#).unwrap();
+        let s = read_page_message(r#"{"size":[512,720,240],"load":"?3","ready":false}"#).unwrap();
         assert_eq!(s.op, "size");
-        assert_eq!(s.args, json!({"size": [512.0, 720.0, 240.0], "load": "?3"}));
+        assert_eq!(
+            s.args,
+            json!({"size": [512.0, 720.0, 240.0], "load": "?3", "ready": false})
+        );
+        // One that doesn't say whether it's ready is.
+        let s = read_page_message(r#"{"size":[512,720,240]}"#).unwrap();
+        assert_eq!(s.args["ready"], json!(true));
         // A page with nothing drawn in it is nothing wide.
         assert!(read_page_message(r#"{"size":[40,720,0]}"#).is_some());
         assert!(read_page_message(r#"{"id":1,"op":"storage.get","args":{}}"#).is_none());

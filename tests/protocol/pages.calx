@@ -6,6 +6,7 @@ module tests.protocol.pages
 // browser can take them. html_preview, which needs one, is in browser.calx.
 //
 //     calx tests/protocol/pages.calx
+import std.fs
 import std.image.{Color, Image}
 import std.json.{Json}
 import std.process.{exit}
@@ -147,6 +148,49 @@ fn growing(app: mut Session, chat: String) ! Error {
     try see(said.contains("told {after},682,"), "and tells whoever shows it", said)
 }
 
+// A page says its size only once it's drawn as it will stay: loaded, and nothing in it
+// changing for a moment, so what it fills in just after it loads is in the first size it
+// says, and no one shows it at a size it then leaves (LOO-482).
+fn ready_first(app: mut Session, chat: String) ! Error {
+    let page = String(#"<!doctype html><p>First words.</p><div id="late"></div><script>window.__loom_tell = (s) => console.log("told " + s[0]); addEventListener("load", () => { console.log("ready at load " + window.__loom_ready()); setTimeout(() => { document.getElementById("late").style.height = "300px"; console.log("filled " + window.__loom_size()[0]); }, 150); })</script>"#)
+    let said = reply_text(try say(mut app, chat, "m_12", "/mcp html_preview {Obj.new().s("html", page).i("width", 682).i("height", 120).b("full_page", true).done()}"))
+    let filled = number_after(said.copy(), "filled ")
+    let first = number_after(said.copy(), "told ")
+    try see(said.contains("ready at load false") and filled > 300, "a page isn't ready as it loads, and fills in after", said.copy())
+    try see(first == filled and (said.find("told ") ?? 0) > (said.find("filled ") ?? 0), "the first size it says is its size once it's filled in", said.copy())
+    try see(said.contains("682 × {filled},"), "and its picture is of all of it", said)
+}
+
+// The number just after the first `label` in `text`, or 0.
+fn number_after(text: String, label: str) -> i64 {
+    let k = text.find(label) else { return 0 }
+    var n: i64 = 0
+    for b in text[k + label.len()..].to_bytes() {
+        if b < 48 or b > 57 { break }
+        n = n * 10 + i64(b - 48)
+    }
+    return n
+}
+
+// A wheel over an agent's page goes on to the chat, unless a box the page made scroll
+// can still scroll that way under the pointer: never because of the page as a whole,
+// even where what's in it reaches past its end, as a hidden tooltip does (LOO-483).
+// design/wheel.js decides it, which the desktop puts in every page's web view.
+fn wheel_keeps(app: mut Session, chat: String) ! Error {
+    let keeps = try fs.read_text(String("design/wheel.js")) ?? String()
+    try check(keeps.len() > 0, "design/wheel.js is there")
+    var lines = String()
+    for n in 1..41 { lines.push_str("<div>line {n}</div>") }
+    let head = #"<!doctype html><p id="words">Words.</p><div id="box" style="height: 100px; overflow: auto">"#
+    let tail = #"</div><div id="tip" style="position: absolute; top: calc(100% + 40px); height: 400px; visibility: hidden">Tip</div><script>const keeps = "#
+    let probe = #";addEventListener("load", () => { const box = document.getElementById("box"), words = document.getElementById("words"), r = document.scrollingElement; const out = ["root reaches past " + (r.scrollHeight > r.clientHeight), "words down " + keeps(words, false), "words up " + keeps(words, true), "box down " + keeps(box.firstChild, false), "box up " + keeps(box.firstChild, true)]; box.scrollTop = box.scrollHeight; out.push("box at its end down " + keeps(box.firstChild, false), "box at its end up " + keeps(box.firstChild, true)); console.log("wheel: " + out.join(", ")); });</script>"#
+    let page = "{head}{lines}{tail}{keeps.trim()}{probe}"
+    let said = reply_text(try say(mut app, chat, "m_13", "/mcp html_preview {Obj.new().s("html", page).i("width", 682).i("height", 120).done()}"))
+    try see(said.contains("wheel: root reaches past true, words down false, words up false"), "a wheel over the page's words goes on to the chat, though what's in it reaches past its end", said.copy())
+    try see(said.contains("box down true, box up false"), "a box of its own that scrolls keeps a wheel it can still scroll with", said.copy())
+    try see(said.contains("box at its end down false, box at its end up true"), "and at its end the wheel goes on to the chat", said)
+}
+
 // `check`, with what was found when it fails.
 fn see(passed: bool, what: str, found: String) ! Error {
     if not passed { fail "failed: {what} ({found})" }
@@ -195,6 +239,8 @@ fn run(i: Instance) ! Error {
         try no_scrolling(mut app, chat.copy())
         try widths(mut app, i.copy(), chat.copy())
         try growing(mut app, chat.copy())
+        try ready_first(mut app, chat.copy())
+        try wheel_keeps(mut app, chat.copy())
     }
 
     let empty = reply_text(try say(mut app, chat.copy(), "m_2", String(#"/mcp html_render {"html":"  ","title":"Nothing"}"#)))

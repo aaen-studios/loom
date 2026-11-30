@@ -20801,6 +20801,7 @@ fn person(
                         format!("{}/{i}", m.id),
                         room,
                         this.clone(),
+                        m.came == model::Came::Live,
                     ));
                 }
             }
@@ -20949,7 +20950,9 @@ fn person(
 /// With an `edge`, as one placed inside words is, a thin line and rounded corners round
 /// it. The server's picture is Chrome's JPEG, which a server on Linux writes in three
 /// scans, so it loads as the chat's pictures do (`chat_images`), not by GPUI's own
-/// loader, which drew it as green stripes (LOO-470).
+/// loader, which drew it as green stripes (LOO-470). `fresh` is whether its message came
+/// while the chat is open.
+#[allow(clippy::too_many_arguments)]
 fn page_view(
     p: Palette,
     f: &model::FileRef,
@@ -20958,6 +20961,7 @@ fn page_view(
     room: i32,
     id: SharedString,
     edge: bool,
+    fresh: bool,
 ) -> AnyElement {
     let slot = format!("{key}/{}", f.file);
     // Its edge's line and the room inside it.
@@ -20965,12 +20969,27 @@ fn page_view(
     // The page is laid out as wide as its place was drawn, which is the column less its
     // margins; the column until it has been.
     let laid = crate::inline_page::width(&slot).unwrap_or(room as f32 - 2.0 * inset);
-    let (wide, tall) = f.page_size(laid, crate::inline_page::size(&slot));
+    let said = crate::inline_page::size(&slot, &f.file, laid);
     let path = files.get(&f.file).cloned();
+    // A page that has just come, and was never ready here at this width, keeps no place
+    // until its web view, hidden, says how big it is once ready: it then shows once, at
+    // that size, rather than at its picture's and then at its own (LOO-482). One from
+    // before keeps its picture's place, so the chat doesn't move as it's scrolled to.
+    let hidden = fresh
+        && said.is_none()
+        && path.is_some()
+        && crate::panel::can_open()
+        && !crate::inline_page::refused(&slot);
+    let (wide, tall) = if hidden {
+        (laid, model::PAGE_UNKNOWN)
+    } else {
+        f.page_size(laid, said)
+    };
     // The web view's picture, where it was taken at this size, else the server's.
     let snap = crate::inline_page::snap(&slot)
         .filter(|s| (s.size[0] - laid).abs() <= 1.0 && (s.size[1] - tall).abs() <= 1.0);
     let picture = match snap {
+        _ if hidden => None,
         Some(s) => Some(
             img(ImageSource::Render(s.image))
                 .w(px(s.size[0]))
@@ -21053,11 +21072,12 @@ fn file_view(
     key: String,
     room: i32,
     this: WeakEntity<Loom>,
+    fresh: bool,
 ) -> AnyElement {
     let file = f.clone();
     let id = SharedString::from(format!("file-{key}"));
     if f.page() {
-        return page_view(p, f, files, &key, room, id, false);
+        return page_view(p, f, files, &key, room, id, false, fresh);
     }
     if f.image() {
         // A picture opens big over the window, inside loom.
@@ -25528,12 +25548,21 @@ impl ReplyDraw<'_> {
     /// picture or a file as anywhere else.
     fn placed_file(&self, i: usize, f: &model::FileRef, room: i32) -> AnyElement {
         if !f.page() {
-            return file_view(self.p, f, self.files, self.key(i), room, self.this.clone());
+            return file_view(
+                self.p,
+                f,
+                self.files,
+                self.key(i),
+                room,
+                self.this.clone(),
+                self.m.came == model::Came::Live,
+            );
         }
         // Inset by a little more than its corners curve in, so the page's web view,
         // square, stays inside them; its edge as wide as what's drawn in the page.
         let id = SharedString::from(format!("file-{}", self.key(i)));
-        page_view(self.p, f, self.files, &self.key(i), room, id, true)
+        let fresh = self.m.came == model::Came::Live;
+        page_view(self.p, f, self.files, &self.key(i), room, id, true, fresh)
     }
 
     /// The words of the text block `i`, as its bubble holds them, and whether they hold
@@ -26164,7 +26193,15 @@ impl ReplyDraw<'_> {
                 .child(b.text.clone())
                 .into_any_element(),
             "file" => match &b.file {
-                Some(f) => file_view(p, f, self.files, key, show.room, self.this.clone()),
+                Some(f) => file_view(
+                    p,
+                    f,
+                    self.files,
+                    key,
+                    show.room,
+                    self.this.clone(),
+                    self.m.came == model::Came::Live,
+                ),
                 None => div().into_any_element(),
             },
             "card" => match &b.card {
@@ -27496,6 +27533,7 @@ mod frame_tests {
                     "m1",
                     1280,
                     "page".into(),
+                    false,
                     false,
                 ))
             }

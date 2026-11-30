@@ -1598,7 +1598,11 @@ export function play(app: HTMLElement) {
 		const dark = set ? set === 'dark' : pageDark.matches;
 		pages.forEach((f, k) => {
 			const src = pageSources[k].replace('<html>', `<html data-loom-theme="${dark ? 'dark' : 'light'}">`);
-			if (f.srcdoc !== src) f.srcdoc = src;
+			if (f.srcdoc === src) return;
+			// Hidden until it says its size, once it's ready, so it's never seen at another
+			// (LOO-482).
+			f.style.visibility = 'hidden';
+			f.srcdoc = src;
 		});
 	};
 	// Each says its size as it changes (design/page.js): how tall it is, the width it's laid out
@@ -1612,6 +1616,7 @@ export function play(app: HTMLElement) {
 		const narrow = wide < laid - 1;
 		f.style.width = narrow ? `${f.clientWidth}px` : '';
 		if (box) box.style.width = narrow ? `${Math.ceil(wide * k) + box.offsetWidth - box.clientWidth + 4}px` : '';
+		f.style.visibility = 'visible';
 	};
 	addEventListener('message', (e) => {
 		const page = pages.find((f) => f.contentWindow === e.source);
