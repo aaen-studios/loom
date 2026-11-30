@@ -2687,9 +2687,11 @@ const PRIVATE_CANT_RUN: str = "This agent is secluded, and this computer can't k
 const PRIVATE_NOT_ISOLATED: str = "This agent is secluded, but it isn't kept to its own folder, so it doesn't run. Make it secluded again to give it a sandbox of its own, or make it normal."
 
 // The name of the confinement `user`'s secluded agent `agent` runs in on a desktop,
-// and of its gate's local socket.
-fn confined_name(user: String, agent: String) -> String {
-    return "loom-{user}-{agent}"
+// and of its gate's local socket, for the instance whose data is in `data`. The
+// name is the computer's, so two instances on it, each with an agent a_1 of its
+// user u_1, don't share one (LOO-487).
+fn confined_name(data: String, user: String, agent: String) -> String {
+    return "loom-{bytes.hex(sha256(data.to_bytes()))[..8]}-{user}-{agent}"
 }
 
 // Whether `p` is one of the system's own folders, which every confined program
@@ -2751,7 +2753,9 @@ fn confined_env(folder: String) -> Json {
 
 @test
 fn a_confined_agent_is_at_home_in_its_folder() {
-    assert(confined_name(String("u_1"), String("a_2")) == "loom-u_1-a_2")
+    let a = confined_name(String("/d"), String("u_1"), String("a_2"))
+    assert(a.starts_with("loom-") and a.ends_with("-u_1-a_2") and a.len() == 21)
+    assert(confined_name(String("/e"), String("u_1"), String("a_2")) != a)
     let e = confined_env(String("/d/private/u_1/a_2"))
     assert(str_at(e.copy(), "HOME") == some(String("/d/private/u_1/a_2")) and str_at(e.copy(), "USERPROFILE") == some(String("/d/private/u_1/a_2")) and str_at(e, "TEMP") == some(String("/d/private/u_1/a_2/.tmp")))
 }
@@ -3242,12 +3246,21 @@ impl Instance {
         }
     }
 
+    // The name of `user`'s secluded agent `agent`'s confinement, and its gate's.
+    fn confinement(i: Instance, user: String, agent: String) -> String {
+        let data = match fs.absolute(i.data.copy()) {
+            ok(d) => d,
+            err(_) => i.data.copy(),
+        }
+        return confined_name(data, user, agent)
+    }
+
     // The confinement `user`'s secluded agent `agent` runs in, in `folder`: it reads
     // and writes its folder, reads the agent programs, its program and loom mcp
     // where they're not the system's own, and Deno, and has the internet. Its gate
     // is started first, so loom mcp reaches loom's tools.
     fn jail_for(i: mut Instance, user: String, agent: String, folder: String) -> (Confine, String) ! Error {
-        let name = confined_name(user.copy(), agent.copy())
+        let name = i.confinement(user.copy(), agent.copy())
         try fs.make_dir_all(folder.copy())
         try fs.make_dir_all("{folder}/.tmp")
         let acp_folder = "{i.data}/acp"
@@ -3284,7 +3297,7 @@ impl Instance {
     // Takes back what `user`'s agent `agent` was given to run confined, once nothing
     // runs in it: its gate, and its confinement. Nothing, if it had none.
     fn unconfine(i: mut Instance, user: String, agent: String) {
-        let name = confined_name(user, agent)
+        let name = i.confinement(user, agent)
         if let (t, stop) = i.local_gates.remove(name.copy()) {
             var s = stop
             s.send(true)
@@ -6205,7 +6218,7 @@ impl Instance {
         }
         // A secluded agent confined on a desktop reaches the instance through a gate of
         // its own, on a local socket only its confinement reaches (LOO-462).
-        if not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true) { base = "local://{confined_name(user.copy(), agent.copy())}" }
+        if not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true) { base = "local://{i.confinement(user.copy(), agent.copy())}" }
         if boxed {
             if let b = i.boxes {
                 // The gate, or in a sandbox closed to the network, its egress.
