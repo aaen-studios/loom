@@ -7,11 +7,13 @@ import XCTest
 @MainActor
 final class ChatUITests: XCTestCase {
     /// The app on sample frames, at the Builder's chat, whose reply with the release
-    /// notes is long enough to be cut.
-    private func builder() -> XCUIApplication {
+    /// notes is long enough to be cut. The chat opens at its end, where the secret ask
+    /// card is tall enough to push the earlier messages out of sight, so a test that needs
+    /// one has the chat go to it with `-jump`: `msg_2` is the long reply.
+    private func builder(at message: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sample", "-open", "a_1"]
+        app.launchArguments = ["-sample", "-open", "a_1"] + (message.map { ["-jump", $0] } ?? [])
         app.launch()
         XCTAssertTrue(smiley(app).waitForExistence(timeout: 20), "the chat's composer")
         return app
@@ -28,6 +30,12 @@ final class ChatUITests: XCTestCase {
     private func smiley(_ app: XCUIApplication, says label: String, timeout: TimeInterval = 5) -> Bool {
         let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: smiley(app))
         return XCTWaiter().wait(for: [says], timeout: timeout) == .completed
+    }
+
+    /// Waits for `element` to be on screen, where a tap reaches it.
+    private func onScreen(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
+        return XCTWaiter().wait(for: [hittable], timeout: timeout) == .completed
     }
 
     /// Opens the emoji picker with the composer's smiley.
@@ -59,8 +67,19 @@ final class ChatUITests: XCTestCase {
     func testATapInTheChatPutsThePickerAway() {
         let app = builder()
         let find = openPicker(app)
-        let words = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Did the build on main pass")).firstMatch
-        XCTAssertTrue(words.waitForExistence(timeout: 5))
+        // Where the chat stands once the picker is up depends on how far it had laid out
+        // the messages above the tall ask card at its end, so the tap goes on whichever
+        // of the Builder's plain messages is in sight.
+        let said = ["Can you make the release notes", "Did the build on main pass", "The build fix landed",
+                    "Which of this month's invoices", "I'll read them from Fiken"]
+        let texts = app.staticTexts.matching(NSPredicate(format: said.map { _ in "label CONTAINS %@" }.joined(separator: " OR "), argumentArray: said))
+        var words: XCUIElement?
+        let until = Date().addingTimeInterval(10)
+        while words == nil && Date() < until {
+            words = texts.allElementsBoundByIndex.first { $0.isHittable }
+        }
+        shot(app, "picker up")
+        guard let words else { return XCTFail("none of the Builder's messages is in sight over the picker") }
         words.tap()
         let went = find.waitForNonExistence(timeout: 5)
         shot(app, "picker tapped away")
@@ -87,9 +106,9 @@ final class ChatUITests: XCTestCase {
     // MARK: A long message (LOO-357)
 
     func testShowMoreOpensALongMessageAndShowLessFoldsIt() {
-        let app = builder()
+        let app = builder(at: "msg_2")
         let more = app.buttons["Show more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 10), "the long reply is cut")
+        XCTAssertTrue(onScreen(more), "the long reply is cut")
         shot(app, "cut")
         more.tap()
         let less = app.buttons["Show less"].firstMatch
@@ -102,10 +121,10 @@ final class ChatUITests: XCTestCase {
     }
 
     func testATapOnTheCutWordsOpensThem() {
-        let app = builder()
-        XCTAssertTrue(app.buttons["Show more"].firstMatch.waitForExistence(timeout: 10), "the long reply is cut")
+        let app = builder(at: "msg_2")
+        XCTAssertTrue(onScreen(app.buttons["Show more"].firstMatch), "the long reply is cut")
         let words = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Routines run on webhooks")).firstMatch
-        XCTAssertTrue(words.waitForExistence(timeout: 5))
+        XCTAssertTrue(onScreen(words), "the cut words are on screen")
         words.tap()
         let opened = app.buttons["Show less"].firstMatch.waitForExistence(timeout: 5)
         shot(app, "opened by a tap on its words")
