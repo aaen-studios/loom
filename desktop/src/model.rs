@@ -15,6 +15,7 @@ pub mod draft_card;
 pub mod drafts;
 pub mod header;
 pub mod live;
+pub mod member_backup;
 pub mod model_fallback;
 pub mod pools;
 mod popover;
@@ -2545,6 +2546,22 @@ pub enum CardBody {
         going: Option<model_fallback::Going>,
         error: String,
     },
+    /// A group chat member on its backup program there (loom's own card, in a `loom`
+    /// message; `model/member_backup.rs`): the group chat, the member and its name, the
+    /// program it was on (its value and its name), how it stands (`backup`, `back`,
+    /// `moved`, `removed` or `deleted`), what happened once it's done, whether Move back
+    /// is on its way, and what the instance said to one it refused.
+    MemberBackup {
+        room: String,
+        agent: String,
+        name: String,
+        from: String,
+        from_name: String,
+        state: String,
+        said: String,
+        going: bool,
+        error: String,
+    },
     /// One of Spools' entries an agent asked its person to connect with spool_connect
     /// (loom's own card; `model/spool_card.rs`): the entry, its name and mark, the
     /// server it becomes and its address, the agents it's for, the keys the person
@@ -2742,6 +2759,7 @@ impl Card {
             },
             "routine_off" => routine_off::body_of(v),
             "model_fallback" => model_fallback::body_of(v),
+            "member_backup" => member_backup::body_of(v),
             "draft" => draft_card::body_of(v),
             "spool_connect" => spool_card::body_of(v),
             "voice_setup" => CardBody::VoiceSetup(Box::new(voice::card_of(v, ""))),
@@ -6873,6 +6891,9 @@ pub struct Model {
     /// Switch back and New chat, on the cards of chats on a fallback model
     /// (`model/model_fallback.rs`).
     fallback_ui: model_fallback::Pending,
+    /// Move back, on the cards of group chat members on their backup
+    /// (`model/member_backup.rs`).
+    member_ui: member_backup::Pending,
     /// What the app keeps of the chat's draft cards (`model/draft_card.rs`).
     draft_ui: draft_card::DraftUi,
     /// Sign in on the cards of spools agents asked to connect (`model/spool_card.rs`).
@@ -8966,6 +8987,10 @@ impl Model {
         if self.take_fallback_answer(&id, f) {
             return;
         }
+        // Move back, on a group chat member's backup card (src/model/member_backup.rs).
+        if self.take_member_back_answer(&id, f) {
+            return;
+        }
         // An answer on a draft card (src/model/draft_card.rs).
         if self.take_draft_answer(&id, f) {
             return;
@@ -10331,6 +10356,7 @@ impl Model {
         self.line_cards(&mut out);
         self.routine_off_cards(&mut out);
         self.fallback_cards(&mut out);
+        self.member_backup_cards(&mut out);
         self.draft_cards(&mut out);
         let conversation = self.conversation();
         for r in &self.runs {

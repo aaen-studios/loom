@@ -60,6 +60,8 @@ mod form_drafts;
 mod list_page;
 #[path = "live_ui.rs"]
 mod live_ui;
+#[path = "member_backup_view.rs"]
+mod member_backup_view;
 #[path = "mic_ui.rs"]
 mod mic_ui;
 #[path = "model_fallback_view.rs"]
@@ -22544,6 +22546,17 @@ fn card_button(
     label: &str,
     primary: bool,
 ) -> Stateful<Div> {
+    card_button_icon(p, id, label, primary, None)
+}
+
+/// A card's button with `icon` before its label.
+fn card_button_icon(
+    p: Palette,
+    id: impl Into<SharedString>,
+    label: &str,
+    primary: bool,
+    icon: Option<Ico>,
+) -> Stateful<Div> {
     div()
         .id(id.into())
         .role(Role::Button)
@@ -22568,6 +22581,7 @@ fn card_button(
                 .text_color(p.ink)
                 .soft_hover(transparent_black(), p.hover, None)
         })
+        .when_some(icon, |d, icon| d.child(Icon::new(icon).xsmall()))
         .child(label.to_string())
 }
 
@@ -23777,6 +23791,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::SecretNew(_)
         | CardBody::RoutineOff { .. }
         | CardBody::ModelFallback { .. }
+        | CardBody::MemberBackup { .. }
         | CardBody::Draft(_)
         | CardBody::SpoolConnect { .. }
         | CardBody::VoiceSetup(_)
@@ -30236,6 +30251,14 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         _ => None,
     } {
         return model_fallback_view::row(p, m, card, column, time_line, show.text_scale, this);
+    }
+    // A group chat member on its backup program: its card, to move it back
+    // (member_backup_view.rs).
+    if let Some((m, card)) = match &row {
+        Row::Message(m) => model::member_backup::card_of(m).map(|c| (m, c)),
+        _ => None,
+    } {
+        return member_backup_view::row(p, m, card, column, time_line, show.text_scale, this);
     }
     // A line from loom across the chat: where the context was compacted, or where a
     // fresh session started.

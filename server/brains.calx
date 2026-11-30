@@ -60,6 +60,43 @@ pub fn moved_line(from: String, to: String, why: str) -> String {
     return "Moved from {a} to {b}, with a summary of the chat so far."
 }
 
+// The same line for a group chat member `name`, whose own seat there moves while
+// the other members stay where they are.
+pub fn member_line(from: String, to: String, why: str, name: String) -> String {
+    let (a, b) = (title(from), title(to))
+    if why == "start" { return "{a} didn't start, so {b} answers for {name} now." }
+    return "{a} ran out of usage, so {b} answers for {name} now."
+}
+
+// Loom's card under the reply where a group chat member went on on its backup
+// (PLAN.md, "A backup brain"): in group chat `room`, member `agent` (`name`) is
+// on program `to` now, moved from `from`, with Move back while its `state` is
+// `backup`.
+pub fn member_card(id: String, room: String, agent: String, name: String, from: String, to: String) -> Json {
+    return Obj.new().s("id", id).s("type", String("member_backup")).s("title", "{name} is on {title(to.copy())} in this group chat now.").s("room", room).s("agent", agent).s("name", name).s("from", from.copy()).s("from_name", title(from)).s("to", to.copy()).s("to_name", title(to)).s("state", String("backup")).done()
+}
+
+// The card once it's done with, with `said`, its one line, and no button:
+// `state` `back` (the member is on `from` again), `moved` (on `program`, another
+// program), `removed` (it left the group chat) or `deleted` (the agent was).
+pub fn member_card_done(was: Json, state: str, program: String) -> Json {
+    let name = str_at(was.copy(), "name") ?? String()
+    let line = if state == "back" {
+        "{name} is back on {str_at(was.copy(), "from_name") ?? String()}."
+    } else if state == "moved" {
+        "{name} is on {title(program)} now."
+    } else if state == "removed" {
+        "{name} isn't in this group chat any more."
+    } else {
+        "{name} was deleted."
+    }
+    var o = Obj.new()
+    if let Json.Object(m) = was {
+        for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+    }
+    return o.s("state", String(state)).s("said", line).done()
+}
+
 // What a message says, its text blocks joined.
 fn said(m: Json) -> String {
     var out = String()
@@ -169,6 +206,18 @@ fn the_line_says_what_moved_and_why() {
     assert(moved_line(String("claude"), String("codex"), "usage") == "Claude Code ran out of usage, so Codex answers this chat now.")
     assert(moved_line(String("fake"), String("codex"), "start") == "fake didn't start, so Codex answers this chat now.")
     assert(moved_line(String("codex"), String("claude"), "hand").starts_with("Moved from Codex to Claude Code"))
+    assert(member_line(String("claude"), String("codex"), "usage", String("Bob")) == "Claude Code ran out of usage, so Codex answers for Bob now.")
+}
+
+@test
+fn a_members_card_says_where_it_is_and_what_happened() {
+    let c = member_card(String("msg_1"), String("c_1"), String("a_1"), String("Bob"), String("claude"), String("codex"))
+    assert(str_at(c.copy(), "title") == some(String("Bob is on Codex in this group chat now.")) and str_at(c.copy(), "state") == some(String("backup")) and str_at(c.copy(), "from_name") == some(String("Claude Code")))
+    assert(str_at(member_card_done(c.copy(), "back", String("claude")), "said") == some(String("Bob is back on Claude Code.")))
+    assert(str_at(member_card_done(c.copy(), "moved", String("opencode")), "said") == some(String("Bob is on OpenCode now.")))
+    assert(str_at(member_card_done(c.copy(), "removed", String()), "said") == some(String("Bob isn't in this group chat any more.")))
+    let gone = member_card_done(c, "deleted", String())
+    assert(str_at(gone.copy(), "said") == some(String("Bob was deleted.")) and str_at(gone, "state") == some(String("deleted")))
 }
 
 fn said_by(role: str, text: String) -> Json {

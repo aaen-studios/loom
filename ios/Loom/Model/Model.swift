@@ -365,6 +365,11 @@ struct Card: Equatable, Sendable {
     /// For `model_fallback` (ModelFallback.swift): the model the chat was on, by name. Its
     /// `state` is `fallback`, `back`, `moved` or `picked`, with `said` once it's done.
     var fromName = ""
+    /// For `member_backup` (MemberBackup.swift): the group chat, and the program its
+    /// member (`agent`, `name`) was on, by value; `fromName` is its name. Its `state` is
+    /// `backup`, `back`, `moved`, `removed` or `deleted`, with `said` once it's done.
+    var room = ""
+    var from = ""
     /// For `draft` (Drafts.swift): the email or message an agent drafted, for the person
     /// to send, edit or reject; `message`, `sending` and `error` are its answer's.
     var draft: Draft?
@@ -421,7 +426,7 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "draft", "spool_connect", "voice_setup"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
         ask = type == "secret_new" ? SecretAsk(c) : nil
         voice = type == "voice_setup" ? VoiceCard(c) : nil
@@ -433,6 +438,8 @@ struct Card: Equatable, Sendable {
         routine = c["routine"].text
         why = c["why"].text
         fromName = c["from_name"].text
+        room = c["room"].text
+        from = c["from"].text
         failures = c["failures"].int ?? 0
         if type == "form" {
             formFields = c["fields"].array.map {
@@ -1984,6 +1991,10 @@ final class Model {
     var modelBackSending: Set<String> = []
     var fallbackChatSending: Set<String> = []
     var fallbackErrors: [String: String] = [:]
+    /// Move back, on the cards of group chat members on their backup: the ones on their
+    /// way, by card, and what the instance said to ones it refused (MemberBackup.swift).
+    var memberBackSending: Set<String> = []
+    var memberBackErrors: [String: String] = [:]
     /// The answers on draft cards on their way, by `message/card`, and what the instance
     /// said to ones it refused (Drafts.swift).
     var draftSending: Set<String> = []
@@ -2704,6 +2715,9 @@ final class Model {
         case let id where id.hasPrefix(modelBackAnswer) || id.hasPrefix(fallbackChatAnswer):
             // Switch back or New chat, on a fallback card (ModelFallback.swift).
             _ = takeFallbackAnswer(id, error: error)
+        case let id where id.hasPrefix(memberBackAnswer):
+            // Move back, on a group chat member's backup card (MemberBackup.swift).
+            takeMemberBackAnswer(id, error: error)
         case let id where id.hasPrefix(routineOnAnswer):
             // The card's own message.updated says it's on; a refusal shows on the card,
             // which still has Turn on.
@@ -2802,7 +2816,7 @@ final class Model {
             // desktop's; a watch's lines show here too, as quiet rows, the line a T3 thread
             // started from loom lands in shows as its card, and so does a routine's that
             // turned off on its own.
-            messages = items.filter { !routinePrompt($0) && ($0["role"].text != "loom" || isWatchLine($0) || !threadsOf($0).isEmpty || isRoutineOffLine($0) || isFallbackLine($0)) }.map(messageOf)
+            messages = items.filter { !routinePrompt($0) && ($0["role"].text != "loom" || isWatchLine($0) || !threadsOf($0).isEmpty || isRoutineOffLine($0) || isFallbackLine($0) || isMemberBackupLine($0)) }.map(messageOf)
             reaching = false
             placeQueued()
             // The tool calls these messages name.

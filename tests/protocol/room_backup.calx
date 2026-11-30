@@ -2,9 +2,11 @@ module tests.protocol.room_backup
 
 // A backup brain in a group chat (PLAN.md, "A backup brain" and "Group chats"):
 // a member whose program runs out of usage goes on there on its backup, and
-// stays on it, while the other members answer on their own programs; a group
-// chat moves one member at a time, the one conversation.move names; and each
-// member's turns there count toward its own tokens in agent.summary.
+// stays on it, while the other members answer on their own programs; loom's
+// `member_backup` card under that reply moves it back, and says so once it's
+// moved, from the card or anywhere else, removed or deleted; a group chat moves
+// one member at a time, the one conversation.move names; and each member's
+// turns there count toward its own tokens in agent.summary.
 //
 //     calx tests/protocol/room_backup.calx
 import std.json.{Json}
@@ -59,24 +61,80 @@ fn moved(app: Session, conversation: String) -> bool {
     return false
 }
 
+// Each `member_backup` card in `conversation`, as the newest frame says it is,
+// oldest first, with the id of its message.
+fn cards_in(app: Session, conversation: String) -> List<(String, Json)> {
+    var out = List<(String, Json)>()
+    for f in app.frames {
+        let k = str_at(f.copy(), "kind") ?? String()
+        if k != "message.created" and k != "message.updated" { continue }
+        let m = at(f, "message")
+        if str_at(m.copy(), "conversation") != some(conversation.copy()) or str_at(m.copy(), "role") != some(String("loom")) { continue }
+        let id = str_at(m.copy(), "id") ?? String()
+        if let Json.Array(blocks) = at(m, "blocks") {
+            for b in blocks {
+                let card = at(b, "card")
+                if str_at(card.copy(), "type") != some(String("member_backup")) { continue }
+                var found = false
+                for n in 0..out.len() {
+                    if out[n].0 == id {
+                        out[n] = (id.copy(), card.copy())
+                        found = true
+                    }
+                }
+                if not found { out.push((id.copy(), card.copy())) }
+            }
+        }
+    }
+    return out
+}
+
+// The newest card in `conversation`, and how many there are.
+fn newest_card(app: Session, conversation: String) -> (Json, usize) {
+    let cards = cards_in(app, conversation)
+    if cards.len() == 0 { return (Json.Null, 0) }
+    return (cards[cards.len() - 1].1.copy(), cards.len())
+}
+
+fn said(card: Json) -> (String, String) {
+    return (str_at(card.copy(), "state") ?? String(), str_at(card, "said") ?? String())
+}
+
 fn tokens_today(app: mut Session, id: str, agent_id: String) -> i64 ! Error {
     return int_at(at(try app.cmd(id, "agent.summary", Obj.new().s("agent", agent_id).done()), "value"), "tokens_today") ?? -1
 }
 
+fn move_to(app: mut Session, id: str, room: String, member: String, program: str) -> Json ! Error {
+    return try app.cmd(id, "conversation.move", Obj.new().s("conversation", room).s("agent", member).s("program", String(program)).done())
+}
+
+fn members(app: mut Session, id: str, room: String, ids: List<String>) ! Error {
+    var list = List<Json>()
+    for m in ids { list.push(Json.Str(m.copy())) }
+    _ = try app.cmd(id, "room.update", Obj.new().s("conversation", room).j("members", Json.Array(list)).done())
+}
+
 fn run(i: Instance) ! Error {
     try i.add_fake(String("limited"), String("--limited"))
+    try i.add_fake(String("spare"), String("--resume"))
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let ana = try agent(mut app, "q_1", "Ana", "fake")
     let bo = try agent(mut app, "q_2", "Bo", "none")
-    let made = try app.cmd("q_3", "room.create", Obj.new().s("name", String("Pair")).j("members", Json.Array([Json.Str(ana.copy()), Json.Str(bo.copy())])).s("default", ana.copy()).done())
+    let cy = try agent(mut app, "q_2b", "Cy", "none")
+    let made = try app.cmd("q_3", "room.create", Obj.new().s("name", String("Trio")).j("members", Json.Array([Json.Str(ana.copy()), Json.Str(bo.copy()), Json.Str(cy.copy())])).s("default", ana.copy()).done())
     let room = str_at(at(at(made, "value"), "conversation"), "id") ?? String()
-    try check(room.len() > 0, "a group chat is made with both")
+    try check(room.len() > 0, "a group chat is made with all three")
 
     // --- One member's program runs out: it goes on on its backup ---
     let (first, _) = try say(mut app, room.copy(), "m_1", "@ana Remember the word giraffe.\n/tokens 100")
     let (kind, line) = first_block(first.copy())
-    try check(str_at(first.copy(), "agent") == some(ana.copy()) and kind == "notice" and line == "limited ran out of usage, so fake answers this chat now.", "a member whose program ran out goes on on its backup, saying so")
+    try check(str_at(first.copy(), "agent") == some(ana.copy()) and kind == "notice" and line == "limited ran out of usage, so fake answers for Ana now.", "a member whose program ran out goes on on its backup, saying so")
     try check(not moved(app, room.copy()), "the group chat itself isn't moved")
+
+    // --- And loom's card under that reply says so ---
+    let (card, count) = newest_card(app, room.copy())
+    try check(count == 1 and str_at(card.copy(), "title") == some(String("Ana is on fake in this group chat now.")) and str_at(card.copy(), "state") == some(String("backup")), "a card under the reply says the member is on its backup")
+    try check(str_at(card.copy(), "agent") == some(ana.copy()) and str_at(card.copy(), "room") == some(room.copy()) and str_at(card.copy(), "from") == some(String("limited")) and str_at(card.copy(), "to") == some(String("fake")) and str_at(card, "name") == some(String("Ana")), "with the member, the group chat and both programs")
 
     // --- The other members stay on their own programs ---
     let (_, failed) = try say(mut app, room.copy(), "m_2", "@bo hello")
@@ -86,6 +144,7 @@ fn run(i: Instance) ! Error {
     let (again, _) = try say(mut app, room.copy(), "m_3", "@ana and again\n/tokens 50")
     let (again_kind, _) = first_block(again.copy())
     try check(str_at(again.copy(), "agent") == some(ana.copy()) and again_kind == "text" and reply_text(again).contains("and again"), "the member stays on its backup in the group chat, without saying so again")
+    try check(newest_card(app, room.copy()).1 == 1, "and without another card")
 
     // --- Each member's turns count toward its own tokens ---
     try check(try tokens_today(mut app, "q_4", ana.copy()) == 150, "agent.summary counts a member's turns in a group chat as its own")
@@ -94,17 +153,45 @@ fn run(i: Instance) ! Error {
     // --- A group chat moves one member at a time ---
     let unnamed = try app.cmd("q_6", "conversation.move", Obj.new().s("conversation", room.copy()).s("program", String("fake")).done())
     try check(code(unnamed) == "bad_request", "conversation.move on a group chat names the member to move")
-    let stranger = try app.cmd("q_7", "conversation.move", Obj.new().s("conversation", room.copy()).s("agent", String("a_nobody")).s("program", String("fake")).done())
+    let stranger = try move_to(mut app, "q_7", room.copy(), String("a_nobody"), "fake")
     try check(code(stranger) == "bad_request", "one of its members")
-    let moved_bo = try app.cmd("q_8", "conversation.move", Obj.new().s("conversation", room.copy()).s("agent", bo.copy()).s("program", String("fake")).done())
+    let moved_bo = try move_to(mut app, "q_8", room.copy(), bo.copy(), "fake")
     try check(at(moved_bo, "value") != Json.Null and not moved(app, room.copy()), "conversation.move with agent moves that member's seat")
+    try check(said(newest_card(app, room.copy()).0) == (String("backup"), String()), "and leaves another member's card as it is")
     let (handed, _) = try say(mut app, room.copy(), "m_4", "@bo are you there?")
     let (hand_kind, hand_line) = first_block(handed.copy())
     try check(str_at(handed.copy(), "agent") == some(bo.copy()) and hand_kind == "notice" and hand_line == "Moved from limited to fake, with a summary of the chat so far.", "its next turn there says it moved")
-    let back = try app.cmd("q_9", "conversation.move", Obj.new().s("conversation", room.copy()).s("agent", ana.copy()).s("program", String("limited")).done())
+
+    // --- Move back, as the card's button does ---
+    let back = try move_to(mut app, "q_9", room.copy(), ana.copy(), "limited")
     try check(at(back, "value") != Json.Null, "a member moves back to its own program")
+    try check(said(newest_card(app, room.copy()).0) == (String("back"), String("Ana is back on limited.")), "and its card says so, with no button")
     let (_, back_failed) = try say(mut app, room.copy(), "m_5", "@ana still there?")
     try check(str_at(back_failed, "status") == some(String("done")), "where it runs out again and goes on on its backup")
+    let (fresh, fresh_count) = newest_card(app, room.copy())
+    try check(fresh_count == 2 and said(fresh) == (String("backup"), String()), "with a new card under that reply")
+
+    // --- Moved somewhere else, by another device ---
+    var other = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let elsewhere = try move_to(mut other, "o_1", room.copy(), ana.copy(), "spare")
+    other.close()
+    try check(at(elsewhere, "value") != Json.Null, "another device moves the member to another program")
+    _ = try app.cmd("q_10", "agent.summary", Obj.new().s("agent", ana.copy()).done())
+    try check(said(newest_card(app, room.copy()).0) == (String("moved"), String("Ana is on spare now.")), "and the card says where it is now")
+
+    // --- A member that leaves, or is deleted ---
+    _ = try move_to(mut app, "q_11", room.copy(), ana.copy(), "limited")
+    _ = try say(mut app, room.copy(), "m_6", "@ana once more")
+    try check(said(newest_card(app, room.copy()).0) == (String("backup"), String()), "it goes on on its backup again")
+    try members(mut app, "q_12", room.copy(), [bo.copy(), cy.copy()])
+    try check(said(newest_card(app, room.copy()).0) == (String("removed"), String("Ana isn't in this group chat any more.")), "a member taken out of the group chat: its card says so")
+    try members(mut app, "q_13", room.copy(), [ana.copy(), bo.copy(), cy.copy()])
+    _ = try move_to(mut app, "q_14", room.copy(), ana.copy(), "limited")
+    _ = try say(mut app, room.copy(), "m_7", "@ana back again")
+    let (before_delete, before_count) = newest_card(app, room.copy())
+    try check(before_count == 4 and said(before_delete) == (String("backup"), String()), "back in it, it goes on on its backup again")
+    _ = try app.cmd("q_15", "agent.delete", Obj.new().s("agent", ana.copy()).done())
+    try check(said(newest_card(app, room.copy()).0) == (String("deleted"), String("Ana was deleted.")), "a member that's deleted: its card says so")
     app.close()
 }
 
