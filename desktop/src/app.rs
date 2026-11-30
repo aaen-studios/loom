@@ -744,6 +744,12 @@ pub struct Loom {
     task_new: bool,
     // The mouse wheel's scrolling, played out smoothly.
     smooth: crate::smooth::Smooth,
+    /// The composer's attached row: how far it's scrolled and where its items are, the
+    /// wheel's pixels toward its next step, and which items it last drew whole
+    /// (`model::attached`).
+    attached_scroll: ScrollHandle,
+    attached_wheel: model::attached::Wheel,
+    attached_whole: Rc<RefCell<Vec<bool>>>,
     /// The middle button's scrolling in the chat.
     auto: crate::autoscroll::Auto,
     /// Whether the scroll being dispatched is the app's own, played out by the smooth
@@ -1970,6 +1976,9 @@ ACTA_KEY=secret:ACTA_KEY",
             task_agent: None,
             task_new: false,
             smooth: Default::default(),
+            attached_scroll: ScrollHandle::new(),
+            attached_wheel: Default::default(),
+            attached_whole: Default::default(),
             auto: Default::default(),
             own_scroll: false,
             pressed: false,
@@ -3381,6 +3390,19 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// Asks the system for files to attach.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
+        // In the perf build, the files listed one a line in the file `LOOM_ATTACH` names,
+        // in place of the system's file dialog, so attaching can be checked off screen.
+        if let (true, Ok(list)) = (cfg!(feature = "perf"), std::env::var("LOOM_ATTACH")) {
+            let paths: Vec<std::path::PathBuf> = std::fs::read_to_string(list)
+                .unwrap_or_default()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(std::path::PathBuf::from)
+                .collect();
+            self.attach(&paths, cx);
+            return;
+        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -9065,13 +9087,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     }
                 }))
         };
-        let mut row = div()
-            .id("attached")
-            .w_full()
-            .flex()
-            .items_end()
-            .gap(px(space::S))
-            .overflow_x_scroll();
+        let mut items: Vec<AnyElement> = Vec::new();
         let attachments = self.model.attachments.clone();
         let (pictures, others): (Vec<_>, Vec<_>) = attachments
             .iter()
@@ -9087,7 +9103,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     _ => (COMPOSER_PICTURE_H, COMPOSER_PICTURE_H),
                 };
                 let opened = a.file.clone();
-                row = row.child(
+                items.push(
                     div()
                         .id(SharedString::from(format!("attached-{}", a.id)))
                         .relative()
@@ -9124,7 +9140,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             format!("Remove {}", a.name),
                             vec![a.id.clone()],
                             cx,
-                        )),
+                        ))
+                        .into_any_element(),
                 );
             }
             many => {
@@ -9158,7 +9175,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     })
                     .collect();
                 let going_up = many.iter().any(|a| a.file.is_none());
-                row = row.child(
+                items.push(
                     div()
                         .relative()
                         .flex_none()
@@ -9178,7 +9195,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             format!("Remove {} pictures", many.len()),
                             many.iter().map(|a| a.id.clone()).collect(),
                             cx,
-                        )),
+                        ))
+                        .into_any_element(),
                 );
             }
         }
@@ -9189,7 +9207,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 (Some(f), None) => (model::size_of(f.size), p.ink_3),
                 (None, None) => ("Sending…".to_string(), p.ink_3),
             };
-            row = row.child(
+            items.push(
                 div()
                     .flex_none()
                     .flex()
@@ -9226,10 +9244,157 @@ ACTA_KEY=secret:ACTA_KEY",
                             .tooltip(tip_text(format!("Remove {}", a.name)))
                             .child(Icon::new(IconName::Close).xsmall())
                             .on_click(cx.listener(move |this, _, _, cx| this.unattach(&id, cx))),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
-        Some(row.into_any_element())
+        Some(self.attached_strip(items, cx))
+    }
+
+    /// The attached row's items in a row that scrolls a whole item at a time, so none is
+    /// ever cut at an edge (PLAN.md, "Files and images"): an item that doesn't show whole
+    /// is left out, and an edge with more beyond it fades and has a round ‹ or › that
+    /// steps by an item. The wheel and trackpad step by items too (`model::attached`).
+    fn attached_strip(&mut self, items: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        // Which items showed whole at the last draw: all of them until the row has been
+        // laid out with these items.
+        let whole = self.attached_whole.borrow().clone();
+        let whole = (whole.len() == items.len()).then_some(whole);
+        let shown = |i: usize| whole.as_ref().is_none_or(|w| w[i]);
+        let scrolled = -self.attached_scroll.offset().x.as_f32();
+        let max = self.attached_scroll.max_offset().x.as_f32();
+        let more_before = scrolled > 0.5;
+        let more_after = max - scrolled > 0.5;
+        let strip = div()
+            .id("attached")
+            .w_full()
+            .flex()
+            .items_end()
+            .gap(px(space::S))
+            .overflow_x_scroll()
+            .track_scroll(&self.attached_scroll)
+            .children(items.into_iter().enumerate().map(|(i, item)| {
+                div()
+                    .flex_none()
+                    .when(!shown(i), |d| d.invisible())
+                    .child(item)
+            }));
+        // Catches the wheel over the row before the row's own scrolling does, and, once
+        // the row is laid out, settles it on a whole item and marks which items show.
+        let this = cx.entity().downgrade();
+        let handle = self.attached_scroll.clone();
+        let drawn = self.attached_whole.clone();
+        let catcher = canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, cx| {
+                let Some(layout) = AttachedLayout::of(&handle) else {
+                    return;
+                };
+                let (lefts, max) = (layout.lefts(), layout.max);
+                let scrolled = -handle.offset().x.as_f32();
+                let settled = model::attached::snap(&lefts, max, ATTACHED_FADE, scrolled);
+                if (settled - scrolled).abs() > 0.5 {
+                    handle.set_offset(point(px(-settled), px(0.0)));
+                }
+                let whole =
+                    model::attached::whole(&layout.items, layout.view, max, ATTACHED_FADE, settled);
+                if *drawn.borrow() != whole {
+                    *drawn.borrow_mut() = whole;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+                if max <= 0.5 {
+                    return;
+                }
+                let this = this.clone();
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let d = e.delta.pixel_delta(window.line_height());
+                    let by = if d.x.abs() > d.y.abs() { d.x } else { d.y };
+                    let _ = this.update(cx, |this, cx| {
+                        if e.touch_phase == TouchPhase::Started {
+                            this.attached_wheel.reset();
+                        }
+                        let toward = this.attached_wheel.take(-by.as_f32());
+                        if toward != 0 {
+                            this.step_attached(toward, cx);
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let edge = |toward: i32, cx: &mut Context<Self>| {
+            let (id, icon, tip) = if toward < 0 {
+                ("attached-back", IconName::ChevronLeft, "Back")
+            } else {
+                ("attached-on", IconName::ChevronRight, "More")
+            };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .when(toward < 0, |d| d.left_0())
+                .when(toward > 0, |d| d.right_0())
+                .w(px(ATTACHED_FADE))
+                .flex()
+                .items_center()
+                .when(toward < 0, |d| d.justify_start())
+                .when(toward > 0, |d| d.justify_end())
+                .bg(linear_gradient(
+                    if toward < 0 { 270.0 } else { 90.0 },
+                    linear_color_stop(p.raised.opacity(0.0), 0.0),
+                    linear_color_stop(p.raised, 0.6),
+                ))
+                .child(
+                    div()
+                        .id(id)
+                        .size(px(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(p.raised)
+                        .border_1()
+                        .border_color(p.line)
+                        .text_color(p.ink_3)
+                        .cursor_pointer()
+                        .soft_hover(p.raised, p.hover, Some((p.ink_3, p.ink)))
+                        .tooltip(tip_text(tip.to_string()))
+                        .child(Icon::new(icon).xsmall())
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.step_attached(toward, cx)),
+                        ),
+                )
+        };
+        div()
+            .relative()
+            .w_full()
+            .child(strip)
+            .child(catcher)
+            .when(more_before, |d| d.child(edge(-1, cx)))
+            .when(more_after, |d| d.child(edge(1, cx)))
+            .into_any_element()
+    }
+
+    /// Steps the attached row by one whole item, on (`toward` > 0) or back.
+    fn step_attached(&mut self, toward: i32, cx: &mut Context<Self>) {
+        let Some(layout) = AttachedLayout::of(&self.attached_scroll) else {
+            return;
+        };
+        let (lefts, max) = (layout.lefts(), layout.max);
+        let scrolled = -self.attached_scroll.offset().x.as_f32();
+        let to = model::attached::next(&lefts, max, ATTACHED_FADE, scrolled, toward);
+        if (to - scrolled).abs() > 0.5 {
+            self.attached_scroll.set_offset(point(px(-to), px(0.0)));
+            cx.notify();
+        }
     }
 
     /// The composer's words, with its pieces drawn as the sent message draws them: a
@@ -21478,6 +21643,41 @@ const OLDER_WITHIN: usize = 8;
 /// The place a picture attached in the composer takes, at most.
 const COMPOSER_PICTURE_W: f32 = 200.0;
 const COMPOSER_PICTURE_H: f32 = 96.0;
+
+/// How wide the fade is at an edge of the composer's attached row with more beyond it,
+/// with its ‹ or › in it: no item shows under it (`model::attached`).
+const ATTACHED_FADE: f32 = 32.0;
+
+/// The attached row as last laid out.
+struct AttachedLayout {
+    /// Each item's left and right edges, from the first's left.
+    items: Vec<(f32, f32)>,
+    /// How wide the row shows.
+    view: f32,
+    /// How far it scrolls at most.
+    max: f32,
+}
+
+impl AttachedLayout {
+    /// The row's layout from its handle: None before it has been laid out.
+    fn of(handle: &ScrollHandle) -> Option<Self> {
+        let first = handle.bounds_for_item(0)?.left().as_f32();
+        let items = (0..handle.children_count())
+            .filter_map(|i| handle.bounds_for_item(i))
+            .map(|b| (b.left().as_f32() - first, b.right().as_f32() - first))
+            .collect();
+        Some(Self {
+            items,
+            view: handle.bounds().size.width.as_f32(),
+            max: handle.max_offset().x.as_f32(),
+        })
+    }
+
+    /// Each item's left edge.
+    fn lefts(&self) -> Vec<f32> {
+        self.items.iter().map(|i| i.0).collect()
+    }
+}
 /// How wide a link's preview under the pointer is.
 const LINK_TIP_W: f32 = 280.0;
 
