@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 pub mod acta;
+pub mod attached;
 pub mod context;
 pub mod draft_card;
 pub mod drafts;
@@ -1761,6 +1762,8 @@ pub struct RoutineRun {
     pub printed: String,
     pub chosen: String,
     pub script: bool,
+    /// Whether it ended quiet, with no post, while its answer reads like a report.
+    pub unposted: bool,
 }
 
 /// A routine's script run as a test (protocol.md, `routine.test`): how it would have
@@ -1852,6 +1855,7 @@ impl RoutineRun {
             printed: s(v, "printed"),
             chosen: s(v, "chosen"),
             script: v.get("script").and_then(Value::as_bool).unwrap_or(false),
+            unposted: v.get("unposted").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
@@ -16221,6 +16225,14 @@ mod tests {
             run(json!({"run": "run_3", "status": "done", "posted": ["26.4 is out."]})).pill(),
             "Posted"
         );
+        let unposted = run(
+            json!({"run": "run_4", "status": "quiet", "said": "# Digest\nTwo joined.", "unposted": true}),
+        );
+        assert_eq!(
+            (unposted.pill(), unposted.mark(), unposted.unposted),
+            ("Quiet", RunMark::Quiet, true)
+        );
+        assert!(!run(json!({"run": "run_5", "status": "quiet"})).unposted);
     }
 
     #[test]

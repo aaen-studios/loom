@@ -1209,7 +1209,14 @@ impl Loom {
                     .w(px(9.0))
                     .h(px(22.0))
                     .rounded(px(3.0))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
                     .bg(self.run_tint(r.mark()))
+                    .when(r.unposted, |d| {
+                        d.child(div().w_full().h(px(5.0)).flex_none().bg(p.warn))
+                    })
                     .cursor_pointer()
                     .when(picked, |d| d.border_2().border_color(p.ink))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1238,6 +1245,16 @@ impl Loom {
                     .child(word),
             );
         }
+        legend = legend.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(size::CAPTION))
+                .text_color(p.ink_3)
+                .child(Icon::new(Ico::CircleAlert).xsmall().text_color(p.warn))
+                .child("Wrote a report, didn't post it"),
+        );
         let mut rows = vec![div()
             .px(px(space::L))
             .py(px(space::M))
@@ -1281,6 +1298,14 @@ impl Loom {
                         .text_color(tint)
                         .child(r.pill()),
                 )
+                .when(r.unposted, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .ml(px(-space::S))
+                            .child(Icon::new(Ico::CircleAlert).xsmall().text_color(p.warn)),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()

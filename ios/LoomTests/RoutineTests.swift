@@ -395,6 +395,9 @@ import Testing
         #expect(RoutineRun(["status": "skipped", "at": 1, "ended": 2]).took.isEmpty)
         #expect(RoutineRun(["status": "cancelled"]).pill == "Stopped")
         #expect(RoutineRun(["status": "done", "at": 1, "ended": 3_780_001]).took == "1 h 3 min")
+        let unposted = RoutineRun(["run": "rr_5", "status": "quiet", "said": "# Digest\nTwo joined.", "unposted": true])
+        #expect(unposted.unposted && unposted.mark == .quiet && unposted.pill == "Quiet")
+        #expect(!quiet.unposted)
     }
 
     @Test func aRoutinesRunsAreAskedForWhileItsPageIsOpen() throws {
