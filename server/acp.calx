@@ -489,6 +489,52 @@ pub fn parent_of(update: Json) -> String? {
     return if id.len() > 0 { some(id) } else { none }
 }
 
+// The MCP tool a tool call or a permission request is for, as its program
+// words it: its server, the tool and the arguments it's given. Claude's
+// adapter names it `mcp__server__tool` (in `_meta.claudeCode.toolName` and
+// the title) with the arguments as rawInput; Codex titles it
+// `Tool: server/tool` with rawInput `{server, tool, arguments}`; and the
+// titles steps.mcp_parts reads, `server: tool` and `server - tool (MCP)`.
+// None for a call that isn't one.
+pub fn mcp_call(call: Json) -> (String, String, Json)? {
+    let input = at(call.copy(), "rawInput")
+    let wrapped = at(input.copy(), "arguments")
+    if let Json.Object(_) = wrapped {
+        let server = str_at(input.copy(), "server") ?? String()
+        let tool = str_at(input.copy(), "tool") ?? String()
+        if server.len() > 0 and tool.len() > 0 { return some((server, tool, wrapped)) }
+    }
+    let args = if let Json.Object(_) = input { input } else { Obj.new().done() }
+    for named in [tool_name(call.copy()), str_at(call.copy(), "title") ?? String()] {
+        let t = named.trim().copy()
+        if t.starts_with("Tool: ") {
+            if let (server, tool) = t[6..].trim().split_once("/") {
+                if server.len() > 0 and tool.len() > 0 and not server.contains(" ") and not tool.contains(" ") { return some((server.copy(), tool.copy(), args.copy())) }
+            }
+            continue
+        }
+        if let (server, tool) = steps.mcp_parts(named.copy()) { return some((server, tool, args.copy())) }
+    }
+    return none
+}
+
+@test
+fn an_mcp_tool_call_is_read_as_each_program_words_it() {
+    let email = Obj.new().s("to", String("a@example.com")).s("subject", String("Hi")).done()
+    let claude = Obj.new().s("title", String("mcp__gmail__send_email")).j("_meta", Obj.new().j("claudeCode", Obj.new().s("toolName", String("mcp__gmail__send_email")).done()).done()).j("rawInput", email.copy()).done()
+    let (s, t, a) = mcp_call(claude) ?? (String(), String(), Json.Null)
+    assert(s == "gmail" and t == "send_email" and a == email)
+    let codex = Obj.new().s("title", String("Tool: gmail/send_email")).j("rawInput", Obj.new().s("server", String("gmail")).s("tool", String("send_email")).j("arguments", email.copy()).done()).done()
+    let (cs, ct, ca) = mcp_call(codex) ?? (String(), String(), Json.Null)
+    assert(cs == "gmail" and ct == "send_email" and ca == email)
+    let gemini = Obj.new().s("title", String("gmail: send_email")).j("rawInput", email.copy()).done()
+    assert(mcp_call(gemini) != none)
+    let titled = Obj.new().s("title", String("Tool: gmail/send_email")).j("rawInput", email.copy()).done()
+    let (ts, tt, _) = mcp_call(titled) ?? (String(), String(), Json.Null)
+    assert(ts == "gmail" and tt == "send_email")
+    assert(mcp_call(Obj.new().s("title", String("Run ls")).s("kind", String("execute")).j("rawInput", Obj.new().s("command", String("ls")).done()).done()) == none)
+}
+
 @test
 fn a_subagents_update_names_the_call_that_started_it() {
     let meta = Obj.new().j("claudeCode", Obj.new().s("parentToolUseId", String("toolu_1")).done()).done()

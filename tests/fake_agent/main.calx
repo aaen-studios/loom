@@ -53,6 +53,9 @@ module tests.fake_agent.main
 //                         permission first, with JSON as its rawInput, its
 //                         locations from the JSON's "path", and its title from its
 //                         "title" (or KIND); says "allowed" or "denied"
+//     /askmcp NAME JSON   a call of the MCP tool NAME (mcp__server__tool) as
+//                         Claude's adapter asks about one: titled NAME, kind other,
+//                         with JSON as its rawInput; says "allowed" or "denied"
 //     /slow MS            waits MS between chunks from here on
 //     /sleep MS           waits MS, or until the turn is cancelled
 //     /nap MS             the same, but plays other sessions' prompts meanwhile, as a
@@ -202,6 +205,7 @@ pub enum Step {
     ToolOut(String, String)    // a title, and what the call gives back
     Ask(String, String)
     Act(String, String)    // a kind, and the rawInput as JSON
+    AskMcp(String, String)    // the MCP tool, mcp__server__tool, and the rawInput as JSON
     Shell(String)    // the rawInput as JSON
     Use(String, String)    // the tool's name, and the rawInput as JSON
     Stream(String, String)    // the same, its input streamed as Claude's adapter streams it
@@ -279,6 +283,9 @@ pub fn script(text: String) -> List<Step> {
         } else if word == "/act" {
             let (kind, input) = split_word(rest.copy())
             steps.push(Step.Act(kind, if input.len() > 0 { input } else { String(#"{}"#) }))
+        } else if word == "/askmcp" {
+            let (tool, input) = split_word(rest.copy())
+            steps.push(Step.AskMcp(tool, if input.len() > 0 { input } else { String(#"{}"#) }))
         } else if word == "/selfprompt" {
             steps.push(Step.SelfPrompt)
         } else if word == "/subagent" {
@@ -1313,6 +1320,29 @@ impl Agent {
                     let title = (raw.get(String("title")) ?? Json.Null).as_str() ?? kind.copy()
                     let tool = a.tool_call(session.copy(), kind.copy(), title.copy())
                     let said = match a.ask(session.copy(), tool.copy(), kind.copy(), title, raw) {
+                        some(true) => {
+                            tool_update(session.copy(), tool, "completed", String("ran"))
+                            "allowed"
+                        },
+                        some(false) => {
+                            tool_update(session.copy(), tool, "failed", String("denied"))
+                            "denied"
+                        },
+                        none => {
+                            tool_update(session.copy(), tool, "failed", String("cancelled"))
+                            reason = String("cancelled")
+                            "cancelled"
+                        },
+                    }
+                    chunk(session.copy(), "agent_message_chunk", String(said))
+                },
+                Step.AskMcp(name, input) => {
+                    let raw = match parse(input.copy()) {
+                        ok(j) => j,
+                        err(_) => Json.Null,
+                    }
+                    let tool = a.tool_call(session.copy(), String("other"), name.copy())
+                    let said = match a.ask(session.copy(), tool.copy(), String("other"), name, raw) {
                         some(true) => {
                             tool_update(session.copy(), tool, "completed", String("ran"))
                             "allowed"

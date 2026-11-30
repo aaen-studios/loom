@@ -17703,7 +17703,12 @@ impl Instance {
         let run = run_id.copy()
         let title = acp.tool_title(tool_call.copy())
         // The person's rules on what it touches come first: deny, then ask, then allow.
-        let touched = rules.of_tool_call(tool_call.copy(), kind.copy(), i.agent_folder(user.copy(), agent))
+        var touched = rules.of_tool_call(tool_call.copy(), kind.copy(), i.agent_folder(user.copy(), agent))
+        let mcp = acp.mcp_call(tool_call.copy())
+        if touched.tool == none {
+            if let (s, t, _) = mcp.copy() { touched.tool = some("{s}.{t}") }
+        }
+        let writes = touched.effect == "write"
         let risky = rules.risky(kind.copy(), touched.command.copy() ?? String(), Json.Null)
         let v = try i.judge(user.copy(), p.agent.copy(), run.copy(), touched)
         if v.then == "deny" {
@@ -17715,6 +17720,25 @@ impl Instance {
             i.log_verdict(user.copy(), p.agent.copy(), v.copy(), title)
             try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", false).b("always", false).s("by", String("rule")).s("rule", rule_id).s("why", v.why).done())
             return
+        }
+        // A call to one of the person's send tools (PLAN.md, "Drafts") goes on a
+        // draft card at the end of the reply, as a Code Mode script's does: the
+        // program's call is refused, and loom sends it as the person if they say
+        // Send. Only a rule that allows the tool lets the program send it itself.
+        if v.then != "allow" and writes {
+            if let (server, tool, args) = mcp {
+                if server != "loom" and i.sends(user.copy(), server.copy(), tool.copy(), args.copy(), List<String>(), String()) {
+                    let (id, why) = try i.put_draft(user.copy(), run.copy(), server.copy(), tool.copy(), args, List<String>(), String(), String(), String())
+                    if why.len() == 0 {
+                        let option = acp.pick_option(options, false, false) ?? String("reject_once")
+                        p.to.send(Out.Send(acp.respond(rpc, Obj.new().j("outcome", Obj.new().s("outcome", String("selected")).s("optionId", option).done()).done())))
+                        if let act = i.tool_actions.remove(call.copy()) { i.settle(act, String("refused"), "Put on a draft card, {id}, for your person to send, edit or reject.") }
+                        i.log(user.copy(), p.agent.copy(), "tool", "Put {server}: {tool} on a draft card, {id}", p.agent.copy())
+                        try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", false).b("always", false).s("by", String("draft")).s("card", id).done())
+                        return
+                    }
+                }
+            }
         }
         if v.then == "allow" or (v.then != "ask" and acp.allows(mode, kind.copy())) {
             let option = acp.pick_option(options, true, false) ?? String("allow_once")
