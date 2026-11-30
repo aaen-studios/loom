@@ -572,7 +572,7 @@ mod tests {
         let s = m.switcher("budget");
         let msgs = &s.iter().find(|s| s.group == Group::Messages).unwrap().rows;
         assert_eq!(msgs[0].title, "the budget for May");
-        assert_eq!(msgs[0].marks, [4..10]);
+        assert_eq!(msgs[0].marks, vec![Range { start: 4, end: 10 }]);
         assert_eq!(msgs[0].line, "Juniper");
         assert_eq!(msgs[1].line, "You, to Hermes");
         assert_eq!(
