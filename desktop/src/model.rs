@@ -961,6 +961,71 @@ pub struct Summary {
     pub routines: i64,
     pub tokens_today: i64,
     pub tokens_month: i64,
+    /// This month's tokens on each model (`models_month`), most first.
+    pub models: Vec<ModelTokens>,
+}
+
+/// This month's tokens on one model, as `agent.summary` names it: `model` is its
+/// program's value, or "" for turns from before models were kept ("Earlier").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelTokens {
+    pub model: String,
+    pub name: String,
+    pub tokens: i64,
+    pub fallback: bool,
+}
+
+/// One model's part of the Tokens bar under an agent's Tokens row: its name, its
+/// tokens, its share of the bar (0 to 1) and its colour, a thread colour's name, or
+/// "warn" for a model its chats were moved onto.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelShare {
+    pub name: String,
+    pub tokens: i64,
+    pub share: f32,
+    pub color: &'static str,
+}
+
+/// The thread colours the bar gives models in turn, most used first.
+const MODEL_COLORS: [&str; 8] = [
+    "periwinkle",
+    "mint",
+    "pink",
+    "sky",
+    "lavender",
+    "teal",
+    "gold",
+    "plum",
+];
+
+/// The Tokens bar's parts, most used first, or none while this month's tokens are on
+/// one model or none (LOO-465).
+pub fn model_split(models: &[ModelTokens]) -> Vec<ModelShare> {
+    let mut used: Vec<&ModelTokens> = models.iter().filter(|m| m.tokens > 0).collect();
+    if used.len() < 2 {
+        return Vec::new();
+    }
+    used.sort_by_key(|m| std::cmp::Reverse(m.tokens));
+    let total: i64 = used.iter().map(|m| m.tokens).sum();
+    let mut next = 0;
+    used.into_iter()
+        .map(|m| {
+            let color = if m.fallback {
+                "warn"
+            } else if m.model.is_empty() {
+                "grey"
+            } else {
+                next += 1;
+                MODEL_COLORS[(next - 1) % MODEL_COLORS.len()]
+            };
+            ModelShare {
+                name: m.name.clone(),
+                tokens: m.tokens,
+                share: m.tokens as f32 / total as f32,
+                color,
+            }
+        })
+        .collect()
 }
 
 /// A count of tokens as the panel shows it: "850", "12.4k", "1.2M".
@@ -9847,6 +9912,36 @@ impl Model {
                     routines: n("routines"),
                     tokens_today: n("tokens_today"),
                     tokens_month: n("tokens_month"),
+                    models: v
+                        .get("models_month")
+                        .and_then(Value::as_array)
+                        .map(|ms| {
+                            ms.iter()
+                                .map(|m| {
+                                    let model = s(m, "model");
+                                    // The instance names each; one from before it did,
+                                    // by its value, and "" as Earlier.
+                                    let name = match s(m, "name") {
+                                        n if !n.is_empty() => n,
+                                        _ if model.is_empty() => "Earlier".to_string(),
+                                        _ => model.clone(),
+                                    };
+                                    ModelTokens {
+                                        model,
+                                        name,
+                                        tokens: m
+                                            .get("tokens")
+                                            .and_then(Value::as_i64)
+                                            .unwrap_or(0),
+                                        fallback: m
+                                            .get("fallback")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false),
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 }
             });
         } else if id.starts_with("app.revisions") {
@@ -18448,6 +18543,54 @@ mod tests {
         assert!(m.set_drawing(&[(1.0, 2.0); 3]).is_none());
         let f = m.set_drawing(&[(1.0, 2.0); 9]).unwrap();
         assert_eq!(f["args"]["drawing"][8], json!([1.0, 2.0]));
+    }
+
+    #[test]
+    fn the_tokens_bar_splits_the_month_by_model() {
+        let mut m = Model::new();
+        m.select(Some("a_1".into()));
+        let asked = m.edit_agent();
+        m.result(
+            &json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": {
+            "tokens_today": 12400, "tokens_month": 1_860_000, "models_month": [
+                {"model": "default", "name": "Opus 5.5", "tokens": 1_620_000, "fallback": false},
+                {"model": "", "name": "Earlier", "tokens": 28_000, "fallback": false},
+                {"model": "sonnet", "name": "Sonnet 5.5", "tokens": 212_000, "fallback": true},
+                {"model": "claude-haiku-5-5", "tokens": 50_000}]}}),
+        );
+        let s = m.summary.clone().unwrap();
+        let split = model_split(&s.models);
+        let names: Vec<&str> = split.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Opus 5.5", "Sonnet 5.5", "claude-haiku-5-5", "Earlier"]
+        );
+        let colors: Vec<&str> = split.iter().map(|p| p.color).collect();
+        assert_eq!(colors, ["periwinkle", "warn", "mint", "grey"]);
+        let total = 1_620_000.0 + 212_000.0 + 50_000.0 + 28_000.0;
+        assert!((split[0].share - 1_620_000.0 / total).abs() < 1e-6);
+        assert!((split.iter().map(|p| p.share).sum::<f32>() - 1.0).abs() < 1e-5);
+        assert_eq!(tokens_text(split[1].tokens), "212.0k");
+        // "" with no name is Earlier.
+        let old = |v: Value| {
+            let mut m = Model::new();
+            m.select(Some("a_1".into()));
+            let asked = m.edit_agent();
+            m.result(&json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": v}));
+            m.summary.unwrap().models
+        };
+        let kept =
+            old(json!({"models_month": [{"model": "", "tokens": 5}, {"model": "x", "tokens": 9}]}));
+        assert_eq!(kept[0].name, "Earlier");
+        // Hidden with one model, or none.
+        let one =
+            old(json!({"models_month": [{"model": "default", "name": "Opus 5.5", "tokens": 900}]}));
+        assert!(model_split(&one).is_empty());
+        assert!(model_split(&old(json!({}))).is_empty());
+        let unused = old(
+            json!({"models_month": [{"model": "a", "tokens": 900}, {"model": "b", "tokens": 0}]}),
+        );
+        assert!(model_split(&unused).is_empty());
     }
 
     #[test]

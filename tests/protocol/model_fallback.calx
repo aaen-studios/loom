@@ -146,6 +146,13 @@ fn run(i: Instance) ! Error {
     let summary = try app.cmd("q_11", "agent.summary", Obj.new().s("agent", agent).done())
     let models = at(at(summary, "value"), "models_month")
     try check("{models}".contains(#""model":"claude-sonnet-5-5","tokens":40"#), "agent.summary counts this month's tokens by the model each turn ended on")
+    var named = false
+    if let Json.Array(list) = models {
+        for m in list {
+            if str_at(m.copy(), "model") == some(String("claude-sonnet-5-5")) { named = str_at(m.copy(), "name") == some(String("Sonnet 5.5")) and at(m.copy(), "fallback") == Json.Bool(true) }
+        }
+    }
+    try check(named, "each model is named, and one its chats were moved onto is a fallback")
     app.close()
 }
 

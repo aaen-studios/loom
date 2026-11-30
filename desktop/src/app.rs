@@ -13053,6 +13053,57 @@ ACTA_KEY=secret:ACTA_KEY",
             })
     }
 
+    /// This month's tokens split by model, under the Tokens row: one thin bar, and a
+    /// legend of each model's colour, name and tokens. A fallback takes the warn colour.
+    fn models_bar(&self, split: &[model::ModelShare]) -> Stateful<Div> {
+        let p = self.p;
+        let color = |c: &str| {
+            if c == "warn" {
+                p.warn
+            } else {
+                thread::color(c, p.dark)
+            }
+        };
+        let mut bar = div()
+            .flex()
+            .h(px(6.0))
+            .w_full()
+            .rounded(px(3.0))
+            .overflow_hidden()
+            .bg(p.raised_2)
+            .border_1()
+            .border_color(p.line);
+        let mut legend = div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(space::M + 2.0))
+            .gap_y(px(space::XS))
+            .text_size(px(size::CAPTION))
+            .text_color(p.ink_3);
+        for part in split {
+            let c = color(part.color);
+            bar = bar.child(div().h_full().flex_none().w(relative(part.share)).bg(c));
+            legend = legend.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(div().flex_none().size(px(8.0)).rounded(px(2.0)).bg(c))
+                    .child(format!("{} {}", part.name, model::tokens_text(part.tokens))),
+            );
+        }
+        div()
+            .id("edit-usage-models")
+            .flex()
+            .flex_col()
+            .gap(px(7.0))
+            .px(px(space::S))
+            .pt(px(2.0))
+            .pb(px(space::S))
+            .child(bar)
+            .child(legend)
+    }
+
     /// A choice in a row of them, filled when it's the one on, and saying so beside the
     /// person's default.
     fn chip(
@@ -14088,6 +14139,13 @@ ACTA_KEY=secret:ACTA_KEY",
             false,
             |_, _, _| {},
         );
+        // Under it, this month's tokens split by model, with a legend; only once
+        // there's more than one (LOO-465).
+        let split = summary
+            .as_ref()
+            .map(|s| model::model_split(&s.models))
+            .unwrap_or_default();
+        let by_model = (!split.is_empty()).then(|| self.models_bar(&split));
         // The open chat: the brain it runs on, to move it to another, which starts with
         // loom's summary of it, and Start fresh, which asks for a second click.
         let on = self.model.chat_program().unwrap_or_default();
@@ -14209,10 +14267,15 @@ ACTA_KEY=secret:ACTA_KEY",
                     .child(div().mx(px(-space::L)).child(scripts))
                     .child(group("Does"))
                     .child(rows(
-                        [vec![activity, routines], wasted, vec![usage]]
-                            .into_iter()
-                            .flatten()
-                            .collect(),
+                        [
+                            vec![activity, routines],
+                            wasted,
+                            vec![usage],
+                            by_model.into_iter().collect(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                     ))
                     .when_some(following, |d, list| d.child(self.field("Following", list)))
                     .child(group("Runs"))
