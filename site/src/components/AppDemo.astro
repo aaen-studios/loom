@@ -1949,9 +1949,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	/* A page an agent made (app.rs, file_view): across the message, as tall as the page says
 	   it is (demo.ts), with no frame, title or buttons. It starts as tall as the page is, at
 	   any width, as the app keeps its place from its picture: a page only says its height
-	   once it draws, as it scrolls into view, and it shouldn't jump then (LOO-481). */
+	   once it draws, as it scrolls into view, and it shouldn't jump then (LOO-481). It's
+	   hidden until it has said it, once it's ready, so it's never seen at another (LOO-482). */
 	.agent-page {
 		display: block;
+		visibility: hidden;
 		width: 100%;
 		height: 283px;
 		margin-top: 12px;

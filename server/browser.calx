@@ -47,6 +47,9 @@ pub const IDLE_MINUTES: i64 = 5
 // How long one DevTools call may take, and how long a page may take to load.
 const CALL_MS: i64 = 30000
 const LOAD_MS: i64 = 15000
+// How long a picture of a whole page waits for it to be ready, at most: a little past
+// the most design/page.js waits itself.
+const READY_MS: i64 = 3000
 // How long the browser may take to start: a cold start on a slow machine, as a
 // CI runner, can take well past 20 s.
 const LAUNCH_MS: i64 = 60000
@@ -1344,6 +1347,10 @@ impl Worker {
         _ = try t.call(String("Emulation.setEmulatedMedia"), Obj.new().j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
         let tree = try t.call(String("Page.getFrameTree"), Obj.new().done())
         let frame = str_at(at(at(tree, "frameTree"), "frame"), "id") ?? String()
+        // A tab in the background draws no frames, or only now and then, and runs its
+        // timers late: a picture waits for a frame, seconds or past CALL_MS, and a page
+        // that fills in just after it loads does so only then. In front, both are at once.
+        _ = try t.call(String("Page.bringToFront"), Obj.new().done())
         _ = try t.call(String("Page.setDocumentContent"), Obj.new().s("frameId", frame).s("html", html).done())
         t.settle()
         var shot_args = Obj.new().s("format", String("jpeg")).i("quality", 80)
@@ -1351,6 +1358,18 @@ impl Worker {
         var tall_css = height
         var wide_css = width
         if full_page {
+            // A page with loom's theme says when it's drawn as it will stay: loaded,
+            // with its pictures and fonts, and nothing in it changing (design/page.js).
+            // Its picture waits for that, so the place the apps keep from it is the
+            // page's (LOO-482).
+            let until = now() + READY_MS
+            while now() < until {
+                match t.call(String("Runtime.evaluate"), Obj.new().s("expression", String("window.__loom_ready ? window.__loom_ready() : true")).b("returnByValue", true).done()) {
+                    ok(r) => if at(at(r, "result"), "value") != Json.Bool(false) { break },
+                    err(_) => break,
+                }
+                unsafe { sleep(50000000) }
+            }
             let metrics = try t.call(String("Page.getLayoutMetrics"), Obj.new().done())
             var tall = (at(at(metrics, "cssContentSize"), "height").as_f64() ?? f64.nearest(height)).max(f64.nearest(height))
             // A page with loom's theme says how big it is (design/page.js): as tall as all
@@ -1371,9 +1390,6 @@ impl Worker {
             tall_css = i64.saturate(tall)
             size = "{wide_css} × {tall_css}, the whole page, in the {scheme}"
         }
-        // A tab in the background draws no frames, or only now and then, and a picture
-        // waits for one: seconds, or past CALL_MS. In front, it draws at once.
-        _ = try t.call(String("Page.bringToFront"), Obj.new().done())
         let shot = try t.call(String("Page.captureScreenshot"), shot_args.done())
         t.sock.close()
         let image = Obj.new().s("type", String("image")).s("data", str_at(shot, "data") ?? String()).s("mimeType", String("image/jpeg")).done()

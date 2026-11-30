@@ -133,6 +133,71 @@ struct Pages {
     waking: Option<Instant>,
     /// Whether the window has drawn since the last `sync`.
     drew: bool,
+    /// How big each page was once ready, by its file and the width it was laid out at
+    /// (`known_key`), kept on disk (KNOWN_FILE) so a page seen before takes its place at
+    /// once, with no picture's size to leave (LOO-482); read from there on first use.
+    known: Option<HashMap<String, PageSize>>,
+}
+
+/// Where `Pages::known` is kept in the app's data folder.
+const KNOWN_FILE: &str = "page-sizes.json";
+/// How many sizes it keeps; past that it starts again from the newest.
+const KNOWN_MOST: usize = 4000;
+
+/// The key a page's size is known by: its file and the width it was laid out at, to the
+/// pixel.
+fn known_key(file: &str, laid: f32) -> String {
+    format!("{file}@{}", laid.round() as i64)
+}
+
+impl Pages {
+    fn known(&mut self) -> &mut HashMap<String, PageSize> {
+        self.known.get_or_insert_with(|| {
+            if cfg!(test) {
+                return HashMap::new();
+            }
+            let path = std::path::Path::new(&crate::app::data_dir()).join(KNOWN_FILE);
+            std::fs::read(path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<HashMap<String, [f32; 3]>>(&b).ok())
+                .map(|m| {
+                    m.into_iter()
+                        .map(|(k, [tall, laid, wide])| (k, PageSize { tall, laid, wide }))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+    }
+
+    /// Keeps that the page `file` laid out `s.laid` wide was `s`, on disk too, away from
+    /// the window's thread.
+    fn know(&mut self, file: &str, s: PageSize) {
+        let known = self.known();
+        if known.get(&known_key(file, s.laid)) == Some(&s) {
+            return;
+        }
+        if known.len() >= KNOWN_MOST {
+            known.clear();
+        }
+        known.insert(known_key(file, s.laid), s);
+        if cfg!(test) {
+            return;
+        }
+        let all: HashMap<&String, [f32; 3]> = known
+            .iter()
+            .map(|(k, s)| (k, [s.tall, s.laid, s.wide]))
+            .collect();
+        let Ok(bytes) = serde_json::to_vec(&all) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let dir = std::path::PathBuf::from(crate::app::data_dir());
+            let part = dir.join(format!("{KNOWN_FILE}.part"));
+            if std::fs::write(&part, bytes).is_ok() {
+                let _ = std::fs::rename(part, dir.join(KNOWN_FILE));
+            }
+        });
+    }
 }
 
 /// Pictures taken of web views, decoded away from the window's thread, for `sync` to
@@ -190,9 +255,21 @@ pub fn width(key: &str) -> Option<f32> {
     PAGES.with(|p| p.borrow().widths.get(key).copied())
 }
 
-/// How big the page in the place `key` said it is, once it has.
-pub fn size(key: &str) -> Option<PageSize> {
-    PAGES.with(|p| p.borrow().sizes.get(key).copied())
+/// How big the page in the place `key` said it is, once it has; else how big the page
+/// `file` was when it was last ready laid out `laid` wide, here, if it has been.
+pub fn size(key: &str, file: &str, laid: f32) -> Option<PageSize> {
+    PAGES.with(|p| {
+        let mut p = p.borrow_mut();
+        if let Some(s) = p.sizes.get(key) {
+            return Some(*s);
+        }
+        p.known().get(&known_key(file, laid)).copied()
+    })
+}
+
+/// Whether the place `key` couldn't have a web view, so its page is only its picture.
+pub fn refused(key: &str) -> bool {
+    PAGES.with(|p| p.borrow().refused.contains(key))
 }
 
 /// The page in the place `key` as its web view showed it, once it has.
@@ -291,9 +368,13 @@ pub fn painted(
         let moved = old.is_none_or(|o| o.at[0] != at[0] || o.at[1] != at[1]);
         let resized = old.is_some_and(|o| o.at[2] != at[2] || o.at[3] != at[3] || o.wide != wide);
         let showing = p.live.get(key).is_some_and(|l| l.shown.is_some());
+        // A page that kept no place until it was ready (app.rs, page_view) shows as its
+        // place opens, with nothing drawn there before it (LOO-482).
+        let opening = old.is_some_and(|o| o.at[3] <= crate::model::PAGE_UNKNOWN + 0.5)
+            && p.live.get(key).is_some_and(|l| l.measured);
         // A web view that shows stays as its page grows or shrinks: what moves with it
         // isn't the chat scrolling.
-        let keep = showing && resized;
+        let keep = (showing || opening) && resized;
         let since = match old {
             Some(o) if keep || !(moved || resized) => o.since,
             _ => now,
@@ -552,7 +633,7 @@ pub fn sync(dark: bool, covered: bool) -> Wanted {
     });
     for (key, panel) in ask {
         crate::perf::step("page:measure", || {
-            panel.measure(move |s, load| sized(&key, &load, s));
+            panel.measure(move |s, load, ready| sized(&key, &load, s, ready));
         });
     }
     for (key, size, panel) in take {
@@ -593,18 +674,21 @@ fn bgra(png: &[u8]) -> Option<image::RgbaImage> {
 /// The page in the place `key` said how big it is (design/page.js), in CSS pixels, which
 /// are the window's logical ones. Only a size at the width of the place it's in counts:
 /// one from before the web view was put there, or from a width it had before, would size
-/// the place for another layout; and only one from the page it has open (`load`), not
-/// the one it had before it was kept for this one.
-fn sized(key: &str, load: &str, s: PageSize) {
+/// the place for another layout; only one from the page it has open (`load`), not the
+/// one it had before it was kept for this one; and only once it's `ready`, loaded with
+/// its pictures and fonts, so it doesn't show at a size it then leaves (LOO-482). A
+/// page that was ready before keeps its place meanwhile, as it comes back into view.
+fn sized(key: &str, load: &str, s: PageSize, ready: bool) {
     PAGES.with(|p| {
         let mut guard = p.borrow_mut();
         let p = &mut *guard;
         let Some(l) = p.live.get_mut(key) else {
             return;
         };
-        if l.load != load || !fits(l.put, s.laid) {
+        if !ready || l.load != load || !fits(l.put, s.laid) {
             return;
         }
+        let file = l.file.clone();
         let first = !l.measured;
         l.measured = true;
         // It opened in the theme it was made in: the app's now, once it has.
@@ -613,6 +697,7 @@ fn sized(key: &str, load: &str, s: PageSize) {
             l.dark = p.dark;
         }
         let changed = p.sizes.insert(key.to_string(), s) != Some(s);
+        p.know(&file, s);
         if changed || first {
             crate::wake::wake();
         }
@@ -694,7 +779,8 @@ pub fn message(key: &str, m: Message) {
         let n = numbers(&m.args["size"]);
         if let [tall, laid, wide] = n[..] {
             let load = m.args["load"].as_str().unwrap_or("");
-            sized(key, load, PageSize { tall, laid, wide });
+            let ready = m.args["ready"].as_bool().unwrap_or(true);
+            sized(key, load, PageSize { tall, laid, wide }, ready);
         }
         return;
     }
@@ -831,6 +917,22 @@ mod tests {
         // one its place had before (LOO-481).
         assert!(!fits(None, 716.0));
         assert!(!fits(put, 0.0) && !fits(put, 699.0) && !fits(put, 2561.0));
+    }
+
+    #[test]
+    fn a_page_ready_before_keeps_its_size_at_that_width() {
+        let s = PageSize {
+            tall: 512.0,
+            laid: 716.0,
+            wide: 640.0,
+        };
+        PAGES.with(|p| p.borrow_mut().know("page-a", s));
+        // In another place, laid out as wide to the pixel, before its web view has said.
+        assert_eq!(size("m9/0/page-a", "page-a", 716.3), Some(s));
+        // Not at another width, nor another page.
+        assert_eq!(size("m9/0/page-a", "page-a", 600.0), None);
+        assert_eq!(size("m9/0/page-b", "page-b", 716.0), None);
+        assert_eq!(known_key("page-a", 715.6), "page-a@716");
     }
 
     #[test]
