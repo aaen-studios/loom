@@ -32,6 +32,20 @@ fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
     }
 }
 
+// The agent's next reply in `conversation`, from the frames from `mark` on,
+// which may have come already, or those still to come.
+fn reply_since(app: mut Session, mark: usize, conversation: String) -> Json ! Error {
+    var k = mark
+    while k < app.frames.len() {
+        let f = app.frames[k].copy()
+        k += 1
+        if str_at(f.copy(), "t") != some(String("event")) or str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+        let m = at(f, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+    return try reply_in(mut app, conversation)
+}
+
 fn send(app: Session, conversation: String, cid: String, text: String) ! Error {
     try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation).s("text", text).done())
 }
@@ -183,7 +197,7 @@ fn run(i: Instance, sent: String) ! Error {
     let plain_chat = str_at(at(try app.cmd("q_17", "conversation.create", Obj.new().s("agent", plain_agent).done()), "value"), "conversation") ?? String()
     let email = Obj.new().s("to", String("program@example.com")).s("subject", String("From the program")).s("body", String("Hello.")).done()
     let asked = try say_raw(mut app, plain_chat.copy(), "m_9", "/askmcp mcp__mail__send_email {email}")
-    try check(reply_text(asked.copy()).contains("denied"), "the program's own call to the send tool is refused, though its mode would allow it")
+    try check(reply_text(asked.copy()).contains("denied"), "the program's own call to the send tool is refused without asking the person")
     let asked_card = draft_in(asked.copy())
     try check(str_at(asked_card.copy(), "title") == some(String("Draft email")) and "{at(asked_card.copy(), "rows")}".contains("program@example.com") and sent_lines(sent.copy()).len() == 2, "it's a draft card on the reply instead, and nothing went out")
     let asked_id = str_at(asked_card, "id") ?? String()
@@ -192,9 +206,12 @@ fn run(i: Instance, sent: String) ! Error {
     _ = try card_now(mut app, mark, asked_id, "sent")
     let program_sent = sent_lines(sent.copy())
     try check(program_sent.len() == 3 and program_sent[2] == #"{"to":"program@example.com","subject":"From the program","body":"Hello."}"#, "loom sends it as the person")
-    _ = try reply_in(mut app, plain_chat.copy())
-    let other = reply_text(try say_raw(mut app, plain_chat.copy(), "m_10", "/askmcp mcp__mail__echo {Obj.new().s("text", String("x")).done()}"))
-    try check(other.contains("allowed"), "a tool that doesn't send is up to the permission mode, as before")
+    try check(reply_text(try reply_since(mut app, mark, plain_chat.copy())).contains("as you wrote it."), "the agent is woken with what went out")
+    try send(app, plain_chat.copy(), String("m_10"), "/askmcp mcp__mail__echo {Obj.new().s("text", String("x")).done()}")
+    let needed = try app.until("event", "approval.needed", LONG)
+    try check(str_at(needed.copy(), "title") == some(String("mcp__mail__echo")), "a tool that doesn't send is asked about, as before")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(needed, "call") ?? String()).b("allow", true).done())
+    try check(reply_text(try reply_in(mut app, plain_chat.copy())).contains("allowed"), "and goes once the person says yes")
 
     // --- Code Mode: a script's send goes on a card ---
     try check(ok_of(try app.cmd("q_14", "agent.update", Obj.new().s("agent", agent.copy()).j("mcp", Json.Array([Json.Str(String("mail"))])).done())), "the agent has the mail server")
