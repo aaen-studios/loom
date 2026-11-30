@@ -893,6 +893,44 @@ pub fn outcome(status: String, error: String?, mark: String, why: String, posted
     return (String("done"), none)
 }
 
+// How long, in bytes, and in lines with something on them, an answer is when
+// it reads like a report rather than "Nothing new".
+pub const REPORT_BYTES: usize = 600
+pub const REPORT_LINES: usize = 5
+
+// Whether what a run's agent answered reads like a report: long, several lines,
+// or with a heading (a line starting with `#`, or one wholly in `**`). A quiet
+// run whose answer does was meant to post it, and its History says so
+// (`unposted`, PLAN.md, "Routines").
+pub fn reads_like_report(said: String) -> bool {
+    let t = said.trim()
+    if t.len() >= REPORT_BYTES { return true }
+    var lines: usize = 0
+    for l in t.lines() {
+        let line = l.trim()
+        if line.len() == 0 { continue }
+        lines += 1
+        if line.starts_with("#") { return true }
+        if line.len() > 4 and line.starts_with("**") and line.ends_with("**") { return true }
+    }
+    return lines >= REPORT_LINES
+}
+
+@test
+fn a_long_or_headed_answer_reads_like_a_report() {
+    assert(not reads_like_report(String()))
+    assert(not reads_like_report(String("Nothing new since yesterday.")))
+    assert(not reads_like_report(String("No new versions.\n\nChecked 3 servers.")))
+    assert(not reads_like_report(String("**Note** it was slow")))
+    assert(reads_like_report(String("# Nightly digest\nAll quiet.")))
+    assert(reads_like_report(String("**Minecraft digest**\nTwo players joined.")))
+    assert(reads_like_report(String("one\ntwo\nthree\nfour\nfive")))
+    assert(not reads_like_report(String("one\ntwo\n\n\nthree\nfour")))
+    var long = String()
+    for _ in 0..60 { long.push_str("A long line ") }
+    assert(reads_like_report(long))
+}
+
 @test
 fn a_run_is_quiet_unless_it_posts() {
     let none_given: String? = none

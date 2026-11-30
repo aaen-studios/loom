@@ -10918,7 +10918,11 @@ impl Instance {
         let woke = bool_at(kept.copy(), "woke") != some(false)
         let spent = if woke { try i.store.run_tokens(rr.user.copy(), run_id.copy()) } else { 0 }
         try i.store.count_routine_day(rr.user.copy(), rr.routine.copy(), routines.day_of(now()), spent == 0, woke, spent, i64.wrap(posted.len()))
-        try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts)).done()))
+        // Quiet, with no post, while its answer reads like a report: it was
+        // likely meant to post it, so its History marks it (`unposted`).
+        var ran = Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts))
+        if status == "quiet" and routines.reads_like_report(said.copy()) { ran = ran.b("unposted", true) }
+        try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, ran.done()))
         let last = merge(at(r.copy(), "last"), Obj.new().s("status", status.copy()).maybe("error", error.copy()).done())
         // Failures in a row: five turn it off, and its person hears so whether
         // or not it notifies.

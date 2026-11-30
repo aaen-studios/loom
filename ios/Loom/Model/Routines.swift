@@ -577,6 +577,8 @@ struct RoutineRun: Equatable, Sendable, Identifiable {
     /// What its gate or script printed, and what the gate chose for it, in words.
     var printed: String
     var chosen: String
+    /// Whether it ended quiet, with no post, while its answer reads like a report.
+    var unposted: Bool
     var id: String { run }
 
     init(_ v: JSON) {
@@ -592,6 +594,7 @@ struct RoutineRun: Equatable, Sendable, Identifiable {
         gateQuiet = v["status"].text == "quiet" && v["woke"].bool == false
         printed = v["printed"].text
         chosen = v["chosen"].text
+        unposted = v["unposted"].bool ?? false
     }
 
     /// How it ended, for its mark and pill: a run that handed its answer on to its flow
