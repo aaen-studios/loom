@@ -28,7 +28,7 @@ jobs:
   desktop:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         shell: bash
@@ -74,7 +74,7 @@ jobs:
           LOOM_PACK_TEST_SEED: "0000000000000000000000000000000000000000000000000000000000000001"
         run: calx scripts/release.calx pack dist/loom-setup-stub.exe dist/loom.exe "$LOOM_VERSION" dist/loom-setup-dry.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop
           path: dist/
@@ -84,7 +84,7 @@ jobs:
   desktop-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         run: |
@@ -112,7 +112,7 @@ jobs:
           calx scripts/mac.calx dmg build/mac/loom.app dist/loom-mac.dmg
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-macos
           path: dist/
@@ -133,7 +133,7 @@ jobs:
             out: loom-macos
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/calx
 
@@ -157,7 +157,7 @@ jobs:
           if [ -n "${{ matrix.push }}" ]; then cp "build/release/${{ matrix.push }}" dist/; fi
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: server-${{ matrix.os }}
           path: dist/
@@ -167,11 +167,11 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/calx
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -239,7 +239,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and push
         env:
