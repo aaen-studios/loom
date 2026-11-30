@@ -264,7 +264,7 @@ pub fn name_of(title: String, named: String) -> String {
 
 // An MCP tool's server and tool, from a title as agent programs make them:
 // "mcp__acta__get_task", "acta: get_task" or "acta - get_task (MCP)".
-fn mcp_parts(title: String) -> (String, String)? {
+pub fn mcp_parts(title: String) -> (String, String)? {
     var t = title.trim().copy()
     if t.starts_with("mcp__") {
         let (server, tool) = t[5..].split_once("__") else return none

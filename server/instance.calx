@@ -20,7 +20,7 @@ import std.net.{Waker as LoopWaker}
 import std.env.{os, variable}
 import std.process
 import std.path.{parent_dir}
-import std.process.{Confine, confine_supported, current_exe}
+import std.process.{Command, Confine, confine_supported, current_exe}
 import std.signal
 import std.text.utf8.{decode_lossy_unicode}
 import std.time.{DateTime, Timestamp}
@@ -2688,9 +2688,11 @@ const PRIVATE_CANT_RUN: str = "This agent is secluded, and this computer can't k
 const PRIVATE_NOT_ISOLATED: str = "This agent is secluded, but it isn't kept to its own folder, so it doesn't run. Make it secluded again to give it a sandbox of its own, or make it normal."
 
 // The name of the confinement `user`'s secluded agent `agent` runs in on a desktop,
-// and of its gate's local socket.
-fn confined_name(user: String, agent: String) -> String {
-    return "loom-{user}-{agent}"
+// and of its gate's local socket, for the instance whose data is in `data`. The
+// name is the computer's, so two instances on it, each with an agent a_1 of its
+// user u_1, don't share one (LOO-487).
+fn confined_name(data: String, user: String, agent: String) -> String {
+    return "loom-{bytes.hex(sha256(data.to_bytes()))[..8]}-{user}-{agent}"
 }
 
 // Whether `p` is one of the system's own folders, which every confined program
@@ -2752,7 +2754,9 @@ fn confined_env(folder: String) -> Json {
 
 @test
 fn a_confined_agent_is_at_home_in_its_folder() {
-    assert(confined_name(String("u_1"), String("a_2")) == "loom-u_1-a_2")
+    let a = confined_name(String("/d"), String("u_1"), String("a_2"))
+    assert(a.starts_with("loom-") and a.ends_with("-u_1-a_2") and a.len() == 21)
+    assert(confined_name(String("/e"), String("u_1"), String("a_2")) != a)
     let e = confined_env(String("/d/private/u_1/a_2"))
     assert(str_at(e.copy(), "HOME") == some(String("/d/private/u_1/a_2")) and str_at(e.copy(), "USERPROFILE") == some(String("/d/private/u_1/a_2")) and str_at(e, "TEMP") == some(String("/d/private/u_1/a_2/.tmp")))
 }
@@ -3243,12 +3247,21 @@ impl Instance {
         }
     }
 
+    // The name of `user`'s secluded agent `agent`'s confinement, and its gate's.
+    fn confinement(i: Instance, user: String, agent: String) -> String {
+        let data = match fs.absolute(i.data.copy()) {
+            ok(d) => d,
+            err(_) => i.data.copy(),
+        }
+        return confined_name(data, user, agent)
+    }
+
     // The confinement `user`'s secluded agent `agent` runs in, in `folder`: it reads
     // and writes its folder, reads the agent programs, its program and loom mcp
     // where they're not the system's own, and Deno, and has the internet. Its gate
     // is started first, so loom mcp reaches loom's tools.
     fn jail_for(i: mut Instance, user: String, agent: String, folder: String) -> (Confine, String) ! Error {
-        let name = confined_name(user.copy(), agent.copy())
+        let name = i.confinement(user.copy(), agent.copy())
         try fs.make_dir_all(folder.copy())
         try fs.make_dir_all("{folder}/.tmp")
         let acp_folder = "{i.data}/acp"
@@ -3285,7 +3298,7 @@ impl Instance {
     // Takes back what `user`'s agent `agent` was given to run confined, once nothing
     // runs in it: its gate, and its confinement. Nothing, if it had none.
     fn unconfine(i: mut Instance, user: String, agent: String) {
-        let name = confined_name(user, agent)
+        let name = i.confinement(user, agent)
         if let (t, stop) = i.local_gates.remove(name.copy()) {
             var s = stop
             s.send(true)
@@ -6186,7 +6199,8 @@ impl Instance {
     // `loom mcp` for an agent's ACP session, with a token for that agent in
     // that conversation, so a tool call finds the run that made it. In a
     // sandbox, it's the image's `loom`, reaching the instance through the gate.
-    fn mcp_servers(i: mut Instance, user: String, agent: String, conversation: String, http: bool, boxed: bool) -> Json {
+    // `routine`: for a routine's run, or a step of its flow.
+    fn mcp_servers(i: mut Instance, user: String, agent: String, conversation: String, http: bool, boxed: bool, routine: bool) -> Json {
         var token = String()
         for (t, g) in i.grants {
             if g.user == user and g.agent == agent and g.conversation == conversation { token = t.copy() }
@@ -6206,7 +6220,7 @@ impl Instance {
         }
         // A secluded agent confined on a desktop reaches the instance through a gate of
         // its own, on a local socket only its confinement reaches (LOO-462).
-        if not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true) { base = "local://{confined_name(user.copy(), agent.copy())}" }
+        if not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true) { base = "local://{i.confinement(user.copy(), agent.copy())}" }
         if boxed {
             if let b = i.boxes {
                 // The gate, or in a sandbox closed to the network, its egress.
@@ -6220,6 +6234,9 @@ impl Instance {
         let code_mode = bool_at(wanted.copy(), "code_mode") ?? true
         var env: List<Json> = [Obj.new().s("name", String("LOOM_URL")).s("value", base).done(), Obj.new().s("name", String("LOOM_MCP_TOKEN")).s("value", token).done()]
         if code_mode { env.push(Obj.new().s("name", String("LOOM_CODE_MODE")).s("value", String("1")).done()) }
+        // A routine's run, in a session of its own, has the tools that say how
+        // it went directly beside Code Mode's (LOO-384).
+        if code_mode and routine { env.push(Obj.new().s("name", String("LOOM_ROUTINE")).s("value", String("1")).done()) }
         let loom = Obj.new().s("name", String("loom")).s("command", exe).j("args", Json.Array([Json.Str(String("mcp"))])).j("env", Json.Array(env)).done()
         if code_mode { return Json.Array([loom]) }
         var out: List<Json> = [loom]
@@ -10253,8 +10270,10 @@ impl Instance {
     }
 
     // Runs the store has running that the loop no longer does: those an update
-    // stopped for a restart that didn't come. Each is cancelled, as stopped, and a
-    // task whose turn it was carries on, as it does after a restart.
+    // stopped for a restart that didn't come. Each is cancelled, as stopped, and
+    // what waited on it goes on as after a restart: a task whose turn it was
+    // carries on, a flow's step goes again, a routine's run fails, saying so, and
+    // whoever asked for the turn hears it didn't answer.
     fn finish_cut_runs(i: mut Instance) ! Error {
         for (user, run, conversation) in try i.store.unfinished_runs() {
             if i.runs.contains(run.copy()) { continue }
@@ -10264,9 +10283,40 @@ impl Instance {
                     i.resumes.push((user.copy(), str_at(task, "id") ?? String(), String(TASK_UPDATE_FAILED)))
                 }
             }
-            try i.event(user.copy(), "run.finished", Obj.new().s("run", run).s("conversation", conversation.copy()).s("status", String("cancelled")).done())
+            try i.event(user.copy(), "run.finished", Obj.new().s("run", run.copy()).s("conversation", conversation.copy()).s("status", String("cancelled")).done())
             i.turns_ended.push((user.copy(), conversation.copy(), String("cancelled")))
+            i.answer_cut_askers(run.copy())
+            // A flow's step goes again, as flows.picked_up has it after a restart.
+            if let (flow_id, k) = i.flow_steps.remove(run.copy()) {
+                var changed: flows.Flow? = none
+                if let f = mut i.running_flows.find(flow_id.copy()) {
+                    if k < f.steps.len() and f.steps[k].run == run {
+                        f.steps[k].state = flows.State.Waiting
+                        f.steps[k].run = String()
+                        changed = some(f.copy())
+                    }
+                }
+                if let f = changed { i.keep_flow(f) }
+                if not i.flows_due.contains(flow_id.copy()) { i.flows_due.push(flow_id) }
+            }
+            // A routine's run fails, as a restart fails it, and its routine says so.
+            if let rr = i.routine_runs.remove(run.copy()) {
+                let agent = str_at(try i.store.conversation(user.copy(), conversation.copy()) ?? Json.Null, "agent") ?? String()
+                try i.routine_done(rr, run.copy(), agent, conversation.copy(), String("failed"), some(String(routines.UPDATE_CUT)), String(), String(), List<String>(), String())
+            }
         }
+    }
+
+    // What asked for run `run`, which an update stopped and which never answered:
+    // a message_agent call, a script's ask, a panel's plugin.message.
+    fn answer_cut_askers(i: mut Instance, run: String) {
+        let why = String("It couldn't answer: loom stopped its turn for an update, which then didn't go in. Ask again.")
+        if let req = i.calls.remove(run.copy()) {
+            let answer = i.settle_call(run.copy(), tool_error(why.copy()))
+            i.server.respond(req, json_response(200, answer))
+        }
+        if let req = i.script_calls.remove(run.copy()) { i.server.respond(req, http_error(502, "agent_failed", why.copy())) }
+        if let w = i.panel_calls.remove(run) { i.answer_cmd(w, Answer.Refused(String("agent_failed"), why)) }
     }
 
     /// Whether the loop stopped to start again as the program an update swapped in.
@@ -10919,7 +10969,11 @@ impl Instance {
         let woke = bool_at(kept.copy(), "woke") != some(false)
         let spent = if woke { try i.store.run_tokens(rr.user.copy(), run_id.copy()) } else { 0 }
         try i.store.count_routine_day(rr.user.copy(), rr.routine.copy(), routines.day_of(now()), spent == 0, woke, spent, i64.wrap(posted.len()))
-        try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts)).done()))
+        // Quiet, with no post, while its answer reads like a report: it was
+        // likely meant to post it, so its History marks it (`unposted`).
+        var ran = Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts))
+        if status == "quiet" and routines.reads_like_report(said.copy()) { ran = ran.b("unposted", true) }
+        try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, ran.done()))
         let last = merge(at(r.copy(), "last"), Obj.new().s("status", status.copy()).maybe("error", error.copy()).done())
         // Failures in a row: five turn it off, and its person hears so whether
         // or not it notifies.
@@ -15905,6 +15959,7 @@ impl Instance {
         // each call in a script (acp.program_env), and each setting that names a
         // secret with its value.
         var settings = acp.program_env(try i.settings_filled(acp_agent.env.copy()))
+        var ender: Command? = none
         if let p = place.copy() {
             let b = i.boxes.copy() else {
                 if i.sandboxed(user.copy()) { fail "Agents of people other than the owner run in their own sandbox, and this instance has none: the owner starts it with --sandboxes podman or --sandboxes docker" }
@@ -15915,7 +15970,12 @@ impl Instance {
             if p.closed { _ = try i.door(user.copy(), agent.copy()) }
             let (boxed_settings, names) = try i.program_settings(user.copy(), program.copy(), acp_agent.env.copy(), true)
             settings = boxed_settings
-            let (c, a) = b.wrap(p, folder.copy(), names, command, args)
+            // Marked, with what it starts there, by an id no other start has, so
+            // stopping it ends them all in the sandbox, and nothing of an agent
+            // started again in its place (LOO-157).
+            let mark = try i.store.new_id("ap")
+            ender = some(b.ender(p.copy(), mark.copy()))
+            let (c, a) = b.wrap_marked(p, mark, folder.copy(), names, command, args)
             command = c
             args = a
         }
@@ -15967,7 +16027,7 @@ impl Instance {
         }
         try i.put_files(place.copy(), [folder.copy()], writes)
         if let names = skill_names { i.drop_old_skills(place.copy(), folder.copy(), names.copy()) }
-        let to = try acp.start(key.copy(), command, args, settings, folder, jail, i.lines_to.copy(), i.waker, i.stopped_to.copy())
+        let to = try acp.start(key.copy(), command, args, settings, folder, jail, ender, i.lines_to.copy(), i.waker, i.stopped_to.copy())
         var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>() }
         p.pending.insert(1, Pending.Init)
         p.to.send(Out.Send(acp.request(1, "initialize", acp.initialize_params())))
@@ -16222,7 +16282,8 @@ impl Instance {
                 }
                 let method = if p.resume { "session/resume" } else { "session/load" }
                 p.pending.insert(id, Pending.Resume(run_id.copy(), session.copy()))
-                p.to.send(Out.Send(acp.request(id, method, Obj.new().s("sessionId", session).s("cwd", folder).j("mcpServers", i.mcp_servers(user.copy(), agent.copy(), real.copy(), p.mcp_http, p.boxed)).j("_meta", acp.session_meta()).done())))
+                let routine = i.quiet_turns.contains(run_id.copy())
+                p.to.send(Out.Send(acp.request(id, method, Obj.new().s("sessionId", session).s("cwd", folder).j("mcpServers", i.mcp_servers(user.copy(), agent.copy(), real.copy(), p.mcp_http, p.boxed, routine)).j("_meta", acp.session_meta()).done())))
                 return
             }
         }
@@ -16265,7 +16326,8 @@ impl Instance {
         }
         p.next_id += 1
         p.pending.insert(p.next_id, Pending.NewSession(run_id.copy()))
-        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", i.mcp_servers(user, agent, conversation, p.mcp_http, p.boxed)).j("_meta", acp.session_meta()).done())))
+        let routine = i.quiet_turns.contains(run_id.copy())
+        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", i.mcp_servers(user, agent, conversation, p.mcp_http, p.boxed, routine)).j("_meta", acp.session_meta()).done())))
     }
 
     // --- Ready before the first message (LOO-223) ---
@@ -16333,7 +16395,7 @@ impl Instance {
             ok(path) => path,
             err(_) => String("."),
         }
-        let servers = i.mcp_servers(p.user.copy(), p.agent.copy(), conversation.copy(), p.mcp_http, p.boxed)
+        let servers = i.mcp_servers(p.user.copy(), p.agent.copy(), conversation.copy(), p.mcp_http, p.boxed, false)
         p.next_id += 1
         p.pending.insert(p.next_id, Pending.Warm(conversation.copy(), picked.copy()))
         p.warming.push(conversation.copy())
@@ -17760,7 +17822,12 @@ impl Instance {
         let run = run_id.copy()
         let title = acp.tool_title(tool_call.copy())
         // The person's rules on what it touches come first: deny, then ask, then allow.
-        let touched = rules.of_tool_call(tool_call.copy(), kind.copy(), i.agent_folder(user.copy(), agent))
+        var touched = rules.of_tool_call(tool_call.copy(), kind.copy(), i.agent_folder(user.copy(), agent))
+        let mcp = acp.mcp_call(tool_call.copy())
+        if touched.tool == none {
+            if let (s, t, _) = mcp.copy() { touched.tool = some("{s}.{t}") }
+        }
+        let writes = touched.effect == "write"
         let risky = rules.risky(kind.copy(), touched.command.copy() ?? String(), Json.Null)
         let v = try i.judge(user.copy(), p.agent.copy(), run.copy(), touched)
         if v.then == "deny" {
@@ -17772,6 +17839,25 @@ impl Instance {
             i.log_verdict(user.copy(), p.agent.copy(), v.copy(), title)
             try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", false).b("always", false).s("by", String("rule")).s("rule", rule_id).s("why", v.why).done())
             return
+        }
+        // A call to one of the person's send tools (PLAN.md, "Drafts") goes on a
+        // draft card at the end of the reply, as a Code Mode script's does: the
+        // program's call is refused, and loom sends it as the person if they say
+        // Send. Only a rule that allows the tool lets the program send it itself.
+        if v.then != "allow" and writes {
+            if let (server, tool, args) = mcp {
+                if server != "loom" and i.sends(user.copy(), server.copy(), tool.copy(), args.copy(), List<String>(), String()) {
+                    let (id, why) = try i.put_draft(user.copy(), run.copy(), server.copy(), tool.copy(), args, List<String>(), String(), String(), String())
+                    if why.len() == 0 {
+                        let option = acp.pick_option(options, false, false) ?? String("reject_once")
+                        p.to.send(Out.Send(acp.respond(rpc, Obj.new().j("outcome", Obj.new().s("outcome", String("selected")).s("optionId", option).done()).done())))
+                        if let act = i.tool_actions.remove(call.copy()) { i.settle(act, String("refused"), "Put on a draft card, {id}, for your person to send, edit or reject.") }
+                        i.log(user.copy(), p.agent.copy(), "tool", "Put {server}: {tool} on a draft card, {id}", p.agent.copy())
+                        try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", false).b("always", false).s("by", String("draft")).s("card", id).done())
+                        return
+                    }
+                }
+            }
         }
         if v.then == "allow" or (v.then != "ask" and acp.allows(mode, kind.copy())) {
             let option = acp.pick_option(options, true, false) ?? String("allow_once")
@@ -21263,7 +21349,10 @@ impl Instance {
             let moment = now()
             let counts = try i.store.agent_counts(user.copy(), id.copy(), period_start(String("day"), moment), period_start(String("month"), moment))
             // What it used this month on each model (PLAN.md, "A model fallback").
-            let models = try i.store.agent_models(user.copy(), id.copy(), period_start(String("month"), moment))
+            let agent = try i.store.agent(user.copy(), id.copy()) ?? Json.Null
+            let month = period_start(String("month"), moment)
+            let fell = try i.store.agent_fallbacks(user.copy(), id.copy(), month)
+            let models = fallbacks.models_named(try i.store.agent_models(user.copy(), id.copy(), month), at(agent, "options"), fell)
             let (files_in, bytes_in) = i.folder_size(user, id)
             return Answer.Value(merge(counts, Obj.new().i("files", files_in).i("bytes", bytes_in).j("models_month", models).done()))
         }

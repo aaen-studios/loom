@@ -53,6 +53,9 @@ module tests.fake_agent.main
 //                         permission first, with JSON as its rawInput, its
 //                         locations from the JSON's "path", and its title from its
 //                         "title" (or KIND); says "allowed" or "denied"
+//     /askmcp NAME JSON   a call of the MCP tool NAME (mcp__server__tool) as
+//                         Claude's adapter asks about one: titled NAME, kind other,
+//                         with JSON as its rawInput; says "allowed" or "denied"
 //     /slow MS            waits MS between chunks from here on
 //     /sleep MS           waits MS, or until the turn is cancelled
 //     /nap MS             the same, but plays other sessions' prompts meanwhile, as a
@@ -202,6 +205,7 @@ pub enum Step {
     ToolOut(String, String)    // a title, and what the call gives back
     Ask(String, String)
     Act(String, String)    // a kind, and the rawInput as JSON
+    AskMcp(String, String)    // the MCP tool, mcp__server__tool, and the rawInput as JSON
     Shell(String)    // the rawInput as JSON
     Use(String, String)    // the tool's name, and the rawInput as JSON
     Stream(String, String)    // the same, its input streamed as Claude's adapter streams it
@@ -279,6 +283,9 @@ pub fn script(text: String) -> List<Step> {
         } else if word == "/act" {
             let (kind, input) = split_word(rest.copy())
             steps.push(Step.Act(kind, if input.len() > 0 { input } else { String(#"{}"#) }))
+        } else if word == "/askmcp" {
+            let (tool, input) = split_word(rest.copy())
+            steps.push(Step.AskMcp(tool, if input.len() > 0 { input } else { String(#"{}"#) }))
         } else if word == "/selfprompt" {
             steps.push(Step.SelfPrompt)
         } else if word == "/subagent" {
@@ -1052,6 +1059,12 @@ impl Agent {
         var p = LinkedMap<String, Json>()
         p.insert("name", js(tool.copy()))
         p.insert("arguments", arguments)
+        // Asking to hear how a script goes, as Claude Code asks of every call.
+        if tool == "run_code" {
+            var meta = LinkedMap<String, Json>()
+            meta.insert("progressToken", js("p{n}"))
+            p.insert("_meta", Json.Object(meta))
+        }
         var m = LinkedMap<String, Json>()
         m.insert("jsonrpc", js(String("2.0")))
         m.insert("id", int(n))
@@ -1059,7 +1072,20 @@ impl Agent {
         m.insert("method", js(if listing { String("tools/list") } else { String("tools/call") }))
         m.insert("params", Json.Object(p))
         if let err(e) = child.write_text("{Json.Object(m)}\n") { return "loom mcp: {e}" }
-        let line = child.wait_for_line("\"id\":{n},", 300000) else return String("loom mcp didn't answer in 5 minutes")
+        // What it said of the script while it ran: the last message.
+        var heard = String()
+        var answered: String? = none
+        while answered == none {
+            let got = child.read_line(300000) else return String("loom mcp didn't answer in 5 minutes")
+            if got.contains("\"id\":{n},") {
+                answered = some(got)
+            } else if got.contains("notifications/progress") and got.contains("\"p{n}\"") {
+                if let ok(note) = parse(got.copy()) {
+                    heard = ((note.get(String("params")) ?? Json.Null).get(String("message")) ?? Json.Null).as_str() ?? String()
+                }
+            }
+        }
+        let line = answered ?? String()
         let answer = match parse(line) {
             ok(j) => j,
             err(_) => return String("loom mcp's answer isn't JSON"),
@@ -1093,7 +1119,8 @@ impl Agent {
             }
         }
         let failed = (result.get(String("isError")) ?? Json.Null) == Json.Bool(true)
-        return if failed { "{tool} failed: {text}" } else { "{tool}: {text}" }
+        let progress = if heard.len() > 0 { "\n(progress: {heard})" } else { "" }
+        return if failed { "{tool} failed: {text}{progress}" } else { "{tool}: {text}{progress}" }
     }
 
     // Plays one session/prompt. The stopReason, or none if it answered with
@@ -1313,6 +1340,29 @@ impl Agent {
                     let title = (raw.get(String("title")) ?? Json.Null).as_str() ?? kind.copy()
                     let tool = a.tool_call(session.copy(), kind.copy(), title.copy())
                     let said = match a.ask(session.copy(), tool.copy(), kind.copy(), title, raw) {
+                        some(true) => {
+                            tool_update(session.copy(), tool, "completed", String("ran"))
+                            "allowed"
+                        },
+                        some(false) => {
+                            tool_update(session.copy(), tool, "failed", String("denied"))
+                            "denied"
+                        },
+                        none => {
+                            tool_update(session.copy(), tool, "failed", String("cancelled"))
+                            reason = String("cancelled")
+                            "cancelled"
+                        },
+                    }
+                    chunk(session.copy(), "agent_message_chunk", String(said))
+                },
+                Step.AskMcp(name, input) => {
+                    let raw = match parse(input.copy()) {
+                        ok(j) => j,
+                        err(_) => Json.Null,
+                    }
+                    let tool = a.tool_call(session.copy(), String("other"), name.copy())
+                    let said = match a.ask(session.copy(), tool.copy(), String("other"), name, raw) {
                         some(true) => {
                             tool_update(session.copy(), tool, "completed", String("ran"))
                             "allowed"

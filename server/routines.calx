@@ -370,7 +370,7 @@ pub fn hint(status: String, error: String) -> String {
         return String("Its chat was busy then. Give it a thread of its own, or a time its chat is free.")
     }
     if status == "failed" {
-        if error == "The instance restarted." { return String("The instance stopped while it ran. Run it again, or wait for its next time.") }
+        if error == "The instance restarted." or error == UPDATE_CUT { return String("The instance stopped while it ran. Run it again, or wait for its next time.") }
         if error == "Its agent was deleted." { return String("Pick another agent for it, or delete it.") }
         return String("If the prompt asks for something its agent can't do, change the prompt. If it was a passing problem, run it again.")
     }
@@ -383,13 +383,14 @@ pub fn hint(status: String, error: String) -> String {
 // its flow (PLAN.md, "Routines"): that the turn is quiet, so nothing of it
 // reaches the person but what it posts with routine_post. `flow` says whether
 // its answer goes on to steps of the routine's flow, and `code` whether its
-// agent is in Code Mode, where those tools, and any other a prompt names by
-// its own name, are called in run_code (LOO-461): its program lists only
-// search_tools and run_code, so an agent told to call routine_post took it
-// that it had no such tool.
+// agent is in Code Mode. There the routine's tools are its own, beside
+// search_tools and run_code, and called directly (LOO-384: 220 scripts in a
+// week did nothing but call one); any other a prompt names by its own name
+// is called in run_code (LOO-461), where an agent told to call it by that
+// name took it that it had no such tool.
 pub fn quiet_note(flow: bool, code: bool) -> String {
     let on = if flow { " Your answer goes on to the routine's next steps, which the person doesn't see either." } else { "" }
-    let tools = if code { #" You're in Code Mode, so these and every other tool are called inside run_code, not directly: `await loom.routine_post({text})`, `await loom.routine_quiet({})`, `await loom.routine_failed({why})`. A tool the prompt names by its own name, such as one of a connection's, is there too, under `loom.` for loom's own and `mcp.<server>.` for the rest; search_tools finds it by that name."# } else { "" }
+    let tools = if code { #" Call routine_post, routine_quiet and routine_failed directly, as tools: not in a run_code script. Any other tool the prompt names by its own name, such as one of a connection's, is called in run_code, under `loom.` for loom's own and `mcp.<server>.` for the rest; search_tools finds it by that name."# } else { "" }
     return "[loom: Your person sees nothing of this turn: not this message, nor what you answer. It runs in a session of its own, apart from your chat with them, so none of that chat is here; search_messages finds it if you need it. When there's something worth telling them, post it with routine_post: it goes in your chat with them as your message, and they're notified. With nothing new, just finish, or end with routine_quiet. If it can't be done, say why with routine_failed, which they're told.{tools}{on}]"
 }
 
@@ -843,6 +844,8 @@ pub const MISSED: str = "It was missed while the instance was off."
 pub const BUSY_AT_NEXT: str = "Its chat was still busy at its next time."
 pub const RUN_AGAIN: str = "It was run again before its chat was free."
 pub const RESTARTED_WAITING: str = "The instance restarted before its chat was free."
+// Why a run failed that an update stopped, when the update then didn't go in.
+pub const UPDATE_CUT: str = "loom stopped it for an update, which then didn't go in."
 
 // Why a run that waited `minutes` for its busy chat was skipped.
 pub fn busy_for(minutes: i64) -> String {
@@ -893,6 +896,44 @@ pub fn outcome(status: String, error: String?, mark: String, why: String, posted
     return (String("done"), none)
 }
 
+// How long, in bytes, and in lines with something on them, an answer is when
+// it reads like a report rather than "Nothing new".
+pub const REPORT_BYTES: usize = 600
+pub const REPORT_LINES: usize = 5
+
+// Whether what a run's agent answered reads like a report: long, several lines,
+// or with a heading (a line starting with `#`, or one wholly in `**`). A quiet
+// run whose answer does was meant to post it, and its History says so
+// (`unposted`, PLAN.md, "Routines").
+pub fn reads_like_report(said: String) -> bool {
+    let t = said.trim()
+    if t.len() >= REPORT_BYTES { return true }
+    var lines: usize = 0
+    for l in t.lines() {
+        let line = l.trim()
+        if line.len() == 0 { continue }
+        lines += 1
+        if line.starts_with("#") { return true }
+        if line.len() > 4 and line.starts_with("**") and line.ends_with("**") { return true }
+    }
+    return lines >= REPORT_LINES
+}
+
+@test
+fn a_long_or_headed_answer_reads_like_a_report() {
+    assert(not reads_like_report(String()))
+    assert(not reads_like_report(String("Nothing new since yesterday.")))
+    assert(not reads_like_report(String("No new versions.\n\nChecked 3 servers.")))
+    assert(not reads_like_report(String("**Note** it was slow")))
+    assert(reads_like_report(String("# Nightly digest\nAll quiet.")))
+    assert(reads_like_report(String("**Minecraft digest**\nTwo players joined.")))
+    assert(reads_like_report(String("one\ntwo\nthree\nfour\nfive")))
+    assert(not reads_like_report(String("one\ntwo\n\n\nthree\nfour")))
+    var long = String()
+    for _ in 0..60 { long.push_str("A long line ") }
+    assert(reads_like_report(long))
+}
+
 @test
 fn a_run_is_quiet_unless_it_posts() {
     let none_given: String? = none
@@ -936,10 +977,10 @@ fn the_agent_is_told_the_run_is_quiet() {
 }
 
 @test
-fn an_agent_in_code_mode_is_told_its_routine_tools_are_in_run_code() {
+fn an_agent_in_code_mode_calls_its_routine_tools_directly() {
     let told = quiet_note(false, true)
-    assert(told.contains("Code Mode") and told.contains("run_code"))
-    assert(told.contains(#"loom.routine_post({text})"#) and told.contains("loom.routine_quiet(") and told.contains(#"loom.routine_failed({why})"#))
+    assert(told.contains("Call routine_post, routine_quiet and routine_failed directly, as tools: not in a run_code script."))
+    assert(not told.contains("loom.routine_"))
     assert(told.contains("mcp.<server>.") and told.contains("search_tools"))
     assert(told.ends_with("]"))
     let flowing = quiet_note(true, true)
@@ -1279,5 +1320,5 @@ fn a_failed_or_skipped_run_says_what_to_do() {
     assert(hint(String("done"), String()) == "" and hint(String("quiet"), String()) == "" and hint(String("running"), String()) == "")
     assert(hint(String("skipped"), String(MISSED)).contains("Catch up") and hint(String("skipped"), String(STILL_RUNNING)).contains("less often"))
     assert(hint(String("skipped"), busy_for(10)).contains("thread of its own") and hint(String("skipped"), String(BUSY_AT_NEXT)).contains("thread of its own"))
-    assert(hint(String("failed"), String("the shop was down")).contains("run it again") and hint(String("failed"), String("Its agent was deleted.")).contains("another agent"))
+    assert(hint(String("failed"), String("the shop was down")).contains("run it again") and hint(String("failed"), String("Its agent was deleted.")).contains("another agent") and hint(String("failed"), String(UPDATE_CUT)).contains("Run it again"))
 }

@@ -144,11 +144,12 @@ pub fn all() -> List<Json> {
 // nothing and reaches nothing by itself. Codex asks about no tool marked like
 // that; Claude's adapter and OpenCode are told by name (CODE_TOOLS).
 pub fn code_tools() -> List<Json> {
-    let limit = Obj.new().s("type", String("integer")).s("description", String("How many to give, up to 30. 10 if left out.")).done()
+    let limit = Obj.new().s("type", String("integer")).s("description", String("How many to give, up to 30. 5 if left out.")).done()
     let timeout = Obj.new().s("type", String("integer")).s("description", String("Seconds the script may run, up to 300. 60 if left out. Time spent waiting on a tool, such as your person's yes, doesn't count.")).done()
+    let detail = Obj.new().s("type", String("boolean")).s("description", String("true gives what each tool does and each argument at length, as a tool's whole name does.")).done()
     return [
-        hinted(tool("search_tools", "Finds the tools your scripts can call in run_code: loom's own (loom.*), your person's MCP servers' (mcp.<server>.*) and their plugins' (plugins.<plugin>.*). Gives each one's TypeScript signature and what it does, its arguments and what they're for. Search before you write a script that uses a tool you haven't seen.", object(Obj.new().j("query", text_arg("Words for what you want done, such as \"send a notification\" or \"github issue\", or a tool's whole name. Empty lists every tool's name.")).j("limit", limit), List<str>())), true),
-        hinted(tool("run_code", "Runs a TypeScript script in Deno, which has no network, files or environment of its own: it reaches the world only through the tools, each a typed async function, such as `const notes = await loom.recall(\{query: \"deploy\"\})` or `await mcp.github.create_issue(\{...\})`. Do several steps in one script and keep what they give in variables: only what the script returns, and what it logs with console.log, comes back to you, cut at 20,000 characters. A tool gives its structured content, or its text, parsed when it's JSON. A tool that fails, or that your person says no to, throws. Await works at the top, and return ends the script with its value. At most 100 tool calls a script.", object(Obj.new().j("code", text_arg("The script, in TypeScript. loom, mcp and plugins are there already: don't import them.")).j("timeout", timeout), ["code"])), false),
+        hinted(tool("search_tools", "Finds the tools your scripts can call in run_code: loom's own (loom.*), your person's MCP servers' (mcp.<server>.*) and their plugins' (plugins.<plugin>.*). Gives each one's TypeScript signature, what it does and what its arguments are for, in short. Search before you write a script that uses a tool you haven't seen.", object(Obj.new().j("query", text_arg("Words for what you want done, such as \"send a notification\" or \"github issue\", or a tool's whole name. Empty lists every tool's name.")).j("limit", limit).j("detail", detail), List<str>())), true),
+        hinted(tool("run_code", "Runs a TypeScript script in Deno, which has no network, files or environment of its own: it reaches the world only through the tools, each a typed async function, such as `const notes = await loom.recall(\{query: \"deploy\"\})` or `await mcp.github.create_issue(\{...\})`. It's for work that takes several calls, and for the tools only a script reaches: one of loom's tools you have directly, such as show_card or propose_note, you call directly, never in a script of its own. Keep what calls give in variables: only what the script returns, and what it logs with console.log, comes back to you, at most 20,000 characters, so filter, slice and count in the script. keep(name, value) keeps a value for this session's later scripts, and await kept(name) gives it back; an output that's cut is kept whole as run-N. A tool gives its structured content, or its text, parsed when it's JSON. A call with arguments the tool doesn't take, a call that fails, and one your person says no to, each throws. Await works at the top, and return ends the script with its value. At most 100 tool calls a script.", object(Obj.new().j("code", text_arg("The script, in TypeScript. loom, mcp, plugins, keep and kept are there already: don't import them.")).j("timeout", timeout), ["code"])), false),
     ]
 }
 
@@ -174,14 +175,26 @@ pub const SPOKEN_TOOLS: str = "say"
 // from a chat. Scripts call them as well.
 pub const DIRECT_TOOLS: str = "add_server install_server add_mcp_server list_devices use_device show_card draft_message search_messages propose_note skill_failed fix_skill say"
 
+// And in a routine's run, in a session of its own, the tools that say how the
+// run went (LOO-384): each run ends with one, and a script that only called
+// it was a step more for nothing (220 of 1,244 scripts in a week).
+pub const ROUTINE_TOOLS: str = "routine_post routine_quiet routine_failed pause_routine"
+
+// The names of loom's tools an agent in Code Mode has directly, between
+// spaces: in a routine's run, the routine's too.
+pub fn direct_names(routine: bool) -> String {
+    return if routine { "{DIRECT_TOOLS} {ROUTINE_TOOLS}" } else { String(DIRECT_TOOLS) }
+}
+
 // What `loom mcp` lists in Code Mode: search_tools, run_code and the direct
-// ones, the same for every session, so an agent's tools never change while it
-// works.
-pub fn code_mode_tools() -> List<Json> {
+// ones, the same for every session of a kind (a chat's, or a routine run's),
+// so an agent's tools never change while it works.
+pub fn code_mode_tools(routine: bool) -> List<Json> {
     var out = code_tools()
+    let direct = direct_names(routine)
     for t in all() {
         let name = str_at(t.copy(), "name") ?? String()
-        if " {DIRECT_TOOLS} ".contains(" {name} ") { out.push(t.copy()) }
+        if " {direct} ".contains(" {name} ") { out.push(t.copy()) }
     }
     return out
 }
@@ -208,10 +221,16 @@ fn code_mode_has_two_tools() {
 @test
 fn code_mode_keeps_the_app_tools_direct() {
     var names = List<String>()
-    for t in code_mode_tools() {
+    for t in code_mode_tools(false) {
         names.push(str_at(t, "name") ?? String())
     }
     assert(names.join(" ") == "search_tools run_code search_messages propose_note skill_failed fix_skill list_devices use_device say show_card draft_message add_server install_server add_mcp_server")
+    // A routine's run has the tools that say how it went, too.
+    var routine = List<String>()
+    for t in code_mode_tools(true) {
+        routine.push(str_at(t, "name") ?? String())
+    }
+    assert(routine.join(" ") == "search_tools run_code search_messages propose_note skill_failed fix_skill list_devices use_device say routine_post routine_quiet routine_failed pause_routine show_card draft_message add_server install_server add_mcp_server")
 }
 
 @test

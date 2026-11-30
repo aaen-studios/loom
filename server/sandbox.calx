@@ -663,17 +663,85 @@ impl Sandboxes {
     // What runs `command` with `args` in `place`'s sandbox, in `folder`, with the
     // environment variables `names` from the program's own environment.
     pub fn wrap(self, place: Place, folder: String, names: List<String>, command: String, args: List<String>) -> (String, List<String>) {
-        var out: List<String> = [String("exec"), String("-i"), String("-w"), folder.copy()]
-        for n in names {
-            out.push(String("-e"))
-            out.push(n.copy())
-        }
-        out.push(place.name())
-        out.push(command.copy())
-        out.extend(args.copy())
-        return (self.runtime.copy(), out)
+        return (self.runtime.copy(), wrap_args(place.name(), String(), folder, names, command, args))
     }
 
+    // The same, for an agent program, which with what it starts there carries
+    // `LOOM_PROC=<mark>`, so `ender` finds them all (LOO-157).
+    pub fn wrap_marked(self, place: Place, mark: String, folder: String, names: List<String>, command: String, args: List<String>) -> (String, List<String>) {
+        return (self.runtime.copy(), wrap_args(place.name(), mark, folder, names, command, args))
+    }
+
+    // What ends every process in `place`'s sandbox that carries `LOOM_PROC=<mark>`:
+    // stopping the `exec` that started an agent program ends only the runtime's
+    // client here, and the program, and what it started, would run on in the
+    // sandbox (LOO-157).
+    pub fn ender(self, place: Place, mark: String) -> Command {
+        return self.command().args(end_args(place.name(), mark))
+    }
+}
+
+// What `exec` takes to run `command` with `args` in the sandbox `box`, in `folder`,
+// with the environment variables `names` from the program's own environment, and
+// `LOOM_PROC=<mark>` unless `mark` is "".
+fn wrap_args(box: String, mark: String, folder: String, names: List<String>, command: String, args: List<String>) -> List<String> {
+    var out: List<String> = [String("exec"), String("-i"), String("-w"), folder.copy()]
+    for n in names {
+        out.push(String("-e"))
+        out.push(n.copy())
+    }
+    if mark.len() > 0 {
+        out.push(String("-e"))
+        out.push("{MARK}={mark}")
+    }
+    out.push(box.copy())
+    out.push(command.copy())
+    out.extend(args.copy())
+    return out
+}
+
+// The environment variable an agent program's processes in a sandbox carry.
+pub const MARK: str = "LOOM_PROC"
+
+// Kills each process in the sandbox whose environment holds `LOOM_PROC=$1`, again
+// while any is left, since one may start another meanwhile: five rounds at most.
+// Its own processes don't hold it, as an `exec` gets only the sandbox's environment.
+const END: str = #"m="LOOM_PROC=$1"; n=0; while [ $n -lt 5 ]; do found=; for p in /proc/[0-9]*; do if tr '\000' '\n' < "$p/environ" 2>/dev/null | grep -qxF -- "$m"; then kill -9 "${p#/proc/}" 2>/dev/null; found=1; fi; done; [ -z "$found" ] && exit 0; n=$((n+1)); done; exit 0"#
+
+fn end_args(box: String, mark: String) -> List<String> {
+    return [String("exec"), box.copy(), String("sh"), String("-c"), String(END), String("loom"), mark.copy()]
+}
+
+@test
+fn an_agent_program_in_a_sandbox_is_marked_and_ended_by_its_mark() {
+    let plain = wrap_args(String("loom-u_2"), String(), String("/srv/loom/sandboxes/u_2/agents/a_1"), [String("MY_KEY")], String("claude"), [String("--acp")])
+    assert(plain.join(" ") == "exec -i -w /srv/loom/sandboxes/u_2/agents/a_1 -e MY_KEY loom-u_2 claude --acp")
+    let marked = wrap_args(String("loom-u_2"), String("ap_7"), String("/srv/loom/sandboxes/u_2/agents/a_1"), [String("MY_KEY")], String("claude"), [String("--acp")])
+    assert(marked.join(" ") == "exec -i -w /srv/loom/sandboxes/u_2/agents/a_1 -e MY_KEY -e LOOM_PROC=ap_7 loom-u_2 claude --acp")
+    let end = end_args(String("loom-u_2"), String("ap_7"))
+    assert(end.len() == 7 and end[0] == "exec" and end[1] == "loom-u_2" and end[2] == "sh" and end[3] == "-c" and end[5] == "loom" and end[6] == "ap_7")
+    // Not `exec -i`: it takes no input, and its own environment isn't the program's.
+    assert(not end.contains(String("-i")) and not end.contains(String("-e")))
+    assert(end[4].contains(#"m="LOOM_PROC=$1""#) and end[4].contains("grep -qxF") and end[4].contains("kill -9"))
+}
+
+// The end script, run here rather than in a sandbox: it kills the processes that
+// carry the mark, and those only.
+@test
+fn the_end_script_kills_only_the_marked() {
+    if env.os() != "linux" { return }
+    var marked = Command.new(String("sleep")).arg(String("600")).env(String(MARK), String("ap_test_end")).spawn()!
+    var other = Command.new(String("sleep")).arg(String("600")).env(String(MARK), String("ap_test_end_other")).spawn()!
+    let ran = Command.new(String("sh")).args([String("-c"), String(END), String("loom"), String("ap_test_end")]).output()!
+    assert(ran.status.success())
+    let ended = marked.wait()
+    assert(not ended.status.success())
+    assert(other.try_wait() == none)
+    other.kill()
+    _ = other.wait()
+}
+
+impl Sandboxes {
     // Stops and removes an agent's own sandbox, once its network opens up again
     // and it isn't private, or it's deleted. The folders stay.
     pub fn drop_place(self, place: Place) {

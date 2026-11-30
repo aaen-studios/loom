@@ -105,10 +105,24 @@ fn run(i: Instance) ! Error {
     let listed = "{try app.cmd("q_3", "messages.list", Obj.new().s("conversation", conversation.copy()).done())}"
     try check(not listed.contains("No new release"), "messages.list doesn't have it either")
 
-    // routine_quiet ends it quiet too.
-    let quiet = try put(mut app, "q_4", "Hush", #"/mcp routine_quiet {}"#)
+    // routine_quiet ends it quiet too. In Code Mode, the agent's default, a
+    // run has it directly, beside search_tools and run_code, and its chat
+    // doesn't (LOO-384).
+    let quiet = try put(mut app, "q_4", "Hush", "/mcp list\n/mcp routine_quiet \{\}")
     let (q, q_frames) = try run_once(mut app, "q_5", quiet.copy())
     try check(str_at(at(q, "last"), "status") == some(String("quiet")) and shown(q_frames).len() == 0, "a run that calls routine_quiet ends quiet")
+    let hushed = str_at(try newest_run(mut app, "q_5b", quiet.copy()), "said") ?? String()
+    try check(hushed.contains("tools: search_tools, run_code, ") and hushed.contains(", routine_post, routine_quiet, routine_failed, pause_routine, "), "a routine's run has the routine's tools directly")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("c_0")).s("conversation", conversation.copy()).s("text", String("/mcp list")).done())
+    var chat_tools = String()
+    loop {
+        let m = at(try app.until("event", "message.created"), "message")
+        if str_at(m.copy(), "role") == some(String("agent")) {
+            chat_tools = reply_text(m)
+            break
+        }
+    }
+    try check(chat_tools.contains("run_code") and not chat_tools.contains("routine_quiet"), "and its chat's session doesn't")
 
     // Something to say: the post is the agent's message, and a notification.
     let news = try put(mut app, "q_6", "News", "/mcp routine_post \{\"text\": \"26.4 is out.\"\}\nI posted it.")
