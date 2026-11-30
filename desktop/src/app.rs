@@ -15365,6 +15365,13 @@ ACTA_KEY=secret:ACTA_KEY",
         })
     }
 
+    /// Whether something of the app's is over the whole window: the popup, a picture
+    /// open big or the browser full size. The web views of panels and pages, which draw
+    /// over everything the app does, are hidden under it.
+    fn over_window(&self) -> bool {
+        self.popup.is_some() || self.model.viewing.is_some() || self.browser_big
+    }
+
     /// Shows the open plugin's panel beside the chat, or takes it away when there's none
     /// to show, and keeps it in its place as the window changes size.
     fn sync_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -15373,7 +15380,9 @@ ACTA_KEY=secret:ACTA_KEY",
             return;
         };
         // In the panel beside the chat, under its head. A web view draws over everything
-        // in the window, so while the popup is open it shrinks to nothing.
+        // in the window, so while something of the app's is over the whole window (the
+        // popup, a picture open big, the browser full size) it shrinks to nothing, and
+        // comes back where it was once that closes (LOO-442).
         let size = window.viewport_size();
         let w = side_width(
             true,
@@ -15381,7 +15390,7 @@ ACTA_KEY=secret:ACTA_KEY",
             self.bar_width(f32::from(size.width)),
             self.side_w,
         );
-        let rect = if self.popup.is_some() {
+        let rect = if self.over_window() {
             [0.0, 0.0, 0.0, 0.0]
         } else {
             [
@@ -15471,11 +15480,8 @@ ACTA_KEY=secret:ACTA_KEY",
     /// (crate::inline_page): shown only while nothing of the app's is over the chat,
     /// made for the places that show, and the wheels they pass on scrolling the chat.
     fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let covered = self.popup.is_some()
-            || self.menu.is_some()
-            || self.ctx.is_some()
-            || self.pins.is_some()
-            || self.model.viewing.is_some();
+        let covered =
+            self.over_window() || self.menu.is_some() || self.ctx.is_some() || self.pins.is_some();
         let crate::inline_page::Wanted {
             make: wanted,
             wake_in,
