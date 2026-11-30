@@ -20,7 +20,7 @@ import std.net.{Waker as LoopWaker}
 import std.env.{os, variable}
 import std.process
 import std.path.{parent_dir}
-import std.process.{Confine, confine_supported, current_exe}
+import std.process.{Command, Confine, confine_supported, current_exe}
 import std.signal
 import std.text.utf8.{decode_lossy_unicode}
 import std.time.{DateTime, Timestamp}
@@ -15924,6 +15924,7 @@ impl Instance {
         // each call in a script (acp.program_env), and each setting that names a
         // secret with its value.
         var settings = acp.program_env(try i.settings_filled(acp_agent.env.copy()))
+        var ender: Command? = none
         if let p = place.copy() {
             let b = i.boxes.copy() else {
                 if i.sandboxed(user.copy()) { fail "Agents of people other than the owner run in their own sandbox, and this instance has none: the owner starts it with --sandboxes podman or --sandboxes docker" }
@@ -15934,7 +15935,12 @@ impl Instance {
             if p.closed { _ = try i.door(user.copy(), agent.copy()) }
             let (boxed_settings, names) = try i.program_settings(user.copy(), program.copy(), acp_agent.env.copy(), true)
             settings = boxed_settings
-            let (c, a) = b.wrap(p, folder.copy(), names, command, args)
+            // Marked, with what it starts there, by an id no other start has, so
+            // stopping it ends them all in the sandbox, and nothing of an agent
+            // started again in its place (LOO-157).
+            let mark = try i.store.new_id("ap")
+            ender = some(b.ender(p.copy(), mark.copy()))
+            let (c, a) = b.wrap_marked(p, mark, folder.copy(), names, command, args)
             command = c
             args = a
         }
@@ -15986,7 +15992,7 @@ impl Instance {
         }
         try i.put_files(place.copy(), [folder.copy()], writes)
         if let names = skill_names { i.drop_old_skills(place.copy(), folder.copy(), names.copy()) }
-        let to = try acp.start(key.copy(), command, args, settings, folder, jail, i.lines_to.copy(), i.waker, i.stopped_to.copy())
+        let to = try acp.start(key.copy(), command, args, settings, folder, jail, ender, i.lines_to.copy(), i.waker, i.stopped_to.copy())
         var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>() }
         p.pending.insert(1, Pending.Init)
         p.to.send(Out.Send(acp.request(1, "initialize", acp.initialize_params())))
