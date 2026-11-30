@@ -1243,6 +1243,29 @@ impl Store {
         return Json.Array(out)
     }
 
+    // The models, by value, `agent`'s chats were moved onto by its program:
+    // those its chats are on now, and those its `model_fallback` cards from
+    // `since` on name.
+    pub fn agent_fallbacks(self, user: String, agent: String, since: i64) -> List<String> ! Error {
+        var out = List<String>()
+        for r in try self.db.query(String("SELECT f.now FROM model_fallbacks f JOIN conversations c ON c.id = f.conversation WHERE f.user = ? AND c.agent = ? AND f.now != ''"), [t(user.copy()), t(agent.copy())]) {
+            let value = str_at(try parse(text(r[0].copy())), "value") ?? String()
+            if value.len() > 0 and not out.contains(value.copy()) { out.push(value) }
+        }
+        for r in try self.db.query(String("SELECT m.json FROM messages m JOIN conversations c ON c.id = m.conversation AND c.user = m.user WHERE m.user = ? AND c.agent = ? AND m.at >= ? AND m.json LIKE '%model_fallback%'"), [t(user), t(agent), Value.Int(since)]) {
+            let message = try parse(text(r[0].copy()))
+            if let Json.Array(blocks) = message.get("blocks") ?? Json.Null {
+                for b in blocks {
+                    let card = b.get("card") ?? Json.Null
+                    if str_at(card.copy(), "type") != some(String("model_fallback")) { continue }
+                    let value = str_at(card, "model") ?? String()
+                    if value.len() > 0 and not out.contains(value.copy()) { out.push(value) }
+                }
+            }
+        }
+        return out
+    }
+
     // --- A model fallback (PLAN.md, "A model fallback") ---
 
     // The model a chat is on now in place of the one loom set, its `model_now`,

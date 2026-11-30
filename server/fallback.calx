@@ -8,7 +8,7 @@ module server.fallback
 // is the fallback. The instance does the rest; what's here only reads text and
 // JSON, and words loom's own line.
 import std.json.{Json}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, merge, str_at}
 
 // What the program said of a fallback: the models by id, as it named them,
 // and whether the session carries on there (rather than only that answer).
@@ -136,6 +136,23 @@ pub fn name_in(config: Json, value: String, id: String) -> String {
     return tidy(if id.len() > 0 { id.copy() } else { value.copy() })
 }
 
+// This month's tokens on each model, as `agent.summary` gives them
+// (`models_month`): each with its `name`, as its agent's program options name
+// it, or "Earlier" for turns from before models were kept, and `fallback`,
+// whether one of the agent's chats was moved onto it (`fell`, by value).
+pub fn models_named(models: Json, options: Json, fell: List<String>) -> Json {
+    var out = List<Json>()
+    if let Json.Array(list) = models {
+        for m in list {
+            let value = str_at(m.copy(), "model") ?? String()
+            let name = if value.len() == 0 { String("Earlier") } else { name_in(options.copy(), value.copy(), String()) }
+            let fallback = value.len() > 0 and fell.contains(value.copy())
+            out.push(merge(m.copy(), Obj.new().s("name", name).b("fallback", fallback).done()))
+        }
+    }
+    return Json.Array(out)
+}
+
 // The model a program starts a session on, as its options say (acp.offered's
 // `value`, or a session's `currentValue`), or "".
 pub fn start_value(options: Json) -> String {
@@ -234,6 +251,19 @@ fn models_are_named() {
     assert(name_in(config.copy(), String("claude-haiku-5"), String()) == "Haiku 5")
     assert(name_in(config, String("claude-sonnet-5-5"), String()) == "Sonnet 5.5")
     assert(line(String("Opus 5.5"), String("Sonnet 5.5")) == "Opus 5.5's safeguards flagged this request, so Sonnet 5.5 answers from here.")
+}
+
+@test
+fn the_models_of_a_month_are_named() {
+    let option = Obj.new().s("id", String("model")).s("category", String("model")).j("options", Json.Array([Obj.new().s("value", String("default")).s("name", String("Default (recommended)")).s("description", String("Opus 5.5")).done(), Obj.new().s("value", String("sonnet")).s("name", String("Sonnet 5.5")).done()])).done()
+    let models = Json.Array([Obj.new().s("model", String("default")).i("tokens", 1620000).done(), Obj.new().s("model", String("sonnet")).i("tokens", 212000).done(), Obj.new().s("model", String()).i("tokens", 28000).done()])
+    let named = models_named(models, Json.Array([option]), [String("sonnet")])
+    let Json.Array(list) = named else panic("models_named gives a list")
+    assert(list.len() == 3)
+    assert(str_at(list[0].copy(), "name") == some(String("Opus 5.5")) and at(list[0].copy(), "fallback") == Json.Bool(false))
+    assert(str_at(list[1].copy(), "name") == some(String("Sonnet 5.5")) and at(list[1].copy(), "fallback") == Json.Bool(true))
+    assert(str_at(list[2].copy(), "name") == some(String("Earlier")) and at(list[2].copy(), "fallback") == Json.Bool(false))
+    assert(at(list[2].copy(), "tokens") == Json.Int(28000))
 }
 
 @test

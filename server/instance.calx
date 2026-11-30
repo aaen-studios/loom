@@ -21198,7 +21198,10 @@ impl Instance {
             let moment = now()
             let counts = try i.store.agent_counts(user.copy(), id.copy(), period_start(String("day"), moment), period_start(String("month"), moment))
             // What it used this month on each model (PLAN.md, "A model fallback").
-            let models = try i.store.agent_models(user.copy(), id.copy(), period_start(String("month"), moment))
+            let agent = try i.store.agent(user.copy(), id.copy()) ?? Json.Null
+            let month = period_start(String("month"), moment)
+            let fell = try i.store.agent_fallbacks(user.copy(), id.copy(), month)
+            let models = fallbacks.models_named(try i.store.agent_models(user.copy(), id.copy(), month), at(agent, "options"), fell)
             let (files_in, bytes_in) = i.folder_size(user, id)
             return Answer.Value(merge(counts, Obj.new().i("files", files_in).i("bytes", bytes_in).j("models_month", models).done()))
         }
