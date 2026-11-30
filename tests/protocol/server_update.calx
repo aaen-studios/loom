@@ -10,7 +10,8 @@ module tests.protocol.server_update
 // The instance says its version, refuses an update to a member and one signed
 // with another key, waits for a turn to end before it restarts, stops one with
 // `now` and carries its task on after, a restart or not (when the new program
-// can't go in), and with self-updates on, updates itself
+// can't go in, a routine's run it stopped fails, its flow's step goes again and
+// a script's ask hears no), and with self-updates on, updates itself
 // once nothing runs and tells its owner after. Each restart starts the new
 // program on the same port, as one run by hand does.
 //
@@ -20,7 +21,7 @@ import std.crypto.{Ed25519Key}
 import std.env
 import std.fs
 import std.hash.{sha256}
-import std.http.{Header, get}
+import std.http.{Header, get, post}
 import std.http.server.{Server}
 import std.json.{Json}
 import std.process.{Child, Command, exit}
@@ -96,6 +97,18 @@ fn connect(base: String, token: String) -> (Session, Json) ! Error {
         if str_at(f.copy(), "t") == some(String("welcome")) { welcome = f.copy() }
     }
     return (app, welcome)
+}
+
+// The run of the first turn agent `agent` started from frame `from` on, waiting for it.
+fn started_by(app: mut Session, from: usize, agent: String) -> String ! Error {
+    for k in from..app.frames.len() {
+        let f = app.frames[k].copy()
+        if str_at(f.copy(), "kind") == some(String("run.started")) and str_at(f.copy(), "agent") == some(agent.copy()) { return str_at(f, "run") ?? String() }
+    }
+    loop {
+        let f = try app.until("event", "run.started", 120000)
+        if str_at(f.copy(), "agent") == some(agent.copy()) { return str_at(f, "run") ?? String() }
+    }
 }
 
 fn send(app: Session, cid: str, conversation: String, text: str) ! Error {
@@ -247,42 +260,75 @@ fn run(root: String, first: mut Child?) ! Error {
     }
     try check(task_again, "and its task carries on with a new turn after the restart")
 
-    // --- now: true, and then the new program doesn't go in: the task carries on still ---
+    // --- now: true, and then the new program doesn't go in: what waited on the turns goes on still ---
     try release(rel.copy(), v4.copy(), p4.copy(), key, "{base}/rel")
+    let named = [("u_9f", "Napper"), ("u_9g", "Leader"), ("u_9h", "Slow"), ("u_9i", "Asked")]
+    var ids = List<String>()
+    for (q, name) in named {
+        let a = try app3.cmd(q, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+        ids.push(str_at(at(at(a, "value"), "agent"), "id") ?? String())
+    }
+    let napper = ids[0].copy()
+    let slow = ids[2].copy()
+    let asked_agent = ids[3].copy()
+    let scripts_on = try app3.cmd("u_9j", "scripts.on", Obj.new().done())
+    let script_token = str_at(at(scripts_on, "value"), "token") ?? String()
     let mark2 = app3.frames.len()
+    // A task, a routine, a routine's flow and a script's ask, each with a turn that runs.
     let task2 = try app3.cmd("u_9b", "task.start", Obj.new().s("agent", agent_id.copy()).s("title", String("Sleep on it again")).s("prompt", String("/sleep 60000\nnever")).done())
     let task2_id = str_at(at(at(task2, "value"), "task"), "id") ?? String()
-    var cut2 = String()
-    for k in mark2..app3.frames.len() {
-        let f = app3.frames[k].copy()
-        if str_at(f.copy(), "kind") == some(String("run.started")) { cut2 = str_at(f, "run") ?? String() }
-    }
-    if cut2.len() == 0 { cut2 = str_at(try app3.until("event", "run.started", 120000), "run") ?? String() }
+    let cut2 = try started_by(mut app3, mark2, agent_id.copy())
+    let every = Obj.new().i("every", 10080).done()
+    let nap = try app3.cmd("u_9k", "routine.put", Obj.new().s("name", String("Nap")).s("agent", String("Napper")).s("prompt", String("/sleep 60000\nnever")).j("schedule", every.copy()).done())
+    let nap_id = str_at(at(at(nap, "value"), "routine"), "id") ?? String()
+    _ = try app3.cmd("u_9l", "routine.run", Obj.new().s("id", nap_id.copy()).done())
+    let flow = Json.Array([Obj.new().s("name", String("slow")).s("agent", String("Slow")).s("prompt", String("/sleep 60000\nnever")).j("after", Json.Array([Json.Str(String("routine"))])).done()])
+    let chain = try app3.cmd("u_9m", "routine.put", Obj.new().s("name", String("Chain")).s("agent", String("Leader")).s("prompt", String("started")).j("schedule", every).j("flow", flow).done())
+    let chain_id = str_at(at(at(chain, "value"), "routine"), "id") ?? String()
+    _ = try app3.cmd("u_9n", "routine.run", Obj.new().s("id", chain_id.copy()).done())
+    let ask_headers: List<Header> = [Header { name: String("Authorization"), value: "Bearer {script_token}" }]
+    var ask = post("http://{b}/api/scripts/ask", ask_headers, "{Obj.new().s("agent", String("Asked")).s("text", String("/sleep 60000\nnever")).done()}".to_bytes(), 180000, 1048576)
+    _ = try started_by(mut app3, mark2, napper.copy())
+    let step_cut = try started_by(mut app3, mark2, slow.copy())
+    _ = try started_by(mut app3, mark2, asked_agent.copy())
     _ = try app3.cmd("u_9c", "instance.update", Obj.new().done())
     _ = try until_state(mut app3, "waiting", 60000)
     // The new program is gone from beside the old one, so the swap fails.
     try fs.remove_file("{exe}.new")
     _ = try app3.cmd("u_9d", "instance.update", Obj.new().b("now", true).done())
     _ = try until_state(mut app3, "failed", 60000)
-    try check(true, "with now, an update whose program can't go in fails, after stopping the turn")
+    try check(true, "with now, an update whose program can't go in fails, after stopping the turns")
+    let failed_at = app3.frames.len()
+    let answered = try ask.wait()
+    try check(answered.status == 502 and (String.from_utf8(answered.body) ?? String()).contains("didn't go in"), "a script's ask that waited on a stopped turn is answered, saying it couldn't")
     var cut2_ended = false
     var task2_again = false
-    for _ in 0..20 {
+    var nap_failed = false
+    var step_again = false
+    for _ in 0..40 {
         for k in mark2..app3.frames.len() {
             let f = app3.frames[k].copy()
             let kind = str_at(f.copy(), "kind") ?? String()
             if kind == "run.finished" and str_at(f.copy(), "run") == some(cut2.copy()) { cut2_ended = true }
             if kind == "task.updated" {
-                let t = at(f, "task")
+                let t = at(f.copy(), "task")
                 if str_at(t.copy(), "id") == some(task2_id.copy()) and str_at(t.copy(), "run") != some(cut2.copy()) { task2_again = true }
             }
+            if kind == "routine.updated" {
+                let r = at(f.copy(), "routine")
+                if str_at(r.copy(), "id") == some(nap_id.copy()) and str_at(at(r.copy(), "last"), "status") == some(String("failed")) and (str_at(at(r, "last"), "error") ?? String()).contains("didn't go in") { nap_failed = true }
+            }
+            if kind == "run.started" and k >= failed_at and str_at(f.copy(), "agent") == some(slow.copy()) and str_at(f.copy(), "run") != some(step_cut.copy()) { step_again = true }
         }
-        if cut2_ended and task2_again { break }
-        _ = try app3.until("event", "task.updated", 120000)
+        if cut2_ended and task2_again and nap_failed and step_again { break }
+        _ = try app3.until("event", "", 120000)
     }
     try check(cut2_ended, "the turn it stopped is finished")
     try check(task2_again, "and its task carries on with a new turn, as after a restart")
+    try check(nap_failed, "a routine whose run it stopped fails that run, saying why")
+    try check(step_again, "and a flow's step it stopped goes again")
     _ = try app3.cmd("u_9e", "task.cancel", Obj.new().s("id", task2_id).done())
+    _ = try app3.cmd("u_9o", "routine.stop", Obj.new().s("id", chain_id).done())
 
     // --- Self-updates: once nothing runs, and the owner hears of it after ---
     try release(rel.copy(), v4.copy(), p4.copy(), key, "{base}/rel")
