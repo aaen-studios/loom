@@ -334,6 +334,15 @@ CREATE TABLE IF NOT EXISTS emoji (
     id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
     file TEXT NOT NULL, animated INTEGER NOT NULL, at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS emoji_user ON emoji (user, deleted);
+-- What agents' Code Mode scripts and searches did (LOO-489): one row each, with a script's
+-- calls as JSON, kept 30 days; and each tool an agent called, with its short signature.
+CREATE TABLE IF NOT EXISTS code_runs (
+    id INTEGER PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), agent TEXT NOT NULL,
+    conversation TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS code_runs_at ON code_runs (user, at);
+CREATE TABLE IF NOT EXISTS code_tools (
+    user TEXT NOT NULL REFERENCES users(id), agent TEXT NOT NULL, path TEXT NOT NULL,
+    sig TEXT NOT NULL, used INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user, agent, path));
 "#
 
 /// What search marks a matched word with, before and after.
@@ -1765,6 +1774,54 @@ impl Store {
     // `user`'s routine runs that started at or after `since` (Unix ms), oldest
     // first, at most `most` of the newest: when, how it went (as the routine
     // says once it ended, else the run's status), and the routine's id.
+    // --- What Code Mode's scripts did (LOO-489) ---
+
+    // Keeps a script's or a search's record, `run` (server/mcp.calx's
+    // note_run), and for each tool it called that's one, its short signature,
+    // as the agent's tool used now. Records past 30 days go.
+    pub fn add_code_run(self, user: String, agent: String, conversation: String, run: Json) ! Error {
+        let at_now = now()
+        _ = try self.db.execute(String("DELETE FROM code_runs WHERE user = ? AND at < ?"), [t(user.copy()), Value.Int(at_now - 30 * 86400000)])
+        var kept = LinkedMap<String, Json>()
+        if let Json.Object(m) = run.copy() {
+            for (k, v) in m {
+                if k != "sigs" { kept.insert(k.copy(), v.copy()) }
+            }
+        }
+        _ = try self.db.execute(String("INSERT INTO code_runs (user, agent, conversation, at, json) VALUES (?, ?, ?, ?, ?)"), [t(user.copy()), t(agent.copy()), t(conversation), Value.Int(at_now), t("{Json.Object(kept)}")])
+        if let Json.Object(sigs) = run.get(String("sigs")) ?? Json.Null {
+            for (path, sig) in sigs {
+                let s = sig.as_str() ?? String()
+                if s.len() == 0 { continue }
+                _ = try self.db.execute(String("INSERT INTO code_tools (user, agent, path, sig, used, n) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT (user, agent, path) DO UPDATE SET sig = excluded.sig, used = excluded.used, n = code_tools.n + 1"), [t(user.copy()), t(agent.copy()), t(path.copy()), t(s), Value.Int(at_now)])
+            }
+        }
+    }
+
+    // `user`'s records since `since` (Unix ms), oldest first, each with its
+    // agent and when; only `agent`'s when it isn't "".
+    pub fn code_runs(self, user: String, agent: String, since: i64) -> List<Json> ! Error {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT agent, at, json FROM code_runs WHERE user = ? AND at >= ? AND (? = '' OR agent = ?) ORDER BY at, id"), [t(user), Value.Int(since), t(agent.copy()), t(agent)]) {
+            let fields = match parse(text(r[2].copy())) {
+                ok(j) => j,
+                err(_) => continue,
+            }
+            out.push(merge(fields, Obj.new().s("agent", text(r[0].copy())).i("at", int(r[1].copy())).done()))
+        }
+        return out
+    }
+
+    // The short signatures of the tools `agent` called since `since`, the
+    // newest first, `most` at most.
+    pub fn code_tools_used(self, user: String, agent: String, since: i64, most: i64) -> List<String> ! Error {
+        var out = List<String>()
+        for r in try self.db.query(String("SELECT sig FROM code_tools WHERE user = ? AND agent = ? AND used >= ? ORDER BY used DESC, n DESC LIMIT ?"), [t(user), t(agent), Value.Int(since), Value.Int(most)]) {
+            out.push(text(r[0].copy()))
+        }
+        return out
+    }
+
     pub fn routine_runs_since(self, user: String, since: i64, most: i64) -> List<(i64, String, String)> ! Error {
         var out = List<(i64, String, String)>()
         for r in try self.db.query(String("SELECT at, status, routine FROM (SELECT at, CASE WHEN outcome != '' THEN outcome ELSE status END AS status, routine, rowid AS n FROM runs WHERE user = ? AND routine != '' AND at >= ? ORDER BY at DESC, rowid DESC LIMIT ?) ORDER BY at, n"), [t(user), Value.Int(since), Value.Int(most)]) {
@@ -3128,7 +3185,7 @@ impl Store {
 
     fn remove_rows(self, user: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM sent WHERE device IN (SELECT id FROM devices WHERE user = ?)"), [t(user.copy())])
-        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "emoji", "devices"] {
+        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "devices"] {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])
@@ -4926,4 +4983,23 @@ fn a_member_on_its_backup_keeps_its_card_until_its_done() {
     assert(s.members_on_backup(a.id.copy(), room.copy())! == [String("a_1"), String("a_2")])
     s.put_member_backup_card(a.id.copy(), room.copy(), String("a_1"), String())!
     assert(s.members_on_backup(a.id.copy(), room)! == [String("a_2")])
+}
+
+@test
+fn code_runs_and_the_tools_they_called_are_kept() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let run = parse(#"{"kind":"run","ms":40,"chars":12,"cut":false,"ok":true,"refused":false,"calls":[{"tool":"mcp.acta.list_tasks","ms":30,"ok":true,"bytes":200}],"sigs":{"mcp.acta.list_tasks":"mcp.acta.list_tasks(args: { board: string }): Promise<any>"}}"#)!
+    s.add_code_run(a.id.copy(), String("a_1"), String("c_1"), run)!
+    s.add_code_run(a.id.copy(), String("a_2"), String("c_2"), parse(#"{"kind":"search","query":"acta","chars":900,"ok":true}"#)!)!
+    let all = s.code_runs(a.id.copy(), String(), 0)!
+    assert(all.len() == 2 and str_at(all[0].copy(), "agent") == some(String("a_1")) and str_at(all[1].copy(), "kind") == some(String("search")))
+    assert(not "{all[0]}".contains("sigs") and "{all[0]}".contains("\"tool\":\"mcp.acta.list_tasks\""))
+    assert(s.code_runs(a.id.copy(), String("a_2"), 0)!.len() == 1)
+    let used = s.code_tools_used(a.id.copy(), String("a_1"), 0, 8)!
+    assert(used.len() == 1 and used[0].starts_with("mcp.acta.list_tasks(args"))
+    assert(s.code_tools_used(a.id.copy(), String("a_2"), 0, 8)!.len() == 0)
+    // They go with their person.
+    _ = s.remove_user(a.id.copy())!
+    assert(s.code_runs(a.id.copy(), String(), 0)!.len() == 0 and s.code_tools_used(a.id.copy(), String("a_1"), 0, 8)!.len() == 0)
 }

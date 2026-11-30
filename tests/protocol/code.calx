@@ -21,7 +21,7 @@ module tests.protocol.code
 import std.fs
 import std.json.{Json}
 import std.process.{exit}
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check}
 
@@ -305,6 +305,26 @@ fn run(i: Instance) ! Error {
     let whole = try say(mut app, chat.copy(), "m_{n}", kept_script("const t = await kept(\"{kept_name}\"); return t.length;"))
     try check(whole == "run_code: Returned:\n50010", "and the whole output is kept, for a later script to read")
 
+    // --- What scripts did is kept (LOO-489) ---
+    let st = at(try app.cmd("q_12", "code.stats", Obj.new().s("agent", String("Coder")).done()), "value")
+    let scripts = at(st.copy(), "scripts")
+    try check((int_at(scripts.copy(), "count") ?? 0) >= 15 and (int_at(scripts.copy(), "refused") ?? 0) >= 1 and (int_at(scripts.copy(), "cut") ?? 0) >= 1 and (int_at(at(st.copy(), "searches"), "count") ?? 0) >= 3, "code.stats counts the agent's scripts and searches, with those refused and cut")
+    var echo = Json.Null
+    for t in catalog_list(at(st.copy(), "tools")) {
+        if str_at(t.copy(), "tool") == some(String("mcp.fake.echo")) { echo = t.copy() }
+    }
+    try check((int_at(echo.copy(), "calls") ?? 0) >= 2 and (int_at(echo.copy(), "errors") ?? 0) >= 1 and (str_at(echo, "last_error") ?? String()).contains("takes no argument txt"), "and each tool called, with its calls, errors and last error")
+    try check(str_at(at(st, "agents").at(0) ?? Json.Null, "name") == some(String("Coder")), "and each agent's count")
+    // A new session is told the tools its agent called lately, with their signatures.
+    let c3 = try app.cmd("q_13", "conversation.create", Obj.new().s("agent", id.copy()).done())
+    let fresh_chat = str_at(at(c3, "value"), "conversation") ?? String()
+    n += 1
+    let told_used = try say(mut app, fresh_chat.copy(), "m_{n}", String("/context"))
+    try check(told_used.contains("The tools you called in scripts lately") and told_used.contains("mcp.fake.echo(args: \{ text: string \}): Promise<any>"), "a new session is told the tools its agent called lately, so it needn't search for them")
+    n += 1
+    let told_again = try say(mut app, fresh_chat, "m_{n}", String("/context"))
+    try check(not told_again.contains("The tools you called in scripts lately"), "once a session")
+
     // --- Off ---
     n += 1
     let before = try say(mut app, chat.copy(), "m_{n}", String("/session"))
@@ -341,4 +361,9 @@ fn main() ! Error {
         exit(1)
     }
     println("\ncode: all good")
+}
+
+fn catalog_list(j: Json) -> List<Json> {
+    if let Json.Array(l) = j { return l.copy() }
+    return List<Json>()
 }
