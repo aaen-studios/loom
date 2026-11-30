@@ -911,8 +911,9 @@ enum Sample {
     /// What Label new mail's script keeps between runs.
     static let labelState: JSON = ["since": "1795165200", "labelled": "412"]
 
-    /// A routine's runs, newest first, as `routine.runs` gives them: posted, quiet with its
-    /// gate finding nothing, and one that failed with what to do.
+    /// A routine's runs, newest first, as `routine.runs` gives them: posted, quiet with a
+    /// report it didn't post, quiet with its gate finding nothing, and one that failed with
+    /// what to do.
     static func runs(of routine: String) -> [JSON] {
         let t = now()
         let min = 60_000
