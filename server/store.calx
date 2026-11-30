@@ -123,10 +123,12 @@ CREATE INDEX IF NOT EXISTS messages_newest ON messages (user, at);
 CREATE INDEX IF NOT EXISTS messages_in_order ON messages (user, conversation);
 -- Only the pinned messages, so the pins of a long chat are found without reading it.
 CREATE INDEX IF NOT EXISTS messages_pinned ON messages (user, conversation, json_extract(json, '$.pinned.at')) WHERE json_extract(json, '$.pinned') IS NOT NULL;
+-- A run, with the agent that ran it: its conversation's, or in a group chat the member
+-- that answered.
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), conversation TEXT NOT NULL,
     status TEXT NOT NULL, at INTEGER NOT NULL, routine TEXT NOT NULL DEFAULT '',
-    outcome TEXT NOT NULL DEFAULT '');
+    outcome TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '');
 -- Only the runs still going, which start looks for: runs are kept, so they add up.
 CREATE INDEX IF NOT EXISTS runs_running ON runs (id) WHERE status = 'running';
 CREATE TABLE IF NOT EXISTS branches (
@@ -685,6 +687,15 @@ impl Store {
             if text(r[1].copy()) == "model" { modelled = true }
         }
         if not modelled { try s.db.execute_script(String("ALTER TABLE usage ADD COLUMN model TEXT NOT NULL DEFAULT '';")) }
+        // Runs from before they kept their agent get it: their conversation's, or in a
+        // group chat the member whose reply the run wrote (PLAN.md, "Group chats").
+        var run_agents = false
+        for r in try s.db.query(String("PRAGMA table_info(runs)")) {
+            if text(r[1].copy()) == "agent" { run_agents = true }
+        }
+        if not run_agents {
+            try s.db.execute_script(String("ALTER TABLE runs ADD COLUMN agent TEXT NOT NULL DEFAULT ''; UPDATE runs SET agent = COALESCE((SELECT c.agent FROM conversations c WHERE c.id = runs.conversation), ''); UPDATE runs SET agent = COALESCE((SELECT json_extract(m.json, '$.agent') FROM messages m WHERE m.user = runs.user AND m.conversation = runs.conversation AND json_extract(m.json, '$.run') = runs.id), '') WHERE agent = '' AND conversation IN (SELECT conversation FROM rooms);"))
+        }
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS proposals_by_message ON proposals (user, message) WHERE message != '';"))
         // What prune_rows looks for, by age.
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS runs_by_at ON runs (at); CREATE INDEX IF NOT EXISTS sent_by_at ON sent (at); CREATE INDEX IF NOT EXISTS usage_by_at ON usage (at);"))
@@ -1226,7 +1237,7 @@ impl Store {
     // most first.
     pub fn agent_models(self, user: String, agent: String, since: i64) -> Json ! Error {
         var out = List<Json>()
-        for r in try self.db.query(String("SELECT u.model, SUM(u.total) AS tokens FROM usage u JOIN runs r ON r.id = u.run JOIN conversations c ON c.id = r.conversation WHERE u.user = ? AND c.agent = ? AND u.at >= ? GROUP BY u.model ORDER BY tokens DESC, u.model"), [t(user), t(agent), Value.Int(since)]) {
+        for r in try self.db.query(String("SELECT u.model, SUM(u.total) AS tokens FROM usage u JOIN runs r ON r.id = u.run WHERE u.user = ? AND r.agent = ? AND u.at >= ? GROUP BY u.model ORDER BY tokens DESC, u.model"), [t(user), t(agent), Value.Int(since)]) {
             out.push(Obj.new().s("model", text(r[0].copy())).i("tokens", int(r[1].copy())).done())
         }
         return Json.Array(out)
@@ -1282,7 +1293,7 @@ impl Store {
     // the `tokens_today` and `tokens_month` its runs used since `day` and
     // `month`.
     pub fn agent_counts(self, user: String, agent: String, day: i64, month: i64) -> Json ! Error {
-        let used = "SELECT COALESCE(SUM(u.total), 0) FROM usage u JOIN runs r ON r.id = u.run JOIN conversations c ON c.id = r.conversation WHERE u.user = ? AND c.agent = ? AND u.at >= ?"
+        let used = "SELECT COALESCE(SUM(u.total), 0) FROM usage u JOIN runs r ON r.id = u.run WHERE u.user = ? AND r.agent = ? AND u.at >= ?"
         let memories = try self.count("SELECT COUNT(*) FROM memories WHERE user = ? AND agent = ?", [t(user.copy()), t(agent.copy())])
         let skills = try self.count("SELECT COUNT(*) FROM skills WHERE user = ?", [t(user.copy())])
         let tables = try self.count("SELECT COUNT(*) FROM shared_tables WHERE user = ? AND owner = ?", [t(user.copy()), t(agent.copy())])
@@ -1504,6 +1515,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM made_threads WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM main_chats WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM conversation_programs WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
+        _ = try self.db.execute(String("DELETE FROM conversation_programs WHERE substr(conversation, 1, length(?) + 1) = ? || '/' AND user = ?"), [t(id.copy()), t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM model_fallbacks WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM deleted_untold WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM posts_untold WHERE conversation = ? AND user = ?"), [t(id.copy()), t(user.copy())])
@@ -3541,8 +3553,9 @@ impl Store {
         return 0
     }
 
-    pub fn add_run(self, user: String, id: String, conversation: String) ! Error {
-        _ = try self.db.execute(String("INSERT INTO runs (id, user, conversation, status, at) VALUES (?, ?, ?, 'running', ?)"), [t(id), t(user), t(conversation), Value.Int(now())])
+    // A run of `agent`'s in `conversation`, started now.
+    pub fn add_run(self, user: String, id: String, conversation: String, agent: String) ! Error {
+        _ = try self.db.execute(String("INSERT INTO runs (id, user, conversation, status, at, agent) VALUES (?, ?, ?, 'running', ?, ?)"), [t(id), t(user), t(conversation), Value.Int(now()), t(agent)])
     }
 
     pub fn finish_run(self, id: String, status: String) ! Error {
@@ -3898,6 +3911,32 @@ fn old_runs_get_the_routine_columns_and_the_status_reads_routine_runs_only() {
 }
 
 @test
+fn old_runs_get_their_agent_from_their_chat_or_in_a_group_chat_from_their_reply() {
+    let dir = fs.temp_dir()!
+    let path = "{dir}/loom.db"
+    let s = Store.open(path.copy(), PasswordHasher { memory_kib: 64, iterations: 1, parallelism: 1 })!
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let chat = str_at(s.add_conversation(a.id.copy(), String("a_1"), String("Chat"))!, "id") ?? String()
+    let room = str_at(s.add_conversation(a.id.copy(), String(), String("Room"))!, "id") ?? String()
+    s.put_room(a.id.copy(), room.copy(), Obj.new().s("name", String("Room")).done())!
+    s.add_run(a.id.copy(), String("run_1"), chat.copy(), String())!
+    s.add_run(a.id.copy(), String("run_2"), room.copy(), String())!
+    s.add_run(a.id.copy(), String("run_3"), room.copy(), String())!
+    s.put_message(a.id.copy(), Obj.new().s("id", String("msg_1")).s("conversation", room.copy()).s("role", String("agent")).s("agent", String("a_2")).s("run", String("run_2")).done())!
+    s.add_usage(a.id.copy(), String("fake"), String("run_1"), 5, 5, 10, false)!
+    s.add_usage(a.id.copy(), String("fake"), String("run_2"), 50, 50, 100, false)!
+    _ = s.db.execute(String("ALTER TABLE runs DROP COLUMN agent"), [])!
+    s.close()!
+    let again = Store.open(path, PasswordHasher { memory_kib: 64, iterations: 1, parallelism: 1 })!
+    assert(int_at(again.agent_counts(a.id.copy(), String("a_1"), 0, 0)!, "tokens_today") == some(10i64))
+    assert(int_at(again.agent_counts(a.id.copy(), String("a_2"), 0, 0)!, "tokens_today") == some(100i64))
+    let left = again.db.query_one(String("SELECT agent FROM runs WHERE id = 'run_3'"), [])! ?? List<Value>()
+    assert(left.len() == 1 and text(left[0].copy()) == "")
+    again.close()!
+    fs.remove_dir_all(dir)!
+}
+
+@test
 fn an_old_status_token_gets_where_it_was_saved_and_a_new_one_keeps_it() {
     let dir = fs.temp_dir()!
     let path = "{dir}/loom.db"
@@ -4053,7 +4092,7 @@ fn a_runs_calls_say_how_they_ended() {
     let s = test_store()
     let a = s.add_user(String("a"), String("password1"), "owner")!
     _ = s.append(a.id.copy(), "x", Obj.new().done())!
-    s.add_run(a.id.copy(), String("run_1"), String("c_1"))!
+    s.add_run(a.id.copy(), String("run_1"), String("c_1"), String())!
     let before = s.seq_before_run(a.id.copy(), String("run_1"))!
     // At most the last event before it: one in the same millisecond counts as after.
     assert(before <= 1)
@@ -4162,7 +4201,7 @@ fn old_runs_sent_ids_and_usage_are_pruned_but_not_a_run_still_going() {
     let s = test_store()
     let a = s.add_user(String("a"), String("password1"), "owner")!
     for id in ["run_old", "run_going", "run_new", "run_old2"] {
-        s.add_run(a.id.copy(), String(id), String("c_1"))!
+        s.add_run(a.id.copy(), String(id), String("c_1"), String())!
         s.remember_sent(String("d_1"), "m_{id}", "msg_{id}", String(id))!
         s.add_usage(a.id.copy(), String("fake"), String(id), 1, 1, 2, false)!
     }
@@ -4557,9 +4596,9 @@ fn a_chat_has_its_context_once_its_program_says() {
     // What the chat costs: its person's last turn, and the last day's turns there,
     // in every listing of it.
     assert(not "{s.conversations(a.id.copy())!}".contains(#""tokens""#))
-    s.add_run(a.id.copy(), String("run_1"), id.copy())!
+    s.add_run(a.id.copy(), String("run_1"), id.copy(), String("a_1"))!
     s.add_usage(a.id.copy(), String("claude"), String("run_1"), 400000, 2000, 410000, false)!
-    s.add_run(a.id.copy(), String("run_2"), String("c_other"))!
+    s.add_run(a.id.copy(), String("run_2"), String("c_other"), String())!
     s.add_usage(a.id.copy(), String("claude"), String("run_2"), 9000, 100, 9100, false)!
     s.set_meta("turn_tokens/{a.id}/{id}", String("410000"))!
     let costs = #""tokens":{"turn":410000,"day":410000}"#
@@ -4599,8 +4638,13 @@ fn a_moved_chat_keeps_its_program_and_hands_its_summary_once() {
     assert(s.summary_to_hand(a.id.copy(), id.copy())! == some(String("claude")))
     s.summary_handed(id.copy())!
     assert(s.summary_to_hand(a.id.copy(), id.copy())! == none)
+    // A group chat member's seat there moves on its own, and goes with the chat.
+    s.set_conversation_program(a.id.copy(), "{id}/a_2", String("claude"), String())!
+    assert(s.conversation_program(a.id.copy(), "{id}/a_2")! == some(String("claude")))
+    assert(field(s.conversation(a.id.copy(), id.copy())! ?? Json.Null, "program") == "codex")
     s.delete_conversation(a.id.copy(), id.copy())!
-    assert(s.conversation_program(a.id.copy(), id)! == none)
+    assert(s.conversation_program(a.id.copy(), id.copy())! == none)
+    assert(s.conversation_program(a.id.copy(), "{id}/a_2")! == none)
 }
 
 @test
@@ -4769,9 +4813,9 @@ fn first_words(words: String, most: usize) -> String {
 fn a_group_chat_s_usage_has_its_turns_and_the_router_s_picks() {
     let s = test_store()
     let a = s.add_user(String("a"), String("password1"), "owner")!
-    s.add_run(a.id.copy(), String("run_1"), String("c_room"))!
-    s.add_run(a.id.copy(), String("run_2"), String("c_room"))!
-    s.add_run(a.id.copy(), String("run_3"), String("c_own"))!
+    s.add_run(a.id.copy(), String("run_1"), String("c_room"), String("a_1"))!
+    s.add_run(a.id.copy(), String("run_2"), String("c_room"), String("a_2"))!
+    s.add_run(a.id.copy(), String("run_3"), String("c_own"), String("a_1"))!
     s.add_usage(a.id.copy(), String("fake"), String("run_1"), 50, 50, 100, false)!
     s.add_usage(a.id.copy(), String("fake"), String("run_2"), 20, 20, 40, false)!
     s.add_usage(a.id.copy(), String("fake"), String("run_3"), 500, 500, 1000, false)!
@@ -4780,6 +4824,9 @@ fn a_group_chat_s_usage_has_its_turns_and_the_router_s_picks() {
     assert(s.room_usage(a.id.copy(), String("c_room"), 0)! == (140, 12))
     assert(s.room_usage(a.id.copy(), String("c_own"), 0)! == (1000, 0))
     assert(s.room_usage(a.id.copy(), String("c_room"), now() + 60000)! == (0, 0))
+    // Each member's turns there count as its own.
+    assert(int_at(s.agent_counts(a.id.copy(), String("a_1"), 0, 0)!, "tokens_today") == some(1100i64))
+    assert(int_at(s.agent_counts(a.id.copy(), String("a_2"), 0, 0)!, "tokens_month") == some(40i64))
 }
 
 @test
@@ -4788,9 +4835,9 @@ fn usage_is_counted_by_model_and_a_chat_keeps_its_fallback() {
     let a = s.add_user(String("a"), String("password1"), "owner")!
     let c = s.add_conversation(a.id.copy(), String("a_1"), String("Chat"))!
     let chat = field(c, "id")
-    s.add_run(a.id.copy(), String("run_1"), chat.copy())!
-    s.add_run(a.id.copy(), String("run_2"), chat.copy())!
-    s.add_run(a.id.copy(), String("run_3"), chat.copy())!
+    s.add_run(a.id.copy(), String("run_1"), chat.copy(), String("a_1"))!
+    s.add_run(a.id.copy(), String("run_2"), chat.copy(), String("a_1"))!
+    s.add_run(a.id.copy(), String("run_3"), chat.copy(), String("a_1"))!
     s.add_usage_on(a.id.copy(), String("claude"), String("run_1"), 50, 50, 100, false, String("default"))!
     s.add_usage_on(a.id.copy(), String("claude"), String("run_2"), 200, 200, 400, false, String("sonnet"))!
     s.add_usage(a.id.copy(), String("claude"), String("run_3"), 5, 5, 10, false)!

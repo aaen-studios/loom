@@ -30,7 +30,7 @@ const COMMANDS: [Command; 108] = [
     Command { name: "conversation.create", args: "agent, title?, from? (a chat on a fallback model that this one takes over from)", does: "Makes a conversation with an agent." },
     Command { name: "conversation.rename", args: "conversation, title", does: "Renames a conversation." },
     Command { name: "conversation.branch", args: "message, title?", does: "Branches a chat at a message: a new conversation that goes on from there, apart from the chat." },
-    Command { name: "conversation.move", args: "conversation, program", does: "Moves a chat to another agent program, which starts with loom's summary of it." },
+    Command { name: "conversation.move", args: "conversation, program, agent? (in a group chat, the member to move)", does: "Moves a chat to another agent program, which starts with loom's summary of it." },
     Command { name: "conversation.model_back", args: "conversation", does: "Switches a chat its agent program moved to another model, after that model's safeguards flagged a request, back to the model it was on." },
     Command { name: "conversation.compact", args: "conversation, agent? (in a group chat, the member whose session it is)", does: "Compacts the session a chat's agent answers in, in a turn its person doesn't see, when its program can." },
     Command { name: "conversation.fresh", args: "conversation, agent? (in a group chat, the member whose session it is)", does: "Starts a chat's next turn in a fresh session, given the newest of the chat." },
