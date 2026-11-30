@@ -244,6 +244,126 @@ pub fn signature(t: Tool, full: bool) -> String {
     return lines.join("\n")
 }
 
+// A tool in a line or two: its signature and the start of what it does, as
+// an agent's next sessions are shown the tools it called lately (LOO-489).
+pub fn short_signature(t: Tool) -> String {
+    let full = signature(t.copy(), false)
+    let head = full.split("\n")[0].copy()
+    let about = t.description.trim().replace("\n", " ")
+    let hint = hint_of(t.name.copy())
+    var lines: List<String> = [head]
+    if about.len() > 0 { lines.push("  {brief(about, 120)}") }
+    if hint.len() > 0 { lines.push("  Note: {hint}") }
+    return lines.join("\n")
+}
+
+// What a session in Code Mode is told once, with its first prompt: the tools
+// its agent called in scripts lately, `sigs` (their short signatures, newest
+// first), so it needn't search for them again (LOO-489: a search a session for
+// the same few tools was most of what tool discovery cost). At most
+// USED_MOST of them, and USED_CHARS of text; "" for none.
+pub const USED_MOST: usize = 8
+pub const USED_CHARS: usize = 3000
+
+pub fn used_note(sigs: List<String>) -> String {
+    var kept = List<String>()
+    var size: usize = 0
+    for s in sigs {
+        if kept.len() >= USED_MOST or size + s.len() > USED_CHARS { break }
+        size += s.len()
+        kept.push(s.copy())
+    }
+    if kept.len() == 0 { return String() }
+    return "[loom: The tools you called in scripts lately, to call in run_code without searching for them again:\n\n{kept.join("\n\n")}]"
+}
+
+// What loom keeps of an agent's scripts and searches (LOO-489), `runs` as the
+// store gives them, made into what code.stats answers: how many scripts, how
+// many calls each made, how many failed, were refused or cut, and how long
+// their output was; how many searches, and how long theirs was; and each tool
+// called, with how often, how long it took, how often it failed and its last
+// error.
+pub fn stats(runs: List<Json>) -> Json {
+    var scripts: i64 = 0
+    var failed: i64 = 0
+    var refused: i64 = 0
+    var cut_out: i64 = 0
+    var single: i64 = 0
+    var calls: i64 = 0
+    var call_errors: i64 = 0
+    var chars = List<i64>()
+    var searches: i64 = 0
+    var search_chars: i64 = 0
+    // Each tool called, in the order first called, with its calls, errors,
+    // milliseconds and bytes in all, and its last error.
+    var names = List<String>()
+    var n_of = List<i64>()
+    var e_of = List<i64>()
+    var ms_of = List<i64>()
+    var bytes_of = List<i64>()
+    var last_of = List<String>()
+    for r in runs {
+        let kind = str_at(r.copy(), "kind") ?? String()
+        let size = (at(r.copy(), "chars")).as_i64() ?? 0
+        if kind == "search" {
+            searches += 1
+            search_chars += size
+            continue
+        }
+        scripts += 1
+        chars.push(size)
+        if bool_at(r.copy(), "ok") == some(false) { failed += 1 }
+        if bool_at(r.copy(), "refused") == some(true) { refused += 1 }
+        if bool_at(r.copy(), "cut") == some(true) { cut_out += 1 }
+        let Json.Array(made) = at(r, "calls") else continue
+        if made.len() == 1 { single += 1 }
+        for c in made {
+            calls += 1
+            let tool = str_at(c.copy(), "tool") ?? String()
+            let went = bool_at(c.copy(), "ok") != some(false)
+            if not went { call_errors += 1 }
+            var k: usize = 0
+            while k < names.len() and names[k] != tool { k += 1 }
+            if k == names.len() {
+                names.push(tool.copy())
+                n_of.push(0)
+                e_of.push(0)
+                ms_of.push(0)
+                bytes_of.push(0)
+                last_of.push(String())
+            }
+            n_of[k] += 1
+            ms_of[k] += at(c.copy(), "ms").as_i64() ?? 0
+            bytes_of[k] += at(c.copy(), "bytes").as_i64() ?? 0
+            if not went {
+                e_of[k] += 1
+                last_of[k] = str_at(c, "error") ?? String()
+            }
+        }
+    }
+    // The most called first, and among equals the first called.
+    var listed = List<Json>()
+    var taken = List<usize>()
+    while listed.len() < 30 and taken.len() < names.len() {
+        var best: usize = names.len()
+        for k in 0..names.len() {
+            if taken.contains(k) { continue }
+            if best == names.len() or n_of[k] > n_of[best] { best = k }
+        }
+        taken.push(best)
+        let n = n_of[best]
+        var o = Obj.new().s("tool", names[best].copy()).i("calls", n).i("errors", e_of[best]).i("ms", ms_of[best] / n).i("bytes", bytes_of[best] / n)
+        if last_of[best].len() > 0 { o = o.s("last_error", last_of[best].copy()) }
+        listed.push(o.done())
+    }
+    chars.sort()
+    let median = if chars.len() > 0 { chars[chars.len() / 2] } else { 0 }
+    var total: i64 = 0
+    for c in chars { total += c }
+    let script = Obj.new().i("count", scripts).i("failed", failed).i("refused", refused).i("cut", cut_out).i("one_call", single).i("calls", calls).i("call_errors", call_errors).i("chars", total).i("median_chars", median).done()
+    return Obj.new().j("scripts", script).j("searches", Obj.new().i("count", searches).i("chars", search_chars).done()).j("tools", Json.Array(listed)).done()
+}
+
 // How much of what a tool does, and of what each argument is for, a search
 // gives without `detail`.
 const ABOUT_BRIEF: usize = 200
@@ -428,6 +548,13 @@ pub fn calls_in(code: String) -> List<String> {
         from = end
     }
     return out
+}
+
+// How many characters `s` has.
+pub fn chars_of(s: String) -> usize {
+    var n: usize = 0
+    for _ in s.runes() { n += 1 }
+    return n
 }
 
 // The runes of `s`, to index.
@@ -1052,4 +1179,32 @@ fn a_cut_output_says_so_at_its_end() {
     assert(cut_text.starts_with("xxx") and cut_text.ends_with("filter, slice or count in the script.]"))
     assert(cut_text.contains("[Cut: 20000 of 20500 characters shown. The whole output is kept: await kept(\"run-4\")"))
     assert(PRELUDE.contains("const keep = ") and PRELUDE.contains("const kept = ") and script_text(String("x")).starts_with("const \{ loom, mcp, plugins, keep, kept, __run \}"))
+}
+
+@test
+fn what_scripts_did_is_summed_up() {
+    let runs: List<Json> = [
+        parse(#"{"kind":"run","ms":50,"chars":400,"cut":false,"ok":true,"refused":false,"calls":[{"tool":"loom.routine_quiet","ms":3,"ok":true,"bytes":10}]}"#)!,
+        parse(#"{"kind":"run","ms":90,"chars":20400,"cut":true,"ok":false,"refused":false,"calls":[{"tool":"mcp.composio.X","ms":60,"ok":false,"error":"Multiple gmail accounts connected"},{"tool":"mcp.composio.X","ms":40,"ok":true,"bytes":100},{"tool":"loom.routine_quiet","ms":5,"ok":true,"bytes":10}]}"#)!,
+        parse(#"{"kind":"run","ms":1,"chars":90,"cut":false,"ok":false,"refused":true,"calls":[]}"#)!,
+        parse(#"{"kind":"search","query":"composio","chars":2600,"ok":true}"#)!,
+    ]
+    let st = stats(runs)
+    assert("{at(st.copy(), "scripts")}" == #"{"count":3,"failed":2,"refused":1,"cut":1,"one_call":1,"calls":4,"call_errors":1,"chars":20890,"median_chars":400}"#, "{st}")
+    assert("{at(st.copy(), "searches")}" == #"{"count":1,"chars":2600}"#)
+    assert("{at(st, "tools")}" == #"[{"tool":"loom.routine_quiet","calls":2,"errors":0,"ms":4,"bytes":10},{"tool":"mcp.composio.X","calls":2,"errors":1,"ms":50,"bytes":50,"last_error":"Multiple gmail accounts connected"}]"#)
+}
+
+@test
+fn a_session_is_told_the_tools_it_called_lately() {
+    assert(used_note(List<String>()) == "")
+    let tools = catalog_of("acta", String(#"[{"name":"list_tasks","description":"Lists a board's tasks. Open ones unless you pass status.","inputSchema":{"type":"object","properties":{"board":{"type":"string","description":"The board."}},"required":["board"]}}]"#))
+    let sig = short_signature(tools[0].copy())
+    assert(sig == "mcp.acta.list_tasks(args: \{ board: string \}): Promise<any>\n  Lists a board's tasks. Open ones unless you pass status.", sig)
+    let note = used_note([sig.copy(), sig.copy()])
+    assert(note.starts_with("[loom: The tools you called in scripts lately") and note.ends_with("status.]"))
+    var many = List<String>()
+    for _ in 0..20 { many.push(sig.copy()) }
+    let capped = used_note(many)
+    assert(capped.len() < USED_CHARS + 200)
 }

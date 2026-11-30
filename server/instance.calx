@@ -1785,7 +1785,7 @@ fn starter_of(by: String) -> str {
 fn tool_reads(name: String, args: Json) -> bool {
     if name == "run_command" {
         let command = str_at(args, "name") ?? String()
-        return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "routine.next" or command == "routine.calendar"
+        return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
     }
     let reads = ["list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "html_preview", "list_tables", "query_rows", "list_commands", "list_secrets"]
     for r in reads {
@@ -7038,7 +7038,7 @@ impl Instance {
             if req.path == "/api/mcp/state" { return some(try i.gate_state(grant, body)) }
             return some(try i.gate_post(grant, body))
         }
-        for path in ["/api/mcp/servers", "/api/mcp/deno", "/api/mcp/allow", "/api/mcp/done", "/api/mcp/token", "/api/mcp/sign_in", "/api/mcp/icon", "/api/mcp/listed"] {
+        for path in ["/api/mcp/servers", "/api/mcp/deno", "/api/mcp/allow", "/api/mcp/done", "/api/mcp/token", "/api/mcp/sign_in", "/api/mcp/icon", "/api/mcp/listed", "/api/mcp/used"] {
             if req.path == path { return try i.code_route(req, grant, token) }
         }
         if req.path != "/api/mcp/call" or req.method != "POST" {
@@ -7156,6 +7156,19 @@ impl Instance {
                 if light { got.light = data } else { got.dark = data }
             }
             try i.took_icons(g.user, name, got)
+            return some(json_response(200, Obj.new().done()))
+        }
+        // What the session's scripts and searches did (LOO-489): kept for
+        // code.stats, and the tools they called for the agent's next sessions.
+        if req.path == "/api/mcp/used" {
+            if g.gate.len() > 0 { return some(http_error(404, "not_found", String("There's nothing here."))) }
+            // It comes from where the agent runs, a sandbox's too: kept small.
+            var n = 0
+            for record in catalog.list(at(body, "used")) {
+                n += 1
+                if n > 50 or "{record}".len() > 65536 { continue }
+                try i.store.add_code_run(g.user.copy(), g.agent.copy(), g.conversation.copy(), record)
+            }
             return some(json_response(200, Obj.new().done()))
         }
         // A server's tools as loom mcp listed them again, once the server said
@@ -16567,6 +16580,24 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(STEPS_TOLD)).done())
             told = merge(told, Obj.new().s("steps", String("1")).done())
         }
+        // In Code Mode, the tools it called in scripts in the last two weeks, once
+        // a session, so it needn't search for them again (LOO-489).
+        if str_at(told.copy(), "used") == none {
+            let wanted = match i.store.agent(user.copy(), agent.copy()) {
+                ok(some(a)) => a,
+                _ => Json.Null,
+            }
+            let code_mode = bool_at(wanted, "code_mode") ?? true
+            let sigs = if not code_mode { List<String>() } else {
+                match i.store.code_tools_used(user.copy(), agent.copy(), now() - 14 * 86400000, i64.wrap(codemode.USED_MOST)) {
+                    ok(s) => s,
+                    err(_) => List<String>(),
+                }
+            }
+            let said = codemode.used_note(sigs)
+            if said.len() > 0 { prompt.push(Obj.new().s("type", String("text")).s("text", said).done()) }
+            told = merge(told, Obj.new().s("used", String("1")).done())
+        }
         // How emoji are written, and the person's own (PLAN.md, "Emoji"), when the
         // session hasn't been told them as they are now.
         let own_emoji = i.custom_emoji(user.copy()).map(|c| ":{c.name}:")
@@ -20844,6 +20875,41 @@ impl Instance {
                 i.log(user.copy(), String(), "routine", "Changed a routine's state", device.copy())
             }
             return Answer.Value(Obj.new().j("state", try i.state_json(user, id)).done())
+        }
+        // What agents' Code Mode scripts and searches did (LOO-489): over the
+        // last `days`, one agent's or all of them, as codemode.stats makes it,
+        // with each agent's count.
+        if name == "code.stats" {
+            let days = int_at(args.copy(), "days") ?? 7
+            if days < 1 or days > 30 { return Answer.Refused(String("bad_request"), String("days is 1 to 30.")) }
+            var agent_id = String()
+            if let named = str_at(args.copy(), "agent") {
+                let a = try i.seen_agent(user.copy(), device.copy(), named.copy()) else {
+                    return Answer.Refused(String("not_found"), "There's no agent {named}.")
+                }
+                agent_id = str_at(a, "id") ?? String()
+            }
+            // An agent asking sees nothing of one walled apart from it (LOO-462).
+            let private = i.private_ids(user.copy())
+            var runs = List<Json>()
+            var ids = List<String>()
+            for r in try i.store.code_runs(user.copy(), agent_id, now() - days * 86400000) {
+                let id = str_at(r.copy(), "agent") ?? String()
+                if walls.apart(device.copy(), id.copy(), private.copy()) { continue }
+                if not ids.contains(id.copy()) { ids.push(id) }
+                runs.push(r.copy())
+            }
+            var agents = List<Json>()
+            for id in ids {
+                var mine = List<Json>()
+                for r in runs {
+                    if str_at(r.copy(), "agent") == some(id.copy()) { mine.push(r.copy()) }
+                }
+                let st = codemode.stats(mine)
+                let aname = str_at(try i.store.agent(user.copy(), id.copy()) ?? Json.Null, "name") ?? id.copy()
+                agents.push(Obj.new().s("agent", id).s("name", aname).j("scripts", at(at(st.copy(), "scripts"), "count")).j("searches", at(at(st, "searches"), "count")).done())
+            }
+            return Answer.Value(merge(codemode.stats(runs), Obj.new().i("days", days).j("agents", Json.Array(agents)).done()))
         }
         // A routine's runs, newest first: when each ran, how it ended, what its
         // agent answered and what it posted (PLAN.md, "Routines").

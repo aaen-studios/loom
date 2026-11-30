@@ -222,6 +222,9 @@ struct Code {
     own_names: String    // their names then, as tools/list gave them
     routine: bool    // a routine's run, which has the routine's tools directly (LOOM_ROUTINE)
     kept: List<(String, Json)>    // what scripts kept for later ones (keep, kept), oldest first
+    used: List<Json>    // what the session's scripts and searches did, not yet given the instance (LOO-489)
+    calls_now: List<Json>    // the calls the running script made: tool, ms, bytes, ok, error
+    sigs_now: LinkedMap<String, Json>    // the short signatures of the tools it called
 }
 
 // While a script runs, the agent program is told how it goes every
@@ -638,7 +641,50 @@ impl Code {
         for t in trouble.copy() {
             if not self.said_trouble.contains(t.copy()) { self.said_trouble.push(t.copy()) }
         }
-        return said(codemode.search(self.tools.copy(), query, most, trouble, detail, tools.direct_names(self.routine)))
+        let text = codemode.search(self.tools.copy(), query.copy(), most, trouble, detail, tools.direct_names(self.routine))
+        self.used.push(Obj.new().s("kind", String("search")).s("query", query).i("chars", i64.wrap(codemode.chars_of(text.copy()))).b("ok", true).done())
+        return said(text)
+    }
+
+    // What a run was, for the instance to keep (LOO-489): how long it took,
+    // what it told the agent and whether that was cut, and each call it made.
+    fn note_run(self: mut Code, result: Json, ms: u64, refused: bool) {
+        var text = String()
+        if let Json.Array(parts) = at(result.copy(), "content") {
+            for p in parts { text.push_str(str_at(p, "text") ?? String()) }
+        }
+        let record = Obj.new().s("kind", String("run")).i("ms", i64.wrap(ms)).i("chars", i64.wrap(codemode.chars_of(text.copy()))).b("cut", text.contains("\n\n[Cut: ")).b("ok", not is_error(result)).b("refused", refused).j("calls", Json.Array(self.calls_now.copy())).j("sigs", Json.Object(self.sigs_now.copy())).done()
+        self.used.push(record)
+        self.calls_now = List<Json>()
+        self.sigs_now = LinkedMap<String, Json>()
+    }
+
+    // A call the running script made, with its answer to the script: its tool,
+    // how long it took, how big its value was, and why it failed, at most 300
+    // characters of it. A tool it called that is one gives its short signature,
+    // for the agent's next sessions to be shown (LOO-489).
+    fn note_call(self: mut Code, path: String, answer: Json, ms: u64) {
+        let went = at(answer.copy(), "ok") == Json.Bool(true)
+        var o = Obj.new().s("tool", path.copy()).i("ms", i64.wrap(ms)).b("ok", went)
+        if went {
+            o = o.i("bytes", i64.wrap("{at(answer, "value")}".len()))
+        } else {
+            o = o.s("error", codemode.brief(str_at(answer, "error") ?? String(), 300))
+        }
+        self.calls_now.push(o.done())
+        if let t = codemode.find(self.tools.copy(), path.copy()) {
+            if not self.sigs_now.contains(path.copy()) { self.sigs_now.insert(path.copy(), Json.Str(codemode.short_signature(t))) }
+        }
+    }
+
+    // What the session's scripts and searches did, given the instance after
+    // their results have gone, so the agent never waits for it.
+    fn report(self: mut Code, link: Link) {
+        if self.used.len() == 0 { return }
+        let body = Obj.new().j("used", Json.Array(self.used.copy())).done()
+        self.used = List<Json>()
+        let answer = link.send("/api/mcp/used", body)
+        if is_error(answer.copy()) { eprintln("loom mcp: keeping what scripts did: {codemode.error_of(answer)}") }
     }
 
     // The tools a script calls by name that aren't tools of this session's,
@@ -703,6 +749,16 @@ impl Code {
     }
 
     fn run(self: mut Code, link: Link, args: Json, progress: Json) -> Json {
+        let began = unsafe { Instant.now() }
+        self.calls_now = List<Json>()
+        self.sigs_now = LinkedMap<String, Json>()
+        let result = self.run_script(link, args, progress)
+        let refused = (str_at(at(result.copy(), "content").at(0) ?? Json.Null, "text") ?? String()).starts_with("The script wasn't run.")
+        self.note_run(result.copy(), unsafe { Instant.now() }.nanos_since(began) / 1000000, refused)
+        return result
+    }
+
+    fn run_script(self: mut Code, link: Link, args: Json, progress: Json) -> Json {
         let script = str_at(args.copy(), "code") ?? String()
         if script.trim().len() == 0 { return failed(String("code is empty: give the script.")) }
         if script.len() > codemode.CODE_MOST { return failed("The script is over {codemode.CODE_MOST} bytes.") }
@@ -839,11 +895,13 @@ impl Code {
                 calls += 1
                 let answer = if calls > codemode.CALLS_MOST { Obj.new().j("id", id).b("ok", false).s("error", "A script makes {codemode.CALLS_MOST} tool calls at most, and this one has.").done() } else {
                     tell.send(path.copy())
-                    let r = match self.call(link, path, at(m, "args")) {
+                    let call_began = unsafe { Instant.now() }
+                    let r = match self.call(link, path.copy(), at(m, "args")) {
                         ok(v) => Obj.new().j("id", id).b("ok", true).j("value", v).done(),
                         err(e) => Obj.new().j("id", id).b("ok", false).s("error", "{e}").done(),
                     }
                     tell.send(String())
+                    self.note_call(path, r.copy(), unsafe { Instant.now() }.nanos_since(call_began) / 1000000)
                     r
                 }
                 if let err(_) = c.write_text("{answer}\n") { continue }
@@ -1133,10 +1191,12 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
     // which decides it as ever.
     if c.on and name == "search_tools" {
         reply_as(id, c.search(link, arguments), modern, false)
+        c.report(link)
     } else if c.on and name == "run_code" {
         let progress = at(at(params, "_meta"), "progressToken")
         reply_as(id, c.run(link, arguments, progress), modern, false)
         c.tidy(link)
+        c.report(link)
     } else {
         // A server the agent proposed and its person added is started at
         // its next search or script.
@@ -1285,7 +1345,7 @@ fn tool_run(link: Link, words: List<String>) -> String ! Error {
         let has = if names.len() == 0 { String("none") } else { names.join(", ") }
         fail "this routine's agent has no MCP server {name}. It has: {has}"
     }
-    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), added: false, runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>() }
+    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), added: false, runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>() }
     c.take_in(link, [spec])
     if c.signing.contains(name.copy()) {
         c.stop()
@@ -1329,7 +1389,7 @@ pub fn serve() ! Error {
     let base = env.variable(String("LOOM_URL")) else { fail "LOOM_URL isn't set: loom mcp is started by loom's instance" }
     let token = env.variable(String("LOOM_MCP_TOKEN")) else { fail "LOOM_MCP_TOKEN isn't set: loom mcp is started by loom's instance" }
     let link = Link { base: base, token: token }
-    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), added: false, runs: 0, folder: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>() }
+    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), added: false, runs: 0, folder: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>() }
     var input = io.Lines()
     while let line = input.next() {
         if line.trim().len() == 0 { continue }
