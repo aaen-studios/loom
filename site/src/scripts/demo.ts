@@ -32,6 +32,7 @@
 //
 // It plays only while it's on screen, and with reduced motion it shows each chat's end instead.
 import { draft } from './draft';
+import { keysIn } from './keys';
 import { cue, listen } from './sounds';
 import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
 
@@ -1635,6 +1636,20 @@ export function play(app: HTMLElement) {
 	pageDark.addEventListener('change', themePages);
 	new MutationObserver(themePages).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 	themePages();
+
+	// Ctrl+K, the quick switcher, and Ctrl+/, the shortcut list (keys.ts). A message found opens its
+	// chat, the scenes ended first as a click would end them, and is lit as Jump in the pins lights it.
+	keysIn(app, {
+		words: wordsOf,
+		who: whoOf,
+		open: (row) => {
+			const to = chatOf(row);
+			const sel = to === 'flat' ? '[data-room="Flat"]' : `.agent[data-agent="${to === 'moss' ? 'Moss' : 'Juniper'}"]`;
+			app.querySelector<HTMLElement>(sel)?.click();
+			row.scrollIntoView({ block: 'center' });
+			flash(row);
+		},
+	});
 
 	const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 	reduced.addEventListener('change', () => {

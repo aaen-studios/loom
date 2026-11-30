@@ -1,0 +1,819 @@
+//! The keyboard shortcuts on screen (PLAN.md, "Keyboard shortcuts"): the quick switcher,
+//! Ctrl+K, a wide palette in the middle of the window over a scrim, and the list of
+//! shortcuts, Ctrl+/, a narrow popup. What they find and where a row goes is the model's
+//! (`model/switcher.rs`, `model/shortcuts.rs`); this draws them and does what's picked.
+
+use super::*;
+use crate::model::shortcuts;
+use crate::model::switcher::{Group, Jump, Row as SwitchRow};
+
+/// How wide the switcher is at the most, and the shortcut list.
+const SWITCHER_W: f32 = 600.0;
+const KEYS_W: f32 = 360.0;
+
+gpui_kit::actions!(
+    loom_keys,
+    [
+        QuickSwitch,
+        ShowShortcuts,
+        NextAgent,
+        PreviousAgent,
+        NewAgent,
+        WriteMessage,
+        StopReply,
+        OpenSettings
+    ]
+);
+
+/// The app's shortcuts, as keys: everywhere in the window, and in the composer and every
+/// field too, where they're bound again for the fields' key context so they win over a
+/// field's own (⌥⌘↑ adds a caret above on a Mac, Ctrl+. is a code editor's).
+pub fn app_key_bindings() -> Vec<KeyBinding> {
+    fn both<A: Action + Clone>(out: &mut Vec<KeyBinding>, keys: &'static str, a: A) {
+        out.push(KeyBinding::new(keys, a.clone(), None));
+        out.push(KeyBinding::new(keys, a, Some(INPUT_KEYS)));
+    }
+    let mac = cfg!(target_os = "macos");
+    let pick = |on_mac: &'static str, elsewhere: &'static str| if mac { on_mac } else { elsewhere };
+    let mut out = Vec::new();
+    both(&mut out, pick("cmd-k", "ctrl-k"), QuickSwitch);
+    both(&mut out, pick("cmd-/", "ctrl-/"), ShowShortcuts);
+    both(&mut out, pick("alt-cmd-down", "alt-down"), NextAgent);
+    both(&mut out, pick("alt-cmd-up", "alt-up"), PreviousAgent);
+    both(&mut out, pick("cmd-n", "ctrl-n"), NewAgent);
+    both(&mut out, pick("cmd-l", "ctrl-l"), WriteMessage);
+    both(&mut out, pick("cmd-.", "ctrl-."), StopReply);
+    both(&mut out, pick("cmd-,", "ctrl-,"), OpenSettings);
+    out
+}
+
+/// Binds the app's shortcuts (`app_key_bindings`).
+pub fn bind_app_keys(cx: &mut App) {
+    cx.bind_keys(app_key_bindings());
+}
+
+/// The key context of the composer and every field (GPUI Kit's `Input`).
+pub(super) const INPUT_KEYS: &str = "Input";
+
+/// The quick switcher while it's open: the row that's lit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Switcher {
+    pub lit: usize,
+}
+
+/// A key in the switcher's search.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SwitchKey {
+    Up,
+    Down,
+    Take,
+    Shut,
+}
+
+impl Loom {
+    /// The perf build's look at them without the keys, which can't be sent to a window
+    /// that isn't focused (`LOOM_OPEN=switcher` or `shortcuts`): opened once, as soon as
+    /// a chat shows.
+    pub(super) fn sample_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cfg!(feature = "perf") || self.keys_sampled || !self.keys_work() {
+            return;
+        }
+        let Ok(open) = std::env::var("LOOM_OPEN") else {
+            return;
+        };
+        if self.model.conversation().is_none() || !self.model.chat_known() {
+            return;
+        }
+        self.keys_sampled = true;
+        match open.as_str() {
+            "switcher" => self.toggle_switcher(window, cx),
+            "shortcuts" => self.toggle_keys(window, cx),
+            _ => {}
+        }
+    }
+
+    /// Whether the app's shortcuts work now: in the app, not while signing in or
+    /// before there's one.
+    fn keys_work(&self) -> bool {
+        self.scene.0 == "app" && self.model.conn != Some(Conn::SignedOut)
+    }
+
+    /// The root's handlers for the shortcuts.
+    pub(super) fn on_app_keys(&self, d: Div, cx: &mut Context<Self>) -> Div {
+        d.on_action(cx.listener(|this, _: &QuickSwitch, window, cx| {
+            if this.keys_work() {
+                this.toggle_switcher(window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+            if this.keys_work() {
+                this.toggle_keys(window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &NextAgent, _, cx| {
+            if this.keys_work() {
+                this.step_side(1, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &PreviousAgent, _, cx| {
+            if this.keys_work() {
+                this.step_side(-1, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &NewAgent, window, cx| {
+            if this.keys_work() {
+                this.shut_keys_popups(window, cx);
+                this.open(Screen::NewAgent, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &WriteMessage, window, cx| {
+            if this.keys_work() {
+                this.write_message(window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &StopReply, _, _| {
+            // As the composer's stop button does.
+            if this.keys_work() {
+                if let Some(f) = this.model.cancel() {
+                    this.send(f);
+                }
+            }
+        }))
+        .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+            if !this.keys_work() {
+                return;
+            }
+            this.shut_keys_popups(window, cx);
+            if this.popup.is_some_and(|s| !is_server(s)) {
+                this.popup = None;
+                cx.notify();
+            } else {
+                let last = this.settings_last;
+                this.open(last, cx);
+            }
+        }))
+    }
+
+    /// Shuts the switcher and the shortcut list, if either is open.
+    fn shut_keys_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher.is_some() || self.keys_open {
+            self.switcher = None;
+            self.keys_open = false;
+            window.focus(&self.keys, cx);
+            cx.notify();
+        }
+    }
+
+    /// Alt+↓ and Alt+↑: the next or the previous agent or group chat, as the sidebar
+    /// lists them.
+    fn step_side(&mut self, by: i32, cx: &mut Context<Self>) {
+        match self.model.side_step(by) {
+            Some(model::SideItem::Agent(a)) => self.select(a, cx),
+            Some(model::SideItem::Room(r)) => self.open_room(r, cx),
+            None => {}
+        }
+    }
+
+    /// Ctrl+L: the composer, ready to type in, the chat's place shown if it wasn't.
+    fn write_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_keys_popups(window, cx);
+        self.popup = None;
+        if self.screen != Screen::Chat {
+            self.model.editing = None;
+            self.screen = Screen::Chat;
+        }
+        self.focus_composer = true;
+        self.composer.update(cx, |c, cx| c.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Ctrl+K opens the switcher, empty, and shuts it again.
+    pub(super) fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher.is_some() {
+            self.close_switcher(window, cx);
+            return;
+        }
+        self.keys_open = false;
+        self.menu = None;
+        self.ctx = None;
+        self.switcher = Some(Switcher::default());
+        self.model.switch_search("");
+        self.switch_in.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.switch_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    pub(super) fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher = None;
+        self.focus_composer = true;
+        self.keep_composer_focused(window, cx);
+        cx.notify();
+    }
+
+    /// What's typed in the switcher changed: the first row is lit, and the messages
+    /// are asked for once typing pauses.
+    pub(super) fn switch_typed(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.switcher.as_mut() {
+            s.lit = 0;
+        }
+        self.switch_scroll.scroll_to_item(0);
+        let query = self.switch_in.read(cx).value().to_string();
+        if query.trim().chars().count() < 2 {
+            self.model.switch_search("");
+            cx.notify();
+            return;
+        }
+        self.switch_gen += 1;
+        let gen = self.switch_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            let _ = this.update(cx, |loom, cx| {
+                if loom.switch_gen != gen || loom.switcher.is_none() {
+                    return;
+                }
+                if let Some(f) = loom.model.switch_search(&query) {
+                    loom.send(f);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn switch_key(
+        &mut self,
+        key: SwitchKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut s) = self.switcher else {
+            return;
+        };
+        cx.stop_propagation();
+        let query = self.switch_in.read(cx).value().to_string();
+        let jumps = self.model.switcher_jumps(&query);
+        let n = jumps.len();
+        match key {
+            SwitchKey::Shut => {
+                self.close_switcher(window, cx);
+                return;
+            }
+            SwitchKey::Up | SwitchKey::Down if n > 0 => {
+                s.lit = if key == SwitchKey::Down {
+                    (s.lit + 1) % n
+                } else {
+                    (s.lit + n - 1) % n
+                };
+                self.switch_scroll.scroll_to_item(s.lit);
+            }
+            SwitchKey::Take => {
+                if let Some(j) = jumps.get(s.lit.min(n.saturating_sub(1))).cloned() {
+                    self.take_jump(j, window, cx);
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.switcher = Some(s);
+        cx.notify();
+    }
+
+    /// Goes where a row of the switcher goes, and shuts it.
+    fn take_jump(&mut self, jump: Jump, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.switch_in.read(cx).value().trim().to_string();
+        self.close_switcher(window, cx);
+        match jump {
+            Jump::Agent(a) => self.select(a, cx),
+            Jump::Room(r) => self.open_room(r, cx),
+            Jump::Task(t) => self.open_task(Some(t), cx),
+            Jump::Thread {
+                agent,
+                conversation,
+            } => {
+                self.model.show_task(None);
+                self.open_thread(&agent, &conversation, cx)
+            }
+            Jump::Message {
+                conversation,
+                message,
+            } => {
+                let Some(to) = self.model.jump_for(&conversation) else {
+                    return;
+                };
+                if self.model.conversation().as_deref() != Some(conversation.as_str()) {
+                    self.take_jump(to, window, cx);
+                }
+                // Once the chat's messages are here, it scrolls to the message.
+                self.jumping = Some(message);
+                self.jump_on(cx);
+            }
+            Jump::SearchAll => {
+                self.search_in
+                    .update(cx, |s, cx| s.set_value(query.clone(), window, cx));
+                if let Some(f) = self.model.search(&query) {
+                    self.send(f);
+                }
+                self.search_all(window, cx);
+            }
+        }
+    }
+
+    /// Ctrl+/ opens the shortcut list, and shuts it again.
+    pub(super) fn toggle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keys_open {
+            self.close_keys(window, cx);
+            return;
+        }
+        self.switcher = None;
+        self.menu = None;
+        self.ctx = None;
+        self.keys_open = true;
+        self.keys_in.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys_open = false;
+        self.focus_composer = true;
+        self.keep_composer_focused(window, cx);
+        cx.notify();
+    }
+
+    /// The scrim over the window that a popup of the shortcuts sits on: it takes the
+    /// pointer, and a click on it shuts what's open.
+    fn keys_scrim(&self, top: f32, card: impl IntoElement) -> Div {
+        let mut scrim = self.p.bg;
+        scrim.a = 0.7;
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(top))
+            .px(px(space::L))
+            .bg(scrim)
+            .child(card)
+    }
+
+    /// A search field at a popup's top, its arrows, Enter and Esc going to `key`.
+    fn keys_field(
+        &self,
+        state: &Entity<InputState>,
+        key: fn(&mut Loom, SwitchKey, &mut Window, &mut Context<Loom>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.p;
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .px(px(space::L))
+            .py(px(space::M))
+            .border_b_1()
+            .border_color(p.line)
+            .child(Icon::new(IconName::Search).small().text_color(p.ink_3))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_action(cx.listener(move |this, _: &MoveUp, window, cx| {
+                        key(this, SwitchKey::Up, window, cx)
+                    }))
+                    .capture_action(cx.listener(move |this, _: &MoveDown, window, cx| {
+                        key(this, SwitchKey::Down, window, cx)
+                    }))
+                    .capture_action(cx.listener(move |this, _: &Enter, window, cx| {
+                        key(this, SwitchKey::Take, window, cx)
+                    }))
+                    .capture_action(cx.listener(move |this, _: &Escape, window, cx| {
+                        key(this, SwitchKey::Shut, window, cx)
+                    }))
+                    .child(Input::new(state).appearance(false)),
+            )
+    }
+
+    /// Keys as the list and the switcher show them, on the right of a row.
+    fn keys_label(&self, keys: String) -> Div {
+        div()
+            .flex_none()
+            .text_size(px(size::CAPTION))
+            .text_color(self.p.ink_3)
+            .child(keys)
+    }
+
+    /// The quick switcher (render A): the search at its top, then Agents, Chats and
+    /// Messages, and "Search every chat for “…”" last; its foot says the keys.
+    pub(super) fn switcher_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let s = self.switcher?;
+        let p = self.p;
+        let query = self.switch_in.read(cx).value().to_string();
+        let q = query.trim().to_string();
+        let sections = self.model.switcher(&query);
+        let total: usize =
+            sections.iter().map(|s| s.rows.len()).sum::<usize>() + usize::from(!q.is_empty());
+        let lit = s.lit.min(total.saturating_sub(1));
+        let wh = window.viewport_size().height.as_f32();
+        let mut list = div()
+            .id("switcher-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.switch_scroll)
+            .flex()
+            .flex_col()
+            .p(px(space::S));
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut at = 0;
+        for sec in &sections {
+            list = list.child(
+                div()
+                    .px(px(space::M))
+                    .pt(px(if at == 0 { space::XS } else { space::M }))
+                    .pb(px(space::XS))
+                    .text_size(px(size::CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.ink_3)
+                    .child(sec.group.title()),
+            );
+            for row in &sec.rows {
+                list = list.child(self.switcher_row(sec.group, row, at, at == lit, now, cx));
+                at += 1;
+            }
+        }
+        if sections.is_empty() && !q.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .text_size(px(size::SMALL))
+                    .text_color(p.ink_3)
+                    .child("Nothing found"),
+            );
+        }
+        if !q.is_empty() {
+            let search = if cfg!(target_os = "macos") {
+                "⌘⇧F"
+            } else {
+                "Ctrl+Shift+F"
+            };
+            let i = at;
+            list = list.child(
+                self.switch_frame(SharedString::from("switch-all"), i == lit)
+                    .mt(px(space::XS))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.take_jump(Jump::SearchAll, window, cx)
+                    }))
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .text_color(p.ink_3)
+                            .child(Icon::new(IconName::Search).small()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.ink_2)
+                            .child(format!("Search every chat for “{q}”")),
+                    )
+                    .child(self.keys_label(search.into())),
+            );
+        }
+        let foot = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::L))
+            .px(px(space::L))
+            .py(px(space::S))
+            .border_t_1()
+            .border_color(p.line)
+            .text_size(px(size::CAPTION))
+            .text_color(p.ink_3)
+            .child("↑↓ choose")
+            .child("Enter open")
+            .child("Esc close");
+        let card = div()
+            .id("switcher")
+            .occlude()
+            .w_full()
+            .max_w(px(SWITCHER_W))
+            .max_h(px((wh * 0.66).max(240.0)))
+            .flex()
+            .flex_col()
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .overflow_hidden()
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_switcher(window, cx)))
+            .child(self.keys_field(&self.switch_in.clone(), Loom::switch_key, cx))
+            .child(list)
+            .child(foot);
+        Some(self.keys_scrim((wh * 0.16).max(space::XXL), card))
+    }
+
+    /// A row's frame in the switcher or the list, lit or not.
+    fn switch_frame(&self, id: SharedString, lit: bool) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id(id)
+            .role(Role::MenuItem)
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .px(px(space::M))
+            .py(px(space::S))
+            .rounded(px(radius::ROW))
+            .text_size(px(size::BODY))
+            .cursor_pointer()
+            .when(lit, |d| d.bg(p.active))
+            .when(!lit, |d| d.soft_hover(transparent_black(), p.hover, None))
+    }
+
+    fn switcher_row(
+        &self,
+        group: Group,
+        row: &SwitchRow,
+        i: usize,
+        lit: bool,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        let agent = row.agent.as_deref().and_then(|a| self.model.agent(a));
+        let tint = agent
+            .map(|a| thread::color(&a.color, p.dark))
+            .unwrap_or(p.ink_3);
+        let glyph = match (&row.jump, agent) {
+            (Jump::Room(_), _) | (_, None) => div()
+                .text_color(p.ink_3)
+                .child(Icon::new(Ico::Users).small())
+                .into_any_element(),
+            (Jump::Agent(_), Some(a)) => thread::strand(
+                format!("switch-{i}"),
+                Mood::Idle,
+                tint,
+                a.outline(),
+                20.0,
+                8.0,
+                None,
+            ),
+            _ => {
+                thread(format!("switch-{i}"), Mood::Idle, tint, 14.0, 8.0, None).into_any_element()
+            }
+        };
+        let when = (row.at > 0).then(|| model::ago(now - row.at));
+        let jump = row.jump.clone();
+        let base = self
+            .switch_frame(SharedString::from(format!("switch-{i}")), lit)
+            .aria_label(row.title.clone())
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.take_jump(jump.clone(), window, cx)),
+            )
+            .child(
+                div()
+                    .w(px(20.0))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(glyph),
+            );
+        match group {
+            Group::Agents => base
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.5))
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.ink)
+                        .child(row.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(size::SMALL))
+                        .text_color(p.ink_3)
+                        .child(row.line.clone()),
+                ),
+            Group::Chats => base
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(relative(0.7))
+                                .truncate()
+                                .text_color(p.ink)
+                                .child(row.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(size::SMALL))
+                                .text_color(p.ink_3)
+                                .child(format!("· {}", row.line)),
+                        ),
+                )
+                .when_some(when, |d, w| d.child(self.keys_label(w))),
+            Group::Messages => {
+                let marked = HighlightStyle {
+                    color: Some(p.ink),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..Default::default()
+                };
+                let words = StyledText::new(row.title.clone())
+                    .with_highlights(row.marks.iter().map(|r| (r.clone(), marked)));
+                base.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(size::SMALL))
+                                .text_color(p.ink_2)
+                                .child(words),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .child(match &when {
+                                    Some(w) => format!("{} · {w}", row.line),
+                                    None => row.line.clone(),
+                                }),
+                        ),
+                )
+            }
+        }
+    }
+
+    /// The shortcut list's keys: Esc shuts it; the rest is the field's.
+    fn keys_key(&mut self, key: SwitchKey, window: &mut Window, cx: &mut Context<Self>) {
+        if key == SwitchKey::Shut {
+            cx.stop_propagation();
+            self.close_keys(window, cx);
+        }
+    }
+
+    /// The shortcut list (render B): "Find a shortcut" at its top, then every shortcut
+    /// in one list with its keys on the right. It scrolls.
+    pub(super) fn keys_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.keys_open {
+            return None;
+        }
+        let p = self.p;
+        let query = self.keys_in.read(cx).value().to_string();
+        let found = shortcuts::found(&query, cfg!(target_os = "macos"));
+        let wh = window.viewport_size().height.as_f32();
+        let mut list = div()
+            .id("keys-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(px(space::S));
+        if found.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .text_size(px(size::SMALL))
+                    .text_color(p.ink_3)
+                    .child("Nothing found"),
+            );
+        }
+        for (i, s) in found.into_iter().enumerate() {
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("key-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::M))
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .rounded(px(radius::ROW))
+                    .text_size(px(size::BODY))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.ink)
+                            .child(s.what),
+                    )
+                    .child(self.keys_label(s.keys)),
+            );
+        }
+        let card = div()
+            .id("shortcuts")
+            .occlude()
+            .w_full()
+            .max_w(px(KEYS_W))
+            .max_h(px((wh * 0.7).max(240.0)))
+            .flex()
+            .flex_col()
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .overflow_hidden()
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_keys(window, cx)))
+            .child(self.keys_field(&self.keys_in.clone(), Loom::keys_key, cx))
+            .child(list);
+        Some(self.keys_scrim((wh * 0.12).max(space::XXL), card))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not the app's glob: GPUI Kit's own `test` would stand in for `#[test]`.
+    use super::{app_key_bindings, INPUT_KEYS};
+    use gpui_kit::{actions, KeyBinding, KeyContext, Keymap, Keystroke};
+
+    actions!(switcher_tests, [FieldsOwn]);
+
+    /// A key in the composer, where a field's own binding (bound first, as GPUI Kit
+    /// binds them) would take it: the shortcut wins, so it moves no caret and inserts
+    /// nothing.
+    #[test]
+    fn the_shortcuts_win_over_a_fields_own_keys() {
+        let mut bindings = vec![
+            KeyBinding::new("ctrl-.", FieldsOwn, Some(INPUT_KEYS)),
+            KeyBinding::new("cmd-.", FieldsOwn, Some(INPUT_KEYS)),
+            KeyBinding::new("alt-cmd-up", FieldsOwn, Some(INPUT_KEYS)),
+            KeyBinding::new("alt-cmd-down", FieldsOwn, Some(INPUT_KEYS)),
+            KeyBinding::new("up", FieldsOwn, Some(INPUT_KEYS)),
+        ];
+        bindings.extend(app_key_bindings());
+        let keymap = Keymap::new(bindings);
+        let root = KeyContext::parse("Root").unwrap();
+        let field = KeyContext::parse(INPUT_KEYS).unwrap();
+        let keys: &[&str] = if cfg!(target_os = "macos") {
+            &[
+                "cmd-k",
+                "cmd-/",
+                "alt-cmd-down",
+                "alt-cmd-up",
+                "cmd-n",
+                "cmd-l",
+                "cmd-.",
+                "cmd-,",
+            ]
+        } else {
+            &[
+                "ctrl-k", "ctrl-/", "alt-down", "alt-up", "ctrl-n", "ctrl-l", "ctrl-.", "ctrl-,",
+            ]
+        };
+        for k in keys {
+            let input = [Keystroke::parse(k).unwrap()];
+            for stack in [vec![root.clone()], vec![root.clone(), field.clone()]] {
+                let (found, _) = keymap.bindings_for_input(&input, &stack);
+                let first = found.first().unwrap_or_else(|| panic!("{k} is bound"));
+                assert!(
+                    !first.action().partial_eq(&FieldsOwn),
+                    "{k} is the app's, in a field too"
+                );
+            }
+        }
+        // A plain arrow is still the field's.
+        let (found, _) =
+            keymap.bindings_for_input(&[Keystroke::parse("up").unwrap()], &[root, field]);
+        assert!(found[0].action().partial_eq(&FieldsOwn));
+    }
+}
