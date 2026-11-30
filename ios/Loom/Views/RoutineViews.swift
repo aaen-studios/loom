@@ -309,7 +309,7 @@ struct RoutinePage: View {
         // `-history` at launch scrolls down to its History once it's here, for screenshots.
         .onChange(of: runsShown, initial: true) { _, shown in
             if shown, ProcessInfo.processInfo.arguments.contains("-history") {
-                proxy.scrollTo("history", anchor: .bottom)
+                proxy.scrollTo("history", anchor: .top)
             }
         }
         }
