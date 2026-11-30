@@ -1052,6 +1052,12 @@ impl Agent {
         var p = LinkedMap<String, Json>()
         p.insert("name", js(tool.copy()))
         p.insert("arguments", arguments)
+        // Asking to hear how a script goes, as Claude Code asks of every call.
+        if tool == "run_code" {
+            var meta = LinkedMap<String, Json>()
+            meta.insert("progressToken", js("p{n}"))
+            p.insert("_meta", Json.Object(meta))
+        }
         var m = LinkedMap<String, Json>()
         m.insert("jsonrpc", js(String("2.0")))
         m.insert("id", int(n))
@@ -1059,7 +1065,20 @@ impl Agent {
         m.insert("method", js(if listing { String("tools/list") } else { String("tools/call") }))
         m.insert("params", Json.Object(p))
         if let err(e) = child.write_text("{Json.Object(m)}\n") { return "loom mcp: {e}" }
-        let line = child.wait_for_line("\"id\":{n},", 300000) else return String("loom mcp didn't answer in 5 minutes")
+        // What it said of the script while it ran: the last message.
+        var heard = String()
+        var answered: String? = none
+        while answered == none {
+            let got = child.read_line(300000) else return String("loom mcp didn't answer in 5 minutes")
+            if got.contains("\"id\":{n},") {
+                answered = some(got)
+            } else if got.contains("notifications/progress") and got.contains("\"p{n}\"") {
+                if let ok(note) = parse(got.copy()) {
+                    heard = ((note.get(String("params")) ?? Json.Null).get(String("message")) ?? Json.Null).as_str() ?? String()
+                }
+            }
+        }
+        let line = answered ?? String()
         let answer = match parse(line) {
             ok(j) => j,
             err(_) => return String("loom mcp's answer isn't JSON"),
@@ -1093,7 +1112,8 @@ impl Agent {
             }
         }
         let failed = (result.get(String("isError")) ?? Json.Null) == Json.Bool(true)
-        return if failed { "{tool} failed: {text}" } else { "{tool}: {text}" }
+        let progress = if heard.len() > 0 { "\n(progress: {heard})" } else { "" }
+        return if failed { "{tool} failed: {text}{progress}" } else { "{tool}: {text}{progress}" }
     }
 
     // Plays one session/prompt. The stopReason, or none if it answered with

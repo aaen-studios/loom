@@ -18,7 +18,9 @@ import std.bytes
 import std.env
 import std.fs
 import std.json.{Json, parse}
+import std.json.schema.{Draft, Validator}
 import std.process.{Child, Command, Stdio}
+import std.regex.{Regex}
 import shared.obj.{Obj, at, bool_at, str_at}
 import shared.tools.{without_doing}
 
@@ -216,22 +218,259 @@ fn object_type(schema: Json, depth: usize) -> String {
 }
 
 // A tool as search_tools gives it: its signature, what it does, and what each
-// argument is for.
-pub fn signature(t: Tool) -> String {
+// argument is for. `full` gives what it does and its arguments at length;
+// otherwise each is cut short (LOO-384: a search gave 7,000 characters on
+// average, mostly long descriptions), and a search for the tool's whole name
+// gives the rest.
+pub fn signature(t: Tool, full: bool) -> String {
     let required = required_of(t.input.copy())
     let args = ts_type(t.input.copy(), 0)
     let optional = if required.len() == 0 { "?" } else { "" }
     let gives = if t.output == Json.Null { String("any") } else { ts_type(t.output.copy(), 0) }
     var lines: List<String> = ["{t.path}(args{optional}: {args}): Promise<{gives}>"]
-    let about = t.description.trim().copy()
-    if about.len() > 0 { lines.push("  {cut(about.replace("\n", " "), 600)}") }
+    let about = t.description.trim().replace("\n", " ")
+    if about.len() > 0 { lines.push("  {if full { cut(about, 600) } else { brief(about, ABOUT_BRIEF) }}") }
     if let Json.Object(props) = at(t.input.copy(), "properties") {
         for (name, p) in props {
-            if let d = str_at(p.copy(), "description") { lines.push("  - {name}: {cut(d.replace("\n", " "), 300)}") }
+            if let d = str_at(p.copy(), "description") {
+                let said = d.trim().replace("\n", " ")
+                lines.push("  - {name}: {if full { cut(said, 300) } else { brief(said, ARG_BRIEF) }}")
+            }
         }
     }
+    let hint = hint_of(t.name.copy())
+    if hint.len() > 0 { lines.push("  Note: {hint}") }
     if t.read_only { lines.push(String("  Only reads.")) }
     return lines.join("\n")
+}
+
+// How much of what a tool does, and of what each argument is for, a search
+// gives without `detail`.
+const ABOUT_BRIEF: usize = 200
+const ARG_BRIEF: usize = 100
+
+// `text` cut to its first sentences that fit in `most` characters, or to
+// `most` with "…" where its first sentence is longer.
+pub fn brief(text: String, most: usize) -> String {
+    let chars = runes_of(text.copy())
+    if chars.len() <= most { return text.copy() }
+    var sentence: usize = 0    // bytes up to the last sentence's end that fits
+    var used: usize = 0
+    for k in 0..most {
+        let ch = chars[k]
+        used += "{ch}".len()
+        if (ch == '.' or ch == '!' or ch == '?') and chars[k + 1] == ' ' { sentence = used }
+    }
+    if sentence > 0 { return text[..sentence].copy() }
+    return "{text[..used]}…"
+}
+
+// --- What loom knows of some servers' tools (LOO-384) ---
+
+// A note for a tool agents often call wrongly, by its own name, which its
+// signature carries and a failed call to it repeats; or "".
+pub fn hint_of(name: String) -> String {
+    if name == "COMPOSIO_MULTI_EXECUTE_TOOL" { return String(#"With several accounts of one app, give each tools[] entry its own account: { tool_slug, arguments, account: "gmail_work" }. Not account or account_id beside tools."#) }
+    if name == "COMPOSIO_SEARCH_TOOLS" or name == "COMPOSIO_GET_TOOL_SCHEMAS" { return String("Its result is long: return only the slugs and fields you need, or keep(name, result) it and read it in parts.") }
+    return String()
+}
+
+// What follows a failed call's error `why` for the tool `name`, when its
+// hint is about that mistake: " " and the hint, or "".
+pub fn hint_after(name: String, why: String) -> String {
+    if name == "COMPOSIO_MULTI_EXECUTE_TOOL" and why.contains("account") { return " {hint_of(name)}" }
+    return String()
+}
+
+// --- Checking a call before it goes (LOO-384) ---
+
+// Why `args` don't fit what `t` takes, as its input schema says, or "" when
+// they do: arguments it doesn't take, at the top and inside the objects and
+// lists it describes, then what JSON Schema says of the rest (a required one
+// left out, a wrong type, a number past its maximum). A server would refuse
+// most of these itself, after the calls before it in the script went; one it
+// would pass over without a word, as Composio passes over an account given
+// beside its tools, would do the wrong thing.
+pub fn check_args(t: Tool, args: Json) -> String {
+    if t.input == Json.Null { return String() }
+    let Json.Object(_) = args.copy() else return "{t.path} takes one object of arguments, not {args.kind()}: {t.path}(\{ ... \})."
+    var out = List<String>()
+    unknown_args(t.input.copy(), args.copy(), String(), t.server == "loom", 0, mut out)
+    var v = Validator.new(t.input.copy(), Draft.Draft202012)
+    if let ok(errors) = v.iter_errors(args) {
+        for e in errors {
+            if out.len() >= 6 { break }
+            let place = e.json_path()
+            // An argument it doesn't take is said above already.
+            if e.message.contains("Additional properties") { continue }
+            out.push(if place == "$" { e.message.copy() } else { "{place[2..]}: {e.message}" })
+        }
+    }
+    if out.len() == 0 { return String() }
+    let hint = hint_of(t.name.copy())
+    return "Not called: {t.path} {out.join("; ")}.{if hint.len() > 0 { " {hint}" } else { "" }}"
+}
+
+// Each argument in `value` that `schema` doesn't take, where its properties
+// say what it takes and nothing else is allowed by name: at the top, and in
+// the objects and lists inside, where it describes them. `place` is where in
+// the arguments, such as "tools[0].".
+fn unknown_args(schema: Json, value: Json, place: String, steps_line: bool, depth: usize, out: mut List<String>) {
+    if depth > 4 { return }
+    let Json.Object(props) = at(schema.copy(), "properties") else return
+    if props.len() == 0 { return }
+    let more = at(schema.copy(), "additionalProperties")
+    let open = more == Json.Bool(true) or is_object(more) or at(schema.copy(), "patternProperties") != Json.Null
+    let Json.Object(given) = value else return
+    var stray = List<String>()
+    for (k, v) in given {
+        if let p = props.find(k.copy()) {
+            if is_object(v.copy()) { unknown_args(p.copy(), v.copy(), "{place}{k}.", false, depth + 1, mut out) }
+            if let Json.Array(list) = v.copy() {
+                let items = at(p.copy(), "items")
+                var n: usize = 0
+                for item in list {
+                    let before = out.len()
+                    unknown_args(items.copy(), item.copy(), "{place}{k}[{n}].", false, depth + 1, mut out)
+                    // One entry's mistake is likely every entry's: said once.
+                    if out.len() > before { break }
+                    n += 1
+                }
+            }
+        } else if not open and not (steps_line and depth == 0 and k == "doing") {
+            stray.push(k.copy())
+        }
+    }
+    if stray.len() == 0 { return }
+    var takes = List<String>()
+    for (k, _) in props { takes.push(k.copy()) }
+    let what = if place.len() == 0 { String("takes") } else { "{place[..place.len() - 1]} takes" }
+    let names = if stray.len() == 1 { "no argument {stray[0]}" } else { "none of {stray.join(", ")}" }
+    out.push("{what} {names}: only {takes.join(", ")}")
+}
+
+fn is_object(j: Json) -> bool {
+    if let Json.Object(_) = j { return true }
+    return false
+}
+
+// What a script that calls `path`, which isn't a tool, is told to do
+// instead: call one of its own tools directly, the tool it likely meant, or
+// search.
+pub fn missing(tools: List<Tool>, path: String) -> String {
+    let dot = path.find_last(".") ?? 0
+    let space = path[..dot].copy()
+    let name = if dot > 0 { path[dot + 1..].copy() } else { path.copy() }
+    if space == "loom" and (name == "search_tools" or name == "run_code") {
+        return "{name} isn't called in a script: it's a tool of yours, so call it directly, outside run_code."
+    }
+    // OpenBot's names for routine_quiet and routine_failed.
+    if space == "loom" and name == "routine_no_update" { return String("There's no tool loom.routine_no_update: it's loom.routine_quiet, which you can also call directly.") }
+    if space == "loom" and name == "routine_report_failure" { return String("There's no tool loom.routine_report_failure: it's loom.routine_failed, which you can also call directly.") }
+    var near = List<String>()
+    var spaces = List<String>()
+    for t in tools {
+        let cut_at = t.path.find_last(".") ?? 0
+        let its_space = t.path[..cut_at].copy()
+        if not spaces.contains(its_space.copy()) { spaces.push(its_space.copy()) }
+        let theirs = ident(t.name.copy())
+        let close = if its_space == space { distance(theirs.to_lower_root(), name.to_lower_root()) <= 2 } else { theirs == name }
+        if close and near.len() < 3 { near.push(t.path.copy()) }
+    }
+    if near.len() > 0 { return "There's no tool {path}. Did you mean {near.join(" or ")}?" }
+    if space.starts_with("mcp.") and not spaces.contains(space.copy()) {
+        var servers = List<String>()
+        for s in spaces {
+            if s.starts_with("mcp.") { servers.push(s[4..].copy()) }
+        }
+        let have = if servers.len() == 0 { String("none") } else { servers.join(", ") }
+        return "There's no MCP server {space[4..]} here. The ones you have: {have}."
+    }
+    return "There's no tool {path}. search_tools finds them by what they do."
+}
+
+// How many single-character changes turn `a` into `b`.
+fn distance(a: String, b: String) -> usize {
+    let x = runes_of(a)
+    let y = runes_of(b)
+    var row = List<usize>()
+    for j in 0..y.len() + 1 { row.push(j) }
+    for i in 0..x.len() {
+        var prev = row[0]
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let was = row[j + 1]
+            let swap = prev + if x[i] == y[j] { 0 } else { 1 }
+            let drop = was + 1
+            let add = row[j] + 1
+            row[j + 1] = if swap < drop { if swap < add { swap } else { add } } else { if drop < add { drop } else { add } }
+            prev = was
+        }
+    }
+    return row[y.len()]
+}
+
+// The tools a script calls by name, as `loom.notify(` or
+// `mcp.github.create_issue(`, in its code outside its strings and comments,
+// each once.
+pub fn calls_in(code: String) -> List<String> {
+    let bare = code_only(code)
+    var out = List<String>()
+    var re = match Regex.new(String(#"(?:^|[^A-Za-z0-9_$.])((?:loom|mcp\.[A-Za-z0-9_$]+|plugins\.[A-Za-z0-9_$]+)\.[A-Za-z0-9_$]+)\s*\("#)) {
+        ok(r) => r,
+        err(_) => return out,
+    }
+    var from: usize = 0
+    while let caps = re.captures_at(bare.copy(), from) {
+        let (start, end) = caps.span(1) else break
+        let p = bare[start..end].copy()
+        if not out.contains(p.copy()) { out.push(p) }
+        from = end
+    }
+    return out
+}
+
+// The runes of `s`, to index.
+fn runes_of(s: String) -> List<rune> {
+    var out = List<rune>()
+    for r in s.runes() { out.push(r) }
+    return out
+}
+
+// `code` with its strings, template strings and comments blanked out, so
+// what they say isn't taken for a call.
+fn code_only(code: String) -> String {
+    var out = String()
+    let chars = runes_of(code)
+    var k: usize = 0
+    while k < chars.len() {
+        let ch = chars[k]
+        let next = if k + 1 < chars.len() { chars[k + 1] } else { ' ' }
+        if ch == '/' and next == '/' {
+            while k < chars.len() and chars[k] != '\n' { k += 1 }
+            continue
+        }
+        if ch == '/' and next == '*' {
+            k += 2
+            while k + 1 < chars.len() and not (chars[k] == '*' and chars[k + 1] == '/') { k += 1 }
+            k += 2
+            out.push(' ')
+            continue
+        }
+        if ch == '"' or ch == '\'' or ch == '`' {
+            k += 1
+            while k < chars.len() and chars[k] != ch {
+                if chars[k] == '\\' { k += 1 }
+                k += 1
+            }
+            k += 1
+            out.push_str("\"\"")
+            continue
+        }
+        out.push(ch)
+        k += 1
+    }
+    return out
 }
 
 // --- The search ---
@@ -299,9 +538,20 @@ fn server_named(trouble: String) -> String {
     return trouble[..end].trim().copy()
 }
 
+// A tool as a search gives it, saying so of one of loom's that the agent has
+// as a tool of its own too (`direct`, their names between spaces): a script
+// that only calls it is a step more, and costs more, than calling it.
+fn found_line(t: Tool, full: bool, direct: String) -> String {
+    let s = signature(t.copy(), full)
+    if t.server == "loom" and " {direct} ".contains(" {t.name} ") { return "{s}\n  It's a tool of yours too: call {t.name} directly, not in a script of its own." }
+    return s
+}
+
 // search_tools: the tools that best match `query`, up to `limit`, or every
-// tool's name for an empty query. `trouble` says which servers didn't start.
-pub fn search(tools: List<Tool>, query: String, limit: usize, trouble: List<String>) -> String {
+// tool's name for an empty query. `trouble` says which servers didn't start,
+// `detail` asks for each tool at length, and `direct` names loom's tools the
+// agent has directly.
+pub fn search(tools: List<Tool>, query: String, limit: usize, trouble: List<String>, detail: bool, direct: String) -> String {
     var out = List<String>()
     let q = query.trim().copy()
     if q.len() == 0 {
@@ -311,7 +561,7 @@ pub fn search(tools: List<Tool>, query: String, limit: usize, trouble: List<Stri
         }
         out.push("Every tool, {tools.len()} of them. Search with words to get their signatures.\n\n{names.join("\n")}")
     } else if let exact = find(tools.copy(), q.copy()) {
-        out.push(signature(exact))
+        out.push(found_line(exact, true, direct.copy()))
     } else {
         let wanted = words(q.copy())
         var scored = List<(i64, usize)>()
@@ -340,9 +590,10 @@ pub fn search(tools: List<Tool>, query: String, limit: usize, trouble: List<Stri
         } else {
             var listed = List<String>()
             for k in picked {
-                listed.push(signature(tools[k].copy()))
+                listed.push(found_line(tools[k].copy(), detail, direct.copy()))
             }
-            out.push("{picked.len()} of {scored.len()} matching tools. Call them in run_code, with await.\n\n{listed.join("\n\n")}")
+            let more = if detail { "" } else { " A tool's whole name, or detail, gives all it says." }
+            out.push("{picked.len()} of {scored.len()} matching tools. Call them in run_code, with await.{more}\n\n{listed.join("\n\n")}")
         }
     }
     if trouble.len() > 0 { out.push("Not reached: {trouble.join("; ")}") }
@@ -427,6 +678,8 @@ pub const PRELUDE: str = ##"
     const loom = space("loom.");
     const mcp = spaces("mcp.");
     const plugins = spaces("plugins.");
+    const keep = (name, value) => call("keep", { name, value: value === undefined ? null : value });
+    const kept = (name) => call("kept", { name });
     function show(v) {
       if (typeof v === "string") return v;
       if (v instanceof Error) return String(v.stack || v);
@@ -445,13 +698,13 @@ pub const PRELUDE: str = ##"
       }
       Deno.exit(0);
     }
-    globalThis.__loom = { loom, mcp, plugins, __run };
+    globalThis.__loom = { loom, mcp, plugins, keep, kept, __run };
     "##
 
 // The script as Deno imports it: the prelude's names and the code in a
 // function, with the code from its second line.
 pub fn script_text(code: String) -> String {
-    return "const \{ loom, mcp, plugins, __run \} = globalThis.__loom; await __run(async () => \{\n{code}\n\});\n"
+    return "const \{ loom, mcp, plugins, keep, kept, __run \} = globalThis.__loom; await __run(async () => \{\n{code}\n\});\n"
 }
 
 // The line that gives a waiting Deno its script, as a data: URL to import.
@@ -571,7 +824,7 @@ pub fn error_of(result: Json) -> String {
 }
 
 // What the agent is told of a run: what it logged, then what it returned or
-// why it failed, cut at OUTPUT_MOST.
+// why it failed, whole; `fit` cuts it to what the agent is given.
 pub fn told(logged: List<String>, failed: bool, said: String) -> String {
     var parts = List<String>()
     if logged.len() > 0 { parts.push("Logged:\n{logged.join("\n")}") }
@@ -582,8 +835,28 @@ pub fn told(logged: List<String>, failed: bool, said: String) -> String {
     } else if logged.len() == 0 {
         parts.push(String("The script ran, and returned nothing."))
     }
-    return cut(parts.join("\n\n"), OUTPUT_MOST)
+    return parts.join("\n\n")
 }
+
+// What a run told the agent, `text`, at most OUTPUT_MOST characters of it.
+// One that's longer ends saying how much was cut, and that the whole of it
+// is kept as `name` for the session's next scripts (LOO-384: a cut said only
+// how many characters went, 26 times in a week, and they were lost).
+pub fn fit(text: String, name: String) -> String {
+    var n: usize = 0
+    var shown_bytes: usize = 0
+    for ch in text.runes() {
+        if n < OUTPUT_MOST { shown_bytes += "{ch}".len() }
+        n += 1
+    }
+    if n <= OUTPUT_MOST { return text.copy() }
+    return "{text[..shown_bytes]}\n\n[Cut: {OUTPUT_MOST} of {n} characters shown. The whole output is kept: await kept(\"{name}\") in a script gives it as text, to slice or search there. Return only what you need: filter, slice or count in the script.]"
+}
+
+// What a session's scripts keep for its later ones, with keep and kept: each
+// value at most KEPT_MOST bytes, and the newest KEPT_COUNT of them.
+pub const KEPT_MOST: usize = 8388608
+pub const KEPT_COUNT: usize = 20
 
 // What a script returned, as the agent reads it: text as it is, the rest as JSON.
 pub fn shown(value: Json) -> String {
@@ -603,10 +876,10 @@ fn signatures_come_from_schemas() {
     var tools = List<Json>()
     if let Json.Array(l) = listed { tools = l.copy() }
     let catalog = tools_of(String("github"), tools)
-    let s = signature(catalog[0].copy())
+    let s = signature(catalog[0].copy(), true)
     assert(s.starts_with(#"mcp.github.create_issue(args: { title: string; labels?: Array<string>; state?: "open" | "closed"; weight?: number | null }): Promise<any>"#))
     assert(s.contains("  Opens an issue.") and s.contains("  - title: Its title."))
-    assert(signature(catalog[1].copy()) == "mcp.github.list(args?: Record<string, any>): Promise<any>\n  Only reads.")
+    assert(signature(catalog[1].copy(), true) == "mcp.github.list(args?: Record<string, any>): Promise<any>\n  Only reads.")
     assert(find(catalog.copy(), String("mcp.github.list")) != none and find(catalog, String("mcp.github.nope")) == none)
 }
 
@@ -615,8 +888,8 @@ fn loom_s_own_signatures_leave_out_the_steps_line() {
     let listed = parse(#"[{"name":"notify","inputSchema":{"type":"object","properties":{"text":{"type":"string"},"doing":{"type":"string"}},"required":["text"]}}]"#)!
     var tools = List<Json>()
     if let Json.Array(l) = listed { tools = l.copy() }
-    assert(signature(tools_of(String("loom"), tools.copy())[0].copy()).starts_with(#"loom.notify(args: { text: string }): Promise<any>"#))
-    assert(signature(tools_of(String("github"), tools)[0].copy()).contains("doing?: string"))
+    assert(signature(tools_of(String("loom"), tools.copy())[0].copy(), false).starts_with(#"loom.notify(args: { text: string }): Promise<any>"#))
+    assert(signature(tools_of(String("github"), tools)[0].copy(), false).contains("doing?: string"))
 }
 
 @test
@@ -625,12 +898,12 @@ fn searches_by_words() {
     var tools = List<Json>()
     if let Json.Array(l) = listed { tools = l.copy() }
     let catalog = tools_of(String("loom"), tools)
-    let found = search(catalog.copy(), String("notification"), 10, List<String>())
+    let found = search(catalog.copy(), String("notification"), 10, List<String>(), false, String())
     assert(found.starts_with("1 of 1 matching tools") and found.contains("loom.notify(args?: any): Promise<any>"))
-    let notes = search(catalog.copy(), String("note"), 1, List<String>())
+    let notes = search(catalog.copy(), String("note"), 1, List<String>(), false, String())
     assert(notes.starts_with("1 of 2 matching tools") and notes.contains("loom.recall"))
-    assert(search(catalog.copy(), String(""), 10, [String("acta: it didn't start")]).contains("loom.notify\nloom.recall\nloom.remember\n\nNot reached: acta: it didn't start"))
-    assert(search(catalog, String("loom.remember"), 10, List<String>()).starts_with("loom.remember("))
+    assert(search(catalog.copy(), String(""), 10, [String("acta: it didn't start")], false, String()).contains("loom.notify\nloom.recall\nloom.remember\n\nNot reached: acta: it didn't start"))
+    assert(search(catalog, String("loom.remember"), 10, List<String>(), false, String()).starts_with("loom.remember("))
 }
 
 @test
@@ -671,4 +944,112 @@ fn a_server_that_didnt_start_is_said_once_a_session() {
     more.push(String("files: it stopped"))
     let new_one: List<String> = [String("files: it stopped")]
     assert(trouble_to_say(more, said, String("x")) == new_one)
+}
+
+fn catalog_of(server: str, text: String) -> List<Tool> {
+    var tools = List<Json>()
+    if let ok(Json.Array(l)) = parse(text) { tools = l.copy() }
+    return tools_of(String(server), tools)
+}
+
+@test
+fn a_call_with_arguments_its_tool_doesnt_take_isnt_made() {
+    let t3 = catalog_of("t3_vps", String(#"[{"name":"t3_thread_send","inputSchema":{"type":"object","properties":{"threadId":{"type":"string"},"message":{"type":"string"},"mode":{"enum":["queue","now"]}},"required":["threadId","message"]}}]"#))
+    let send = t3[0].copy()
+    assert(check_args(send.copy(), parse(#"{"threadId":"t","message":"hi"}"#)!) == "")
+    // A wrong name says what it takes, and the one it left out.
+    let wrong = check_args(send.copy(), parse(#"{"threadId":"t","text":"hi"}"#)!)
+    assert(wrong.starts_with("Not called: mcp.t3_vps.t3_thread_send takes no argument text: only threadId, message, mode"), wrong)
+    assert(wrong.contains("'message' is a required property"), wrong)
+    assert(check_args(send.copy(), parse(#"{"threadId":"t","message":"hi","mode":"later"}"#)!).contains("mode: 'later' is not one of"))
+    assert(check_args(send, Json.Str(String("hi"))).contains("takes one object of arguments, not a string"))
+    // A number past its maximum, as Acta's list_tasks refuses one.
+    let acta = catalog_of("acta", String(#"[{"name":"list_tasks","inputSchema":{"type":"object","properties":{"board":{"type":"string"},"limit":{"type":"integer","maximum":200}},"required":["board"]}}]"#))
+    assert(check_args(acta[0].copy(), parse(#"{"board":"a/b","limit":500}"#)!).contains("limit: 500 is greater than the maximum of 200"))
+    // A schema that takes more than it names, or names nothing, takes anything.
+    let open = catalog_of("x", String(#"[{"name":"a","inputSchema":{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":true}},{"name":"b","inputSchema":{"type":"object"}},{"name":"c"}]"#))
+    for t in open {
+        assert(check_args(t, parse(#"{"q":"x","more":1}"#)!) == "")
+    }
+    // loom's own take the step's line, which their signatures leave out.
+    let loom_own = catalog_of("loom", String(#"[{"name":"notify","inputSchema":{"type":"object","properties":{"title":{"type":"string"},"doing":{"type":"string"}},"required":["title"]}}]"#))
+    assert(check_args(loom_own[0].copy(), parse(#"{"title":"t","doing":"Telling them"}"#)!) == "")
+}
+
+@test
+fn composio_s_account_goes_in_each_tool() {
+    let composio = catalog_of("composio", String(#"[{"name":"COMPOSIO_MULTI_EXECUTE_TOOL","inputSchema":{"type":"object","properties":{"tools":{"type":"array","items":{"type":"object","properties":{"tool_slug":{"type":"string"},"arguments":{"type":"object"},"account":{"type":"string"}},"required":["tool_slug","arguments"]}},"sync_response_to_workbench":{"type":"boolean"}},"required":["tools","sync_response_to_workbench"]}}]"#))
+    let run = composio[0].copy()
+    // Given beside tools, as agents did 31 times in a week (LOO-384).
+    let beside = check_args(run.copy(), parse(#"{"tools":[{"tool_slug":"GMAIL_LIST_LABELS","arguments":{"user_id":"me"}}],"account_id":"gmail_work","sync_response_to_workbench":false}"#)!)
+    assert(beside.contains("takes no argument account_id: only tools, sync_response_to_workbench") and beside.contains("give each tools[] entry its own account"), beside)
+    // Misspelt inside an entry, said once for the list.
+    let inside = check_args(run.copy(), parse(#"{"tools":[{"tool_slug":"A","arguments":{},"acount":"x"},{"tool_slug":"B","arguments":{},"acount":"x"}],"sync_response_to_workbench":false}"#)!)
+    assert(inside.contains("tools[0] takes no argument acount: only tool_slug, arguments, account") and not inside.contains("tools[1]"), inside)
+    assert(check_args(run.copy(), parse(#"{"tools":[{"tool_slug":"A","arguments":{"anything":1},"account":"gmail_work"}],"sync_response_to_workbench":false}"#)!) == "")
+    // Its signature says so, and so does a failed call about an account.
+    assert(signature(run, false).contains("  Note: With several accounts of one app"))
+    assert(hint_after(String("COMPOSIO_MULTI_EXECUTE_TOOL"), String("Multiple gmail accounts connected")).starts_with(" With several accounts"))
+    assert(hint_after(String("COMPOSIO_MULTI_EXECUTE_TOOL"), String("rate limited")) == "")
+}
+
+@test
+fn a_tool_that_isnt_one_says_what_to_do_instead() {
+    let tools = catalog_of("loom", String(#"[{"name":"routine_quiet"},{"name":"notify"}]"#))
+    var all = tools.copy()
+    all.extend(catalog_of("t3_vps", String(#"[{"name":"t3_thread_send"}]"#)))
+    assert(missing(all.copy(), String("loom.search_tools")).contains("call it directly, outside run_code"))
+    assert(missing(all.copy(), String("loom.routine_no_update")).contains("it's loom.routine_quiet"))
+    assert(missing(all.copy(), String("loom.notfy")) == "There's no tool loom.notfy. Did you mean loom.notify?")
+    assert(missing(all.copy(), String("mcp.t3.t3_thread_send")).contains("Did you mean mcp.t3_vps.t3_thread_send?"))
+    assert(missing(all.copy(), String("mcp.github.create_issue")) == "There's no MCP server github here. The ones you have: t3_vps.")
+    assert(missing(all, String("loom.paint")) == "There's no tool loom.paint. search_tools finds them by what they do.")
+}
+
+@test
+fn the_calls_a_script_makes_are_read_from_its_code() {
+    let code = String(#"
+        // loom.commented_out({})
+        const r = await mcp.t3_vps.t3_thread_send({ threadId: "x", message: "call loom.not_a_call() later" });
+        const s = await loom.notify({title: `loom.in_a_template()`});
+        const t = await  mcp.acta.list_tasks ({});
+        x.loom.not_ours();
+        return await loom.notify({});
+    "#)
+    let calls = calls_in(code)
+    assert(calls.join(" ") == "mcp.t3_vps.t3_thread_send loom.notify mcp.acta.list_tasks", calls.join(" "))
+}
+
+@test
+fn search_results_are_short_unless_asked() {
+    var long = String()
+    for _ in 0..40 { long.push_str("Lots to say here. ") }
+    let tools = catalog_of("composio", "[\{\"name\":\"COMPOSIO_SEARCH_TOOLS\",\"description\":\"Finds tools. {long}\",\"inputSchema\":\{\"type\":\"object\",\"properties\":\{\"queries\":\{\"type\":\"array\",\"description\":\"What to find. {long}\"\}\}\}\}]")
+    let short = search(tools.copy(), String("finds tools"), 10, List<String>(), false, String())
+    let full = search(tools.copy(), String("finds tools"), 10, List<String>(), true, String())
+    assert(short.len() < 700 and full.len() > 900, "{short.len()} {full.len()}")
+    assert(short.contains("A tool's whole name, or detail, gives all it says.") and not full.contains("whole name"))
+    assert(search(tools, String("mcp.composio.COMPOSIO_SEARCH_TOOLS"), 10, List<String>(), false, String()).len() > 900)
+    assert(brief(String("One. Two three. Four five six seven."), 18) == "One. Two three.")
+    assert(brief(String("A first sentence that runs long"), 10) == "A first se…")
+    assert(brief(String("Short."), 10) == "Short.")
+}
+
+@test
+fn loom_s_direct_tools_found_by_a_search_say_so() {
+    let tools = catalog_of("loom", String(#"[{"name":"routine_quiet","description":"Ends the run quietly."},{"name":"recall","description":"Searches your notes quietly."}]"#))
+    let found = search(tools, String("quietly"), 10, List<String>(), false, String("show_card routine_quiet"))
+    assert(found.contains("loom.routine_quiet(args?: any): Promise<any>\n  Ends the run quietly.\n  It's a tool of yours too: call routine_quiet directly, not in a script of its own."))
+    assert(not found.contains("call recall directly"))
+}
+
+@test
+fn a_cut_output_says_so_at_its_end() {
+    assert(fit(String("short"), String("run-1")) == "short")
+    var long = String()
+    for _ in 0..OUTPUT_MOST + 500 { long.push_str("x") }
+    let cut_text = fit(long, String("run-4"))
+    assert(cut_text.starts_with("xxx") and cut_text.ends_with("filter, slice or count in the script.]"))
+    assert(cut_text.contains("[Cut: 20000 of 20500 characters shown. The whole output is kept: await kept(\"run-4\")"))
+    assert(PRELUDE.contains("const keep = ") and PRELUDE.contains("const kept = ") and script_text(String("x")).starts_with("const \{ loom, mcp, plugins, keep, kept, __run \}"))
 }
