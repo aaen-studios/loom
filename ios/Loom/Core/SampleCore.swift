@@ -919,6 +919,8 @@ enum Sample {
         return [
             ["run": "rr_5", "routine": JSON(routine), "at": JSON(t - 40 * min), "started": JSON(t - 40 * min), "ended": JSON(t - 40 * min + 12_000), "status": "done",
              "posted": ["Shipped LOO-383: a routine editor on the iPhone."], "said": "Posted the changelog line."],
+            ["run": "rr_6", "routine": JSON(routine), "at": JSON(t - 100 * min), "started": JSON(t - 100 * min), "ended": JSON(t - 100 * min + 41_000), "status": "quiet",
+             "said": "# Changelog\n- LOO-401: the iPhone chat UI tests pass again.\n- LOO-400: agents' pages show once, at their size.", "unposted": true],
             ["run": "rr_4", "routine": JSON(routine), "at": JSON(t - 160 * min), "ended": JSON(t - 160 * min + 3000), "status": "quiet", "woke": false, "printed": "{\"wake\": false}"],
             ["run": "rr_3", "routine": JSON(routine), "at": JSON(t - 290 * min), "started": JSON(t - 290 * min), "ended": JSON(t - 289 * min + 2000), "status": "failed",
              "error": "Acta didn't answer in 30 s.", "hint": "Check that Acta is up, then Run now."],
