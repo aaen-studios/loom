@@ -9,7 +9,8 @@ module tests.protocol.server_update
 //
 // The instance says its version, refuses an update to a member and one signed
 // with another key, waits for a turn to end before it restarts, stops one with
-// `now` and carries its task on after, and with self-updates on, updates itself
+// `now` and carries its task on after, a restart or not (when the new program
+// can't go in), and with self-updates on, updates itself
 // once nothing runs and tells its owner after. Each restart starts the new
 // program on the same port, as one run by hand does.
 //
@@ -245,6 +246,43 @@ fn run(root: String, first: mut Child?) ! Error {
         _ = try app3.until("event", "task.updated", 120000)
     }
     try check(task_again, "and its task carries on with a new turn after the restart")
+
+    // --- now: true, and then the new program doesn't go in: the task carries on still ---
+    try release(rel.copy(), v4.copy(), p4.copy(), key, "{base}/rel")
+    let mark2 = app3.frames.len()
+    let task2 = try app3.cmd("u_9b", "task.start", Obj.new().s("agent", agent_id.copy()).s("title", String("Sleep on it again")).s("prompt", String("/sleep 60000\nnever")).done())
+    let task2_id = str_at(at(at(task2, "value"), "task"), "id") ?? String()
+    var cut2 = String()
+    for k in mark2..app3.frames.len() {
+        let f = app3.frames[k].copy()
+        if str_at(f.copy(), "kind") == some(String("run.started")) { cut2 = str_at(f, "run") ?? String() }
+    }
+    if cut2.len() == 0 { cut2 = str_at(try app3.until("event", "run.started", 120000), "run") ?? String() }
+    _ = try app3.cmd("u_9c", "instance.update", Obj.new().done())
+    _ = try until_state(mut app3, "waiting", 60000)
+    // The new program is gone from beside the old one, so the swap fails.
+    try fs.remove_file("{exe}.new")
+    _ = try app3.cmd("u_9d", "instance.update", Obj.new().b("now", true).done())
+    _ = try until_state(mut app3, "failed", 60000)
+    try check(true, "with now, an update whose program can't go in fails, after stopping the turn")
+    var cut2_ended = false
+    var task2_again = false
+    for _ in 0..20 {
+        for k in mark2..app3.frames.len() {
+            let f = app3.frames[k].copy()
+            let kind = str_at(f.copy(), "kind") ?? String()
+            if kind == "run.finished" and str_at(f.copy(), "run") == some(cut2.copy()) { cut2_ended = true }
+            if kind == "task.updated" {
+                let t = at(f, "task")
+                if str_at(t.copy(), "id") == some(task2_id.copy()) and str_at(t.copy(), "run") != some(cut2.copy()) { task2_again = true }
+            }
+        }
+        if cut2_ended and task2_again { break }
+        _ = try app3.until("event", "task.updated", 120000)
+    }
+    try check(cut2_ended, "the turn it stopped is finished")
+    try check(task2_again, "and its task carries on with a new turn, as after a restart")
+    _ = try app3.cmd("u_9e", "task.cancel", Obj.new().s("id", task2_id).done())
 
     // --- Self-updates: once nothing runs, and the owner hears of it after ---
     try release(rel.copy(), v4.copy(), p4.copy(), key, "{base}/rel")
