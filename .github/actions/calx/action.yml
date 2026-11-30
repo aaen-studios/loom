@@ -5,7 +5,7 @@ runs:
   using: composite
   steps:
     - id: cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.calx
         key: calx-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version', '.github/actions/calx/install.*') }}
@@ -34,14 +34,14 @@ runs:
         echo "CALX_CACHE_MB=3000" >> "$GITHUB_ENV"
 
     - if: github.ref == 'refs/heads/main'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/calx-cache
         key: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-${{ github.run_id }}
         restore-keys: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-
 
     - if: github.ref != 'refs/heads/main'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/calx-cache
         key: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-${{ github.run_id }}
