@@ -1368,6 +1368,13 @@ fn seat_parts(seat: String) -> (String, String) {
     return (seat[..cut].copy(), seat[cut + 1..].copy())
 }
 
+// Where the program a chat was moved to is kept (PLAN.md, "A backup brain"): the
+// chat, or in a group chat its member's seat there, CONVERSATION/AGENT, so each
+// member answers on its own.
+fn program_seat(conversation: String, agent: String, in_room: bool) -> String {
+    return if in_room { "{conversation}/{agent}" } else { conversation.copy() }
+}
+
 // A `fresh` line's mark, where `seat` went on in a fresh session: in a group
 // chat with its member as `agent`, whom the line names.
 fn fresh_mark(seat: String) -> Json {
@@ -15551,7 +15558,7 @@ impl Instance {
             given_note = if given_note.len() > 0 { "{told}\n\n{given_note}" } else { told }
         }
         let reply = try i.store.new_id("msg")
-        try i.store.add_run(user.copy(), run_id.copy(), conversation_id.copy())
+        try i.store.add_run(user.copy(), run_id.copy(), conversation_id.copy(), agent_id.copy())
         // A compaction the person asked for is its program's `/compact` alone, which
         // the program reads as a command only when nothing comes before it: what the
         // agent is to be told waits for its next turn.
@@ -15607,17 +15614,19 @@ impl Instance {
         let agent = try i.store.agent(user.copy(), agent_id.copy())
         let revision = int_at(agent.copy() ?? Json.Null, "revision") ?? 0
         // The program that answers: the one the chat was moved to, or the agent's own.
+        // In a group chat it's the member's own seat there that moves.
         let its_own = str_at(agent.copy() ?? Json.Null, "acp_agent") ?? String()
-        let program = try i.store.conversation_program(user.copy(), conversation_id.copy()) ?? its_own
+        let moved_seat = program_seat(conversation_id.copy(), agent_id.copy(), in_room)
+        let program = try i.store.conversation_program(user.copy(), moved_seat.copy()) ?? its_own
         // A chat the person moved to another program: its first turn there
         // starts with loom's summary of it, and the reply says so first.
         var notice = String()
-        let moved: String? = if not chats_own { none } else { try i.store.summary_to_hand(user.copy(), conversation_id.copy()) }
+        let moved: String? = if not chats_own { none } else { try i.store.summary_to_hand(user.copy(), moved_seat.copy()) }
         if let moved_from = moved {
             let summary = try i.summary_of(user.copy(), conversation_id.copy(), answering.copy(), moved_from.copy(), agent_id.copy())
             note = if note.len() > 0 { "{summary}\n\n{note}" } else { summary }
             notice = brains.moved_line(moved_from, program.copy(), "hand")
-            try i.store.summary_handed(conversation_id.copy())
+            try i.store.summary_handed(moved_seat.copy())
         }
         // A routine's quiet run says whose it is, so the apps don't draw it in the chat,
         // and an agent's looking back over its chat says it's quiet.
@@ -15754,14 +15763,15 @@ impl Instance {
             r.note = if r.note.len() > 0 { "{summary}\n\n{r.note}" } else { summary }
         }
         i.notice(run_id.copy(), line.copy())
-        // The chat stays on the backup, until the person moves it back.
-        // A group chat isn't moved: each member answers there on its own program.
+        // The chat stays on the backup, until the person moves it back. In a group
+        // chat it's the member's own seat there that stays on it, and the other
+        // members answer on their own programs.
         let in_room = match try i.store.conversation(user.copy(), conversation.copy()) {
             some(c) => at(c, "room") != Json.Null,
             none => false,
         }
+        try i.store.set_conversation_program(user.copy(), program_seat(conversation.copy(), agent_id.copy(), in_room), backup.copy(), String())
         if not in_room {
-            try i.store.set_conversation_program(user.copy(), conversation.copy(), backup.copy(), String())
             try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", conversation).s("program", backup).done()).done())
         }
         i.log(user.copy(), agent_id.copy(), "session", line, agent_id)
@@ -20325,15 +20335,20 @@ impl Instance {
             let program = str_at(args, "program") ?? String()
             if try i.store.acp_agent(program.copy()) == none { return Answer.Refused(String("not_found"), "There's no ACP agent {program}.") }
             if not try i.may_use(user.copy(), program.copy()) { return Answer.Refused(String("not_allowed"), not_given(program)) }
-            if at(c.copy(), "room") != Json.Null { return Answer.Refused(String("bad_request"), String("Each agent in a group chat answers on its own program.")) }
-            let agent_id = str_at(c.copy(), "agent") ?? String()
+            // In a group chat each member answers on its own program, so it's one
+            // member's seat there that moves, the one `agent` names.
+            let room = at(c.copy(), "room")
+            let in_room = room != Json.Null
+            let agent_id = if in_room { str_at(args.copy(), "agent") ?? String() } else { str_at(c.copy(), "agent") ?? String() }
+            if in_room and not rooms.ids_in(at(room, "members")).contains(agent_id.copy()) { return Answer.Refused(String("bad_request"), String("Each agent in a group chat answers on its own program: name the member to move, as agent.")) }
             let agent = try i.store.agent(user.copy(), agent_id.copy()) else return Answer.Refused(String("not_found"), String("The conversation's agent was deleted."))
-            let now_on = str_at(c.copy(), "program") ?? (str_at(agent, "acp_agent") ?? String())
+            let seat = program_seat(id.copy(), agent_id.copy(), in_room)
+            let now_on = try i.store.conversation_program(user.copy(), seat.copy()) ?? (str_at(agent, "acp_agent") ?? String())
             if program == now_on { return Answer.Value(Obj.new().j("conversation", c).done()) }
             if i.answering(user.copy(), id.copy()) != none { return Answer.Refused(String("busy"), String("The agent is answering in it. Move it once the turn is over, or stop the turn first.")) }
-            try i.store.set_conversation_program(user.copy(), id.copy(), program.copy(), now_on.copy())
-            i.log(user.copy(), agent_id, "session", "Moved a chat from {brains.title(now_on)} to {brains.title(program.copy())}", device)
-            try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", id.copy()).s("program", program).done()).done())
+            try i.store.set_conversation_program(user.copy(), seat, program.copy(), now_on.copy())
+            i.log(user.copy(), agent_id.copy(), "session", "Moved a chat from {brains.title(now_on)} to {brains.title(program.copy())}", device)
+            if not in_room { try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", id.copy()).s("program", program).done()).done()) }
             return Answer.Value(Obj.new().j("conversation", try i.store.conversation(user, id) ?? c).done())
         }
         // The person compacts a chat's session now, or starts its next turn in a

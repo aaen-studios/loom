@@ -1,0 +1,123 @@
+module tests.protocol.room_backup
+
+// A backup brain in a group chat (PLAN.md, "A backup brain" and "Group chats"):
+// a member whose program runs out of usage goes on there on its backup, and
+// stays on it, while the other members answer on their own programs; a group
+// chat moves one member at a time, the one conversation.move names; and each
+// member's turns there count toward its own tokens in agent.summary.
+//
+//     calx tests/protocol/room_backup.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+// The next turn in `conversation`: its reply and how its run finished.
+fn say(app: mut Session, conversation: String, cid: str, text: str) -> (Json, Json) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", String(text)).done())
+    var reply = Json.Null
+    var finished = Json.Null
+    var run_id = String()
+    loop {
+        let e = try app.until("event", "")
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind == "message.created" {
+            let m = at(e.copy(), "message")
+            if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { reply = m }
+        }
+        if kind == "run.started" and str_at(e.copy(), "conversation") == some(conversation.copy()) { run_id = str_at(e.copy(), "run") ?? String() }
+        if kind == "run.finished" and run_id.len() > 0 and str_at(e.copy(), "run") == some(run_id.copy()) { finished = e }
+        if reply != Json.Null and finished != Json.Null { return (reply, finished) }
+    }
+}
+
+// The first block's kind and text: a notice, when another program answered.
+fn first_block(m: Json) -> (String, String) {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        if blocks.len() > 0 { return (str_at(blocks[0].copy(), "kind") ?? String(), str_at(blocks[0].copy(), "text") ?? String()) }
+    }
+    return (String(), String())
+}
+
+fn agent(app: mut Session, id: str, name: str, backup: str) -> String ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("limited")).s("backup", String(backup)).s("instructions", String("You are a test.")).done())
+    return str_at(at(at(made, "value"), "agent"), "id") ?? String()
+}
+
+fn code(r: Json) -> String {
+    return str_at(at(r, "error"), "code") ?? String()
+}
+
+// Whether a conversation.updated event put `conversation` on a program.
+fn moved(app: Session, conversation: String) -> bool {
+    for f in app.frames {
+        if str_at(f.copy(), "kind") != some(String("conversation.updated")) { continue }
+        let c = at(f.copy(), "conversation")
+        if str_at(c.copy(), "id") == some(conversation.copy()) and str_at(c, "program") != none { return true }
+    }
+    return false
+}
+
+fn tokens_today(app: mut Session, id: str, agent_id: String) -> i64 ! Error {
+    return int_at(at(try app.cmd(id, "agent.summary", Obj.new().s("agent", agent_id).done()), "value"), "tokens_today") ?? -1
+}
+
+fn run(i: Instance) ! Error {
+    try i.add_fake(String("limited"), String("--limited"))
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let ana = try agent(mut app, "q_1", "Ana", "fake")
+    let bo = try agent(mut app, "q_2", "Bo", "none")
+    let made = try app.cmd("q_3", "room.create", Obj.new().s("name", String("Pair")).j("members", Json.Array([Json.Str(ana.copy()), Json.Str(bo.copy())])).s("default", ana.copy()).done())
+    let room = str_at(at(at(made, "value"), "conversation"), "id") ?? String()
+    try check(room.len() > 0, "a group chat is made with both")
+
+    // --- One member's program runs out: it goes on on its backup ---
+    let (first, _) = try say(mut app, room.copy(), "m_1", "@ana Remember the word giraffe.\n/tokens 100")
+    let (kind, line) = first_block(first.copy())
+    try check(str_at(first.copy(), "agent") == some(ana.copy()) and kind == "notice" and line == "limited ran out of usage, so fake answers this chat now.", "a member whose program ran out goes on on its backup, saying so")
+    try check(not moved(app, room.copy()), "the group chat itself isn't moved")
+
+    // --- The other members stay on their own programs ---
+    let (_, failed) = try say(mut app, room.copy(), "m_2", "@bo hello")
+    try check(str_at(failed.copy(), "status") == some(String("failed")) and (str_at(failed, "error") ?? String()).contains("usage limit"), "another member answers on its own program, not on the first one's backup")
+
+    // --- And the member stays on its backup ---
+    let (again, _) = try say(mut app, room.copy(), "m_3", "@ana and again\n/tokens 50")
+    let (again_kind, _) = first_block(again.copy())
+    try check(str_at(again.copy(), "agent") == some(ana.copy()) and again_kind == "text" and reply_text(again).contains("and again"), "the member stays on its backup in the group chat, without saying so again")
+
+    // --- Each member's turns count toward its own tokens ---
+    try check(try tokens_today(mut app, "q_4", ana.copy()) == 150, "agent.summary counts a member's turns in a group chat as its own")
+    try check(try tokens_today(mut app, "q_5", bo.copy()) == 0, "and not another member's")
+
+    // --- A group chat moves one member at a time ---
+    let unnamed = try app.cmd("q_6", "conversation.move", Obj.new().s("conversation", room.copy()).s("program", String("fake")).done())
+    try check(code(unnamed) == "bad_request", "conversation.move on a group chat names the member to move")
+    let stranger = try app.cmd("q_7", "conversation.move", Obj.new().s("conversation", room.copy()).s("agent", String("a_nobody")).s("program", String("fake")).done())
+    try check(code(stranger) == "bad_request", "one of its members")
+    let moved_bo = try app.cmd("q_8", "conversation.move", Obj.new().s("conversation", room.copy()).s("agent", bo.copy()).s("program", String("fake")).done())
+    try check(at(moved_bo, "value") != Json.Null and not moved(app, room.copy()), "conversation.move with agent moves that member's seat")
+    let (handed, _) = try say(mut app, room.copy(), "m_4", "@bo are you there?")
+    let (hand_kind, hand_line) = first_block(handed.copy())
+    try check(str_at(handed.copy(), "agent") == some(bo.copy()) and hand_kind == "notice" and hand_line == "Moved from limited to fake, with a summary of the chat so far.", "its next turn there says it moved")
+    let back = try app.cmd("q_9", "conversation.move", Obj.new().s("conversation", room.copy()).s("agent", ana.copy()).s("program", String("limited")).done())
+    try check(at(back, "value") != Json.Null, "a member moves back to its own program")
+    let (_, back_failed) = try say(mut app, room.copy(), "m_5", "@ana still there?")
+    try check(str_at(back_failed, "status") == some(String("done")), "where it runs out again and goes on on its backup")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nroom_backup: all good")
+}
