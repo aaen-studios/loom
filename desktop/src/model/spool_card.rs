@@ -71,6 +71,30 @@ pub struct App {
     pub sending: bool,
 }
 
+/// What Spools' pane keeps its apps' Connect under, as a card keeps them by its id.
+pub fn pane_key(server: &str) -> String {
+    format!("pane:{server}")
+}
+
+/// Composio's apps as a card, `catalog.list` or an `apps` frame gives them.
+pub(super) fn apps_of(v: &Value) -> Vec<App> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| App {
+            toolkit: s(a, "toolkit"),
+            name: match s(a, "name") {
+                n if n.is_empty() => s(a, "toolkit"),
+                n => n,
+            },
+            asked: a["asked"] == true,
+            status: s(a, "status"),
+            why: s(a, "why"),
+            sending: false,
+        })
+        .collect()
+}
+
 /// What a sign-in replaced: the person's old servers and their keys nothing else uses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leftovers {
@@ -177,20 +201,7 @@ pub(super) fn body_of(v: &Value) -> CardBody {
                 reachable: m["reachable"] == true,
             })
             .collect(),
-        apps: list("apps")
-            .iter()
-            .map(|a| App {
-                toolkit: s(a, "toolkit"),
-                name: match s(a, "name") {
-                    n if n.is_empty() => s(a, "toolkit"),
-                    n => n,
-                },
-                asked: a["asked"] == true,
-                status: s(a, "status"),
-                why: s(a, "why"),
-                sending: false,
-            })
-            .collect(),
+        apps: apps_of(&v["apps"]),
         more_apps: false,
         own: v["own"] == true,
         rekey: v["rekey"] == true,
@@ -269,6 +280,15 @@ impl Model {
         self.spool.apps_why.remove(&key);
         self.spool.apps_sending.insert(key.clone());
         json!({"t": "cmd", "id": format!("{APP_ANSWER}{key}"), "name": "spool.app", "args": {"message": message, "card": card, "toolkit": toolkit}})
+    }
+
+    /// Connect on one of Composio's apps in Spools' pane, for the person's server
+    /// `server`: answered as a card's is, its link opening in the browser.
+    pub fn spool_pane_app(&mut self, server: &str, toolkit: &str) -> Value {
+        let key = format!("{}\t{toolkit}", pane_key(server));
+        self.spool.apps_why.remove(&key);
+        self.spool.apps_sending.insert(key.clone());
+        json!({"t": "cmd", "id": format!("{APP_ANSWER}{key}"), "name": "catalog.app", "args": {"server": server, "toolkit": toolkit}})
     }
 
     /// Remove, on a card's leftovers.

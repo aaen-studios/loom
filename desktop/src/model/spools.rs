@@ -77,6 +77,12 @@ pub struct Entry {
     pub version: String,
     /// Why loom can't connect it, for one from the registry it can't.
     pub unsupported: String,
+    /// The server of the person's own it offers instead, Composio's: its address,
+    /// fields, secrets and note, as an entry's.
+    pub own: Option<Box<Entry>>,
+    /// The apps it links through its own connect flow, Composio's, with how each
+    /// stands once Spools' pane linked one (PLAN.md, "Composio's apps").
+    pub apps: Vec<super::spool_card::App>,
 }
 
 impl Entry {
@@ -152,7 +158,26 @@ impl Entry {
             registry: s(v, "registry"),
             version: s(v, "version"),
             unsupported: s(v, "unsupported"),
+            own: v
+                .get("own")
+                .filter(|o| o.is_object())
+                .map(|o| Box::new(Entry::of(o))),
+            apps: super::spool_card::apps_of(&v["apps"]),
         }
+    }
+
+    /// What its form asks for: its own, or with `own`, the server of the person's own
+    /// it offers instead.
+    pub fn form(&self, own: bool) -> Entry {
+        let mut e = self.clone();
+        if let Some(o) = self.own.as_ref().filter(|_| own) {
+            e.url = o.url.clone();
+            e.fields = o.fields.clone();
+            e.secrets = o.secrets.clone();
+            e.note = o.note.clone();
+            e.sign_in = o.sign_in.clone();
+        }
+        e
     }
 
     /// One of the two the Find tab shows first, as a wide card.
@@ -190,11 +215,18 @@ impl Entry {
         if self.url.contains('{') {
             return "At the address you give".into();
         }
+        // One with a server of the person's own as well says whose this one is.
+        if self.own.is_some() {
+            return format!("{}'s servers", self.maker);
+        }
         host(&self.url)
     }
 
     /// How it signs in, in words.
     pub fn sign_in_words(&self) -> String {
+        if self.own.is_some() && self.sign_in == "oauth" {
+            return "In your browser".into();
+        }
         match self.sign_in.as_str() {
             "oauth" => format!("With your {} account", self.name),
             // A registry server's secrets are labelled by their own names.
@@ -336,12 +368,15 @@ pub struct Flow {
     pub agents: Vec<String>,
     /// Every tool shown, after Show all.
     pub all_tools: bool,
+    /// The form is for a server of the person's own, Composio's (Use your own server).
+    pub own: bool,
 }
 
 impl Flow {
     fn new(entry: &str) -> Flow {
         Flow {
             entry: entry.to_string(),
+            own: false,
             another: false,
             server: String::new(),
             stage: Stage::About,
@@ -1088,7 +1123,7 @@ impl Model {
         secrets: &[(String, String)],
     ) -> Option<Value> {
         let flow = self.spools.flow.as_ref()?;
-        let entry = self.entry(&flow.entry)?.clone();
+        let entry = self.entry(&flow.entry)?.form(flow.own);
         if let Some(said) = missing(&entry, fields, secrets) {
             if let Some(flow) = self.spools.flow.as_mut() {
                 flow.said = said;
@@ -1114,6 +1149,9 @@ impl Model {
         if flow.another {
             args["name"] = json!(name);
         }
+        if flow.own {
+            args["own"] = json!(true);
+        }
         let flow = self.spools.flow.as_mut()?;
         flow.server = name;
         flow.said.clear();
@@ -1130,7 +1168,7 @@ impl Model {
         };
         let asks = self
             .entry(&flow.entry)
-            .is_some_and(|e| e.asks(flow.another));
+            .is_some_and(|e| e.form(flow.own).asks(flow.another));
         let Some(flow) = self.spools.flow.as_mut() else {
             return;
         };
@@ -1139,6 +1177,9 @@ impl Model {
         } else {
             Stage::About
         };
+        if flow.stage == Stage::About {
+            flow.own = false;
+        }
         flow.said.clear();
     }
 
@@ -1159,6 +1200,62 @@ impl Model {
             flow.everyone = !flow.everyone;
             if !flow.everyone {
                 flow.agents = open;
+            }
+        }
+    }
+
+    /// Use your own server, on an entry that offers one (Composio's): its form, for the
+    /// server's address and key.
+    pub fn spool_own(&mut self) {
+        let offers = self
+            .spools
+            .flow
+            .as_ref()
+            .and_then(|f| self.entry(&f.entry))
+            .is_some_and(|e| e.own.is_some());
+        if let Some(flow) = self.spools.flow.as_mut().filter(|_| offers) {
+            flow.own = true;
+            flow.another = false;
+            flow.said.clear();
+            flow.stage = Stage::Form;
+        }
+    }
+
+    /// The open form's entry: the open entry's own, or the server of the person's own
+    /// it offers instead.
+    pub fn form_entry(&self) -> Option<Entry> {
+        let flow = self.spools.flow.as_ref()?;
+        Some(self.entry(&flow.entry)?.form(flow.own))
+    }
+
+    /// The apps an entry's pane lists, Composio's, with Connect on its way from here
+    /// and why one was refused, and the person's server they're linked through.
+    pub fn pane_apps(&self, e: &Entry) -> (String, Vec<super::spool_card::App>) {
+        let server = e.servers.first().cloned().unwrap_or_default();
+        let mut apps = e.apps.clone();
+        self.spool_apps_seen(&super::spool_card::pane_key(&server), &mut apps);
+        (server, apps)
+    }
+
+    /// An `apps` frame: how Composio's apps stand for one of the person's servers, on
+    /// the entry it's from.
+    pub(super) fn apps_frame(&mut self, f: &Value) {
+        let server = s(f, "server");
+        let came = super::spool_card::apps_of(&f["apps"]);
+        let lists = self
+            .spools
+            .entries
+            .iter_mut()
+            .chain(self.spools.search.entries.iter_mut());
+        for e in lists.filter(|e| e.servers.contains(&server)) {
+            for a in &came {
+                match e.apps.iter_mut().find(|x| x.toolkit == a.toolkit) {
+                    Some(x) => {
+                        x.status = a.status.clone();
+                        x.why = a.why.clone();
+                    }
+                    None => e.apps.push(a.clone()),
+                }
             }
         }
     }
@@ -1302,6 +1399,56 @@ mod tests {
             status,
             ..McpServer::default()
         }
+    }
+
+    #[test]
+    fn composio_signs_in_with_its_own_server_folded_and_links_apps_from_its_pane() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "result", "id": "app.spools_list_1", "ok": true, "value": {"entries": [{
+            "id": "composio", "name": "Composio", "category": "Work", "maker": "Composio",
+            "server": "composio", "runs": "remote", "url": "https://connect.composio.dev/mcp",
+            "fields": [], "sign_in": "oauth", "secrets": [], "servers": ["composio"],
+            "own": {"url": "{address}", "fields": [{"name": "address", "label": "Address"}],
+                    "sign_in": "secret", "secrets": [{"name": "COMPOSIO_API_KEY", "label": "API key", "have": false}]},
+            "apps": [{"toolkit": "gmail", "name": "Gmail"}, {"toolkit": "slack", "name": "Slack", "status": "linked"}]
+        }], "categories": ["Work"]}}));
+        let e = m.entry("composio").unwrap().clone();
+        assert_eq!(
+            (e.runs_words(), e.sign_in_words()),
+            ("Composio's servers".to_string(), "In your browser".to_string())
+        );
+        // Sign in with Composio connects at once; its own server asks for an address and a key.
+        m.spool_open("composio");
+        assert!(m.form_entry().unwrap().fields.is_empty());
+        m.spool_own();
+        assert_eq!(m.spools.flow.as_ref().unwrap().stage, Stage::Form);
+        let own = m.form_entry().unwrap();
+        assert_eq!((own.fields.len(), own.secrets.len()), (1, 1));
+        assert!(m.spool_submit(&[], &[]).is_none());
+        let f = m
+            .spool_submit(
+                &[("address".into(), "https://mine.example/mcp".into())],
+                &[("COMPOSIO_API_KEY".into(), "ak_1".into())],
+            )
+            .unwrap();
+        assert_eq!(f["args"]["own"], true);
+        assert_eq!(f["args"]["fields"]["address"], "https://mine.example/mcp");
+        // Its pane's apps: Connect sends catalog.app, and an apps frame says it's linked.
+        let f = m.spool_pane_app("composio", "gmail");
+        assert_eq!(
+            (&f["name"], &f["args"]),
+            (
+                &json!("catalog.app"),
+                &json!({"server": "composio", "toolkit": "gmail"})
+            )
+        );
+        let (_, apps) = m.pane_apps(&e);
+        assert!(apps[0].sending && apps[1].status == "linked");
+        m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {"toolkit": "gmail", "status": "linking", "link": "https://connect.composio.dev/link/ln_gmail"}}));
+        assert_eq!(m.to_browse, vec!["https://connect.composio.dev/link/ln_gmail".to_string()]);
+        m.take(&json!({"t": "apps", "server": "composio", "apps": [{"toolkit": "gmail", "status": "linked"}], "said": ""}));
+        let (_, apps) = m.pane_apps(m.entry("composio").unwrap());
+        assert!(!apps[0].sending && apps[0].status == "linked" && apps[0].name == "Gmail");
     }
 
     #[test]

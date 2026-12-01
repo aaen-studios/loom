@@ -24600,98 +24600,16 @@ fn spool_connect_card(
         } else {
             apps.len().min(spool_card::APPS_SHOWN)
         };
-        let mut rows = div()
-            .flex()
-            .flex_col()
-            .rounded(px(radius::INPUT))
-            .border_1()
-            .border_color(p.line);
-        for (n, a) in apps.iter().take(shown).enumerate() {
-            let right = if a.status == "linked" {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(space::XS))
-                    .text_size(px(size::SMALL * scale))
-                    .text_color(p.ink_2)
-                    .child(Icon::new(Ico::Check).xsmall())
-                    .child("Linked")
-                    .into_any_element()
-            } else {
-                let go = {
-                    let this = this.clone();
-                    let (message, card_id, toolkit) =
-                        (message.clone(), card.id.clone(), a.toolkit.clone());
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        let _ = this.update(cx, |loom, cx| {
-                            loom.spool_app(&message, &card_id, &toolkit, cx)
-                        });
-                    }
-                };
-                card_button(
-                    p,
-                    format!("spool-app-{key}-{}", a.toolkit),
-                    if a.sending { "Connecting…" } else { "Connect" },
-                    a.asked,
-                )
-                .on_click(go)
-                .into_any_element()
-            };
-            let initial: String = a.name.chars().take(1).collect();
-            rows = rows.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .px(px(space::M))
-                    .py(px(space::S))
-                    .when(n > 0, |d| d.border_t_1().border_color(p.line))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(space::S))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(space::S))
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .size(px(18.0))
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(4.0))
-                                            .bg(p.raised_2)
-                                            .text_size(px(10.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(p.ink)
-                                            .child(initial),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(size::SMALL * scale))
-                                            .text_color(p.ink)
-                                            .truncate()
-                                            .child(a.name.clone()),
-                                    ),
-                            )
-                            .child(right),
-                    )
-                    .when(!a.why.is_empty() && a.status != "linked", |d| {
-                        d.child(
-                            div()
-                                .text_size(px(size::CAPTION))
-                                .text_color(p.bad)
-                                .child(a.why.clone()),
-                        )
-                    }),
-            );
-        }
+        let connect: Rc<dyn Fn(&str, &mut App)> = {
+            let this = this.clone();
+            let (message, card_id) = (message.clone(), card.id.clone());
+            Rc::new(move |toolkit: &str, cx: &mut App| {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.spool_app(&message, &card_id, toolkit, cx)
+                });
+            })
+        };
+        let rows = app_list(p, scale, key, &apps[..shown], connect);
         let more = (apps.len() > spool_card::APPS_SHOWN).then(|| {
             let this = this.clone();
             let card_id = card.id.clone();
@@ -25002,6 +24920,105 @@ fn spool_connect_card(
             .child(foot_row)
             .children(tidy_row),
     )
+}
+
+/// Composio's apps as rows, each with Connect, or Linked (PLAN.md, "Composio's apps"):
+/// on its card and on Spools' pane. `connect` is what a row's Connect does.
+fn app_list(
+    p: Palette,
+    scale: f32,
+    key: &str,
+    apps: &[model::spool_card::App],
+    connect: Rc<dyn Fn(&str, &mut App)>,
+) -> Div {
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .rounded(px(radius::INPUT))
+        .border_1()
+        .border_color(p.line);
+    for (n, a) in apps.iter().enumerate() {
+        let right = if a.status == "linked" {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .text_size(px(size::SMALL * scale))
+                .text_color(p.ink_2)
+                .child(Icon::new(Ico::Check).xsmall())
+                .child("Linked")
+                .into_any_element()
+        } else {
+            let go = {
+                let connect = connect.clone();
+                let toolkit = a.toolkit.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| connect(&toolkit, cx)
+            };
+            card_button(
+                p,
+                format!("spool-app-{key}-{}", a.toolkit),
+                if a.sending { "Connecting…" } else { "Connect" },
+                a.asked,
+            )
+            .on_click(go)
+            .into_any_element()
+        };
+        let initial: String = a.name.chars().take(1).collect();
+        rows = rows.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .px(px(space::M))
+                .py(px(space::S))
+                .when(n > 0, |d| d.border_t_1().border_color(p.line))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(space::S))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(space::S))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(18.0))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.0))
+                                        .bg(p.raised_2)
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.ink)
+                                        .child(initial),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(size::SMALL * scale))
+                                        .text_color(p.ink)
+                                        .truncate()
+                                        .child(a.name.clone()),
+                                ),
+                        )
+                        .child(right),
+                )
+                .when(!a.why.is_empty() && a.status != "linked", |d| {
+                    d.child(
+                        div()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.bad)
+                            .child(a.why.clone()),
+                    )
+                }),
+        );
+    }
+    rows
 }
 
 /// A T3 card's chip: the T3 picked, by its computer's name ("aaen-vps · where loom

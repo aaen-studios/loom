@@ -8584,6 +8584,7 @@ impl Model {
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
             "connect" => self.connect_frame(f),
+            "apps" => self.apps_frame(f),
             "t3.found" => self.t3_found_frame(f),
             "browser.frame" => {
                 // From an instance of protocol version 1, the JPEG in base64; later
