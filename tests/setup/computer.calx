@@ -168,6 +168,9 @@ fn main() ! Error {
         tries += 1
     }
     try check(there, "the document is in the agent's folder, outside the computer")
+    // Every word typed is in it, the first ones too, which a fresh LibreOffice lost (LOO-515).
+    let words = try rig.call("run", Obj.new().s("command", String("unzip -p ~/loom/agent-note.odt content.xml | grep -o 'Written by an agent on its own computer.'")).done(), CALL_MS)
+    try check(text_in(words).contains("Written by an agent on its own computer."), "with every word typed, the first ones too")
     let read = try rig.call("read_file", Obj.new().s("path", String("loom/agent-note.odt")).b("base64", true).done(), CALL_MS)
     try check(text_in(read).starts_with("UEsDB"), "computer_read_file reads it back, a zip as an .odt is")
     let wrote = try rig.call("write_file", Obj.new().s("path", String("notes/hi.txt")).s("content", String("hi")).done(), CALL_MS)

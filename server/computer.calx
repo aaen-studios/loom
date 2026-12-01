@@ -33,7 +33,7 @@ pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
 
 // What the instance builds the image from where it can't be fetched: a build from
 // source, a release before the image was pushed, or a registry that's down.
-const CONTAINERFILE: [u8; 2345] = embed("computer/Containerfile")
+const CONTAINERFILE: [u8; 3322] = embed("computer/Containerfile")
 
 // The screen, in its own pixels, which every tool's coordinates are in.
 pub const WIDTH: i64 = 1280
