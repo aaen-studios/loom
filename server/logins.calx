@@ -1,0 +1,654 @@
+module server.logins
+
+// Signing a brain in (PLAN.md, "Signing a brain in"): the logins an agent
+// program already has on the instance's computer, and its own sign-in.
+//
+// Claude Code keeps a login in a folder, `~/.claude` unless CLAUDE_CONFIG_DIR
+// names another, and people with more than one account keep one folder for
+// each (`~/.claude_work`, `~/.claude-personal`). Codex does the same with
+// CODEX_HOME and `~/.codex`. The instance finds every such folder that holds a
+// login, with the account in it, and runs the program on the one the person
+// picked, or on the only one there is, by giving that program alone the
+// folder's variable. Nothing is set for the person's own account.
+//
+// Signing in runs the program's own login, as ACP has it: `initialize` gives
+// its `authMethods`, and the instance runs a terminal one's command (Claude's
+// `--cli auth login --claudeai`, which opens the browser) or asks the program
+// to `authenticate` with one of the others (Codex's ChatGPT login). Then a
+// small check starts a session on it, so the person knows it answers. It runs
+// on a thread of its own, which tells the loop what happens as it goes.
+import std.bytes
+import std.env.{os, variable}
+import std.fs
+import std.json.{Json, parse}
+import std.net.{Waker as LoopWaker}
+import std.process.{Child, Command, Stdio}
+import std.text.utf8.{decode_lossy}
+import std.thread.{Task}
+import std.time.{Timestamp}
+import shared.obj.{Obj, at, int_at, str_at}
+
+// How long a program has to start and answer `initialize` (npx may fetch it
+// first), and the person has to finish signing in.
+const START_MS: i64 = 180000
+const SIGN_IN_MS: i64 = 900000
+// How much of a program's last words a failure says.
+const LAST_WORDS: usize = 400
+
+// --- The logins there are ---
+
+// A folder an agent program keeps a login in.
+pub struct Profile {
+    pub dir: String    // the folder
+    pub account: String    // the account signed in there, as its email or name, or ""
+    pub default: bool    // the folder the program uses when told none
+    pub signed_in: bool
+}
+
+impl Profile {
+    pub fn copy(self) -> Profile {
+        return Profile { dir: self.dir.copy(), account: self.account.copy(), default: self.default, signed_in: self.signed_in }
+    }
+}
+
+// Which kind of program a program is, for its logins: "claude", "codex", or ""
+// for one loom finds no logins of.
+pub fn kind_of(name: String, command: String, args: List<String>, source: String) -> str {
+    var said = "{name} {source} {last_part(command)}"
+    for a in args { said.push_str(" {last_part(a)}") }
+    let s = said.to_lower_root()
+    if s.contains("codex") { return "codex" }
+    if s.contains("claude") { return "claude" }
+    return ""
+}
+
+fn last_part(path: String) -> String {
+    let p = path.replace("\\", "/")
+    return match p.find_last("/") {
+        some(k) => p[k + 1..].copy(),
+        none => p,
+    }
+}
+
+// The variable that names the folder a kind of program keeps its login in.
+pub fn variable_of(kind: str) -> str {
+    if kind == "claude" { return "CLAUDE_CONFIG_DIR" }
+    if kind == "codex" { return "CODEX_HOME" }
+    return ""
+}
+
+// The variable a kind of program takes an API key in.
+pub fn key_variable(kind: str) -> str {
+    if kind == "claude" { return "ANTHROPIC_API_KEY" }
+    if kind == "codex" { return "OPENAI_API_KEY" }
+    return ""
+}
+
+// The person's home folder on the instance's computer.
+pub fn home_dir() -> String {
+    if os() == "windows" { return variable(String("USERPROFILE")) ?? variable(String("HOME")) ?? String() }
+    return variable(String("HOME")) ?? String()
+}
+
+// The folder its variable names in the instance's own environment, if any.
+pub fn from_env(kind: str) -> String {
+    let name = variable_of(kind)
+    if name.len() == 0 { return String() }
+    return variable(String(name)) ?? String()
+}
+
+// A path as it's compared: forward slashes, no slash at its end, and on
+// Windows in lower case.
+fn path_key(path: String) -> String {
+    let p = path.replace("\\", "/").trim_suffix("/").copy()
+    return if os() == "windows" { p.to_lower_root() } else { p }
+}
+
+// Every folder `kind`'s program keeps a login in: its default in `home`, each
+// beside it named the same with `_` or `-` after, the one `env_dir` names, and
+// `own`, the folders loom signed it in to. Signed in or not, each once, the
+// default first.
+pub fn find(kind: str, home: String, env_dir: String, ours: List<String>) -> List<Profile> {
+    var dirs = List<(String, bool)>()
+    let base = if kind == "claude" { ".claude" } else if kind == "codex" { ".codex" } else { return List<Profile>() }
+    if home.len() > 0 {
+        dirs.push(("{home}/{base}", true))
+        let names = match fs.list(home.copy()) {
+            ok(l) => l,
+            err(_) => List<String>(),
+        }
+        for n in names {
+            if not n.starts_with("{base}_") and not n.starts_with("{base}-") { continue }
+            let d = "{home}/{n}"
+            if fs.is_dir(d.copy()) { dirs.push((d, false)) }
+        }
+    }
+    if env_dir.len() > 0 { dirs.push((env_dir.copy(), false)) }
+    for d in ours { dirs.push((d.copy(), false)) }
+    var out = List<Profile>()
+    var seen = List<String>()
+    for (d, is_default) in dirs {
+        let key = path_key(d.copy())
+        if seen.contains(key.copy()) { continue }
+        seen.push(key)
+        let (signed, account) = if kind == "claude" { claude_login(d.copy(), if is_default { home.copy() } else { String() }) } else { codex_login(d.copy()) }
+        out.push(Profile { dir: d.copy(), account: account, default: is_default, signed_in: signed })
+    }
+    return out
+}
+
+fn read_json(path: String) -> Json {
+    let text = match fs.read_text(path) {
+        ok(t) => t ?? String(),
+        err(_) => return Json.Null,
+    }
+    return match parse(text) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+// Whether Claude Code is signed in in folder `dir`, and to which account. Its
+// sign-in is `.credentials.json` there (macOS keeps it in the keychain), and
+// its account is `oauthAccount` in `.claude.json` there, or in `home` for the
+// default folder, which Claude Code keeps beside it.
+pub fn claude_login(dir: String, home: String) -> (bool, String) {
+    var config = read_json("{dir}/.claude.json")
+    if at(config.copy(), "oauthAccount") == Json.Null and home.len() > 0 { config = read_json("{home}/.claude.json") }
+    let who = at(config.copy(), "oauthAccount")
+    let account = str_at(who.copy(), "emailAddress") ?? str_at(who.copy(), "displayName") ?? String()
+    let creds = fs.exists("{dir}/.credentials.json")
+    if creds or account.len() > 0 { return (true, account) }
+    if (str_at(config, "primaryApiKey") ?? String()).len() > 0 { return (true, String("API key")) }
+    return (false, String())
+}
+
+// Whether Codex is signed in in folder `dir`, and to which account: its
+// `auth.json`, with ChatGPT's tokens (the account's email in the ID token) or
+// an API key.
+pub fn codex_login(dir: String) -> (bool, String) {
+    let auth = read_json("{dir}/auth.json")
+    let tokens = at(auth.copy(), "tokens")
+    if tokens != Json.Null {
+        return (true, email_in(str_at(tokens, "id_token") ?? String()))
+    }
+    if (str_at(auth, "OPENAI_API_KEY") ?? String()).len() > 0 { return (true, String("API key")) }
+    return (false, String())
+}
+
+// The email in a JSON Web Token's claims, or "".
+pub fn email_in(token: String) -> String {
+    let parts = token.split(".")
+    if parts.len() < 2 { return String() }
+    let data = bytes.from_base64_url(parts[1].copy()) else return String()
+    let claims = match parse(decode_lossy(data.copy(), 0, data.len())) {
+        ok(j) => j,
+        err(_) => return String(),
+    }
+    return str_at(claims, "email") ?? String()
+}
+
+// The profile a program runs on: the one picked (`chosen`, its folder) while it's
+// still signed in; else the default folder where it's signed in there; else the
+// only one signed in. None when none is, or several are and none was picked.
+pub fn pick(profiles: List<Profile>, chosen: String) -> Profile? {
+    if chosen.len() > 0 {
+        for p in profiles {
+            if p.signed_in and path_key(p.dir.copy()) == path_key(chosen.copy()) { return some(p.copy()) }
+        }
+    }
+    for p in profiles {
+        if p.default and p.signed_in { return some(p.copy()) }
+    }
+    var only: Profile? = none
+    var count: usize = 0
+    for p in profiles {
+        if p.signed_in {
+            count += 1
+            only = some(p.copy())
+        }
+    }
+    return if count == 1 { only } else { none }
+}
+
+// How many of them are signed in.
+pub fn signed_count(profiles: List<Profile>) -> usize {
+    var n: usize = 0
+    for p in profiles {
+        if p.signed_in { n += 1 }
+    }
+    return n
+}
+
+// The folder a fresh sign-in goes to: the default one while it has no login, so
+// the program's own tools share it, or else `fresh`, a folder of loom's own.
+pub fn sign_in_dir(profiles: List<Profile>, fresh: String) -> String {
+    for p in profiles {
+        if p.default and not p.signed_in { return String() }
+    }
+    return fresh.copy()
+}
+
+// A program's login as `acp.list` gives it: `state` (signed_in, signed_out,
+// choose, where several are signed in and none was picked, or api_key), the
+// `account`, the `profile` it runs on, and the signed-in `profiles` to pick
+// from, each `dir`, `account` and `default`.
+pub fn login_json(profiles: List<Profile>, chosen: String, has_key: bool) -> Json {
+    var listed = List<Json>()
+    for p in profiles {
+        if p.signed_in { listed.push(Obj.new().s("dir", p.dir.copy()).s("account", p.account.copy()).b("default", p.default).done()) }
+    }
+    var o = Obj.new()
+    if has_key {
+        o = o.s("state", String("api_key")).s("account", String("API key"))
+    } else if let p = pick(profiles.copy(), chosen.copy()) {
+        o = o.s("state", String("signed_in")).s("account", p.account.copy()).s("profile", p.dir.copy())
+    } else if signed_count(profiles.copy()) > 1 {
+        o = o.s("state", String("choose"))
+    } else {
+        o = o.s("state", String("signed_out"))
+    }
+    return o.b("picked", chosen.len() > 0).j("profiles", Json.Array(listed)).done()
+}
+
+// --- Signing in, and checking ---
+
+// What the sign-in's thread is told.
+pub enum In {
+    Code(String)    // a code the person pasted from the sign-in page
+    Stop
+}
+
+// What it tells the loop.
+pub struct Said {
+    pub program: String
+    pub url: String    // the sign-in page, once the program names it, or ""
+    pub checking: bool    // signed in: checking it answers
+    pub done: bool
+    pub error: String    // with `done`, why it didn't work, or ""
+}
+
+// A sign-in, or a check alone.
+pub struct Job {
+    pub program: String
+    pub command: String
+    pub args: List<String>
+    pub env: Json    // the program's settings, and the variable of the folder it signs in to
+    pub method: String    // the sign-in method's id, or "" for the program's own first
+    pub check_only: bool
+}
+
+struct Worker {
+    job: Job
+    said: Sender<Said>
+    inbox: Receiver<In>
+    wake: LoopWaker
+    url: String
+    stopped: bool
+    last: String    // the end of what the program said, for a failure
+}
+
+// Starts a sign-in, or a check, on a thread of its own. Gives the end that sends
+// it a pasted code or a stop.
+pub fn start(job: own Job, said: own Sender<Said>, wake: LoopWaker) -> Sender<In> {
+    let inbox = Receiver<In>()
+    let to = inbox.sender()
+    _ = unsafe { Thread.spawn(Worker { job: job, said: said, inbox: inbox, wake: wake, url: String(), stopped: false, last: String() }) }
+    return to
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        let dir = match fs.temp_dir() {
+            ok(d) => d,
+            err(e) => {
+                w.tell(false, true, "{e}")
+                return
+            },
+        }
+        if not w.job.check_only {
+            if let err(e) = w.sign_in(dir.copy()) {
+                let why = if w.stopped { String("stopped") } else { "{e}" }
+                w.tell(false, true, why)
+                drop_dir(dir)
+                return
+            }
+            w.tell(true, false, String())
+        }
+        let error = match w.check(dir.copy()) {
+            ok => String(),
+            err(e) => if w.stopped { String("stopped") } else { plain_error("{e}") },
+        }
+        drop_dir(dir)
+        w.tell(false, true, error)
+    }
+}
+
+// The person's words for a program's failure to start a session: a missing login
+// says so plainly.
+pub fn plain_error(message: String) -> String {
+    let m = message.to_lower_root()
+    let phrases: List<str> = ["authentication required", "auth_required", "not authenticated", "unauthenticated", "not logged in", "please log in", "please run /login", "invalid api key", "unauthorized", "sign in to"]
+    for p in phrases {
+        if m.contains(p) { return String("It isn't signed in.") }
+    }
+    return message.copy()
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+impl Worker {
+    fn tell(mut self, checking: bool, done: bool, error: String) {
+        self.said.send(Said { program: self.job.program.copy(), url: self.url.copy(), checking: checking, done: done, error: error.copy() })
+        self.wake.wake()
+    }
+
+    fn spawn(self, command: String, args: List<String>, dir: String) -> Child ! Error {
+        var c = Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group()
+        if let Json.Object(vars) = self.job.env.copy() {
+            for (k, v) in vars {
+                if let value = v.as_str() { c = c.env(k.copy(), value) }
+            }
+        }
+        return try c.spawn()
+    }
+
+    // Looks for the sign-in page's address in what the program said, and tells
+    // the loop the first time it's there, or when it changes.
+    fn scan(mut self, text: String) {
+        if text.len() == 0 { return }
+        self.last.push_str(text.copy())
+        if self.last.len() > LAST_WORDS * 4 { self.last = tail(self.last.copy(), LAST_WORDS) }
+        let found = first_url(text) else return
+        if found == self.url { return }
+        self.url = found
+        self.tell(false, false, String())
+    }
+
+    // Whether the person stopped it, taking any pasted code to `child`.
+    fn take_inbox(mut self, child: Child) -> bool {
+        while let m = self.inbox.next() {
+            match m {
+                In.Code(code) => {
+                    if let err(e) = child.write_text("{code.trim()}\n") { eprintln("loom: giving a sign-in its code: {e}") }
+                },
+                In.Stop => self.stopped = true,
+            }
+        }
+        return self.stopped
+    }
+
+    // The answer to request `id`, within `ms`. What else the program asks is told
+    // no, so it doesn't wait on loom.
+    fn answer(mut self, child: Child, id: i64, ms: i64) -> Json ! Error {
+        let until = now_ms() + ms
+        loop {
+            if self.take_inbox(child) { fail "stopped" }
+            let errs = child.read_errors(0)
+            if errs.len() > 0 { self.scan(decode_lossy(errs.copy(), 0, errs.len())) }
+            if let line = child.read_line(500) {
+                match parse(line.copy()) {
+                    ok(m) => {
+                        let method = str_at(m.copy(), "method")
+                        let rid = m.get(String("id"))
+                        if method == none and int_at(m.copy(), "id") == some(id) {
+                            if let e = m.get(String("error")) { fail (str_at(e.copy(), "message") ?? "{e}") }
+                            return at(m, "result")
+                        }
+                        if method != none {
+                            if let r = rid {
+                                let no = Obj.new().s("jsonrpc", String("2.0")).j("id", r).j("error", Obj.new().i("code", -32601).s("message", String("loom doesn't offer that while signing in")).done()).done()
+                                put(child, "{no}\n")
+                            }
+                        }
+                    },
+                    err(_) => self.scan(line),
+                }
+                continue
+            }
+            if child.ended() { fail "it ended: {tail(self.last.copy(), LAST_WORDS).trim()}" }
+            if now_ms() > until { fail "it didn't answer in time" }
+        }
+    }
+
+    fn sign_in(mut self, dir: String) ! Error {
+        var child = try self.spawn(self.job.command.copy(), self.job.args.copy(), dir.copy())
+        let caps = Obj.new().j("auth", Obj.new().b("terminal", true).done()).j("_meta", Obj.new().b("terminal-auth", true).done()).j("fs", Obj.new().b("readTextFile", false).b("writeTextFile", false).done()).b("terminal", false).done()
+        let init = Obj.new().i("protocolVersion", 1).j("clientCapabilities", caps).j("clientInfo", Obj.new().s("name", String("loom")).s("version", String("0.2.0-dev")).done()).done()
+        put(child, "{request(1, "initialize", init)}\n")
+        let result = match self.answer(child, 1, START_MS) {
+            ok(r) => r,
+            err(e) => {
+                end(mut child)
+                fail e
+            },
+        }
+        let method = pick_method(at(result, "authMethods"), self.job.method.copy()) else {
+            // Nothing to sign in with: the check says whether it works anyway.
+            end(mut child)
+            return
+        }
+        let terminal = at(at(method.copy(), "_meta"), "terminal-auth")
+        let is_terminal = str_at(method.copy(), "type") == some(String("terminal")) or terminal != Json.Null
+        if not is_terminal {
+            let id = str_at(method, "id") ?? String()
+            put(child, "{request(2, "authenticate", Obj.new().s("methodId", id).done())}\n")
+            let failed = match self.answer(child, 2, SIGN_IN_MS) {
+                ok(_) => String(),
+                err(e) => "{e}",
+            }
+            end(mut child)
+            if failed.len() > 0 { fail failed }
+            return
+        }
+        end(mut child)
+        // A terminal sign-in runs the command it names, or the program's own with
+        // the method's arguments.
+        var command = self.job.command.copy()
+        var args = self.job.args.copy()
+        match str_at(terminal.copy(), "command") {
+            some(c) => {
+                command = c
+                args = strings(at(terminal, "args"))
+            },
+            none => args.extend(strings(at(method, "args"))),
+        }
+        var login = try self.spawn(command, args, dir)
+        let until = now_ms() + SIGN_IN_MS
+        loop {
+            if self.take_inbox(login) {
+                end(mut login)
+                fail "stopped"
+            }
+            let errs = login.read_errors(0)
+            if errs.len() > 0 { self.scan(decode_lossy(errs.copy(), 0, errs.len())) }
+            if let line = login.read_line(500) {
+                self.scan("{line}\n")
+                continue
+            }
+            // Its output can end before it does, as the program it starts goes on
+            // with the sign-in: it's waited for, a little at a time, as it may
+            // still be given a code.
+            let ended = if login.ended() { login.wait_timeout(500) } else { login.try_wait() }
+            if let status = ended {
+                if status.success() { return }
+                fail "the sign-in didn't finish ({status.code ?? -1}): {tail(self.last.copy(), LAST_WORDS).trim()}"
+            }
+            if now_ms() > until {
+                end(mut login)
+                fail "the sign-in took too long"
+            }
+        }
+    }
+
+    // Starts the program and a session on it, and ends it: whether it answers.
+    fn check(mut self, dir: String) ! Error {
+        self.last = String()
+        var child = try self.spawn(self.job.command.copy(), self.job.args.copy(), dir.copy())
+        let init = Obj.new().i("protocolVersion", 1).j("clientCapabilities", Obj.new().j("fs", Obj.new().b("readTextFile", false).b("writeTextFile", false).done()).b("terminal", false).done()).j("clientInfo", Obj.new().s("name", String("loom")).s("version", String("0.2.0-dev")).done()).done()
+        put(child, "{request(1, "initialize", init)}\n")
+        if let err(e) = self.answer(child, 1, START_MS) {
+            end(mut child)
+            fail e
+        }
+        put(child, "{request(2, "session/new", Obj.new().s("cwd", dir).j("mcpServers", Json.Array(List<Json>())).done())}\n")
+        let made = match self.answer(child, 2, START_MS) {
+            ok(_) => String(),
+            err(e) => "{e}",
+        }
+        end(mut child)
+        if made.len() > 0 { fail made }
+    }
+}
+
+fn end(child: mut Child) {
+    child.kill_tree()
+    _ = child.wait()
+}
+
+fn request(id: i64, method: str, params: Json) -> String {
+    return "{Obj.new().s("jsonrpc", String("2.0")).i("id", id).s("method", String(method)).j("params", params).done()}"
+}
+
+fn strings(j: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(items) = j {
+        for v in items {
+            if let s = v.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+fn tail(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var all = List<rune>()
+    for r in text.runes() { all.push(r) }
+    var out = String()
+    let from = if all.len() > most { all.len() - most } else { 0 }
+    for r in all[from..] { out.push(r) }
+    return out
+}
+
+// The first http(s) address in `text`.
+pub fn first_url(text: String) -> String? {
+    let k = text.find("https://") ?? text.find("http://") else return none
+    var out = String()
+    for r in text[k..].runes() {
+        if r == ' ' or r == '\n' or r == '\r' or r == '\t' or r == '"' or r == '\'' or r == '<' or r == '>' { break }
+        out.push(r)
+    }
+    return some(out)
+}
+
+// The sign-in method to use: the one named `wanted`, or else the program's own
+// first that isn't an API key or a gateway, as a person signs in with an account.
+pub fn pick_method(methods: Json, wanted: String) -> Json? {
+    let Json.Array(all) = methods else return none
+    for m in all.copy() {
+        if wanted.len() > 0 and str_at(m.copy(), "id") == some(wanted.copy()) { return some(m.copy()) }
+    }
+    if wanted.len() > 0 { return none }
+    for m in all {
+        let id = (str_at(m.copy(), "id") ?? String()).to_lower_root()
+        let meta = at(m.copy(), "_meta")
+        if at(meta.copy(), "api-key") != Json.Null or at(meta, "gateway") != Json.Null { continue }
+        if id.contains("api") or id.contains("gateway") or id.contains("console") { continue }
+        return some(m.copy())
+    }
+    return none
+}
+
+@test
+fn kinds_are_told_by_their_program() {
+    assert(kind_of(String("claude"), String("npx"), [String("-y"), String("@agentclientprotocol/claude-agent-acp@0.109.1")], String()) == "claude")
+    assert(kind_of(String("codex"), String("npx"), [String("-y"), String("@agentclientprotocol/codex-acp@2.9.0")], String()) == "codex")
+    assert(kind_of(String("work"), String("C:/Users/x/.claude/bin/opencode"), List<String>(), String("opencode")) == "")
+    assert(variable_of("claude") == "CLAUDE_CONFIG_DIR" and variable_of("codex") == "CODEX_HOME" and variable_of("") == "")
+}
+
+fn profile(dir: str, signed: bool, default: bool) -> Profile {
+    return Profile { dir: String(dir), account: "{dir}@example.com", default: default, signed_in: signed }
+}
+
+@test
+fn the_picked_profile_wins_then_the_default_then_the_only_one() {
+    let both: List<Profile> = [profile("/h/.claude", true, true), profile("/h/.claude_work", true, false)]
+    assert(pick(both.copy(), String()).map(|p| p.dir.copy()) == some(String("/h/.claude")))
+    assert(pick(both.copy(), String("/h/.claude_work/")).map(|p| p.dir.copy()) == some(String("/h/.claude_work")))
+    let away: List<Profile> = [profile("/h/.claude", false, true), profile("/h/.claude_work", true, false)]
+    assert(pick(away.copy(), String()).map(|p| p.dir.copy()) == some(String("/h/.claude_work")))
+    let two: List<Profile> = [profile("/h/.claude", false, true), profile("/h/.claude_a", true, false), profile("/h/.claude_b", true, false)]
+    assert(pick(two.copy(), String()) == none)
+    assert(str_at(login_json(two.copy(), String(), false), "state") == some(String("choose")))
+    assert(str_at(login_json(two.copy(), String("/h/.claude_b"), false), "account") == some(String("/h/.claude_b@example.com")))
+    // A picked one that was signed out of isn't run on.
+    assert(pick(two.copy(), String("/h/.claude")) == none)
+    assert(str_at(login_json(List<Profile>(), String(), false), "state") == some(String("signed_out")))
+    assert(str_at(login_json(List<Profile>(), String(), true), "state") == some(String("api_key")))
+    assert(sign_in_dir(two, String("/d/acp/logins/claude-1")).len() == 0)
+    assert(sign_in_dir(both, String("/d/acp/logins/claude-1")) == "/d/acp/logins/claude-1")
+}
+
+@test
+fn logins_are_found_in_each_folder() {
+    let home = fs.temp_dir()!
+    fs.make_dir_all("{home}/.claude")!
+    fs.make_dir_all("{home}/.claude_personal")!
+    fs.make_dir_all("{home}/.claude-work")!
+    fs.make_dir_all("{home}/.claudex")!
+    fs.write("{home}/.claude_personal/.credentials.json", "\{\}".to_bytes())!
+    fs.write("{home}/.claude_personal/.claude.json", #"{"oauthAccount":{"emailAddress":"me@example.com"}}"#.to_bytes())!
+    fs.write("{home}/.claude-work/.claude.json", #"{"oauthAccount":{"displayName":"Work"}}"#.to_bytes())!
+    let found = find("claude", home.copy(), String(), List<String>())
+    assert(found.len() == 3)
+    assert(found[0].default and not found[0].signed_in)
+    var accounts = List<String>()
+    for p in found {
+        if p.signed_in { accounts.push(p.account.copy()) }
+    }
+    assert(accounts.contains(String("me@example.com")) and accounts.contains(String("Work")))
+    assert(str_at(login_json(found.copy(), String(), false), "state") == some(String("choose")))
+    // The default's account is beside it, in the home folder.
+    fs.write("{home}/.claude/.credentials.json", "\{\}".to_bytes())!
+    fs.write("{home}/.claude.json", #"{"oauthAccount":{"emailAddress":"home@example.com"}}"#.to_bytes())!
+    let again = find("claude", home.copy(), "{home}/.claude_personal", List<String>())
+    assert(again.len() == 3 and again[0].account == "home@example.com")
+    assert(pick(again, String()).map(|p| p.account.copy()) == some(String("home@example.com")))
+    // Codex's ChatGPT login names its account in its ID token.
+    fs.make_dir_all("{home}/.codex")!
+    let claims = bytes.base64_url(#"{"email":"c@example.com"}"#.to_bytes())
+    fs.write("{home}/.codex/auth.json", "\{\"tokens\":\{\"id_token\":\"x.{claims}.y\"\}\}".to_bytes())!
+    let codex = find("codex", home.copy(), String(), List<String>())
+    assert(codex.len() == 1 and codex[0].signed_in and codex[0].account == "c@example.com")
+    fs.remove_dir_all(home)!
+}
+
+@test
+fn a_sign_in_method_is_picked_as_a_person_signs_in() {
+    let claude = parse(#"[{"id":"claude-ai-login","type":"terminal","args":["--cli","auth","login","--claudeai"]},{"id":"console-login","type":"terminal"}]"#)!
+    assert(str_at(pick_method(claude.copy(), String())!, "id") == some(String("claude-ai-login")))
+    assert(str_at(pick_method(claude.copy(), String("console-login"))!, "id") == some(String("console-login")))
+    let codex = parse(#"[{"id":"api-key","_meta":{"api-key":{"provider":"openai"}}},{"id":"chat-gpt","name":"ChatGPT"}]"#)!
+    assert(str_at(pick_method(codex, String())!, "id") == some(String("chat-gpt")))
+    assert(pick_method(Json.Array(List<Json>()), String()) == none)
+}
+
+@test
+fn the_sign_in_page_is_found_in_what_the_program_says() {
+    assert(first_url(String("Opening https://claude.ai/oauth/authorize?code=true&x=1 in your browser")) == some(String("https://claude.ai/oauth/authorize?code=true&x=1")))
+    assert(first_url(String("nothing here")) == none)
+    assert(plain_error(String("Authentication required")) == "It isn't signed in.")
+    assert(plain_error(String("boom")) == "boom")
+}
+
+fn put(child: Child, text: String) {
+    if let err(e) = child.write_text(text) { eprintln("loom: writing to a program signing in: {e}") }
+}
+
+fn drop_dir(dir: String) {
+    if let err(e) = fs.remove_dir_all(dir) { eprintln("loom: removing a sign-in's folder: {e}") }
+}
