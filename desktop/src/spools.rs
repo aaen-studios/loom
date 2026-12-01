@@ -887,7 +887,7 @@ impl Loom {
                                 false,
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(f) = this.model.spool_connect(false) {
+                                if let Some(f) = this.model.spool_connect(true) {
                                     this.send(f);
                                 }
                                 cx.notify();

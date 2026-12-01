@@ -1055,7 +1055,14 @@ impl Model {
         if !entry.unsupported.is_empty() {
             return None;
         }
+        let found = entry.id == "t3" && !self.spools.t3_found.is_empty();
         let flow = self.spools.flow.as_mut()?;
+        // T3's Connect shows what loom found first; only Enter address manually
+        // (`another`) asks for one.
+        if found && !another {
+            flow.stage = Stage::About;
+            return None;
+        }
         flow.another = another;
         flow.said.clear();
         flow.agents.clear();
@@ -1728,6 +1735,30 @@ mod tests {
             .unwrap();
         assert_eq!(f["args"]["name"], "t3-vps");
         assert_eq!(m.spools.flow.as_ref().unwrap().server, "t3-vps");
+    }
+
+    #[test]
+    fn t3_connects_one_loom_found_with_nothing_typed() {
+        let mut m = with_catalog();
+        m.take(&json!({"t": "t3.found", "t3": {"looking": false, "found": [
+            {"address": "https://vps.tail1.ts.net:8444", "name": "vps", "where": "here", "server": "t3-vps"}]}}));
+        assert_eq!(m.spools.t3_found[0].1, "t3-vps");
+        m.spool_open("t3");
+        // Connect shows what was found, and doesn't ask for an address.
+        assert!(m.spool_connect(false).is_none());
+        assert_eq!(m.spools.flow.as_ref().unwrap().stage, Stage::About);
+        let f = m
+            .spool_connect_found("https://vps.tail1.ts.net:8444", "t3-vps")
+            .unwrap();
+        assert_eq!(f["name"], "catalog.connect");
+        assert_eq!(
+            (&f["args"]["fields"]["address"], &f["args"]["name"]),
+            (&json!("https://vps.tail1.ts.net:8444"), &json!("t3-vps"))
+        );
+        // Enter address manually still asks.
+        m.spool_open("t3");
+        assert!(m.spool_connect(true).is_none());
+        assert_eq!(m.spools.flow.as_ref().unwrap().stage, Stage::Form);
     }
 
     #[test]

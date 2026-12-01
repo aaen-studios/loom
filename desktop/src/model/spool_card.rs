@@ -60,6 +60,7 @@ pub fn chip_of(found: &[Found], picked: &str) -> (String, String) {
     match found.iter().find(|f| f.address == picked) {
         Some(f) if f.here => (f.name.clone(), "where loom runs".into()),
         Some(f) => (f.name.clone(), String::new()),
+        None if picked.is_empty() => ("Enter address manually".into(), String::new()),
         None => (short_address(picked), String::new()),
     }
 }

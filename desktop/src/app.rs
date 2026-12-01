@@ -23539,7 +23539,7 @@ fn spool_connect_card(
         .truncate()
         .child(name.clone());
     let head = if picking {
-        let chip = (!*typing_address && !picked.is_empty())
+        let chip = (!found.is_empty())
             .then(|| spool_t3_chip(p, card, key, found, picked, *menu, this.clone()));
         div()
             .flex()
