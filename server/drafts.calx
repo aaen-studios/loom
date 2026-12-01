@@ -549,6 +549,8 @@ pub fn in_state(card: Json, state: str, at_ms: i64, until: i64, why: own String,
 
 // Why `answer` can't be given to a card in `state`, or "".
 pub fn refusal(state: String, answer: String) -> String {
+    // One that couldn't go can be rejected too, from its card, which stays open.
+    if answer == "reject" and state == "failed" { return String() }
     if answer == "send" or answer == "reject" or answer == "later" {
         if state == "draft" { return String() }
         return String("That draft has been answered already.")

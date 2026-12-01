@@ -13054,7 +13054,10 @@ impl Instance {
             i.draft_not_due(user.copy(), message_id.copy(), card_id.copy())
             next = drafts.in_state(card.copy(), "draft", 0, 0, String(), String())
         } else if answer == "retry" {
-            next = drafts.in_state(card.copy(), "sending", t, 0, String(), String())
+            // With the person's edits, made on the card that stayed open.
+            let (changed, _, bad) = drafts.edited(card.copy(), at(args.copy(), "edits"))
+            if bad.len() > 0 { return Answer.Refused(String("bad_request"), bad) }
+            next = drafts.in_state(changed, "sending", t, 0, String(), String())
         } else {
             next = drafts.in_state(card.copy(), "rejected", 0, 0, String(), (str_at(args.copy(), "note") ?? String()).trim().copy())
         }
