@@ -6334,7 +6334,10 @@ pub fn flow(rows: &[Option<&Message>], day: impl Fn(i64) -> i64) -> Vec<Flow> {
             // An answer to the agent's message just before it, which went back to it.
             if !m.live {
                 let before = rows[..i].iter().rev().flatten().next();
-                if let Some(asker) = before.filter(|b| b.role == "person").and_then(|b| b.from_agent.clone()) {
+                if let Some(asker) = before
+                    .filter(|b| b.role == "person")
+                    .and_then(|b| b.from_agent.clone())
+                {
                     out[i].sent_back = Some(asker);
                 }
             }
