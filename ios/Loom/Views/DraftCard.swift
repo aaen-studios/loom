@@ -7,7 +7,9 @@ import UIKit
 /// "The message it answers", folded, and Reject, Edit and Send, with Send later in the
 /// arrow's menu. Edit makes the rows and the body editable in place, with the keyboard.
 /// Once sent, one line: the mark, the subject and where it went, "Sent 14:02 ✓", and
-/// Undo with its seconds left while it can be taken back.
+/// Undo with its seconds left while it can be taken back. One that couldn't go stays
+/// open, with why in one line, Details and Try again; with more than one account it can
+/// go from, From is a menu of them.
 struct DraftCard: View {
     @Environment(Session.self) private var session
     var card: Card
@@ -15,6 +17,7 @@ struct DraftCard: View {
     @State private var editing = false
     @State private var rejecting = false
     @State private var answersOpen = false
+    @State private var detailsOpen = false
     @State private var typed: [String: String] = [:]
     @State private var bodyText = ""
     @State private var note = ""
@@ -37,11 +40,6 @@ struct DraftCard: View {
                     line(d, what: what, to: to) {
                         Text("Sends \(laterWords(at))").font(Fonts.caption).foregroundStyle(P.ink2)
                         Button("Undo") { answer("undo") }.buttonStyle(Ghost())
-                    }
-                case let .failed(what, to, why):
-                    line(d, what: what, to: to) {
-                        Text("Not sent: \(why)").font(Fonts.caption).foregroundStyle(P.bad).lineLimit(1)
-                        Button("Try again") { answer("retry") }.buttonStyle(CardButtonStyle())
                     }
                 case let .rejected(what):
                     CardDone(badge: card.badge, name: d.service, icon: "xmark", how: "Rejected", what: what)
@@ -72,7 +70,9 @@ struct DraftCard: View {
                 ForEach(d.rowsShown(editing: editing), id: \.key) { r in
                     HStack(spacing: 0) {
                         Text(r.label).foregroundStyle(P.ink3).frame(width: 64, alignment: .leading)
-                        if editing && r.edit {
+                        if r.key == "from" && d.picksAccount {
+                            fromPick(d, value: r.value)
+                        } else if editing && r.edit {
                             TextField(r.label, text: Binding(get: { typed[r.key] ?? r.value }, set: { typed[r.key] = $0 }))
                                 .keyboardType(r.key == "subject" ? .default : .emailAddress)
                                 .textInputAutocapitalization(r.key == "subject" ? .sentences : .never)
@@ -120,6 +120,30 @@ struct DraftCard: View {
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
             }
+            // Why a send failed, in one line, with what the tool itself answered under Details.
+            if d.state == "failed" {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    HStack(spacing: Tokens.Space.s) {
+                        Text(d.why).foregroundStyle(P.bad).lineLimit(2)
+                        if !d.details.isEmpty {
+                            Button(detailsOpen ? "Details ‹" : "Details ›") { detailsOpen.toggle() }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(P.ink3)
+                        }
+                    }
+                    if detailsOpen && !d.details.isEmpty {
+                        Text(d.details)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(P.ink2)
+                            .padding(Tokens.Space.s)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(P.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.input, style: .continuous))
+                    }
+                }
+                .font(Fonts.caption)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
             Divider().overlay(P.line)
             foot(d)
             if !card.error.isEmpty {
@@ -166,6 +190,10 @@ struct DraftCard: View {
                         }
                         .buttonStyle(CardButtonStyle())
                     }
+                    if d.state == "failed" {
+                        Button(card.sending ? "Sending…" : "Try again") { answer("retry") }
+                            .buttonStyle(CardButtonStyle(primary: true))
+                    } else {
                     HStack(spacing: 0) {
                         Button(card.sending ? "Sending…" : "Send") { answer("send") }
                             .buttonStyle(CardButtonStyle(primary: true, half: .leading))
@@ -181,6 +209,7 @@ struct DraftCard: View {
                         .buttonStyle(CardButtonStyle(primary: true, half: .trailing))
                         .accessibilityLabel("Send later")
                     }
+                    }
                 }
             }
             .padding(.horizontal, 14)
@@ -189,6 +218,30 @@ struct DraftCard: View {
     }
 
     // MARK: Parts
+
+    /// From when there's more than one account it can go from: the account, as a menu of
+    /// them, ringed when a failed send wants one picked (LOO-529, design A).
+    private func fromPick(_ d: Draft, value: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.input, style: .continuous)
+        return Menu {
+            ForEach(d.accounts, id: \.id) { a in
+                Button {
+                    session.send(session.model.pickDraftAccount(message: card.message, card: card.id, account: a.id))
+                } label: {
+                    if a.id == d.account { Label(a.who.isEmpty ? a.id : a.who, systemImage: "checkmark") } else { Text(a.who.isEmpty ? a.id : a.who) }
+                }
+            }
+        } label: {
+            HStack(spacing: Tokens.Space.xs + 2) {
+                Text(value).foregroundStyle(d.account.isEmpty ? P.ink3 : P.ink).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(P.ink3)
+            }
+            .padding(.horizontal, Tokens.Space.s)
+            .padding(.vertical, 3)
+            .overlay(shape.strokeBorder(d.accountWanted ? P.bad : P.line, lineWidth: 1))
+        }
+        .accessibilityLabel("From")
+    }
 
     /// The service's mark, in the quiet ink, or its badge where the app has none.
     @ViewBuilder private func mark(_ d: Draft) -> some View {
@@ -239,13 +292,13 @@ struct DraftCard: View {
     private func answer(_ what: String, at: Int = 0) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         var edits: [String: String]?
-        if editing && (what == "send" || what == "later") {
+        if editing && (what == "send" || what == "later" || what == "retry") {
             var e = typed
             e["body"] = bodyText
             edits = e
         }
         session.send(session.model.answerDraft(message: card.message, card: card.id, answer: what, edits: edits, note: what == "reject" ? note : "", at: at))
-        if what == "send" || what == "later" || what == "reject" {
+        if what == "send" || what == "later" || what == "reject" || what == "retry" {
             editing = false
             rejecting = false
         }
