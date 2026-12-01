@@ -77,6 +77,9 @@ fn run(i: Instance) ! Error {
     let secret = str_at(asked.copy(), "waiting") ?? String()
     let digits = str_at(asked.copy(), "check") ?? String()
     try check(s1 == 202 and secret.len() == 32 and digits.len() == 4 and error_code(asked) == "update_app", "a device that uses it, typed in any case, waits with a check of four digits, and an older app is told to update")
+    var ask_on = List<Json>()
+    if let Json.Array(on) = at(asked.copy(), "ask_on") { ask_on = on }
+    try check(ask_on.len() == 1 and str_at(ask_on[0].copy(), "name") == some(String("Desk PC")) and bool_at(ask_on[0].copy(), "online") == some(true), "and it hears which device can say yes: the one that made the code, connected")
     let ask = at(try app.until("event", "link.asked"), "ask")
     try check(str_at(ask.copy(), "check") == some(digits.copy()) and str_at(ask.copy(), "name") == some(String("MacBook")) and str_at(ask.copy(), "kind") == some(String("macos")) and (int_at(ask.copy(), "expires") ?? 0) > now_ms(), "the account's devices are asked to add it, with the same check")
     let (s2, still) = try wait(base.copy(), secret.copy())
@@ -106,7 +109,7 @@ fn run(i: Instance) ! Error {
     let twice = try app.cmd("q_5", "link.answer", Obj.new().s("ask", str_at(no_ask, "id") ?? String()).b("allow", true).done())
     try check(bool_at(no, "ok") == some(true) and error_code(twice) == "answered", "a no is the answer: it can't be changed to a yes")
     let (s7, refused) = try wait(base.copy(), str_at(asked2, "waiting") ?? String())
-    try check(s7 == 403 and error_code(refused) == "refused", "and the new device is turned down")
+    try check(s7 == 403 and error_code(refused) == "refused" and (str_at(at(refused, "error"), "message") ?? String()).contains("Desk PC"), "and the new device is turned down, by name")
 
     // --- No answer in time, and a code that's expired ---
     let third = str_at(try new_code(mut app, "q_6"), "code") ?? String()
@@ -137,7 +140,26 @@ fn run(i: Instance) ! Error {
     let after = try listed(mut app, "q_12")
     try check(after.len() == 1 and named(after, "MacBook") == Json.Null, "it's no longer listed")
     try check(shut_out(base.copy(), mac_token), "and its token no longer opens a session")
+
+    // --- No device left to say yes ---
+    // A phone of the account's makes a code, and is signed out before it's used: the
+    // command line's Desk PC is the only device, and it isn't an app. Connected, it can
+    // say yes, so it's named; once it's gone too, no one can.
+    let (_, phone) = try post_json(base.copy(), "/api/login", Obj.new().s("username", String("elliot")).s("password", String("correct horse")).j("device", Obj.new().s("name", String("Phone")).s("kind", String("ios")).done()).done())
+    let phone_token = str_at(phone, "token") ?? String()
+    var phone_app = try Session.connect(base.copy(), phone_token.copy(), 0)
+    let lonely = str_at(try new_code(mut phone_app, "q_13"), "code") ?? String()
+    let unused = str_at(try new_code(mut phone_app, "q_14"), "code") ?? String()
+    phone_app.close()
+    let (s10, _) = try post_json(base.copy(), "/api/logout", Obj.new().done(), phone_token)
+    let (s11, named_cli) = try use_code(base.copy(), lonely, "Lonely")
+    var cli_on = List<Json>()
+    if let Json.Array(on) = at(named_cli, "ask_on") { cli_on = on }
+    try check(s10 == 204 and s11 == 202 and cli_on.len() == 1 and str_at(cli_on[0].copy(), "name") == some(String("Desk PC")), "with its phone signed out, a device that isn't an app is named only while it's connected")
     app.close()
+    unsafe { sleep(300000000) }
+    let (s12, none_left) = try use_code(base.copy(), unused, "Lonelier")
+    try check(s12 == 409 and error_code(none_left) == "no_device", "and with nothing connected that can say yes, the code is refused as no_device, rather than waiting for no one")
 }
 
 // Whether a session with `token` is refused.

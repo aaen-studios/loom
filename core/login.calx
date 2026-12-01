@@ -38,14 +38,20 @@ pub enum Outcome {
     /// rate_limited, the seconds to wait.
     Refused(String, String, i64)
     /// A device that used a code waits for the person's yes on another: what it asks
-    /// again with (empty when it asked again already), the check both show, and when
-    /// it stops waiting.
-    Waiting(String, String, i64)
+    /// again with (empty when it asked again already), the check both show, when it
+    /// stops waiting, and the apps that can say yes, each {name, kind, online}.
+    Waiting(String, String, i64, Json)
     /// Logged out.
     Done
 }
 
 // The host in `server`, an http:// or https:// address.
+// Where `server` is, as a person typed it: its host and port, without https://.
+fn place_of(server: String) -> String {
+    if let (_, rest) = server.split_once("://") { return rest.copy() }
+    return server.copy()
+}
+
 fn host_of(server: String) -> String {
     var h = server.copy()
     if let (_, rest) = h.split_once("://") { h = rest }
@@ -91,15 +97,17 @@ pub fn unreachable(server: String, e: String, tailnet: bool) -> (String, String)
         if not tailnet { return (String("tailscale"), String("This server is only reachable on Tailscale, and this device isn't on it. Turn Tailscale on here, then try again.")) }
         return (String("unreachable"), "Can't reach {host_of(server)} on Tailscale. Check that the server is on and on your tailnet. ({e})")
     }
-    return (String("unreachable"), e.copy())
+    return (String("unreachable"), "Can't reach {place_of(server)}. Check the address, and that the server is on. ({e})")
 }
 
-/// `server` with no spaces or / at the end.
+/// `server` with no spaces or / at the end, and https:// when it was typed without
+/// one, as `loom.example.com`.
 pub fn address(server: String) -> String {
     var b = server.trim().copy()
     while b.ends_with("/") {
         b = b[0..b.len() - 1].copy()
     }
+    if b.len() > 0 and not b.contains("://") and not b.contains(" ") { b = "https://{b}" }
     return b
 }
 
@@ -154,7 +162,7 @@ impl Pending {
             err(_) => Json.Null,
         }
         if r.status == 202 and (self.kind == Kind.Link or self.kind == Kind.LinkWait) {
-            return Outcome.Waiting(str_at(answer.copy(), "waiting") ?? String(), str_at(answer.copy(), "check") ?? String(), int_at(answer, "expires") ?? 0)
+            return Outcome.Waiting(str_at(answer.copy(), "waiting") ?? String(), str_at(answer.copy(), "check") ?? String(), int_at(answer.copy(), "expires") ?? 0, at(answer, "ask_on"))
         }
         if r.status == 200 {
             let token = str_at(answer.copy(), "token") else {
@@ -163,8 +171,12 @@ impl Pending {
             return Outcome.Token(str_at(answer.copy(), "user") ?? String(), str_at(answer, "device") ?? String(), token)
         }
         let e = at(answer, "error")
+        // Something answered that isn't loom: a website, or the wrong port.
+        if str_at(e.copy(), "code") == none {
+            return Outcome.Refused(String("not_loom"), "There's no loom server at {place_of(self.server.copy())}. Check the address. (It answered {r.status}.)", 0)
+        }
         let code = str_at(e.copy(), "code") ?? "http_{r.status}"
-        let words = str_at(e, "message") ?? "The instance answered {r.status}."
+        let words = str_at(e, "message") ?? "The server answered {r.status}."
         var wait: i64 = 0
         if let after = r.header(String("Retry-After")) {
             wait = i64.parse(after) ?? 0
@@ -199,12 +211,16 @@ fn says_when_a_server_is_only_on_tailscale() {
     let (on, why) = unreachable(String("https://vps.tail1a2b.ts.net"), String("timed out"), true)
     assert(on == "unreachable" and why.contains("vps.tail1a2b.ts.net on Tailscale"))
     let (plain, said) = unreachable(String("https://loom.example.com"), String("timed out"), false)
-    assert(plain == "unreachable" and said == "timed out")
+    assert(plain == "unreachable" and said == "Can't reach loom.example.com. Check the address, and that the server is on. (timed out)")
 }
 
 @test
 fn trims_the_address() {
     assert(address(String(" https://loom.example.com/ ")) == "https://loom.example.com")
+    // Typed as people type it, without https://.
+    assert(address(String("loom.example.com")) == "https://loom.example.com")
+    assert(address(String("http://127.0.0.1:8080")) == "http://127.0.0.1:8080")
+    assert(address(String("")) == "")
 }
 
 @test

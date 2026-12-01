@@ -577,7 +577,11 @@ pub fn done_json(d: Done) -> Json {
 fn next_step(d: Done) -> String {
     if d.setup_code == none { return "Open the app and sign in at {d.address}." }
     let brought = if d.imported != Json.Null { " What --import staged comes into their account then." } else { "" }
-    let agent = if d.link_code != none { " Or an agent of theirs adds it to their app with add_server and the link code, within 15 minutes." } else { "" }
+    var agent = String()
+    if let link = d.link_code.copy() {
+        let where_ = if d.address.starts_with("https://") { d.address["https://".len()..].copy() } else { d.address.copy() }
+        agent = " Or, within 15 minutes, an agent of theirs adds it to their app with add_server and the link code, or they paste {link}@{where_} in the app's code field: either makes them its owner, with nothing else to type."
+    }
     return "Open the app, give it {d.address} and the setup code, and choose a username and password.{brought}{agent}"
 }
 

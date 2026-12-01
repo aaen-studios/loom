@@ -7091,6 +7091,14 @@ pub struct Model {
     pub adding: Option<(String, i64)>,
     /// What's new: the releases the person hasn't seen, and the popup (model/whatsnew.rs).
     pub whatsnew: whatsnew::WhatsNew,
+    /// While it waits: the apps signed in to the account that can say yes, the one that
+    /// made the code first, each with its name and whether it's connected now.
+    pub ask_on: Vec<(String, bool)>,
+    /// When it started waiting, Unix ms, which the bar under the check runs out from.
+    pub adding_since: i64,
+    /// The code of the last sign-in that failed, so the screen can turn to what's left:
+    /// `no_device` to the password, `not_set_up` to the setup code.
+    pub login_failed: Option<String>,
     /// Whether the account has a password, as welcome says it.
     pub has_password: Option<bool>,
     /// Why the password wasn't set, as the instance said it.
@@ -8258,14 +8266,29 @@ impl Model {
                 self.logging_in = false;
                 // A code was used, and waits for a yes on the person's other device.
                 if f.get("waiting").and_then(Value::as_bool) == Some(true) {
+                    if self.adding.is_none() {
+                        self.adding_since = now_ms();
+                    }
                     self.adding = Some((
                         s(f, "check"),
                         f.get("expires").and_then(Value::as_i64).unwrap_or(0),
                     ));
+                    if let Some(on) = f.get("ask_on").and_then(Value::as_array) {
+                        self.ask_on = on
+                            .iter()
+                            .map(|d| {
+                                (
+                                    s(d, "name"),
+                                    d.get("online").and_then(Value::as_bool).unwrap_or(false),
+                                )
+                            })
+                            .collect();
+                    }
                     self.login_error = None;
                 } else if let Some(e) = f.get("error") {
                     self.adding = None;
                     self.login_error = Some(s(e, "message"));
+                    self.login_failed = Some(s(e, "code"));
                 } else {
                     self.adding = None;
                     self.login_error = None;
@@ -12384,7 +12407,51 @@ impl Model {
         self.logging_in = true;
         self.login_error = None;
         self.adding = None;
-        json!({"t": "link", "id": "app.add", "qr": text.trim(), "device": this_device()})
+        self.ask_on.clear();
+        let mut f =
+            json!({"t": "link", "id": "app.add", "qr": text.trim(), "device": this_device()});
+        // A link code that makes the owner names them; any other code ignores it.
+        if let Some(name) = my_username() {
+            f["username"] = json!(name);
+        }
+        f
+    }
+
+    /// What the check says while this device waits, in parts so the app can set the
+    /// names apart: before them, the names (joined with " or "), and after. "Say yes in
+    /// loom on" the apps when one is connected, else "Open loom on" them "and say yes".
+    /// At most two are named, the one that made the code first.
+    pub fn ask_on_words(&self) -> (&'static str, Vec<String>, &'static str) {
+        let names: Vec<String> = self.ask_on.iter().take(2).map(|(n, _)| n.clone()).collect();
+        if names.is_empty() {
+            return (
+                "Say yes in loom on your other device",
+                names,
+                " if it shows the same four digits",
+            );
+        }
+        if self.ask_on.iter().any(|(_, online)| *online) {
+            (
+                "Say yes in loom on ",
+                names,
+                " if it shows the same four digits",
+            )
+        } else {
+            (
+                "Open loom on ",
+                names,
+                " and say yes if it shows the same four digits",
+            )
+        }
+    }
+
+    /// How much of the wait is left, from 1 down to 0, for the bar under the check.
+    pub fn adding_left(&self) -> f32 {
+        let Some((_, expires)) = self.adding else {
+            return 0.0;
+        };
+        let whole = (expires - self.adding_since).max(1);
+        ((expires - now_ms()) as f32 / whole as f32).clamp(0.0, 1.0)
     }
 
     /// Stops waiting for a yes on the other device.
@@ -12840,7 +12907,44 @@ fn device_name() -> String {
             }
         }
     }
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Desktop".into())
+    pc_name(
+        &std::env::var("COMPUTERNAME").unwrap_or_default(),
+        &std::env::var("USERNAME").unwrap_or_default(),
+    )
+}
+
+/// What a Windows PC goes by: its own name, unless that's the one Windows made up
+/// (`DESKTOP-7QK3F2`), which no one would know it by, when it's "Trygve's PC".
+fn pc_name(computer: &str, user: &str) -> String {
+    let made_up = ["DESKTOP-", "LAPTOP-"].iter().any(|p| {
+        computer.len() > p.len()
+            && computer.starts_with(p)
+            && computer[p.len()..]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric())
+    });
+    if computer.is_empty() || made_up {
+        if user.is_empty() {
+            return "Desktop".into();
+        }
+        return format!("{user}'s PC");
+    }
+    computer.to_string()
+}
+
+/// A username for this person on a server their link code makes them the owner of:
+/// their name on this computer, in what a username takes (a-z, 0-9, _ and -), or none.
+fn my_username() -> Option<String> {
+    let name = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default();
+    let name: String = name
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(32)
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// Now, in Unix ms.
@@ -18421,6 +18525,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pc_goes_by_a_name_its_person_knows() {
+        assert_eq!(pc_name("DESKTOP-7QK3F2", "Trygve"), "Trygve's PC");
+        assert_eq!(pc_name("LAPTOP-A1B2C3", "anna"), "anna's PC");
+        assert_eq!(pc_name("IPOD_2GB", "Ellio"), "IPOD_2GB");
+        assert_eq!(pc_name("DESKTOP-", "Ellio"), "DESKTOP-");
+        assert_eq!(pc_name("", ""), "Desktop");
+    }
+
+    #[test]
     fn a_code_used_here_waits_with_its_check_until_the_other_device_answers() {
         let mut m = Model::new();
         let f = m.use_code(" K7QF-M2XD@loom.example.com ");
@@ -18430,9 +18543,30 @@ mod tests {
         m.take(&json!({"t": "core.login", "id": "app.add", "waiting": true, "check": "0472", "expires": 9}));
         assert_eq!(m.adding, Some(("0472".into(), 9)));
         assert!(!m.logging_in);
+        // The apps that can say yes are named: open loom there while none is connected,
+        // and say yes there once one is.
+        m.take(&json!({"t": "core.login", "id": "app.add", "waiting": true, "check": "0472", "expires": 9, "ask_on": [{"name": "Trygve's iPhone", "kind": "ios", "online": false}]}));
+        assert_eq!(
+            m.ask_on_words(),
+            (
+                "Open loom on ",
+                vec!["Trygve's iPhone".to_string()],
+                " and say yes if it shows the same four digits"
+            )
+        );
+        m.take(&json!({"t": "core.login", "id": "app.add", "waiting": true, "check": "0472", "expires": 9, "ask_on": [{"name": "Trygve's iPhone", "online": false}, {"name": "Desk PC", "online": true}, {"name": "Old Mac", "online": false}]}));
+        assert_eq!(
+            m.ask_on_words(),
+            (
+                "Say yes in loom on ",
+                vec!["Trygve's iPhone".to_string(), "Desk PC".to_string()],
+                " if it shows the same four digits"
+            )
+        );
         m.take(&json!({"t": "core.login", "id": "app.add", "error": {"code": "refused", "message": "That was turned down on your other device."}}));
         assert!(m.adding.is_none());
         assert!(m.login_error.as_deref().unwrap().contains("turned down"));
+        assert_eq!(m.login_failed.as_deref(), Some("refused"));
         m.take(&json!({"t": "core.login", "id": "app.add", "waiting": true, "check": "1111", "expires": 9}));
         assert_eq!(m.cancel_adding(), json!({"t": "link.cancel"}));
         assert!(m.adding.is_none());

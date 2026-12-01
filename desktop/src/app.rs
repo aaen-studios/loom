@@ -7003,10 +7003,45 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
-    /// The check a device being added shows while the person says yes on the device that
-    /// showed the code: the four digits, large, and Cancel.
-    fn code_check(&self, id: &'static str, check: &str, cx: &mut Context<Self>) -> Div {
+    /// The check a device being added shows while the person says yes in loom on one of
+    /// their apps: the four digits, large, the apps named under them (`model`'s
+    /// `ask_on_words`), a bar that runs out with the wait, and Cancel beside signing in
+    /// with a password instead.
+    fn code_check(
+        &self,
+        ids: (&'static str, &'static str),
+        check: &str,
+        words: (&'static str, Vec<String>, &'static str),
+        left: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let p = self.p;
+        let (before, names, after) = words;
+        let named = HighlightStyle {
+            color: Some(p.ink),
+            font_weight: Some(FontWeight::MEDIUM),
+            ..Default::default()
+        };
+        let mut text = before.to_string();
+        let mut marks = Vec::new();
+        for (n, name) in names.iter().enumerate() {
+            if n > 0 {
+                text.push_str(" or ");
+            }
+            marks.push((text.len()..text.len() + name.len(), named));
+            text.push_str(name);
+        }
+        text.push_str(after);
+        let line = StyledText::new(text).with_highlights(marks);
+        let soft = |id: &'static str, words: &'static str| {
+            div()
+                .id(id)
+                .text_size(px(size::SMALL))
+                .text_color(p.ink_3)
+                .cursor_pointer()
+                .soft_ink(p.ink_3, p.ink)
+                .child(words)
+        };
         div()
             .w_full()
             .flex()
@@ -7024,20 +7059,36 @@ ACTA_KEY=secret:ACTA_KEY",
             )
             .child(
                 div()
+                    .max_w(px(300.0))
                     .text_size(px(size::SMALL))
                     .text_color(p.ink_2)
                     .text_center()
-                    .child("Say yes on your other device if it shows the same"),
+                    .child(line),
+            )
+            .child(
+                div().w_full().h(px(2.0)).rounded(px(1.0)).bg(p.line).child(
+                    div()
+                        .h_full()
+                        .w(relative(left))
+                        .rounded(px(1.0))
+                        .bg(p.ink_3),
+                ),
             )
             .child(
                 div()
-                    .id(id)
-                    .text_size(px(size::SMALL))
-                    .text_color(p.ink_3)
-                    .cursor_pointer()
-                    .soft_ink(p.ink_3, p.ink)
-                    .child("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_code(cx))),
+                    .flex()
+                    .gap(px(space::L + 2.0))
+                    .child(
+                        soft(ids.0, "Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_code(cx))),
+                    )
+                    .child(soft(ids.1, "Sign in with a password").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.cancel_code(cx);
+                            this.password_form = true;
+                            cx.notify();
+                        },
+                    ))),
             )
     }
 
@@ -7105,10 +7156,12 @@ ACTA_KEY=secret:ACTA_KEY",
                 }))
         };
         if let Some((check, _)) = self.model.adding.clone() {
+            let words = self.model.ask_on_words();
+            let left = self.model.adding_left();
             return column
                 .gap(px(space::M))
                 .child(header)
-                .child(self.code_check("cancel-code", &check, cx));
+                .child(self.code_check(("cancel-code", "code-password"), &check, words, left, cx));
         }
         if !self.password_form {
             return column
@@ -16742,6 +16795,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let busy = pending.is_some_and(|a| a.model.logging_in);
         let error = pending.and_then(|a| a.model.login_error.clone());
         let waiting = pending.and_then(|a| a.model.adding.clone());
+        let asking = pending.map(|a| (a.model.ask_on_words(), a.model.adding_left()));
         let link = |id: &'static str, words: &'static str, to_password: bool| {
             div()
                 .id(id)
@@ -16757,11 +16811,15 @@ ACTA_KEY=secret:ACTA_KEY",
                 .into_any_element()
         };
         let mut groups = Vec::new();
-        if let Some((check, _)) = waiting {
-            groups.push(self.group(
-                None,
-                vec![self.code_check("cancel-added-code", &check, cx).into_any_element()],
-            ));
+        if let (Some((check, _)), Some((words, left))) = (waiting, asking) {
+            let shown = self.code_check(
+                ("cancel-added-code", "added-code-password"),
+                &check,
+                words,
+                left,
+                cx,
+            );
+            groups.push(self.group(None, vec![shown.into_any_element()]));
         } else if !self.password_form {
             // The code another device of the person's shows under Add a device.
             let mut rows = vec![self.field_row("Code", Input::new(&self.add_code_in))];
@@ -28220,6 +28278,22 @@ fn value_name(o: &model::ConfigOption, value: &str) -> String {
 }
 
 /// A check's digits with a thin space between each, so they read one by one.
+/// The server's address in a code to paste, `K7QF-M2XD@loom.example.com`: what's after
+/// the first `@`, with https:// when it has none. None for anything else, such as a
+/// `loom://add?…` link, whose address the person needn't type either way.
+fn server_in_code(code: &str) -> Option<String> {
+    let (_, at) = code.trim().split_once('@')?;
+    let at = at.trim().trim_end_matches('/');
+    if at.is_empty() || at.contains(' ') {
+        return None;
+    }
+    Some(if at.contains("://") {
+        at.to_string()
+    } else {
+        format!("https://{at}")
+    })
+}
+
 fn spaced_digits(check: &str) -> String {
     check
         .chars()
@@ -29024,6 +29098,26 @@ impl Render for Loom {
         if std::mem::take(&mut self.rows_dirty) {
             self.refresh_rows(cx);
         }
+        // A sign-in that failed turns the form to the way that's left: with no app to
+        // say yes to a code, the password, at the address the code gave; on a server
+        // no one has set up, its setup code.
+        let adding_dir = self.adding.clone();
+        let failed = self.model.login_failed.take().or_else(|| {
+            adding_dir
+                .and_then(|dir| self.away.iter_mut().find(|a| a.dir == dir))
+                .and_then(|a| a.model.login_failed.take())
+        });
+        match failed.as_deref() {
+            Some("no_device") => {
+                self.password_form = true;
+                let code = self.add_code_in.read(cx).value().to_string();
+                if let Some(address) = server_in_code(&code) {
+                    self.fill_server = Some(address);
+                }
+            }
+            Some("not_set_up") => self.show_code = true,
+            _ => {}
+        }
         if let Some(address) = self.fill_server.take() {
             self.server_in
                 .update(cx, |s, cx| s.set_value(address, window, cx));
@@ -29092,6 +29186,9 @@ impl Render for Loom {
             .any(|a| thread::moves(self.model.mood(&a.id), self.model.finished_at(&a.id)))
             || self.cards_wait();
         if self.model.conn == Some(Conn::SignedOut)
+            // The bar under a code check runs out with the wait.
+            || self.model.adding.is_some()
+            || self.away.iter().any(|a| a.model.adding.is_some())
             || (self.screen == Screen::Chat && self.model.agents.is_empty())
             || self.screen == Screen::NewAgent
             || self.make.step == Step::Weaving
@@ -29322,12 +29419,18 @@ impl Render for Loom {
             let toast = (scene != "blank" && !signed_out)
                 .then(|| self.toast(window, cx))
                 .flatten();
+            // A device asking to be added is answered here too: a computer signed in
+            // but still picking its first brain is often the only one that can.
+            let ask = (scene != "blank" && !signed_out)
+                .then(|| self.ask_view(cx))
+                .flatten();
             return root
                 .flex()
                 .flex_col()
                 .child(self.title_bar(window, div(), transparent_black()))
                 .child(div().flex_1().min_h_0().flex().flex_col().child(page))
                 .when_some(toast, |d, t| d.child(t))
+                .when_some(ask, |d, a| d.child(a))
                 .when_some(splash, |d, s| d.child(s))
                 .child(motion_ticker());
         }

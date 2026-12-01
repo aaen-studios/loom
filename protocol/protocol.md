@@ -125,7 +125,7 @@ Errors: `bad_code`, `already_set_up`, `weak_password`, `bad_username`.
 
 Each login makes a new device and a new token. The password isn't used again until the next login. `kind` is one of `windows`, `macos`, `ios`, `cli`. `tz` is an IANA time zone name.
 
-Errors: `bad_password` (also for a username that doesn't exist, so the two can't be told apart, and for an account a [link code](#link-codes) made, which has no password until the person sets one), `rate_limited`.
+Errors: `bad_password` (also for a username that doesn't exist, so the two can't be told apart, and for an account a [link code](#link-codes) made, which has no password until the person sets one, as its words say), `not_set_up` (409, on an instance no one has set up yet, which the app answers by asking for the setup code), `rate_limited`.
 
 ### `POST /api/link`
 
@@ -133,17 +133,18 @@ A device joins with a one-time code: the one another device of the same account 
 
 ```json
 → { "code": "K7QF-M2XD", "device": { "name": "Elliot's MacBook", "kind": "macos", "tz": "Europe/Oslo" } }
-← 202 { "waiting": "<what it asks again with>", "check": "4821", "expires": 1795262400000, "error": { "code": "update_app", … } }
+← 202 { "waiting": "<what it asks again with>", "check": "4821", "expires": 1795262400000,
+        "ask_on": [{ "name": "Trygve's iPhone", "kind": "ios", "online": true }], "error": { "code": "update_app", … } }
 ```
 
-A code a device showed doesn't sign in on its own: the new device waits, with `check` to show, until the person says yes on a device signed in, and asks again with [`POST /api/link/wait`](#post-apilinkwait). `error` is there for an app from before this, which reads any answer but 200 as one, and so says to update it. A [link code](#link-codes) was said yes to already, and signs in at once:
+A code a device showed doesn't sign in on its own: the new device waits, with `check` to show, until the person says yes on a device signed in, and asks again with [`POST /api/link/wait`](#post-apilinkwait). `ask_on` is who can say yes, for the new device to name: the account's apps (`windows`, `macos`, `ios`), which show the ask when they next connect, and any other device only while it's connected, each with whether it's connected now; the one that made the code first, then those connected, then the rest by when they last were. With none, nothing would ever answer, so the code is refused at once with `no_device` (409), and the new device signs in another way: a password, or a link code. `error` is there for an app from before this, which reads any answer but 200 as one, and so says to update it. A [link code](#link-codes) was said yes to already, and signs in at once:
 
 ```json
 → { "code": "loom-link-3f2a…", "device": { "name": "iPhone", "kind": "ios", "tz": "Europe/Oslo" } }
 ← { "user": "u_1", "device": "d_4", "token": "<device token>" }
 ```
 
-A link code that makes the owner takes `username` too, and the answer has `"owner": true`. Errors: `bad_code` (also for one that's been used or replaced, and it counts toward `rate_limited` as a wrong password does), `expired`, and for an owner's code, `bad_username` (the code still works) and `already_set_up`.
+A link code that makes the owner takes `username` too (the desktop app gives its person's name on the computer, the agent's `add_server` their username where the agent is; `owner` without one), and the answer has `"owner": true`. Errors: `bad_code` (also for one that's been used or replaced, and it counts toward `rate_limited` as a wrong password does), `expired`, `no_device` (above), and for an owner's code, `bad_username` (the code still works) and `already_set_up`.
 
 ### `POST /api/link/wait`
 
@@ -151,11 +152,11 @@ No login. A device that used a code asks whether the person has said yes, every 
 
 ```json
 → { "waiting": "<from POST /api/link>" }
-← 202 { "waiting": true, "check": "4821", "expires": 1795262400000 }
+← 202 { "waiting": true, "check": "4821", "expires": 1795262400000, "ask_on": [ … ] }
 ← 200 { "user": "u_1", "device": "d_4", "token": "<device token>" }
 ```
 
-202 while no one has answered, and 200, once, with the new device's token after a yes, as a login gives it; the devices hear `device.added`. Errors: `refused` (403, a no), `expired` (410, no answer in five minutes), and `bad_code` (403, for what no device was given, or one answered already; it counts toward `rate_limited` as a wrong password does).
+202 while no one has answered, with `ask_on` as it is now (a device may have connected, or been signed out), and 200, once, with the new device's token after a yes, as a login gives it; the devices hear `device.added`. Errors: `refused` (403, a no, naming the device that said it), `expired` (410, no answer in five minutes, naming the device that made the code, with what to do next), and `bad_code` (403, for what no device was given, or one answered already; it counts toward `rate_limited` as a wrong password does). The device stops asking on its own five and a half minutes in, whatever it hears, so a server that stopped answering doesn't keep it waiting.
 
 ### Adding a device
 
@@ -163,7 +164,7 @@ How a new device (a Mac, a PC or a phone) joins an account with nothing to type 
 
 1. **The code.** Add a device, on any device signed in, sends [`link.create`](#commands). The code is two groups of four letters and digits of Crockford's base 32 (`K7QF-M2XD`), read in any case, without the dash or spaces, with O as 0 and I or L as 1 (`shared/addcode.calx`). Only its SHA-256 is kept. It works once, for ten minutes, and a new one doesn't end the last.
 2. **Where it goes.** The core makes two things of it, with the address it reaches the instance at: the QR code, `loom://add?a=<address>&c=<code>&i=<instance>&k=<its key>`, which a phone scans and which opens the app on a computer as a link, and the code to paste, `K7QF-M2XD@loom.example.com` (`https://` left out). An older app's `loom://link?…` reads the same. Its address is one of the network's, or a [`noise://`](#over-noise) place, for an instance in a desktop app with phones on.
-3. **The check.** The new device posts the code to [`POST /api/link`](#post-apilink), and shows the four digits it gets back. Each of the person's devices hears [`link.asked`](#events) with the new device's name and kind and the same digits, and asks `Add "Elliot's MacBook"?`. A yes or a no on one ([`link.answer`](#commands)) is every device's, with `link.answered`. Only a device answers, never an agent or a plugin, so a code that leaked, or was guessed, adds nothing without the person.
+3. **The check.** The new device posts the code to [`POST /api/link`](#post-apilink), and shows the four digits it gets back, with the apps that can say yes by name ("Say yes in loom on Trygve's iPhone", or "Open loom on Trygve's iPhone and say yes" while none is connected), a bar that runs out with the wait, and a way to sign in with a password instead. With no device that can say yes, there's no check: the code is refused as `no_device`, and the app opens the password form at the code's address. Each of the person's devices hears [`link.asked`](#events) with the new device's name and kind and the same digits, and asks `Add "Elliot's MacBook"?`. A yes or a no on one ([`link.answer`](#commands)) is every device's, with `link.answered`. Only a device answers, never an agent or a plugin, so a code that leaked, or was guessed, adds nothing without the person.
 4. **Signed in.** The new device asks again with [`POST /api/link/wait`](#post-apilinkwait) until it's answered, and keeps the token it gets in the credential store, as any login does. A no, or five minutes without an answer, ends it; the person makes a new code.
 
 Signing in with the address, a username and a password stays, for the first device and when every device is lost. A server on a tailnet (a `….ts.net` name or an address in 100.64.0.0/10) that this device can't reach, with no Tailscale address of its own, is refused as `tailscale`, `This server is only reachable on Tailscale, and this device isn't on it`, rather than a connection that failed.

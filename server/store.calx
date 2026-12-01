@@ -1038,6 +1038,12 @@ impl Store {
         return some(Device { id: text(r[0].copy()), user: text(r[1].copy()), name: text(r[2].copy()), kind: text(r[3].copy()) })
     }
 
+    // A device's name, or none for one there isn't.
+    pub fn device_name(self, id: String) -> String? ! Error {
+        let r = try self.db.query_one(String("SELECT name FROM devices WHERE id = ?"), [t(id)]) else return none
+        return some(text(r[0].copy()))
+    }
+
     // The time zone a device last said it's in, an IANA name.
     pub fn device_tz(self, id: String) -> String ! Error {
         let r = try self.db.query_one(String("SELECT tz FROM devices WHERE id = ?"), [t(id)]) else return String()
@@ -3028,12 +3034,13 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO link_codes (hash, user, by, expires) VALUES (?, ?, ?, ?)"), [t(hash), t(user), t(by), Value.Int(expires)])
     }
 
-    // Takes the code whose SHA-256 is `hash`, once: whose it is and when it
-    // expires, or none for a code there isn't. Taken, it's gone.
-    pub fn take_link_code(self, hash: String) -> (String, i64)? ! Error {
-        let r = try self.db.query_one(String("SELECT user, expires FROM link_codes WHERE hash = ?"), [t(hash.copy())]) else return none
+    // Takes the code whose SHA-256 is `hash`, once: whose it is, the device that
+    // made it ("cli" from the command line) and when it expires, or none for a code
+    // there isn't. Taken, it's gone.
+    pub fn take_link_code(self, hash: String) -> (String, String, i64)? ! Error {
+        let r = try self.db.query_one(String("SELECT user, by, expires FROM link_codes WHERE hash = ?"), [t(hash.copy())]) else return none
         _ = try self.db.execute(String("DELETE FROM link_codes WHERE hash = ?"), [t(hash)])
-        return some((text(r[0].copy()), int(r[1].copy())))
+        return some((text(r[0].copy()), text(r[1].copy()), int(r[2].copy())))
     }
 
     // A link code that makes the owner on an instance no one has set up yet

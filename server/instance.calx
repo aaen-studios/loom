@@ -1554,6 +1554,10 @@ const HOOK_MOST: usize = 20000
 const LINK_MS: i64 = 600000
 // How long a device that used one waits for the person's yes, in minutes (a test's are shorter).
 const LINK_ASK_MINUTES: i64 = 5
+// What a wrong password, or a username there isn't, hears: the same, so the two can't
+// be told apart. An account a link code made has no password yet, which is why a
+// password the person is sure of may not work.
+const BAD_PASSWORD: str = "That username and password don't match. An account an agent set up has no password until you set one in loom on a device that's signed in."
 // The longest name a device asking to be added goes by, in runes.
 const DEVICE_NAME_MOST: usize = 64
 // How long a link code an agent hands the app works (protocol.md, "Link codes"):
@@ -1618,6 +1622,8 @@ struct LinkAsk {
     check: String     // the four digits both devices show
     expires: i64
     state: String     // waiting, allowed or refused
+    by: String        // the device that made the code, named first among those that can say yes
+    answered_by: String    // the name of the device that answered
 }
 
 // A setup or a login waiting on the hashing thread.
@@ -14535,6 +14541,10 @@ impl Instance {
         let password = str_at(body.copy(), "password") ?? String()
         let address = client_address(req.client.copy())
         if let wait = i.limited(address.copy(), username.copy()) { return some(rate_limited(wait)) }
+        // No one can sign in before there's an owner, and /api/info says so anyway.
+        if try i.store.user_count() == 0 {
+            return some(http_error(409, "not_set_up", String("This server isn't set up yet. Add the setup code it printed when it started, or have an agent add it with a link code.")))
+        }
         // A username that doesn't exist is checked against a hash of nothing,
         // so it takes as long as a wrong password.
         var user: User? = none
@@ -14586,18 +14596,61 @@ impl Instance {
             i.failed(address, String())
             return http_error(403, "bad_code", String("That code isn't one this instance made, or it's been used."))
         }
-        let (user, expires) = taken
-        if expires <= now() { return http_error(403, "expired", String("That code has expired. Make a new one under Add a device.")) }
+        let (user, by, expires) = taken
+        let device_code = addcode.is_device_code(code.copy())
+        if expires <= now() {
+            if not device_code { return http_error(403, "expired", String("That link code has expired. Ask for a new one: `loom link` on the server makes one.")) }
+            return http_error(403, "expired", String("That code has expired. Make a new one under Add a device."))
+        }
         // A link code an agent or the server's command line handed on was said yes to
         // already. A code a device showed waits for a yes on one of the person's devices,
         // so the code alone isn't enough.
-        if not addcode.is_device_code(code) { return json_response(200, try i.new_device(user, body)) }
-        return try i.ask_link(user, body)
+        if not device_code { return json_response(200, try i.new_device(user, body)) }
+        // With no app of theirs signed in to say yes, the code check would wait for
+        // no one: the person signs in another way.
+        let ask_on = try i.ask_on(user.copy(), by.copy())
+        if ask_on.len() == 0 {
+            return http_error(409, "no_device", String("No loom app is signed in to this account to say yes. Sign in with your password, or ask the server's owner for a link code."))
+        }
+        return try i.ask_link(user, by, body, ask_on)
+    }
+
+    // The apps signed in to `user`'s account that can say yes to a device being added,
+    // each {name, kind, online}: the one that made the code (`by`) first, then those
+    // connected now, then the rest by when they were last. The apps show an ask when
+    // they next connect; anything else (the command line, a script) answers only while
+    // it's connected, so it's named only then.
+    fn ask_on(i: Instance, user: String, by: String) -> List<Json> ! Error {
+        var first = List<Json>()
+        var live = List<Json>()
+        var rest = List<(i64, Json)>()
+        for d in try i.store.devices(user.copy()) {
+            let id = str_at(d.copy(), "id") ?? String()
+            let kind = str_at(d.copy(), "kind") ?? String()
+            var online = false
+            for (_, s) in i.sessions {
+                if s.live and s.user == user and s.device == id { online = true }
+            }
+            if kind != "windows" and kind != "macos" and kind != "ios" and not online { continue }
+            let one = Obj.new().s("name", str_at(d.copy(), "name") ?? String("A device")).s("kind", kind).b("online", online).done()
+            if id == by {
+                first.push(one)
+            } else if online {
+                live.push(one)
+            } else {
+                rest.push((int_at(d, "seen") ?? 0, one))
+            }
+        }
+        rest.sort_by(|a, b| b.0.cmp(a.0))
+        for one in live { first.push(one.copy()) }
+        for (_, one) in rest { first.push(one.copy()) }
+        return first
     }
 
     // A device used a code another showed: the person's devices are asked, with the
     // check both show, and the new device asks again with `waiting` until they answer.
-    fn ask_link(i: mut Instance, user: String, body: Json) -> Response ! Error {
+    // `ask_on` names the apps that can say yes, for the new device to name.
+    fn ask_link(i: mut Instance, user: String, by: String, body: Json, ask_on: List<Json>) -> Response ! Error {
         i.drop_old_asks()
         let d = at(body.copy(), "device")
         var name = String()
@@ -14611,11 +14664,11 @@ impl Instance {
         let id = "la_{bytes.hex(random_bytes(6))}"
         let check = addcode.new_check()
         let expires = now() + LINK_ASK_MINUTES * i.minute_ms
-        i.link_asks.insert(id.copy(), LinkAsk { id: id.copy(), secret: bytes.hex(sha256(secret.to_bytes())), user: user.copy(), body: body.copy(), name: name.copy(), kind: kind.copy(), check: check.copy(), expires: expires, state: String("waiting") })
+        i.link_asks.insert(id.copy(), LinkAsk { id: id.copy(), secret: bytes.hex(sha256(secret.to_bytes())), user: user.copy(), body: body.copy(), name: name.copy(), kind: kind.copy(), check: check.copy(), expires: expires, state: String("waiting"), by: by.copy(), answered_by: String() })
         try i.event(user, "link.asked", Obj.new().j("ask", Obj.new().s("id", id).s("name", name).s("kind", kind).s("check", check.copy()).i("expires", expires).done()).done())
         // An app from before this reads `error`, and says to update it.
         let older = Obj.new().s("code", String("update_app")).s("message", String("Update loom on this device first: adding it takes a yes on one of your devices now.")).done()
-        return json_response(202, Obj.new().s("waiting", secret).s("check", check).i("expires", expires).j("error", older).done())
+        return json_response(202, Obj.new().s("waiting", secret).s("check", check).i("expires", expires).j("ask_on", Json.Array(ask_on.copy())).j("error", older).done())
     }
 
     // Asks that have expired go, unanswered.
@@ -14646,21 +14699,31 @@ impl Instance {
         var expires: i64 = 0
         var state = String()
         var check = String()
+        var user = String()
+        var by = String()
         if let a = i.link_asks.find(found.copy()) {
             expires = a.expires
             state = a.state.copy()
             check = a.check.copy()
+            user = a.user.copy()
+            by = a.by.copy()
         }
         if expires <= now() {
             _ = i.link_asks.remove(found)
-            return http_error(410, "expired", String("No one said yes in time. Make a new code under Add a device."))
+            if let made_on = try i.store.device_name(by.copy()) {
+                return http_error(410, "expired", "No one said yes on {made_on} in time. Make a new code there under Add a device, or sign in with your password.")
+            }
+            return http_error(410, "expired", String("No one said yes in time. Make a new code under Add a device, or sign in with your password."))
         }
         if state == "waiting" {
-            return json_response(202, Obj.new().b("waiting", true).s("check", check).i("expires", expires).done())
+            // Which apps can say yes now: one may have come online, or been signed out.
+            let ask_on = try i.ask_on(user, by)
+            return json_response(202, Obj.new().b("waiting", true).s("check", check).i("expires", expires).j("ask_on", Json.Array(ask_on)).done())
         }
         let taken = i.link_asks.remove(found) else return http_error(403, "bad_code", String("That isn't a device waiting to be added here."))
         if taken.state == "refused" {
-            return http_error(403, "refused", String("That was turned down on your other device."))
+            let on = if taken.answered_by.len() > 0 { taken.answered_by.copy() } else { String("your other device") }
+            return http_error(403, "refused", "That was turned down on {on}.")
         }
         return json_response(200, try i.new_device(taken.user, taken.body))
     }
@@ -14678,6 +14741,8 @@ impl Instance {
             if a.state != "waiting" { return Answer.Refused(String("answered"), String("That was answered already.")) }
             a.state = String(if allow { "allowed" } else { "refused" })
         }
+        let answered_by = try i.store.device_name(device.copy()) ?? String()
+        if let a = mut i.link_asks.find(id.copy()) { a.answered_by = answered_by }
         try i.event(user, "link.answered", Obj.new().s("ask", id).b("allow", allow).s("by", device).done())
         return Answer.Value(Obj.new().done())
     }
@@ -14754,12 +14819,12 @@ impl Instance {
         }
         let user = auth.user else {
             i.failed(auth.address.copy(), auth.username.copy())
-            i.server.respond(auth.req, http_error(401, "bad_password", String("That username and password don't match.")))
+            i.server.respond(auth.req, http_error(401, "bad_password", String(BAD_PASSWORD)))
             return
         }
         if not done.matches {
             i.failed(auth.address.copy(), auth.username.copy())
-            i.server.respond(auth.req, http_error(401, "bad_password", String("That username and password don't match.")))
+            i.server.respond(auth.req, http_error(401, "bad_password", String(BAD_PASSWORD)))
             return
         }
         if done.hash.len() > 0 { try i.store.set_password_hash(user.id.copy(), done.hash.copy()) }
@@ -21477,7 +21542,8 @@ impl Instance {
             // Only a device the person holds shows a code, never an agent.
             if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only a device can make a code to add another.")) }
             // A link code for someone else's account, from the owner or an admin, as a
-            // reset link is: for the app an agent adds the server to.
+            // reset link is: for the app an agent adds the server to. With their own
+            // id, it's one for their own account, which signs in at once.
             if let whose = str_at(args.copy(), "user") {
                 if whose != user {
                     let role = try i.store.role(user.copy()) ?? String()
