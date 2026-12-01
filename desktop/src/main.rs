@@ -331,6 +331,8 @@ gpui_kit::assets::icon_assets!(
         Users,
         Monitor,
         CircleFadingArrowUp,
+        // What's new, in the quick switcher's actions (whatsnew_ui.rs).
+        Sparkles,
         Truck,
         Power,
         LogOut,

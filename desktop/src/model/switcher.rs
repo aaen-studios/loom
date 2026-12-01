@@ -112,13 +112,14 @@ pub enum Act {
     Dark,
     Light,
     SystemTheme,
+    WhatsNew,
 }
 
 impl Act {
     /// Every action, in the order the switcher lists them: its key for the recent
     /// ones, its name, the shortcut's name in Ctrl+/'s list, and other words for it.
     #[rustfmt::skip]
-    const ALL: [(Act, &'static str, &'static str, Option<&'static str>, &'static str); 13] = [
+    const ALL: [(Act, &'static str, &'static str, Option<&'static str>, &'static str); 14] = [
         (Act::NewAgent, "new-agent", "New agent", Some("New agent"), "make create add"),
         (Act::NewRoom, "new-room", "New group chat", None, "room make create add members"),
         (Act::WriteMessage, "write", "Write a message", Some("Write a message"), "composer type focus"),
@@ -132,6 +133,7 @@ impl Act {
         (Act::Dark, "dark", "Dark theme", None, "appearance mode night colours colors"),
         (Act::Light, "light", "Light theme", None, "appearance mode day colours colors"),
         (Act::SystemTheme, "system-theme", "Theme as the system has it", None, "appearance mode auto colours colors"),
+        (Act::WhatsNew, "whats-new", "What's new", None, "release notes changelog update version"),
     ];
 
     fn entry(

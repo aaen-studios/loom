@@ -18,6 +18,7 @@ Version 2, and version 1, which an instance still speaks ([Versions](#versions))
 - [The queue](#the-queue)
 - [An agent's chat](#an-agents-chat)
 - [Unread](#unread)
+- [What's new](#whats-new)
 - [Tasks](#tasks)
 - [A backup brain](#a-backup-brain)
 - [A model fallback](#a-model-fallback)
@@ -422,6 +423,7 @@ How a [`device.call`](#devicecall) that takes several steps is going, before its
 ```
 
 - `has_password`: whether the account has a password. One a [link code](#link-codes) made has none until the person sets one with `password.set`, so the apps offer **Set a password** while it's `false`.
+- `whatsnew`: only while the person has release notes they haven't seen: the releases after the newest one they hid with `whatsnew.hide`, up to the version the instance runs, newest first. Each has `version`, `date` (when its tag was made, Unix ms), `url` (its page on GitHub), `notes` (the Markdown as written, without its "loom 0.5.9" line), `intro` (the words before its first list, Markdown) and `sections`: each list with `title`, the line above it ("New", "Fixes"), and `items`, each Markdown. A person who never hid any gets only the running release's, and none when their account is newer than that release. The apps show them as What's new until the person hides it ([What's new](#whats-new)).
 
 - `version`: the one version this connection uses.
 - `loom`: the version of loom the instance runs, as `GET /api/info` gives it. The core compares it with the newest release ([Updating the instance](#updating-the-instance)).
@@ -656,6 +658,14 @@ What the person has read in each conversation is kept on the instance, once for 
 - `conversation.read` (`conversation`, `at`) marks it read up to a message from `at`: kept unless it's read further already, and at most now. It answers `read`, as kept now, and when that changed, `conversation.updated` with `read` goes to every device. `bad_request` without an `at`, and `not_found` for a conversation that isn't there. An agent can't run it.
 - A reply, or a routine's post, that comes into a conversation in front of someone using one of the person's devices (the `device` frame's `active` and `front`) is read at once, up to it: the instance sends `conversation.updated` with `read` right after its `message.created`, before its `run.finished` or its `notify`, so no device notifies for it, and a routine's post there isn't pushed.
 - The core keeps, beside each conversation it lists, `replied`: when the newest agent's message in it that it has is from. A reply is unread while `replied` is newer than `read`. The desktop marks what's open read: a chat as it opens, each of the agent's conversations but the threads beside it (another agent's, or one it made) and group chats, and a message as it comes while it's open. It does so only while its window is focused and its server on screen, and the iPhone only while its app is in front, so what comes while no one looks stays unread, and the person's other devices notify for it.
+
+## What's new
+
+After an update the apps show the new release's notes until the person hides them, once for the person, so hiding them on one device hides them on all ([PLAN.md](../PLAN.md#whats-new)).
+
+- **Where the notes come from.** The instance carries every release's notes, the message of each release tag (`server/release_notes.calx`, which `scripts/notes.calx` makes from the tags when a release is built). One whose own version isn't among them reads that release's signed `manifest.json`, whose `notes` are the same, once, when it starts.
+- **What's unseen.** The instance keeps the newest release whose notes the person hid. `welcome`'s `whatsnew` is every release after it, up to the instance's own version, newest first; a person who never hid any gets only the running release's, and a person whose account is newer than that release gets none.
+- **Hiding.** `whatsnew.hide` with the newest version shown keeps it, and `whatsnew.hidden` goes to every device of the person's, which close What's new. `whatsnew.list` gives the newest releases again, for What's new opened from Settings or the quick switcher.
 
 ## Tasks
 
@@ -1000,6 +1010,7 @@ An approval nobody answers stays open while the run does. Cancelling the run ans
 | `link.asked` | `ask`: `id`, `name`, `kind`, `check` and `expires` (Unix ms) | A device used a code to be added, and waits for a yes ([Adding a device](#adding-a-device)). An ask past `expires` is let go |
 | `link.answered` | `ask` (the id), `allow`, `by` (the device that answered) | Answered on one of the person's devices, so the others stop asking |
 | `account.updated` | `has_password` | The person set their first password, on one of their devices |
+| `whatsnew.hidden` | `version` | The person hid What's new up to this release, on one of their devices, so every device closes it ([What's new](#whats-new)) |
 | `limits.updated` | `program` (its name), `limits` (as `acp.list` gives them) | The program reported other limits of the person's plan, or another login ([Usage limits](#usage-limits)) |
 | `pool.updated` | `program` (its name), `pool` (as `acp.list` gives it, or null once unlinked) | To the owner: the program's usage pool was linked, unlinked or read again ([Usage pools](#usage-pools)) |
 | `login.updated` | `program` (its name), `login` (as `acp.list` gives it) | To the owner: how the program is signed in changed, or its sign-in or check moved on ([Signing a brain in](#signing-a-brain-in)) |
@@ -1118,6 +1129,8 @@ Version 1's commands:
 | `account.delete` | — | —. The person removes their own account, as `user.remove` does. Not the owner |
 | `password.reset` | `user` | `code` (for [`POST /api/reset/<code>`](#post-apiresetcode), shown once), `expires` (a day on). The owner resets anyone but the owner, an admin only members. Each new link replaces the person's last |
 | `password.set` | `password` | `{}`, and `account.updated` to every device of the person's: the first password of an account a [link code](#link-codes) made, which has none (`welcome`'s `has_password` is `false`). Only from a device, never an agent or a plugin. Errors: `has_password` (a new one comes with a reset link, or `loom user password`), `weak_password` (under 8 characters) |
+| `whatsnew.list` | — | `releases`: the newest releases up to the instance's own, at most 10, newest first, each as `welcome`'s `whatsnew` has them; and `unseen`, as `welcome` would give it now ([What's new](#whats-new)) |
+| `whatsnew.hide` | `version` (a release's, like `0.5.9`) | `{}`, and `whatsnew.hidden` to every device of the person's. Its notes and every older release's aren't `unseen` again. Only the person, from one of their devices; `bad_version` for anything but a release's version |
 | `people.log` | `before`? (an entry's `id`), `limit`? (50; up to 200) | `entries`, newest first: each `id`, `kind` (`joined`, `invited`, `role`, `removed`, `left`, `reset`, `password` or `programs`), `text` (what happened, in words, with usernames), `by` (the username of who did it, or empty when it came from the server's command line or the person is gone) and `at`. Owners and admins. It keeps who joined and how, invites made and taken back, role changes, removals, accounts deleted, reset links made and used, accounts and passwords from the command line, and who the owner gives each agent program and its shared settings to |
 | `agent.revisions` | `agent` | `revisions`, newest first: each `revision`, `by` (the device or agent that made it), `at`, and `agent` as it was then |
 | `agent.file` | `agent`, `path` (as a reply's `mentions` has it) | `file`: the file, kept as the person's, as a `file` block, to fetch with `file.get`. Only from the agent's folder or the shared folder, with links followed and `..` resolved, and 25 MiB at most |

@@ -1,0 +1,309 @@
+module server.whatsnew
+
+// What's new (PLAN.md, "What's new"): each release's notes, which the server carries
+// (server/release_notes.calx, made from the release tags when a release is built), and
+// which of them a person hasn't seen yet. Each person's newest hidden version is kept on
+// the instance, so hiding What's new on one device hides it on all of them. A server
+// whose own version isn't among the notes it carries, as a build from before its tag,
+// reads that release's signed manifest, whose `notes` are the same, on a thread of its own.
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.thread.{Task}
+import shared.obj.{Obj, int_at, str_at}
+import shared.release.{RELEASE_KEY, check_manifest, newer, signature_url}
+import server.release_notes.{NOTES}
+
+/// How many releases What's new lists when it's opened again, newest first.
+pub const LISTED: usize = 10
+/// A release's page on GitHub, before its tag.
+const PAGE: str = "https://github.com/aaen-studios/loom/releases/tag/v"
+const DOWNLOAD: str = "https://github.com/aaen-studios/loom/releases/download/v"
+const FETCH_MS: u32 = 20000
+
+/// One release's notes.
+pub struct Release {
+    pub version: String
+    pub date: i64     // when its tag was made, Unix ms
+    pub notes: String    // Markdown, without the "loom 0.5.8" line it opens with
+}
+
+/// The releases the server carries, newest first.
+pub fn carried() -> List<Release> {
+    var out = List<Release>()
+    let all = match parse(String(NOTES)) {
+        ok(j) => j,
+        err(_) => return out,
+    }
+    if let Json.Array(list) = all {
+        for r in list {
+            let v = str_at(r.copy(), "version") ?? String()
+            if v.len() == 0 { continue }
+            out.push(Release { version: v, date: int_at(r.copy(), "date") ?? 0, notes: str_at(r, "notes") ?? String() })
+        }
+    }
+    return out
+}
+
+/// Whether `notes` has the release `version`.
+pub fn has(notes: List<Release>, version: String) -> bool {
+    for r in notes {
+        if r.version == version { return true }
+    }
+    return false
+}
+
+/// Puts a release among `notes` in its place, newest first, unless it's there.
+pub fn add(notes: List<Release>, r: Release) -> List<Release> {
+    if has(notes.copy(), r.version.copy()) { return notes.copy() }
+    var out = List<Release>()
+    var placed = false
+    for n in notes {
+        if not placed and newer(r.version.copy(), n.version.copy()) {
+            out.push(Release { version: r.version.copy(), date: r.date, notes: r.notes.copy() })
+            placed = true
+        }
+        out.push(n.copy())
+    }
+    if not placed { out.push(r.copy()) }
+    return out
+}
+
+/// Whether a line opens a list item: `- `, `* ` or `1. `.
+fn item_start(line: String) -> bool {
+    let t = line.trim_start()
+    if t.starts_with("- ") or t.starts_with("* ") { return true }
+    var digits: usize = 0
+    for c in t.runes() {
+        if c >= '0' and c <= '9' {
+            digits += 1
+            continue
+        }
+        return digits > 0 and c == '.' and t.len() > digits + 1 and t[digits + 1..].starts_with(" ")
+    }
+    return false
+}
+
+/// A list item's text, without its mark.
+fn item_text(line: String) -> String {
+    let t = line.trim_start()
+    if t.starts_with("- ") or t.starts_with("* ") { return t[2..].trim().copy() }
+    if let i = t.find(". ") { return t[i + 2..].trim().copy() }
+    return t.trim().copy()
+}
+
+/// Notes as the apps draw them: the words before the first list, if any (`intro`, Markdown),
+/// and each list under the line just above it, its title: "New", "Fixes", "Server", or empty
+/// for a list with none. An item's lines that follow it, indented, are part of it.
+pub fn sections(notes: String) -> Json {
+    let lines = notes.replace("\r\n", "\n").split("\n")
+    var intro = List<String>()
+    var out = List<Json>()
+    var title = String()
+    var items = List<Json>()
+    var item = String()
+    var in_list = false
+    var held = List<String>()    // lines since the last list, not yet known as a title or words
+    for i in 0..lines.len() {
+        let line = lines[i].copy()
+        if item_start(line.copy()) {
+            if not in_list {
+                // The line just above a list is its title; anything above that is words.
+                if held.len() > 0 {
+                    title = held[held.len() - 1].trim().copy()
+                    _ = held.pop()
+                }
+                for h in held {
+                    if out.len() == 0 { intro.push(h.copy()) }
+                }
+                held = List<String>()
+                in_list = true
+            }
+            if item.len() > 0 { items.push(Json.Str(item.copy())) }
+            item = item_text(line)
+            continue
+        }
+        if in_list and line.len() > 0 and (line.starts_with(" ") or line.starts_with("\t")) and item.len() > 0 {
+            item = "{item} {line.trim()}"
+            continue
+        }
+        if in_list {
+            if item.len() > 0 { items.push(Json.Str(item.copy())) }
+            item = String()
+            out.push(Obj.new().s("title", title.copy()).j("items", Json.Array(items.copy())).done())
+            items = List<Json>()
+            title = String()
+            in_list = false
+        }
+        if line.trim().len() > 0 { held.push(line.trim().copy()) }
+    }
+    if in_list {
+        if item.len() > 0 { items.push(Json.Str(item.copy())) }
+        out.push(Obj.new().s("title", title.copy()).j("items", Json.Array(items.copy())).done())
+    } else if out.len() == 0 {
+        for h in held {
+            intro.push(h.copy())
+        }
+    } else if held.len() > 0 {
+        // Words after the last list: a section of their own, without a list.
+        var tail = List<Json>()
+        for h in held {
+            tail.push(Json.Str(h.copy()))
+        }
+        out.push(Obj.new().s("title", String()).j("items", Json.Array(tail)).b("words", true).done())
+    }
+    return Obj.new().s("intro", intro.join("\n")).j("sections", Json.Array(out)).done()
+}
+
+/// A release as the apps get it: `version`, `date`, `url` (its page on GitHub), `notes`
+/// (the Markdown as written) and `intro` and `sections` (`sections`).
+pub fn json_of(r: Release) -> Json {
+    let s = sections(r.notes.copy())
+    return Obj.new().s("version", r.version.copy()).i("date", r.date).s("url", "{PAGE}{r.version}").s("notes", r.notes.copy()).s("intro", str_at(s.copy(), "intro") ?? String()).j("sections", match s {
+        Json.Object(m) => if let v = m.find(String("sections")) { v.copy() } else { Json.Array(List<Json>()) },
+        _ => Json.Array(List<Json>()),
+    }).done()
+}
+
+/// The releases a person hasn't seen, newest first: those after `seen`, the newest they
+/// hid, up to `running`, the server's own. One who never hid any sees only `running`'s,
+/// and none when their account is newer than that release (`joined`, Unix ms), since a new
+/// person has nothing to catch up on.
+pub fn unseen(notes: List<Release>, running: String, seen: String, joined: i64) -> List<Release> {
+    var out = List<Release>()
+    for r in notes {
+        if newer(r.version.copy(), running.copy()) { continue }
+        if seen.len() == 0 {
+            if r.version == running and joined < r.date { out.push(r.copy()) }
+            continue
+        }
+        if newer(r.version.copy(), seen.copy()) { out.push(r.copy()) }
+    }
+    return out
+}
+
+/// The newest releases up to `running`, at most `most`, for What's new opened again.
+pub fn recent(notes: List<Release>, running: String, most: usize) -> List<Release> {
+    var out = List<Release>()
+    for r in notes {
+        if newer(r.version.copy(), running.copy()) { continue }
+        if out.len() >= most { break }
+        out.push(r.copy())
+    }
+    return out
+}
+
+/// Whether a version is a release's: three numbers and nothing after.
+pub fn released(version: String) -> bool {
+    let parts = version.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts {
+        if p.len() == 0 { return false }
+        for c in p.runes() {
+            if c < '0' or c > '9' { return false }
+        }
+    }
+    return true
+}
+
+/// Reads one release's notes from its signed manifest.
+struct Fetcher {
+    version: String
+    back: Sender<Release>
+}
+
+impl Task for Fetcher {
+    fn run(own self) {
+        var f = self
+        match fetch_notes(f.version.copy()) {
+            ok(r) => f.back.send(r),
+            err(e) => eprintln("loom: couldn't read loom {f.version}'s release notes: {e}"),
+        }
+    }
+}
+
+fn body(url: String, most: usize) -> List<u8> ! Error {
+    var req = get(url.copy(), List<Header>(), FETCH_MS, most)
+    let r = try req.wait()
+    if r.status != 200 { fail "{url} answered {r.status}" }
+    return r.body.copy()
+}
+
+/// A release's notes from its manifest, once the manifest's signature is the release key's.
+fn fetch_notes(version: String) -> Release ! Error {
+    let url = "{DOWNLOAD}{version}/manifest.json"
+    let text = try body(url.copy(), 1048576)
+    let sig = String.from_utf8(try body(signature_url(url, text.copy()), 4096)) ?? String()
+    let m = check_manifest(text, sig, String(RELEASE_KEY)) else {
+        fail "its manifest isn't signed with loom's release key"
+    }
+    if str_at(m.copy(), "version") != some(version.copy()) { fail "its manifest is for another version" }
+    let notes = str_at(m.copy(), "notes") ?? String()
+    let lines = notes.replace("\r\n", "\n").trim().split("\n")
+    let kept = if lines.len() > 0 and lines[0].trim() == "loom {version}" { lines[1..].join("\n").trim().copy() } else { notes.trim().copy() }
+    return Release { version: version.copy(), date: (int_at(m, "at") ?? 0) * 1000, notes: kept }
+}
+
+/// Starts reading `version`'s notes when the server doesn't carry them and it's a release;
+/// they come back on the receiver.
+pub fn fetch_missing(notes: List<Release>, version: String) -> Receiver<Release> {
+    let back = Receiver<Release>()
+    if released(version.copy()) and not has(notes, version.copy()) {
+        _ = unsafe { Thread.spawn(Fetcher { version: version.copy(), back: back.sender() }) }
+    }
+    return back
+}
+
+@test
+fn notes_split_into_their_sections() {
+    let s = sections(String("The rewrite.\n\nNew\n- Ctrl+K opens a switcher.\n- Two\n  lines.\n\nFixes\n- A `fix`, see [this](https://loom.rip).\n"))
+    assert(str_at(s.copy(), "intro") == some(String("The rewrite.")))
+    let text = "{s}"
+    assert(text.contains(#""title":"New","items":["Ctrl+K opens a switcher.","Two lines."]"#))
+    assert(text.contains(#""title":"Fixes","items":["A `fix`, see [this](https://loom.rip)."]"#))
+}
+
+@test
+fn notes_without_lists_are_words() {
+    let s = sections(String("loom 0.2.1 fixes the installer."))
+    assert(str_at(s.copy(), "intro") == some(String("loom 0.2.1 fixes the installer.")))
+    assert("{s}".contains(#""sections":[]"#))
+}
+
+@test
+fn a_person_sees_what_came_since_they_last_hid_it() {
+    var notes = List<Release>()
+    for (v, d) in [("0.5.9", 300i64), ("0.5.8", 200i64), ("0.5.7", 100i64), ("0.5.6", 50i64)] {
+        notes.push(Release { version: String(v), date: d, notes: "New\n- {v}" })
+    }
+    // Two releases skipped: both, newest first.
+    let two = unseen(notes.copy(), String("0.5.9"), String("0.5.7"), 0)
+    assert(two.len() == 2 and two[0].version == "0.5.9" and two[1].version == "0.5.8")
+    // Hidden already.
+    assert(unseen(notes.copy(), String("0.5.9"), String("0.5.9"), 0).len() == 0)
+    // Never hid any: only the running one, and none for an account newer than it.
+    let first = unseen(notes.copy(), String("0.5.9"), String(), 10)
+    assert(first.len() == 1 and first[0].version == "0.5.9")
+    assert(unseen(notes.copy(), String("0.5.9"), String(), 400).len() == 0)
+    // Nothing newer than the server's own, nor for a build that isn't a release.
+    assert(unseen(notes.copy(), String("0.5.8"), String("0.5.6"), 0).len() == 2)
+    assert(unseen(notes.copy(), String("0.2.0-dev"), String(), 0).len() == 0)
+    assert(recent(notes.copy(), String("0.5.8"), 2).len() == 2)
+}
+
+@test
+fn a_fetched_release_goes_in_its_place() {
+    var notes = List<Release>()
+    notes.push(Release { version: String("0.5.8"), date: 2, notes: String() })
+    notes.push(Release { version: String("0.5.6"), date: 1, notes: String() })
+    let more = add(notes, Release { version: String("0.5.7"), date: 0, notes: String() })
+    assert(more.len() == 3 and more[1].version == "0.5.7")
+    assert(add(more.copy(), Release { version: String("0.5.7"), date: 0, notes: String() }).len() == 3)
+    assert(released(String("0.5.9")) and not released(String("0.2.0-dev")) and not released(String("0.1")))
+}
+
+@test
+fn the_carried_notes_read() {
+    let all = carried()
+    assert(all.len() > 0)
+    assert(has(all, String("0.5.8")))
+}

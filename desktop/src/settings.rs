@@ -88,7 +88,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
             "tool calls tools hidden folded thoughts thinking context ring compacted compaction fresh session send enter ctrl composer replies messages bubbles plain style vibrant colour color search sidebar find width wide narrow comfortable full column"
         }
         Screen::AppPrefs => {
-            "start login startup tray close background awake sleep notifications sound sounds volume cues quiet hours dictation preview updates version restart"
+            "start login startup tray close background awake sleep notifications sound sounds volume cues quiet hours dictation preview updates version restart whats new release notes changelog"
         }
         Screen::Programs => "brains models agent programs claude code codex gemini opencode acp registry install tokens limits share",
         Screen::Defaults => {
@@ -493,6 +493,14 @@ impl Loom {
                 Some(check.into_any_element()),
             )
             .into_any_element()];
+        // What's new, opened again (PLAN.md, "What's new").
+        let whatsnew = self
+            .button("pref-whatsnew", "Show", false)
+            .on_click(cx.listener(|this, _, _, cx| this.show_whatsnew(cx)));
+        updates.push(
+            self.row(None, "What's new", None, Some(whatsnew.into_any_element()))
+                .into_any_element(),
+        );
         updates.push(self.pref_switch(
             "pref-auto-update",
             "Update on its own",

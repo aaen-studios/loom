@@ -1051,6 +1051,16 @@ To try another way from some point without losing the chat, branch it there: by 
 - **Protocol versions.** `hello` says which protocol versions the app speaks, and the instance answers with the one it will use. An instance supports its newest version and the one before, so an app a release behind still works, and the app says when it has to update.
 - **The database** carries its schema version, and the instance upgrades it on start, after a backup. A move between instances on different versions goes through the same upgrade.
 
+### What's new
+
+After loom updates, the app shows the new release's notes until the person hides them.
+
+- **A popup over the window**, as the shortcut list is: a thread over the title "What's new", the version and date in mono under it, the notes' sections ("New", "Fixes") with their items as Markdown, links working, and the releases before it collapsed under it, each opening in place. Its foot has **Full changelog**, which opens loom.rip's changelog, and **Got it**. On the iPhone it's a sheet from the bottom with a wide **Got it**.
+- **Until the person hides it.** It comes back after a restart until **Got it**, Esc or a click outside, and hiding it on one device hides it on all of them, since the instance keeps the newest release each person hid ([protocol.md](protocol/protocol.md#whats-new)). It isn't shown again for that release.
+- **Several releases skipped** show together, newest first, each after the first collapsed. A new person sees nothing: an account newer than the release it runs has nothing to catch up on.
+- **Opened again** from Settings → App & notifications → Updates, from the quick switcher's actions, and on the iPhone from Settings.
+- **The notes come with loom.** A release's notes are its tag's message, which is what its page on GitHub says. Before it builds, the release fetches the tags and runs `scripts/notes.calx`, which writes every release's notes into `server/release_notes.calx`, so the server carries its own release's notes and every one before it, offline too, with nothing done by hand. A server built without its own release's notes reads them from that release's signed manifest.
+
 ## Testing
 
 - **Unit tests** in every Calx module, as `@test` functions run with `calx test`.

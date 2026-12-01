@@ -115,7 +115,13 @@ impl Loom {
 
     /// The root's handlers for the shortcuts.
     pub(super) fn on_app_keys(&self, d: Div, cx: &mut Context<Self>) -> Div {
-        d.on_action(cx.listener(|this, _: &QuickSwitch, window, cx| {
+        d.capture_action(cx.listener(|this, _: &Escape, _, cx| {
+            if this.model.whatsnew.open {
+                cx.stop_propagation();
+                this.close_whatsnew(cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &QuickSwitch, window, cx| {
             if this.keys_work() {
                 this.toggle_switcher(window, cx);
             }
@@ -434,6 +440,7 @@ impl Loom {
             Act::Dark => self.set_prefs(theme(crate::prefs::Theme::Dark), window, cx),
             Act::Light => self.set_prefs(theme(crate::prefs::Theme::Light), window, cx),
             Act::SystemTheme => self.set_prefs(theme(crate::prefs::Theme::System), window, cx),
+            Act::WhatsNew => self.show_whatsnew(cx),
         }
     }
 
@@ -786,6 +793,7 @@ impl Loom {
                 Act::Dark => Ico::Moon,
                 Act::Light => Ico::Sun,
                 Act::SystemTheme => Ico::Monitor,
+                Act::WhatsNew => Ico::Sparkles,
             }),
             (Jump::Room(_), _) | (_, None) => icon(Ico::Users),
             (Jump::Agent(_), Some(a)) => thread::strand(

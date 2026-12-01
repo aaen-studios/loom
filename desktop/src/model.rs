@@ -29,6 +29,7 @@ pub mod t3;
 pub mod vault;
 pub mod voice;
 pub mod watch;
+pub mod whatsnew;
 pub use popover::pop_under;
 pub mod spools;
 use rooms::Making;
@@ -7088,6 +7089,8 @@ pub struct Model {
     /// This device used a code and waits for a yes on another: the check both show, and
     /// when it stops waiting.
     pub adding: Option<(String, i64)>,
+    /// What's new: the releases the person hasn't seen, and the popup (model/whatsnew.rs).
+    pub whatsnew: whatsnew::WhatsNew,
     /// Whether the account has a password, as welcome says it.
     pub has_password: Option<bool>,
     /// Why the password wasn't set, as the instance said it.
@@ -8298,6 +8301,7 @@ impl Model {
             "welcome" => {
                 self.me = s(f, "device");
                 self.has_password = f.get("has_password").and_then(Value::as_bool);
+                self.whatsnew_welcome(f);
                 // An update under way, to an owner or admin; none once it's done.
                 self.server_update = f.get("update").map(ServerUpdate::of);
             }
@@ -8539,6 +8543,7 @@ impl Model {
                     self.asks.retain(|a| a.id != id);
                 }
             }
+            "whatsnew" => self.whatsnew_hidden(f),
             "account" => {
                 if let Some(has) = f.get("has_password").and_then(Value::as_bool) {
                     self.has_password = Some(has);
@@ -8999,6 +9004,9 @@ impl Model {
 
     fn result(&mut self, f: &Value) {
         let id = s(f, "id");
+        if self.whatsnew_result(&id, f) {
+            return;
+        }
         // A list page's Save: saved, its draft goes; refused, it stays, and the branch
         // for its command says why.
         self.drafts.answered(&id, f.get("error").is_none());
