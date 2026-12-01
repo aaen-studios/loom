@@ -1,0 +1,204 @@
+module shared.weft.colors
+
+// Colours in Weft (docs/weft-spec.md, "Colour"): loom's tokens first, then
+// Tailwind's palette, then any colour in brackets or CSS. Each becomes what the
+// tree carries (docs/weft-ir.md, "Style"): "@token", "@token/0.15", "#rrggbb",
+// "#rrggbbaa", "transparent" or "current".
+
+// loom's tokens, which follow the theme (design/tokens.toml).
+pub const TOKENS: str = " bg side raised raised-2 hover active line line-strong ink ink-2 ink-3 button button-ink bubble ok bad warn accent periwinkle mint apricot pink sky gold lavender grey coral moss teal plum chart-1 chart-2 chart-3 chart-4 chart-5 chart-6 chart-7 chart-8 "
+
+// Tailwind's palette, each name with its shades 50, 100, 200 … 900, 950.
+const PALETTE: str = #"
+slate f8fafc f1f5f9 e2e8f0 cbd5e1 94a3b8 64748b 475569 334155 1e293b 0f172a 020617
+gray f9fafb f3f4f6 e5e7eb d1d5db 9ca3af 6b7280 4b5563 374151 1f2937 111827 030712
+zinc fafafa f4f4f5 e4e4e7 d4d4d8 a1a1aa 71717a 52525b 3f3f46 27272a 18181b 09090b
+neutral fafafa f5f5f5 e5e5e5 d4d4d4 a3a3a3 737373 525252 404040 262626 171717 0a0a0a
+stone fafaf9 f5f5f4 e7e5e4 d6d3d1 a8a29e 78716c 57534e 44403c 292524 1c1917 0c0a09
+red fef2f2 fee2e2 fecaca fca5a5 f87171 ef4444 dc2626 b91c1c 991b1b 7f1d1d 450a0a
+orange fff7ed ffedd5 fed7aa fdba74 fb923c f97316 ea580c c2410c 9a3412 7c2d12 431407
+amber fffbeb fef3c7 fde68a fcd34d fbbf24 f59e0b d97706 b45309 92400e 78350f 451a03
+yellow fefce8 fef9c3 fef08a fde047 facc15 eab308 ca8a04 a16207 854d0e 713f12 422006
+lime f7fee7 ecfccb d9f99d bef264 a3e635 84cc16 65a30d 4d7c0f 3f6212 365314 1a2e05
+green f0fdf4 dcfce7 bbf7d0 86efac 4ade80 22c55e 16a34a 15803d 166534 14532d 052e16
+emerald ecfdf5 d1fae5 a7f3d0 6ee7b7 34d399 10b981 059669 047857 065f46 064e3b 022c22
+teal f0fdfa ccfbf1 99f6e4 5eead4 2dd4bf 14b8a6 0d9488 0f766e 115e59 134e4a 042f2e
+cyan ecfeff cffafe a5f3fc 67e8f9 22d3ee 06b6d4 0891b2 0e7490 155e75 164e63 083344
+sky f0f9ff e0f2fe bae6fd 7dd3fc 38bdf8 0ea5e9 0284c7 0369a1 075985 0c4a6e 082f49
+blue eff6ff dbeafe bfdbfe 93c5fd 60a5fa 3b82f6 2563eb 1d4ed8 1e40af 1e3a8a 172554
+indigo eef2ff e0e7ff c7d2fe a5b4fc 818cf8 6366f1 4f46e5 4338ca 3730a3 312e81 1e1b4b
+violet f5f3ff ede9fe ddd6fe c4b5fd a78bfa 8b5cf6 7c3aed 6d28d9 5b21b6 4c1d95 2e1065
+purple faf5ff f3e8ff e9d5ff d8b4fe c084fc a855f7 9333ea 7e22ce 6b21a8 581c87 3b0764
+fuchsia fdf4ff fae8ff f5d0fe f0abfc e879f9 d946ef c026d3 a21caf 86198f 701a75 4a044e
+pink fdf2f8 fce7f3 fbcfe8 f9a8d4 f472b6 ec4899 db2777 be185d 9d174d 831843 500724
+rose fff1f2 ffe4e6 fecdd3 fda4af fb7185 f43f5e e11d48 be123c 9f1239 881337 4c0519
+"#
+
+const SHADES: str = "50 100 200 300 400 500 600 700 800 900 950"
+
+// CSS's named colours that HTML pasted into a view uses most.
+const NAMED: str = "white ffffff black 000000 red ff0000 green 008000 blue 0000ff gray 808080 grey 808080 orange ffa500 yellow ffff00 purple 800080 silver c0c0c0 navy 000080 teal 008080 maroon 800000 olive 808000 lime 00ff00 aqua 00ffff fuchsia ff00ff"
+
+pub fn is_token(name: String) -> bool {
+    return TOKENS.contains(" {name} ")
+}
+
+fn hex_digit(b: u8) -> bool {
+    return (b >= b'0' and b <= b'9') or (b >= b'a' and b <= b'f') or (b >= b'A' and b <= b'F')
+}
+
+// `#abc`, `#aabbcc` or `#aabbccdd` as "#rrggbb" or "#rrggbbaa", lowercase.
+pub fn hex(text: String) -> String? {
+    let t = text.trim().trim_prefix("#").to_lower_root()
+    for b in t.to_bytes() {
+        if not hex_digit(b) { return none }
+    }
+    if t.len() == 3 or t.len() == 4 {
+        var out = String("#")
+        for r in t.runes() {
+            out.push(r)
+            out.push(r)
+        }
+        return some(out)
+    }
+    if t.len() == 6 or t.len() == 8 { return some("#{t}") }
+    return none
+}
+
+// A palette colour, `red-500`, as "#rrggbb".
+fn palette(name: String) -> String? {
+    let (family, shade) = name.split_once("-") else return none
+    var at = -1
+    var i = 0
+    for s in SHADES.split(" ") {
+        if s == shade { at = i }
+        i += 1
+    }
+    if at < 0 { return none }
+    for line in PALETTE.lines() {
+        let parts = line.split(" ")
+        if parts[0] == family { return some("#{parts[usize.try_from(at + 1) ?? 1]}") }
+    }
+    return none
+}
+
+fn alpha_hex(a: f64) -> String {
+    let n = i64.round(a.max(0.0).min(1.0) * 255.0)
+    let digits = "0123456789abcdef"
+    let hi = usize.try_from(n / 16) ?? 0
+    let lo = usize.try_from(n % 16) ?? 0
+    return "{digits[hi..hi + 1]}{digits[lo..lo + 1]}"
+}
+
+// `0.15` as "0.15", `1` as "1".
+fn fraction(a: f64) -> String {
+    let hundredths = i64.round(a * 100.0)
+    if hundredths % 100 == 0 { return "{hundredths / 100}" }
+    if hundredths % 10 == 0 { return "0.{hundredths / 10}" }
+    if hundredths < 10 { return "0.0{hundredths}" }
+    return "0.{hundredths}"
+}
+
+// A colour as a class names it, after `bg-`, `text-` and the rest: `ink-3`,
+// `accent/15`, `red-500`, `red-500/50`, `[#0f766e]`, `white`, `transparent`,
+// `current`. Or none when it isn't one.
+pub fn class_color(text: String) -> String? {
+    var name = text.copy()
+    var alpha = -1.0
+    if not name.starts_with("[") {
+        if let (n, a) = text.split_once("/") {
+            let pct = f64.parse(a) else return none
+            if pct < 0.0 or pct > 100.0 { return none }
+            name = n
+            alpha = pct / 100.0
+        }
+    }
+    var base = String()
+    if name == "transparent" or name == "current" or name == "inherit" {
+        if alpha >= 0.0 { return none }
+        return some(if name == "inherit" { String("current") } else { name })
+    } else if is_token(name.copy()) {
+        if alpha >= 0.0 { return some("@{name}/{fraction(alpha)}") }
+        return some("@{name}")
+    } else if name == "white" {
+        base = String("#ffffff")
+    } else if name == "black" {
+        base = String("#000000")
+    } else if let p = palette(name.copy()) {
+        base = p
+    } else if name.starts_with("[") and name.ends_with("]") {
+        let inner = name[1..name.len() - 1].replace("_", " ")
+        base = css_color(inner) ?? String()
+        if base.len() == 0 { return none }
+        if base.starts_with("@") or base == "transparent" or base == "current" { return some(base) }
+    } else {
+        return none
+    }
+    if alpha >= 0.0 and base.len() == 7 { return some("{base}{alpha_hex(alpha)}") }
+    return some(base)
+}
+
+// A colour as CSS writes it: `#hex`, `rgb(…)`, `rgba(…)`, `var(--ink)`, a name,
+// `transparent` or `currentColor`.
+pub fn css_color(text: String) -> String? {
+    let t = text.trim().to_lower_root()
+    if t.starts_with("#") { return hex(t) }
+    if t == "transparent" or t == "none" { return some(String("transparent")) }
+    if t == "currentcolor" or t == "inherit" { return some(String("current")) }
+    if t.starts_with("var(--") and t.ends_with(")") {
+        let name = t[6..t.len() - 1]
+        if is_token(name) { return some("@{name}") }
+        return none
+    }
+    if (t.starts_with("rgb(") or t.starts_with("rgba(")) and t.ends_with(")") {
+        let open = t.find("(") ?? 0
+        let inner = t[open + 1..t.len() - 1].replace(",", " ").replace("/", " ")
+        let parts = inner.split_whitespace()
+        if parts.len() < 3 { return none }
+        var out = String("#")
+        for k in 0usize..3 {
+            var v = 0.0
+            if parts[k].ends_with("%") {
+                v = (f64.parse(parts[k].trim_suffix("%")) ?? 0.0) * 2.55
+            } else {
+                v = f64.parse(parts[k]) ?? -1.0
+            }
+            if v < 0.0 { return none }
+            out.push_str(alpha_hex(v / 255.0))
+        }
+        if parts.len() >= 4 {
+            var a = 1.0
+            if parts[3].ends_with("%") {
+                a = (f64.parse(parts[3].trim_suffix("%")) ?? 100.0) / 100.0
+            } else {
+                a = f64.parse(parts[3]) ?? 1.0
+            }
+            if a < 1.0 { out.push_str(alpha_hex(a)) }
+        }
+        return some(out)
+    }
+    let named = NAMED.split(" ")
+    var k = 0usize
+    while k + 1 < named.len() {
+        if named[k] == t { return some("#{named[k + 1]}") }
+        k += 2
+    }
+    if is_token(t.copy()) { return some("@{t}") }
+    return none
+}
+
+@test
+fn reads_colours() {
+    assert(class_color("ink-3") == some(String("@ink-3")))
+    assert(class_color("accent/15") == some(String("@accent/0.15")))
+    assert(class_color("red-500") == some(String("#ef4444")))
+    assert(class_color("sky-500/50") == some(String("#0ea5e980")))
+    assert(class_color("sky") == some(String("@sky")))
+    assert(class_color("[#0F766E]") == some(String("#0f766e")))
+    assert(class_color("white") == some(String("#ffffff")))
+    assert(class_color("grey-3") == none)
+    assert(css_color("rgba(255, 0, 0, 0.5)") == some(String("#ff000080")))
+    assert(css_color("var(--ink-2)") == some(String("@ink-2")))
+    assert(css_color("#abc") == some(String("#aabbcc")))
+    assert(css_color("navy") == some(String("#000080")))
+}

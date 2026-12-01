@@ -1,0 +1,129 @@
+module server.views
+
+// Views in the chat (PLAN.md, "Weft"; docs/weft-spec.md): native UI an agent
+// writes in Weft and puts in its reply with show_view. The instance builds the
+// source into the tree the apps draw (shared/weft/tree.calx) and keeps it as a
+// `view` block; a view it can't build never reaches an app, and the agent is
+// told why. What's here makes a view's block from show_view's or update_view's
+// arguments; the instance places it, as it places a card.
+import std.env.{variable}
+import std.json.{Json}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.weft.tree.{build}
+
+// The most bytes of Weft a view's source may be.
+const SOURCE_MOST: usize = 200000
+// The most problems the agent is told at once.
+const TOLD_MOST: usize = 12
+
+// Whether Weft is on: show_view and update_view are offered only then, until
+// it's on by default (PLAN.md, "Weft", W8).
+pub fn on() -> bool {
+    return variable(String("LOOM_WEFT")) == some(String("1"))
+}
+
+// A view made from its source: the view as its block keeps it, or what's
+// wrong with the source, and what it'd do well to change.
+pub struct Made {
+    pub view: Json
+    pub problems: List<String>
+    pub warnings: List<String>
+}
+
+// The view `args` describes (`source`, and `data` and `state` where it has
+// them), as the block keeps it: with `id` (the source's own, else `fallback`)
+// and `rev`, how many times it changed.
+pub fn made(args: Json, fallback: String, rev: i64) -> Made {
+    let source = str_at(args.copy(), "source") ?? String()
+    if source.trim().len() == 0 { return Made { view: Json.Null, problems: [String("source is empty: give the view's Weft, a <view> and what's in it.")], warnings: List<String>() } }
+    if source.len() > SOURCE_MOST { return Made { view: Json.Null, problems: ["source is {source.len()} bytes: {SOURCE_MOST} at most. Show less, or split it into views."], warnings: List<String>() } }
+    let data = at(args.copy(), "data")
+    let state = at(args.copy(), "state")
+    let b = build(source.copy(), Json.Null, data.copy())
+    if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
+    var id = str_at(b.view.copy(), "id") ?? String()
+    if id.len() == 0 { id = fallback.copy() }
+    var o = Obj.new()
+    if let Json.Object(m) = b.view {
+        o.m = m.copy()
+    }
+    o = o.s("id", id).i("rev", rev).s("source", source)
+    if data != Json.Null { o = o.j("data", data) }
+    if state != Json.Null { o = o.j("state", state) }
+    return Made { view: o.done(), problems: List<String>(), warnings: b.warnings }
+}
+
+// The view `had` with what `args` changes (update_view's `source`, `data`
+// and `state`), one rev on.
+pub fn changed(had: Json, args: Json) -> Made {
+    let id = str_at(had.copy(), "id") ?? String()
+    var given = Obj.new()
+    given = given.s("source", str_at(args.copy(), "source") ?? str_at(had.copy(), "source") ?? String())
+    let data = at(args.copy(), "data")
+    given = given.j("data", if data != Json.Null { data } else { at(had.copy(), "data") })
+    let state = at(args.copy(), "state")
+    given = given.j("state", if state != Json.Null { state } else { at(had.copy(), "state") })
+    return made(given.done(), id, (int_at(had, "rev") ?? 0) + 1)
+}
+
+// What the agent is told of a view that couldn't be made.
+pub fn refused(problems: List<String>) -> String {
+    var out = String("The view wasn't shown. Fix these and call again:")
+    var n: usize = 0
+    for p in problems {
+        if n == TOLD_MOST {
+            out.push_str("\n- and {problems.len() - TOLD_MOST} more")
+            break
+        }
+        out.push_str("\n- {p}")
+        n += 1
+    }
+    return out
+}
+
+// What the agent is told it would do well to change in a view that was shown.
+pub fn advice(warnings: List<String>) -> String {
+    if warnings.len() == 0 { return String() }
+    var out = String("\nWorth changing:")
+    var n: usize = 0
+    for w in warnings {
+        if n == TOLD_MOST { break }
+        out.push_str("\n- {w}")
+        n += 1
+    }
+    return out
+}
+
+// Whether the block `b`, as a message keeps it, is the view `id`.
+pub fn is_view(b: Json, id: String) -> bool {
+    return str_at(b.copy(), "kind") == some(String("view")) and str_at(at(b, "view"), "id") == some(id.copy())
+}
+
+// A message's blocks, as a list.
+pub fn blocks_of(message: Json) -> List<Json> {
+    if let Json.Array(list) = at(message, "blocks") { return list.copy() }
+    return List<Json>()
+}
+
+@test
+fn makes_a_view() {
+    let m = made(Obj.new().s("source", String("<view title=\"Hi\" id=\"hi\"><text>Hello</text></view>")).done(), String("view_1"), 0)
+    assert(m.problems.len() == 0)
+    assert(str_at(m.view.copy(), "id") == some(String("hi")) and str_at(m.view.copy(), "title") == some(String("Hi")))
+    assert(int_at(m.view.copy(), "rev") == some(0) and at(m.view, "tree") != Json.Null)
+}
+
+@test
+fn refuses_a_broken_view() {
+    let m = made(Obj.new().s("source", String("<view><row class=\"gap-3 bg-nope\">x</row></view>")).done(), String("view_1"), 0)
+    assert(m.problems.len() > 0 and m.view == Json.Null)
+    assert(refused(m.problems).contains("bg-nope"))
+}
+
+@test
+fn changes_a_view() {
+    let m = made(Obj.new().s("source", String("<view><text>One</text></view>")).done(), String("view_1"), 0)
+    let c = changed(m.view, Obj.new().s("source", String("<view><text>Two</text></view>")).done())
+    assert(c.problems.len() == 0 and str_at(c.view.copy(), "id") == some(String("view_1")) and int_at(c.view.copy(), "rev") == some(1))
+    assert("{at(c.view, "tree")}".contains("Two"))
+}

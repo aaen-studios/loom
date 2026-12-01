@@ -1,0 +1,470 @@
+module shared.weft.css
+
+// `style="…"`: CSS, read into the same flat style the classes make
+// (docs/weft-spec.md, "Styles in CSS"), so pasted HTML keeps its look.
+import std.json.{Json}
+import shared.obj.{Obj}
+import shared.weft.classes.{Flat, num, css_px, css_tracks}
+import shared.weft.colors.{css_color}
+
+fn set(f: mut Flat, key: str, v: own Json) {
+    f.insert(String(key), v)
+}
+
+// A CSS length as the tree has it: pixels, a percentage, `auto` or `fit`.
+fn length(v: String) -> Json? {
+    let t = v.trim()
+    if t == "auto" { return some(Json.Str(String("auto"))) }
+    if t == "fit-content" or t == "min-content" or t == "max-content" { return some(Json.Str(String("fit"))) }
+    if t.ends_with("%") {
+        let n = f64.parse(t.trim_suffix("%")) else return none
+        return some(Json.Str("{num(n)}%"))
+    }
+    let px = css_px(t) else return none
+    return some(num(px))
+}
+
+// Splits `a b c` at spaces outside brackets, as `1px solid rgb(0, 0, 0)`.
+fn words(v: String) -> List<String> {
+    var out = List<String>()
+    var cur = String()
+    var depth = 0
+    for r in v.trim().runes() {
+        if r == '(' { depth += 1 }
+        if r == ')' { depth -= 1 }
+        if r == ' ' and depth == 0 {
+            if cur.len() > 0 {
+                out.push(cur.copy())
+                cur = String()
+            }
+            continue
+        }
+        cur.push(r)
+    }
+    if cur.len() > 0 { out.push(cur) }
+    return out
+}
+
+// Splits at commas outside brackets.
+fn commas(v: String) -> List<String> {
+    var out = List<String>()
+    var cur = String()
+    var depth = 0
+    for r in v.runes() {
+        if r == '(' { depth += 1 }
+        if r == ')' { depth -= 1 }
+        if r == ',' and depth == 0 {
+            out.push(cur.trim().copy())
+            cur = String()
+            continue
+        }
+        cur.push(r)
+    }
+    out.push(cur.trim().copy())
+    return out
+}
+
+fn four(f: mut Flat, keys: str, v: String) -> bool {
+    let ws = words(v)
+    if ws.len() == 0 or ws.len() > 4 { return false }
+    var vals = List<Json>()
+    for w in ws {
+        let l = length(w) else return false
+        vals.push(l)
+    }
+    let t = vals[0].copy()
+    let r = if vals.len() > 1 { vals[1].copy() } else { t.copy() }
+    let b = if vals.len() > 2 { vals[2].copy() } else { t.copy() }
+    let l = if vals.len() > 3 { vals[3].copy() } else { r.copy() }
+    let ks = keys.split(" ")
+    f.insert(ks[0].copy(), t)
+    f.insert(ks[1].copy(), r)
+    f.insert(ks[2].copy(), b)
+    f.insert(ks[3].copy(), l)
+    return true
+}
+
+// `linear-gradient(…)` as the flat style's gradient fields.
+fn gradient(f: mut Flat, v: String) -> bool {
+    let t = v.trim()
+    if not t.starts_with("linear-gradient(") or not t.ends_with(")") { return false }
+    var parts = commas(t[16..t.len() - 1])
+    var angle = 180.0
+    if parts.len() > 0 {
+        let first = parts[0].copy()
+        if first.ends_with("deg") {
+            angle = f64.parse(first.trim_suffix("deg")) ?? 180.0
+            _ = parts.remove(0)
+        } else if first.starts_with("to ") {
+            let sides = "top 0 top-right 45 right 90 bottom-right 135 bottom 180 bottom-left 225 left 270 top-left 315".split(" ")
+            let key = first[3..].trim().replace(" ", "-")
+            var k = 0usize
+            while k + 1 < sides.len() {
+                if sides[k] == key { angle = f64.parse(sides[k + 1]) ?? 180.0 }
+                k += 2
+            }
+            _ = parts.remove(0)
+        }
+    }
+    if parts.len() < 2 { return false }
+    var stops = List<Json>()
+    for (i, p) in parts.enumerate() {
+        let ws = words(p.copy())
+        let c = css_color(ws[0].copy()) else return false
+        var at = f64.nearest(i) / f64.nearest(parts.len() - 1)
+        if ws.len() > 1 and ws[1].ends_with("%") { at = (f64.parse(ws[1].trim_suffix("%")) ?? (at * 100.0)) / 100.0 }
+        stops.push(Json.Array([num(at), Json.Str(c)]))
+    }
+    set(mut f, "gradient", Obj.new().j("linear", num(angle)).j("stops", Json.Array(stops)).done())
+    return true
+}
+
+fn border(f: mut Flat, keys: str, v: String) -> bool {
+    var width = 1.0
+    for w in words(v) {
+        if w == "none" or w == "0" {
+            width = 0.0
+        } else if w == "solid" or w == "dashed" or w == "dotted" {
+            set(mut f, "bs", Json.Str(w.copy()))
+        } else if let px = css_px(w.copy()) {
+            width = px
+        } else if let c = css_color(w.copy()) {
+            set(mut f, "bc", Json.Str(c))
+        } else {
+            return false
+        }
+    }
+    for k in keys.split(" ") {
+        f.insert(k.copy(), num(width))
+    }
+    return true
+}
+
+fn shadow(f: mut Flat, v: String) -> bool {
+    if v.trim() == "none" {
+        set(mut f, "shadow", Json.Array(List<Json>()))
+        return true
+    }
+    var list = List<Json>()
+    for one in commas(v) {
+        var ns = List<f64>()
+        var color = String("#0000001a")
+        for w in words(one) {
+            if w == "inset" { return false }
+            if let px = css_px(w.copy()) { ns.push(px) } else if let c = css_color(w) { color = c } else { return false }
+        }
+        if ns.len() < 2 { return false }
+        list.push(Obj.new().j("x", num(ns[0])).j("y", num(ns[1])).j("blur", num(if ns.len() > 2 { ns[2] } else { 0.0 })).j("spread", num(if ns.len() > 3 { ns[3] } else { 0.0 })).s("color", color).done())
+    }
+    set(mut f, "shadow", Json.Array(list))
+    return true
+}
+
+fn transform(f: mut Flat, v: String) -> bool {
+    for w in words(v) {
+        let open = w.find("(") else return false
+        let name = w[..open]
+        let args = commas(w[open + 1..w.len() - 1])
+        if name == "rotate" {
+            set(mut f, "rotate", num(f64.parse(args[0].trim_suffix("deg")) ?? 0.0))
+        } else if name == "scale" {
+            let x = f64.parse(args[0]) ?? 1.0
+            set(mut f, "scalex", num(x))
+            set(mut f, "scaley", num(if args.len() > 1 { f64.parse(args[1]) ?? x } else { x }))
+        } else if name == "translate" or name == "translateX" or name == "translateY" {
+            if name != "translateY" { set(mut f, "tx", length(args[0].copy()) ?? Json.Int(0)) }
+            if name == "translateY" { set(mut f, "ty", length(args[0].copy()) ?? Json.Int(0)) }
+            if name == "translate" and args.len() > 1 { set(mut f, "ty", length(args[1].copy()) ?? Json.Int(0)) }
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+fn align(v: String) -> String {
+    let t = v.trim().trim_prefix("flex-")
+    if t == "space-between" { return String("between") }
+    if t == "space-around" { return String("around") }
+    if t == "space-evenly" { return String("evenly") }
+    return t.copy()
+}
+
+// One declaration into `f`; false when it isn't one Weft takes.
+fn declaration(f: mut Flat, prop: String, v: String) -> bool {
+    let p = prop.trim().to_lower_root()
+    let value = v.trim().trim_suffix("!important").trim().copy()
+    if p == "display" {
+        if value == "flex" or value == "inline-flex" {
+            set(mut f, "display", Json.Str(String("flex")))
+        } else if value == "grid" or value == "inline-grid" {
+            set(mut f, "display", Json.Str(String("grid")))
+        } else if value == "none" {
+            set(mut f, "display", Json.Str(String("none")))
+        } else {
+            set(mut f, "display", Json.Str(String("block")))
+        }
+        return true
+    }
+    if p == "flex-direction" {
+        set(mut f, "dir", Json.Str(value.replace("column", "col").replace("-reverse", "-rev")))
+        return true
+    }
+    if p == "flex-wrap" {
+        set(mut f, "wrap", Json.Bool(value != "nowrap"))
+        return true
+    }
+    if p == "flex" {
+        let ws = words(value.copy())
+        if value == "none" {
+            set(mut f, "grow", Json.Int(0))
+            set(mut f, "shrink", Json.Int(0))
+            return true
+        }
+        let g = f64.parse(ws[0].copy()) else return false
+        set(mut f, "grow", num(g))
+        set(mut f, "shrink", num(if ws.len() > 1 { f64.parse(ws[1].copy()) ?? 1.0 } else { 1.0 }))
+        set(mut f, "basis", if ws.len() > 2 { length(ws[2].copy()) ?? Json.Int(0) } else { Json.Int(0) })
+        return true
+    }
+    if p == "flex-grow" or p == "flex-shrink" {
+        let n = f64.parse(value) else return false
+        set(mut f, if p == "flex-grow" { "grow" } else { "shrink" }, num(n))
+        return true
+    }
+    if p == "flex-basis" {
+        let l = length(value) else return false
+        set(mut f, "basis", l)
+        return true
+    }
+    if p == "align-items" or p == "align-self" or p == "justify-content" or p == "align-content" {
+        let key = if p == "align-items" { "align" } else if p == "align-self" { "self" } else if p == "justify-content" { "justify" } else { "content" }
+        set(mut f, key, Json.Str(align(value)))
+        return true
+    }
+    if p == "gap" or p == "row-gap" or p == "column-gap" or p == "grid-gap" {
+        let ws = words(value)
+        let a = css_px(ws[0].copy()) else return false
+        let b = if ws.len() > 1 { css_px(ws[1].copy()) ?? a } else { a }
+        if p != "column-gap" { set(mut f, "gapr", num(a)) }
+        if p != "row-gap" { set(mut f, "gapc", num(if p == "column-gap" { a } else { b })) }
+        return true
+    }
+    if p == "grid-template-columns" or p == "grid-template-rows" {
+        let t = css_tracks(value) else return false
+        set(mut f, if p == "grid-template-columns" { "cols" } else { "rows" }, t)
+        return true
+    }
+    if p == "grid-column" or p == "grid-row" {
+        let col = p == "grid-column"
+        if value.starts_with("span ") {
+            let n = i64.parse(value[5..].trim()) else return false
+            set(mut f, if col { "colspan" } else { "rowspan" }, Json.Int(n))
+            return true
+        }
+        if value == "1 / -1" {
+            set(mut f, if col { "colspan" } else { "rowspan" }, Json.Int(-1))
+            return true
+        }
+        let (a, b) = value.split_once("/") else return false
+        let s = i64.parse(a.trim()) else return false
+        let e = i64.parse(b.trim()) else return false
+        set(mut f, if col { "colstart" } else { "rowstart" }, Json.Int(s))
+        set(mut f, if col { "colspan" } else { "rowspan" }, Json.Int(e - s))
+        return true
+    }
+    if p == "position" {
+        if value == "relative" or value == "absolute" {
+            set(mut f, "pos", Json.Str(String(if value == "relative" { "rel" } else { "abs" })))
+            return true
+        }
+        return value == "static"
+    }
+    for (name, key) in [("top", "it"), ("right", "ir"), ("bottom", "ib"), ("left", "il"), ("width", "w"), ("height", "h"), ("min-width", "minw"), ("min-height", "minh"), ("max-width", "maxw"), ("max-height", "maxh")] {
+        if p != name { continue }
+        if value == "none" { return true }
+        let l = length(value) else return false
+        f.insert(String(key), l)
+        return true
+    }
+    if p == "inset" { return four(mut f, "it ir ib il", value) }
+    if p == "z-index" {
+        let n = i64.parse(value) else return false
+        set(mut f, "z", Json.Int(n))
+        return true
+    }
+    if p == "aspect-ratio" {
+        let (a, b) = value.split_once("/") ?? (value.copy(), String("1"))
+        let x = f64.parse(a.trim()) else return false
+        let y = f64.parse(b.trim()) else return false
+        if y <= 0.0 { return false }
+        set(mut f, "aspect", Json.Float(x / y))
+        return true
+    }
+    if p == "padding" { return four(mut f, "pt pr pb pl", value) }
+    if p == "margin" { return four(mut f, "mt mr mb ml", value) }
+    for (name, key) in [("padding-top", "pt"), ("padding-right", "pr"), ("padding-bottom", "pb"), ("padding-left", "pl"), ("margin-top", "mt"), ("margin-right", "mr"), ("margin-bottom", "mb"), ("margin-left", "ml")] {
+        if p != name { continue }
+        let l = length(value) else return false
+        f.insert(String(key), l)
+        return true
+    }
+    if p == "overflow" or p == "overflow-x" or p == "overflow-y" {
+        if value == "hidden" or value == "clip" {
+            set(mut f, "overflow", Json.Str(String("hidden")))
+        } else if value == "auto" or value == "scroll" {
+            set(mut f, "overflow", Json.Str(String(if p == "overflow-x" { "scroll-x" } else if p == "overflow-y" { "scroll-y" } else { "scroll" })))
+        }
+        return true
+    }
+    if p == "color" {
+        let c = css_color(value) else return false
+        set(mut f, "fg", Json.Str(c))
+        return true
+    }
+    if p == "background" or p == "background-color" or p == "background-image" {
+        if gradient(mut f, value.copy()) { return true }
+        let c = css_color(value) else return false
+        set(mut f, "bg", Json.Str(c))
+        return true
+    }
+    if p == "border" { return border(mut f, "bwt bwr bwb bwl", value) }
+    for (name, key) in [("border-top", "bwt"), ("border-right", "bwr"), ("border-bottom", "bwb"), ("border-left", "bwl")] {
+        if p == name { return border(mut f, key, value) }
+    }
+    if p == "border-color" {
+        let c = css_color(value) else return false
+        set(mut f, "bc", Json.Str(c))
+        return true
+    }
+    if p == "border-width" { return four(mut f, "bwt bwr bwb bwl", value) }
+    if p == "border-style" {
+        set(mut f, "bs", Json.Str(value))
+        return true
+    }
+    if p == "border-radius" { return four(mut f, "rtl rtr rbr rbl", value) }
+    for (name, key) in [("border-top-left-radius", "rtl"), ("border-top-right-radius", "rtr"), ("border-bottom-right-radius", "rbr"), ("border-bottom-left-radius", "rbl")] {
+        if p != name { continue }
+        let l = length(value) else return false
+        f.insert(String(key), l)
+        return true
+    }
+    if p == "box-shadow" { return shadow(mut f, value) }
+    if p == "opacity" {
+        let n = f64.parse(value) else return false
+        set(mut f, "opacity", num(n))
+        return true
+    }
+    if p == "filter" or p == "backdrop-filter" {
+        for w in words(value) {
+            if w.starts_with("blur(") {
+                let px = css_px(w[5..w.len() - 1]) ?? 0.0
+                set(mut f, if p == "filter" { "blur" } else { "bblur" }, num(px))
+            } else if w.starts_with("grayscale(") {
+                set(mut f, "grayscale", Json.Int(1))
+            } else if w.starts_with("brightness(") {
+                set(mut f, "brightness", num(f64.parse(w[11..w.len() - 1].trim_suffix("%")) ?? 1.0))
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+    if p == "transform" { return transform(mut f, value) }
+    if p == "transition" {
+        set(mut f, "trprops", Json.Array([Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))]))
+        return true
+    }
+    if p == "font-size" {
+        let px = css_px(value) else return false
+        set(mut f, "size", num(px))
+        return true
+    }
+    if p == "font-weight" {
+        let w: i64 = if value == "bold" { 700 } else if value == "normal" { 400 } else { i64.parse(value) ?? 0 }
+        if w == 0 { return false }
+        set(mut f, "weight", Json.Int(w.min(700).max(300)))
+        return true
+    }
+    if p == "font-family" {
+        set(mut f, "font", Json.Str(String(if value.contains("mono") { "mono" } else { "sans" })))
+        return true
+    }
+    if p == "font-style" {
+        set(mut f, "italic", Json.Bool(value == "italic"))
+        return true
+    }
+    if p == "font-variant-numeric" {
+        if value.contains("tabular") { set(mut f, "num", Json.Str(String("tabular"))) }
+        return true
+    }
+    if p == "line-height" {
+        if value.ends_with("px") {
+            set(mut f, "lhpx", num(css_px(value) ?? 20.0))
+        } else {
+            set(mut f, "lh", num(f64.parse(value) ?? 1.5))
+        }
+        return true
+    }
+    if p == "letter-spacing" {
+        if value.ends_with("em") {
+            set(mut f, "track", num(f64.parse(value.trim_suffix("em")) ?? 0.0))
+        } else {
+            set(mut f, "track", num((css_px(value) ?? 0.0) / 14.0))
+        }
+        return true
+    }
+    if p == "text-align" {
+        set(mut f, "talign", Json.Str(value))
+        return true
+    }
+    if p == "text-decoration" or p == "text-decoration-line" {
+        set(mut f, "deco", Json.Str(String(if value.contains("underline") { "underline" } else if value.contains("line-through") { "strike" } else { "none" })))
+        return true
+    }
+    if p == "text-transform" {
+        set(mut f, "case", Json.Str(String(if value == "uppercase" { "upper" } else if value == "lowercase" { "lower" } else { "cap" })))
+        return true
+    }
+    if p == "white-space" {
+        if value != "normal" { set(mut f, "ws", Json.Str(if value == "pre-line" { String("pre-wrap") } else { value })) }
+        return true
+    }
+    if p == "word-break" or p == "overflow-wrap" {
+        set(mut f, "wbreak", Json.Str(String(if value == "break-all" { "all" } else { "words" })))
+        return true
+    }
+    if p == "-webkit-line-clamp" or p == "line-clamp" {
+        let n = i64.parse(value) else return false
+        set(mut f, "clamp", Json.Int(n))
+        return true
+    }
+    if p == "fill" or p == "stroke" {
+        let c = css_color(value) else return false
+        set(mut f, if p == "fill" { "fill" } else { "stroke" }, Json.Str(c))
+        return true
+    }
+    if p == "stroke-width" {
+        let px = css_px(value) else return false
+        set(mut f, "sw", num(px))
+        return true
+    }
+    // Ones that change nothing a view draws.
+    return " cursor pointer-events user-select box-sizing outline -webkit-box-orient text-overflow list-style vertical-align font-feature-settings -webkit-font-smoothing transition-property transition-duration ".contains(" {p} ")
+}
+
+// `text`'s declarations into `f`, with what isn't taken said in `problems`.
+pub fn apply(text: String, f: mut Flat, line: i64, problems: mut List<String>) {
+    for decl in text.split(";") {
+        if decl.trim().len() == 0 { continue }
+        let (p, v) = decl.split_once(":") else {
+            problems.push("line {line}: style has \"{decl.trim()}\", which isn't a declaration (name: value)")
+            continue
+        }
+        if not declaration(mut f, p.copy(), v.copy()) {
+            problems.push("line {line}: style's \"{p.trim()}: {v.trim()}\" isn't one Weft draws")
+        }
+    }
+    // A gradient from CSS goes where the classes' would.
+    if let g = f.remove("gradient") { f.insert(String("bg"), g) }
+}

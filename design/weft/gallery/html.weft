@@ -1,0 +1,8 @@
+<div style="padding: 16px; border-radius: 10px; background: var(--raised)">
+  <h3 style="margin: 0 0 8px 0">Plain HTML works too</h3>
+  <p>This came as <strong>ordinary HTML</strong>, with <em>inline styles</em> and a <a href="https://loom.rip">link</a>.</p>
+  <ul>
+    <li>Lists</li>
+    <li>and <code>code</code></li>
+  </ul>
+</div>

@@ -1,0 +1,9 @@
+<view title="Sunset" width="fit">
+  <canvas class="w-64 rounded-card" viewBox="0 0 200 120" draw={[
+    {"op": "rect", "x": 0, "y": 0, "w": 200, "h": 120, "fill": {"linear": [0, 0, 0, 120], "stops": [[0, "#1e1b4b"], [1, "#f97316"]]}},
+    {"op": "circle", "cx": 100, "cy": 92, "r": 26, "fill": "#fde047"},
+    {"op": "rect", "x": 0, "y": 92, "w": 200, "h": 28, "fill": "#0f172a"},
+    {"op": "path", "d": "M0 92 L40 70 L70 86 L110 60 L150 84 L200 66 L200 92 Z", "fill": "#312e81", "alpha": 0.8},
+    {"op": "text", "x": 100, "y": 112, "text": "Voss, 15:42", "size": 10, "fill": "#e2e8f0", "anchor": "middle"}
+  ]} />
+</view>

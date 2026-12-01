@@ -1,0 +1,7 @@
+<view title="Monthly revenue">
+  <col class="gap-1 p-4 rounded-card bg-raised w-fit min-w-48">
+    <row class="gap-2 text-ink-3 text-sm"><icon name="wallet" /><text>Revenue, November</text></row>
+    <text class="text-3xl font-semibold tabular-nums">412 300 kr</text>
+    <row class="gap-1 text-sm text-ok"><icon name="trending-up" size="14" /><text>+8.2% on October</text></row>
+  </col>
+</view>

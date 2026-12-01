@@ -1,0 +1,15 @@
+<view title="Voss, Saturday" width="fit">
+  <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-500 to-indigo-600 w-72">
+    <row class="justify-between items-start">
+      <col><text class="text-sm opacity-80">Voss · Saturday</text><text class="text-5xl font-semibold">-4°</text></col>
+      <icon name="cloud-snow" size="44" />
+    </row>
+    <text class="text-sm">Snow from 14:00, about 12 cm. Wind 4 m/s.</text>
+    <row class="justify-between text-sm">
+      <col class="items-center gap-1"><text class="opacity-80">09</text><icon name="sun" /><text>-7°</text></col>
+      <col class="items-center gap-1"><text class="opacity-80">12</text><icon name="cloud" /><text>-5°</text></col>
+      <col class="items-center gap-1"><text class="opacity-80">15</text><icon name="cloud-snow" /><text>-4°</text></col>
+      <col class="items-center gap-1"><text class="opacity-80">18</text><icon name="cloud-snow" /><text>-6°</text></col>
+    </row>
+  </col>
+</view>

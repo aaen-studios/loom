@@ -1,0 +1,13 @@
+<view title="Services">
+  <component name="Service" props="name state since">
+    <row class="gap-3 items-center py-2">
+      <box class="size-2 rounded-full {state == 'up' ? 'bg-ok' : 'bg-bad'}" />
+      <text class="font-medium">{name}</text><spacer /><text class="text-sm text-ink-3">{since}</text>
+    </row>
+  </component>
+  <col class="divide-y divide-line">
+    <Service name="loom.rip" state="up" since="up 41 days" />
+    <Service name="Push relay" state="up" since="up 3 h" />
+    <Service name="Acta" state="down" since="down 2 min" />
+  </col>
+</view>

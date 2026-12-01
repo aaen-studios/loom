@@ -1,0 +1,8 @@
+<view title="This week">
+  <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+    <Stat label="Visitors" value="18.2k" delta="+12%" tone="ok" trend={[9, 11, 10, 14, 13, 17, 18]} />
+    <Stat label="Sign-ups" value="412" delta="+4%" trend={[50, 52, 61, 48, 70, 64, 67]} />
+    <Stat label="Churn" value="1.9%" delta="-0.3" tone="ok" />
+    <Stat label="Tickets" value="37" delta="+9" tone="bad" />
+  </grid>
+</view>
