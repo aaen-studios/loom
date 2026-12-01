@@ -1,11 +1,12 @@
 # An agent's computer (PLAN.md, "Agent computers"): a Linux desktop of its own,
 # Xfce on a virtual screen, with a browser, a terminal, a file manager, an office
 # suite and the tools loom watches and drives it with. Nothing of loom's is in it:
-# the instance starts it, streams its screen and sends its input from outside,
-# through the runtime's `exec`.
+# the instance starts it with a script of its own (server/computer.calx, START),
+# streams its screen and sends its input from outside, through the runtime's
+# `exec`.
 #
-# The instance builds it from this file where the release's image can't be
-# fetched (server/computer.calx), so it copies nothing in and needs no context.
+# The instance builds it from this file where loom's image can't be fetched, so it
+# copies nothing in and needs no files beside it.
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -36,9 +37,8 @@ RUN useradd -m -u 1000 -s /bin/bash agent \
 LABEL org.opencontainers.image.title="loom computer" \
       org.opencontainers.image.description="An agent's computer in loom: Xfce on a virtual screen"
 
-USER agent
+# The start runs as root, only to start the screen and hand the desktop to
+# `agent`; everything after runs as `agent`.
 WORKDIR /home/agent
-ENV HOME=/home/agent \
-    USER=agent \
-    DISPLAY=:0 \
+ENV DISPLAY=:0 \
     LANG=en_US.UTF-8

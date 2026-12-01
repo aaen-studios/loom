@@ -17,7 +17,7 @@ import std.http.{Header, get}
 import std.http.server.{Request, Response, Server, ServerSocket, content_type}
 import std.json.{Json, parse}
 import std.net.{Waker as LoopWaker}
-import std.env.{os, variable}
+import std.env.{os, user_id, variable}
 import std.process
 import std.path.{parent_dir}
 import std.process.{Command, Confine, confine_supported, current_exe}
@@ -83,6 +83,7 @@ import server.tables
 import server.flows
 import server.steps as plain_words
 import server.spoken
+import server.computer
 import server.defaults
 import server.rules
 import server.rooms
@@ -940,6 +941,7 @@ pub struct Instance {
     handoffs: Map<String, (String, String)>    // a run whose agent called hand_off -> the member it goes to next, and why
     fallback_cards: Map<String, (String, String, Json)>    // a run whose session went to another model -> its chat, its agent and the model it's on, for the card under its reply
     backup_cards: Map<String, (String, String, String, String)>    // a group chat member's run that went to its backup -> its chat, the member, and the programs it went from and to, for the card under its reply
+    computers: computer.Fleet    // agents' computers (PLAN.md, "Agent computers")
 }
 
 // An agent's browser (server/browser.calx), on its thread.
@@ -1673,6 +1675,9 @@ const SECRETS_TOLD: str = "[loom: Never ask your person for a password or a code
 const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, ask with browser_ask_secret: they type it on a card in your reply, and it goes into the page without you seeing it.]"
 const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
+
+// What an agent with a computer is told once a session (PLAN.md, "Agent computers").
+const COMPUTER_TOLD: str = "[loom: You have a computer of your own: a Linux desktop, Debian with Xfce, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo apt-get installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
 const STEPS_TOLD: str = "[loom: While you work, your person sees each step you take as one short line, in your own words: give every call of loom's tools its doing, and a tool of your own that takes a description, as a shell command does, its description. One plain, specific line of under 10 words that says what the step does and why, such as \"Comparing the three cabins by price and distance\". The calls inside a run_code script aren't steps of their own: give run_code's.]"
 const EMOJI_TOLD: str = "In the chat, write an emoji as itself or by its name between colons, as :sob: or :thumbsup:, and it shows as the emoji."
 const TASK_RETRIED: str = "[loom: Your person asked you to try this task again. What happened the last time is above.]"
@@ -1978,7 +1983,7 @@ fn tool_reads(name: String, args: Json) -> bool {
         let command = str_at(args, "name") ?? String()
         return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
     }
-    let reads = ["list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "html_preview", "preview_view", "list_tables", "query_rows", "list_commands", "list_secrets"]
+    let reads = ["list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "list_tables", "query_rows", "list_commands", "list_secrets"]
     for r in reads {
         if name == r { return true }
     }
@@ -3233,7 +3238,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -3803,6 +3808,8 @@ impl Instance {
         let now_private = bool_at(agent.copy(), "private") == some(true)
         let was_private = bool_at(old.copy(), "private") == some(true)
         try i.store.put_agent(user.copy(), agent.copy(), device.copy())
+        // A computer turned off, or one whose folder moved, stops; its disk stays.
+        if i.computer_why(agent.copy()) != none or old_place != new_place { i.stop_computer("{user}/{id}") }
         if old_place != new_place {
             i.moved_agent(user.copy(), id.copy(), old_place)
         } else if new_place != none and at(agent.copy(), "network") != at(old.copy(), "network") {
@@ -4405,6 +4412,7 @@ impl Instance {
 
     fn run(i: mut Instance, until: own Receiver<bool>?) ! Error {
         var stop = until
+        i.look_for_computers()
         loop {
             // An update swapped the program in: it stops here, and main starts the new one.
             if i.restart { break }
@@ -4682,6 +4690,8 @@ impl Instance {
                 }
             }
             if now() >= i.next_browser_sweep { i.close_idle_browsers() }
+            while let back = i.computers.done.next() { i.computer_back(back) }
+            if now() >= i.computers.next_sweep { i.sweep_computers() }
             while let back = i.update_back.next() { i.update_came(back) }
             i.update_tick()
             // Tasks first: what waits in a task's conversation goes after it.
@@ -4735,6 +4745,8 @@ impl Instance {
         for n in stopped {
             if let t = i.stopped_browsers.remove(n) { t.join() }
         }
+        // And each computer, which keeps its disk.
+        i.stop_computers()
         // And each agent program, with what it started (npx's node, Claude
         // Code, loom mcp and its Deno), so none outlives the instance through
         // a restart or an update. One that won't end in 10 seconds is left.
@@ -4885,6 +4897,278 @@ impl Instance {
         i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0) })
         i.watch_changed(key)
         return none
+    }
+
+    // --- Agents' computers (PLAN.md, "Agent computers") ---
+
+    // Looks once, as the instance starts, for what runs computers here: the
+    // sandboxes' runtime, or Podman or Docker. Any computer a loom left running or
+    // paused is stopped, on a thread of its own.
+    fn look_for_computers(i: mut Instance) {
+        if not i.computers.on or i.computers.looked { return }
+        i.computers.looked = true
+        let sandboxes = if let b = i.boxes { b.runtime.copy() } else { String() }
+        let tmp = if let b = i.boxes { "{b.root}/.tmp" } else {
+            match fs.absolute("{i.data}/computers/.tmp") {
+                ok(p) => p,
+                err(_) => "{i.data}/computers/.tmp",
+            }
+        }
+        i.computers.found = computer.find(sandboxes, tmp)
+        if let rt = i.computers.found.runtime.copy() {
+            println("loom: agents' computers run in {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}")
+            i.computers.leftovers = some(computer.stop_leftovers_on_thread(rt))
+        } else if i.computers.found.why.len() > 0 {
+            println("loom: agents have no computers here: {i.computers.found.why}")
+        }
+    }
+
+    // Why `user`'s `agent` has no computer here, or none when it has one: the
+    // instance can't run one, its person turned it off, or it's held to a network.
+    fn computer_why(i: Instance, agent: Json) -> String? {
+        if not i.computers.on { return some(String("This version of loom has no computers.")) }
+        if i.computers.found.runtime == none { return some(i.computers.found.why.copy()) }
+        if bool_at(agent.copy(), "computer") == some(false) { return some(String("Its computer is turned off in its settings.")) }
+        if hosts_of(agent) != none { return some(String("An agent held to a list of sites has no computer yet.")) }
+        return none
+    }
+
+    // Whether `user`'s agent `id` has a computer here.
+    fn has_computer(i: Instance, user: String, id: String) -> bool {
+        return match i.store.agent(user.copy(), id) {
+            ok(some(a)) => i.computer_why(a) == none,
+            _ => false,
+        }
+    }
+
+    // The folder an agent's computer has at ~/loom: its own, made if it isn't
+    // there. One the instance chose, in a sandbox's folder, has no link on its
+    // path, since the runtime would follow it: an agent of the same person's that
+    // put a link at another's folder could have that one's computer mount what the
+    // link leads to. Otherwise none.
+    fn computer_folder(i: Instance, user: String, agent: Json) -> String {
+        let folder = i.agent_folder(user.copy(), agent.copy())
+        if let err(e) = fs.make_dir_all(folder.copy()) {
+            eprintln("loom: making a computer's folder: {e}")
+            return String()
+        }
+        let whole = match fs.absolute(folder.copy()) {
+            ok(p) => p,
+            err(_) => return String(),
+        }
+        if not i.isolated(user, agent) { return whole }
+        let real = match fs.real_path(whole.copy()) {
+            ok(p) => p,
+            err(_) => return String(),
+        }
+        if real != whole { return String() }
+        return whole
+    }
+
+    // computer_*: the call goes to the agent's computer, woken or made if it isn't
+    // running, and its result comes back to the loop.
+    fn use_computer(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
+        let op = name.trim_prefix("computer_").copy()
+        if not " screenshot click move drag scroll type key run read_file write_file ask_person ".contains(" {op} ") { return some(tool_error("loom has no tool {name}.")) }
+        let agent = i.agent_or_id(g.user.copy(), g.agent.copy())
+        if let why = i.computer_why(agent.copy()) { return some(tool_error("You have no computer here. {why}")) }
+        if let why = try i.start_computer(g.user.copy(), g.agent.copy(), agent) { return some(tool_error(why)) }
+        let key = "{g.user}/{g.agent}"
+        let call = try i.store.new_id("cc")
+        i.hold_call(call.copy(), req.copy())
+        if op == "ask_person" {
+            // Answered once the person gives the computer back.
+            let why = (str_at(args.copy(), "why") ?? String()).trim().copy()
+            if let m = mut i.computers.machines.find(key.copy()) {
+                m.busy += 1
+                m.used = now()
+                m.asks.push(call)
+                m.asked = if why.len() > 0 { why.copy() } else { String("It needs you for a moment.") }
+            }
+            let title = "{i.agent_name(g.user.copy(), g.agent.copy())} needs you on its computer"
+            i.log(g.user.copy(), g.agent.copy(), "computer", "Asked you to take over: {cut_short(why.copy(), 200)}", g.agent.copy())
+            try i.event(g.user.copy(), "notify", Obj.new().s("agent", g.agent.copy()).s("title", title).s("body", if why.len() > 0 { why } else { String("Take control of its computer, then give it back.") }).s("about", String("waiting")).done())
+            return none
+        }
+        if let m = mut i.computers.machines.find(key) {
+            m.busy += 1
+            m.used = now()
+            let o = computer.Op { call: call, name: op, args: args.copy() }
+            // While the person has it, the agent's calls wait for it back.
+            if m.person { m.held.push(o) } else { m.to.send(computer.In.Do(o)) }
+        }
+        return none
+    }
+
+    // Starts the thread of `user`'s `id`'s computer if it hasn't one, which makes or
+    // wakes the computer on its first call. A person has only so many awake at
+    // once: one more stops the one used longest ago that nothing holds. Gives why
+    // it can't, or none.
+    fn start_computer(i: mut Instance, user: String, id: String, agent: Json) -> String? ! Error {
+        let key = "{user}/{id}"
+        if i.computers.machines.contains(key.copy()) { return none }
+        let rt = i.computers.found.runtime.copy() else return some(i.computers.found.why.copy())
+        let member = i.sandboxed(user.copy())
+        let most = if member { computer.MEMBER_AWAKE } else { computer.OWNER_AWAKE }
+        var awake = List<(String, i64, bool)>()
+        for (k, m) in i.computers.machines {
+            if k.starts_with("{user}/") { awake.push((k.copy(), m.used, m.busy > 0 or m.person)) }
+        }
+        if awake.len() >= most {
+            var oldest = String()
+            var at_time: i64 = 0
+            for (k, used, held) in awake {
+                if held { continue }
+                if oldest.len() == 0 or used < at_time {
+                    oldest = k.copy()
+                    at_time = used
+                }
+            }
+            if oldest.len() == 0 { return some("Your person's other agents' computers are all in use, and they may have {most} awake at once. Try again in a moment.") }
+            i.stop_computer(oldest)
+        }
+        // A member's computers count toward their 10 GB, with their folders.
+        if member {
+            if let p = i.place(user.copy(), agent.copy()) {
+                var used = i.sandbox_used(p)
+                for (k, held) in i.computers.disk {
+                    if k.starts_with("{user}/") { used += held }
+                }
+                if used > sandbox.DISK_BYTES { return some(String("Your person's files and computers hold more than 10 GB, so your computer can't wake. They can make room, or reset a computer in its agent's settings.")) }
+            }
+        }
+        let folder = i.computer_folder(user.copy(), agent.copy())
+        let uid = if let u = user_id() { "{u}" } else { String("1000") }
+        let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: i.computers.images.copy(), uid: uid, data: try fs.absolute(i.data.copy()) }
+        i.computers.next += 1
+        let n = i.computers.next
+        let (to, thread) = computer.start(n, key.copy(), rt, spec, computer.BackTo { to: i.computers.to.copy(), waker: i.waker })
+        i.computers.ending.insert(n, thread)
+        i.computers.machines.insert(key, computer.Machine { to: to, n: n, busy: 0, used: now(), state: String(), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<computer.Op>() })
+        return none
+    }
+
+    // Stops `key`'s computer, keeping its disk; its thread ends once it has.
+    fn stop_computer(i: mut Instance, key: String) {
+        if let m = i.computers.machines.remove(key) {
+            var gone = m
+            gone.to.send(computer.In.Stop)
+        }
+    }
+
+    // Removes `user`'s computers, or only `agent`'s, with their disks: the agent
+    // is deleted, or the person removed.
+    fn drop_computers(i: mut Instance, user: String, agent: String?) {
+        let rt = i.computers.found.runtime.copy() else return
+        var gone = List<String>()
+        for (k, _) in i.computers.machines {
+            let mine = match agent.copy() {
+                some(a) => k == "{user}/{a}",
+                none => k.starts_with("{user}/"),
+            }
+            if mine { gone.push(k.copy()) }
+        }
+        for k in gone {
+            if let m = i.computers.machines.remove(k) {
+                var removed = m
+                removed.to.send(computer.In.Remove)
+            }
+        }
+        i.computers.next += 1
+        let n = i.computers.next
+        i.computers.ending.insert(n, computer.remove_on_thread(n, rt, user.copy(), agent.copy() ?? String(), computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        var disks = List<String>()
+        for (k, _) in i.computers.disk {
+            let mine = match agent.copy() {
+                some(a) => k == "{user}/{a}",
+                none => k.starts_with("{user}/"),
+            }
+            if mine { disks.push(k.copy()) }
+        }
+        for k in disks { _ = i.computers.disk.remove(k) }
+    }
+
+    // What a computer's thread said.
+    fn computer_back(i: mut Instance, back: own computer.Back) {
+        match back {
+            computer.Back.Done(key, call, done) => {
+                if let m = mut i.computers.machines.find(key.copy()) {
+                    m.busy -= 1
+                    m.used = now()
+                }
+                // A picture of the screen is kept, for attach_files.
+                let result = i.with_shot_as(key, "computer", done)
+                i.answer_call(call, result)
+            },
+            computer.Back.State(key, state) => {
+                if let m = mut i.computers.machines.find(key.copy()) {
+                    m.state = state.copy()
+                    if state == "paused" { m.paused_at = now() }
+                }
+                if state == "running" or state == "paused" or state == "stopped" {
+                    if let (user, agent) = key.split_once("/") {
+                        let what = if state == "running" { "Its computer woke" } else if state == "paused" { "Its computer went to sleep" } else { "Its computer stopped" }
+                        i.log(user.copy(), agent.copy(), "computer", String(what), String("loom"))
+                    }
+                }
+            },
+            computer.Back.Note(key, note) => {
+                if let (user, agent) = key.split_once("/") { i.log(user.copy(), agent.copy(), "computer", note, String("loom")) }
+            },
+            computer.Back.Used(key, held) => i.computers.disk.insert(key, held),
+            computer.Back.Ended(n) => {
+                if let t = i.computers.ending.remove(n) { t.join() }
+                var gone = List<String>()
+                for (k, m) in i.computers.machines {
+                    if m.n == n { gone.push(k.copy()) }
+                }
+                for k in gone { _ = i.computers.machines.remove(k) }
+            },
+        }
+    }
+
+    // Pauses each computer nothing needs, and stops each that's been paused a
+    // while (PLAN.md, "Limits, sleep and waking"). A test's short minute makes
+    // the times shorter with it.
+    fn sweep_computers(i: mut Instance) {
+        let t = now()
+        i.computers.next_sweep = t + (if i.minute_ms < 30000 { i.minute_ms } else { 30000 })
+        // The time as it would be with a minute of 60 s.
+        var pauses = List<String>()
+        var stops = List<String>()
+        for (k, m) in i.computers.machines {
+            let (user, agent) = k.split_once("/") ?? (String(), String())
+            var turn = false
+            for (_, r) in i.runs {
+                if r.user == user and r.agent == agent { turn = true }
+            }
+            let scaled = m.used + (t - m.used) * 60000 / i.minute_ms.max(1)
+            let paused_scaled = if m.paused_at > 0 { m.paused_at + (t - m.paused_at) * 60000 / i.minute_ms.max(1) } else { scaled }
+            let due = computer.sleep_due(m.copy(), if m.state == "paused" { paused_scaled } else { scaled }, turn, false)
+            if due == "pause" { pauses.push(k.copy()) }
+            if due == "stop" or (m.state == "stopped" and m.busy <= 0 and not m.person) { stops.push(k.copy()) }
+        }
+        for k in pauses {
+            if let m = mut i.computers.machines.find(k) {
+                // Said again once it has.
+                m.state = String("pausing")
+                m.to.send(computer.In.Pause)
+            }
+        }
+        for k in stops { i.stop_computer(k) }
+    }
+
+    // Stops every computer and waits for their threads: the instance is stopping.
+    fn stop_computers(i: mut Instance) {
+        var keys = List<String>()
+        for (k, _) in i.computers.machines { keys.push(k.copy()) }
+        for k in keys { i.stop_computer(k) }
+        var ns = List<u64>()
+        for (n, _) in i.computers.ending { ns.push(n) }
+        for n in ns {
+            if let t = i.computers.ending.remove(n) { t.join() }
+        }
+        if let t = i.computers.leftovers.take() { t.join() }
     }
 
     // Has `g`'s agent's browser take a picture of `html`, an agent's page as it's kept,
@@ -6702,6 +6986,8 @@ impl Instance {
         // A routine's run, in a session of its own, has the tools that say how
         // it went directly beside Code Mode's (LOO-384).
         if code_mode and routine { env.push(Obj.new().s("name", String("LOOM_ROUTINE")).s("value", String("1")).done()) }
+        // An agent with a computer has its tools directly in Code Mode too (PLAN.md, "Agent computers").
+        if i.computer_why(wanted.copy()) == none { env.push(Obj.new().s("name", String("LOOM_COMPUTER")).s("value", String("1")).done()) }
         let loom = Obj.new().s("name", String("loom")).s("command", exe).j("args", Json.Array([Json.Str(String("mcp"))])).j("env", Json.Array(env)).done()
         if code_mode { return Json.Array([loom]) }
         var out: List<Json> = [loom]
@@ -7652,7 +7938,14 @@ impl Instance {
         }
         if req.path == "/api/mcp/tools" and req.method == "GET" {
             // The same for every agent, so it's made once, not for each session (LOO-230).
-            // Weft's tools, while it's on (PLAN.md, "Weft").
+            // Weft's tools, while it's on (PLAN.md, "Weft"), and an agent with a computer
+            // has its tools too (PLAN.md, "Agent computers").
+            if i.has_computer(grant.user.copy(), grant.agent.copy()) {
+                var with_computer = tools.all()
+                if views.on() { with_computer.extend(tools.weft_tools()) }
+                with_computer.extend(tools.computer_tools())
+                return some(Response.new(200, String("application/json"), "{Obj.new().j("tools", Json.Array(with_computer)).done()}".to_bytes()))
+            }
             if i.tools_body.len() == 0 {
                 var listed = tools.all()
                 if views.on() { listed.extend(tools.weft_tools()) }
@@ -8382,6 +8675,9 @@ impl Instance {
         }
         if name.starts_with("browser_") {
             return try i.browse(req, g, name, args)
+        }
+        if name.starts_with("computer_") {
+            return try i.use_computer(req, g, name, args)
         }
         // html_preview draws the page as html_render would show it: with loom's theme.
         if name == "html_preview" {
@@ -15268,6 +15564,11 @@ impl Instance {
     // A browser's result with a picture in it, as a screenshot's: the picture is kept
     // for attach_files, and the agent told what it's called.
     fn with_shot(i: mut Instance, key: String, result: Json) -> Json {
+        return i.with_shot_as(key, "browser", result)
+    }
+
+    // The same for a picture of `kind`'s, as a computer's.
+    fn with_shot_as(i: mut Instance, key: String, kind: str, result: Json) -> Json {
         var content = List<Json>()
         if let Json.Array(list) = at(result.copy(), "content") { content = list }
         var picture = List<u8>()
@@ -15281,7 +15582,7 @@ impl Instance {
             }
         }
         if picture.len() == 0 { return result.copy() }
-        let name = i.keep_shot(key, "browser", mime, picture)
+        let name = i.keep_shot(key, kind, mime, picture)
         var more = content.copy()
         more.push(Obj.new().s("type", String("text")).s("text", shot_told(name)).done())
         return merge(result, Obj.new().j("content", Json.Array(more)).done())
@@ -15605,6 +15906,7 @@ impl Instance {
         }
         if user.len() > 0 { i.leftovers.push("{i.data}/plugins/{user}") }
         i.drop_browsers(user.copy(), none)
+        i.drop_computers(user.copy(), none)
         i.close_doors(user.copy(), none)
         if let b = i.boxes { b.remove(user.copy()) }
         i.next_sweep = 0
@@ -17850,7 +18152,9 @@ impl Instance {
         let code = bool_at(wanted.copy(), "code_mode") ?? true
         let private = bool_at(wanted.copy(), "private") == some(true)
         let base = if code { "code" } else { "plain" }
-        let kind = if private { "{base} private" } else { String(base) }
+        var kind = if private { "{base} private" } else { String(base) }
+        // With its computer's tools, or without (PLAN.md, "Agent computers").
+        if i.computer_why(wanted.copy()) == none { kind = "{kind} computer" }
         if code { return kind }
         return "{kind} {i.servers_mark(user, wanted)}"
     }
@@ -18390,6 +18694,11 @@ impl Instance {
         if str_at(told.copy(), "attach") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { ATTACH_TOLD_PRIVATE } else { ATTACH_TOLD })).done())
             told = merge(told, Obj.new().s("attach", String("1")).done())
+        }
+        // That it has a computer, and what it is (PLAN.md, "Agent computers"), once a session.
+        if str_at(told.copy(), "computer") == none and i.has_computer(user.copy(), agent.copy()) {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(COMPUTER_TOLD)).done())
+            told = merge(told, Obj.new().s("computer", String("1")).done())
         }
         // That a password or a code is never asked for in the chat (PLAN.md, "The
         // agent's browser"), once a session.
@@ -23016,6 +23325,8 @@ impl Instance {
             var agent = Obj.new().s("id", id).s("name", str_at(args.copy(), "name") ?? String("Agent")).s("color", color).s("for", for_line).s("acp_agent", program).s("instructions", str_at(args.copy(), "instructions") ?? String()).maybe("folder", str_at(args.copy(), "folder")).j("mcp", servers).maybe("permission", permission).maybe("busy", busy).maybe("backup", backup).b("code_mode", bool_at(args.copy(), "code_mode") ?? true).b("isolated", isolated).b("private", private).j("network", network).i("revision", 1).i("at", now()).done()
             if network == Json.Null { agent = without(agent, "network") }
             agent = with_shape(agent, new_shape, drawing)
+            // Its computer is on unless it's made with it off (PLAN.md, "Agent computers").
+            if bool_at(args.copy(), "computer") == some(false) { agent = merge(agent, Obj.new().b("computer", false).done()) }
             // What its program offers, as the person's other agents on it learned it.
             let offered = try i.program_options(user.copy(), program.copy())
             if offered != Json.Null { agent = merge(agent, Obj.new().j("options", offered).done()) }
@@ -23092,6 +23403,8 @@ impl Instance {
             }
             if let Json.Array(_) = at(args.copy(), "mcp") { o.m.insert(String("mcp"), names_of(at(args.copy(), "mcp"))) }
             if let on = bool_at(args.copy(), "code_mode") { o.m.insert(String("code_mode"), Json.Bool(on)) }
+            // Its computer, on unless turned off (PLAN.md, "Agent computers").
+            if let on = bool_at(args.copy(), "computer") { o.m.insert(String("computer"), Json.Bool(on)) }
             // Private or not (PLAN.md, "Secluded agents"). Agents in a group chat read
             // each other, so one in any is taken out of them first. Its next
             // message goes to a fresh session, which has its new tools.
@@ -24022,6 +24335,7 @@ impl Instance {
                 if let b = i.boxes { b.drop_place(p) }
             }
             i.drop_browsers(user.copy(), some(id.copy()))
+            i.drop_computers(user.copy(), some(id.copy()))
             i.log(user.copy(), id.copy(), "agent", String("Deleted"), device.copy())
             try i.event(user, "agent.deleted", Obj.new().s("agent", id).done())
             try i.keep_rooms(user.copy())
@@ -24069,7 +24383,7 @@ impl Instance {
                 programs.push(program)
             }
             // Whether they're the owner, who gives programs and their settings to people.
-            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).done())
+            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).done())
         }
         if name == "acp.login" or name == "acp.sign_in" or name == "acp.sign_in_code" or name == "acp.sign_in_stop" or name == "acp.check" or name == "acp.api_key" {
             // Signing a brain in on the instance's computer (server/logins.calx).
