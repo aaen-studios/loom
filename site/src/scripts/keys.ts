@@ -1,7 +1,14 @@
 // The app's keyboard shortcuts in the live copy (PLAN.md, "Keyboard shortcuts"; the app's
 // desktop/src/switcher_ui.rs, model/switcher.rs and model/shortcuts.rs): Ctrl+K opens the quick
-// switcher, a wide palette over a scrim that finds the agents, the chats and the messages, and
-// Ctrl+/ the list of every shortcut. ⌘ on a Mac.
+// switcher, a wide palette over a scrim that finds the agents, the chats, the settings pages, the
+// actions and the messages, and Ctrl+/ the list of every shortcut. ⌘ on a Mac.
+
+const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Where `word` starts a word in `text`, both in lower case. */
+const wordStart = (text: string, word: string) => {
+	const m = new RegExp(`(^|[^\\p{L}\\p{N}])${escape(word)}`, 'u').exec(text);
+	return m ? m.index + m[1].length : -1;
+};
 
 /** How well `text` answers `query`, best first, as the app ranks them (model/switcher.rs, rank). */
 function rank(text: string, query: string): number | null {
@@ -9,13 +16,78 @@ function rank(text: string, query: string): number | null {
 	const q = query.trim().toLowerCase();
 	if (!q || !t) return null;
 	const words = q.split(/\s+/);
-	const starts = (w: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u').test(t);
 	if (t === q) return 0;
 	if (t.startsWith(q)) return 1;
-	if (words.every(starts)) return 2;
+	if (words.every((w) => wordStart(t, w) >= 0)) return 2;
 	if (t.includes(q)) return 3;
 	if (words.every((w) => t.includes(w))) return 4;
 	return null;
+}
+
+type Marks = [number, number][];
+
+/** As the app's `matched`: the rank, then (5) the letters in order from a word's start; and the letters found. */
+function matched(text: string, query: string): [number, Marks] | null {
+	const low = text.toLowerCase();
+	const q = query.trim().toLowerCase();
+	const r = rank(text, query);
+	if (r !== null) {
+		const marks: Marks = [];
+		if (r === 0 || r === 1 || r === 3) {
+			const i = low.indexOf(q);
+			if (i >= 0) marks.push([i, i + q.length]);
+		} else
+			for (const w of q.split(/\s+/)) {
+				const i = r === 2 ? wordStart(low, w) : low.indexOf(w);
+				if (i >= 0) marks.push([i, i + w.length]);
+			}
+		return [r, marks];
+	}
+	const letters = [...q.replace(/\s+/g, '')];
+	if (letters.length < 2) return null;
+	let best: [number, Marks] | null = null;
+	for (let s = low.indexOf(letters[0]); s >= 0; s = low.indexOf(letters[0], s + 1)) {
+		if (s > 0 && /[\p{L}\p{N}]/u.test(low[s - 1])) continue;
+		let at = s + 1;
+		const marks: Marks = [[s, at]];
+		let all = true;
+		for (const c of letters.slice(1)) {
+			const j = low.indexOf(c, at);
+			if (j < 0) {
+				all = false;
+				break;
+			}
+			marks.push([j, j + 1]);
+			at = j + 1;
+		}
+		if (!all) break;
+		if (!best || at - s < best[0]) best = [at - s, marks];
+	}
+	return best && best[0] <= letters.length * 3 + 4 ? [5, best[1]] : null;
+}
+
+/** As the app's `scored`: by the name, else (10 and on) each word in the name or the words, with the word found. */
+function scored(title: string, words: string, query: string): [number, Marks, string?] | null {
+	const m = matched(title, query);
+	if (m) return [m[0] * 100, m[1]];
+	const r = rank(`${title} ${words}`, query);
+	if (r === null) return null;
+	const low = title.toLowerCase();
+	const marks: Marks = [];
+	let hit: string | undefined;
+	let place = 99;
+	const list = words.split(/\s+/);
+	for (const w of query.trim().toLowerCase().split(/\s+/)) {
+		const i = wordStart(low, w);
+		if (i >= 0) marks.push([i, i + w.length]);
+		else if (hit === undefined) {
+			let at = list.findIndex((x) => x.startsWith(w));
+			if (at < 0) at = list.findIndex((x) => x.includes(w));
+			if (at >= 0) [hit, place] = [list[at], Math.min(at, 99)];
+		}
+	}
+	// As good, the page that has the word nearer the start of what's on it.
+	return [(10 + r) * 100 + place, marks, hit];
 }
 
 /** Every shortcut, as model/shortcuts.rs lists them. */
@@ -45,6 +117,66 @@ function shortcuts(mac: boolean): [string, string][] {
 	];
 }
 
+// Lucide's outlines for the rows that have no thread.
+const PATHS: Record<string, string> = {
+	user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+	palette: '<circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+	chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+	bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+	mic: '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+	sliders: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
+	brain: '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/>',
+	book: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+	key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/>',
+	clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+	list: '<path d="M13 5h8M13 12h8M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
+	plus: '<path d="M5 12h14M12 5v14"/>',
+	users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+	pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+	stop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+	gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+	keyboard: '<path d="M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>',
+	search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+	panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+	pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+	moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+	sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+	monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
+};
+
+// The settings popup's pages, as settings.rs lists them, with some of what's on each.
+const PAGES: [string, string, string, string][] = [
+	['About you', 'You', 'user', 'profile name instructions notes import'],
+	['Appearance', 'You', 'palette', 'theme dark light text size font emoji'],
+	['Chat', 'You', 'chat', 'tool calls thoughts context send enter bubbles width'],
+	['App & notifications', 'You', 'bell', 'start login tray notifications sounds quiet hours updates'],
+	['Voice', 'You', 'mic', 'dictation dictate microphone speech read aloud'],
+	['Defaults', 'Agents', 'sliders', 'every agent brain backup effort permission rules'],
+	['Brains', 'Agents', 'brain', 'models programs claude codex gemini tokens limits'],
+	['Skills', 'Agents', 'book', 'how to proposals suggestions'],
+	['Spools', 'Agents', 'plus', 'integrations catalog mcp servers tools connectors'],
+	['Secrets', 'Agents', 'key', 'keys passwords sites sealed'],
+	['Routines', 'Work', 'clock', 'schedule every day cron webhook history'],
+	['Tasks', 'Work', 'list', 'jobs long work'],
+];
+
+// The actions, as model/switcher.rs lists them: their name, icon, shortcut's name and other words.
+const ACTS: [string, string, string, string][] = [
+	['New agent', 'plus', 'New agent', 'make create add'],
+	['New group chat', 'users', '', 'room make create add members'],
+	['Write a message', 'pencil', 'Write a message', 'composer type focus'],
+	['Stop the reply', 'stop', 'Stop the reply', 'cancel halt interrupt'],
+	['Settings', 'gear', 'Settings', 'preferences options prefs config'],
+	['Keyboard shortcuts', 'keyboard', 'Keyboard shortcuts', 'keys hotkeys list'],
+	['Search every chat', 'search', 'Search every chat', 'find messages'],
+	['Find in the chat', 'search', 'Find in the chat', 'search this'],
+	['Show or hide the sidebar', 'panel', 'Show or hide the sidebar', 'toggle collapse'],
+	['Pinned messages', 'pin', 'Pinned messages', 'pins'],
+	['Dark theme', 'moon', '', 'appearance mode night colours colors'],
+	['Light theme', 'sun', '', 'appearance mode day colours colors'],
+	['Theme as the system has it', 'monitor', '', 'appearance mode auto colours colors'],
+];
+
 const el = (tag: string, cls: string, text?: string) => {
 	const e = document.createElement(tag);
 	e.className = cls;
@@ -52,8 +184,35 @@ const el = (tag: string, cls: string, text?: string) => {
 	return e;
 };
 
-/** A row: its group, words, and what's drawn at its start (an agent's thread colour, or a group chat's weave). */
-type Row = { group: string; title: string; line: string; when?: string; color?: string; weave?: Element; go: () => void; el?: HTMLElement };
+/** `text`, with the letters in `marks` in bold. */
+const bolded = (cls: string, text: string, marks: Marks = []) => {
+	const e = el('span', cls);
+	let at = 0;
+	for (const [a, b] of [...marks].sort((x, y) => x[0] - y[0])) {
+		if (a < at) continue;
+		e.append(text.slice(at, a), el('b', '', text.slice(a, b)));
+		at = b;
+	}
+	e.append(text.slice(at));
+	return e;
+};
+
+/** A row: its group and kind, words, and what's drawn at its start (an agent's thread colour, a group chat's weave, or an icon). */
+type Row = {
+	group: string;
+	kind: 'agent' | 'chat' | 'page' | 'act' | 'message' | 'all';
+	title: string;
+	line: string;
+	words?: string;
+	marks?: Marks;
+	when?: string;
+	keys?: string;
+	color?: string;
+	weave?: Element;
+	icon?: string;
+	go: () => void;
+	el?: HTMLElement;
+};
 
 /** What the demo knows of its messages: their words, who said them, and opening one's chat at it. */
 type Chats = { words: (row: HTMLElement) => string; who: (row: HTMLElement) => string; open: (row: HTMLElement) => void };
@@ -63,11 +222,14 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	const sw = app.querySelector<HTMLElement>('[data-switcher]')!;
 	const swIn = sw.querySelector<HTMLInputElement>('input')!;
 	const swList = sw.querySelector<HTMLElement>('[data-switch-list]')!;
+	const hints = [...sw.querySelectorAll<HTMLElement>('.sw-hint')];
 	const ks = app.querySelector<HTMLElement>('[data-shortcuts]')!;
 	const ksIn = ks.querySelector<HTMLInputElement>('input')!;
 	const ksList = ks.querySelector<HTMLElement>('[data-keys-list]')!;
 	let rows: Row[] = [];
 	let lit = 0;
+	// What was opened from it lately, the last first, by title.
+	const recent: string[] = [];
 
 	const colorOf = (name: string) =>
 		app.querySelector<SVGElement>(`.side [data-agent="${name}"] svg[data-thread]`)?.dataset.color;
@@ -75,6 +237,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	const agents = (): Row[] =>
 		[...app.querySelectorAll<HTMLElement>('.side .tile[data-agent], .side .agent[data-agent]')].map((a) => ({
 			group: 'Agents',
+			kind: 'agent',
 			title: a.dataset.agent!,
 			line: a.dataset.for ?? '',
 			color: colorOf(a.dataset.agent!),
@@ -83,11 +246,39 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	const chats = (): Row[] =>
 		[...app.querySelectorAll<HTMLElement>('.side [data-room]')].map((r) => ({
 			group: 'Chats',
+			kind: 'chat',
 			title: r.dataset.room!,
 			line: 'Group chat',
 			when: 'just now',
 			weave: r.querySelector('.weave') ?? undefined,
 			go: () => r.click(),
+		}));
+	// The settings popup isn't in the demo: its pages are found, and open nothing here.
+	const pages = (): Row[] =>
+		PAGES.map(([title, head, icon, words]) => ({
+			group: 'Settings',
+			kind: 'page',
+			title,
+			line: `Settings · ${head}`,
+			words: `settings ${head.toLowerCase()} ${words}`,
+			icon,
+			go: () => {},
+		}));
+	const keysOf = (what: string) => shortcuts(mac).find(([w]) => w === what)?.[1] ?? '';
+	const acts = (): Row[] =>
+		ACTS.map(([title, icon, shortcut, words]) => ({
+			group: 'Actions',
+			kind: 'act',
+			title,
+			line: '',
+			words,
+			icon,
+			keys: shortcut ? keysOf(shortcut) : '',
+			go: () => {
+				if (title === 'Keyboard shortcuts') show(ks, true);
+				else if (title === 'Dark theme') document.documentElement.dataset.theme = 'dark';
+				else if (title === 'Light theme') document.documentElement.dataset.theme = 'light';
+			},
 		}));
 	// The messages with every word of what's typed, as messages.search finds them: the words
 	// around the first, and who said it and when.
@@ -100,9 +291,13 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			const low = text.toLowerCase();
 			if (!text || !words.every((w) => low.includes(w))) continue;
 			const at = Math.max(0, low.indexOf(words[0]) - 24);
+			const title = (at > 0 ? '…' : '') + text.slice(at, at + 90);
+			const i = title.toLowerCase().indexOf(words[0]);
 			out.push({
 				group: 'Messages',
-				title: (at > 0 ? '…' : '') + text.slice(at, at + 90),
+				kind: 'message',
+				title,
+				marks: i >= 0 ? [[i, i + words[0].length]] : [],
 				line: chat.who(m),
 				when: m.dataset.when,
 				color: colorOf(chat.who(m)),
@@ -118,50 +313,114 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 		rows.forEach((r, k) => r.el!.classList.toggle('lit', k === lit));
 		rows[lit]?.el!.scrollIntoView({ block: 'nearest' });
 	};
+	const icon = (name: string) => {
+		const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		s.setAttribute('viewBox', '0 0 24 24');
+		s.setAttribute('class', 'i');
+		s.setAttribute('aria-hidden', 'true');
+		s.innerHTML = PATHS[name] ?? '';
+		return s;
+	};
+	const caps = (keys: string) => {
+		const e = el('span', 'sw-caps');
+		const held = keys.match(/^[⌘⌥⇧⌃]*/)![0];
+		const parts = keys.includes('+') ? keys.split('+') : [...held, keys.slice(held.length)];
+		for (const k of parts) if (k) e.append(el('span', 'sw-cap', k));
+		return e;
+	};
 	const draw = () => {
-		const q = swIn.value.trim();
-		let found: Row[];
-		if (!q) found = [...agents().slice(0, 5), ...chats()];
+		const raw = swIn.value.trim();
+		const only = raw.startsWith('>') ? 'act' : raw.startsWith('@') ? 'agent' : '';
+		const q = only ? raw.slice(1).trim() : raw;
+		// Each group with its best match, by which the groups typed for are in order.
+		const sections: [string, Row[], number, number][] = [];
+		const push = (group: string, list: Row[], max: number, best = 0) => {
+			if (list.length) sections.push([group, list.slice(0, max).map((r) => ({ ...r, group })), list.length, best]);
+		};
+		const lately = (r: Row) => {
+			const i = recent.indexOf(r.title);
+			return i < 0 ? 1e9 : i;
+		};
+		const ranked = (list: Row[], by: (r: Row) => [number, Marks, string?] | null) =>
+			list
+				.map((r, i) => {
+					const s = by(r);
+					if (!s) return null;
+					const [score, marks, hit] = s;
+					const said = hit && r.line.toLowerCase().includes(hit.toLowerCase());
+					return [score, lately(r), i, { ...r, marks, line: hit && !said ? (r.line ? `${r.line} · ${hit}` : hit) : r.line }] as const;
+				})
+				.filter((x) => x !== null)
+				.sort((a, b) => a![0] - b![0] || a![1] - b![1] || a![2] - b![2])
+				.map((x) => x![3]);
+		const best = (list: Row[], by: (r: Row) => [number, Marks, string?] | null) => (list.length ? (by(list[0])?.[0] ?? 0) : 0);
+		if (!q && !only) {
+			const all = [...agents(), ...chats(), ...pages(), ...acts()];
+			const first = recent.map((t) => all.find((r) => r.title === t)).filter((r): r is Row => !!r);
+			const fill = [...first, ...agents().slice(0, 5), ...chats()].filter((r, i, a) => a.findIndex((x) => x.title === r.title) === i);
+			push('Recent', fill, 8);
+			push('Actions', acts(), 4);
+		} else if (!q) push(only === 'act' ? 'Actions' : 'Agents', only === 'act' ? acts() : agents(), 99);
 		else {
-			const ranked = (list: Row[], by: (r: Row) => number | null) =>
-				list
-					.map((r, i) => [by(r), i, r] as const)
-					.filter(([s]) => s !== null)
-					.sort((a, b) => a[0]! - b[0]! || a[1] - b[1])
-					.map(([, , r]) => r)
-					.slice(0, 5);
-			found = [
-				...ranked(agents(), (a) => rank(a.title, q) ?? (rank(a.line, q) === null ? null : rank(a.line, q)! + 10)),
-				...ranked(chats(), (c) => rank(c.title, q)),
-				...messages(q),
-			];
+			if (only !== 'act')
+				{
+				const by = (a: Row) => { const s = scored(a.title, a.line, q); return s && ([s[0], s[1]] as [number, Marks]); };
+				const list = ranked(agents(), by);
+				push('Agents', list, only ? 99 : 5, best(list, by));
+			}
+			if (!only) {
+				const byChat = (c: Row) => { const m = matched(c.title, q); return m && ([m[0] * 100, m[1]] as [number, Marks]); };
+				const chatList = ranked(chats(), byChat);
+				push('Chats', chatList, 6, best(chatList, byChat));
+				const byPage = (p: Row) => scored(p.title, p.words!, q);
+				const pageList = ranked(pages(), byPage);
+				push('Settings', pageList, 6, best(pageList, byPage));
+			}
+			if (only !== 'agent')
+				{
+				const by = (a: Row) => { const s = scored(a.title, a.words!, q); return s && ([s[0], s[1]] as [number, Marks]); };
+				const list = ranked(acts(), by);
+				push('Actions', list, only ? 99 : 5, best(list, by));
+			}
+			if (!only) push('Messages', messages(q), 5, 1e9);
+			// Stable: as good, Agents, Chats, Settings, Actions, then Messages.
+			sections.sort((a, b) => a[3] - b[3]);
 		}
-		const search = shortcuts(mac).find(([w]) => w === 'Search every chat')![1];
-		if (q) found.push({ group: '', title: `Search every chat for “${q}”`, line: search, go: () => {} });
+		const found = sections.flatMap(([, list]) => list);
+		if (q && !only) found.push({ group: '', kind: 'all', title: `Search every chat for “${q}”`, line: '', keys: keysOf('Search every chat'), go: () => {} });
+		for (const h of hints) h.hidden = !!raw;
 		swList.replaceChildren();
+		const counted = new Map(sections.map(([g, list, n]) => [g, list.length < n ? `${list.length} of ${n}` : `${n}`]));
 		let group = '';
 		for (const r of found) {
-			if (r.group && r.group !== group) swList.append(el('div', 'sw-group', (group = r.group)));
-			const row = el('button', `sw-row${r.group ? '' : ' sw-all'}`);
+			if (r.group && r.group !== group) {
+				const head = el('div', 'sw-group');
+				head.append(el('span', '', (group = r.group)), el('span', '', q ? counted.get(r.group) : ''));
+				swList.append(head);
+			}
+			const row = el('button', `sw-row${r.kind === 'all' ? ' sw-all' : ''}`);
 			row.setAttribute('type', 'button');
 			const mark = el('span', 'sw-mark');
 			if (r.weave) mark.append(r.weave.cloneNode(true));
 			else if (r.color) {
 				mark.append(el('span', 'sw-thread'));
 				mark.style.setProperty('--c', `var(--thread-${r.color})`);
-			} else if (!r.group) mark.append(swIn.previousElementSibling!.cloneNode(true));
+			} else mark.append(icon(r.kind === 'all' ? 'search' : (r.icon ?? 'gear')));
 			row.append(mark);
-			if (r.group === 'Messages') {
+			if (r.kind === 'message') {
 				const col = el('span', 'sw-col');
-				col.append(el('span', 'sw-text', r.title), el('span', 'sw-line', r.when ? `${r.line} · ${r.when}` : r.line));
+				col.append(bolded('sw-text', r.title, r.marks), el('span', 'sw-line', r.when ? `${r.line} · ${r.when}` : r.line));
 				row.append(col);
-			} else if (r.group === 'Chats') {
-				row.append(el('span', 'sw-title', r.title), el('span', 'sw-line grow', `· ${r.line}`));
+			} else if (r.kind === 'chat') {
+				row.append(bolded('sw-title', r.title, r.marks), el('span', 'sw-line grow', `· ${r.line}`));
 				if (r.when) row.append(el('span', 'sw-keys', r.when));
-			} else if (r.group === 'Agents') {
-				row.append(el('span', 'sw-name', r.title), el('span', 'sw-line grow', r.line));
+			} else if (r.kind === 'agent') {
+				row.append(bolded('sw-name', r.title, r.marks), el('span', 'sw-line grow', r.line));
+			} else if (r.kind === 'page') {
+				row.append(bolded('sw-title', r.title, r.marks), el('span', 'sw-line grow', r.line));
 			} else {
-				row.append(el('span', 'sw-title grow', r.title), el('span', 'sw-keys', r.line));
+				row.append(bolded('sw-title grow', r.title, r.marks));
+				if (r.keys) row.append(caps(r.keys));
 			}
 			row.addEventListener('click', () => take(r));
 			// One light, which the pointer moves as the arrows do, without scrolling.
@@ -175,7 +434,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			r.el = row;
 			swList.append(row);
 		}
-		if (q && found.length === 1) swList.prepend(el('div', 'sw-none', 'Nothing found'));
+		if (q && !sections.length) swList.prepend(el('div', 'sw-none', 'Nothing found'));
 		rows = found;
 		light(0);
 	};
@@ -196,6 +455,11 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 		}
 	};
 	const take = (r: Row) => {
+		if (r.kind !== 'message' && r.kind !== 'all') {
+			const i = recent.indexOf(r.title);
+			if (i >= 0) recent.splice(i, 1);
+			recent.unshift(r.title);
+		}
 		show(sw, false);
 		r.go();
 	};

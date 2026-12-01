@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::model::shortcuts;
-use crate::model::switcher::{Group, Jump, Row as SwitchRow};
+use crate::model::switcher::{Act, Jump, Row as SwitchRow};
 
 /// How wide the switcher is at the most, and the shortcut list.
 const SWITCHER_W: f32 = 600.0;
@@ -213,6 +213,13 @@ impl Loom {
         self.ctx = None;
         self.switcher = Some(Switcher::default());
         self.model.switch_search("");
+        self.model.switch.pages = self.switch_pages();
+        self.model.switch.recent = self
+            .prefs
+            .switch_recent
+            .iter()
+            .filter_map(|k| Jump::from_key(k))
+            .collect();
         self.switch_in.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -300,11 +307,74 @@ impl Loom {
         }
     }
 
+    /// The pages the switcher opens, as the settings popup lists them under its
+    /// headings, then the server's, each with what's on it.
+    fn switch_pages(&self) -> Vec<model::switcher::Page> {
+        let page = |(id, _, name, screen): settings::Page, place: String| model::switcher::Page {
+            id: id.into(),
+            name: name.into(),
+            place,
+            words: settings::page_words(screen).into(),
+        };
+        let mut out: Vec<model::switcher::Page> = settings::settings_groups()
+            .into_iter()
+            .flat_map(|(head, pages)| {
+                let place = match head {
+                    Some(h) => format!("Settings · {h}"),
+                    None => "Settings".into(),
+                };
+                pages.into_iter().map(move |p| (p, place.clone()))
+            })
+            .map(|(p, place)| page(p, place))
+            .collect();
+        out.extend(
+            self.popup_pages(true)
+                .into_iter()
+                .map(|p| page(p, "Server".into())),
+        );
+        out
+    }
+
+    /// A page's icon and where it opens, by its id.
+    fn switch_page(&self, id: &str) -> Option<(Ico, Screen)> {
+        settings::settings_groups()
+            .into_iter()
+            .flat_map(|(_, pages)| pages)
+            .chain(self.popup_pages(true))
+            .find(|p| p.0 == id)
+            .map(|(_, ico, _, screen)| (ico, screen))
+    }
+
     /// Goes where a row of the switcher goes, and shuts it.
     fn take_jump(&mut self, jump: Jump, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.switch_in.read(cx).value().trim().to_string();
         self.close_switcher(window, cx);
+        if jump.key().is_some() {
+            self.model.switch_seen(&jump);
+            self.prefs.switch_recent = self
+                .model
+                .switch
+                .recent
+                .iter()
+                .filter_map(Jump::key)
+                .collect();
+            self.prefs.save(&data_dir());
+        }
         match jump {
+            Jump::Page(id) => {
+                if let Some((_, screen)) = self.switch_page(&id) {
+                    self.open(screen, cx);
+                }
+            }
+            Jump::AgentPage { agent, page } => {
+                self.select(agent, cx);
+                match page {
+                    model::switcher::AgentPage::Edit => self.open_edit_agent(window, cx),
+                    model::switcher::AgentPage::Memory => self.open_memory(cx),
+                    model::switcher::AgentPage::Activity => self.open_activity(cx),
+                }
+            }
+            Jump::Act(act) => self.take_act(act, window, cx),
             Jump::Agent(a) => self.select(a, cx),
             Jump::Room(r) => self.open_room(r, cx),
             Jump::Task(t) => self.open_task(Some(t), cx),
@@ -337,6 +407,33 @@ impl Loom {
                 }
                 self.search_all(window, cx);
             }
+        }
+    }
+
+    /// Does one of the switcher's actions, as its shortcut or its button does it.
+    fn take_act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = |t: crate::prefs::Theme| move |p: &mut Prefs| p.theme = t;
+        match act {
+            Act::NewAgent => self.open(Screen::NewAgent, cx),
+            Act::NewRoom => self.new_room(window, cx),
+            Act::WriteMessage => self.write_message(window, cx),
+            Act::StopReply => {
+                if let Some(f) = self.model.cancel() {
+                    self.send(f);
+                }
+            }
+            Act::Settings => {
+                let last = self.settings_last;
+                self.open(last, cx);
+            }
+            Act::Shortcuts => self.toggle_keys(window, cx),
+            Act::Search => self.search_all(window, cx),
+            Act::FindInChat => self.open_find(window, cx),
+            Act::Sidebar => self.toggle_bar(window, cx),
+            Act::Pinned => self.toggle_pins(window, cx),
+            Act::Dark => self.set_prefs(theme(crate::prefs::Theme::Dark), window, cx),
+            Act::Light => self.set_prefs(theme(crate::prefs::Theme::Light), window, cx),
+            Act::SystemTheme => self.set_prefs(theme(crate::prefs::Theme::System), window, cx),
         }
     }
 
@@ -431,8 +528,10 @@ impl Loom {
             .child(keys)
     }
 
-    /// The quick switcher (render A): the search at its top, then Agents, Chats and
-    /// Messages, and "Search every chat for “…”" last; its foot says the keys.
+    /// The quick switcher (render A): the search at its top, then with nothing typed
+    /// Recent and Actions, and typed Agents, Chats, Settings, Actions and Messages, each
+    /// with how many it found, and "Search every chat for “…”" last; its foot says the
+    /// keys.
     pub(super) fn switcher_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let s = self.switcher.clone()?;
         let p = self.p;
@@ -455,18 +554,28 @@ impl Loom {
         let now = chrono::Utc::now().timestamp_millis();
         let mut at = 0;
         for sec in &sections {
+            let count = if q.is_empty() || matches!(q.as_str(), ">" | "@") {
+                String::new()
+            } else if sec.found > sec.rows.len() {
+                format!("{} of {}", sec.rows.len(), sec.found)
+            } else {
+                sec.found.to_string()
+            };
             list = list.child(
                 div()
+                    .flex()
+                    .justify_between()
                     .px(px(space::M))
                     .pt(px(if at == 0 { space::XS } else { space::M }))
                     .pb(px(space::XS))
                     .text_size(px(size::CAPTION))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.ink_3)
-                    .child(sec.group.title()),
+                    .child(sec.group.title())
+                    .child(count),
             );
             for row in &sec.rows {
-                list = list.child(self.switcher_row(sec.group, row, at, at == lit, now, cx));
+                list = list.child(self.switcher_row(row, at, at == lit, now, cx));
                 at += 1;
             }
         }
@@ -480,7 +589,7 @@ impl Loom {
                     .child("Nothing found"),
             );
         }
-        if !q.is_empty() {
+        if Model::searches_all(&query) {
             let search = if cfg!(target_os = "macos") {
                 "⌘⇧F"
             } else {
@@ -499,13 +608,12 @@ impl Loom {
                     this.take_jump(Jump::SearchAll, window, cx)
                 }))
                 .child(
-                    div()
-                        .w(px(20.0))
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .text_color(p.ink_3)
-                        .child(Icon::new(IconName::Search).small()),
+                    self.switch_glyph(
+                        Icon::new(IconName::Search)
+                            .small()
+                            .text_color(p.ink_3)
+                            .into_any_element(),
+                    ),
                 )
                 .child(
                     div()
@@ -515,7 +623,7 @@ impl Loom {
                         .text_color(p.ink_2)
                         .child(format!("Search every chat for “{q}”")),
                 )
-                .child(self.keys_label(search.into())),
+                .child(self.keycaps(search)),
             );
         }
         let foot = div()
@@ -527,17 +635,19 @@ impl Loom {
             .py(px(space::S))
             .border_t_1()
             .border_color(p.line)
+            .overflow_hidden()
             .text_size(px(size::CAPTION))
             .text_color(p.ink_3)
             .child("↑↓ choose")
             .child("Enter open")
+            .when(q.is_empty(), |d| d.child("> actions").child("@ agents"))
             .child("Esc close");
         let card = div()
             .id("switcher")
             .occlude()
             .w_full()
             .max_w(px(SWITCHER_W))
-            .max_h(px((wh * 0.66).max(240.0)))
+            .max_h(px((wh * 0.7).max(240.0)))
             .flex()
             .flex_col()
             .bg(p.raised)
@@ -550,7 +660,7 @@ impl Loom {
             .child(self.keys_field(&self.switch_in.clone(), Loom::switch_key, cx))
             .child(list)
             .child(foot);
-        Some(self.keys_scrim((wh * 0.16).max(space::XXL), card))
+        Some(self.keys_scrim((wh * 0.14).max(space::L), card))
     }
 
     /// A row's frame in the switcher, lit or not. There's one light, which the arrows
@@ -586,9 +696,63 @@ impl Loom {
             }))
     }
 
+    /// The glyph at a row's left, in its column.
+    fn switch_glyph(&self, glyph: AnyElement) -> Div {
+        div()
+            .w(px(20.0))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .child(glyph)
+    }
+
+    /// Keys as small caps on the right of a row: Ctrl, Shift, F, or ⌘, ⇧, F on a Mac.
+    fn keycaps(&self, keys: &str) -> Div {
+        let p = self.p;
+        let caps: Vec<String> = if keys.contains('+') {
+            keys.split('+').map(String::from).collect()
+        } else {
+            // A Mac's: each held key's sign, then the key.
+            let held = keys
+                .chars()
+                .take_while(|c| "⌘⌥⇧⌃".contains(*c))
+                .collect::<Vec<_>>();
+            let rest: String = keys.chars().skip(held.len()).collect();
+            held.into_iter()
+                .map(String::from)
+                .chain((!rest.is_empty()).then_some(rest))
+                .collect()
+        };
+        let mut row = div().flex_none().flex().gap(px(3.0));
+        for c in caps {
+            row = row.child(
+                div()
+                    .px(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(p.line_strong)
+                    .text_size(px(size::CAPTION - 1.0))
+                    .line_height(px(16.0))
+                    .text_color(p.ink_3)
+                    .child(c),
+            );
+        }
+        row
+    }
+
+    /// A row's title with the letters that were found in it marked.
+    fn marked_title(&self, row: &SwitchRow) -> StyledText {
+        let marked = HighlightStyle {
+            color: Some(self.p.ink),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        StyledText::new(row.title.clone())
+            .with_highlights(row.marks.iter().map(|r| (r.clone(), marked)))
+    }
+
     fn switcher_row(
         &self,
-        group: Group,
         row: &SwitchRow,
         i: usize,
         lit: bool,
@@ -600,11 +764,30 @@ impl Loom {
         let tint = agent
             .map(|a| thread::color(&a.color, p.dark))
             .unwrap_or(p.ink_3);
-        let glyph = match (&row.jump, agent) {
-            (Jump::Room(_), _) | (_, None) => div()
+        let icon = |ico: Ico| {
+            Icon::new(ico)
+                .small()
                 .text_color(p.ink_3)
-                .child(Icon::new(Ico::Users).small())
-                .into_any_element(),
+                .into_any_element()
+        };
+        let glyph = match (&row.jump, agent) {
+            (Jump::Page(id), _) => icon(self.switch_page(id).map_or(Ico::Settings, |(i, _)| i)),
+            (Jump::Act(act), _) => icon(match act {
+                Act::NewAgent => Ico::Plus,
+                Act::NewRoom => Ico::Users,
+                Act::WriteMessage => Ico::Pencil,
+                Act::StopReply => Ico::Square,
+                Act::Settings => Ico::Settings,
+                Act::Shortcuts => Ico::Keyboard,
+                Act::Search => Ico::Search,
+                Act::FindInChat => Ico::Search,
+                Act::Sidebar => Ico::PanelLeft,
+                Act::Pinned => Ico::Pin,
+                Act::Dark => Ico::Moon,
+                Act::Light => Ico::Sun,
+                Act::SystemTheme => Ico::Monitor,
+            }),
+            (Jump::Room(_), _) | (_, None) => icon(Ico::Users),
             (Jump::Agent(_), Some(a)) => thread::strand(
                 format!("switch-{i}"),
                 Mood::Idle,
@@ -631,16 +814,18 @@ impl Loom {
             .on_click(
                 cx.listener(move |this, _, window, cx| this.take_jump(jump.clone(), window, cx)),
             )
-            .child(
-                div()
-                    .w(px(20.0))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(glyph),
-            );
-        match group {
-            Group::Agents => base
+            .child(self.switch_glyph(glyph));
+        let line = |text: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(size::SMALL))
+                .text_color(p.ink_3)
+                .child(text)
+        };
+        match &row.jump {
+            Jump::Agent(_) => base
                 .child(
                     div()
                         .flex_none()
@@ -648,18 +833,10 @@ impl Loom {
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.ink)
-                        .child(row.title.clone()),
+                        .child(self.marked_title(row)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(size::SMALL))
-                        .text_color(p.ink_3)
-                        .child(row.line.clone()),
-                ),
-            Group::Chats => base
+                .child(line(row.line.clone())),
+            Jump::Room(_) | Jump::Task(_) | Jump::Thread { .. } => base
                 .child(
                     div()
                         .flex_1()
@@ -673,7 +850,7 @@ impl Loom {
                                 .max_w(relative(0.7))
                                 .truncate()
                                 .text_color(p.ink)
-                                .child(row.title.clone()),
+                                .child(self.marked_title(row)),
                         )
                         .child(
                             div()
@@ -685,40 +862,51 @@ impl Loom {
                         ),
                 )
                 .when_some(when, |d, w| d.child(self.keys_label(w))),
-            Group::Messages => {
-                let marked = HighlightStyle {
-                    color: Some(p.ink),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..Default::default()
-                };
-                let words = StyledText::new(row.title.clone())
-                    .with_highlights(row.marks.iter().map(|r| (r.clone(), marked)));
-                base.child(
+            Jump::Page(_) | Jump::AgentPage { .. } => base
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.6))
+                        .truncate()
+                        .text_color(p.ink)
+                        .child(self.marked_title(row)),
+                )
+                .child(line(row.line.clone())),
+            Jump::Act(_) => base
+                .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(size::SMALL))
-                                .text_color(p.ink_2)
-                                .child(words),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(size::CAPTION))
-                                .text_color(p.ink_3)
-                                .child(match &when {
-                                    Some(w) => format!("{} · {w}", row.line),
-                                    None => row.line.clone(),
-                                }),
-                        ),
+                        .truncate()
+                        .text_color(p.ink)
+                        .child(self.marked_title(row)),
                 )
-            }
+                .when(!row.keys.is_empty(), |d| d.child(self.keycaps(&row.keys))),
+            Jump::Message { .. } | Jump::SearchAll => base.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(size::SMALL))
+                            .text_color(p.ink_2)
+                            .child(self.marked_title(row)),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child(match &when {
+                                Some(w) => format!("{} · {w}", row.line),
+                                None => row.line.clone(),
+                            }),
+                    ),
+            ),
         }
     }
 

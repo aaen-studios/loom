@@ -233,6 +233,9 @@ pub struct Prefs {
     /// The Acta boards cards were made on here, the last first, for Make a card's
     /// picker (`crate::model::acta`).
     pub card_boards: Vec<String>,
+    /// What the quick switcher opened lately, the last first, as `Jump::key` writes
+    /// them, for its Recent with nothing typed (`crate::model::switcher`).
+    pub switch_recent: Vec<String>,
     /// Settings › Voice: whether Ctrl+Shift+Space starts and stops dictation in the
     /// window, and whether the mic records only while it's held; and whether it starts
     /// and ends live mode instead, as it does unless dictation has it (one key, one use).
@@ -273,6 +276,7 @@ impl Default for Prefs {
             server_names: BTreeMap::new(),
             popup_size: None,
             card_boards: Vec::new(),
+            switch_recent: Vec::new(),
             dictation_shortcut: false,
             hold_to_talk: false,
             live_shortcut: true,
@@ -390,6 +394,17 @@ impl Prefs {
                     _ => None,
                 })
                 .filter(|(w, h)| *w > 0.0 && *h > 0.0),
+            switch_recent: v
+                .get("switch_recent")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|k| !k.is_empty())
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default(),
             card_boards: v
                 .get("card_boards")
                 .and_then(Value::as_array)
@@ -486,6 +501,9 @@ impl Prefs {
         }
         if !self.card_boards.is_empty() {
             m.insert("card_boards".into(), json!(self.card_boards));
+        }
+        if !self.switch_recent.is_empty() {
+            m.insert("switch_recent".into(), json!(self.switch_recent));
         }
         m.insert("dictation_shortcut".into(), json!(self.dictation_shortcut));
         m.insert("hold_to_talk".into(), json!(self.hold_to_talk));
