@@ -72,6 +72,8 @@ mod picked_ui;
 mod routine_off_view;
 #[path = "routines.rs"]
 mod routines;
+#[path = "run_failed_view.rs"]
+mod run_failed_view;
 #[path = "spools.rs"]
 mod spools;
 #[path = "switcher_ui.rs"]
@@ -23693,6 +23695,7 @@ fn card_view(
         CardBody::Form { .. } => form_card(p, card, key, tint, show, secrets, this),
         CardBody::Draft(_) => draft_view::card(p, card, key, scale, this),
         CardBody::VoiceSetup(c) => voice_ui::setup_card(p, c, key, tint, scale, secrets, this),
+        CardBody::RunFailed(f) => run_failed_view::card(p, &card.title, f, scale, this),
         _ => shown_card(p, card, tint, scale),
     }
 }
@@ -25059,6 +25062,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::Draft(_)
         | CardBody::SpoolConnect { .. }
         | CardBody::VoiceSetup(_)
+        | CardBody::RunFailed(_)
         | CardBody::Form { .. } => {}
     }
     // A table has columns to fit, and takes the reply's room.

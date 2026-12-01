@@ -3700,6 +3700,13 @@ impl Store {
         return out
     }
 
+    // A run's agent and routine ("" for none), or none for a run that isn't kept.
+    pub fn run_parts(self, id: String) -> (String, String)? ! Error {
+        let row = try self.db.query_one(String("SELECT agent, routine FROM runs WHERE id = ?"), [t(id)])
+        let r = row else return none
+        return some((text(r[0].copy()), text(r[1].copy())))
+    }
+
     // --- Client ids of sent messages, for the outbox's resends ---
 
     pub fn sent(self, device: String, cid: String) -> (String, String)? ! Error {

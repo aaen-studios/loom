@@ -518,6 +518,7 @@ struct CardView: View {
         case "voice_setup": VoiceSetupCard(card: card)
         case "form": FormCard(card: card, tint: tint)
         case "draft": DraftCard(card: card)
+        case "run_failed": RunFailedCard(card: card)
         case "checklist": checklist
         case "progress": progress
         case "facts":

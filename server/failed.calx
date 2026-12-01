@@ -1,0 +1,203 @@
+module server.failed
+
+// A turn that failed (PLAN.md, "When a turn fails"): loom's `run_failed` card,
+// which goes where the reply would have been, with why in one plain line, what
+// the program said behind Details, and the ways on from it; and what the agent
+// is told of it with its next turn. The instance does the rest; what's here
+// only reads text and JSON.
+import std.json.{Json}
+import shared.obj.{Obj, str_at}
+import server.brains
+
+// How much of what the program said the card keeps, in bytes.
+pub const DETAILS_MOST: usize = 2000
+
+// What a failure was, for its line and its buttons: `auth` (its sign-in ran out
+// or was refused), `usage` (its usage or rate limit), `context` (the chat is
+// too long for the model), `overloaded` (the provider is busy or down),
+// `network`, `timeout`, `stopped` (the agent program ended), `restarted` (the
+// instance did), `refused` (the model declined), `limit` (it wrote the most it
+// may in one turn), `start` (the program or its session didn't start) or
+// `other`.
+pub fn kind_of(status: String, error: String) -> str {
+    let m = error.to_lower_root()
+    if status == "limit" and (m.len() == 0 or m.contains("max_tokens") or m.contains("max_turn")) { return "limit" }
+    if m.contains("instance restarted") { return "restarted" }
+    let auth: List<str> = ["401", "unauthorized", "authentication", "not authenticated", "invalid api key", "invalid_api_key", "invalid x-api-key", "oauth token", "token has expired", "token expired", "/login", "log in again", "sign in again", "please login", "please log in", "credentials"]
+    for p in auth {
+        if m.contains(p) { return "auth" }
+    }
+    if brains.out_of_usage(error.copy()) or status == "limit" { return "usage" }
+    let context: List<str> = ["prompt is too long", "context length", "context window", "context_length", "too many tokens", "maximum context", "input is too long", "conversation is too long"]
+    for p in context {
+        if m.contains(p) { return "context" }
+    }
+    let busy: List<str> = ["overloaded", "529", "503", "502", "500 internal", "internal server error", "service unavailable", "bad gateway", "api_error"]
+    for p in busy {
+        if m.contains(p) { return "overloaded" }
+    }
+    if m.contains("timed out") or m.contains("timeout") { return "timeout" }
+    let network: List<str> = ["econnrefused", "econnreset", "enotfound", "network", "connection refused", "connection reset", "socket hang up", "fetch failed", "getaddrinfo"]
+    for p in network {
+        if m.contains(p) { return "network" }
+    }
+    if m.contains("didn't start") or m.contains("couldn't start") { return "start" }
+    if m.contains("agent program stopped") { return "stopped" }
+    if m.contains("refusal") or m.contains("declined") { return "refused" }
+    return "other"
+}
+
+// The card's one line, by its kind, `program` as the chat names it. A reason
+// loom wrote itself, which already says what to do, is kept as it is.
+pub fn line_of(kind: str, program: String, error: String) -> String {
+    let p = brains.title(program)
+    if kind == "auth" { return "{p}'s sign-in ran out, so this reply stopped." }
+    if kind == "usage" { return "{p} ran out of usage, so this reply stopped." }
+    if kind == "context" { return String("This chat got too long for the model. Start a new session to go on.") }
+    if kind == "overloaded" { return "{p}'s provider is busy or down right now." }
+    if kind == "timeout" { return "{p} took too long to answer, so this reply stopped." }
+    if kind == "network" { return "{p} couldn't reach its provider." }
+    if kind == "stopped" { return "{p} stopped in the middle of this reply." }
+    if kind == "restarted" { return String("Loom restarted in the middle of this reply.") }
+    if kind == "refused" { return String("The model declined to answer this.") }
+    if kind == "limit" { return String("This reply got as long as one turn can be.") }
+    if kind == "start" { return "{p} didn't start." }
+    // Loom's own reasons are written for the person: one line of them is the line.
+    let first = first_line(error)
+    if first.len() > 0 and first.len() <= 200 and not looks_technical(first.copy()) { return first }
+    return "{p} stopped with an error."
+}
+
+// The buttons the apps draw, the first of them the main one: `retry` (Try again,
+// which sends `run.retry`), `sign_in` (opens the program under Brains, to sign
+// in again), `switch` (the chat's brain picker) and `new` (a new session with
+// the agent).
+pub fn actions_of(kind: str) -> List<String> {
+    if kind == "auth" { return [String("retry"), String("sign_in"), String("switch")] }
+    if kind == "usage" { return [String("retry"), String("switch")] }
+    if kind == "context" { return [String("new"), String("retry")] }
+    if kind == "start" { return [String("retry"), String("sign_in"), String("switch")] }
+    if kind == "overloaded" or kind == "network" or kind == "timeout" { return [String("retry"), String("switch")] }
+    if kind == "refused" { return [String("retry"), String("switch"), String("new")] }
+    if kind == "limit" { return [String("retry"), String("new")] }
+    return [String("retry"), String("switch"), String("new")]
+}
+
+// Loom's `run_failed` card for a turn of `program`'s that ended `status`
+// (`failed` or `limit`) with `error`, answering the person's message `answering`
+// (or "" when nothing the person sent started it): `id`, `type`, `title` (its
+// one line), `kind`, `details` (what was said, for Details, with no stack),
+// `program`, `program_name`, `actions`, `answering` and `state`, `failed` until
+// it's tried again (`retried`).
+pub fn card(id: String, status: String, error: String, program: String, answering: String) -> Json {
+    let kind = kind_of(status.copy(), error.copy())
+    var actions = List<Json>()
+    for a in actions_of(kind) {
+        // Try again needs the person's message to send again.
+        if a == "retry" and answering.len() == 0 { continue }
+        actions.push(Json.Str(a.copy()))
+    }
+    let said = if error.trim().len() > 0 { details_of(error.copy()) } else { String("It ended without saying why.") }
+    return Obj.new().s("id", id).s("type", String("run_failed")).s("title", line_of(kind, program.copy(), error)).s("kind", String(kind)).s("details", said).s("program", program.copy()).s("program_name", brains.title(program)).j("actions", Json.Array(actions)).s("answering", answering).s("state", String("failed")).done()
+}
+
+// The card once Try again sent the message again: no buttons any more.
+pub fn retried(was: Json) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = was {
+        for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+    }
+    return o.s("state", String("retried")).j("actions", Json.Array(List<Json>())).done()
+}
+
+// What the chat's session is told with its next turn: its last one failed, and why.
+pub fn told(shown: Json) -> String {
+    let line = str_at(shown.copy(), "title") ?? String()
+    let said = first_line(str_at(shown, "details") ?? String())
+    let detail = if said.len() > 0 and said != line { " (it said: {said})" } else { String() }
+    return "[loom: Your last turn in this chat failed before you finished: {line}{detail} Your person saw that. What you did in it before it stopped may be done already: check before you do it again.]"
+}
+
+// What the program said, with stack frames and blank lines left out, cut to
+// DETAILS_MOST bytes.
+pub fn details_of(error: String) -> String {
+    var out = String()
+    for l in error.split("\n") {
+        let t = l.trim()
+        if t.len() == 0 or t.starts_with("at ") or t.starts_with("File \"") or t.starts_with("Traceback") { continue }
+        if out.len() > 0 { out.push('\n') }
+        out.push_str(t)
+        if out.len() >= DETAILS_MOST { break }
+    }
+    return cut(out, DETAILS_MOST)
+}
+
+fn first_line(text: String) -> String {
+    for l in text.split("\n") {
+        let t = l.trim()
+        if t.len() > 0 { return t.copy() }
+    }
+    return String()
+}
+
+// Whether a line reads as a program's error rather than words for a person.
+fn looks_technical(line: String) -> bool {
+    let marks: List<str> = ["\{", "\}", "Error:", "error:", "Exception", "errno", "stack", "0x", "::", "=>", "exit status", "json"]
+    for m in marks {
+        if line.contains(m) { return true }
+    }
+    return false
+}
+
+fn cut(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var out = String()
+    for r in text.runes() {
+        if out.len() >= most {
+            out.push_str("…")
+            break
+        }
+        out.push(r)
+    }
+    return out
+}
+
+@test
+fn failures_are_told_apart() {
+    assert(kind_of(String("failed"), String(#"API Error: 401 {"type":"authentication_error"}"#)) == "auth")
+    assert(kind_of(String("failed"), String("OAuth token has expired. Please run /login")) == "auth")
+    assert(kind_of(String("failed"), String("Claude AI usage limit reached|1764000000")) == "usage")
+    assert(kind_of(String("failed"), String("prompt is too long: 210000 tokens > 200000 maximum")) == "context")
+    assert(kind_of(String("failed"), String("API Error: 529 Overloaded")) == "overloaded")
+    assert(kind_of(String("failed"), String("Request timed out")) == "timeout")
+    assert(kind_of(String("failed"), String("connect ECONNREFUSED 127.0.0.1:443")) == "network")
+    assert(kind_of(String("failed"), String("The agent program stopped (exit status 1).")) == "stopped")
+    assert(kind_of(String("failed"), String("the instance restarted")) == "restarted")
+    assert(kind_of(String("failed"), String("The agent program didn't start: not found")) == "start")
+    assert(kind_of(String("limit"), String()) == "limit")
+    assert(kind_of(String("limit"), String("The tokens the owner shares for this agent program are used up today.")) == "usage")
+    assert(kind_of(String("failed"), String()) == "other")
+}
+
+@test
+fn the_line_is_plain() {
+    assert(line_of("auth", String("claude"), String()) == "Claude Code's sign-in ran out, so this reply stopped.")
+    // Loom's own reasons are kept; a program's error isn't.
+    assert(line_of("other", String("claude"), String("Its files are moving; try again in a moment.")) == "Its files are moving; try again in a moment.")
+    assert(line_of("other", String("codex"), String(#"Error: {"code":-32603}"#)) == "Codex stopped with an error.")
+    assert(line_of("other", String("codex"), String()) == "Codex stopped with an error.")
+}
+
+@test
+fn the_card_has_its_ways_on() {
+    let c = card(String("card_1"), String("failed"), String("OAuth token has expired.\n    at foo (x.js:1:2)\n"), String("claude"), String("msg_1"))
+    assert(str_at(c.copy(), "type") == some(String("run_failed")) and str_at(c.copy(), "state") == some(String("failed")))
+    assert(str_at(c.copy(), "details") == some(String("OAuth token has expired.")))
+    assert("{c}".contains(#""actions":["retry","sign_in","switch"]"#))
+    // Nothing to send again: no Try again.
+    let quiet = card(String("card_2"), String("failed"), String(), String("claude"), String())
+    assert("{quiet}".contains(#""actions":["switch","new"]"#) and str_at(quiet.copy(), "details") == some(String("It ended without saying why.")))
+    let again = retried(c)
+    assert(str_at(again.copy(), "state") == some(String("retried")) and "{again}".contains(#""actions":[]"#))
+    assert(told(again).contains("Claude Code's sign-in ran out") and told(quiet).starts_with("[loom: Your last turn"))
+}

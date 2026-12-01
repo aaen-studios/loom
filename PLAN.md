@@ -590,6 +590,15 @@ An email or a message an agent wants to send as the person goes on a draft card 
 - **A run that finds it signed out** says so in plain words: "Claude Code isn't signed in. Sign it in under Settings → Brains."
 - **Only the owner** signs the instance's brains in, picks their accounts and sees them; members' agents use their own logins in their sandboxes. An agent can pick an account or run the check, asking first, but never signs in: that's the person's.
 
+### When a turn fails
+
+- **A failed turn always says so in its chat** (LOO-508), where the reply would have been, whatever happened: the program erred, its sign-in or usage ran out, the chat got too long for the model, the provider was down, the program stopped or didn't start, the model declined, the turn hit its limit, or the instance restarted under it. Only a routine's quiet run and an agent looking back over its chat leave nothing, as they do when they go well.
+- **Loom's card** ends the reply: a red icon and why in one plain line ("Claude Code's sign-in ran out, so this reply stopped."), loom's own reasons as they are, and what the program said folded under **Details**, without stack traces. Its buttons fit the failure, the main one first: **Try again** sends the person's message to the agent again; **Sign in** opens the program under Brains; **Switch brain** opens the chat's brain picker; **New session** starts a new chat with the agent. Once it's tried again, the card is one quiet line. The iPhone has no Brains page or brain picker, so it shows Try again and New session.
+- **The sidebar's "Couldn't finish"** goes with the card: it shows for an agent whose turn failed while its chat wasn't open, and goes once the chat is opened or a later turn ends well.
+- **The agent hears of it**: its next turn in that chat starts with a line saying its last one failed and why, so it checks what it did before doing it again.
+- **The instance logs** each failed turn, with the run, the agent, the program, the chat and what the program said.
+- **A device call can't hold a turn for good**: one its device doesn't answer within 3 minutes (30 for installing loom on a host) fails, saying the device didn't answer, and the agent carries on.
+
 ### Usage limits
 
 - **The plan's limits, in the context card and under Brains.** Where a program reports how much of the person's plan is used, the context ring's card in the desktop chat's header shows it under Context while Show context is on, under a hairline, for the program the open chat runs on (in a group chat, the program of the member the ring is for): the program's icon and the plan's name ("Claude Max"), then a line for the session and one for the week, each a small ring with how much is used and when it resets ("42% · 15:30", or the day past a day: "78% · Mon"). The program's page under Brains shows the same over its settings: **Signed in** with the plan's name, then **Session** and **This week**, each a bar with how much is used and when it resets. Rings and bars are quiet, orange from 75% and red from 90%, and the words after them take the same colour once they warm. The sidebar shows none of it.

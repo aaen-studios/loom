@@ -24,6 +24,7 @@ mod popover;
 pub mod popup;
 mod rooms;
 pub mod routine_off;
+pub mod run_failed;
 pub mod spool_card;
 pub mod t3;
 pub mod vault;
@@ -2683,6 +2684,8 @@ pub enum CardBody {
     /// The engine an agent set up with voice_setup (loom's own card; `model/voice.rs`):
     /// its tile, its rows as set, and whether it waits for the person's key.
     VoiceSetup(Box<voice::Card>),
+    /// A turn that failed (loom's own card, at the end of its reply; `model/run_failed.rs`).
+    RunFailed(Box<run_failed::Failed>),
 }
 
 /// A field the person fills in on a card: what it's for, whether it's hidden as it's
@@ -2856,6 +2859,7 @@ impl Card {
             },
             "routine_off" => routine_off::body_of(v),
             "model_fallback" => model_fallback::body_of(v),
+            "run_failed" => run_failed::body_of(v),
             "member_backup" => member_backup::body_of(v),
             "draft" => draft_card::body_of(v),
             "spool_connect" => spool_card::body_of(v),
@@ -6993,6 +6997,8 @@ pub struct Model {
     /// Switch back and New chat, on the cards of chats on a fallback model
     /// (`model/model_fallback.rs`).
     fallback_ui: model_fallback::Pending,
+    /// Try again and Details, on failed replies' cards (`model/run_failed.rs`).
+    failed_ui: run_failed::Pending,
     /// Move back, on the cards of group chat members on their backup
     /// (`model/member_backup.rs`).
     member_ui: member_backup::Pending,
@@ -7975,6 +7981,8 @@ impl Model {
     fn select_keeping(&mut self, agent: Option<String>) {
         if let Some(a) = &agent {
             self.unread.remove(a);
+            // Its chat shows the failed reply's card, so the sidebar needn't say it (LOO-508).
+            self.failed.remove(a);
             // The "3 new" line goes above the first reply that came while the chat was
             // shut, and stays while it's open.
             if let Some(first) = self.first_unread.remove(a) {
@@ -8654,11 +8662,19 @@ impl Model {
                     let run = s(f, "run");
                     if let Some(r) = self.runs.iter().find(|r| r.id == run) {
                         let at = Instant::now();
-                        if s(f, "status") == "failed" {
-                            self.failed.insert(r.agent.clone(), at);
+                        let status = s(f, "status");
+                        if (status == "failed" || status == "limit") && !r.quiet {
+                            // The sidebar says Couldn't finish as the reply's card does,
+                            // unless the chat is in front, where the card is seen already;
+                            // a routine's quiet run leaves no card, so it doesn't either.
+                            if self.selected.as_deref() != Some(r.agent.as_str()) {
+                                self.failed.insert(r.agent.clone(), at);
+                            }
                         } else if !r.quiet {
                             // A routine's quiet run never showed working, so it doesn't snap.
                             self.finished.insert(r.agent.clone(), at);
+                            // A turn that ended well is past the one that failed (LOO-508).
+                            self.failed.remove(&r.agent);
                         }
                         // What streamed, for a reply that never comes as message.created,
                         // such as a quiet routine's.
@@ -9090,6 +9106,10 @@ impl Model {
         }
         // Switch back or New chat, on a chat's fallback card (src/model/model_fallback.rs).
         if self.take_fallback_answer(&id, f) {
+            return;
+        }
+        // Try again, on a failed reply's card (src/model/run_failed.rs).
+        if self.take_retry_answer(&id, f) {
             return;
         }
         // Move back, on a group chat member's backup card (src/model/member_backup.rs).
@@ -10481,6 +10501,7 @@ impl Model {
         self.line_cards(&mut out);
         self.routine_off_cards(&mut out);
         self.fallback_cards(&mut out);
+        self.failed_cards(&mut out);
         self.member_backup_cards(&mut out);
         self.draft_cards(&mut out);
         let conversation = self.conversation();
