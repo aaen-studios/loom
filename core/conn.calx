@@ -885,7 +885,7 @@ impl Conn {
     /// `core.unnotify` can take it back once it's read or answered. Gives whether it told one.
     fn notify(mut self, e: Json, cue: (String, String, String)?) -> bool {
         let kind = str_at(e.copy(), "kind") ?? String()
-        var n = Notice { kind: kind.copy(), about: String(), conversation: String(), quiet: false, kept: false, status: String(), at: 0, read: 0 }
+        var n = Notice { kind: kind.copy(), about: String(), conversation: String(), quiet: false, asked: false, kept: false, status: String(), at: 0, read: 0 }
         var title = String()
         var body = String()
         var agent_id = String()
@@ -912,6 +912,7 @@ impl Conn {
             agent_id = str_at(run.copy(), "agent") ?? String()
             n.conversation = str_at(run.copy(), "conversation") ?? String()
             n.quiet = quiet_run(run.copy())
+            n.asked = str_at(run.copy(), "asked_by") != none
             n.read = self.read_of(n.conversation.copy())
             let name = self.agent_name(agent_id.copy())
             if kind == "approval.needed" {

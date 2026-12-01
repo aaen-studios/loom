@@ -1,12 +1,13 @@
 module tests.protocol.asked
 
-// Another agent's thread with an agent (PLAN.md, "Agents talk to each other"):
-// message_agent keeps one conversation for the two, `asked_by` the agent that
-// asks, and it's never the other agent's chat. A routine that posts in that
-// agent's chat posts in the person's own chat with it, however new the thread
-// is, and after a restart too. A thread an older instance kept, before threads
-// said who asks, is marked as the asker's when the instance starts, and the
-// devices hear so, as a change.
+// An agent's message to another (PLAN.md, "Agents talk to each other"):
+// message_agent puts it in the other agent's chat with the person, on the person's
+// side with `from` the asking agent, and the answer there goes back as the tool's
+// result. It never cuts in: while the agent answers the person, it waits for that
+// turn to end, and what the person sends meanwhile goes first. The asking agent's
+// step says who it asked, where, and the answer. A thread an older instance kept
+// for two agents ("From Main") stays, marked as the asker's when the instance
+// starts, and the devices hear so, as a change.
 //
 //     calx tests/protocol/asked.calx
 import std.json.{Json}
@@ -25,14 +26,47 @@ fn reply_in(app: mut Session, conversation: String) -> String ! Error {
     }
 }
 
-fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+fn send(app: Session, conversation: String, cid: str, text: String) ! Error {
     try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+    try send(app, conversation.copy(), cid, text)
     return try reply_in(mut app, conversation)
 }
 
 fn agent(app: mut Session, id: str, name: str) -> String ! Error {
     let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).b("code_mode", false).done())
     return str_at(at(at(made, "value"), "agent"), "id") ?? String()
+}
+
+fn new_chat(app: mut Session, q: str, of: String) -> String ! Error {
+    let c = try app.cmd(q, "conversation.create", Obj.new().s("agent", of).done())
+    return str_at(at(c, "value"), "conversation") ?? String()
+}
+
+// The messages created in `conversation` so far, oldest first, as (role, from, text).
+fn said_in(app: Session, conversation: String) -> List<(String, String, String)> {
+    var out = List<(String, String, String)>()
+    for f in app.frames {
+        if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+        let m = at(f, "message")
+        if str_at(m.copy(), "conversation") != some(conversation.copy()) { continue }
+        out.push((str_at(m.copy(), "role") ?? String(), str_at(m.copy(), "from") ?? String(), reply_text(m)))
+    }
+    return out
+}
+
+// The `asked` of the newest tool.updated that has one, with a `status` when `answered`.
+fn asked_mark(app: Session, answered: bool) -> Json {
+    var found = Json.Null
+    for f in app.frames {
+        if str_at(f.copy(), "kind") != some(String("tool.updated")) { continue }
+        let a = at(f, "asked")
+        if a == Json.Null or (answered and str_at(a.copy(), "status") == none) { continue }
+        found = a
+    }
+    return found
 }
 
 // Runs routine `routine` by hand, and gives the conversation what it posts lands in.
@@ -46,39 +80,60 @@ fn posted_in(app: mut Session, q: str, routine: String) -> String ! Error {
 }
 
 // Before the restart: gives the event to go on from, the routine, the person's
-// chat with Helper and Main's thread with it.
+// chat with Helper and the thread an older instance kept for Main and Helper.
 fn before(i: Instance) -> (i64, String, String, String) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let main_id = try agent(mut app, "q_1", "Main")
     let helper_id = try agent(mut app, "q_2", "Helper")
-    // The person's chat with Helper, which has their history.
-    let c = try app.cmd("q_3", "conversation.create", Obj.new().s("agent", helper_id.copy()).done())
-    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    // A conversation of Helper's that becomes the old thread, and then the
+    // person's chat with Helper, which has their history.
+    let thread_id = try new_chat(mut app, "q_3", helper_id.copy())
+    let chat = try new_chat(mut app, "q_4", helper_id.copy())
     try check(try say(mut app, chat.copy(), "m_1", String("hello")) == "hello", "the person talks with Helper")
-    let m = try app.cmd("q_4", "conversation.create", Obj.new().s("agent", main_id.copy()).done())
-    let mains = str_at(at(m, "value"), "conversation") ?? String()
-    let handed = try say(mut app, mains.copy(), "m_2", String(#"/mcp message_agent {"agent":"Helper","text":"hi from main"}"#))
-    try check(handed == "message_agent: hi from main", "Main messages Helper")
-    var thread = Json.Null
-    for f in app.frames {
-        if str_at(f.copy(), "kind") == some(String("conversation.created")) and str_at(at(f.copy(), "conversation"), "title") == some(String("From Main")) { thread = at(f.copy(), "conversation") }
-    }
-    let thread_id = str_at(thread.copy(), "id") ?? String()
-    try check(str_at(thread.copy(), "asked_by") == some(main_id.copy()) and str_at(thread, "agent") == some(helper_id.copy()) and thread_id != chat, "in a thread of their own, newer than the person's chat, which says Main asks")
-    _ = try say(mut app, mains.copy(), "m_3", String(#"/mcp message_agent {"agent":"Helper","text":"again"}"#))
+    let mains = try new_chat(mut app, "q_5", main_id.copy())
+
+    // Into Helper's chat with the person, from Main, answered there.
+    let handed = try say(mut app, mains.copy(), "m_2", String(#"/mcpstep message_agent {"agent":"Helper","text":"hi from main"}"#))
+    try check(handed == "message_agent: hi from main", "Main messages Helper, and reads its answer")
+    let there = said_in(app, chat.copy())
+    try check(there.len() == 4, "both in Helper's chat with the person")
+    let (role, from, text) = there[2].copy()
+    try check(role == "person" and from == main_id and text == "hi from main", "Main's message is on the person's side, from Main")
+    let (answer_role, _, answer) = there[3].copy()
+    try check(answer_role == "agent" and answer == "hi from main", "and Helper answers it there")
     var made = 0
     for f in app.frames {
         if str_at(f.copy(), "kind") == some(String("conversation.created")) and str_at(at(f.copy(), "conversation"), "title") == some(String("From Main")) { made += 1 }
     }
-    try check(made == 1, "the next message goes to the same thread")
+    try check(made == 0, "no thread of their own is made")
+
+    // Main's step says who it asked, where, and the answer.
+    let mark = asked_mark(app, true)
+    try check(str_at(mark.copy(), "agent") == some(helper_id.copy()) and str_at(mark.copy(), "conversation") == some(chat.copy()) and str_at(mark.copy(), "text") == some(String("hi from main")), "Main's step says it asked Helper, in Helper's chat")
+    try check(str_at(mark.copy(), "status") == some(String("done")) and str_at(at(mark.copy(), "reply"), "text") == some(String("hi from main")) and str_at(mark, "message") != none, "and gives the answer")
+
+    // While Helper answers the person, Main's message waits for that turn to end.
+    try send(app, chat.copy(), "m_3", String("/sleep 1500\nslow one"))
+    _ = try app.until("event", "run.started")
+    let waited = try say(mut app, mains.copy(), "m_4", String(#"/mcp message_agent {"agent":"Helper","text":"after you"}"#))
+    try check(waited == "message_agent: after you", "Main's message waits, and is answered")
+    let order = said_in(app, chat.copy())
+    var texts = List<String>()
+    for (_, _, t) in order { texts.push(t.copy()) }
+    let slow = texts.position(|t| t == "slow one") ?? 0
+    let after = texts.position(|t| t == "after you") ?? 0
+    try check(slow > 0 and after > slow, "after the person's turn ended")
+
     let put = try app.cmd("q_6", "routine.put", Obj.new().s("name", String("Pulse")).s("agent", String("Helper")).s("prompt", String(#"/mcp routine_post {"text": "pulse"}"#)).b("on", false).j("schedule", Obj.new().i("every", 60).done()).done())
     let routine = str_at(at(at(put, "value"), "routine"), "id") ?? String()
-    try check(try posted_in(mut app, "q_7", routine.copy()) == chat, "a routine posting in Helper's chat posts in the person's chat, not Main's thread")
+    try check(try posted_in(mut app, "q_7", routine.copy()) == chat, "a routine posting in Helper's chat posts in the person's chat")
     let seq = app.seq
     app.close()
-    // As an older instance kept it: a thread that doesn't say who asks.
+    // As an older instance kept it: Main's thread with Helper, which doesn't say who asks.
     let db = try Database.open("{i.data}/loom.db")
-    _ = try db.execute(String("DELETE FROM asks WHERE conversation = ?"), [Value.Text(thread_id.copy())])
+    let row = try db.query_one(String("SELECT user FROM conversations WHERE id = ?"), [Value.Text(thread_id.copy())])
+    let user = if let r = row { match r[0].copy() { Value.Text(u) => u, _ => String() } } else { String() }
+    _ = try db.execute(String("INSERT INTO meta (key, value) VALUES (?, ?)"), [Value.Text("talk:{user}:{main_id}:{helper_id}"), Value.Text(thread_id.copy())])
     return (seq, routine, chat, thread_id)
 }
 
@@ -87,7 +142,7 @@ fn after_restart(i: Instance, seq: i64, routine: String, chat: String, thread: S
     // It comes with the events the device missed, which may have come already.
     var changed = Json.Null
     for f in app.frames {
-        if str_at(f.copy(), "kind") == some(String("conversation.updated")) { changed = f.copy() }
+        if str_at(f.copy(), "kind") == some(String("conversation.updated")) and str_at(at(f.copy(), "conversation"), "asked_by") != none { changed = f.copy() }
     }
     if changed == Json.Null { changed = try app.until("event", "conversation.updated") }
     try check(str_at(at(changed.copy(), "conversation"), "id") == some(thread.copy()) and str_at(at(changed, "conversation"), "asked_by") != none, "a thread an older instance kept is marked as the asker's when it starts, and the devices hear so")

@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation, at);
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS calls (call TEXT PRIMARY KEY, run TEXT NOT NULL, title TEXT, status TEXT, block INTEGER, parent TEXT, at INTEGER, name TEXT, doing TEXT, did TEXT, said INTEGER, icon TEXT);
+CREATE TABLE IF NOT EXISTS calls (call TEXT PRIMARY KEY, run TEXT NOT NULL, title TEXT, status TEXT, block INTEGER, parent TEXT, at INTEGER, name TEXT, doing TEXT, did TEXT, said INTEGER, icon TEXT, asked TEXT);
 CREATE INDEX IF NOT EXISTS calls_by_run ON calls (run);
 CREATE TABLE IF NOT EXISTS approvals (call TEXT PRIMARY KEY, run TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -56,8 +56,8 @@ const RUNS: str = "SELECT json FROM runs ORDER BY rowid"
 // apps ask again at every tool event. A call with no block (from an instance before
 // tool.started gave one), no parent (the agent's own) or no words (from an instance
 // before it gave them) has none in its JSON.
-const TOOLS_FOR: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon)) FROM calls WHERE call IN (SELECT value FROM json_each(?)) OR run IN (SELECT value FROM json_each(?)) ORDER BY rowid"
-const TOOLS: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon)) FROM calls ORDER BY rowid"
+const TOOLS_FOR: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon, 'asked', json(asked))) FROM calls WHERE call IN (SELECT value FROM json_each(?)) OR run IN (SELECT value FROM json_each(?)) ORDER BY rowid"
+const TOOLS: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon, 'asked', json(asked))) FROM calls ORDER BY rowid"
 
 // A cache from before calls and the conversations' agent column: what it had is moved over.
 const FROM_TOOLS: str = #"
@@ -83,6 +83,8 @@ const PARENT_COLUMN: str = "ALTER TABLE calls ADD COLUMN parent TEXT;"
 const WORDS_COLUMNS: str = "ALTER TABLE calls ADD COLUMN name TEXT; ALTER TABLE calls ADD COLUMN doing TEXT; ALTER TABLE calls ADD COLUMN did TEXT; ALTER TABLE calls ADD COLUMN said INTEGER;"
 // A cache from before calls kept their kind of step, for its icon.
 const ICON_COLUMN: str = "ALTER TABLE calls ADD COLUMN icon TEXT;"
+// A cache from before calls kept who an agent asked with message_agent, and its answer.
+const ASKED_COLUMN: str = "ALTER TABLE calls ADD COLUMN asked TEXT;"
 // A cache from before calls kept when they started: what's there counts from now, so
 // it goes CALLS_KEPT_MS after the update, not at once.
 const CALLS_AT_COLUMN: str = #"
@@ -164,6 +166,14 @@ fn said_of(e: Json) -> Value {
     return Value.Null
 }
 
+// A message_agent call's `asked`, as JSON text: who it asked, where, and once it's
+// answered, the answer. The newest says all of it.
+fn asked_of(e: Json) -> Value {
+    let a = at(e, "asked")
+    if a == Json.Null { return Value.Null }
+    return Value.Text("{a}")
+}
+
 // Whether a conversation may be its agent's chat, rather than a task's, a side
 // question's, a branch's, a routine's, another agent's (`asked_by`) or a thread an
 // agent made (`made_by`): 1 or 0. Of those, the chat is the one marked `main`.
@@ -232,6 +242,9 @@ impl Cache {
         }
         if try db.query_one(String("SELECT 1 FROM pragma_table_info('calls') WHERE name = 'icon'"), List<Value>()) == none {
             try db.execute_script(String(ICON_COLUMN))
+        }
+        if try db.query_one(String("SELECT 1 FROM pragma_table_info('calls') WHERE name = 'asked'"), List<Value>()) == none {
+            try db.execute_script(String(ASKED_COLUMN))
         }
         if try db.query_one(String("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'partial'"), List<Value>()) == none {
             try db.execute_script(String(PARTIAL_COLUMN))
@@ -469,7 +482,7 @@ impl Cache {
         } else if kind == "tool.updated" or kind == "tool.finished" {
             // Only what changed, set in place: no stored JSON read, merged and written back.
             let call = str_at(e, "call") ?? String()
-            _ = try self.db.execute(String("UPDATE calls SET title = coalesce(?, title), status = coalesce(?, status), name = coalesce(?, name), doing = coalesce(?, doing), did = coalesce(?, did), said = coalesce(?, said), icon = coalesce(?, icon) WHERE call = ?"), [maybe(str_at(e, "title")), maybe(str_at(e, "status")), maybe(str_at(e, "name")), maybe(str_at(e, "doing")), maybe(str_at(e, "did")), said_of(e), maybe(str_at(e, "icon")), t(call)])
+            _ = try self.db.execute(String("UPDATE calls SET title = coalesce(?, title), status = coalesce(?, status), name = coalesce(?, name), doing = coalesce(?, doing), did = coalesce(?, did), said = coalesce(?, said), icon = coalesce(?, icon), asked = coalesce(?, asked) WHERE call = ?"), [maybe(str_at(e, "title")), maybe(str_at(e, "status")), maybe(str_at(e, "name")), maybe(str_at(e, "doing")), maybe(str_at(e, "did")), said_of(e), maybe(str_at(e, "icon")), asked_of(e), t(call)])
         } else if kind == "approval.needed" {
             let call = str_at(e, "call") ?? String()
             let run = str_at(e, "run") ?? String()

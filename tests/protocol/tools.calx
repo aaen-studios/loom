@@ -67,15 +67,15 @@ fn run(i: Instance) ! Error {
 
     let handed = try say(mut app, conversation.copy(), "m_3", String(#"/mcp message_agent {"agent":"helper","text":"hello from main"}"#))
     try check(handed == "message_agent: hello from main", "message_agent gives the other agent's reply")
-    let made = last(app, "conversation.created")
-    try check(str_at(at(made, "conversation"), "title") == some(String("From Main")), "in a conversation of its own")
+    let made = at(last(app, "conversation.created"), "conversation")
+    try check(bool_at(made.copy(), "main") == some(true) and str_at(made, "asked_by") == none, "in Helper's chat with the person, made for it as it had none")
     let again = try say(mut app, conversation.copy(), "m_4", String(#"/mcp message_agent {"agent":"Helper","text":"again"}"#))
-    try check(again == "message_agent: again" and str_at(at(last(app, "conversation.created"), "conversation"), "title") == some(String("From Main")), "and the next message goes to the same one")
+    try check(again == "message_agent: again", "and the next message goes there too")
     var conversations: usize = 0
     for f in app.frames {
         if str_at(f, "kind") == some(String("conversation.created")) { conversations += 1 }
     }
-    try check(conversations == 2, "the two keep one conversation")
+    try check(conversations == 2, "with no conversation of their own")
     let self_talk = try say(mut app, conversation.copy(), "m_5", String(#"/mcp message_agent {"agent":"Main","text":"hi"}"#))
     try check(self_talk.starts_with("message_agent failed"), "an agent can't message itself")
 
@@ -124,7 +124,7 @@ fn run(i: Instance) ! Error {
     let second = try say(mut app, fresh.copy(), "m_12", String("/context"))
     try check(second == "no context", "and isn't told again while it's the same")
     let relayed = try say(mut app, fresh.copy(), "m_13", String(#"/mcp message_agent {"agent":"Third","text":"/context"}"#))
-    try check(relayed.contains("Main, another of the person's agents") and relayed.contains("never the person's approval"), "an agent hears when a message comes from another agent")
+    try check(relayed.contains("Main, another of your person's agents, not your person") and relayed.contains("in your chat with your person") and relayed.contains("never your person's approval"), "an agent hears when a message comes from another agent")
 
     // --- Skills ---
     let saved = try say(mut app, fresh.copy(), "m_14", String(#"/mcp save_skill {"name":"release-notes","description":"Writing release notes.","body":"Keep them short."}"#))
