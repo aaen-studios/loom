@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The agents and group chats, as the desktop's sidebar lists them (PLAN.md, "The
 /// sidebar"): the pinned agents as tiles, who's waiting on the person, then one list of
@@ -41,6 +42,17 @@ struct AgentsView: View {
                         .onMove { from, to in
                             guard let f = from.first, let moved = model.rowDrop(from: f, to: to) else { return }
                             for c in model.drop(moved.0, moved.1) { session.send(c) }
+                        }
+                        // A folder, long pressed and dragged by its name, lands here whole.
+                        .onInsert(of: [.text]) { index, providers in
+                            _ = providers.first?.loadObject(ofClass: NSString.self) { got, _ in
+                                guard let s = got as? String, s.hasPrefix("folder:") else { return }
+                                let folder = String(s.dropFirst(7))
+                                Task { @MainActor in
+                                    guard let to = model.folderDrop(folder, at: index), let c = model.dropFolder(folder, to) else { return }
+                                    session.send(c)
+                                }
+                            }
                         }
                     newRow
                 }
@@ -229,7 +241,8 @@ struct AgentsView: View {
     }
 
     /// A folder's name in the list, which a tap opens and shuts, and a long press renames
-    /// or deletes. It stays where it is; what's moved goes in and out under it.
+    /// or deletes, or with a drag, lifts the folder with what's in it to a new place.
+    /// What's moved goes in and out under it.
     private func folderHead(_ id: String, _ name: String, _ collapsed: Bool) -> some View {
         let model = session.model
         return Button {
@@ -244,6 +257,9 @@ struct AgentsView: View {
         .listRowSeparator(.hidden)
         .listRowInsets(Self.insets)
         .moveDisabled(true)
+        .draggable("folder:" + id) {
+            FolderCard(name: name, items: model.sideSections.first { $0.part.folder == id }?.items ?? [])
+        }
         .contextMenu {
             newItems
             Divider()
@@ -460,6 +476,31 @@ private struct GroupHead: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(open == nil ? [.isHeader] : [.isHeader, .isButton])
+    }
+}
+
+/// A folder lifted to move: its name over its rows, as one card.
+private struct FolderCard: View {
+    @Environment(Session.self) private var session
+    var name: String
+    var items: [SideItem]
+
+    var body: some View {
+        let model = session.model
+        VStack(alignment: .leading, spacing: 0) {
+            GroupHead(title: name, open: true)
+                .padding(.top, Tokens.Space.m)
+                .padding(.bottom, Tokens.Space.xs)
+            ForEach(items, id: \.id) { it in
+                switch it {
+                case .agent(let id): if let a = model.agent(id) { AgentRow(agent: a) }
+                case .room(let id): if let r = model.roomNamed(id) { RoomRow(room: r) }
+                }
+            }
+        }
+        .padding(.horizontal, Tokens.PhoneSpace.gutter)
+        .frame(width: 320, alignment: .leading)
+        .background(P.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.card))
     }
 }
 

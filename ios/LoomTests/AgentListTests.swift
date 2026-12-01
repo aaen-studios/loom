@@ -27,7 +27,7 @@ import Testing
             ["kind": "list", "items": [["kind": "room", "id": "c_6", "name": "Daily"], ["kind": "agent", "id": "a_1"]]],
             ["kind": "group", "id": "g_1", "name": "Home", "collapsed": false, "items": [["kind": "agent", "id": "a_4"]]],
             ["kind": "hidden", "agents": ["a_3"]],
-            ["kind": "order", "items": ["c_6", "a_2", "a_1", "a_4", "a_3"]],
+            ["kind": "order", "items": ["c_6", "a_2", "a_1", "g_1", "a_4", "a_3"]],
         ]))
         return m
     }
@@ -42,7 +42,7 @@ import Testing
         #expect(SideSection(["kind": "rooms", "rooms": [], "agents": []]) == nil)
         #expect(SideSection(["kind": "order", "items": ["a_4"]]) == nil)
         let m = grouped()
-        #expect(m.sideOrder == ["c_6", "a_2", "a_1", "a_4", "a_3"])
+        #expect(m.sideOrder == ["c_6", "a_2", "a_1", "g_1", "a_4", "a_3"])
         // Agents and group chats in one list, with the folder in it.
         #expect(m.listRows == [.item(.room("c_6")), .item(.agent("a_1")), .folder(id: "g_1", name: "Home", collapsed: false), .item(.agent("a_4"))])
         #expect(m.folders.map(\.name) == ["Home"])
@@ -74,8 +74,8 @@ import Testing
         #expect(up.1 == .before("c_6"))
         let f = m.drop(up.0, up.1)
         #expect(f.map { $0["name"] } == ["sidebar.order"])
-        #expect(f[0]["args"] == ["items": ["a_1", "c_6", "a_2", "a_4", "a_3"]])
-        #expect(m.sideOrder == ["a_1", "c_6", "a_2", "a_4", "a_3"])
+        #expect(f[0]["args"] == ["items": ["a_1", "c_6", "a_2", "g_1", "a_4", "a_3"]])
+        #expect(m.sideOrder == ["a_1", "c_6", "a_2", "g_1", "a_4", "a_3"])
         #expect(m.listRows.prefix(2) == [.item(.agent("a_1")), .item(.room("c_6"))])
         // The same place again: nothing to tell.
         #expect(m.drop("a_1", .before("c_6")).isEmpty)
@@ -90,13 +90,36 @@ import Testing
         let f = m.drop(down.0, down.1)
         #expect(f.map { $0["name"] } == ["room.update", "sidebar.order"])
         #expect(f[0]["args"] == ["conversation": "c_6", "group": "g_1"])
-        #expect(f[1]["args"] == ["items": ["a_2", "a_1", "a_4", "c_6", "a_3"]])
+        #expect(f[1]["args"] == ["items": ["a_2", "a_1", "g_1", "a_4", "c_6", "a_3"]])
         #expect(m.folderOf("c_6") == "g_1")
         // And onto the folder's name: last in it.
         let g = m.drop("a_1", .folder("g_1"))
         #expect(g[0]["args"] == ["agent": "a_1", "group": "g_1"])
         #expect(m.listRows == [.folder(id: "g_1", name: "Home", collapsed: false), .item(.agent("a_4")), .item(.room("c_6")), .item(.agent("a_1"))])
         #expect(m.agent("a_1")?.group == "g_1")
+    }
+
+    @Test func aFolderDraggedByItsNameGoesAnywhereInTheListWithWhatIsInIt() throws {
+        let m = grouped()
+        // Home, let go over Daily, at the top.
+        let up = try #require(m.folderDrop("g_1", at: 0))
+        #expect(up == .before("c_6"))
+        let f = try #require(m.dropFolder("g_1", up))
+        #expect(f["name"] == "sidebar.order")
+        #expect(f["args"] == ["items": ["g_1", "c_6", "a_2", "a_1", "a_4", "a_3"]])
+        #expect(m.listRows == [.folder(id: "g_1", name: "Home", collapsed: false), .item(.agent("a_4")), .item(.room("c_6")), .item(.agent("a_1"))])
+        // Then between Daily and Builder.
+        let mid = try #require(m.folderDrop("g_1", at: 3))
+        #expect(mid == .before("a_1"))
+        let g = try #require(m.dropFolder("g_1", mid))
+        #expect(g["args"] == ["items": ["c_6", "g_1", "a_2", "a_1", "a_4", "a_3"]])
+        #expect(m.listRows == [.item(.room("c_6")), .folder(id: "g_1", name: "Home", collapsed: false), .item(.agent("a_4")), .item(.agent("a_1"))])
+        // Its own place, or in a folder: nowhere.
+        #expect(m.folderDrop("g_1", at: 1) == nil)
+        #expect(m.folderDrop("g_1", at: 2) == nil)
+        #expect(m.folderDrop("g_1", at: 3) == nil)
+        #expect(m.dropFolder("g_1", .folder("g_1")) == nil)
+        #expect(m.dropFolder("g_1", .after("a_4")) == nil)
     }
 
     @Test func whoWaitsAndTheHiddenDontMove() {
