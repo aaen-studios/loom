@@ -55,10 +55,25 @@ pub fn bind_app_keys(cx: &mut App) {
 /// The key context of the composer and every field (GPUI Kit's `Input`).
 pub(super) const INPUT_KEYS: &str = "Input";
 
-/// The quick switcher while it's open: the row that's lit.
-#[derive(Clone, Copy, Debug, Default)]
+/// The quick switcher while it's open: the row that's lit, by where it goes, so the
+/// light stays on it as rows come and go around it. None is the first row.
+#[derive(Clone, Debug, Default)]
 pub(super) struct Switcher {
-    pub lit: usize,
+    pub lit: Option<Jump>,
+}
+
+/// The place in the switcher's list of the row at `at` among its rows: each group's
+/// title is a child of the list before its rows, and "Nothing found" before the search
+/// over every chat when there are no groups.
+fn switch_child(sections: &[crate::model::switcher::Section], at: usize) -> usize {
+    let mut rows = 0;
+    for (g, sec) in sections.iter().enumerate() {
+        if at < rows + sec.rows.len() {
+            return at + g + 1;
+        }
+        rows += sec.rows.len();
+    }
+    at + sections.len().max(1)
 }
 
 /// A key in the switcher's search.
@@ -217,7 +232,7 @@ impl Loom {
     /// are asked for once typing pauses.
     pub(super) fn switch_typed(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.switcher.as_mut() {
-            s.lit = 0;
+            s.lit = None;
         }
         self.switch_scroll.scroll_to_item(0);
         let query = self.switch_in.read(cx).value().to_string();
@@ -252,36 +267,37 @@ impl Loom {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut s) = self.switcher else {
+        let Some(lit) = self.switcher.as_ref().map(|s| s.lit.clone()) else {
             return;
         };
         cx.stop_propagation();
         let query = self.switch_in.read(cx).value().to_string();
         let jumps = self.model.switcher_jumps(&query);
         let n = jumps.len();
+        let at = Model::lit_place(&jumps, lit.as_ref());
         match key {
-            SwitchKey::Shut => {
-                self.close_switcher(window, cx);
-                return;
-            }
+            SwitchKey::Shut => self.close_switcher(window, cx),
             SwitchKey::Up | SwitchKey::Down if n > 0 => {
-                s.lit = if key == SwitchKey::Down {
-                    (s.lit + 1) % n
+                let to = if key == SwitchKey::Down {
+                    (at + 1) % n
                 } else {
-                    (s.lit + n - 1) % n
+                    (at + n - 1) % n
                 };
-                self.switch_scroll.scroll_to_item(s.lit);
+                let sections = self.model.switcher(&query);
+                self.switch_scroll
+                    .scroll_to_item(switch_child(&sections, to));
+                self.switcher = Some(Switcher {
+                    lit: jumps.get(to).cloned(),
+                });
+                cx.notify();
             }
             SwitchKey::Take => {
-                if let Some(j) = jumps.get(s.lit.min(n.saturating_sub(1))).cloned() {
+                if let Some(j) = jumps.get(at).cloned() {
                     self.take_jump(j, window, cx);
                 }
-                return;
             }
             _ => {}
         }
-        self.switcher = Some(s);
-        cx.notify();
     }
 
     /// Goes where a row of the switcher goes, and shuts it.
@@ -418,14 +434,14 @@ impl Loom {
     /// The quick switcher (render A): the search at its top, then Agents, Chats and
     /// Messages, and "Search every chat for “…”" last; its foot says the keys.
     pub(super) fn switcher_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let s = self.switcher?;
+        let s = self.switcher.clone()?;
         let p = self.p;
         let query = self.switch_in.read(cx).value().to_string();
         let q = query.trim().to_string();
         let sections = self.model.switcher(&query);
-        let total: usize =
-            sections.iter().map(|s| s.rows.len()).sum::<usize>() + usize::from(!q.is_empty());
-        let lit = s.lit.min(total.saturating_sub(1));
+        // Worked out from the rows drawn now, every frame, so the light is never on a
+        // row from what was typed before.
+        let lit = Model::lit_place(&self.model.switcher_jumps(&query), s.lit.as_ref());
         let wh = window.viewport_size().height.as_f32();
         let mut list = div()
             .id("switcher-list")
@@ -472,29 +488,34 @@ impl Loom {
             };
             let i = at;
             list = list.child(
-                self.switch_frame(SharedString::from("switch-all"), i == lit)
-                    .mt(px(space::XS))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.take_jump(Jump::SearchAll, window, cx)
-                    }))
-                    .child(
-                        div()
-                            .w(px(20.0))
-                            .flex_none()
-                            .flex()
-                            .justify_center()
-                            .text_color(p.ink_3)
-                            .child(Icon::new(IconName::Search).small()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(p.ink_2)
-                            .child(format!("Search every chat for “{q}”")),
-                    )
-                    .child(self.keys_label(search.into())),
+                self.switch_frame(
+                    SharedString::from("switch-all"),
+                    Jump::SearchAll,
+                    i == lit,
+                    cx,
+                )
+                .mt(px(space::XS))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.take_jump(Jump::SearchAll, window, cx)
+                }))
+                .child(
+                    div()
+                        .w(px(20.0))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .text_color(p.ink_3)
+                        .child(Icon::new(IconName::Search).small()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.ink_2)
+                        .child(format!("Search every chat for “{q}”")),
+                )
+                .child(self.keys_label(search.into())),
             );
         }
         let foot = div()
@@ -532,8 +553,16 @@ impl Loom {
         Some(self.keys_scrim((wh * 0.16).max(space::XXL), card))
     }
 
-    /// A row's frame in the switcher or the list, lit or not.
-    fn switch_frame(&self, id: SharedString, lit: bool) -> Stateful<Div> {
+    /// A row's frame in the switcher, lit or not. There's one light, which the arrows
+    /// and the pointer both move, at once and without a fade: moving the pointer onto a
+    /// row lights it, and a pointer resting where the rows change under it lights none.
+    fn switch_frame(
+        &self,
+        id: SharedString,
+        jump: Jump,
+        lit: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let p = self.p;
         div()
             .id(id)
@@ -547,7 +576,14 @@ impl Loom {
             .text_size(px(size::BODY))
             .cursor_pointer()
             .when(lit, |d| d.bg(p.active))
-            .when(!lit, |d| d.soft_hover(transparent_black(), p.hover, None))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if let Some(s) = this.switcher.as_mut() {
+                    if s.lit.as_ref() != Some(&jump) {
+                        s.lit = Some(jump.clone());
+                        cx.notify();
+                    }
+                }
+            }))
     }
 
     fn switcher_row(
@@ -585,7 +621,12 @@ impl Loom {
         let when = (row.at > 0).then(|| model::ago(now - row.at));
         let jump = row.jump.clone();
         let base = self
-            .switch_frame(SharedString::from(format!("switch-{i}")), lit)
+            .switch_frame(
+                SharedString::from(format!("switch-{i}")),
+                row.jump.clone(),
+                lit,
+                cx,
+            )
             .aria_label(row.title.clone())
             .on_click(
                 cx.listener(move |this, _, window, cx| this.take_jump(jump.clone(), window, cx)),

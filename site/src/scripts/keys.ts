@@ -164,6 +164,14 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				row.append(el('span', 'sw-title grow', r.title), el('span', 'sw-keys', r.line));
 			}
 			row.addEventListener('click', () => take(r));
+			// One light, which the pointer moves as the arrows do, without scrolling.
+			row.addEventListener('mousemove', () => {
+				const k = rows.indexOf(r);
+				if (k !== lit) {
+					lit = k;
+					rows.forEach((x, j) => x.el!.classList.toggle('lit', j === lit));
+				}
+			});
 			r.el = row;
 			swList.append(row);
 		}
