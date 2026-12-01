@@ -1841,6 +1841,17 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: color-mix(in srgb, var(--tint) 7%, var(--bubble));
 		overflow-wrap: anywhere;
 	}
+	/* A table or a code block takes the column's width, as the app's does, its words
+	   wrapping only between them, and a table too wide for it scrolls sideways. */
+	.bubble:has(table, pre) {
+		width: 94%;
+		max-width: 94%;
+		overflow-wrap: normal;
+	}
+	.bubble :global(table) {
+		display: block;
+		overflow-x: auto;
+	}
 	@media (prefers-color-scheme: dark) {
 		:root:not([data-theme='light']) .bubble {
 			background: color-mix(in srgb, var(--tint) 12%, var(--bubble));

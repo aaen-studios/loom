@@ -5512,6 +5512,16 @@ pub fn folds(came: Came, flipped: bool, found: bool) -> bool {
     !found && ((came == Came::Before) != flipped)
 }
 
+/// Whether words hold something wide, a Markdown table or a fenced code block, so the
+/// bubble they're in takes the chat column's width rather than hugging its words, and
+/// the table or code isn't squeezed into a narrow column (LOO-534).
+pub fn wide_words(md: &str) -> bool {
+    md.lines().any(|l| {
+        let t = l.trim_start();
+        t.starts_with("```") || t.starts_with("~~~")
+    }) || pieces(md).iter().any(|p| matches!(p, Piece::Table { .. }))
+}
+
 /// A reply's words in pieces: each Markdown table (a header, its divider and the rows
 /// under them) on its own, outside code blocks, with its cells as plain words; and the
 /// words between them. One piece, the words, when there's no table.
@@ -13154,6 +13164,22 @@ mod tests {
             (&f["name"], &f["args"]["message"]),
             (&json!("message.delete"), &json!("m1"))
         );
+    }
+
+    #[test]
+    fn a_table_or_code_makes_a_bubble_take_the_column() {
+        // Trygve's message, which stayed a narrow bubble with its words broken letter by
+        // letter (LOO-534).
+        let trygve = "| | |\n|---|---|\n| From your devices (over Tailscale) | 443 (HTTPS). Just use `https://trygveserver.tail47a1b2.ts.net` |\n| T3 itself, inside the server | 3773, on `127.0.0.1` (localhost) only |";
+        assert!(wide_words(trygve));
+        // As the person bubble has it, each line break kept.
+        assert!(wide_words(&trygve.replace('\n', "  \n")));
+        assert!(wide_words(
+            "Run this:\n\n```\ncurl -fsSL https://example.com\n```"
+        ));
+        assert!(!wide_words("Just words, with a | pipe and `code`."));
+        // A table written inside a code block is the code block's.
+        assert!(wide_words("```\n| a | b |\n|---|---|\n```"));
     }
 
     #[test]
