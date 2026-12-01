@@ -69,6 +69,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 }
             }
         }
+        // `-failed` adds a turn of the Builder's that failed, for screenshots of its card.
+        if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
         queue.async { [self] in
             if self.signedIn {
                 connect()
@@ -1207,6 +1209,18 @@ enum Sample {
     /// `-steps`' turn in the Builder's chat: a step of each kind in the agent's own words,
     /// with its answer once it's done. While `working`, the reply isn't stored yet: the
     /// chat draws it from its run's calls, still on the last.
+    /// A turn of the Builder's that failed, for `-failed`: loom's run_failed card where its
+    /// reply would be (RunFailed.swift).
+    static let failedTurn: [JSON] = [
+        ["id": "msg_failed_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187200000,
+         "blocks": [["kind": "text", "text": "Open Composio on my PC"]]],
+        ["id": "msg_failed", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_failed", "at": 1795187205000, "status": "failed",
+         "blocks": [["kind": "card", "card": ["id": "run_failed", "type": "run_failed", "title": "Claude Code's sign-in ran out, so this reply stopped.",
+                                              "kind": "auth", "details": "API Error: 401 authentication_error: OAuth token has expired. Please run /login.",
+                                              "program": "claude", "program_name": "Claude Code", "actions": ["retry", "sign_in", "switch"],
+                                              "answering": "msg_failed_ask", "state": "failed"]]]],
+    ]
+
     static func stepsTurn(working: Bool) -> [JSON] {
         let ask: JSON = ["id": "msg_70", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187140000,
                          "blocks": [["kind": "text", "text": "The flashcards app breaks on the train. Can you make it work offline?"]]]
