@@ -817,6 +817,13 @@ pub struct Loom {
     /// On the Brains page: none for the first, `Some(None)` for the ACP Registry, and
     /// `Some(Some(name))` for the program picked.
     program_open: Option<Option<String>>,
+    /// On the Brains page, the brain whose Advanced is open, and the one whose API key
+    /// field is.
+    brain_advanced: Option<String>,
+    api_key_for: Option<String>,
+    api_key_in: Entity<InputState>,
+    /// The code a sign-in page gave, where the instance is on a server.
+    sign_in_code_in: Entity<InputState>,
     /// The open program's setting to add, its name and value: its own, not the Secrets
     /// page's.
     setting_key_in: Entity<InputState>,
@@ -1464,7 +1471,9 @@ ACTA_KEY=secret:ACTA_KEY",
         .detach();
         let mcp_client_in = input(window, cx, "Only if its sign-in asks for one", false);
         let mcp_client_secret_in = input(window, cx, "secret:KEY, or the secret", true);
-        let setting_key_in = input(window, cx, "ANTHROPIC_API_KEY", false);
+        let setting_key_in = input(window, cx, "Name", false);
+        let api_key_in = input(window, cx, "API key", true);
+        let sign_in_code_in = input(window, cx, "Code from the sign-in page", false);
         let setting_value_in = input(window, cx, "Its value", true);
         let share_in = input(window, cx, "Tokens", false);
         let pool_address_in = input(window, cx, "http://127.0.0.1:8317", false);
@@ -2043,6 +2052,10 @@ ACTA_KEY=secret:ACTA_KEY",
             routine_flow: Vec::new(),
             routine_flow_kept: Vec::new(),
             program_open: None,
+            brain_advanced: None,
+            api_key_for: None,
+            api_key_in,
+            sign_in_code_in,
             mcp_open: None,
             mcp_name_in,
             mcp_cmd_in,
@@ -2128,7 +2141,10 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.model.login_error = None;
                 self.form_at = Instant::now();
             }
-        } else if self.make.step == Step::Name {
+        } else if self.make.step == Step::Name && self.make.signs_in {
+            // Back to signing the brain in, as the back arrow goes.
+            self.make.step = Step::SignIn;
+        } else if self.make.step == Step::Name || self.make.step == Step::SignIn {
             self.make.step = Step::Brain;
         } else if self.make.step == Step::Weaving {
             // It's being made; there's nothing to step back to.
@@ -12469,9 +12485,10 @@ ACTA_KEY=secret:ACTA_KEY",
         if step != Step::Weaving {
             self.make.first = first;
         }
-        let back = step == Step::Name || (step == Step::Brain && !first);
+        let back = step == Step::Name || step == Step::SignIn || (step == Step::Brain && !first);
         let body = match step {
             Step::Brain => self.brain_step(cx),
+            Step::SignIn => self.sign_in_step(cx),
             Step::Name => self.name_step(cx),
             Step::Weaving => self.weaving_step(),
         };
@@ -12502,7 +12519,10 @@ ACTA_KEY=secret:ACTA_KEY",
                         .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
                         .child(Icon::new(IconName::ArrowLeft).small())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if this.make.step == Step::Name {
+                            if this.make.step == Step::Name && this.make.signs_in {
+                                this.make.step = Step::SignIn;
+                            } else if this.make.step == Step::Name || this.make.step == Step::SignIn
+                            {
                                 this.make.step = Step::Brain;
                             } else {
                                 this.screen = Screen::Chat;
@@ -12531,7 +12551,11 @@ ACTA_KEY=secret:ACTA_KEY",
         let p = self.p;
         let tint = thread::color(self.make.color(), p.dark);
         let grey = thread::color("grey", p.dark);
-        let marks = [Step::Brain, Step::Name];
+        let marks: Vec<Step> = if self.make.signs_in {
+            vec![Step::Brain, Step::SignIn, Step::Name]
+        } else {
+            vec![Step::Brain, Step::Name]
+        };
         let mut row = div().flex().items_center().gap(px(space::M));
         for (i, s) in marks.iter().enumerate() {
             let now = *s == step;
@@ -12690,6 +12714,291 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.enter(0.0, 0.5) * (1.0 - leaving),
             ))
             .child(tiles)
+    }
+
+    /// The step after picking a brain that isn't signed in (PLAN.md, "Signing a brain
+    /// in"): which account, where several are signed in here; else Sign in, which runs
+    /// the program's own sign-in in the browser, with an API key as the quiet other way;
+    /// then waiting on the browser, the check that it answers, and Continue. Skip for
+    /// now goes on without it.
+    fn sign_in_step(&mut self, cx: &mut Context<Self>) -> Div {
+        use model::logins::State;
+        let p = self.p;
+        let program = self.make.program.clone().unwrap_or_default();
+        let title = self.model.program_title(&program);
+        let login = self
+            .model
+            .program_login(&program)
+            .cloned()
+            .unwrap_or_default();
+        let tint = thread::color(self.make.color(), p.dark);
+        let column = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(space::XL))
+            .max_w(px(420.0));
+        let heading = |text: String| {
+            div()
+                .text_size(px(size::HERO))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .text_center()
+                .child(text)
+        };
+        let quiet = |id: &'static str, words: String| {
+            div()
+                .id(id)
+                .text_size(px(size::SMALL))
+                .cursor_pointer()
+                .soft_ink(p.ink_3, p.ink)
+                .child(words)
+        };
+        let skip = quiet(
+            "sign-in-skip",
+            "Skip for now · Settings → Brains has it later".into(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.make.step = Step::Name;
+            cx.notify();
+        }));
+        let go_on = |this: &mut Loom, cx: &mut Context<Loom>| {
+            this.make.step = Step::Name;
+            cx.notify();
+        };
+        let lead = div()
+            .size(px(52.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.raised)
+            .child(self.brain_icon(self.model.program_listed(&program), 24.0));
+        // Under way: the browser, then the check.
+        if let Some(g) = login.signing.clone().filter(|g| g.error.is_empty()) {
+            let mut col = column
+                .child(thread(
+                    "sign-in-wait",
+                    Mood::Thinking,
+                    tint,
+                    160.0,
+                    16.0,
+                    None,
+                ))
+                .child(heading(if g.checking {
+                    "Checking that it answers".to_string()
+                } else {
+                    "Finish in your browser".to_string()
+                }));
+            if !g.checking && !g.url.is_empty() {
+                let url = g.url.clone();
+                col = col.child(
+                    self.button("sign-in-open", "Open the page again", false)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+                );
+                if !self.model.on_this_computer() {
+                    let name = program.clone();
+                    col = col.child(
+                        div()
+                            .w(px(320.0))
+                            .flex()
+                            .gap(px(space::S))
+                            .child(div().flex_1().child(Input::new(&self.sign_in_code_in)))
+                            .child(self.button("sign-in-code", "Send", false).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    let code = this.sign_in_code_in.read(cx).value().to_string();
+                                    if code.trim().is_empty() {
+                                        return;
+                                    }
+                                    let f = this.model.sign_in_code(&name, &code);
+                                    this.send(f);
+                                    this.sign_in_code_in
+                                        .update(cx, |s, cx| s.set_value("", window, cx));
+                                    cx.notify();
+                                }),
+                            )),
+                    );
+                }
+            }
+            let name = program.clone();
+            return col.child(quiet("sign-in-stop", "Stop".into()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let f = this.model.sign_in_stop(&name);
+                    this.send(f);
+                    cx.notify();
+                },
+            )));
+        }
+        // In: who as, and on.
+        if login.ready() && login.failed().is_none() {
+            let who = match login.state {
+                State::ApiKey => "With an API key".to_string(),
+                _ if login.account.is_empty() => title.clone(),
+                _ => login.account.clone(),
+            };
+            return column
+                .child(
+                    div()
+                        .size(px(52.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(radius::CARD))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.raised)
+                        .text_color(p.ok)
+                        .child(Icon::new(Ico::Check)),
+                )
+                .child(heading("Signed in".into()))
+                .child(
+                    div()
+                        .text_size(px(size::BODY))
+                        .text_color(p.ink_3)
+                        .child(who),
+                )
+                .child(
+                    self.button("sign-in-continue", "Continue", true)
+                        .px(px(space::XL))
+                        .on_click(cx.listener(move |this, _, _, cx| go_on(this, cx))),
+                );
+        }
+        // Several accounts here: which one.
+        if login.state == State::Choose || login.accounts.len() > 1 {
+            let mut list = div()
+                .w(px(300.0))
+                .flex()
+                .flex_col()
+                .rounded(px(radius::CARD))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.raised)
+                .overflow_hidden();
+            for (i, a) in login.accounts.iter().enumerate() {
+                let (name, dir) = (program.clone(), a.dir.clone());
+                list = list.child(
+                    div()
+                        .id(("sign-in-account", i))
+                        .when(i > 0, |d| d.border_t_1().border_color(p.line))
+                        .flex()
+                        .items_center()
+                        .gap(px(space::M))
+                        .px(px(space::L))
+                        .h(px(control::LIST_ROW))
+                        .cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .child(
+                            div()
+                                .text_size(px(size::BODY))
+                                .text_color(p.ink)
+                                .truncate()
+                                .child(if a.name.is_empty() {
+                                    "An account".to_string()
+                                } else {
+                                    a.name.clone()
+                                }),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let f = this.model.pick_login(&name, &dir);
+                            this.send(f);
+                            this.make.step = Step::Name;
+                            cx.notify();
+                        })),
+                );
+            }
+            let name = program.clone();
+            list = list.child(
+                div()
+                    .id("sign-in-another")
+                    .border_t_1()
+                    .border_color(p.line)
+                    .flex()
+                    .items_center()
+                    .px(px(space::L))
+                    .h(px(control::LIST_ROW))
+                    .cursor_pointer()
+                    .text_size(px(size::BODY))
+                    .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+                    .child("Another account")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let f = this.model.sign_in(&name, true);
+                        this.send(f);
+                        cx.notify();
+                    })),
+            );
+            return column
+                .child(lead)
+                .child(heading(format!("Which {} account?", short_title(&title))))
+                .child(list);
+        }
+        // Not signed in: its own sign-in, or an API key.
+        let name = program.clone();
+        let mut col = column
+            .child(lead)
+            .child(heading(format!("Sign in to {}", short_title(&title))));
+        if let Some(e) = login.failed() {
+            col = col.child(
+                div()
+                    .text_size(px(size::SMALL))
+                    .text_color(p.warn)
+                    .text_center()
+                    .child(e.to_string()),
+            );
+        }
+        col = col.child(
+            self.button(
+                "sign-in-go",
+                if login.failed().is_some() {
+                    "Try again"
+                } else {
+                    "Sign in"
+                },
+                true,
+            )
+            .px(px(space::XL))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let f = this.model.sign_in(&name, false);
+                this.send(f);
+                cx.notify();
+            })),
+        );
+        if login.api_key {
+            if self.api_key_for.as_deref() == Some(program.as_str()) {
+                let name = program.clone();
+                col = col.child(
+                    div()
+                        .w(px(320.0))
+                        .flex()
+                        .gap(px(space::S))
+                        .child(div().flex_1().child(Input::new(&self.api_key_in)))
+                        .child(self.button("sign-in-key-save", "Save", false).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                let key = this.api_key_in.read(cx).value().to_string();
+                                if key.trim().is_empty() {
+                                    return;
+                                }
+                                let f = this.model.set_api_key(&name, &key);
+                                this.send(f);
+                                this.api_key_in
+                                    .update(cx, |s, cx| s.set_value("", window, cx));
+                                this.api_key_for = None;
+                                cx.notify();
+                            }),
+                        )),
+                );
+            } else {
+                let name = program.clone();
+                col = col.child(quiet("sign-in-key", "Use an API key".into()).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.api_key_for = Some(name.clone());
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+        col.child(skip)
     }
 
     /// The second step: its name, with a die for one, and its colour, shown on its own
@@ -13111,7 +13420,16 @@ ACTA_KEY=secret:ACTA_KEY",
                 .is_some_and(|at| at.elapsed().as_secs_f32() >= PICK_SECONDS)
         {
             self.make.picked_at = None;
-            self.make.step = Step::Name;
+            // One that isn.t signed in, or has several accounts to pick from, signs in
+            // first; one that is goes on by itself.
+            let needs = self
+                .make
+                .program
+                .as_deref()
+                .and_then(|n| self.model.program_login(n))
+                .is_some_and(|l| !l.ready() || l.state == model::logins::State::Choose);
+            self.make.signs_in = needs;
+            self.make.step = if needs { Step::SignIn } else { Step::Name };
         }
         if self.make.step != Step::Weaving {
             return;
@@ -17561,16 +17879,11 @@ ACTA_KEY=secret:ACTA_KEY",
             .as_ref()
             .or(listed.as_ref())
             .map_or_else(|| self.model.program_title(&prog.name), |l| l.name.clone());
-        let settings_words = match (&prog.share, prog.settings.len()) {
-            (Some(sh), _) => share_words(sh),
-            (None, 0) => "No settings".to_string(),
-            (None, 1) => "1 setting".to_string(),
-            (None, n) => format!("{n} settings"),
-        };
+        // Its settings and sharing are Advanced's, so the row says only which it is.
         let what = if prog.source.is_empty() {
-            format!("Added on the instance · {settings_words}")
+            "Added by hand".to_string()
         } else {
-            format!("Version {} · {settings_words}", prog.version)
+            format!("Version {}", prog.version)
         };
         // With a pool, how many of its accounts are ready.
         let what = match prog.pool.as_ref().and_then(|p| p.reading.as_ref()) {
@@ -17583,11 +17896,13 @@ ACTA_KEY=secret:ACTA_KEY",
         (from_registry.or(listed), shown, what, newer)
     }
 
-    /// The Brains page, as it was before the settings had lists beside the one picked:
-    /// one column, each agent program on the instance (an agent's brain) a row with its
-    /// tile and what it is, which opens in place to its plan, the usage pool it draws
-    /// from, its settings and sharing; and under them the ACP Registry's to install.
+    /// The Brains page: one column, each agent program on the instance (an agent's
+    /// brain) a row with its tile and how it's signed in, with Sign in on one that isn't,
+    /// which opens in place to its accounts, its plan and, behind Advanced, the usage
+    /// pool it draws from, its settings and sharing; and under them more brains, the ACP
+    /// Registry's, to install (PLAN.md, "Signing a brain in").
     fn programs_page(&mut self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
         let mut groups = Vec::new();
         let mut mine = Vec::new();
         for prog in self.model.installed.clone() {
@@ -17595,23 +17910,88 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.program_open.as_ref().and_then(|o| o.as_deref()) == Some(prog.name.as_str());
             let (listed, shown, what, _) = self.brain_about(&prog);
             let name = prog.name.clone();
-            let chevron = div()
-                .text_color(self.p.ink_3)
-                .child(
-                    Icon::new(if open {
-                        Ico::ChevronDown
-                    } else {
-                        Ico::ChevronRight
-                    })
-                    .small(),
-                )
-                .into_any_element();
-            let row = self.row(
-                Some(self.brain_tile(listed.as_ref(), BRAIN_TILE)),
-                shown,
-                Some(what),
-                Some(chevron),
+            let chevron = div().text_color(p.ink_3).child(
+                Icon::new(if open {
+                    Ico::ChevronDown
+                } else {
+                    Ico::ChevronRight
+                })
+                .small(),
             );
+            // How it's signed in says what it is, where the instance knows: a dot in its
+            // state's colour, then its words.
+            let login = prog.login.clone().filter(|l| !l.words().is_empty());
+            let sub: AnyElement = match &login {
+                Some(l) => {
+                    let ink = if l.ready() && l.failed().is_none() {
+                        p.ok
+                    } else if l.failed().is_some() || l.state == model::logins::State::Choose {
+                        p.warn
+                    } else {
+                        p.ink_3
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS + 2.0))
+                        .min_w_0()
+                        .child(div().size(px(7.0)).flex_none().rounded_full().bg(ink))
+                        .child(div().truncate().child(l.words()))
+                        .into_any_element()
+                }
+                None => div().truncate().child(what).into_any_element(),
+            };
+            let mut control = div().flex().items_center().gap(px(space::S));
+            if let Some(l) = login
+                .as_ref()
+                .filter(|l| !l.ready() && !l.busy() && l.state != model::logins::State::Choose)
+            {
+                let program = prog.name.clone();
+                let again = l.failed().is_some();
+                control = control.child(
+                    self.small_button(
+                        format!("sign-in-{}", prog.name),
+                        if again { "Try again" } else { "Sign in" },
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let f = this.model.sign_in(&program, false);
+                        this.send(f);
+                        cx.notify();
+                    })),
+                );
+            }
+            let row = div()
+                .min_h(px(control::ROW))
+                .flex()
+                .items_center()
+                .gap(px(space::M))
+                .px(px(space::L))
+                .py(px(space::S + 2.0))
+                .child(self.brain_tile(listed.as_ref(), BRAIN_TILE))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(size::BODY))
+                                .text_color(p.ink)
+                                .truncate()
+                                .child(shown),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .child(sub),
+                        ),
+                )
+                .child(control.child(chevron));
             mine.push(
                 self.link_row(SharedString::from(format!("program-{}", prog.name)), row)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -17633,7 +18013,7 @@ ACTA_KEY=secret:ACTA_KEY",
         if mine.is_empty() {
             groups.push(self.empty(Ico::Brain, "No brains yet", None, None));
         } else {
-            groups.push(self.group(Some("Your brains"), mine));
+            groups.push(self.group(None, mine));
         }
         groups.push(self.registry_cards(cx));
         self.settings_page("programs-page", "Brains", None, groups)
@@ -17654,9 +18034,9 @@ ACTA_KEY=secret:ACTA_KEY",
             .into_any_element()
     }
 
-    /// An open brain's rows, under its own: its plan, the usage pool it draws from, its
-    /// settings, which stay on the instance, sharing them, who has it, and updating or
-    /// removing it.
+    /// An open brain's rows, under its own: the account it runs on and signing in, its
+    /// plan, Advanced (closed until opened: the usage pool it draws from, its settings,
+    /// sharing them and who has it), and updating or removing it.
     fn program_open_rows(
         &mut self,
         prog: &model::Program,
@@ -17664,10 +18044,329 @@ ACTA_KEY=secret:ACTA_KEY",
     ) -> Vec<AnyElement> {
         let p = self.p;
         let (_, _, _, newer) = self.brain_about(prog);
-        let mut rows = Vec::new();
+        let mut rows = self.brain_login_rows(prog, cx);
         for r in self.program_plan(&prog.name) {
             rows.push(self.brain_inset(r));
         }
+        if self.model.programs_owner {
+            let open = self.brain_advanced.as_deref() == Some(prog.name.as_str());
+            let program = prog.name.clone();
+            let toggle = div()
+                .id(SharedString::from(format!("advanced-{}", prog.name)))
+                .flex()
+                .items_center()
+                .gap(px(space::XS + 2.0))
+                .px(px(space::L))
+                .py(px(space::M))
+                .text_size(px(size::SMALL))
+                .cursor_pointer()
+                .soft_ink(p.ink_2, p.ink)
+                .child(
+                    Icon::new(if open {
+                        Ico::ChevronDown
+                    } else {
+                        Ico::ChevronRight
+                    })
+                    .xsmall(),
+                )
+                .child("Advanced")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.brain_advanced =
+                        if this.brain_advanced.as_deref() == Some(program.as_str()) {
+                            None
+                        } else {
+                            Some(program.clone())
+                        };
+                    cx.notify();
+                }));
+            rows.push(self.brain_inset(toggle));
+            if open {
+                rows.extend(self.program_advanced_rows(prog, cx));
+            }
+        }
+        let mut actions = div().flex().justify_end().gap(px(space::S));
+        if let Some(version) = newer {
+            let source = prog.source.clone();
+            actions = actions.child(
+                self.small_button(
+                    format!("update-{}", prog.name),
+                    &format!("Update to {version}"),
+                    true,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let f = this.model.install(&source);
+                    this.send(f);
+                    cx.notify();
+                })),
+            );
+        }
+        let program = prog.name.clone();
+        actions = actions.child(
+            self.small_button(format!("remove-{}", prog.name), "Remove", false)
+                .text_color(p.bad)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let f = this.model.remove_program(&program);
+                    this.send(f);
+                    this.program_open = None;
+                    this.model.drafts.discard();
+                    cx.notify();
+                })),
+        );
+        rows.push(
+            div()
+                .px(px(space::L))
+                .py(px(space::M))
+                .child(actions)
+                .into_any_element(),
+        );
+        rows
+    }
+
+    /// An open brain's account rows: the accounts signed in on the instance's computer to
+    /// pick from, where there are several; a sign-in under way, with its page and a field
+    /// for the code the page gives, or how it failed; and the quiet ways to sign in with
+    /// another account or an API key.
+    fn brain_login_rows(
+        &mut self,
+        prog: &model::Program,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let p = self.p;
+        let mut rows = Vec::new();
+        let Some(login) = prog.login.clone().filter(|_| self.model.programs_owner) else {
+            return rows;
+        };
+        let name = prog.name.clone();
+        // The accounts to pick from, as a choice, where there's more than one.
+        if login.accounts.len() > 1 {
+            let mut list = div().flex().flex_col().gap(px(space::XS));
+            for (i, a) in login.accounts.iter().enumerate() {
+                let on = login.profile == a.dir;
+                let (program, dir) = (name.clone(), a.dir.clone());
+                let shown = if a.name.is_empty() {
+                    "An account".to_string()
+                } else {
+                    a.name.clone()
+                };
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("account-{name}-{i}")))
+                        .flex()
+                        .items_center()
+                        .gap(px(space::M))
+                        .py(px(space::XS))
+                        .cursor_pointer()
+                        // The picked one has a check, as a menu's does; the rest a space.
+                        .child(
+                            div()
+                                .w(px(16.0))
+                                .flex_none()
+                                .text_color(p.ink)
+                                .when(on, |d| d.child(Icon::new(Ico::Check).small())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(size::BODY))
+                                .text_color(if on { p.ink } else { p.ink_2 })
+                                .truncate()
+                                .child(shown),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let f = this.model.pick_login(&program, &dir);
+                            this.send(f);
+                            cx.notify();
+                        })),
+                );
+            }
+            let block = div()
+                .flex()
+                .flex_col()
+                .gap(px(space::S))
+                .px(px(space::L))
+                .py(px(space::M))
+                .child(
+                    div()
+                        .text_size(px(size::CAPTION))
+                        .text_color(p.ink_3)
+                        .child("Account"),
+                )
+                .child(list);
+            rows.push(self.brain_inset(block));
+        }
+        // A sign-in under way, or how the last one ended.
+        if let Some(g) = login.signing.clone() {
+            let mut buttons = div().flex().flex_wrap().items_center().gap(px(space::S));
+            let words = if !g.error.is_empty() {
+                login.words()
+            } else if g.checking {
+                "Checking that it answers…".to_string()
+            } else {
+                "Finish signing in in your browser".to_string()
+            };
+            if g.error.is_empty() && !g.checking && !g.url.is_empty() {
+                let url = g.url.clone();
+                buttons = buttons.child(
+                    self.small_button(format!("sign-in-page-{name}"), "Open the page again", false)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+                );
+            }
+            let program = name.clone();
+            buttons = buttons.child(
+                self.small_button(
+                    format!("sign-in-stop-{name}"),
+                    if g.error.is_empty() { "Stop" } else { "OK" },
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let f = this.model.sign_in_stop(&program);
+                    this.send(f);
+                    cx.notify();
+                })),
+            );
+            let ink = if g.error.is_empty() { p.ink } else { p.warn };
+            let row = div()
+                .flex()
+                .flex_col()
+                .gap(px(space::S))
+                .px(px(space::L))
+                .py(px(space::M))
+                .child(div().text_size(px(size::BODY)).text_color(ink).child(words))
+                .child(buttons);
+            rows.push(self.brain_inset(row));
+            // On a server, the page can't reach back to it: it gives a code to paste here.
+            if g.error.is_empty()
+                && !g.checking
+                && !g.url.is_empty()
+                && !self.model.on_this_computer()
+            {
+                let program = name.clone();
+                let code = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::S))
+                    .px(px(space::L))
+                    .pb(px(space::M))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.sign_in_code_in).small()),
+                    )
+                    .child(
+                        self.small_button(format!("sign-in-code-{name}"), "Send", false)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let code = this.sign_in_code_in.read(cx).value().to_string();
+                                if code.trim().is_empty() {
+                                    return;
+                                }
+                                let f = this.model.sign_in_code(&program, &code);
+                                this.send(f);
+                                this.sign_in_code_in
+                                    .update(cx, |s, cx| s.set_value("", window, cx));
+                                cx.notify();
+                            })),
+                    );
+                rows.push(self.brain_inset(code));
+            }
+        }
+        // An API key, in place of an account, where it's open.
+        if self.api_key_for.as_deref() == Some(name.as_str()) {
+            let program = name.clone();
+            let key = div()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .px(px(space::L))
+                .py(px(space::M))
+                .child(div().flex_1().child(Input::new(&self.api_key_in).small()))
+                .child(
+                    self.small_button(format!("api-key-save-{name}"), "Save", true)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let key = this.api_key_in.read(cx).value().to_string();
+                            if key.trim().is_empty() {
+                                return;
+                            }
+                            let f = this.model.set_api_key(&program, &key);
+                            this.send(f);
+                            this.api_key_in
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                            this.api_key_for = None;
+                            cx.notify();
+                        })),
+                );
+            rows.push(self.brain_inset(key));
+        }
+        // The quiet ways in: another account, or an API key; or taking the key away.
+        let mut links = div().flex().flex_wrap().items_center().gap(px(space::L));
+        let quiet = |id: String, words: &'static str| {
+            div()
+                .id(SharedString::from(id))
+                .text_size(px(size::SMALL))
+                .cursor_pointer()
+                .soft_ink(p.ink_2, p.ink)
+                .child(words)
+        };
+        if !login.busy() {
+            let program = name.clone();
+            if login.ready() || login.state == model::logins::State::Choose {
+                links = links.child(
+                    quiet(
+                        format!("sign-in-another-{name}"),
+                        "Sign in with another account",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let f = this.model.sign_in(&program, true);
+                        this.send(f);
+                        cx.notify();
+                    })),
+                );
+            }
+            if login.api_key && login.state != model::logins::State::ApiKey {
+                let program = name.clone();
+                links = links.child(quiet(format!("api-key-{name}"), "Use an API key").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.api_key_for = if this.api_key_for.as_deref() == Some(program.as_str())
+                        {
+                            None
+                        } else {
+                            Some(program.clone())
+                        };
+                        cx.notify();
+                    }),
+                ));
+            }
+            if login.state == model::logins::State::ApiKey {
+                let program = name.clone();
+                links = links.child(
+                    quiet(format!("api-key-off-{name}"), "Stop using the API key").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let f = this.model.set_api_key(&program, "");
+                            this.send(f);
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
+            let program = name.clone();
+            links = links.child(quiet(format!("check-{name}"), "Check it answers").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let f = this.model.check_brain(&program);
+                    this.send(f);
+                    cx.notify();
+                }),
+            ));
+        }
+        rows.push(self.brain_inset(div().px(px(space::L)).py(px(space::M)).child(links)));
+        rows
+    }
+
+    /// An open brain's Advanced rows, to its owner: the usage pool it draws from, its
+    /// settings, which stay on the instance, sharing them, and who has it.
+    fn program_advanced_rows(
+        &mut self,
+        prog: &model::Program,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
         rows.extend(self.program_pool(prog, cx));
         // Its settings, which stay on the instance: only their names come here.
         for key in prog.settings.clone() {
@@ -17825,41 +18524,6 @@ ACTA_KEY=secret:ACTA_KEY",
                 rows.push(self.brain_inset(row));
             }
         }
-        let mut actions = div().flex().justify_end().gap(px(space::S));
-        if let Some(version) = newer {
-            let source = prog.source.clone();
-            actions = actions.child(
-                self.small_button(
-                    format!("update-{}", prog.name),
-                    &format!("Update to {version}"),
-                    true,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let f = this.model.install(&source);
-                    this.send(f);
-                    cx.notify();
-                })),
-            );
-        }
-        let program = prog.name.clone();
-        actions = actions.child(
-            self.small_button(format!("remove-{}", prog.name), "Remove", false)
-                .text_color(p.bad)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let f = this.model.remove_program(&program);
-                    this.send(f);
-                    this.program_open = None;
-                    this.model.drafts.discard();
-                    cx.notify();
-                })),
-        );
-        rows.push(
-            div()
-                .px(px(space::L))
-                .py(px(space::M))
-                .child(actions)
-                .into_any_element(),
-        );
         rows
     }
 
@@ -18253,7 +18917,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let body: AnyElement = if self.model.registry_loading {
             self.group(
                 None,
-                vec![self.note_row("Reading the ACP Registry…", p.ink_3)],
+                vec![self.note_row("Looking for more brains…", p.ink_3)],
             )
         } else if let Some(e) = self.model.registry_error.clone() {
             self.group(None, vec![self.note_row(e, p.bad)])
@@ -18275,7 +18939,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .text_size(px(size::SMALL))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.p.ink_2)
-                    .child("ACP Registry"),
+                    .child("More brains"),
             )
             .child(body)
             .into_any_element()
@@ -28394,6 +29058,7 @@ impl Render for Loom {
                 // The tiles come in once the programs are known, not before.
                 Step::Brain if !self.model.programs_known => "brain-wait",
                 Step::Brain => "brain",
+                Step::SignIn => "sign-in",
                 Step::Name => "name",
                 Step::Weaving => "weaving",
             }
@@ -29033,6 +29698,8 @@ fn program_maker(name: &str) -> &'static str {
 enum Step {
     #[default]
     Brain,
+    /// Signing the brain in, where it isn.t (PLAN.md, "Signing a brain in").
+    SignIn,
     Name,
     Weaving,
 }
@@ -29055,6 +29722,8 @@ struct Making {
     picked_at: Option<Instant>,
     /// Whether it's the person's first agent, made full-window before the app opens.
     first: bool,
+    /// Whether the brain picked needed signing in, so the steps show that one.
+    signs_in: bool,
     /// Whether it's made secluded (PLAN.md, "Secluded agents").
     private: bool,
 }
@@ -31605,4 +32274,15 @@ mod hold_tests {
         assert!(plain("enter") && plain("space"));
         assert!(!plain("shift-enter") && !plain("cmd-space") && !plain("tab"));
     }
+}
+
+/// A brain's name without its maker's word for it: "Claude" for "Claude Agent", as
+/// "Sign in to Claude" says it.
+fn short_title(title: &str) -> String {
+    title
+        .strip_suffix(" Agent")
+        .or_else(|| title.strip_suffix(" Code"))
+        .or_else(|| title.strip_suffix(" CLI"))
+        .unwrap_or(title)
+        .to_string()
 }

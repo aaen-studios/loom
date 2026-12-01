@@ -16,6 +16,7 @@ pub mod draft_card;
 pub mod drafts;
 pub mod header;
 pub mod live;
+pub mod logins;
 pub mod member_backup;
 pub mod model_fallback;
 pub mod pools;
@@ -802,6 +803,8 @@ pub struct Program {
     pub limits: Option<PlanLimits>,
     /// To the owner, the usage pool it draws from, with its newest reading.
     pub pool: Option<pools::Pool>,
+    /// To the owner, how it.s signed in on the instance.s computer.
+    pub login: Option<logins::Login>,
 }
 
 /// The limits of the person's plan with an agent program, as it last reported them
@@ -8543,6 +8546,8 @@ impl Model {
             }
             // A program's usage pool was read again, or linked or unlinked.
             "pool" => self.pool_updated(f),
+            // How a program is signed in changed, or its sign-in moved on.
+            "login" => self.login_updated(f),
             // A program reported the limits of the person's plan with it.
             "limits" => {
                 let name = s(f, "program");
@@ -10062,6 +10067,8 @@ impl Model {
                         .collect()
                 })
                 .unwrap_or_default();
+        } else if id.starts_with("app.login") {
+            self.login_answered(f);
         } else if id.starts_with("app.install") || id.starts_with("app.program") {
             if id.starts_with("app.install") {
                 self.installing = None;
@@ -10117,6 +10124,7 @@ impl Model {
                             members: ids(p.get("members")),
                             limits: p.get("limits").and_then(PlanLimits::of),
                             pool: p.get("pool").and_then(pools::Pool::of),
+                            login: p.get("login").and_then(logins::Login::of),
                         })
                         .collect()
                 })

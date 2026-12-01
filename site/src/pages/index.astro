@@ -21,15 +21,15 @@ import groqMark from '../../../shared/voice/groq.svg?raw';
 import fishAudioMark from '../../../shared/voice/fish-audio.svg?raw';
 import nvidiaMark from '../../../shared/voice/nvidia.svg?raw';
 
-// The Brains page as the app draws it (desktop/src/app.rs, programs_page): one column, Your brains
-// with a row for each brain, its tile, name, version and settings, and Claude Agent's row opening it
-// in place under it (program_open_rows); then the ACP Registry's programs as cards, two across, with the
+// The Brains page as the app draws it (desktop/src/app.rs, programs_page): one column, a row for each
+// brain, its tile, name and how it's signed in, with Sign in on one that isn't, and Claude Agent's row
+// opening it in place under it (program_open_rows); then More brains, the ACP Registry's, as cards, with the
 // registry's own names, versions, descriptions and icons. When the panel comes into view, the first
 // card installs and joins the brains, and the next card in the registry takes its place.
 const MINE = ['claude-acp', 'codex-acp'];
 const CARDS = ['opencode', 'gemini', 'github-copilot-cli', 'goose', 'cursor'];
 const listed = await brains([...MINE, ...CARDS]);
-const mine = listed.filter((b) => MINE.includes(b.id)).map((b) => ({ ...b, settings: b.id === 'claude-acp' ? '1 setting' : 'No settings' }));
+const mine = listed.filter((b) => MINE.includes(b.id));
 const cards = listed.filter((b) => CARDS.includes(b.id));
 const claude = mine.find((b) => b.id === 'claude-acp');
 const closed = mine.filter((b) => b !== claude);
@@ -316,7 +316,6 @@ const faq = {
 				<div class="page brains" aria-label="The Brains page in loom's settings">
 					<div class="page-head"><span class="page-title">Brains</span></div>
 					<div class="group">
-						<div class="group-label">Your brains</div>
 						<div class="box mine">
 							{
 								claude && (
@@ -324,7 +323,7 @@ const faq = {
 										<span class="tile" style={`--icon: url(${claude.icon})`} />
 										<span class="row-text">
 											<span class="row-title">{claude.name}</span>
-											<span class="row-sub">{`Version ${claude.version} · ${claude.settings}`}</span>
+											<span class="row-sub"><span class="state-dot on" />Signed in as you@example.com</span>
 										</span>
 										<svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
 									</div>
@@ -346,25 +345,13 @@ const faq = {
 												<span class="limit-words">{`${l.used}% · ${l.resets}`}</span>
 											</div>
 										))}
-										<div class="row inset">
-											<span class="row-text">
-												<span class="row-title">CLAUDE_CODE_OAUTH_TOKEN</span>
-												<span class="row-sub">••••••••</span>
-											</span>
-											<span class="btn-small">Remove</span>
+										<div class="quiet-links inset">
+											<span>Sign in with another account</span>
+											<span>Use an API key</span>
+											<span>Check it answers</span>
 										</div>
-										<div class="add-setting inset">
-											<span class="input"><span class="placeholder">ANTHROPIC_API_KEY</span></span>
-											<span class="input"><span class="placeholder">Its value</span></span>
-											<span class="btn-small">Add setting</span>
-										</div>
-										<div class="wrap-row inset">
-											<span class="row-title">Share it</span>
-											<span class="share">
-												<span class="input"><span class="placeholder">Tokens</span></span>
-												<span class="segments"><span class="segment on">a day</span><span class="segment">a month</span></span>
-												<span class="btn-small">Share</span>
-											</span>
+										<div class="quiet-links inset">
+											<span class="advanced"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>Advanced</span>
 										</div>
 										<div class="brain-actions"><span class="btn-small danger">Remove</span></div>
 									</div>
@@ -376,8 +363,9 @@ const faq = {
 										<span class="tile" style={`--icon: url(${b.icon})`} />
 										<span class="row-text">
 											<span class="row-title">{b.name}</span>
-											<span class="row-sub">{`Version ${b.version} · ${b.settings}`}</span>
+											<span class="row-sub"><span class="state-dot" />Not signed in</span>
 										</span>
+										<span class="btn-small primary">Sign in</span>
 										<svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
 									</div>
 								))
@@ -385,7 +373,7 @@ const faq = {
 						</div>
 					</div>
 					<div class="group">
-						<div class="registry-label">ACP Registry</div>
+						<div class="registry-label">More brains</div>
 						<div class="cards">
 							{
 								cards.map((b, i) => (
@@ -1593,6 +1581,36 @@ const faq = {
 	.share .input {
 		flex: none;
 		width: 96px;
+	}
+	/* How a brain is signed in, as its row's dot says it: green once in. */
+	.state-dot {
+		display: inline-block;
+		width: 7px;
+		height: 7px;
+		margin-right: 6px;
+		border-radius: 50%;
+		background: var(--ink-3);
+		vertical-align: 1px;
+	}
+	.state-dot.on {
+		background: var(--ok);
+	}
+	.quiet-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 16px;
+		padding: 12px 16px;
+		font-size: 12.5px;
+		color: var(--ink-2);
+	}
+	.quiet-links .advanced {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.quiet-links .advanced .i {
+		width: 12px;
+		height: 12px;
 	}
 	.brain-actions {
 		display: flex;
@@ -3245,7 +3263,8 @@ const faq = {
 		const title = row.querySelector('.row-title');
 		const sub = row.querySelector('.row-sub');
 		if (title) title.textContent = card.dataset.name ?? '';
-		if (sub) sub.textContent = `Version ${card.dataset.version} · No settings`;
+		if (sub) sub.textContent = `Version ${card.dataset.version}`;
+		row.querySelector('.btn-small')?.remove();
 		row.classList.add('arrived');
 		const others = all.filter((c) => c !== card && !c.hidden);
 		card.classList.add('leaving');
