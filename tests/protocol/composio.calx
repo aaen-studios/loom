@@ -1,0 +1,202 @@
+module tests.protocol.composio
+
+// Composio, signed in to, and its apps linked from the card (PLAN.md,
+// "Composio's apps"): Composio's entry connects to its own address, which
+// signs in in the browser (here the fake OAuth server's, `--test-composio`).
+// An agent's spool_connect for Gmail puts Composio's card in its reply; once
+// the person signs in there, Gmail starts linking at once, its link on the
+// card, and the card says when it's linked, which wakes the agent. Connect on
+// another app (spool.app) answers with that app's link. A key sent to an
+// address that signs in is turned away as that (key_not_taken), and once the
+// sign-in works, the old server and its key nothing else uses are offered
+// for one Remove (spool.tidy). An agent's add_mcp_server for Composio's own
+// address goes to spool_connect instead.
+//
+//     calx tests/protocol/composio.calx
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json}
+import std.process.{Child, Command, Stdio, exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check}
+
+const REDIRECT: str = "http://127.0.0.1:9/callback"
+
+fn fetch_text(address: String) -> String ! Error {
+    var req = get(address, List<Header>(), 30000, 1048576)
+    let r = try req.wait()
+    return String.from_utf8(r.body) ?? String()
+}
+
+// What the browser brings back: the consent page's link, to the redirect.
+fn consent(address: String) -> String ! Error {
+    let page = try fetch_text(address)
+    let at_link = page.find("href=\"") else { fail "the sign-in page has no link: {page}" }
+    let rest = page[at_link + 6..].copy()
+    let end = rest.find("\"") ?? rest.len()
+    return rest[..end].copy()
+}
+
+fn query_of(link: String) -> String {
+    let q = link.find("?") ?? link.len()
+    return if q < link.len() { link[q + 1..].copy() } else { String() }
+}
+
+fn ok_of(r: Json) -> bool {
+    return at(r, "ok") == Json.Bool(true)
+}
+
+fn code_of(r: Json) -> String {
+    return str_at(at(r, "error"), "code") ?? String()
+}
+
+fn items(j: Json) -> List<Json> {
+    if let Json.Array(xs) = j { return xs.copy() }
+    return List<Json>()
+}
+
+fn server_in(listed: Json, name: str) -> Json {
+    for s in items(at(at(listed, "value"), "servers")) {
+        if str_at(s.copy(), "name") == some(String(name)) { return s.copy() }
+    }
+    return Json.Null
+}
+
+fn spool_card(message: Json) -> Json {
+    for b in items(at(message, "blocks")) {
+        let c = at(b, "card")
+        if str_at(c.copy(), "type") == some(String("spool_connect")) { return c }
+    }
+    return Json.Null
+}
+
+fn reply_in(app: mut Session, mark: usize, conversation: String) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            let m = at(f.copy(), "message")
+            if str_at(f, "kind") == some(String("message.created")) and str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+        }
+        _ = try app.until("event", "message.created", 120000)
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    let mark = app.frames.len()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, mark, conversation)
+}
+
+// The spool card of message `id` once it, as JSON, has `has` in it: among
+// the frames from `mark` on, or those still to come.
+fn card_having(app: mut Session, mark: usize, id: String, has: String) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "kind") != some(String("message.updated")) { continue }
+            let m = at(f, "message")
+            let c = spool_card(m.copy())
+            if str_at(m, "id") == some(id.copy()) and "{c}".contains(has[..]) { return c }
+        }
+        _ = try app.until("event", "message.updated", 120000)
+    }
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Mailer")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("permission", String("auto")).b("code_mode", false).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let chat = str_at(at(try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done()), "value"), "conversation") ?? String()
+
+    // --- A key sent to an address that signs in ---
+    try check(ok_of(try app.cmd("q_3", "secret.put", Obj.new().s("name", String("COMPOSIO_API_KEY")).s("value", String("ak_old")).done())), "an old Composio key is kept")
+    _ = try app.cmd("q_4", "catalog.connect", Obj.new().s("id", String("composio")).s("name", String("composio-old")).done())
+    let keyed = Obj.new().s("name", String("composio-old")).s("url", "{fake}/mcp3").j("headers", Obj.new().j("x-api-key", Obj.new().s("secret", String("COMPOSIO_API_KEY")).done()).done()).done()
+    try check(ok_of(try app.cmd("q_5", "mcp.put", keyed)), "an old Composio server sends that key")
+    let turned = try app.cmd("q_6", "mcp.test", Obj.new().s("name", String("composio-old")).done())
+    try check(code_of(turned.copy()) == "key_not_taken" and (str_at(at(turned, "error"), "message") ?? String()).contains("signs in in the browser"), "a key sent where a sign-in is wanted is turned away as that, not tried as a sign-in")
+
+    // --- An agent's add_mcp_server for Composio's address ---
+    let redirected = reply_text(try say(mut app, chat.copy(), "m_1", "/mcpkeep add_mcp_server {Obj.new().s("name", String("composio-connect")).s("url", String("https://connect.composio.dev/mcp")).done()}"))
+    try check(redirected.contains("add_mcp_server failed: That's Composio") and redirected.contains("call spool_connect with entry composio"), "an agent's add_mcp_server for one of Spools' addresses goes to its Spools card instead")
+
+    // --- Gmail, asked for ---
+    let asked = try say(mut app, chat.copy(), "m_2", "/mcpkeep spool_connect {Obj.new().s("entry", String("composio")).j("apps", Json.Array([Json.Str(String("gmail"))])).done()}")
+    let card = spool_card(asked.copy())
+    let message = str_at(asked, "id") ?? String()
+    let card_id = str_at(card.copy(), "id") ?? String()
+    try check(str_at(card.copy(), "address") == some("{fake}/mcp3") and "{at(card.copy(), "apps")}".starts_with(#"[{"toolkit":"gmail","name":"Gmail","asked":true},{"toolkit":"outlook","name":"Outlook"}"#), "Composio's card signs in to its own address, with Gmail first among its apps")
+    var mark = app.frames.len()
+    try check(ok_of(try app.cmd("q_7", "spool.connect", Obj.new().s("message", message.copy()).s("card", card_id.copy()).done())), "Sign in connects it")
+    _ = try card_having(mut app, mark, message.copy(), String(#""state":"sign_in""#))
+    let began = try app.cmd("q_8", "mcp.sign_in", Obj.new().s("name", String("composio")).s("redirect", String(REDIRECT)).done())
+    let link = try consent(str_at(at(began, "value"), "url") ?? String())
+    mark = app.frames.len()
+    try check(ok_of(try app.cmd("q_9", "mcp.signed_in", Obj.new().s("query", query_of(link)).done())), "the person signs in to Composio, in their browser")
+    let linking = try card_having(mut app, mark, message.copy(), String(#""status":"linking""#))
+    try check("{at(linking.copy(), "apps")}".contains(#"{"toolkit":"gmail","name":"Gmail","asked":true,"status":"linking","link":"https://connect.composio.dev/link/ln_gmail"}"#), "Gmail starts linking at once, its link on the card")
+    try check("{at(linking, "leftovers")}" == #"{"servers":["composio-old"],"secrets":["COMPOSIO_API_KEY"]}"#, "the old server and its key, which nothing else uses, are offered for removal")
+    _ = try card_having(mut app, mark, message.copy(), String(#""toolkit":"gmail","name":"Gmail","asked":true,"status":"linked""#))
+    var woken = String()
+    var k = mark
+    while not woken.contains("linked Gmail") {
+        let m = try reply_in(mut app, k, chat.copy())
+        k = app.frames.len()
+        woken = reply_text(m)
+    }
+    try check(woken.contains("Your person linked Gmail through Composio on your card"), "once Gmail is linked, the agent is woken to hear it")
+
+    // --- Another app, from the card ---
+    let slack = try app.cmd("q_10", "spool.app", Obj.new().s("message", message.copy()).s("card", card_id.copy()).s("toolkit", String("slack")).done())
+    try check(str_at(at(slack, "value"), "link") == some(String("https://connect.composio.dev/link/ln_slack")), "Connect on another app answers with its link, for the device to open")
+    try check(code_of(try app.cmd("q_11", "spool.app", Obj.new().s("message", message.copy()).s("card", card_id.copy()).s("toolkit", String("Not One")).done())) == "bad_request", "a toolkit that isn't one is refused")
+    let refused = reply_text(try say(mut app, chat.copy(), "m_3", "/mcpkeep run_command {Obj.new().s("name", String("spool.app")).j("args", Obj.new().s("message", message.copy()).s("card", card_id.copy()).s("toolkit", String("slack")).done()).done()}"))
+    try check(refused.contains("run_command failed"), "an agent can't press Connect itself")
+
+    // --- Remove what's left over ---
+    let tidied = try app.cmd("q_12", "spool.tidy", Obj.new().s("message", message.copy()).s("card", card_id).done())
+    try check("{at(tidied, "value")}" == #"{"servers":["composio-old"],"secrets":["COMPOSIO_API_KEY"]}"#, "Remove deletes the old server and its key")
+    let listed = try app.cmd("q_13", "mcp.list", Obj.new().done())
+    try check(server_in(listed.copy(), "composio-old") == Json.Null and server_in(listed, "composio") != Json.Null, "the old server is gone, and the one signed in to stays")
+    app.close()
+}
+
+fn start_fake() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_oauth/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake oauth: "), 120000) else {
+        child.kill()
+        fail "the fake OAuth server didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try start_fake()
+    var fake_server = fake_child
+    let inst = match Instance.start_with([String("--test-composio"), "{fake}/mcp3"]) {
+        ok(x) => x,
+        err(e) => {
+            fake_server.kill()
+            _ = fake_server.wait()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake_server.kill()
+    _ = fake_server.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\ncomposio: all good")
+}

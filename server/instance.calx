@@ -41,6 +41,7 @@ import server.cards
 import server.drafts
 import server.failed as turn_failed
 import server.catalog
+import server.composio
 import server.codemode
 import server.commands
 import server.files
@@ -53,6 +54,7 @@ import server.learn
 import server.hashing.{Done, Job}
 import server.installer
 import server.icons
+import server.mcpclient
 import server.mcpregistry
 import server.pools
 import server.logins
@@ -125,6 +127,7 @@ pub struct Config {
     pub private_unconfined: bool    // for tests only: secluded agents run with no sandbox (`--test-private-unconfined`)
     pub acta: String    // a test's fake Acta, whose MCP server counts as Acta's (`--test-acta`), or ""
     pub t3_home: String    // for tests only: the only T3 home loom looks for T3 in (`--test-t3-home`), with no tailnet, or ""
+    pub composio: String    // for tests only: the address Composio's entry connects to (`--test-composio`), or ""
 }
 
 // An update of the instance's own program (server/update.calx), while one is
@@ -252,6 +255,24 @@ struct SpoolAsk {
     message: String
     card: String
     device: String    // the device whose Sign in started it
+}
+
+// Composio's apps on a spool card (PLAN.md, "Composio's apps"): what's being
+// asked of its MANAGE_CONNECTIONS, kept by "user\nmessage\ncard" until each
+// app being linked is, or its link has run out.
+struct ComposioAsk {
+    user: String
+    server: String
+    message: String
+    card: String
+    agent: String           // the agent whose card it is, woken once an app it asked for is linked
+    conversation: String
+    toolkits: List<String>  // the apps being linked now
+    told: List<String>      // the apps the agent was told are linked
+    until: i64
+    next_at: i64
+    asking: bool            // a call is out
+    waiters: List<(String, Waiter)>    // a device's spool.app, by toolkit, answered with its link
 }
 
 // What a turn spool_connect's card wakes its agent for says it comes from.
@@ -776,6 +797,7 @@ pub struct Instance {
     t3finds: T3Finds    // T3 Code found on its own (server/t3find.calx)
     in_app: bool    // inside the desktop app, where the browser is on the same machine
     t3_home: String    // for tests only: the only T3 home looked in (Config.t3_home)
+    composio_at: String    // for tests only: where Composio's entry connects (Config.composio)
     oauth_to: Sender<oauth.Job>    // the thread that signs in to MCP servers and renews their tokens
     oauth_done: Receiver<oauth.Done>
     oauth_jobs: Map<i64, OauthJob>
@@ -799,6 +821,7 @@ pub struct Instance {
     draft_said: String    // what the last draft put_draft made tells its agent of the accounts it can go from
     connects: LinkedMap<String, Connect>    // user/server -> a server being connected from the catalog
     spool_asks: Map<String, SpoolAsk>    // user/server -> the spool_connect card a connect under way follows
+    composio_asks: Map<String, ComposioAsk>
     signed_waits: Map<String, SignedWait>    // user/server -> the mcp.signed_in waiting on its test
     mcp_registry_at: String    // the MCP Registry's address
     pool_to: Sender<pools.Job>    // the thread that reads usage pools
@@ -3199,7 +3222,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4516,6 +4539,7 @@ impl Instance {
                 }
             }
             i.t3_tick()
+            i.composio_tick()
             while let d = i.oauth_done.next() {
                 match i.oauth_finished(d) {
                     ok => {},
@@ -6729,6 +6753,16 @@ impl Instance {
                 i.answer_cmd(t.waiter, Answer.Refused(String("sign_in_needed"), why))
                 return
             }
+            // A key of the person's that the server turned away: said as that,
+            // so a card offers a new key, or Sign in where the address signs in
+            // in the browser, and an agent doesn't try the same key again.
+            if d.sign_in and t.own_auth {
+                let why = if mcpclient.signs_in_with_oauth(d.error.copy()) { "{t.server}'s address signs in in the browser, so it turned the key away. Sign in instead." } else { "{t.server} turned its key away: it answered 401. Give it a new key." }
+                try i.keep_tested(t.user.copy(), t.server.copy(), List<String>(), why.copy(), false)
+                let code = if mcpclient.signs_in_with_oauth(d.error.copy()) { String("key_not_taken") } else { String("key_rejected") }
+                i.answer_cmd(t.waiter, Answer.Refused(code, why))
+                return
+            }
             try i.keep_tested(t.user.copy(), t.server.copy(), List<String>(), d.error.copy(), false)
             i.answer_cmd(t.waiter, Answer.Refused(String("mcp_failed"), d.error.copy()))
             return
@@ -6894,6 +6928,21 @@ impl Instance {
         i.next_job += 1
         i.oauth_jobs.insert(i.next_job, OauthJob { kind: String("begin"), user: user.copy(), server: name, waiter: some(w.copy()), waiting: List<Request>(), used: String() })
         i.oauth_to.send(oauth.Job { id: i.next_job, work: oauth.Work.Begin(address, redirect, client_id, client_secret, had, i.sandboxed(user)) })
+    }
+
+    // Takes the key headers (Authorization, x-api-key) off `user`'s server
+    // `name`, whose address signs in in the browser instead (PLAN.md, "A key
+    // never goes where a sign-in does"); its other headers stay.
+    fn drop_key(i: Instance, user: String, name: String) ! Error {
+        let server = try i.store.mcp_server(user.copy(), name) else return
+        var headers = Obj.new()
+        if let Json.Object(m) = at(server.copy(), "headers") {
+            for (k, v) in m {
+                let h = k.to_lower_root()
+                if h != "authorization" and h != "x-api-key" { headers.m.insert(k.copy(), v.copy()) }
+            }
+        }
+        try i.store.put_mcp_server(user, merge(without(server, "headers"), Obj.new().j("headers", headers.done()).done()))
     }
 
     // mcp.signed_in: what the browser brought back to the redirect, as its
@@ -9126,6 +9175,8 @@ impl Instance {
             try i.cards_came(c, d)
         } else if c.kind.starts_with("watch") {
             try i.watch_called(c, d)
+        } else if c.kind == "composio_apps" {
+            try i.composio_came(c, d)
         } else if c.kind.starts_with("t3_") {
             try i.t3_called(c, d)
         } else if c.kind == "draft" {
@@ -13538,6 +13589,14 @@ impl Instance {
         let (spec, why) = mcp_spec(args)
         if why.len() > 0 { return some(tool_error(why)) }
         let server = str_at(spec.copy(), "name") ?? String()
+        // One of Spools' own goes through its Spools card, which signs in or
+        // asks for what it needs as Spools does, never a form for its address.
+        for e in catalog.entries() {
+            if catalog.matches(e.copy(), spec.copy()) or catalog.matches_by_shape(e.copy(), spec.copy(), String(), List<String>()) {
+                let id = str_at(e.copy(), "id") ?? String()
+                return some(tool_error("That's {str_at(e, "name") ?? id.copy()}, one of Spools' integrations: call spool_connect with entry {id} instead, which shows your person its own card to connect it. Don't ask them for an address or a key for it."))
+            }
+        }
         if try i.store.mcp_server(g.user.copy(), server.copy()) != none { return some(tool_error("Your person has an MCP server named {server} already. Propose this one under another name, or, if it's the same, ask them to give it to you on your settings, under MCP servers.")) }
         for key in ["env", "headers"] {
             if let Json.Object(m) = at(spec.copy(), key) {
@@ -13732,6 +13791,20 @@ impl Instance {
                 if code == "sign_in_needed" {
                     // The card goes on to Sign in, and the agent waits for it, or for Later.
                     try i.mcp_add_to(call, "sign_in", String())
+                    return
+                }
+                if code == "key_not_taken" {
+                    // Its address signs in in the browser: the key is dropped
+                    // from it, and the card goes on to Sign in.
+                    var user = String()
+                    var name = String()
+                    if let a = i.mcp_adds.find(call.copy()) {
+                        user = a.user.copy()
+                        name = str_at(a.spec.copy(), "name") ?? String()
+                    }
+                    try i.drop_key(user, name)
+                    if let a = mut i.mcp_adds.find(call.copy()) { a.spec = without(a.spec.copy(), "headers") }
+                    try i.mcp_add_to(call, "sign_in", String("Its address signs in in your browser, so loom doesn't send it a key."))
                     return
                 }
                 var server = String()
@@ -14077,7 +14150,11 @@ impl Instance {
 
     fn propose_spool(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
         let id = (str_at(args.copy(), "entry") ?? String()).trim().copy()
-        let entry = catalog.find(id.copy()) else return tool_error("There's no {id} in Spools. Name an entry by its id, such as acta or t3.")
+        let found_entry = i.find_entry(id.copy()) else return tool_error("There's no {id} in Spools. Name an entry by its id, such as acta or t3.")
+        // Fields given for one that offers a server of the person's own (Composio's
+        // address) are for that; with none, it's the entry's own sign-in.
+        let theirs = str_at(at(args.copy(), "fields"), "address") != none and catalog.own_of(found_entry.copy()) != none
+        let entry = if theirs { catalog.own_of(found_entry.copy()) ?? found_entry } else { found_entry }
         var given_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
         var fields_given = at(args.copy(), "fields")
         // T3 with no address (PLAN.md, "T3 Code, found on its own"): the one the
@@ -14146,14 +14223,51 @@ impl Instance {
             let value = ((fields_given.get(name.copy()) ?? Json.Null).as_str() ?? String()).trim().copy()
             if value.len() > 0 { fields.m.insert(name, Json.Str(value)) }
         }
+        // Composio's apps (PLAN.md, "Composio's apps"): those the agent asked
+        // for first, marked asked, then the rest the entry lists, each linked
+        // from the card once it's connected.
+        let offered = catalog.apps_of(entry.copy())
+        var asked_apps = List<String>()
+        var apps = List<Json>()
+        if not offered.is_empty() {
+            for a in catalog.list(at(args.copy(), "apps")) {
+                let t = (a.as_str() ?? String()).trim().to_lower_root()
+                if composio.good_toolkit(t.copy()) and not asked_apps.contains(t.copy()) { asked_apps.push(t) }
+            }
+            for t in asked_apps.copy() {
+                var app_name = t.copy()
+                for (k, n) in offered.copy() {
+                    if k == t { app_name = n.copy() }
+                }
+                apps.push(Obj.new().s("toolkit", t.copy()).s("name", app_name).b("asked", true).done())
+            }
+            for (k, n) in offered {
+                if not asked_apps.contains(k.copy()) { apps.push(Obj.new().s("toolkit", k).s("name", n).done()) }
+            }
+        }
+        // One that's connected already, and the agent has, is shown connected,
+        // so its apps can be linked at once.
+        var ready = false
+        if not offered.is_empty() and not manual and i.callable(g.user.copy(), server.copy()) != none {
+            if let agent = try i.store.agent(g.user.copy(), g.agent.copy()) { ready = has_server(agent, server.copy()) and bool_at(try i.tested_of(g.user.copy(), server.copy()), "ok") == some(true) }
+        }
         let listed = catalog.listed(entry, try i.secret_names_of(g.user.copy()), List<String>(), i.icon_of(g.user.copy(), server.copy()), Json.Null)
         let call = try i.store.new_id("tc")
         var extra = Obj.new().s("agent", g.agent.copy())
+        if not apps.is_empty() { extra = extra.j("apps", Json.Array(apps)) }
         if not t3s.is_empty() { extra = extra.j("found", Json.Array(t3s.copy())) }
         if manual { extra = extra.b("manual", true) }
+        if theirs { extra = extra.b("own", true) }
         if auto_name { extra = extra.b("auto_name", true) }
-        let card = merge(cards.spool_card(call, listed.copy(), spec, fields.done(), agents.copy(), String("asking"), String(), List<String>()), extra.done())
-        if not i.put_own_card(run_id, card) { return tool_error(String("The reply ended before the card could go in it.")) }
+        let card = merge(cards.spool_card(call, listed.copy(), spec, fields.done(), agents.copy(), String(if ready { "connected" } else { "asking" }), String(), List<String>()), extra.done())
+        let card_id = str_at(card.copy(), "id") ?? String()
+        if not i.put_own_card(run_id.copy(), card) { return tool_error(String("The reply ended before the card could go in it.")) }
+        if ready {
+            var message = String()
+            if let r = i.runs.find(run_id) { message = r.message.copy() }
+            if not asked_apps.is_empty() { try i.composio_ask(g.user.copy(), server.copy(), message, card_id, asked_apps.copy()) }
+            return tool_text("{str_at(listed, "name") ?? id} is connected already, as {server}, and you have it. Your person has a card in your reply with Connect for each app{if asked_apps.is_empty() { String() } else { ", {asked_apps.join(", ")} first" }}, which opens the app's own sign-in in their browser. You're woken in this chat once an app you asked for is linked. Don't send them a link yourself.")
+        }
         var names = List<String>()
         for a in agents { names.push(str_at(a, "name") ?? String()) }
         let entry_name = str_at(listed, "name") ?? id
@@ -14213,7 +14327,9 @@ impl Instance {
         if str_at(asked_card.copy(), "type") != some(String("spool_connect")) { return Answer.Refused(String("not_found"), String("There's no such card.")) }
         if str_at(asked_card.copy(), "state") == some(String("connected")) { return Answer.Refused(String("not_now"), String("It's connected already.")) }
         let id = str_at(asked_card.copy(), "entry") ?? String()
-        let entry = catalog.find(id.copy()) else return Answer.Refused(String("not_found"), "There's no {id} in the catalog.")
+        let found_entry = i.find_entry(id.copy()) else return Answer.Refused(String("not_found"), "There's no {id} in the catalog.")
+        let theirs = bool_at(asked_card.copy(), "own") == some(true)
+        let entry = if theirs { catalog.own_of(found_entry.copy()) ?? found_entry } else { found_entry }
         var server = str_at(asked_card.copy(), "server") ?? String()
         // Another T3 picked on the card, or one typed in where loom found none
         // (PLAN.md, "T3 Code, found on its own"): the person's own pick, on their device.
@@ -14249,7 +14365,7 @@ impl Instance {
                 return Answer.Refused(String("bad_request"), "Fill in {str_at(s, "label") ?? name} first.")
             }
         }
-        let connect_args = Obj.new().j("fields", at(card.copy(), "fields")).s("name", server.copy()).j("secrets", given).done()
+        let connect_args = Obj.new().j("fields", at(card.copy(), "fields")).s("name", server.copy()).j("secrets", given).b("own", theirs).done()
         let answer = try i.connect_entry(user.copy(), device.copy(), id, entry, connect_args)
         if let Answer.Refused(_, why) = answer.copy() {
             _ = i.spool_asks.remove(key)
@@ -14312,6 +14428,18 @@ impl Instance {
         _ = i.spool_asks.remove(key)
         let changes = if step == "done" { Obj.new().s("state", String("connected")).s("said", String()).j("tools", strings_json(offers.copy())).done() } else { Obj.new().s("state", String("failed")).s("said", said.copy()).done() }
         try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), changes)
+        if step == "done" {
+            // What a sign-in replaced: the person's servers from the same entry
+            // that don't work, and their keys nothing else uses, for one Remove.
+            let (old_servers, old_secrets) = try i.leftovers_of(user.copy(), str_at(card.copy(), "entry") ?? String(), server.copy())
+            if not old_servers.is_empty() { try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().j("leftovers", Obj.new().j("servers", strings_json(old_servers)).j("secrets", strings_json(old_secrets)).done()).done()) }
+            // Composio's apps the agent asked for start linking at once.
+            var asked_apps = List<String>()
+            for app in catalog.list(at(card.copy(), "apps")) {
+                if bool_at(app.copy(), "asked") == some(true) { asked_apps.push(str_at(app, "toolkit") ?? String()) }
+            }
+            if not asked_apps.is_empty() { try i.composio_ask(user.copy(), server.copy(), message.copy(), card_id.copy(), asked_apps) }
+        }
         if step == "done" and str_at(card.copy(), "entry") == some(String("t3")) { i.t3_ask_machines(user.copy(), server.copy(), message, card_id) }
         if agent.len() == 0 or conversation.len() == 0 { return }
         if step == "done" { i.log(user.copy(), agent.copy(), "approval", "Connected {name} as {server}, as {i.agent_name(user.copy(), agent.copy())} asked", device) }
@@ -14438,12 +14566,15 @@ impl Instance {
     // from the MCP Registry comes through registry_connect.
     fn catalog_connect(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
         let id = str_at(args.copy(), "id") ?? String()
-        let entry = catalog.find(id.copy()) else return Answer.Refused(String("not_found"), "There's no {id} in the catalog.")
+        let entry = i.find_entry(id.copy()) else return Answer.Refused(String("not_found"), "There's no {id} in the catalog.")
         return try i.connect_entry(user, device, id, entry, args)
     }
 
     // Connects `entry`, the catalog's or the registry's, whose id is `id`.
-    fn connect_entry(i: mut Instance, user: String, device: String, id: String, entry: Json, args: Json) -> Answer ! Error {
+    // With `own`, it's the person's own server instead, for an entry that
+    // offers one (Composio's: its address and key).
+    fn connect_entry(i: mut Instance, user: String, device: String, id: String, asked_entry: Json, args: Json) -> Answer ! Error {
+        let entry = if bool_at(args.copy(), "own") == some(true) { catalog.own_of(asked_entry.copy()) ?? asked_entry.copy() } else { asked_entry.copy() }
         let given_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
         let server = if given_name.len() > 0 { given_name.copy() } else { str_at(entry.copy(), "server") ?? String() }
         let existing = try i.store.mcp_server(user.copy(), server.copy())
@@ -14663,6 +14794,19 @@ impl Instance {
             Answer.Refused(code, message) => {
                 if code == "sign_in_needed" {
                     i.connect_to(key, "sign_in", String())
+                } else if code == "key_not_taken" {
+                    // Its address signs in in the browser: the key is dropped
+                    // from it, never sent there again, and it goes on to Sign in.
+                    var user = String()
+                    var server = String()
+                    if let c = i.connects.find(key.copy()) {
+                        user = c.user.copy()
+                        server = c.server.copy()
+                    }
+                    match i.drop_key(user, server) {
+                        ok => i.connect_to(key, "sign_in", String("Its address signs in in your browser, so loom stopped sending it the key.")),
+                        err(e) => i.connect_to(key, "failed", "{e}"),
+                    }
                 } else {
                     i.connect_to(key, "failed", message)
                 }
@@ -20970,6 +21114,288 @@ impl Instance {
         i.t3_poll()
     }
 
+    // --- Composio's apps (PLAN.md, "Composio's apps") ---
+
+    // The catalog's entry `id`, with Composio's at a test's fake Composio
+    // when there's one (`--test-composio`).
+    fn find_entry(i: Instance, id: String) -> Json? {
+        let entry = catalog.find(id.copy()) else return none
+        if id != "composio" or i.composio_at.len() == 0 { return some(entry) }
+        return some(merge(entry, Obj.new().s("url", i.composio_at.copy()).done()))
+    }
+
+    // The person's server `name` as the instance calls it, as their T3s are:
+    // one with a key of theirs in a header, or one they've signed in to.
+    fn callable(i: Instance, user: String, name: String) -> T3Server? {
+        let found = match i.store.mcp_server(user.copy(), name.copy()) {
+            ok(f) => f,
+            err(_) => none,
+        }
+        let s = found else return none
+        let address = str_at(s.copy(), "url") ?? String()
+        if address.len() == 0 { return none }
+        let keyed = own_auth(s.copy())
+        let grant = if keyed { Json.Null } else { i.grant_of(user.copy(), name.copy()) }
+        if not keyed and not oauth.signed_in(grant.copy()) { return none }
+        let spec = i.session_server(user, s, true) else return none
+        return some(T3Server { name: name.copy(), spec: spec, grant: grant, keyed: keyed, origin: t3.origin_of(address) })
+    }
+
+    // Asks the person's Composio `server` about `toolkits` for the spool card
+    // `card` in `message`, which starts linking each that isn't linked: each
+    // app's state, and the link that signs one in, come on the card. Asked
+    // again every few seconds while one is being linked, until it is or its
+    // link has run out.
+    fn composio_ask(i: mut Instance, user: String, server: String, message: String, card: String, toolkits: List<String>) ! Error {
+        let key = "{user}\n{message}\n{card}"
+        let s = i.callable(user.copy(), server.copy()) else {
+            try i.spool_card_to(user, message, card, Obj.new().s("said", "{server} isn't signed in: sign in to it again.").done())
+            return
+        }
+        if let a = mut i.composio_asks.find(key.copy()) {
+            for t in toolkits {
+                if not a.toolkits.contains(t.copy()) { a.toolkits.push(t.copy()) }
+            }
+            a.until = now() + composio.WAIT_MS
+            if a.asking { return }
+            a.asking = true
+        } else {
+            let (shown, conversation) = try i.spool_card_of(user.copy(), message.copy(), card.copy())
+            i.composio_asks.insert(key.copy(), ComposioAsk { user: user.copy(), server: server.copy(), message: message.copy(), card: card.copy(), agent: str_at(shown, "agent") ?? String(), conversation: conversation, toolkits: toolkits.copy(), told: List<String>(), until: now() + composio.WAIT_MS, next_at: 0, asking: true, waiters: List<(String, Waiter)>() })
+        }
+        var asked = List<String>()
+        if let a = i.composio_asks.find(key.copy()) { asked = a.toolkits.copy() }
+        var names = List<String>()
+        for t in catalog.list(at(try i.tested_of(user.copy(), server.copy()), "tools")) { names.push(t.as_str() ?? String()) }
+        i.next_job += 1
+        i.calls_out.insert(i.next_job, OutCall { user: user.copy(), server: server.copy(), own_auth: s.keyed, kind: String("composio_apps"), id: key, board: String() })
+        i.call_to.send(mcpcall.Job { id: i.next_job, key: "{user}/{server}", spec: s.spec, grant: s.grant, tool: composio.manage_tool(names), arguments: composio.ask(asked), ms: T3_MS, fresh_ms: 0 })
+    }
+
+    // What Composio answered about the apps of the ask `c.id`: put on its
+    // card; a device's Connect waiting on an app's link hears it; the agent
+    // that asked is woken once an app it asked for is linked.
+    fn composio_came(i: mut Instance, c: OutCall, d: mcpcall.Done) ! Error {
+        let key = c.id.copy()
+        if not i.composio_asks.contains(key.copy()) { return }
+        let failed = if d.error.len() > 0 { d.error.copy() } else { mcpcall.tool_failed(d.result.copy()) ?? String() }
+        let came = if failed.len() > 0 { List<Json>() } else { composio.apps_of(mcpcall.json_of(d.result)) }
+        var user = String()
+        var message = String()
+        var card = String()
+        var agent = String()
+        var conversation = String()
+        var told = List<String>()
+        var waiters = List<(String, Waiter)>()
+        if let a = mut i.composio_asks.find(key.copy()) {
+            a.asking = false
+            a.next_at = now() + composio.EVERY_MS
+            user = a.user.copy()
+            message = a.message.copy()
+            card = a.card.copy()
+            agent = a.agent.copy()
+            conversation = a.conversation.copy()
+            told = a.told.copy()
+            waiters = a.waiters.copy()
+            a.waiters = List<(String, Waiter)>()
+        }
+        // Each device's Connect: the app's link to open, or why there's none.
+        var still = List<(String, Waiter)>()
+        for (toolkit, w) in waiters {
+            var answered = false
+            for app in came.copy() {
+                if str_at(app.copy(), "toolkit") != some(toolkit.copy()) { continue }
+                answered = true
+                let status = str_at(app.copy(), "status") ?? String()
+                if let link = str_at(app.copy(), "link") {
+                    i.answer_cmd(w.copy(), Answer.Value(Obj.new().s("toolkit", toolkit.copy()).s("status", status).s("link", link).done()))
+                } else if status == "linked" {
+                    i.answer_cmd(w.copy(), Answer.Value(Obj.new().s("toolkit", toolkit.copy()).s("status", status).done()))
+                } else {
+                    i.answer_cmd(w.copy(), Answer.Refused(String("app_failed"), str_at(app, "why") ?? String("Composio couldn't link it.")))
+                }
+            }
+            if not answered {
+                if failed.len() > 0 { i.answer_cmd(w.copy(), Answer.Refused(String("app_failed"), "Composio didn't answer: {failed}")) } else { still.push((toolkit.copy(), w.copy())) }
+            }
+        }
+        let (shown, _) = try i.spool_card_of(user.copy(), message.copy(), card.copy())
+        // The apps the card said were linked already, which nobody is told of again.
+        for app in catalog.list(at(shown.copy(), "apps")) {
+            if str_at(app.copy(), "status") == some(String("linked")) { told.push(str_at(app, "toolkit") ?? String()) }
+        }
+        let apps = composio.merged(at(shown, "apps"), came.copy())
+        try i.spool_card_to(user.copy(), message.copy(), card.copy(), Obj.new().j("apps", apps.copy()).s("said", if failed.len() > 0 { "Composio didn't answer: {failed}" } else { String() }).done())
+        // The apps still being linked are asked about again; the rest are done.
+        var linking = List<String>()
+        var linked = List<(String, String)>()
+        for app in catalog.list(apps) {
+            let toolkit = str_at(app.copy(), "toolkit") ?? String()
+            let status = str_at(app.copy(), "status") ?? String()
+            if status == "linking" { linking.push(toolkit.copy()) }
+            if status == "linked" and bool_at(app.copy(), "asked") == some(true) and not told.contains(toolkit.copy()) { linked.push((toolkit, str_at(app, "name") ?? String())) }
+        }
+        var over = false
+        if let a = mut i.composio_asks.find(key.copy()) {
+            a.toolkits = linking.copy()
+            for (t, _) in linked.copy() { a.told.push(t.copy()) }
+            for w in still { a.waiters.push(w.copy()) }
+            over = (a.toolkits.is_empty() and a.waiters.is_empty()) or now() > a.until or failed.len() > 0
+        }
+        if over { _ = i.composio_asks.remove(key) }
+        if linked.is_empty() or agent.len() == 0 or conversation.len() == 0 { return }
+        var named = List<String>()
+        for (t, n) in linked { named.push(if n.len() > 0 { n.copy() } else { t.copy() }) }
+        let came_words = "Your person linked {named.join(", ")} through Composio on your card. Its tools are yours now through Composio's: search for them with COMPOSIO_SEARCH_TOOLS and call them with COMPOSIO_MULTI_EXECUTE_TOOL."
+        i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came_words, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String() })
+        try i.wakes_waited()
+    }
+
+    // Each Composio ask with an app still being linked is asked again, every
+    // few seconds, until its link runs out.
+    fn composio_tick(i: mut Instance) {
+        if i.composio_asks.is_empty() { return }
+        var due = List<(String, String, String, String, List<String>)>()
+        var gone = List<String>()
+        for (k, a) in i.composio_asks {
+            if a.asking or now() < a.next_at { continue }
+            if now() > a.until {
+                gone.push(k.copy())
+                continue
+            }
+            if not a.toolkits.is_empty() { due.push((a.user.copy(), a.server.copy(), a.message.copy(), a.card.copy(), a.toolkits.copy())) }
+        }
+        for k in gone {
+            if let a = i.composio_asks.remove(k) {
+                for (_, w) in a.waiters { i.answer_cmd(w, Answer.Refused(String("app_failed"), String("Composio's link ran out: press Connect again."))) }
+            }
+        }
+        for (user, server, message, card, toolkits) in due {
+            if let err(e) = i.composio_ask(user, server, message, card, toolkits) { eprintln("loom: asking Composio about apps: {e}") }
+        }
+    }
+
+    // spool.app, from one of the person's devices: Connect for the app
+    // `toolkit` on the Composio spool card `card` in the reply `message`. The
+    // answer, once Composio gives it, is the link that signs the app in, for
+    // the device to open in the person's browser, or that it's linked already.
+    fn spool_app(i: mut Instance, w: Waiter, user: String, args: Json) ! Error {
+        let message = str_at(args.copy(), "message") ?? String()
+        let card_id = str_at(args.copy(), "card") ?? String()
+        let toolkit = (str_at(args, "toolkit") ?? String()).trim().copy()
+        if not composio.good_toolkit(toolkit.copy()) {
+            i.answer_cmd(w, Answer.Refused(String("bad_request"), String("toolkit is a Composio app's id, such as gmail.")))
+            return
+        }
+        let (card, _) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
+        if str_at(card.copy(), "type") != some(String("spool_connect")) or catalog.apps_of(catalog.find(str_at(card.copy(), "entry") ?? String()) ?? Json.Null).is_empty() {
+            i.answer_cmd(w, Answer.Refused(String("not_found"), String("There's no such card.")))
+            return
+        }
+        if str_at(card.copy(), "state") != some(String("connected")) {
+            i.answer_cmd(w, Answer.Refused(String("not_now"), String("Sign in first.")))
+            return
+        }
+        let server = str_at(card.copy(), "server") ?? String()
+        if i.callable(user.copy(), server.copy()) == none {
+            i.answer_cmd(w, Answer.Refused(String("sign_in_needed"), "{server} needs you to sign in again."))
+            return
+        }
+        // An app on the card that wasn't there yet goes on its end.
+        var has = false
+        for app in catalog.list(at(card.copy(), "apps")) {
+            if str_at(app, "toolkit") == some(toolkit.copy()) { has = true }
+        }
+        if not has {
+            var one = List<Json>()
+            one.push(Obj.new().s("toolkit", toolkit.copy()).done())
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().j("apps", composio.merged(at(card, "apps"), one)).done())
+        }
+        var asked = List<String>()
+        asked.push(toolkit.copy())
+        try i.composio_ask(user.copy(), server, message.copy(), card_id.copy(), asked)
+        let key = "{user}\n{message}\n{card_id}"
+        if let a = mut i.composio_asks.find(key) {
+            a.waiters.push((toolkit, w.copy()))
+            return
+        }
+        i.answer_cmd(w, Answer.Refused(String("sign_in_needed"), String("Composio needs you to sign in again.")))
+    }
+
+    // What's left over once `user`'s server `server`, from the entry `id`,
+    // works: their other servers from that entry whose last test failed, and
+    // the secrets those named, or that are named as the entry's own are,
+    // which nothing else uses. Each as a name.
+    fn leftovers_of(i: Instance, user: String, id: String, server: String) -> (List<String>, List<String>) ! Error {
+        var servers = List<String>()
+        var named = List<String>()
+        for s in try i.store.mcp_servers(user.copy()) {
+            let name = str_at(s.copy(), "name") ?? String()
+            if name == server { continue }
+            if try i.catalog_of(user.copy(), s.copy()) != id { continue }
+            if bool_at(try i.tested_of(user.copy(), name.copy()), "ok") != some(false) { continue }
+            servers.push(name)
+            for part in ["env", "headers"] {
+                if let Json.Object(m) = at(s.copy(), part) {
+                    for (_, v) in m {
+                        if let n = str_at(v, "secret") { named.push(n) }
+                    }
+                }
+            }
+        }
+        if servers.is_empty() { return (servers, List<String>()) }
+        // The entry's own secrets' names, and those that start with them (a
+        // COMPOSIO_API_KEY_NEW beside its COMPOSIO_API_KEY).
+        var prefixes = List<String>()
+        if let e = catalog.find(id) {
+            for s in catalog.list(at(catalog.own_of(e.copy()) ?? e, "secrets")) { prefixes.push(str_at(s, "name") ?? String()) }
+        }
+        var used = List<String>()
+        for (n, place) in try i.secrets_set_up(user.copy()) {
+            var by_leftover = false
+            for s in servers.copy() {
+                if place == "MCP server {s}" { by_leftover = true }
+            }
+            if not by_leftover { used.push(n.copy()) }
+        }
+        var secrets = List<String>()
+        for n in try i.secret_names_of(user) {
+            var ours = named.contains(n.copy())
+            for p in prefixes.copy() {
+                if p.len() > 0 and n.starts_with(p[..]) { ours = true }
+            }
+            if ours and not used.contains(n.copy()) and not secrets.contains(n.copy()) { secrets.push(n.copy()) }
+        }
+        return (servers, secrets)
+    }
+
+    // spool.tidy, from one of the person's devices: Remove on a spool card's
+    // leftovers. What's left over is worked out again now, and only what's
+    // still left over, and named on the card, is deleted.
+    fn spool_tidy(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
+        let message = str_at(args.copy(), "message") ?? String()
+        let card_id = str_at(args, "card") ?? String()
+        let (card, _) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
+        if str_at(card.copy(), "type") != some(String("spool_connect")) { return Answer.Refused(String("not_found"), String("There's no such card.")) }
+        if str_at(card.copy(), "state") != some(String("connected")) { return Answer.Refused(String("not_now"), String("It isn't connected yet.")) }
+        let shown = at(card.copy(), "leftovers")
+        let (servers, secrets) = try i.leftovers_of(user.copy(), str_at(card.copy(), "entry") ?? String(), str_at(card, "server") ?? String())
+        var removed_servers = List<Json>()
+        var removed_secrets = List<Json>()
+        for s in servers {
+            if not catalog.list(at(shown.copy(), "servers")).contains(Json.Str(s.copy())) { continue }
+            if let Answer.Refused(code, why) = try i.command(user.copy(), device.copy(), String("mcp.delete"), Obj.new().s("name", s.copy()).done()) { return Answer.Refused(code, why) }
+            removed_servers.push(Json.Str(s.copy()))
+        }
+        for n in secrets {
+            if not catalog.list(at(shown.copy(), "secrets")).contains(Json.Str(n.copy())) { continue }
+            if let Answer.Refused(code, why) = try i.command(user.copy(), device.copy(), String("secret.delete"), Obj.new().s("name", n.copy()).done()) { return Answer.Refused(code, why) }
+            removed_secrets.push(Json.Str(n.copy()))
+        }
+        try i.spool_card_to(user, message, card_id, Obj.new().j("leftovers", Json.Null).j("tidied", Obj.new().j("servers", Json.Array(removed_servers.copy())).j("secrets", Json.Array(removed_secrets.copy())).done()).done())
+        return Answer.Value(Obj.new().j("servers", Json.Array(removed_servers)).j("secrets", Json.Array(removed_secrets)).done())
+    }
+
     // Each thread still going on a message a device shows is looked up again. This
     // is the one place threads are followed, which a watch on T3's events can take
     // the place of.
@@ -21367,6 +21793,17 @@ impl Instance {
         // the person's devices, as catalog.connect is.
         if name == "spool.connect" {
             let answer = try i.spool_connect(user, device, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        // Connect for one of Composio's apps on its spool card: answered with the
+        // app's link once Composio gives it.
+        if name == "spool.app" {
+            try i.spool_app(Waiter { socket: some(s), id: id }, user, args)
+            return
+        }
+        if name == "spool.tidy" {
+            let answer = try i.spool_tidy(user, device, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }
