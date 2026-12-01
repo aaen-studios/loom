@@ -125,7 +125,8 @@ module tests.fake_agent.main
 //                         at its first /mcpkeep, as a real agent keeps its servers
 //     /mcpquiet TOOL JSON the same as /mcpkeep, saying nothing of what it gave
 //     /mcpstep TOOL JSON  the same as /mcp, told of as a tool call mcp__loom__TOOL
-//                         with JSON as its rawInput first, and completed after
+//                         with JSON as its rawInput first, and completed after;
+//                         /mcpstepquiet the same, saying nothing of what it gave
 //     /mcpnew TOOL JSON   the same as /mcp, as a client of MCP 2026-07-28 would:
 //                         no initialize, and each request says its version in
 //                         _meta; it says "TOOL (RESULTTYPE): RESULT". /mcpnew
@@ -236,7 +237,7 @@ pub enum Step {
     McpKeep(String, String)
     McpQuiet(String, String)
     McpNew(String, String)
-    McpStep(String, String)    // /mcp, told of as a tool call first, as a real program does
+    McpStep(String, String, bool)    // /mcp, told of as a tool call first, as a real program does, and whether it says the result
     Env(String)
     Cat(String)     // says what the file holds, or why it can't, as a confined agent's reads (LOO-462)
     Ls(String)      // says what the folder holds, or why it can't
@@ -333,12 +334,12 @@ pub fn script(text: String) -> List<Step> {
             steps.push(Step.Crash)
         } else if word == "/files" {
             steps.push(Step.Files)
-        } else if word == "/mcp" or word == "/mcpkeep" or word == "/mcpquiet" or word == "/mcpnew" or word == "/mcpstep" {
+        } else if word == "/mcp" or word == "/mcpkeep" or word == "/mcpquiet" or word == "/mcpnew" or word == "/mcpstep" or word == "/mcpstepquiet" {
             let (tool, args) = match rest.find(" ") {
                 some(at) => (rest[..at].copy(), rest[at + 1..].copy()),
                 none => (rest.copy(), String(#"{}"#)),
             }
-            steps.push(if word == "/mcp" { Step.Mcp(tool, args) } else if word == "/mcpstep" { Step.McpStep(tool, args) } else if word == "/mcpkeep" { Step.McpKeep(tool, args) } else if word == "/mcpquiet" { Step.McpQuiet(tool, args) } else { Step.McpNew(tool, args) })
+            steps.push(if word == "/mcp" { Step.Mcp(tool, args) } else if word == "/mcpstep" { Step.McpStep(tool, args, true) } else if word == "/mcpstepquiet" { Step.McpStep(tool, args, false) } else if word == "/mcpkeep" { Step.McpKeep(tool, args) } else if word == "/mcpquiet" { Step.McpQuiet(tool, args) } else { Step.McpNew(tool, args) })
         } else if word == "/context" {
             steps.push(Step.Context)
         } else if word == "/uptime" {
@@ -1463,7 +1464,7 @@ impl Agent {
                     _ = a.call_kept(session.copy(), tool, args)
                 },
                 Step.McpNew(tool, args) => chunk(session.copy(), "agent_message_chunk", a.call_modern(session.copy(), tool, args)),
-                Step.McpStep(tool, args) => {
+                Step.McpStep(tool, args, says) => {
                     let call = a.new_tool()
                     var u = tool_call_of(call.copy(), String("other"), "mcp__loom__{tool}")
                     u.insert("rawInput", match parse(args.copy()) {
@@ -1473,7 +1474,7 @@ impl Agent {
                     update(session.copy(), u)
                     let said = a.call_loom(session.copy(), tool, args)
                     tool_update(session.copy(), call, "completed", said.copy())
-                    chunk(session.copy(), "agent_message_chunk", said)
+                    if says { chunk(session.copy(), "agent_message_chunk", said) }
                 },
                 Step.Link(path) => {
                     var content = LinkedMap<String, Json>()

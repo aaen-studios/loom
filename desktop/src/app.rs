@@ -27388,19 +27388,24 @@ impl ReplyDraw<'_> {
                         .size(px(14.0)),
                 )
             })
-            .child(div().flex_none().child("Asked"))
             .child(
                 div()
-                    .flex_none()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color)
-                    .child(name.clone()),
-            )
-            .child(
-                div()
+                    .flex()
                     .min_w_0()
-                    .truncate()
-                    .child(format!(": {}", a.text.lines().next().unwrap_or(""))),
+                    .child(div().flex_none().child("Asked\u{a0}"))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(color)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!(":\u{a0}{}", a.text.lines().next().unwrap_or(""))),
+                    ),
             )
             .child(div().flex_none().text_color(mark_color).child(mark))
             .child(
@@ -27743,6 +27748,18 @@ fn reply(
         this: &this,
         sources_at,
     };
+    // A message_agent call is its own line under the steps (`fold`). With the steps
+    // hidden, or none folded, it still shows, before the answer: the answer it brought
+    // is one to read.
+    let folded = parts.iter().any(|p| matches!(p, model::Part::Fold { .. }));
+    if !folded && show.pin.is_none() {
+        let calls: Vec<usize> = (0..m.blocks.len())
+            .filter(|&i| m.blocks[i].kind == "tool")
+            .collect();
+        for line in drawing.ask_lines(&[model::Part::Tools(calls)]) {
+            body = body.child(line);
+        }
+    }
     for part in &parts {
         body = body.child(drawing.part(part));
     }
@@ -31457,7 +31474,7 @@ fn chat_list(
         let Some(row) = rows.get(ix) else {
             return div().into_any_element();
         };
-        let here = flow.get(ix).copied().unwrap_or_default();
+        let here = flow.get(ix).cloned().unwrap_or_default();
         let m = match row {
             Row::Message(m) => Some(m),
             Row::Approval(_) => None,
@@ -31494,7 +31511,7 @@ fn chat_list(
         let inputs = RowInputs {
             rows: rows.clone(),
             ix,
-            here,
+            here: here.clone(),
             tools: tools.clone(),
             called: m.map_or_else(Vec::new, |m| {
                 m.blocks
@@ -31644,7 +31661,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         ..
     } = i;
     let (ix, here, tint, mood, show, is_new, column, p) =
-        (*ix, *here, *tint, *mood, *show, *is_new, *column, *p);
+        (*ix, here.clone(), *tint, *mood, *show, *is_new, *column, *p);
     let row = i.row();
     // Above the first reply that came while the chat was shut: a quiet line across the
     // column, with how many came in the middle.

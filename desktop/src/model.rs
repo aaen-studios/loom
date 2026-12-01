@@ -6277,7 +6277,7 @@ impl Shift {
 pub const LINE_GAP_MS: i64 = 30 * 60 * 1000;
 
 /// How one of the chat's rows sits among the rows around it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Flow {
     pub joined: Joined,
     /// A time line goes above it: it's the chat's first message, or it came on a new
