@@ -1,8 +1,9 @@
 //! The Calx core, through its C boundary: JSON in with `send`, JSON out
 //! through a callback on the core's own thread, parsed there and handed to the UI
 //! thread over
-//! a channel, so a burst of frames isn't parsed on the UI thread. A browser's frame
-//! comes as its JSON head, a newline and the JPEG, and goes over a channel of its own.
+//! a channel, so a burst of frames isn't parsed on the UI thread. A browser's frame,
+//! and a computer's, comes as its JSON head, a newline and the JPEG, and goes over a
+//! channel of its own.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -30,6 +31,17 @@ pub struct Page {
 struct Sinks {
     events: Sender<serde_json::Value>,
     pages: Sender<Page>,
+}
+
+/// The newest of each kind of picture (its head's `t`: `browser.frame` or
+/// `computer.frame`), in the order they came.
+fn newest_of_each(pages: impl Iterator<Item = Page>) -> Vec<Page> {
+    let mut out: Vec<Page> = Vec::new();
+    for page in pages {
+        out.retain(|p| p.head.get("t") != page.head.get("t"));
+        out.push(page);
+    }
+    out
 }
 
 /// A binary message from the core, its JSON head and what follows its newline, or
@@ -117,10 +129,10 @@ impl Core {
         unsafe { loom_core_send(self.handle, json.as_ptr(), json.len()) }
     }
 
-    /// The newest browser frame that came since the last call, if any: the ones
-    /// before it are no longer the page.
-    pub fn newest_page(&self) -> Option<Page> {
-        std::iter::from_fn(|| self.pages.try_recv().ok()).last()
+    /// The newest browser frame and the newest computer frame that came since the
+    /// last call, if any: the ones before them are no longer the page or the screen.
+    pub fn newest_pages(&self) -> Vec<Page> {
+        newest_of_each(std::iter::from_fn(|| self.pages.try_recv().ok()))
     }
 }
 
@@ -143,7 +155,36 @@ pub fn mcp() -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::page_of;
+    use super::{newest_of_each, page_of};
+
+    #[test]
+    fn the_newest_page_and_the_newest_screen_both_come() {
+        let page = |t: &str, n: u8| {
+            let mut m = format!(r#"{{"t":"{t}","agent":"a_1"}}"#).into_bytes();
+            m.push(b'\n');
+            m.push(n);
+            page_of(&m).unwrap()
+        };
+        let got = newest_of_each(
+            [
+                page("browser.frame", 1),
+                page("computer.frame", 2),
+                page("browser.frame", 3),
+                page("computer.frame", 4),
+                page("computer.frame", 5),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            (got[0].head["t"].as_str(), got[0].jpeg[0]),
+            (Some("browser.frame"), 3)
+        );
+        assert_eq!(
+            (got[1].head["t"].as_str(), got[1].jpeg[0]),
+            (Some("computer.frame"), 5)
+        );
+    }
 
     #[test]
     fn a_binary_message_is_its_head_and_its_jpeg() {

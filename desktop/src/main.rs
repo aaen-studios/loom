@@ -382,6 +382,8 @@ gpui_kit::assets::icon_assets!(
         Power,
         LogOut,
         Globe,
+        // An agent's computer: Take control (computer_ui.rs).
+        Mouse,
         X,
         ListTodo,
         Pause,

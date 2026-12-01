@@ -246,6 +246,9 @@ pub struct Prefs {
     /// its id and its name (to say it when it isn't plugged in), or `None` for the
     /// system's default.
     pub mic: Option<crate::voice::Input>,
+    /// Whether the line over the composer saying the agents now have computers of their
+    /// own was dismissed or used, so it never shows again (PLAN.md, "Agent computers").
+    pub computers_told: bool,
 }
 
 impl Default for Prefs {
@@ -281,6 +284,7 @@ impl Default for Prefs {
             hold_to_talk: false,
             live_shortcut: true,
             mic: None,
+            computers_told: false,
         }
     }
 }
@@ -425,6 +429,7 @@ impl Prefs {
                     name: m.get("name")?.as_str()?.to_string(),
                 })
             }),
+            computers_told: b("computers_told", d.computers_told),
         }
     }
 
@@ -510,6 +515,9 @@ impl Prefs {
         m.insert("live_shortcut".into(), json!(self.live_shortcut));
         if let Some(mic) = &self.mic {
             m.insert("mic".into(), json!({"id": mic.id, "name": mic.name}));
+        }
+        if self.computers_told {
+            m.insert("computers_told".into(), json!(true));
         }
         Value::Object(m)
     }

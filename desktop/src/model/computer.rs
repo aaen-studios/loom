@@ -1,0 +1,471 @@
+//! Each agent's computer (PLAN.md, "Agent computers", "Watching and taking over"): how
+//! it is, as `computer.state` says it; the one this device watches, and its screen's
+//! newest picture; and taking control, giving it back, and the person's mouse and keys
+//! (`computer.input`). As the browser's watch is, beside it: a session watches one
+//! browser and one computer at a time.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{json, Value};
+
+use super::{s, Model, PageFrame};
+
+/// The screen's own size, which `computer.input`'s `x` and `y` are in.
+pub const SCREEN_W: f32 = 1280.0;
+pub const SCREEN_H: f32 = 800.0;
+
+/// An agent's computer, as `computer.state` says it.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Computer {
+    /// Whether the agent has one here, and why not, the line its settings show.
+    pub available: bool,
+    pub why: String,
+    /// `running`, `waking`, `asleep` or `off`.
+    pub state: String,
+    /// Whether the person has control of it.
+    pub person: bool,
+    /// What `computer_ask_person` said, while it waits.
+    pub asked: String,
+}
+
+impl Computer {
+    fn of(f: &Value) -> Computer {
+        Computer {
+            available: f.get("available").and_then(Value::as_bool).unwrap_or(false),
+            why: s(f, "why"),
+            state: s(f, "state"),
+            person: f.get("person").and_then(Value::as_bool).unwrap_or(false),
+            asked: s(f, "asked"),
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.state == "running"
+    }
+}
+
+#[derive(Default)]
+pub struct Computers {
+    /// Each agent's, by agent id, as last heard.
+    pub of: HashMap<String, Computer>,
+    /// Whether the instance runs computers, and why not, as acp.list said.
+    pub here: bool,
+    pub why: String,
+    /// The agent whose computer this device watches, and whether it only follows it,
+    /// in the small window, which shows a computer only while it runs.
+    pub watching: Option<String>,
+    pub follows: bool,
+    /// The size the window shows the screen at, in the screen's pixels, as the
+    /// instance was last told.
+    pub size: Option<(u32, u32)>,
+    pub frame: Option<PageFrame>,
+    /// A frame came since the window was last drawn.
+    pub moved: bool,
+    rewatch: bool,
+    /// The agents whose computer this device has asked about since it connected.
+    asked: HashSet<String>,
+}
+
+const WATCH: &str = "computer.watch";
+const HAND: &str = "computer.hand";
+const INPUT: &str = "computer.input";
+
+impl Model {
+    /// `agent`'s computer, as last heard.
+    pub fn computer(&self, agent: &str) -> Computer {
+        self.computers.of.get(agent).cloned().unwrap_or_default()
+    }
+
+    /// Whether `agent` has a turn going, in any of its chats.
+    pub fn agent_working(&self, agent: &str) -> bool {
+        self.runs.iter().any(|r| r.agent == agent)
+    }
+
+    pub(super) fn computer_state(&mut self, f: &Value) {
+        let agent = s(f, "agent");
+        let c = Computer::of(f);
+        if !c.running() && self.computers.watching.as_deref() == Some(agent.as_str()) {
+            // A screen that went to sleep or off isn't the screen any more.
+            if c.state != "waking" {
+                self.computers.frame = None;
+            }
+        }
+        self.computers.of.insert(agent, c);
+    }
+
+    /// What acp.list said of computers.
+    pub(super) fn computers_listed(&mut self, v: &Value) {
+        self.computers.here = v.get("computers").and_then(Value::as_bool).unwrap_or(false);
+        self.computers.why = s(v, "computer_why");
+    }
+
+    /// After a reconnect: what was watched is watched again, and each agent's
+    /// computer asked about again.
+    pub(super) fn computers_synced(&mut self) {
+        self.computers.rewatch = true;
+        self.computers.asked.clear();
+    }
+
+    /// What to send for computers: the watch again after a reconnect, and how the
+    /// agent on screen's computer is, without watching it, where the instance runs
+    /// them. An instance from before them isn't asked, so says nothing of it.
+    pub(super) fn computer_fetches(&mut self, out: &mut Vec<Value>) {
+        if std::mem::take(&mut self.computers.rewatch) {
+            if let Some(agent) = self.computers.watching.clone() {
+                out.push(self.computer_watch_frame(&agent));
+            }
+        }
+        if !self.synced || !self.computers.here {
+            return;
+        }
+        if let Some(agent) = self.selected.clone() {
+            if self.computers.watching.as_ref() != Some(&agent)
+                && self.computers.asked.insert(agent.clone())
+            {
+                let id = self.id(WATCH);
+                out.push(json!({"t": "cmd", "id": id, "name": WATCH, "args": {"agent": agent, "on": false}}));
+            }
+        }
+    }
+
+    /// Watches `agent`'s computer, or stops with None. With `follow`, as the small
+    /// window does, it only shows a running computer; without, as the panel and full
+    /// screen do, it makes or wakes it.
+    pub fn watch_computer(&mut self, agent: Option<String>, follow: bool) -> Option<Value> {
+        let c = &mut self.computers;
+        if c.watching == agent && (agent.is_none() || c.follows == follow) {
+            return None;
+        }
+        if c.watching != agent {
+            c.frame = None;
+        }
+        c.follows = follow;
+        let frame = if let Some(a) = agent.clone() {
+            self.computer_watch_frame(&a)
+        } else {
+            let old = self.computers.watching.clone()?;
+            let id = self.id(WATCH);
+            json!({"t": "cmd", "id": id, "name": WATCH, "args": {"agent": old, "on": false}})
+        };
+        self.computers.watching = agent;
+        Some(frame)
+    }
+
+    fn computer_watch_frame(&mut self, agent: &str) -> Value {
+        let id = self.id(WATCH);
+        let mut args = json!({"agent": agent, "on": true, "follow": self.computers.follows});
+        if let Some((w, h)) = self.computers.size {
+            args["width"] = json!(w);
+            args["height"] = json!(h);
+        }
+        json!({"t": "cmd", "id": id, "name": WATCH, "args": args})
+    }
+
+    /// The window shows the watched screen `width` × `height` pixels of the display:
+    /// the instance is told when that changes, rounded up to 32 pixels.
+    pub fn show_screen_at(&mut self, width: f32, height: f32) -> Option<Value> {
+        let up = |v: f32| ((v.max(1.0) / 32.0).ceil() as u32) * 32;
+        let size = (up(width), up(height));
+        if self.computers.size == Some(size) {
+            return None;
+        }
+        self.computers.size = Some(size);
+        let agent = self.computers.watching.clone()?;
+        Some(self.computer_watch_frame(&agent))
+    }
+
+    /// A picture of the watched computer's screen: `head` says whose, and the screen's
+    /// size, which the person's clicks are in.
+    pub fn take_screen(&mut self, head: &Value, jpeg: Vec<u8>) {
+        if self.computers.watching.as_deref() != Some(s(head, "agent").as_str()) {
+            return;
+        }
+        let seq = self.computers.frame.as_ref().map_or(0, |p| p.seq) + 1;
+        let size = |k: &str, or: f32| head.get(k).and_then(Value::as_f64).map_or(or, |v| v as f32);
+        self.computers.frame = Some(PageFrame {
+            jpeg,
+            width: size("width", SCREEN_W),
+            height: size("height", SCREEN_H),
+            seq,
+        });
+        self.computers.moved = true;
+    }
+
+    /// A binary picture from the core, by what its head says it is: the browser's
+    /// page or a computer's screen.
+    pub fn take_picture(&mut self, head: &Value, jpeg: Vec<u8>) {
+        if head.get("t").and_then(Value::as_str) == Some("computer.frame") {
+            self.take_screen(head, jpeg);
+        } else {
+            self.take_page(head, jpeg);
+        }
+    }
+
+    /// From an instance of protocol version 1, a frame with the JPEG in base64.
+    pub(super) fn computer_frame_text(&mut self, f: &Value) {
+        if self.computers.watching.as_deref() != Some(s(f, "agent").as_str()) {
+            return;
+        }
+        use base64::Engine as _;
+        let data = f.get("data").and_then(Value::as_str).unwrap_or_default();
+        if let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(data) {
+            self.take_screen(f, jpeg);
+        }
+    }
+
+    /// Takes control of the watched computer, or gives it back.
+    pub fn take_computer(&mut self, take: bool) -> Option<Value> {
+        let agent = self.computers.watching.clone()?;
+        let id = self.id(HAND);
+        let name = if take {
+            "computer.take"
+        } else {
+            "computer.give"
+        };
+        if !take {
+            if let Some(c) = self.computers.of.get_mut(&agent) {
+                c.person = false;
+            }
+        }
+        Some(json!({"t": "cmd", "id": id, "name": name, "args": {"agent": agent}}))
+    }
+
+    /// The person's mouse, wheel, key or text, on the watched computer. A press takes
+    /// control first, if they haven't yet, in the same go, as the instance handles a
+    /// session's commands in order. Anything else waits for them to have it.
+    pub fn computer_input(&mut self, mut input: Value) -> Vec<Value> {
+        let Some(agent) = self.computers.watching.clone() else {
+            return Vec::new();
+        };
+        let c = self.computer(&agent);
+        let press = matches!(input["kind"].as_str(), Some("click" | "down"));
+        if !c.running() || !(c.person || press) {
+            return Vec::new();
+        }
+        let mut frames = Vec::new();
+        if !c.person {
+            frames.extend(self.take_computer(true));
+            if let Some(c) = self.computers.of.get_mut(&agent) {
+                c.person = true;
+            }
+        }
+        input["agent"] = json!(agent);
+        let id = self.id(INPUT);
+        frames.push(json!({"t": "cmd", "id": id, "name": INPUT, "args": input}));
+        frames
+    }
+
+    /// Turns `agent`'s computer on or off, in its settings.
+    pub fn set_computer(&mut self, agent: &str, on: bool) -> Value {
+        if let Some(a) = std::rc::Rc::make_mut(&mut self.agents)
+            .iter_mut()
+            .find(|a| a.id == agent)
+        {
+            a.computer = on;
+        }
+        let id = self.id("app.computer");
+        json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "computer": on}})
+    }
+
+    /// A command on the watched computer was refused: what the app took it to be is
+    /// put right.
+    fn computer_not_theirs(&mut self, code: &str) {
+        let Some(c) = self
+            .computers
+            .watching
+            .clone()
+            .and_then(|a| self.computers.of.get_mut(&a))
+        else {
+            return;
+        };
+        match code {
+            "not_open" => c.person = false,
+            "not_yours" => c.person = false,
+            _ => {}
+        }
+    }
+
+    /// The answers to computer commands. Whether `id` was one.
+    pub(super) fn take_computer_answer(&mut self, id: &str, f: &Value) -> bool {
+        if id.starts_with(WATCH) || id.starts_with(HAND) {
+            if let Some(v) = f.get("value").filter(|v| v.get("agent").is_some()) {
+                self.computer_state(v);
+            }
+            if let Some(e) = f.get("error") {
+                // Asked of an agent on screen, a refusal isn't the person's to read.
+                if id.starts_with(HAND) {
+                    self.notices.push(s(e, "message"));
+                }
+                self.computer_not_theirs(&s(e, "code"));
+            }
+            return true;
+        }
+        if id.starts_with(INPUT) {
+            if let Some(e) = f.get("error") {
+                self.computer_not_theirs(&s(e, "code"));
+            }
+            return true;
+        }
+        if id.starts_with("app.computer") {
+            // Refused: said, and the list as the instance has it comes again.
+            if let Some(e) = f.get("error") {
+                self.notices.push(s(e, "message"));
+                self.dirty.insert(super::List::Agents);
+            }
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Model;
+    use serde_json::{json, Value};
+
+    fn running(m: &mut Model, agent: &str, person: bool) {
+        m.take(&json!({"t": "computer.state", "agent": agent, "available": true, "why": "", "state": "running", "person": person, "asked": ""}));
+    }
+
+    #[test]
+    fn the_small_window_only_follows_the_computer() {
+        let mut m = Model::new();
+        let followed = m.watch_computer(Some("a_1".into()), true).unwrap();
+        assert_eq!(followed["name"], "computer.watch");
+        assert_eq!(followed["args"]["follow"], true);
+        assert!(m.watch_computer(Some("a_1".into()), true).is_none());
+        // Opened in the panel, the same computer is watched, which wakes it.
+        let opened = m.watch_computer(Some("a_1".into()), false).unwrap();
+        assert_eq!(opened["args"]["follow"], false);
+        assert_eq!(opened["args"]["on"], true);
+        // Beside it, the browser's watch is its own.
+        assert!(m.watching.is_none());
+        let off = m.watch_computer(None, true).unwrap();
+        assert_eq!(off["args"], json!({"agent": "a_1", "on": false}));
+        assert!(m.watch_computer(None, false).is_none());
+    }
+
+    #[test]
+    fn the_instance_hears_the_size_the_screen_is_shown_at() {
+        let mut m = Model::new();
+        assert!(m.show_screen_at(230.0, 143.75).is_none());
+        let watched = m.watch_computer(Some("a_1".into()), true).unwrap();
+        assert_eq!(watched["args"]["width"], 256);
+        assert_eq!(watched["args"]["height"], 160);
+        let wider = m.show_screen_at(720.0, 450.0).unwrap();
+        assert_eq!(wider["name"], "computer.watch");
+        assert_eq!(wider["args"]["width"], 736);
+        assert!(m.show_screen_at(730.0, 456.0).is_none());
+        // A frame for another agent's computer is no one's here.
+        m.take_screen(
+            &json!({"t": "computer.frame", "agent": "a_2", "width": 1280, "height": 800}),
+            vec![1],
+        );
+        assert!(m.computers.frame.is_none());
+        m.take_screen(
+            &json!({"t": "computer.frame", "agent": "a_1", "width": 1280, "height": 800}),
+            vec![0xFF, 0xD8],
+        );
+        let f = m.computers.frame.as_ref().unwrap();
+        assert!(f.jpeg == [0xFF, 0xD8] && f.width == 1280.0 && f.height == 800.0 && f.seq == 1);
+        assert!(m.computers.moved);
+        // The browser's picture isn't touched.
+        assert!(m.frame.is_none());
+        // From an instance of protocol version 1, in base64.
+        assert!(!m.take(&json!({"t": "computer.frame", "agent": "a_1", "data": "/9j/", "width": 1280, "height": 800})));
+        assert_eq!(m.computers.frame.as_ref().unwrap().jpeg, [0xFF, 0xD8, 0xFF]);
+        // Gone to sleep, its picture goes.
+        m.take(&json!({"t": "computer.state", "agent": "a_1", "available": true, "why": "", "state": "asleep", "person": false, "asked": ""}));
+        assert!(m.computers.frame.is_none());
+    }
+
+    #[test]
+    fn an_app_that_connects_asks_how_the_computer_is_where_there_are_computers() {
+        let mut m = Model::new();
+        m.selected = Some("a_1".into());
+        let asks = |m: &mut Model| -> Vec<Value> {
+            m.fetches()
+                .into_iter()
+                .filter(|f| f["name"] == "computer.watch")
+                .collect()
+        };
+        m.take(&json!({"t": "synced", "seq": 0}));
+        assert!(
+            asks(&mut m).is_empty(),
+            "not before acp.list says it runs them"
+        );
+        let acp = m.fetches().into_iter().find(|f| f["name"] == "acp.list");
+        let id = acp.map(|f| f["id"].clone()).unwrap_or(json!("app.acp_1"));
+        m.result(&json!({"t": "result", "id": id, "ok": true, "value": {"programs": [], "owner": true, "computers": true, "computer_why": ""}}));
+        assert!(m.computers.here);
+        let asked = asks(&mut m);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["args"], json!({"agent": "a_1", "on": false}));
+        assert!(asks(&mut m).is_empty(), "once");
+        m.result(&json!({"t": "result", "id": asked[0]["id"], "ok": true, "value": {"agent": "a_1", "available": true, "why": "", "state": "running", "person": false, "asked": "Sign in for me"}}));
+        assert_eq!(m.computer("a_1").asked, "Sign in for me");
+        assert!(m.computer("a_1").running());
+        // A computer watched is watched again after a reconnect.
+        m.watch_computer(Some("a_1".into()), false);
+        m.take(&json!({"t": "synced", "seq": 0}));
+        let again = asks(&mut m);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0]["args"]["on"], true);
+        assert_eq!(again[0]["args"]["follow"], false);
+    }
+
+    #[test]
+    fn a_press_on_the_screen_takes_control() {
+        let mut m = Model::new();
+        m.watch_computer(Some("a_1".into()), false);
+        let click = json!({"kind": "click", "x": 40, "y": 60, "button": "left", "count": 1});
+        // A computer that isn't running takes nothing.
+        assert!(m.computer_input(click.clone()).is_empty());
+        running(&mut m, "a_1", false);
+        // Keys, text, moves and the wheel wait for the person to have it.
+        for k in [
+            json!({"kind": "key", "key": "Tab"}),
+            json!({"kind": "move", "x": 1, "y": 1}),
+            json!({"kind": "wheel", "x": 1, "y": 1, "dy": 100}),
+        ] {
+            assert!(m.computer_input(k).is_empty());
+        }
+        let sent = m.computer_input(click);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["name"], "computer.take");
+        assert_eq!(sent[0]["args"], json!({"agent": "a_1"}));
+        assert_eq!(sent[1]["name"], "computer.input");
+        assert_eq!(sent[1]["args"]["kind"], "click");
+        assert_eq!(sent[1]["args"]["agent"], "a_1");
+        assert!(m.computer("a_1").person);
+        let typed = m.computer_input(json!({"kind": "text", "text": "ann"}));
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed[0]["args"]["text"], "ann");
+        // Refused as not theirs, keys wait again.
+        m.result(&json!({"t": "result", "id": typed[0]["id"], "ok": false, "error": {"code": "not_yours", "message": "Take control of the computer first."}}));
+        assert!(!m.computer("a_1").person);
+        assert!(m
+            .computer_input(json!({"kind": "key", "key": "Enter"}))
+            .is_empty());
+        // Give back says so at once.
+        running(&mut m, "a_1", true);
+        let give = m.take_computer(false).unwrap();
+        assert_eq!(give["name"], "computer.give");
+        assert!(!m.computer("a_1").person);
+    }
+
+    #[test]
+    fn the_switch_turns_the_computer_off() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.data", "what": "agents", "items": [
+            {"id": "a_1", "name": "One"},
+            {"id": "a_2", "name": "Two", "computer": false},
+        ]}));
+        assert!(m.agent("a_1").unwrap().computer, "on when left out");
+        assert!(!m.agent("a_2").unwrap().computer);
+        let f = m.set_computer("a_1", false);
+        assert_eq!(f["name"], "agent.update");
+        assert_eq!(f["args"], json!({"agent": "a_1", "computer": false}));
+        assert!(!m.agent("a_1").unwrap().computer);
+    }
+}

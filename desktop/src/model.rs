@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 pub mod acta;
 pub mod attached;
+pub mod computer;
 pub mod context;
 pub mod draft_card;
 pub mod drafts;
@@ -181,6 +182,9 @@ pub struct Agent {
     pub private: bool,
     /// The hosts it may reach from its sandbox, or None for everything; empty is none.
     pub network: Option<Vec<String>>,
+    /// Whether its computer is on, as it is unless the person turned it off
+    /// (PLAN.md, "Agent computers").
+    pub computer: bool,
 }
 
 /// One of the things an agent's program lets the person pick, such as its model.
@@ -6916,6 +6920,8 @@ pub struct Model {
     /// browser's state isn't kept, so an app that connects while one waits for the
     /// person asks, for the agent on screen.
     browsers_asked: HashSet<String>,
+    /// Each agent's computer, and the one this device watches (model/computer.rs).
+    pub computers: computer::Computers,
     /// Each conversation's queue, by conversation id.
     pub queues: HashMap<String, Vec<QueueItem>>,
     queue_stale: bool,
@@ -7583,6 +7589,7 @@ impl Model {
                 out.push(json!({"t": "cmd", "id": id, "name": "browser.watch", "args": {"agent": agent, "on": false}}));
             }
         }
+        self.computer_fetches(&mut out);
         // The sidebar groups the agents by what they are, and who's waiting by the
         // questions open in their runs.
         if [
@@ -8457,6 +8464,7 @@ impl Model {
                 self.rules_stale = true;
                 self.rewatch = true;
                 self.browsers_asked.clear();
+                self.computers_synced();
                 self.queue_stale = true;
                 self.tasks_stale = true;
                 self.updates_stale = true;
@@ -8583,6 +8591,13 @@ impl Model {
             "event" => self.event(f),
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
+            "computer.state" => self.computer_state(f),
+            "computer.frame" => {
+                // From an instance of protocol version 1; later ones send it as a
+                // binary message (`take_screen`).
+                self.computer_frame_text(f);
+                return false;
+            }
             "connect" => self.connect_frame(f),
             "apps" => self.apps_frame(f),
             "t3.found" => self.t3_found_frame(f),
@@ -9274,6 +9289,9 @@ impl Model {
             if let Some(e) = f.get("error") {
                 self.not_theirs(&s(e, "code"));
             }
+            return;
+        }
+        if self.take_computer_answer(&id, f) {
             return;
         }
         // The answer on a secret card: the card's own frame says how it went, and a
@@ -10371,6 +10389,9 @@ impl Model {
                 .pointer("/value/private")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            if let Some(v) = f.get("value") {
+                self.computers_listed(v);
+            }
         } else if id.starts_with("app.place") || id.starts_with("app.private") {
             // Where it runs was refused, as on an instance without sandboxes, or
             // while it answers, or making it secluded, while it's in a group chat:
@@ -10464,6 +10485,7 @@ impl Model {
                                 .map(str::to_string)
                                 .collect()
                         }),
+                        computer: a.get("computer").and_then(Value::as_bool) != Some(false),
                     })
                     .collect::<Vec<_>>()
                     .into();
