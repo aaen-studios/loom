@@ -2584,6 +2584,11 @@ pub enum CardBody {
         signed: Option<String>,
         signing: bool,
         passed: bool,
+        /// A sign-in page that didn't open, or a sign-in the instance refused.
+        page: Option<SignInPage>,
+        /// Its address and its mark (one-colour SVG), as Spools draws it.
+        address: String,
+        icon_svg: String,
     },
     /// An MCP server an agent proposed with add_mcp_server (loom's own card): what
     /// would be added, how it stands (protocol.md), a line in plain words, and whether
@@ -2602,6 +2607,8 @@ pub enum CardBody {
         signing: bool,
         /// Once it's ready, the tools it offers.
         tools: Vec<String>,
+        page: Option<SignInPage>,
+        icon_svg: String,
     },
     /// Several questions an agent asks at once (show_card's `form`): its fields, the
     /// reply it's in, for Send; what's picked on each choice and toggle so far; the
@@ -2708,6 +2715,17 @@ pub enum CardBody {
         typing: bool,
         menu: bool,
         machines: Vec<spool_card::Machine>,
+        /// Composio's apps, each a row with Connect or Linked (PLAN.md, "Composio's apps").
+        apps: Vec<spool_card::App>,
+        /// Whether all its apps show, or the first few.
+        more_apps: bool,
+        /// A server of the person's own, and one whose key the server turned away.
+        own: bool,
+        rekey: bool,
+        /// What its sign-in replaced, for one Remove, and whether Remove is on its way.
+        leftovers: Option<spool_card::Leftovers>,
+        tidying: bool,
+        page: Option<SignInPage>,
     },
     /// The engine an agent set up with voice_setup (loom's own card; `model/voice.rs`):
     /// its tile, its rows as set, and whether it waits for the person's key.
@@ -2716,6 +2734,14 @@ pub enum CardBody {
     RunFailed(Box<run_failed::Failed>),
     /// A routine an agent made or changed (loom's own card; `model/routine_card.rs`).
     Routine(Box<routine_card::Card>),
+}
+
+/// A sign-in that didn't get to the person's browser: why, and the page, to open again
+/// or copy (empty when the instance refused it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignInPage {
+    pub url: String,
+    pub why: String,
 }
 
 /// A field the person fills in on a card: what it's for, whether it's hidden as it's
@@ -2860,6 +2886,9 @@ impl Card {
                 signed: None,
                 signing: false,
                 passed: false,
+                page: None,
+                address: s(v, "address"),
+                icon_svg: s(v, "icon_svg"),
             },
             "mcp_add" => CardBody::McpAdd {
                 call: s(v, "call"),
@@ -2886,6 +2915,8 @@ impl Card {
                 signed: false,
                 signing: false,
                 tools: strings(v.get("tools")),
+                page: None,
+                icon_svg: s(v, "icon_svg"),
             },
             "routine_off" => routine_off::body_of(v),
             "routine" => routine_card::body_of(v),
@@ -9262,6 +9293,9 @@ impl Model {
             return;
         }
         // Sign in on a spool card (src/model/spool_card.rs).
+        if self.take_spool_app_answer(&id, f) {
+            return;
+        }
         if self.take_spool_answer(&id, f) {
             return;
         }
@@ -10744,9 +10778,12 @@ impl Model {
                         signed,
                         signing,
                         passed,
+                        page,
+                        ..
                     }) => {
                         *signed = self.mcp_signed_as(server);
                         *signing = self.mcp_signing.contains(server.as_str());
+                        *page = self.sign_in_trouble(server);
                         *passed = i < last;
                     }
                     Some(CardBody::Choices { options, chosen }) => {
@@ -10793,12 +10830,21 @@ impl Model {
                         manual,
                         typing,
                         menu,
+                        apps,
+                        more_apps,
+                        tidying,
+                        page,
+                        server,
                         ..
                     }) => {
                         *message = reply.clone();
                         (*sending, *error) = self.spool_sending(&card_id);
                         (*picked, *typing) = self.spool_pick(&card_id, picked, *manual);
                         *menu = self.spool_menu_open(&card_id);
+                        self.spool_apps_seen(&card_id, apps);
+                        *more_apps = self.spool_more_apps_open(&card_id);
+                        *tidying = self.spool_tidying(&card_id);
+                        *page = self.sign_in_trouble(server);
                     }
                     // A proposed server's card left waiting for a sign-in says Signed in
                     // once the person has, too.
@@ -10806,10 +10852,12 @@ impl Model {
                         server,
                         signed,
                         signing,
+                        page,
                         ..
                     }) => {
                         *signed = self.mcp_signed_as(server).is_some();
                         *signing = self.mcp_signing.contains(server.as_str());
+                        *page = self.sign_in_trouble(server);
                     }
                     // A secret card keeps what the person unticked, and says while its
                     // answer is on the way, or what the instance said to it.
@@ -12010,12 +12058,14 @@ impl Model {
         }
     }
 
-    /// The sign-in page under way for `server`, and why it didn't open, for its card.
-    pub fn sign_in_page(&self, server: &str) -> (Option<&str>, Option<&str>) {
-        (
-            self.sign_in_pages.get(server).map(String::as_str),
-            self.sign_in_why.get(server).map(String::as_str),
-        )
+    /// A sign-in to `server` that didn't get to the browser, for its card: why, and its
+    /// page, if the instance gave one.
+    pub fn sign_in_trouble(&self, server: &str) -> Option<SignInPage> {
+        let why = self.sign_in_why.get(server)?;
+        Some(SignInPage {
+            url: self.sign_in_pages.get(server).cloned().unwrap_or_default(),
+            why: why.clone(),
+        })
     }
 
     pub fn sign_out_mcp(&mut self, name: &str) -> Value {
@@ -13876,7 +13926,10 @@ mod tests {
                 server: "acta".into(),
                 signed: None,
                 signing: false,
-                passed: false
+                passed: false,
+                page: None,
+                address: String::new(),
+                icon_svg: String::new()
             }
         );
         let mut m = Model::new();
@@ -14029,6 +14082,9 @@ mod tests {
             signed: signed.map(str::to_string),
             signing: false,
             passed,
+            page: None,
+            address: String::new(),
+            icon_svg: String::new(),
         };
         let choices = |chosen: Option<usize>| CardBody::Choices {
             options: vec!["Red".into(), "Blue".into()],

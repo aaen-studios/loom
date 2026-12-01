@@ -6932,6 +6932,24 @@ impl Instance {
         i.oauth_to.send(oauth.Job { id: i.next_job, work: oauth.Work.Begin(address, redirect, client_id, client_secret, had, i.sandboxed(user)) })
     }
 
+    // How a server's card draws it, as Spools does (PLAN.md, "One card for every
+    // server"): its address, or the program that starts it, and its mark, its
+    // entry's or the one loom knows it by, as `icon_svg`.
+    fn server_look(i: Instance, user: String, server: Json) -> Json {
+        let from = match i.catalog_of(user, server.copy()) {
+            ok(f) => f,
+            err(_) => String(),
+        }
+        let (mark, _) = catalog.server_mark(catalog.find(from) ?? Json.Null, server.copy())
+        var address = str_at(server.copy(), "url") ?? String()
+        if address.len() == 0 {
+            var line: List<String> = [str_at(server.copy(), "command") ?? String()]
+            for a in catalog.list(at(server, "args")) { line.push(a.as_str() ?? String()) }
+            address = line.join(" ")
+        }
+        return Obj.new().s("address", address).maybe("icon_svg", mark).done()
+    }
+
     // Takes the key headers (Authorization, x-api-key) off `user`'s server
     // `name`, whose address signs in in the browser instead (PLAN.md, "A key
     // never goes where a sign-in does"); its other headers stay.
@@ -7145,7 +7163,12 @@ impl Instance {
         let run_id = i.calling_run(g)
         if run_id.len() == 0 { return }
         let (icon, dark) = i.icon_of(g.user.copy(), server.copy())
-        let card = cards.sign_in_card(server, icon, dark)
+        let plain_card = cards.sign_in_card(server, icon, dark)
+        // Its address and its mark, as Spools draws a server (PLAN.md, "One card for every server").
+        var card = plain_card
+        if let s = (match i.store.mcp_server(g.user.copy(), str_at(card.copy(), "server") ?? String()) { ok(f) => f, err(_) => none }) {
+            card = merge(card, i.server_look(g.user.copy(), s))
+        }
         let id = str_at(card.copy(), "id") ?? String()
         var frame = Json.Null
         var user = String()
@@ -13643,7 +13666,8 @@ impl Instance {
         if run_id.len() == 0 { return false }
         let have = try i.secret_names_of(user.copy())
         let (icon, dark) = i.icon_of(user, str_at(spec.copy(), "name") ?? String())
-        return i.place_card(run_id, cards.mcp_add_card(call, spec, have, state, said, icon, dark))
+        let look = i.server_look(user, spec.copy())
+        return i.place_card(run_id, merge(cards.mcp_add_card(call, spec, have, state, said, icon, dark), look))
     }
 
     // Moves the proposal `call` to `state`, with `said` its card's line, and
@@ -14437,7 +14461,17 @@ impl Instance {
         _ = i.spool_asks.remove(key)
         var rekey = false
         if let c = i.connects.find(key.copy()) { rekey = c.rekey }
-        let changes = if step == "done" { Obj.new().s("state", String("connected")).s("said", String()).j("tools", strings_json(offers.copy())).b("rekey", false).done() } else { Obj.new().s("state", String("failed")).s("said", said.copy()).b("rekey", rekey).done() }
+        var changes = if step == "done" { Obj.new().s("state", String("connected")).s("said", String()).j("tools", strings_json(offers.copy())).b("rekey", false).done() } else { Obj.new().s("state", String("failed")).s("said", said.copy()).b("rekey", rekey).done() }
+        // A key the server turned away: the card asks for a new one, though the person has one.
+        if rekey {
+            let found_entry = i.find_entry(str_at(card.copy(), "entry") ?? String()) ?? Json.Null
+            let asked_entry = if bool_at(card.copy(), "own") == some(true) { catalog.own_of(found_entry.copy()) ?? found_entry } else { found_entry }
+            var keys = List<Json>()
+            for s in catalog.list(at(asked_entry, "secrets")) {
+                keys.push(Obj.new().s("name", str_at(s.copy(), "name") ?? String()).s("label", "New {str_at(s.copy(), "label") ?? String("key")}").s("placeholder", str_at(s, "placeholder") ?? String()).done())
+            }
+            changes = merge(changes, Obj.new().j("secrets", Json.Array(keys)).done())
+        }
         try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), changes)
         if step == "done" {
             // What a sign-in replaced: the person's servers from the same entry

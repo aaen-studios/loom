@@ -46,9 +46,69 @@ pub struct Pending {
     waiting: HashMap<String, String>,
     picks: HashMap<String, String>,
     menu: Option<String>,
+    /// Connect on an app on its way, as "card\ttoolkit", what the instance said to one
+    /// it refused, the cards showing all their apps, and the cards whose Remove is on its way.
+    apps_sending: HashSet<String>,
+    apps_why: HashMap<String, String>,
+    more_apps: HashSet<String>,
+    tidying: HashSet<String>,
 }
 
 const ANSWER: &str = "app.spool_connect:";
+const APP_ANSWER: &str = "app.spool_app:";
+const TIDY_ANSWER: &str = "app.spool_tidy:";
+
+/// One of Composio's apps on its card: its toolkit and name, whether the agent asked for
+/// it, how it stands (`linking`, `linked`, `failed` or "" before it's asked about), why
+/// it failed, and whether its Connect is on its way from here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    pub toolkit: String,
+    pub name: String,
+    pub asked: bool,
+    pub status: String,
+    pub why: String,
+    pub sending: bool,
+}
+
+/// What a sign-in replaced: the person's old servers and their keys nothing else uses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Leftovers {
+    pub servers: Vec<String>,
+    pub secrets: Vec<String>,
+}
+
+impl Leftovers {
+    /// "2 old servers and 2 keys it replaced", as the card says it.
+    pub fn line(&self) -> String {
+        let count = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                format!("1 {one}")
+            } else {
+                format!("{n} {many}")
+            }
+        };
+        let servers = count(self.servers.len(), "old server", "old servers");
+        if self.secrets.is_empty() {
+            format!("{servers} it replaced")
+        } else {
+            format!("{servers} and {} it replaced", count(self.secrets.len(), "key", "keys"))
+        }
+    }
+
+    /// Their names, for the line's tooltip.
+    pub fn names(&self) -> String {
+        self.servers
+            .iter()
+            .chain(self.secrets.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// How many of a card's apps show before More apps.
+pub const APPS_SHOWN: usize = 4;
 
 /// The key of a T3 card's address field among the cards' fields (`Loom::card_secrets`),
 /// after the card's id and a slash; never sent as a secret.
@@ -117,6 +177,41 @@ pub(super) fn body_of(v: &Value) -> CardBody {
                 reachable: m["reachable"] == true,
             })
             .collect(),
+        apps: list("apps")
+            .iter()
+            .map(|a| App {
+                toolkit: s(a, "toolkit"),
+                name: match s(a, "name") {
+                    n if n.is_empty() => s(a, "toolkit"),
+                    n => n,
+                },
+                asked: a["asked"] == true,
+                status: s(a, "status"),
+                why: s(a, "why"),
+                sending: false,
+            })
+            .collect(),
+        more_apps: false,
+        own: v["own"] == true,
+        rekey: v["rekey"] == true,
+        leftovers: v.get("leftovers").filter(|l| l.is_object()).map(|l| Leftovers {
+            servers: l["servers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect(),
+            secrets: l["secrets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect(),
+        }),
+        tidying: false,
+        page: None,
     }
 }
 
@@ -167,6 +262,85 @@ pub fn short_address(address: &str) -> String {
 }
 
 impl Model {
+    /// Connect on the app `toolkit` of the Composio card `card` in reply `message`: the
+    /// instance answers with the app's link, which opens in the person's browser here.
+    pub fn spool_app(&mut self, message: &str, card: &str, toolkit: &str) -> Value {
+        let key = format!("{card}\t{toolkit}");
+        self.spool.apps_why.remove(&key);
+        self.spool.apps_sending.insert(key.clone());
+        json!({"t": "cmd", "id": format!("{APP_ANSWER}{key}"), "name": "spool.app", "args": {"message": message, "card": card, "toolkit": toolkit}})
+    }
+
+    /// Remove, on a card's leftovers.
+    pub fn spool_tidy(&mut self, message: &str, card: &str) -> Value {
+        self.spool.errors.remove(card);
+        self.spool.tidying.insert(card.to_string());
+        json!({"t": "cmd", "id": format!("{TIDY_ANSWER}{card}"), "name": "spool.tidy", "args": {"message": message, "card": card}})
+    }
+
+    /// Sign in instead, on a card for a Composio server of the person's own whose key
+    /// was turned away: the entry's own sign-in, which opens here once it waits for it.
+    pub fn spool_sign_in_instead(&mut self, message: &str, card: &str, server: &str) -> Value {
+        let mut f = self.spool_sign_in(message, card, server, &[], "");
+        f["args"]["own"] = json!(false);
+        f
+    }
+
+    /// More apps, or fewer, on a card.
+    pub fn spool_more_apps(&mut self, card: &str) {
+        if !self.spool.more_apps.remove(card) {
+            self.spool.more_apps.insert(card.to_string());
+        }
+    }
+
+    pub(super) fn spool_more_apps_open(&self, card: &str) -> bool {
+        self.spool.more_apps.contains(card)
+    }
+
+    pub(super) fn spool_tidying(&self, card: &str) -> bool {
+        self.spool.tidying.contains(card)
+    }
+
+    /// A card's apps as this app has them: Connect on its way, and why one was refused.
+    pub(super) fn spool_apps_seen(&self, card: &str, apps: &mut [App]) {
+        for a in apps {
+            let key = format!("{card}\t{}", a.toolkit);
+            a.sending = self.spool.apps_sending.contains(&key);
+            if let Some(why) = self.spool.apps_why.get(&key) {
+                a.why = why.clone();
+            }
+        }
+    }
+
+    /// The answer to Connect on an app, or to Remove: an app's link opens in the
+    /// person's browser; a refusal shows on the card.
+    pub(super) fn take_spool_app_answer(&mut self, id: &str, f: &Value) -> bool {
+        if let Some(card) = id.strip_prefix(TIDY_ANSWER) {
+            self.spool.tidying.remove(card);
+            if let Some(e) = f.get("error") {
+                self.spool.errors.insert(card.to_string(), s(e, "message"));
+            } else {
+                self.mcp_stale = true;
+            }
+            return true;
+        }
+        let Some(key) = id.strip_prefix(APP_ANSWER) else {
+            return false;
+        };
+        self.spool.apps_sending.remove(key);
+        match f.get("error") {
+            Some(e) => {
+                self.spool.apps_why.insert(key.to_string(), s(e, "message"));
+            }
+            None => {
+                if let Some(link) = f.pointer("/value/link").and_then(Value::as_str) {
+                    self.to_browse.push(link.to_string());
+                }
+            }
+        }
+        true
+    }
+
     /// Sign in, or Try again, on the spool card `card` in reply `message`, for its
     /// server `server`, with the keys typed on it: the instance connects it, and the
     /// person's browser opens here once it waits for the sign-in.
