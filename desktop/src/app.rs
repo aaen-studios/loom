@@ -6438,9 +6438,21 @@ ACTA_KEY=secret:ACTA_KEY",
                     ));
                 }
                 // A spool card's keys, while Sign in can still be pressed.
-                model::CardBody::SpoolConnect { secrets, state, .. }
-                    if state == "asking" || state == "failed" =>
-                {
+                model::CardBody::SpoolConnect {
+                    secrets,
+                    state,
+                    typing,
+                    ..
+                } if state == "asking" || state == "failed" => {
+                    // A T3's address, typed in only where loom found none, or asked to.
+                    if *typing {
+                        wanted.push((
+                            format!("{}/{}", card.id, model::spool_card::ADDRESS_FIELD),
+                            "https://host.tailnet.ts.net".into(),
+                            false,
+                            String::new(),
+                        ));
+                    }
                     for k in secrets {
                         wanted.push((
                             format!("{}/{}", card.id, k.name),
@@ -6538,6 +6550,7 @@ ACTA_KEY=secret:ACTA_KEY",
         card: &str,
         server: &str,
         state: &str,
+        picked: &str,
         cx: &mut Context<Self>,
     ) {
         if state == "sign_in" {
@@ -6553,7 +6566,15 @@ ACTA_KEY=secret:ACTA_KEY",
                     .map(|name| (name.to_string(), input.read(cx).value().to_string()))
             })
             .collect();
-        let f = self.model.spool_sign_in(message, card, server, &secrets);
+        // A T3 card signs in to the one picked, or to the address typed in.
+        let typed = secrets
+            .iter()
+            .find(|(name, _)| name == model::spool_card::ADDRESS_FIELD)
+            .map(|(_, value)| value.clone());
+        let address = typed.unwrap_or_else(|| picked.to_string());
+        let f = self
+            .model
+            .spool_sign_in(message, card, server, &secrets, &address);
         self.send(f);
         self.rows_dirty = true;
         cx.notify();
@@ -23484,11 +23505,20 @@ fn spool_connect_card(
         message,
         sending,
         error,
+        found,
+        picked,
+        manual,
+        typing: typing_address,
+        menu,
+        machines,
     } = &card.body
     else {
         return div();
     };
     let taut = state == "connected";
+    // A T3 card loom found T3s for, or found none for, while Sign in can still be pressed:
+    // the one picked as a chip, whose menu has the others and the address typed in.
+    let picking = matches!(state.as_str(), "asking" | "failed") && (!found.is_empty() || *manual);
     let link = spools::spool_link(
         p,
         &format!("spool-card-tie/{key}"),
@@ -23497,30 +23527,101 @@ fn spool_connect_card(
         name,
         taut,
     );
-    let head = div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .child(
-            div()
-                .text_size(px(size::BODY * scale))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.ink)
-                .truncate()
-                .child(name.clone()),
-        )
-        .child(
-            div()
-                .font_family(crate::prefs::mono_font())
-                .text_size(px(size::SMALL * scale))
-                .text_color(p.ink_2)
-                .truncate()
-                .child(spool_card::short_address(address)),
-        );
+    let shown_address = if picked.is_empty() {
+        address.clone()
+    } else {
+        picked.clone()
+    };
+    let title = div()
+        .text_size(px(size::BODY * scale))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.ink)
+        .truncate()
+        .child(name.clone());
+    let head = if picking {
+        let chip = (!*typing_address && !picked.is_empty())
+            .then(|| spool_t3_chip(p, card, key, found, picked, *menu, this.clone()));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::S))
+            .child(title)
+            .children(chip)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(title)
+            .when(!shown_address.is_empty(), |d| {
+                d.child(
+                    div()
+                        .font_family(crate::prefs::mono_font())
+                        .text_size(px(size::SMALL * scale))
+                        .text_color(p.ink_2)
+                        .truncate()
+                        .child(spool_card::short_address(&shown_address)),
+                )
+            })
+    };
+    // The computers a connected T3 reaches, as chips.
+    let reaches = (taut && !machines.is_empty()).then(|| {
+        let mut chips = div().flex().flex_wrap().gap(px(6.0));
+        for m in machines {
+            chips = chips.child(
+                div()
+                    .h(px(26.0))
+                    .px(px(9.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(radius::CHIP))
+                    .bg(p.raised_2)
+                    .text_size(px(size::SMALL * scale))
+                    .text_color(if m.reachable { p.ink } else { p.ink_3 })
+                    .child(
+                        div()
+                            .text_color(p.ink_2)
+                            .child(Icon::new(Ico::Monitor).xsmall()),
+                    )
+                    .child(m.name.clone()),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child("Reaches"),
+            )
+            .child(chips)
+    });
     // A key it takes, typed in here, while Sign in can still be pressed.
     let asks = matches!(state.as_str(), "asking" | "failed");
     let mut fields = div().flex().flex_col().gap(px(space::S));
     let mut typing = false;
+    // T3's address, typed in where loom found none, or "Enter address manually…".
+    if asks && *typing_address {
+        if let Some(input) = secrets.get(&format!("{}/{}", card.id, spool_card::ADDRESS_FIELD)) {
+            typing = true;
+            fields = fields.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .child(
+                        div()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child("Address"),
+                    )
+                    .child(Input::new(input).small()),
+            );
+        }
+    }
     for k in keys {
         if let Some(input) = secrets.get(&format!("{}/{}", card.id, k.name)) {
             if asks {
@@ -23560,15 +23661,16 @@ fn spool_connect_card(
     };
     let press = {
         let this = this.clone();
-        let (message, card_id, server, state) = (
+        let (message, card_id, server, state, picked) = (
             message.clone(),
             card.id.clone(),
             server.clone(),
             state.clone(),
+            picked.clone(),
         );
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |loom, cx| {
-                loom.spool_sign_in(&message, &card_id, &server, &state, cx)
+                loom.spool_sign_in(&message, &card_id, &server, &state, &picked, cx)
             });
         }
     };
@@ -23626,8 +23728,166 @@ fn spool_connect_card(
             .child(link)
             .child(head)
             .when(typing, |d| d.child(fields))
+            .children(reaches)
             .child(foot_row),
     )
+}
+
+/// A T3 card's chip: the T3 picked, by its computer's name ("aaen-vps · where loom
+/// runs"), which opens a menu of the others loom found, then "Enter address manually…".
+/// A pick is the person's, made here; Sign in sends it.
+fn spool_t3_chip(
+    p: Palette,
+    card: &model::Card,
+    key: &str,
+    found: &[model::spool_card::Found],
+    picked: &str,
+    open: bool,
+    this: WeakEntity<Loom>,
+) -> Div {
+    use model::spool_card;
+    let (name, place) = spool_card::chip_of(found, picked);
+    let here = found.iter().any(|f| f.address == picked && f.here);
+    let lead = |here: bool| {
+        div()
+            .flex_none()
+            .text_color(p.ink_2)
+            .child(Icon::new(if here { Ico::Server } else { Ico::Monitor }).xsmall())
+    };
+    let toggle = {
+        let (this, id) = (this.clone(), card.id.clone());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |loom, cx| {
+                loom.model.spool_menu_toggle(&id);
+                loom.rows_dirty = true;
+                cx.notify();
+            });
+        }
+    };
+    let chip = div()
+        .id(SharedString::from(format!("spool-pick-{key}")))
+        .role(Role::Button)
+        .aria_label(format!("T3 on {name}"))
+        .h(px(28.0))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(radius::CHIP))
+        .border_1()
+        .border_color(p.line_strong)
+        .cursor_pointer()
+        .text_size(px(size::SMALL))
+        .text_color(p.ink)
+        .whitespace_nowrap()
+        .soft_hover(transparent_black(), p.hover, None)
+        .child(lead(here))
+        .child(name)
+        .when(!place.is_empty(), |d| {
+            d.child(div().text_color(p.ink_3).child(format!("· {place}")))
+        })
+        .child(
+            div()
+                .text_color(p.ink_3)
+                .child(Icon::new(Ico::ChevronDown).xsmall()),
+        )
+        .on_click(toggle);
+    let menu = open.then(|| {
+        let close = {
+            let this = this.clone();
+            move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.model.spool_menu_close();
+                    loom.rows_dirty = true;
+                    cx.notify();
+                });
+            }
+        };
+        let row = |id: String, label: String| {
+            div()
+                .id(SharedString::from(id))
+                .role(Role::MenuItem)
+                .aria_label(label)
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .px(px(space::S))
+                .py(px(7.0))
+                .rounded(px(radius::ROW))
+                .cursor_pointer()
+                .text_size(px(size::SMALL))
+                .text_color(p.ink)
+                .soft_hover(transparent_black(), p.hover, None)
+        };
+        let pick = |address: String| {
+            let (this, id) = (this.clone(), card.id.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.model.spool_pick_set(&id, &address);
+                    loom.rows_dirty = true;
+                    cx.notify();
+                });
+            }
+        };
+        let mut list = div()
+            .occlude()
+            .w(px(270.0))
+            .p(px(space::XS))
+            .flex()
+            .flex_col()
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .on_mouse_down_out(close);
+        for (n, f) in found.iter().enumerate() {
+            let on = f.address == picked;
+            list = list.child(
+                row(format!("spool-pick-{key}-{n}"), f.name.clone())
+                    .child(lead(f.here))
+                    .child(div().flex_1().truncate().child(f.name.clone()))
+                    .when(f.here, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .child("Where loom runs"),
+                        )
+                    })
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .text_color(p.ink_2)
+                                .child(Icon::new(Ico::Check).xsmall()),
+                        )
+                    })
+                    .on_click(pick(f.address.clone())),
+            );
+        }
+        list.child(div().h(px(1.0)).mx(px(2.0)).my(px(space::XS)).bg(p.line))
+            .child(
+                row(
+                    format!("spool-pick-{key}-manual"),
+                    "Enter address manually…".into(),
+                )
+                .child("Enter address manually…")
+                .on_click(pick(String::new())),
+            )
+    });
+    div()
+        .relative()
+        .flex()
+        .child(chip)
+        .when_some(menu, |d, menu| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(32.0))
+                    .left_0()
+                    .child(deferred(anchored().child(menu)).with_priority(1)),
+            )
+        })
 }
 
 /// Loom's own card for something an agent's page wants that only the person knows: the

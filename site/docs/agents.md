@@ -62,6 +62,8 @@ Set up MCP servers once, in **Spools**, and pick which each agent gets on its ed
 
 **Spools**, in Settings, has Acta and T3 Code first, then MCP servers by category, and its search finds the MCP Registry's servers too, marked Community. Each shows what it can do, its tools marked as reading or changing something, where it runs and how it signs in. **Connect** signs in or asks for its key, then asks which agents get it. **Installed** lists your servers and how each stands, with **Try it** or **Reconnect**, **Disconnect** and **Remove**, and the form that changes how one is reached: its name, its command or address, and its settings, one `NAME=value` a line. **Add by hand…** adds one Spools doesn't have, by its command or its address. **Spools…** in the + menu and **Add from Spools** on an agent's edit page open it too.
 
+You never type T3 Code's address. Loom finds T3 by itself, on the computer loom runs on and the others on your Tailscale network, and T3's pane in Spools lists what it found, each with **Connect**. Ask an agent to use T3 and its card shows the T3 it picked, with **Sign in**; the chip under T3's name picks another, or **Enter address manually…**. One T3 reaches all your computers that T3 has linked, and the card lists them once it's connected.
+
 In Code Mode, loom connects to the agent's MCP servers for it, and the agent reaches their tools through its scripts. With Code Mode off, the agent connects to them itself.
 
 Every agent already has a browser, which is part of loom ([The agent's browser](browser.md)), so it isn't an MCP server. If you added one with the old **Add a browser** button, loom removes it when it updates, and your agents use loom's own.

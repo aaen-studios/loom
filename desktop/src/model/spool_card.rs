@@ -19,17 +19,50 @@ pub struct Secret {
     pub placeholder: String,
 }
 
+/// A T3 loom found for a T3 card: its computer's name, its address, and whether it's
+/// on the computer loom runs on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub name: String,
+    pub address: String,
+    pub here: bool,
+}
+
+/// A computer a connected T3 reaches (`t3_environment_links`), and whether it answers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Machine {
+    pub name: String,
+    pub reachable: bool,
+}
+
 /// The Sign ins on their way, by card id, what the instance said to ones it refused,
 /// and the cards whose Sign in this app sent, with their server, whose sign-in opens
-/// here once the card waits for it.
+/// here once the card waits for it; and on a T3 card, another T3 the person picked from
+/// its menu ("" for typing an address in), and the card whose menu is open.
 #[derive(Clone, Debug, Default)]
 pub struct Pending {
     sending: HashSet<String>,
     errors: HashMap<String, String>,
     waiting: HashMap<String, String>,
+    picks: HashMap<String, String>,
+    menu: Option<String>,
 }
 
 const ANSWER: &str = "app.spool_connect:";
+
+/// The key of a T3 card's address field among the cards' fields (`Loom::card_secrets`),
+/// after the card's id and a slash; never sent as a secret.
+pub const ADDRESS_FIELD: &str = "-address";
+
+/// What a T3 card's chip says for the one picked: its computer's name, and "where loom
+/// runs" for one on loom's own computer; its address's host for one loom didn't find.
+pub fn chip_of(found: &[Found], picked: &str) -> (String, String) {
+    match found.iter().find(|f| f.address == picked) {
+        Some(f) if f.here => (f.name.clone(), "where loom runs".into()),
+        Some(f) => (f.name.clone(), String::new()),
+        None => (short_address(picked), String::new()),
+    }
+}
 
 /// The card's body, from the instance's `spool_connect` card.
 pub(super) fn body_of(v: &Value) -> CardBody {
@@ -63,6 +96,26 @@ pub(super) fn body_of(v: &Value) -> CardBody {
         message: String::new(),
         sending: false,
         error: String::new(),
+        found: list("found")
+            .iter()
+            .map(|f| Found {
+                name: s(f, "name"),
+                address: s(f, "address"),
+                here: s(f, "where") == "here",
+            })
+            .collect(),
+        // The T3 the card signs in to: its fields' address, as Spools' Find takes it.
+        picked: s(&v["fields"], "address"),
+        manual: v["manual"] == true,
+        typing: false,
+        menu: false,
+        machines: list("machines")
+            .iter()
+            .map(|m| Machine {
+                name: s(m, "name"),
+                reachable: m["reachable"] == true,
+            })
+            .collect(),
     }
 }
 
@@ -122,18 +175,60 @@ impl Model {
         card: &str,
         server: &str,
         secrets: &[(String, String)],
+        address: &str,
     ) -> Value {
         self.spool.errors.remove(card);
         self.spool.sending.insert(card.to_string());
+        self.spool.menu = None;
         self.spool
             .waiting
             .insert(card.to_string(), server.to_string());
         let secrets: serde_json::Map<String, Value> = secrets
             .iter()
+            .filter(|(name, _)| name != ADDRESS_FIELD)
             .map(|(name, value)| (name.clone(), json!(value)))
             .collect();
-        json!({"t": "cmd", "id": format!("{ANSWER}{card}"), "name": "spool.connect",
-               "args": {"message": message, "card": card, "secrets": secrets}})
+        let mut args = json!({"message": message, "card": card, "secrets": secrets});
+        if !address.trim().is_empty() {
+            args["address"] = json!(address.trim());
+        }
+        json!({"t": "cmd", "id": format!("{ANSWER}{card}"), "name": "spool.connect", "args": args})
+    }
+
+    /// The T3 a T3 card signs in to, as the card has it (`card_pick`) or as the person
+    /// picked here, and whether its address is typed in: a card with none found
+    /// (`manual`), or "Enter address manually…" picked from the menu.
+    pub fn spool_pick(&self, card: &str, card_pick: &str, manual: bool) -> (String, bool) {
+        match self.spool.picks.get(card) {
+            Some(a) if a.is_empty() => (String::new(), true),
+            Some(a) => (a.clone(), false),
+            None => (card_pick.to_string(), manual),
+        }
+    }
+
+    /// Another T3 picked from a T3 card's menu, or "" for typing its address in.
+    pub fn spool_pick_set(&mut self, card: &str, address: &str) {
+        self.spool
+            .picks
+            .insert(card.to_string(), address.to_string());
+        self.spool.menu = None;
+        self.spool.errors.remove(card);
+    }
+
+    /// Opens a T3 card's menu, or closes it when it's open.
+    pub fn spool_menu_toggle(&mut self, card: &str) {
+        self.spool.menu = match self.spool.menu.take() {
+            Some(open) if open == card => None,
+            _ => Some(card.to_string()),
+        };
+    }
+
+    pub fn spool_menu_close(&mut self) {
+        self.spool.menu = None;
+    }
+
+    pub fn spool_menu_open(&self, card: &str) -> bool {
+        self.spool.menu.as_deref() == Some(card)
     }
 
     /// Sign in's answer: the card's own changes say how it goes, a connect already
@@ -251,7 +346,7 @@ mod tests {
     #[test]
     fn opens_the_sign_in_once_the_card_waits_for_it() {
         let mut m = Model::default();
-        let f = m.spool_sign_in("msg_1", "spool_tc_9", "t3-vps", &[]);
+        let f = m.spool_sign_in("msg_1", "spool_tc_9", "t3-vps", &[], "");
         assert_eq!(f["name"], "spool.connect");
         assert_eq!(f["args"]["card"], "spool_tc_9");
         assert!(m.spool_sending("spool_tc_9").0);
@@ -267,9 +362,66 @@ mod tests {
     }
 
     #[test]
+    fn a_t3_card_picks_from_what_loom_found() {
+        let mut v = card("asking");
+        v["found"] = json!([
+            {"address": "https://vps.ts.net:8444", "name": "aaen-vps", "where": "here", "server": "t3-aaen-vps"},
+            {"address": "https://pc.ts.net", "name": "iPod_2GB", "where": "tailnet", "server": "t3-ipod2gb"}
+        ]);
+        v["fields"] = json!({"address": "https://vps.ts.net:8444"});
+        v["machines"] =
+            json!([{"name": "Elliot's MacBook Pro", "environment": "e1", "reachable": true}]);
+        let CardBody::SpoolConnect {
+            found,
+            picked,
+            manual,
+            machines,
+            ..
+        } = Card::of(&v).unwrap().body
+        else {
+            panic!("a spool card");
+        };
+        assert_eq!(
+            (found.len(), picked.as_str(), manual),
+            (2, "https://vps.ts.net:8444", false)
+        );
+        assert_eq!(machines[0].name, "Elliot's MacBook Pro");
+        assert_eq!(
+            chip_of(&found, &picked),
+            ("aaen-vps".to_string(), "where loom runs".to_string())
+        );
+        assert_eq!(chip_of(&found, "https://pc.ts.net").1, "");
+        // Another picked from the menu, then the address typed in instead.
+        let mut m = Model::default();
+        m.spool_menu_toggle("spool_tc_9");
+        assert!(m.spool_menu_open("spool_tc_9"));
+        m.spool_pick_set("spool_tc_9", "https://pc.ts.net");
+        assert!(!m.spool_menu_open("spool_tc_9"));
+        assert_eq!(
+            m.spool_pick("spool_tc_9", &picked, false),
+            ("https://pc.ts.net".to_string(), false)
+        );
+        m.spool_pick_set("spool_tc_9", "");
+        assert_eq!(
+            m.spool_pick("spool_tc_9", &picked, false),
+            (String::new(), true)
+        );
+        // Sign in sends the pick; the address field is never a secret.
+        let f = m.spool_sign_in(
+            "msg_1",
+            "spool_tc_9",
+            "t3-aaen-vps",
+            &[(ADDRESS_FIELD.to_string(), "https://mac.ts.net".to_string())],
+            "https://mac.ts.net",
+        );
+        assert_eq!(f["args"]["address"], "https://mac.ts.net");
+        assert_eq!(f["args"]["secrets"], json!({}));
+    }
+
+    #[test]
     fn a_refusal_shows_on_the_card() {
         let mut m = Model::default();
-        let f = m.spool_sign_in("msg_1", "spool_tc_9", "t3-vps", &[]);
+        let f = m.spool_sign_in("msg_1", "spool_tc_9", "t3-vps", &[], "");
         m.take(&json!({"t": "result", "id": f["id"], "ok": false, "error": {"code": "bad_request", "message": "Fill in Token first."}}));
         assert_eq!(
             m.spool_sending("spool_tc_9"),
