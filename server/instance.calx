@@ -3809,7 +3809,12 @@ impl Instance {
         let was_private = bool_at(old.copy(), "private") == some(true)
         try i.store.put_agent(user.copy(), agent.copy(), device.copy())
         // A computer turned off, or one whose folder moved, stops; its disk stays.
-        if i.computer_why(agent.copy()) != none or old_place != new_place { i.stop_computer("{user}/{id}") }
+        if i.computer_why(agent.copy()) != none or old_place != new_place {
+            i.stop_computer("{user}/{id}")
+        } else if at(agent.copy(), "computer") != at(old.copy(), "computer") {
+            // Turned back on: the apps hear it's there again.
+            i.computer_state("{user}/{id}")
+        }
         if old_place != new_place {
             i.moved_agent(user.copy(), id.copy(), old_place)
         } else if new_place != none and at(agent.copy(), "network") != at(old.copy(), "network") {

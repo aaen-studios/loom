@@ -271,9 +271,11 @@ impl Loom {
         if press.dragging {
             self.flush_move();
             let (x, y) = self.screen_point(at, true).unwrap_or(press.at);
-            self.send_computer(
-                serde_json::json!({"kind": "up", "x": x, "y": y, "button": press.button}),
-            );
+            let mut up = serde_json::json!({"kind": "up", "x": x, "y": y, "button": press.button});
+            if !press.modifiers.is_empty() {
+                up["modifiers"] = press.modifiers.into();
+            }
+            self.send_computer(up);
         } else {
             let (x, y) = press.at;
             let mut click = serde_json::json!({"kind": "click", "x": x, "y": y, "button": press.button, "count": 1});
@@ -513,9 +515,12 @@ impl Loom {
                         }
                         press.dragging = true;
                         let (x, y, button) = (press.at.0, press.at.1, press.button);
-                        this.send_computer(
-                            serde_json::json!({"kind": "down", "x": x, "y": y, "button": button}),
-                        );
+                        let mut down =
+                            serde_json::json!({"kind": "down", "x": x, "y": y, "button": button});
+                        if !press.modifiers.is_empty() {
+                            down["modifiers"] = press.modifiers.clone().into();
+                        }
+                        this.send_computer(down);
                     }
                     this.queue_move(at, cx);
                     return;
@@ -1125,9 +1130,12 @@ impl Loom {
             if here.why.is_empty() {
                 return div().into_any_element();
             }
-            // The line says what would make it work, whole, however long.
+            // The line says what would make it work, whole, however long, and Set up
+            // does it, where the instance can (the owner's, on a desktop instance).
             let why = here.why.clone();
-            return div()
+            let setup = here.setup.clone();
+            let setting_up = here.setting_up;
+            let greyed = div()
                 .flex()
                 .flex_col()
                 .opacity(0.5)
@@ -1145,6 +1153,39 @@ impl Loom {
                         .text_size(px(size::CAPTION))
                         .text_color(self.p.ink_3)
                         .child(why),
+                );
+            if setup.is_empty() && !setting_up {
+                return greyed.into_any_element();
+            }
+            let link = if setting_up {
+                div()
+                    .id("computer-setting-up")
+                    .text_color(self.p.ink_3)
+                    .child("Setting up…")
+            } else {
+                div()
+                    .id("computer-set-up")
+                    .text_color(self.p.ink_2)
+                    .underline()
+                    .cursor_pointer()
+                    .child("Set up")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let f = this.model.set_up_computers();
+                        this.send(f);
+                        cx.notify();
+                    }))
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .child(greyed)
+                .child(
+                    div()
+                        .px(px(space::L))
+                        .mt(px(-space::XS))
+                        .pb(px(space::S))
+                        .text_size(px(size::CAPTION))
+                        .child(link),
                 )
                 .into_any_element();
         }

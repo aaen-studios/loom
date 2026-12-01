@@ -401,8 +401,8 @@ while read -r op a b c d e; do
   case "$op" in
     move) xdotool mousemove -- "$a" "$b" ;;
     click) m=$(mods "$e"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" click --repeat "$d" --delay 90 "$c"; r=$?; [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
-    down) xdotool mousemove -- "$a" "$b" mousedown "$c" ;;
-    up) xdotool mousemove -- "$a" "$b" mouseup "$c" ;;
+    down) m=$(mods "${d:--}"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" mousedown "$c" ;;
+    up) xdotool mousemove -- "$a" "$b" mouseup "$c"; r=$?; m=$(mods "${d:--}"); [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
     scroll) m=$(mods "$e"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" click --repeat "$d" --delay 25 "$c"; r=$?; [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
     key) xdotool key --repeat "$b" --delay 60 -- "$a" ;;
     keydown) xdotool keydown -- "$a" ;;
@@ -604,9 +604,10 @@ pub fn input_line(args: Json) -> String? {
     let (x, y) = point(args.copy(), "x", "y") else return none
     if kind == "move" { return some("move {x} {y}") }
     let button = button_of(str_at(args.copy(), "button") ?? String("left")) else return none
-    if kind == "down" { return some("down {x} {y} {button}") }
-    if kind == "up" { return some("up {x} {y} {button}") }
     let held = mods_of(at(args.copy(), "modifiers")) else return none
+    // Keys held through a drag go down with the button and up after it.
+    if kind == "down" { return some("down {x} {y} {button} {held}") }
+    if kind == "up" { return some("up {x} {y} {button} {held}") }
     if kind == "click" {
         let count = int_at(args, "count") ?? 1
         if count < 1 or count > 3 { return none }
@@ -641,6 +642,8 @@ fn what_the_person_does_is_checked_too() {
     assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).done()) == some(String("click 10 20 1 1 -")))
     assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).s("button", String("right")).i("count", 2).j("modifiers", Json.Array([Json.Str(String("ctrl"))])).done()) == some(String("click 10 20 3 2 ctrl")))
     assert(input_line(Obj.new().s("kind", String("wheel")).i("x", 1).i("y", 2).i("dy", -250).done()) == some(String("scroll 1 2 4 3 -")))
+    assert(input_line(Obj.new().s("kind", String("down")).i("x", 5).i("y", 6).done()) == some(String("down 5 6 1 -")))
+    assert(input_line(Obj.new().s("kind", String("up")).i("x", 7).i("y", 8).j("modifiers", Json.Array([Json.Str(String("shift"))])).done()) == some(String("up 7 8 1 shift")))
     assert(input_line(Obj.new().s("kind", String("key")).s("key", String("Enter")).done()) == some(String("key Return 1")))
     assert(input_line(Obj.new().s("kind", String("key")).s("key", String("s")).j("modifiers", Json.Array([Json.Str(String("ctrl")), Json.Str(String("shift"))])).done()) == some(String("key ctrl+shift+s 1")))
     assert(input_line(Obj.new().s("kind", String("text")).s("text", String("hi")).done()) == some(String("type aGk=")))
@@ -698,6 +701,7 @@ struct Worker {
     cast_buf: List<u8>
     last_frame: List<u8>
     next_cast: i64    // when to start the cast again after it ended
+    said_running: bool    // whether this thread has said it's running since it last said otherwise
 }
 
 impl Task for Worker {
@@ -734,7 +738,7 @@ pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, back: BackTo) -> (Sen
     let inbox = Receiver<In>()
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0 }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false }) }
     return (to, t)
 }
 
@@ -767,6 +771,12 @@ impl Worker {
         let was = self.state()
         if was == "running" {
             try self.ensure_helper()
+            // Running already, as when an instance stopped without stopping it: said
+            // once, so the instance doesn't think it's still waking.
+            if not self.said_running {
+                self.back.send(Back.State(self.key.copy(), String("running")))
+                self.said_running = true
+            }
             return String()
         }
         var told = String()
@@ -795,6 +805,7 @@ impl Worker {
         }
         try self.ensure_helper()
         self.back.send(Back.State(self.key.copy(), String("running")))
+        self.said_running = true
         // Watched while it slept, or followed: its screen goes out again.
         self.next_cast = 0
         return told
@@ -1215,6 +1226,7 @@ impl Worker {
         self.close_helper()
         let (paused, _, why) = self.rt.output([String("pause"), self.box.copy()])
         if paused {
+            self.said_running = false
             self.back.send(Back.State(self.key.copy(), String("paused")))
             return
         }
@@ -1251,6 +1263,7 @@ impl Worker {
             let (stopped, _, why) = self.rt.output([String("stop"), String("-t"), String("5"), self.box.copy()])
             if not stopped { eprintln("loom: stopping {self.box}: {why}") }
         }
+        self.said_running = false
         if was != "missing" { self.back.send(Back.State(self.key.copy(), String("stopped"))) }
     }
 

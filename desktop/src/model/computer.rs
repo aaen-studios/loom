@@ -51,6 +51,10 @@ pub struct Computers {
     /// Whether the instance runs computers, and why not, as acp.list said.
     pub here: bool,
     pub why: String,
+    /// What the owner's Set up would do where none run yet (`wsl` or `distro`), or
+    /// "", and whether it's doing it now.
+    pub setup: String,
+    pub setting_up: bool,
     /// The agent whose computer this device watches, and whether it only follows it,
     /// in the small window, which shows a computer only while it runs.
     pub watching: Option<String>,
@@ -69,6 +73,7 @@ pub struct Computers {
 const WATCH: &str = "computer.watch";
 const HAND: &str = "computer.hand";
 const INPUT: &str = "computer.input";
+const SETUP: &str = "computer.setup";
 
 impl Model {
     /// `agent`'s computer, as last heard.
@@ -97,6 +102,29 @@ impl Model {
     pub(super) fn computers_listed(&mut self, v: &Value) {
         self.computers.here = v.get("computers").and_then(Value::as_bool).unwrap_or(false);
         self.computers.why = s(v, "computer_why");
+        self.computers.setup = s(v, "computer_setup");
+        self.computers.setting_up = v
+            .get("computer_setting_up")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    }
+
+    /// Set up, for what runs computers here: answered at once, and with
+    /// `computer.setup` when it's over.
+    pub fn set_up_computers(&mut self) -> Value {
+        self.computers.setting_up = true;
+        let id = self.id(SETUP);
+        json!({"t": "cmd", "id": id, "name": SETUP, "args": {}})
+    }
+
+    /// `computer.setup`: it's over, and computers run here now, or why not.
+    pub(super) fn computers_set_up(&mut self, f: &Value) {
+        self.computers.setting_up = false;
+        self.computers.here = f.get("computers").and_then(Value::as_bool).unwrap_or(false);
+        self.computers.why = s(f, "computer_why");
+        if self.computers.here {
+            self.computers.setup.clear();
+        }
     }
 
     /// After a reconnect: what was watched is watched again, and each agent's
@@ -475,5 +503,28 @@ mod tests {
         m.take(&json!({"t": "computer.state", "agent": "a_2", "available": false, "why": "Its computer is turned off in its settings.", "state": "off", "person": false, "asked": ""}));
         m.set_computer("a_2", true);
         assert!(!m.computers.of.contains_key("a_2"));
+    }
+
+    #[test]
+    fn set_up_makes_computers_run_here() {
+        let mut m = Model::new();
+        m.computers_listed(&json!({"computers": false, "computer_why": "Computers here need WSL's distro for loom, which Set up makes.", "computer_setup": "distro", "computer_setting_up": false}));
+        assert_eq!(m.computers.setup, "distro");
+        let f = m.set_up_computers();
+        assert_eq!(f["name"], "computer.setup");
+        assert!(m.computers.setting_up);
+        m.take(&json!({"t": "computer.setup", "done": true, "why": "", "computers": true, "computer_why": ""}));
+        assert!(m.computers.here && !m.computers.setting_up && m.computers.setup.is_empty());
+        // One that didn't work says why, and can be tried again.
+        let mut n = Model::new();
+        n.computers_listed(&json!({"computers": false, "computer_why": "No WSL.", "computer_setup": "wsl", "computer_setting_up": true}));
+        assert!(n.computers.setting_up);
+        n.take(&json!({"t": "computer.setup", "done": false, "why": "It needs a restart.", "computers": false, "computer_why": "It needs a restart."}));
+        assert!(
+            !n.computers.here
+                && !n.computers.setting_up
+                && n.computers.setup == "wsl"
+                && n.computers.why == "It needs a restart."
+        );
     }
 }

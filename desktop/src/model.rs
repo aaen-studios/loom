@@ -8592,6 +8592,7 @@ impl Model {
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
             "computer.state" => self.computer_state(f),
+            "computer.setup" => self.computers_set_up(f),
             "computer.frame" => {
                 // From an instance of protocol version 1; later ones send it as a
                 // binary message (`take_screen`).
