@@ -103,17 +103,25 @@ fn main() ! Error {
     let args = env.args()
     let out = if args.len() > 0 { try fs.absolute(args[0].copy()) } else { String() }
     if out.len() > 0 { try fs.make_dir_all(out.copy()) }
-    if env.os() != "linux" {
-        println("skipped: computers run on Linux here")
-        return
+    let data = try fs.temp_dir()
+    var found = computer.find(String(), "{try fs.temp_dir()}/podman-tmp")
+    // On Windows with WSL and neither Docker nor Podman Desktop, loom's own WSL
+    // distro, made here when LOOM_COMPUTER_SET_UP=1 (LOOM_COMPUTER_DISTRO names
+    // one for the test).
+    if found.runtime == none and found.setup == "distro" and env.variable(String("LOOM_COMPUTER_SET_UP")) == some(String("1")) {
+        println("      making loom's WSL distro {computer.distro()}, a few minutes")
+        // Its disk goes beside the test's data, which is removed at the end; the
+        // distro stays until `wsl --unregister` removes it.
+        let why = computer.make_distro(try fs.temp_dir())
+        if why.len() > 0 { fail "making the distro: {why}" }
+        found = computer.find(String(), String())
     }
-    let found = computer.find(String(), "{try fs.temp_dir()}/podman-tmp")
     let rt = found.runtime.copy() else {
         println("skipped: {found.why}")
         return
     }
-    println("ok    runtime: {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}")
-    let data = try fs.temp_dir()
+    println("ok    runtime: {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}{if rt.host.len() > 0 { ", {rt.host}" } else { "" }}")
+    var kept = if rt.host == "wsl" { computer.keep_distro(computer.distro()) } else { none }
     let folder = "{data}/agents/a_test"
     try fs.make_dir_all(folder.copy())
     let user = "t{computer_now() % 100000}"
@@ -187,6 +195,11 @@ fn main() ! Error {
     thread2.join()
     let inspected = try rt.command().args([String("volume"), String("inspect"), computer.box_name(user.copy(), String("a_test"))]).output()
     try check(not inspected.status.success(), "removing it removes its disk")
+    if let c = kept.take() {
+        var child = c
+        child.kill()
+        _ = child.wait()
+    }
     try fs.remove_dir_all(data)
     println("all passed")
 }

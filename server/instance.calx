@@ -5044,6 +5044,11 @@ impl Instance {
             none => String("1000"),
         }
         let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: i.computers.images.copy(), uid: uid, data: try fs.absolute(i.data.copy()) }
+        // Loom's WSL distro stays running while it has a computer.
+        if rt.host == "wsl" {
+            let kept = if let c = i.computers.keep.take() { some(c) } else { computer.keep_distro(computer.distro()) }
+            i.computers.keep = kept
+        }
         i.computers.next += 1
         let n = i.computers.next
         let (to, thread) = computer.start(n, key.copy(), rt, spec, computer.BackTo { to: i.computers.to.copy(), waker: i.waker })
@@ -5120,6 +5125,22 @@ impl Instance {
                 if let (user, agent) = key.split_once("/") { i.log(user.copy(), agent.copy(), "computer", note, String("loom")) }
             },
             computer.Back.Used(key, held) => i.computers.disk.insert(key, held),
+            computer.Back.SetUp(why) => {
+                i.computers.setting_up = false
+                if why.len() == 0 {
+                    // Looked for again, so its agents have computers from their next message.
+                    i.computers.looked = false
+                    i.look_for_computers()
+                } else {
+                    eprintln("loom: setting up computers: {why}")
+                }
+                let said = if why.len() == 0 { String("Set up what runs agents' computers here") } else { "Setting up what runs agents' computers here failed: {why}" }
+                for (_, s) in i.sessions {
+                    if not s.live or i.sandboxed(s.user.copy()) { continue }
+                    _ = i.server.send_text(s.socket, "{Obj.new().s("t", String("computer.setup")).b("done", why.len() == 0).s("why", why.copy()).b("computers", i.computers.found.runtime != none).s("computer_why", i.computers.found.why.copy()).done()}")
+                    i.log(s.user.copy(), String(), "computer", said.copy(), String("loom"))
+                }
+            },
             computer.Back.Ended(n) => {
                 if let t = i.computers.ending.remove(n) { t.join() }
                 var gone = List<String>()
@@ -5160,6 +5181,8 @@ impl Instance {
             }
         }
         for k in stops { i.stop_computer(k) }
+        // With none left, loom's WSL distro may stop.
+        if i.computers.machines.len() == 0 and i.computers.ending.len() == 0 { i.let_distro_go() }
     }
 
     // Stops every computer and waits for their threads: the instance is stopping.
@@ -5173,6 +5196,37 @@ impl Instance {
             if let t = i.computers.ending.remove(n) { t.join() }
         }
         if let t = i.computers.leftovers.take() { t.join() }
+        i.let_distro_go()
+    }
+
+    fn let_distro_go(i: mut Instance) {
+        if let c = i.computers.keep.take() {
+            var child = c
+            child.kill()
+            _ = child.wait()
+        }
+    }
+
+    // computer.setup: sets up what runs computers on this desktop, where acp.list's
+    // `computer_setup` says what that is: WSL itself, or loom's own WSL distro. The
+    // owner's, once at a time; it answers at once, and `computer.setup` says when
+    // it's done (protocol.md, "Agent computers").
+    fn set_up_computers(i: mut Instance, user: String) -> Answer {
+        if i.sandboxed(user) { return Answer.Refused(String("not_allowed"), String("Only the owner sets up computers.")) }
+        if not i.computers.on { return Answer.Refused(String("not_here"), String("This version of loom has no computers.")) }
+        let what = i.computers.found.setup.copy()
+        if what.len() == 0 { return Answer.Refused(String("not_here"), String("There's nothing to set up for computers here.")) }
+        if not i.computers.setting_up {
+            i.computers.setting_up = true
+            i.computers.next += 1
+            let n = i.computers.next
+            let data = match fs.absolute(i.data.copy()) {
+                ok(p) => p,
+                err(_) => i.data.copy(),
+            }
+            i.computers.ending.insert(n, computer.set_up_on_thread(n, what.copy(), data, computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        }
+        return Answer.Value(Obj.new().s("setup", what).b("started", true).done())
     }
 
     // Has `g`'s agent's browser take a picture of `html`, an agent's page as it's kept,
@@ -22388,6 +22442,11 @@ impl Instance {
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }
+        if name == "computer.setup" {
+            let answer = i.set_up_computers(user)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
         // Answered once the move is done, or has failed.
         if name == "instance.move" {
             match try i.start_move(user, device, args) {
@@ -24387,7 +24446,7 @@ impl Instance {
                 programs.push(program)
             }
             // Whether they're the owner, who gives programs and their settings to people.
-            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).done())
+            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).s("computer_setup", if i.computers.on and not i.sandboxed(user.copy()) { i.computers.found.setup.copy() } else { String() }).b("computer_setting_up", i.computers.setting_up).done())
         }
         if name == "acp.login" or name == "acp.sign_in" or name == "acp.sign_in_code" or name == "acp.sign_in_stop" or name == "acp.check" or name == "acp.api_key" {
             // Signing a brain in on the instance's computer (server/logins.calx).
