@@ -631,6 +631,8 @@ pub struct Loom {
     armed: Option<&'static str>,
     /// Start fresh on the agent's edit panel, waiting for its second click.
     fresh_armed: bool,
+    /// Remove computer on the agent's edit panel, waiting for its second click.
+    pub(crate) computer_remove_armed: bool,
     /// Whether the colour wheel for an agent's own colour is open on its edit panel,
     /// and when a click outside last closed it.
     custom_color: bool,
@@ -1996,6 +1998,7 @@ ACTA_KEY=secret:ACTA_KEY",
             viewer_sizes: HashMap::new(),
             armed: None,
             fresh_armed: false,
+            computer_remove_armed: false,
             custom_color: false,
             color_closed_at: None,
             room_name_in,
@@ -14613,6 +14616,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .update(cx, |s, cx| s.set_value(instructions, window, cx));
         }
         self.fresh_armed = false;
+        self.computer_remove_armed = false;
         self.private_armed = false;
         self.custom_color = false;
         self.show_side(Screen::EditAgent, cx);

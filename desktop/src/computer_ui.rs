@@ -1196,14 +1196,67 @@ impl Loom {
         } else {
             String::new()
         };
-        self.switch_row("edit-computer", "Computer", &why, a.computer, cx, |this| {
+        let switch = self.switch_row("edit-computer", "Computer", &why, a.computer, cx, |this| {
             let Some(agent) = this.model.editing.clone() else {
                 return;
             };
             let on = this.model.agent(&agent).is_some_and(|a| a.computer);
             let f = this.model.set_computer(&agent, !on);
             this.send(f);
-        })
+        });
+        if !a.computer {
+            return switch;
+        }
+        // Reset makes it again, keeping its home; Remove deletes its disk too, so the
+        // first click asks for a second.
+        let reset = self
+            .small_button("edit-computer-reset", "Reset", false)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let Some(agent) = this.model.editing.clone() else {
+                    return;
+                };
+                let f = this.model.reset_computer(&agent, false);
+                this.send(f);
+                cx.notify();
+            }));
+        let armed = self.computer_remove_armed;
+        let remove = self
+            .small_button(
+                "edit-computer-remove",
+                if armed {
+                    "Click again to remove"
+                } else {
+                    "Remove"
+                },
+                false,
+            )
+            .when(armed, |d| d.border_color(self.p.bad).text_color(self.p.bad))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.computer_remove_armed {
+                    this.computer_remove_armed = true;
+                    cx.notify();
+                    return;
+                }
+                this.computer_remove_armed = false;
+                let Some(agent) = this.model.editing.clone() else {
+                    return;
+                };
+                let f = this.model.reset_computer(&agent, true);
+                this.send(f);
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .child(switch)
+            .child(self.row(None, "Reset computer", None, Some(reset.into_any_element())))
+            .child(self.row(
+                None,
+                "Remove computer",
+                None,
+                Some(remove.into_any_element()),
+            ))
+            .into_any_element()
     }
 }
 

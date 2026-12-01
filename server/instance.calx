@@ -5077,8 +5077,9 @@ impl Instance {
     }
 
     // Removes `user`'s computers, or only `agent`'s, with their disks: the agent
-    // is deleted, or the person removed.
-    fn drop_computers(i: mut Instance, user: String, agent: String?) {
+    // is deleted, the person removed, or Remove computer. Without `disk`, Reset
+    // computer, only the computer goes, made again from the image on its next call.
+    fn drop_computers(i: mut Instance, user: String, agent: String?, disk: bool) {
         let rt = i.computers.found.runtime.copy() else return
         var gone = List<String>()
         for (k, _) in i.computers.machines {
@@ -5091,12 +5092,13 @@ impl Instance {
         for k in gone {
             if let m = i.computers.machines.remove(k) {
                 var removed = m
-                removed.to.send(computer.In.Remove)
+                removed.to.send(if disk { computer.In.Remove } else { computer.In.Reset })
             }
         }
         i.computers.next += 1
         let n = i.computers.next
-        i.computers.ending.insert(n, computer.remove_on_thread(n, rt, user.copy(), agent.copy() ?? String(), computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        i.computers.ending.insert(n, computer.remove_on_thread(n, rt, user.copy(), agent.copy() ?? String(), disk, computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        if not disk { return }
         var disks = List<String>()
         for (k, _) in i.computers.disk {
             let mine = match agent.copy() {
@@ -5354,6 +5356,17 @@ impl Instance {
                 if watching { i.unwatch_computer(s.id()) }
             }
             return Answer.Value(i.computer_status(key).done())
+        }
+        // Reset computer makes it again from the image, keeping its home; Remove
+        // computer deletes it and its disk. Either is the agent's person's, from
+        // its settings, and asks nothing more here: the app asks before Remove.
+        if name == "computer.reset" or name == "computer.remove" {
+            if i.computers.found.runtime == none { return Answer.Refused(String("not_here"), i.computers.found.why.copy()) }
+            let disk = name == "computer.remove"
+            i.drop_computers(user.copy(), some(agent.copy()), disk)
+            i.computer_state(key.copy())
+            i.log(user.copy(), agent.copy(), "computer", String(if disk { "You removed its computer and its disk" } else { "You reset its computer; its home folder is as it was" }), String())
+            return Answer.Value(Obj.new().b("done", true).done())
         }
         if name != "computer.take" and name != "computer.give" and name != "computer.input" { return Answer.Refused(String("unknown_command"), "There's no command {name}.") }
         var line = String()
@@ -16138,7 +16151,7 @@ impl Instance {
         }
         if user.len() > 0 { i.leftovers.push("{i.data}/plugins/{user}") }
         i.drop_browsers(user.copy(), none)
-        i.drop_computers(user.copy(), none)
+        i.drop_computers(user.copy(), none, true)
         i.close_doors(user.copy(), none)
         if let b = i.boxes { b.remove(user.copy()) }
         i.next_sweep = 0
@@ -24577,7 +24590,7 @@ impl Instance {
                 if let b = i.boxes { b.drop_place(p) }
             }
             i.drop_browsers(user.copy(), some(id.copy()))
-            i.drop_computers(user.copy(), some(id.copy()))
+            i.drop_computers(user.copy(), some(id.copy()), true)
             i.log(user.copy(), id.copy(), "agent", String("Deleted"), device.copy())
             try i.event(user, "agent.deleted", Obj.new().s("agent", id).done())
             try i.keep_rooms(user.copy())

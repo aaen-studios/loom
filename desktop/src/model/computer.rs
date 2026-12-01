@@ -298,6 +298,22 @@ impl Model {
         json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "computer": on}})
     }
 
+    /// Reset computer: made again from loom's image, its home kept. Remove computer
+    /// (`disk`): it and its disk deleted. The instance says how it is after with
+    /// `computer.state`.
+    pub fn reset_computer(&mut self, agent: &str, disk: bool) -> Value {
+        if self.computers.watching.as_deref() == Some(agent) {
+            self.computers.frame = None;
+        }
+        let name = if disk {
+            "computer.remove"
+        } else {
+            "computer.reset"
+        };
+        let id = self.id(name);
+        json!({"t": "cmd", "id": id, "name": name, "args": {"agent": agent}})
+    }
+
     /// A command on the watched computer was refused: what the app took it to be is
     /// put right.
     fn computer_not_theirs(&mut self, code: &str) {
@@ -526,5 +542,15 @@ mod tests {
                 && n.computers.setup == "wsl"
                 && n.computers.why == "It needs a restart."
         );
+    }
+
+    #[test]
+    fn reset_and_remove_go_to_the_instance() {
+        let mut m = Model::new();
+        let reset = m.reset_computer("a_1", false);
+        assert_eq!(reset["name"], "computer.reset");
+        assert_eq!(reset["args"], json!({"agent": "a_1"}));
+        let removed = m.reset_computer("a_1", true);
+        assert_eq!(removed["name"], "computer.remove");
     }
 }
