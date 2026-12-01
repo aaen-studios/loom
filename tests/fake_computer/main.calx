@@ -12,6 +12,7 @@ import std.fs
 import std.image.{Color, Image, Kind}
 import std.io
 import std.process.{exit}
+import std.thread
 
 fn main() ! Error {
     let args = env.args()
@@ -19,8 +20,19 @@ fn main() ! Error {
     try fs.make_dir_all(dir.copy())
     let line = args.join(" ")
     let log = "{dir}/log"
-    // Appended, since the instance runs several of these at once.
-    try fs.append_text(log.copy(), "{line}\n")
+    // Appended, since the instance runs several of these at once; on Windows one
+    // may find the file open by another for a moment, so it tries again.
+    var tries = 0
+    loop {
+        match fs.append_text(log.copy(), "{line}\n") {
+            ok => break,
+            err(e) => {
+                tries += 1
+                if tries >= 50 { fail e }
+                unsafe { thread.sleep(20000000) }
+            },
+        }
+    }
     if args.len() == 0 { exit(2) }
     let verb = args[0].copy()
     let last = args[args.len() - 1].copy()
