@@ -229,6 +229,14 @@ impl Loom {
         )
     }
 
+    /// Whether the wheel at `at` is on a computer's screen the person has control of,
+    /// which takes it as the notches it is, not played out smoothly.
+    pub(super) fn wheel_on_computer(&self, at: Point<Pixels>) -> bool {
+        let shown = self.computer_shows() || self.cv.big;
+        let watched = self.model.computers.watching.as_deref().unwrap_or_default();
+        shown && self.model.computer(watched).person && self.screen_point(at, false).is_some()
+    }
+
     /// The pointer moved on the screen: sent at most every 40 ms, the newest place.
     fn queue_move(&mut self, at: (i32, i32), cx: &mut Context<Self>) {
         self.cv.moving.0 = Some(at);
@@ -673,9 +681,6 @@ impl Loom {
         };
         let menu = self.cv.menu.then(|| {
             div()
-                .absolute()
-                .top(px(BROWSER_HEAD + 2.0))
-                .right_0()
                 .w(px(layout::MENU))
                 .p(px(space::XS))
                 .flex()
@@ -758,7 +763,15 @@ impl Loom {
                         corner("computer-close", Ico::X, "Close")
                             .on_click(cx.listener(|this, _, _, cx| this.close_computer(cx))),
                     )
-                    .children(menu),
+                    // Over the screen, which is drawn after the head.
+                    .children(menu.map(|menu| {
+                        div().absolute().bottom_0().right_0().child(deferred(
+                            anchored()
+                                .anchor(Anchor::TopRight)
+                                .snap_to_window_with_margin(px(space::S))
+                                .child(div().pt(px(space::XS)).child(menu)),
+                        ))
+                    })),
             )
     }
 
@@ -1112,14 +1125,27 @@ impl Loom {
             if here.why.is_empty() {
                 return div().into_any_element();
             }
-            return self
-                .row(
+            // The line says what would make it work, whole, however long.
+            let why = here.why.clone();
+            return div()
+                .flex()
+                .flex_col()
+                .opacity(0.5)
+                .child(self.row(
                     None,
                     "Computer",
-                    Some(here.why.clone()),
+                    None,
                     Some(self.switch("edit-computer", false).into_any_element()),
+                ))
+                .child(
+                    div()
+                        .px(px(space::L))
+                        .mt(px(-space::S))
+                        .pb(px(space::S))
+                        .text_size(px(size::CAPTION))
+                        .text_color(self.p.ink_3)
+                        .child(why),
                 )
-                .opacity(0.5)
                 .into_any_element();
         }
         // On, but none for this agent here, as one held to a list of hosts: why.

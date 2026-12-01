@@ -17651,8 +17651,12 @@ ACTA_KEY=secret:ACTA_KEY",
                             this.auto.stop();
                             cx.notify();
                         }
-                        // The picture viewer zooms by the notches, easing on its own.
-                        if this.model.viewing.is_some() || !this.smooth.catch(e, line) {
+                        // The picture viewer zooms by the notches, easing on its own, and
+                        // a computer the person has control of takes them as notches.
+                        if this.model.viewing.is_some()
+                            || this.wheel_on_computer(e.position)
+                            || !this.smooth.catch(e, line)
+                        {
                             return;
                         }
                         cx.stop_propagation();

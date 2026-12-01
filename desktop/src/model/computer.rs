@@ -263,6 +263,9 @@ impl Model {
         {
             a.computer = on;
         }
+        // Whether it has one here, and why not, changes with it: asked again.
+        self.computers.of.remove(agent);
+        self.computers.asked.remove(agent);
         let id = self.id("app.computer");
         json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "computer": on}})
     }
@@ -467,5 +470,10 @@ mod tests {
         assert_eq!(f["name"], "agent.update");
         assert_eq!(f["args"], json!({"agent": "a_1", "computer": false}));
         assert!(!m.agent("a_1").unwrap().computer);
+        // Turned on again, what was said of it while it was off goes, and it's asked
+        // about again.
+        m.take(&json!({"t": "computer.state", "agent": "a_2", "available": false, "why": "Its computer is turned off in its settings.", "state": "off", "person": false, "asked": ""}));
+        m.set_computer("a_2", true);
+        assert!(!m.computers.of.contains_key("a_2"));
     }
 }
