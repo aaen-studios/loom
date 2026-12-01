@@ -140,7 +140,8 @@ module tests.fake_agent.main
 // standard error.
 //
 // A prompt with a `[loom: route]` block plays a group chat's router: it picks
-// the member a "ROUTE:NAME" in the message names, else the one a correction
+// the member a "ROUTE:NAME" in the message names (each of "ROUTE:A,B", said as
+// {"agents": [...]}), else the one a correction
 // that shares a word of four letters or more went to, else one whose `for`
 // shares one, else the one that answered last, else the first, and says
 // {"agent": NAME, "why": "fake pick"}, or with "WHY:UPTIME" in the message,
@@ -1753,9 +1754,22 @@ fn route_pick(context: String, up: String) -> String {
     }
     if pick.len() == 0 { pick = text_of(given.copy(), "last") }
     if pick.len() == 0 { pick = first }
+    let why = if message.contains("WHY:UPTIME") { up.copy() } else { String("fake pick") }
     var o = LinkedMap<String, Json>()
-    o.insert("agent", js(pick))
-    o.insert("why", js(if message.contains("WHY:UPTIME") { up.copy() } else { String("fake pick") }))
+    if pick.contains(",") {
+        // "ROUTE:A,B" picks each, as {"agents": [...]}.
+        var list = List<Json>()
+        for name in pick.split(",") {
+            var p = LinkedMap<String, Json>()
+            p.insert("agent", js(name.trim().copy()))
+            p.insert("why", js(why.copy()))
+            list.push(Json.Object(p))
+        }
+        o.insert("agents", Json.Array(list))
+    } else {
+        o.insert("agent", js(pick))
+        o.insert("why", js(why))
+    }
     var steps = "/say {Json.Object(o)}\n/tokens 12"
     // "USAGE:USED/SIZE": the router's session reports its context, as /usage does.
     if let at = message.find("USAGE:") {

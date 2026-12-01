@@ -2,7 +2,7 @@ module tests.protocol.rooms
 
 // Group chats (PLAN.md, "Group chats"): loom makes none for a person with two
 // agents, a group chat is made with some of them, and each message in one goes
-// to one member: the router's pick, among the members only, falling back to the
+// to one member, or to several at once: the router's picks, among the members only, falling back to the
 // chat's default; the one an @mention names, with no router call; and the one
 // the person re-sends it to, which is kept as a correction the router follows
 // next time. A member hands a message on with hand_off, and the next answers
@@ -39,6 +39,31 @@ fn next_turn(app: mut Session, conversation: String) -> (Json, Json) ! Error {
 fn say(app: mut Session, conversation: String, cid: str, text: String) -> (Json, Json) ! Error {
     try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
     return try next_turn(mut app, conversation)
+}
+
+// Sends `text` and waits for `n` members' replies to it in `conversation`,
+// with their run.started events.
+fn said_to(app: mut Session, conversation: String, cid: str, text: String, n: usize) -> (List<Json>, List<Json>) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    var started = List<Json>()
+    var replies = List<Json>()
+    while replies.len() < n {
+        let e = try app.until("event", "")
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind == "run.started" and str_at(e.copy(), "conversation") == some(conversation.copy()) { started.push(e.copy()) }
+        if kind == "message.created" {
+            let m = at(e, "message")
+            if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { replies.push(m) }
+        }
+    }
+    return (started, replies)
+}
+
+// The agents of `replies`, in order, joined with commas.
+fn agents_of(replies: List<Json>) -> String {
+    var out = List<String>()
+    for m in replies { out.push(str_at(m, "agent") ?? String()) }
+    return out.join(",")
 }
 
 // A number in a command's value, or 0.
@@ -247,6 +272,44 @@ fn run(i: Instance) ! Error {
     try check(not then_told.contains("You're answering in the group chat") and then_told.contains("[loom: This message in the group chat is yours. What was said there since you last answered"), "once a session: the turn after is told only that the message is its, and what was said since")
     let (after_fresh, astray_now) = lines_in(app, money.copy())
     try check(after_fresh.len() == 4 and astray_now == 0, "with no second line, and nothing under its seat")
+
+    // --- One message to several members: each answers it, at the same time ---
+    let (_, two) = try said_to(mut app, all.copy(), "m_16", String("ROUTE:Ledger,Hermes check your own tools\n/sleep 400"), 2)
+    try check(agents_of(two.copy()) == "{ledger},{hermes}" or agents_of(two.copy()) == "{hermes},{ledger}", "the router picks two members, and each answers")
+    var with_other = true
+    for m in two.copy() {
+        let other = if str_at(m.copy(), "agent") == some(ledger.copy()) { hermes.copy() } else { ledger.copy() }
+        if by(m.copy()) != "router" or not "{at(at(m, "routed"), "with")}".contains(other) { with_other = false }
+    }
+    try check(with_other, "each reply says the router picked it, with whom")
+    let (_, three) = try said_to(mut app, all.copy(), "m_17", String("@everyone test your tools"), 3)
+    try check(agents_of(three.copy()).split(",").len() == 3 and by(three[0].copy()) == "mention", "@everyone goes to every member")
+    let (_, named) = try said_to(mut app, all.copy(), "m_18", String("@casper and @ledger, both of you"), 2)
+    let named_to = agents_of(named)
+    try check(named_to.contains(casper.copy()) and named_to.contains(ledger.copy()), "each member @mentioned answers")
+    let bad_cap = try app.cmd("q_22", "room.update", Obj.new().s("conversation", all.copy()).i("at_once", 0).done())
+    try check(at(bad_cap, "error") != Json.Null, "a group chat answers at least one at once")
+    _ = try app.cmd("q_23", "room.update", Obj.new().s("conversation", all.copy()).i("at_once", 2).done())
+    let before = app.frames.len()
+    let (_, capped) = try said_to(mut app, all.copy(), "m_19", String("@alle again\n/sleep 300"), 2)
+    let (_, after_cap) = try say(mut app, all.copy(), "m_20", String("ROUTE:Casper just you"))
+    var started_since: usize = 0
+    for k in before..app.frames.len() {
+        let f = app.frames[k].copy()
+        if str_at(f.copy(), "kind") == some(String("run.started")) and str_at(f, "conversation") == some(all.copy()) { started_since += 1 }
+    }
+    try check(capped.len() == 2 and str_at(after_cap, "agent") == some(casper.copy()) and started_since == 3, "no more answer one message at once than the chat lets")
+    _ = try app.cmd("q_24", "room.update", Obj.new().s("conversation", all.copy()).i("at_once", 6).done())
+    // A member still answering: only it stops for the next message.
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_21")).s("conversation", all.copy()).s("text", String("ROUTE:Ledger slow\n/sleep 3000\nslow done")).done())
+    _ = try app.until("event", "run.started")
+    let (_, steered) = try said_to(mut app, all.copy(), "m_22", String("ROUTE:Ledger,Hermes and now"), 3)
+    var ledger_said = String()
+    var stopped = false
+    for m in steered.copy() {
+        if str_at(m.copy(), "status") == some(String("cancelled")) { stopped = str_at(m, "agent") == some(ledger.copy()) } else if str_at(m.copy(), "agent") == some(ledger.copy()) { ledger_said = reply_text(m) }
+    }
+    try check(stopped and agents_of(steered).contains(hermes.copy()) and ledger_said.contains("and now") and not ledger_said.contains("slow done"), "a busy member stops for it, and the others answer alongside")
 
     // --- One agent's chat never routes, and pins stay in their chat ---
     let single = str_at(at(try app.cmd("q_8", "conversation.create", Obj.new().s("agent", casper.copy()).done()), "value"), "conversation") ?? String()
