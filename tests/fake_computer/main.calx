@@ -19,8 +19,8 @@ fn main() ! Error {
     try fs.make_dir_all(dir.copy())
     let line = args.join(" ")
     let log = "{dir}/log"
-    let had = if fs.exists(log.copy()) { (try fs.read_text(log.copy())) ?? String() } else { String() }
-    try fs.write_text(log.copy(), "{had}{line}\n")
+    // Appended, since the instance runs several of these at once.
+    try fs.append_text(log.copy(), "{line}\n")
     if args.len() == 0 { exit(2) }
     let verb = args[0].copy()
     let last = args[args.len() - 1].copy()

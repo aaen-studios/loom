@@ -305,8 +305,10 @@ pub fn run_args(kind: String, oci: String, name: String, user: String, agent: St
     } else {
         // In rootless Podman, `agent` is the instance's own user outside, so what it
         // saves in ~/loom is the instance's, and its root is a subordinate id. Pasta
-        // gives it the internet, and nothing of the server's loopback.
-        out.extend([String("--userns"), String("keep-id:uid=1000,gid=1000"), String("--network"), String("pasta")])
+        // gives it the internet, and nothing of the server's loopback. keep-id
+        // starts it as `agent`, so the start, which needs root to bring up the
+        // screen, says root: the user namespace's, a subordinate id outside.
+        out.extend([String("--userns"), String("keep-id:uid=1000,gid=1000"), String("--user"), String("0:0"), String("--network"), String("pasta")])
     }
     out.extend([String("-v"), "{name}:/home/agent"])
     if folder.len() > 0 {
@@ -324,7 +326,7 @@ fn a_computer_is_kept_to_its_own() {
     assert(line.starts_with("run -d --name loom-computer-u_1-a_2 "))
     assert(line.contains("--memory 3g --cpus 2 --pids-limit 1024 --shm-size 512m"))
     assert(line.contains("--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE "))
-    assert(line.contains("--userns keep-id:uid=1000,gid=1000 --network pasta"))
+    assert(line.contains("--userns keep-id:uid=1000,gid=1000 --user 0:0 --network pasta"))
     assert(line.contains("-v loom-computer-u_1-a_2:/home/agent -v /srv/loom/agents/a_2:/home/agent/loom:z"))
     assert(not line.contains("--privileged") and not line.contains("sock") and not line.contains("--runtime"))
     // Never the label sandboxes are pruned by.
