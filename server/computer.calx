@@ -239,6 +239,7 @@ pub fn box_name(user: String, agent: String) -> String {
 pub const START: str = #"
 set -u
 uid="${LOOM_UID:-1000}"
+case "$uid" in ''|0|*[!0-9]*) uid=1000 ;; esac
 if [ "$(id -u agent)" != "$uid" ]; then
   usermod -o -u "$uid" agent && groupmod -o -g "$uid" agent
   chown agent:agent /home/agent

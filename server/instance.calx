@@ -5038,7 +5038,11 @@ impl Instance {
             }
         }
         let folder = i.computer_folder(user.copy(), agent.copy())
-        let uid = if let u = user_id() { "{u}" } else { String("1000") }
+        // Never root's: an instance run as root gives `agent` the image's own id.
+        let uid = match user_id() {
+            some(u) => if u > 0 { "{u}" } else { String("1000") },
+            none => String("1000"),
+        }
         let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: i.computers.images.copy(), uid: uid, data: try fs.absolute(i.data.copy()) }
         i.computers.next += 1
         let n = i.computers.next
