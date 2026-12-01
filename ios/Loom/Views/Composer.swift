@@ -52,6 +52,7 @@ struct Composer: View {
                     let m: Mention
                     switch pick {
                     case .agent(let a, _): m = agentMention(id: a.id, name: a.name)
+                    case .everyone: m = agentMention(id: everyoneId, name: "everyone")
                     case .file(let f): m = fileMention(agent: agent, path: f.path, name: f.name)
                     }
                     box.put(Piece(id: m.link, text: m.words), replacingFrom: mention.at)
@@ -245,7 +246,7 @@ struct Composer: View {
                 Button {
                     switch main {
                     case .stop:
-                        session.send(model.cancel())
+                        model.cancel().forEach { session.send($0) }
                     case .live:
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         box.view?.resignFirstResponder()
@@ -1436,7 +1437,18 @@ private struct MentionPicker: View {
                     .foregroundStyle(P.mention(a.color))
                     .layoutPriority(1)
                 Text(about).font(Fonts.small).foregroundStyle(P.ink3)
+            case .everyone(let count):
+                Image(systemName: "person.3")
+                    .font(.system(size: 12))
+                    .foregroundStyle(P.ink2)
+                    .frame(width: 18)
+                Text("@everyone")
+                    .font(Fonts.ui(Tokens.PhoneSize.small, .medium, relativeTo: .subheadline))
+                    .foregroundStyle(P.ink)
+                    .layoutPriority(1)
+                Text("all \(count)").font(Fonts.small).foregroundStyle(P.ink3)
             case .file(let f):
+
                 Image(systemName: isPicture(f.name) ? "photo" : "doc")
                     .font(.system(size: 13))
                     .foregroundStyle(P.ink3)

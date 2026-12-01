@@ -36,7 +36,7 @@ pub mod whatsnew;
 pub use popover::pop_under;
 pub mod spools;
 use rooms::Making;
-pub use rooms::{MembersCount, Room, RoomForm, RoomUsage, Routed, MAKE_WAIT};
+pub use rooms::{MembersCount, Room, RoomForm, RoomUsage, Routed, AT_ONCE_MOST, MAKE_WAIT};
 mod sidebar;
 pub use sidebar::{Drop, Section, SideItem, SidePart};
 pub mod shortcuts;
@@ -5067,6 +5067,10 @@ mod card_tests {
 
 // --- Mentions (PLAN.md, "Mentions") ---
 
+/// The id an @everyone mention links to, which the instance takes as every member of
+/// the group chat (`loom:agent/everyone`).
+pub const EVERYONE: &str = "everyone";
+
 /// A mention as the composer holds it, an inline token: its id, the `loom:` link it
 /// goes as, and its text.
 pub fn agent_mention(id: &str, name: &str) -> (String, String) {
@@ -7898,10 +7902,23 @@ impl Model {
             })
             .collect();
         agents.sort_by_key(|(later, _)| *later);
-        let mut out: Vec<Pick> = agents
-            .into_iter()
-            .take(5)
-            .map(|(_, a)| Pick::Agent {
+        let mut out: Vec<Pick> = Vec::new();
+        // In a group chat, @everyone first: every member answers (PLAN.md, "The router").
+        if let Some(r) = self.room_open() {
+            if ["everyone", "alle", "all"]
+                .iter()
+                .any(|w| w.starts_with(&q))
+            {
+                out.push(Pick::Agent {
+                    id: EVERYONE.to_string(),
+                    name: "everyone".to_string(),
+                    color: String::new(),
+                    about: format!("all {}", r.members.len()),
+                });
+            }
+        }
+        out.extend(agents.into_iter().take(5).map(|(_, a)| {
+            Pick::Agent {
                 id: a.id.clone(),
                 name: a.name.clone(),
                 color: a.color.clone(),
@@ -7912,8 +7929,8 @@ impl Model {
                     .find(|l| !l.is_empty())
                     .map(|l| l.trim_start_matches(['#', ' ']).chars().take(48).collect())
                     .unwrap_or_default(),
-            })
-            .collect();
+            }
+        }));
         let (agent, found_for, files) = &self.found_files;
         if Some(agent) == self.selected.as_ref() && found_for == query {
             out.extend(files.iter().take(8).cloned().map(Pick::File));
@@ -12990,13 +13007,38 @@ impl Model {
         )
     }
 
-    pub fn cancel(&self) -> Option<Value> {
-        let conversation = self.conversation()?;
+    /// Stops the one reply `message` while it's going, as its Stop in a group chat
+    /// does where several answer at once.
+    pub fn cancel_reply_run(&self, message: &str) -> Option<Value> {
         let run = self
             .runs
             .iter()
-            .find(|r| !r.quiet && r.conversation == conversation)?;
+            .find(|r| !r.quiet && r.message == message)?;
         Some(json!({"t": "cancel", "run": run.id}))
+    }
+
+    /// How many replies are going in the shown chat.
+    pub fn answering(&self) -> usize {
+        let Some(conversation) = self.conversation() else {
+            return 0;
+        };
+        self.runs
+            .iter()
+            .filter(|r| !r.quiet && r.conversation == conversation)
+            .count()
+    }
+
+    /// Stops every reply going in the shown chat: one in an agent's chat, each
+    /// member's in a group chat where several answer at once.
+    pub fn cancel(&self) -> Vec<Value> {
+        let Some(conversation) = self.conversation() else {
+            return Vec::new();
+        };
+        self.runs
+            .iter()
+            .filter(|r| !r.quiet && r.conversation == conversation)
+            .map(|r| json!({"t": "cancel", "run": r.id}))
+            .collect()
     }
 
     /// Whether the agent is answering in the shown chat, so the button stops it. A
@@ -16458,7 +16500,7 @@ mod tests {
             quiet: true,
         }];
         m.take(&json!({"t": "delta", "run": "run_1", "message": "msg_2", "block": 0, "kind": "text", "pos": 0, "text": "Nothing new."}));
-        assert!(m.shown().is_empty() && !m.busy() && m.cancel().is_none());
+        assert!(m.shown().is_empty() && !m.busy() && m.cancel().is_empty());
         // Nor is it the agent working, in the sidebar.
         assert_eq!(m.mood("a_1"), Mood::Idle);
         // A prompt kept in the chat before routines ran quietly isn't shown; a post is.

@@ -19,6 +19,12 @@ struct Room: Identifiable, Equatable, Sendable {
     var defaultAgent: String
     /// What the person re-sent to another member, newest last.
     var corrections: [Correction]
+    /// How many members may answer one message at the same time.
+    var atOnce: Int
+
+    /// How many answer one message at once unless a group chat says, and the most it can.
+    static let atOnceDefault = 6
+    static let atOnceMost = 12
 
     init(id: String, _ r: JSON) {
         self.id = id
@@ -26,6 +32,8 @@ struct Room: Identifiable, Equatable, Sendable {
         members = r["members"].array.map(\.text)
         color = r["color"].text
         defaultAgent = r["default"].text
+        atOnce = min(max(r["at_once"].int ?? Room.atOnceDefault, 1), Room.atOnceMost)
+
         corrections = r["corrections"].array.map {
             Correction(id: $0["id"].text, text: $0["text"].text, to: $0["to"].text, from: $0["from"].text, at: $0["at"].int ?? 0)
         }

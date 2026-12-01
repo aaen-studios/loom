@@ -600,7 +600,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						<div class="routed" role="button" aria-label="Answered by Pip, the flat's chores"
 							>→<span class="routed-who" style="--from: var(--thread-lavender)"
 								><svg class="mention-thread" viewBox="0 0 14 14" aria-hidden="true"><path d={PIP}></path></svg>Pip</span
-							><span>· the flat's chores</span></div
+							><span>· the flat's chores</span
+							><!-- While its reply is live, Stop on its line stops it alone, where several
+							     answer at once (room_view.rs, route_line). -->
+							<span class="routed-stop" data-routed-stop hidden aria-label="Stop Pip"
+								><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"></rect></svg>Stop</span
+							></div
 						>
 						<div class="said"><p>Sam's. He's been told, and it's on the list for Friday.</p></div>
 					</div>
@@ -1399,6 +1404,24 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.routed-who .mention-thread {
 		margin-right: 4px;
+	}
+	.routed-stop {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		margin-left: 4px;
+		padding: 0 5px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
+	.routed-stop[hidden] {
+		display: none;
+	}
+	.routed-stop .i {
+		width: 10px;
+		height: 10px;
 	}
 	/* The pinned agents over the rest: tiles three across, the row centred and a fourth on a
 	   centred row of its own, each with its thread drawn large in its shape and its name under it. */

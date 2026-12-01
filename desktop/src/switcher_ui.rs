@@ -155,7 +155,7 @@ impl Loom {
         .on_action(cx.listener(|this, _: &StopReply, _, _| {
             // As the composer's stop button does.
             if this.keys_work() {
-                if let Some(f) = this.model.cancel() {
+                for f in this.model.cancel() {
                     this.send(f);
                 }
             }
@@ -424,7 +424,7 @@ impl Loom {
             Act::NewRoom => self.new_room(window, cx),
             Act::WriteMessage => self.write_message(window, cx),
             Act::StopReply => {
-                if let Some(f) = self.model.cancel() {
+                for f in self.model.cancel() {
                     self.send(f);
                 }
             }

@@ -131,12 +131,55 @@ fn word_char(b: u8) -> bool {
     return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b >= 128
 }
 
-// The first member the message mentions: as a link the composer made,
-// `[@Hermes](loom:agent/a_5)`, or `@Hermes` typed, its name ending where a
-// word does. Mentions of agents that aren't members don't count.
+// The first member the message mentions (`mentioned_all`).
 pub fn mentioned(text: String, members: List<Member>) -> String? {
-    var best: (usize, String)? = none
-    // Links first: they name the agent by its id.
+    let all = mentioned_all(text, members)
+    if all.len() > 0 { return some(all[0].copy()) }
+    return none
+}
+
+// The words that mention every member at once, typed after @: `@everyone`,
+// `@alle` and `@all`.
+pub const EVERYONE: [str; 3] = ["everyone", "alle", "all"]
+
+// Where `@word` is typed in `lower` (the message, lowercased), ending where a word
+// does and not inside a link the composer made, or none.
+fn typed_at(lower: String, word: String) -> usize? {
+    let bytes = lower.to_bytes()
+    let wanted = "@{word}"
+    var from: usize = 0
+    while from < lower.len() {
+        let found = lower[from..].find(wanted.copy()) else return none
+        let start = from + found
+        let end = start + wanted.len()
+        let before_ok = start == 0 or not word_char(bytes[start - 1])
+        let after_ok = end >= bytes.len() or not word_char(bytes[end])
+        // In a link the composer made, it's counted as the link.
+        let in_link = end < bytes.len() and bytes[end] == 93
+        if before_ok and after_ok and not in_link { return some(start) }
+        from = end
+    }
+    return none
+}
+
+// Every member the message mentions, each once, in the order they're first
+// mentioned: as a link the composer made, `[@Hermes](loom:agent/a_5)`, or
+// `@Hermes` typed, its name ending where a word does. `@everyone` (or `@alle`,
+// `@all`, or the composer's `loom:agent/everyone` link) is every member, in the
+// chat's order. Mentions of agents that aren't members don't count.
+pub fn mentioned_all(text: String, members: List<Member>) -> List<String> {
+    let lower = text.to_lower_root()
+    var everyone = text.contains("](loom:agent/everyone)")
+    for word in EVERYONE {
+        if typed_at(lower.copy(), String(word)) != none { everyone = true }
+    }
+    if everyone {
+        var all = List<String>()
+        for m in members { all.push(m.id.copy()) }
+        return all
+    }
+    var found = List<(usize, String)>()
+    // Links name the agent by its id.
     var rest = text.copy()
     var offset: usize = 0
     loop {
@@ -144,42 +187,28 @@ pub fn mentioned(text: String, members: List<Member>) -> String? {
         let close = rest[open..].find(")") else break
         let id = rest[open + 13..open + close].copy()
         for m in members.copy() {
-            if m.id == id {
-                if best == none { best = some((offset + open, id.copy())) }
-            }
+            if m.id == id { found.push((offset + open, id.copy())) }
         }
         offset += open + close + 1
         rest = rest[open + close + 1..].copy()
     }
     // Then names typed after @.
-    let lower = text.to_lower_root()
-    let bytes = lower.to_bytes()
     for m in members {
         let name = m.name.trim().to_lower_root()
         if name.len() == 0 { continue }
-        let wanted = "@{name}"
-        var from: usize = 0
-        while from < lower.len() {
-            let found = lower[from..].find(wanted.copy()) else break
-            let start = from + found
-            let end = start + wanted.len()
-            let before_ok = start == 0 or not word_char(bytes[start - 1])
-            let after_ok = end >= bytes.len() or not word_char(bytes[end])
-            // In a link the composer made, it's counted as the link.
-            let in_link = end < bytes.len() and bytes[end] == 93
-            if before_ok and after_ok and not in_link {
-                let take = match best.copy() {
-                    some((at_byte, _)) => start < at_byte,
-                    none => true,
-                }
-                if take { best = some((start, m.id.copy())) }
-                break
-            }
-            from = end
-        }
+        if let start = typed_at(lower.copy(), name) { found.push((start, m.id.copy())) }
     }
-    if let (_, id) = best { return some(id) }
-    return none
+    var out = List<String>()
+    // Each in the order it's first mentioned.
+    while found.len() > 0 {
+        var first: usize = 0
+        for k in 0..found.len() {
+            if found[k].0 < found[first].0 { first = k }
+        }
+        let (_, id) = found.remove(first)
+        if not out.contains(id.copy()) { out.push(id) }
+    }
+    return out
 }
 
 // Who a message goes to when the router names no one: the chat's default
@@ -215,26 +244,71 @@ pub fn route_prompt(room_name: String, members: List<Member>, last: String, rece
         es.push(Obj.new().s("text", said.copy()).s("to", to.copy()).done())
     }
     let given = Obj.new().s("chat", room_name).j("members", Json.Array(ms)).s("last", last).j("recent", Json.Array(rs)).j("examples", Json.Array(es)).s("message", cut(message, 2000)).done()
-    return "[loom: route] You pick which agent answers a message in a group chat, where a person talks with several of their agents. Pick exactly one of the members, always: never ask the person, and never answer the message yourself. Keep a follow-up with the agent that answered last (\"last\") until the subject clearly changes. The examples are messages the person sent to another agent than the one picked: follow them for messages like them. If you're unsure, pick your best guess. This pick stands alone: earlier ones in this conversation don't count. Answer with only JSON, \{\"agent\": \"NAME\", \"why\": \"a few words\"\}, the why at most five words, such as \"money question\".\n\n{given}"
+    return "[loom: route] You pick which agents answer a message in a group chat, where a person talks with several of their agents. Usually that's one member. Pick several, or all, only when the message is meant for more than one of them: it speaks to them all (\"all of you\", \"each of you\", \"everyone\", or the same in another language, such as \"dere\" or \"alle\"), it's a question each should answer for itself, or a task that splits naturally between them. Always pick at least one: never ask the person, and never answer the message yourself. Keep a follow-up with the agent that answered last (\"last\") until the subject clearly changes. The examples are messages the person sent to another agent than the one picked: follow them for messages like them. If you're unsure, pick your best guess. This pick stands alone: earlier ones in this conversation don't count. Answer with only JSON, \{\"agents\": [\{\"agent\": \"NAME\", \"why\": \"a few words\"\}]\}, one entry for each agent picked, each why at most five words, such as \"money question\" or \"checks its own tools\".\n\n{given}"
 }
 
-// The router's pick in what it answered: the first JSON object in its words
-// that names a member, and its why (cut to a few words), or none.
-pub fn parse_pick(said: String, members: List<Member>) -> (String, String)? {
+// Each pick in what the router answered, a member and its why (cut to a few
+// words), each member once, in its order: from `{"agents": [...]}`, or from a
+// single `{"agent", "why"}`. None when it names no member.
+pub fn parse_picks(said: String, members: List<Member>) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    // The whole answer, from its first brace to its last.
+    if let open = said.find("\{") {
+        if let close = said.find_last("\}") {
+            if close > open {
+                if let ok(j) = parse(said[open..close + 1].copy()) {
+                    if let Json.Array(list) = at(j.copy(), "agents") {
+                        for p in list {
+                            let name = str_at(p.copy(), "agent") ?? String()
+                            if let id = member_named(members.copy(), name) {
+                                var seen = false
+                                for (k, _) in out.copy() {
+                                    if k == id { seen = true }
+                                }
+                                if not seen { out.push((id, cut(str_at(p, "why") ?? String(), 60))) }
+                            }
+                        }
+                        if out.len() > 0 { return out }
+                    }
+                }
+            }
+        }
+    }
+    // Else the first object that names one.
     var rest = said.copy()
     loop {
-        let open = rest.find("\{") else return none
-        let close = rest[open..].find("\}") else return none
+        let open = rest.find("\{") else return out
+        let close = rest[open..].find("\}") else return out
         let piece = rest[open..open + close + 1].copy()
         if let ok(j) = parse(piece) {
             if let name = str_at(j.copy(), "agent") {
                 if let id = member_named(members.copy(), name) {
-                    return some((id, cut(str_at(j, "why") ?? String(), 60)))
+                    out.push((id, cut(str_at(j, "why") ?? String(), 60)))
+                    return out
                 }
             }
         }
         rest = rest[open + 1..].copy()
     }
+}
+
+// The router's first pick (`parse_picks`), or none.
+pub fn parse_pick(said: String, members: List<Member>) -> (String, String)? {
+    let picks = parse_picks(said, members)
+    if picks.len() > 0 { return some(picks[0].copy()) }
+    return none
+}
+
+// How many members answer one message at once, by default and at most.
+pub const AT_ONCE: i64 = 6
+pub const AT_ONCE_MOST: i64 = 12
+
+// How many members of `room` answer one message at once: its `at_once`, or AT_ONCE.
+pub fn at_once_of(room: Json) -> usize {
+    let n = if let Json.Int(v) = at(room, "at_once") { v } else { AT_ONCE }
+    if n < 1 { return 1 }
+    if n > AT_ONCE_MOST { return usize.wrap(u64.wrap(AT_ONCE_MOST)) }
+    return usize.wrap(u64.wrap(n))
 }
 
 // The corrections a chat keeps, with `made` added at the end, and only the
@@ -408,9 +482,16 @@ pub fn room_changed(room: Json, args: Json, all: List<String>, color_ok: fn(Stri
         if c.len() > 0 and not color_ok(c.copy()) { return (Json.Null, "{c} isn't one of the thread colours, or #rrggbb.") }
         o.m.insert(String("color"), Json.Str(c))
     }
-    if let default = str_at(args, "default") {
+    if let default = str_at(args.copy(), "default") {
         if default.len() > 0 and not members.contains(default.copy()) { return (Json.Null, String("The default agent is one of the members.")) }
         o.m.insert(String("default"), Json.Str(default))
+    }
+    // How many answer one message at once.
+    let n = at(args, "at_once")
+    if n != Json.Null {
+        let v = if let Json.Int(k) = n { k } else { 0 }
+        if v < 1 or v > AT_ONCE_MOST { return (Json.Null, "at_once is 1 to {AT_ONCE_MOST}.") }
+        o.m.insert(String("at_once"), Json.Int(v))
     }
     // A default that has left the chat is passed over (`fallback`).
     return (o.done(), String())
@@ -466,6 +547,40 @@ fn a_mention_of_a_member_picks_it() {
     // An agent that isn't a member doesn't count.
     assert(mentioned(String("[@Nova](loom:agent/a_9) hi"), agents()) == none)
     assert(mentioned(String("no one"), agents()) == none)
+}
+
+@test
+fn several_mentions_pick_each_and_everyone_picks_all() {
+    assert(mentioned_all(String("@casper and @ledger, both of you"), agents()).join(",") == "a_7,a_1")
+    assert(mentioned_all(String("[@Hermes](loom:agent/a_5) then @hermes again"), agents()).join(",") == "a_5")
+    assert(mentioned_all(String("@everyone test your tools"), agents()).join(",") == "a_1,a_5,a_7")
+    assert(mentioned_all(String("@Alle: test verktøyene"), agents()).join(",") == "a_1,a_5,a_7")
+    assert(mentioned_all(String("[@everyone](loom:agent/everyone) hi"), agents()).join(",") == "a_1,a_5,a_7")
+    assert(mentioned_all(String("everyone, hi"), agents()).join(",") == "")
+    assert(mentioned_all(String("@allergies"), agents()).join(",") == "")
+}
+
+@test
+fn the_router_may_pick_several_each_with_why() {
+    let both = parse_picks(String(#"{"agents": [{"agent": "Ledger", "why": "its tools"}, {"agent": "Nova", "why": "x"}, {"agent": "hermes", "why": "mail tools"}, {"agent": "Ledger", "why": "again"}]}"#), agents())
+    assert(both.len() == 2 and both[0] == (String("a_1"), String("its tools")) and both[1] == (String("a_5"), String("mail tools")))
+    // One pick, the common case, as before.
+    let one = parse_picks(String(#"{"agent": "Casper", "why": "code"}"#), agents())
+    assert(one.len() == 1 and one[0].0 == "a_7")
+    assert(parse_picks(String(#"{"agents": [{"agent": "Nova"}]}"#), agents()).len() == 0)
+}
+
+@test
+fn a_room_answers_six_at_once_unless_it_says() {
+    assert(at_once_of(Json.Null) == 6)
+    assert(at_once_of(Obj.new().i("at_once", 2).done()) == 2)
+    assert(at_once_of(Obj.new().i("at_once", 99).done()) == 12)
+    let all: List<String> = [String("a_1"), String("a_5")]
+    let room = Obj.new().s("name", String("Money")).j("members", ids_json(all.copy())).done()
+    let (c, w) = room_changed(room.copy(), Obj.new().i("at_once", 3).done(), all.copy(), yes)
+    assert(w.len() == 0 and at_once_of(c) == 3)
+    let (_, bad) = room_changed(room, Obj.new().i("at_once", 0).done(), all, yes)
+    assert(bad.len() > 0)
 }
 
 @test

@@ -185,6 +185,37 @@ import Testing
         #expect(try #require(m.toggleMember("a_2", in: three))["args"]["members"] == ["a_1", "a_3"])
     }
 
+    // LOO-527: one message to several members at once.
+
+    @Test func aGroupChatsPickerHasEveryoneFirst() throws {
+        let m = caughtUp(agents: ["a_1", "a_2", "a_3"])
+        m.take(data("conversations", [["id": "c_9", "agent": "", "title": "Money", "room": ["name": "Money", "members": ["a_1", "a_2", "a_3"], "at_once": 2]]]))
+        m.room = "c_9"
+        let first = try #require(m.picks("").first)
+        #expect(first == .everyone(count: 3))
+        #expect(m.picks("al").first == .everyone(count: 3))
+        #expect(m.roomOpen?.atOnce == 2)
+        let chosen = try #require(m.pick(first, at: 0, in: "@"))
+        #expect(chosen.mention.link == "loom:agent/everyone")
+        #expect(chosen.text == "@everyone ")
+    }
+
+    @Test func stopInAGroupChatStopsEachReplyOrAll() {
+        let m = caughtUp(agents: ["a_1", "a_2", "a_3"])
+        m.take(data("conversations", [["id": "c_9", "agent": "", "title": "Money", "room": ["name": "Money", "members": ["a_1", "a_2"]]]]))
+        m.room = "c_9"
+        m.take(data("runs", [
+            ["run": "r_1", "conversation": "c_9", "agent": "a_1", "message": "m_1"],
+            ["run": "r_2", "conversation": "c_9", "agent": "a_2", "message": "m_2"],
+            ["run": "r_3", "conversation": "c_1", "agent": "a_1", "message": "m_3"],
+        ]))
+        #expect(m.roomOpen?.atOnce == Room.atOnceDefault)
+        #expect(m.repliesGoing == 2)
+        #expect(m.cancel() == [["t": "cancel", "run": "r_1"], ["t": "cancel", "run": "r_2"]])
+        #expect(m.cancelReply("m_2") == ["t": "cancel", "run": "r_2"])
+        #expect(m.cancelReply("m_9") == nil)
+    }
+
     // On SampleCore, as the app runs with `-sample`.
 
     @Test func makeMakesTheGroupChatOnTheSample() async throws {

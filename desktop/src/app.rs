@@ -9794,16 +9794,23 @@ ACTA_KEY=secret:ACTA_KEY",
                     about,
                 } => {
                     let hex = mention_color(p, color);
-                    let glyph = agents
-                        .iter()
-                        .find(|a| &a.id == id)
-                        .and_then(|a| mention_thread(a, &hex))
-                        .map(|path| {
-                            img(std::path::PathBuf::from(path))
-                                .size(px(16.0))
-                                .into_any_element()
-                        })
-                        .unwrap_or_else(|| div().into_any_element());
+                    let glyph = if id == model::EVERYONE {
+                        div()
+                            .text_color(p.ink_2)
+                            .child(Icon::new(Ico::Users).xsmall())
+                            .into_any_element()
+                    } else {
+                        agents
+                            .iter()
+                            .find(|a| &a.id == id)
+                            .and_then(|a| mention_thread(a, &hex))
+                            .map(|path| {
+                                img(std::path::PathBuf::from(path))
+                                    .size(px(16.0))
+                                    .into_any_element()
+                            })
+                            .unwrap_or_else(|| div().into_any_element())
+                    };
                     let title = div()
                         .text_color(hex_color(&hex).unwrap_or(p.ink))
                         .font_weight(FontWeight::MEDIUM)

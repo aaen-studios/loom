@@ -1280,10 +1280,14 @@ export function play(app: HTMLElement) {
 		work('writing', '');
 		send(s.reply);
 		s.thread?.set('writing');
+		// In a group chat a live reply has Stop on its line (room_view.rs, route_line).
+		const stop = s.reply.querySelector<HTMLElement>('[data-routed-stop]');
+		if (stop) stop.hidden = false;
 		for (const step of s.words.steps) {
 			step();
 			await wait(45 + Math.random() * 70, id);
 		}
+		if (stop) stop.hidden = true;
 		s.thread?.set('idle');
 		work('idle', '');
 		app.classList.remove('busy');

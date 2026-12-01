@@ -1142,8 +1142,14 @@ struct FoundFile: Equatable, Sendable {
 /// of its instructions, or a file.
 enum Pick: Equatable, Sendable {
     case agent(Agent, about: String)
+    /// In a group chat, @everyone: every member answers, `count` of them.
+    case everyone(count: Int)
     case file(FoundFile)
 }
+
+/// The id an @everyone mention links to, which the instance takes as every member of
+/// the group chat (`loom:agent/everyone`).
+let everyoneId = "everyone"
 
 /// What a message's words need to show their links and mentions, as
 /// desktop/src/model.rs's `Inline`.
@@ -3344,7 +3350,12 @@ final class Model {
         let matching = agents.filter { a in (members?.contains(a.id) ?? (a.id != selected)) && (q.isEmpty || a.name.lowercased().contains(q)) }
         let starting = matching.filter { $0.name.lowercased().hasPrefix(q) }
         let rest = matching.filter { !$0.name.lowercased().hasPrefix(q) }
-        var out: [Pick] = (starting + rest).prefix(5).map { a in
+        var out: [Pick] = []
+        // In a group chat, @everyone first: every member answers (PLAN.md, "The router").
+        if let members, ["everyone", "alle", "all"].contains(where: { $0.hasPrefix(q) }) {
+            out.append(.everyone(count: members.count))
+        }
+        out += (starting + rest).prefix(5).map { a in
             let line = a.instructions.split(separator: "\n").lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
             let about = String(line.drop { $0 == "#" || $0 == " " }.prefix(48))
             return .agent(a, about: about)
@@ -3362,6 +3373,7 @@ final class Model {
         let mention: Mention
         switch pick {
         case .agent(let a, _): mention = agentMention(id: a.id, name: a.name)
+        case .everyone: mention = agentMention(id: everyoneId, name: "everyone")
         case .file(let f): mention = fileMention(agent: agent, path: f.path, name: f.name)
         }
         return (String(text.prefix(at)) + mention.words + " ", mention)
@@ -3567,9 +3579,25 @@ final class Model {
         return ["t": "cmd", "id": JSON(id("app.password_set")), "name": "password.set", "args": ["password": JSON(password)]]
     }
 
-    func cancel() -> JSON? {
-        guard let conversation, let run = runs.first(where: { !$0.quiet && $0.conversation == conversation }) else { return nil }
+    /// Stops the one reply `message` while it's going, as its Stop in a group chat does
+    /// where several answer at once.
+    func cancelReply(_ message: String) -> JSON? {
+        guard let run = runs.first(where: { !$0.quiet && $0.message == message }) else { return nil }
         return ["t": "cancel", "run": JSON(run.id)]
+    }
+
+    /// How many replies are going in the shown chat.
+    var repliesGoing: Int {
+        guard let conversation else { return 0 }
+        return runs.filter { !$0.quiet && $0.conversation == conversation }.count
+    }
+
+    /// Stops every reply going in the shown chat: one in an agent's chat, each
+
+    /// member's in a group chat where several answer at once.
+    func cancel() -> [JSON] {
+        guard let conversation else { return [] }
+        return runs.filter { !$0.quiet && $0.conversation == conversation }.map { ["t": "cancel", "run": JSON($0.id)] }
     }
 
     /// The person's answer to a question: its card says how at once, until the instance

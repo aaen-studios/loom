@@ -557,6 +557,23 @@ struct Run {
     room_intro: String    // in a group chat, where its agent is and who's there, said once a session (prompt), or ""
 }
 
+// A message in a group chat for a member still answering there: it starts once
+// that member's turn ends (PLAN.md, "Group chats").
+struct RoomWait {
+    user: String
+    conversation: String
+    agent: String
+    run: String
+    message: String
+    text: String
+    files: List<Json>
+    from: String
+    note: String
+    starter: String
+    routed: Json
+    handed: List<String>
+}
+
 // A person's message in a group chat, waiting for the router's pick.
 struct Pick {
     run: String    // the run it starts once its agent is picked, which the send's ack named
@@ -880,6 +897,7 @@ pub struct Instance {
     told_update: Json    // an update the instance made by itself, to tell its owner of once, or null
     told_update_at: i64    // when to tell them, if none of their devices has come by then
     picks: LinkedMap<String, Pick>    // messages in group chats waiting for the router, by the run each starts
+    room_waits: List<RoomWait>    // in group chats, messages for a member still answering there, oldest first
     route_counts: Map<String, i64>    // a router session -> the picks it has made
     handoffs: Map<String, (String, String)>    // a run whose agent called hand_off -> the member it goes to next, and why
     fallback_cards: Map<String, (String, String, Json)>    // a run whose session went to another model -> its chat, its agent and the model it's on, for the card under its reply
@@ -3099,7 +3117,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4551,6 +4569,8 @@ impl Instance {
             while i.turns_ended.len() > 0 and not holding {
                 let (user, conversation, status) = i.turns_ended.remove(0)
                 if let err(e) = i.posts_held_go(user.copy(), conversation.copy()) { eprintln("loom: a routine's post: {e}") }
+                // In a group chat, what waited for a member that's free now.
+                if let err(e) = i.room_next(user.copy(), conversation.copy()) { eprintln("loom: a group chat's message: {e}") }
                 match i.next_queued(user, conversation, status) {
                     ok => {},
                     err(e) => eprintln("loom: the queue: {e}"),
@@ -15370,7 +15390,11 @@ impl Instance {
         // conversation's queue, and becomes a message when it goes.
         // Where the agent's `busy`, or the person's default, says steer, it
         // goes first and the running turn stops for it, as queue.steer does.
-        if let running = i.answering(user.copy(), conversation_id.copy()) {
+        // In a group chat it goes at once: each member picked for it that's still
+        // answering waits, or stops, on its own (room_start).
+        let in_room = at(conversation.copy(), "room") != Json.Null
+        let busy_run: String? = if in_room { none } else { i.answering(user.copy(), conversation_id.copy()) }
+        if let running = busy_run {
             let agent = try i.store.agent(user.copy(), str_at(conversation.copy(), "agent") ?? String()) ?? Json.Null
             // An agent looking back over its paused chat stops for the person's
             // message, which goes at once, with nothing said of what it stopped.
@@ -15625,7 +15649,7 @@ impl Instance {
             }
         }
         let name = str_at(room, "name") ?? String("the group chat")
-        return "[loom: You're answering in the group chat \"{name}\", where your person talks with several of their agents at once: {if others.len() > 0 { others.join(", ") } else { String("no one else") }}, and you. Each message there goes to one of you. If one that comes to you is clearly for another of them, call hand_off with its name and why, then end your turn with one short line.]"
+        return "[loom: You're answering in the group chat \"{name}\", where your person talks with several of their agents at once: {if others.len() > 0 { others.join(", ") } else { String("no one else") }}, and you. Each message there goes to one of you, or to several at once when it's meant for more than one, and then each answers its own part. If one that comes to you alone is clearly for another of them, call hand_off with its name and why, then end your turn with one short line.]"
     }
 
     // What the member `agent` is told with each message it answers in a group
@@ -15649,18 +15673,22 @@ impl Instance {
         let told = try i.members_told(user.copy(), members.copy())
         if members.len() <= 1 {
             let only = if members.len() == 1 { members[0].copy() } else { String() }
-            try i.start_run_as(user, conversation, run_id, message_id.copy(), said, sent_files, from, note, starter, only, with_answers(rooms.routed("default", String(), String(), String()), message_id), List<String>())
+            try i.go_picks(user, conversation, run_id, message_id, said, sent_files, from, note, starter, [(only, rooms.routed("default", String(), String(), String()))])
             return
         }
-        if let id = rooms.mentioned(text, told.copy()) {
-            try i.start_run_as(user, conversation, run_id, message_id.copy(), said, sent_files, from, note, starter, id, with_answers(rooms.routed("mention", String(), String(), String()), message_id), List<String>())
+        // Each member it mentions answers, or every one for @everyone.
+        let named = rooms.mentioned_all(text, told.copy())
+        if named.len() > 0 {
+            var picks = List<(String, Json)>()
+            for id in named { picks.push((id.copy(), rooms.routed("mention", String(), String(), String()))) }
+            try i.go_picks(user, conversation, run_id, message_id, said, sent_files, from, note, starter, picks)
             return
         }
         let last = try i.store.last_answered(user.copy(), conversation_id.copy())
         let fallback = rooms.fallback(str_at(room.copy(), "default") ?? String(), last.copy(), members.copy())
         let (program, model) = try i.router_of(user.copy())
         if program.len() == 0 {
-            try i.start_run_as(user, conversation, run_id, message_id.copy(), said, sent_files, from, note, starter, fallback, with_answers(rooms.routed("default", String(), String(), String()), message_id), List<String>())
+            try i.go_picks(user, conversation, run_id, message_id, said, sent_files, from, note, starter, [(fallback, rooms.routed("default", String(), String(), String()))])
             return
         }
         // What the router reads: the chat's newest messages before this one, by who said them.
@@ -15820,7 +15848,7 @@ impl Instance {
                 ok => {},
                 err(e) => {
                     eprintln("loom: the group chats' router didn't start: {e}")
-                    try i.picked(run, none)
+                    try i.picked(run, List<(String, String)>())
                     return
                 },
             }
@@ -15933,16 +15961,99 @@ impl Instance {
         return true
     }
 
-    // Pick `run` is made: `chosen`, the member and why, or none, for the
-    // chat's fallback. Its run starts with that member.
-    fn picked(i: mut Instance, run: String, chosen: (String, String)?) ! Error {
+    // Pick `run` is made: `chosen`, each member and why, or none, for the
+    // chat's fallback. A run starts with each member (go_picks).
+    fn picked(i: mut Instance, run: String, chosen: List<(String, String)>) ! Error {
         let k = i.picks.remove(run.copy()) else return
-        let (agent, routed) = match chosen {
-            some((id, why)) => (id.copy(), rooms.routed("router", why.copy(), String(), String())),
-            none => (k.fallback.copy(), rooms.routed("default", String(), String(), String())),
-        }
+        var picks = List<(String, Json)>()
+        for (id, why) in chosen { picks.push((id.copy(), rooms.routed("router", why.copy(), String(), String()))) }
+        if picks.len() == 0 { picks.push((k.fallback.copy(), rooms.routed("default", String(), String(), String()))) }
         let conversation = try i.store.conversation(k.user.copy(), k.conversation.copy()) else return
-        try i.start_run_as(k.user, conversation, run, k.message.copy(), k.text, k.files, k.from, k.note, k.starter, agent, with_answers(routed, k.message), List<String>())
+        try i.go_picks(k.user, conversation, run, k.message, k.text, k.files, k.from, k.note, k.starter, picks)
+    }
+
+    // A person's message in a group chat goes to each member picked for it, with
+    // how it was picked (PLAN.md, "Group chats"): at most the chat's `at_once`, the
+    // first in their order. They answer at once, each its own reply; the first
+    // starts `run_id`, which the send's ack named. Each is told it's answering
+    // with the others, and can't hand the message to one of them.
+    fn go_picks(i: mut Instance, user: String, conversation: Json, run_id: String, message_id: String, said: String, sent_files: List<Json>, from: String, note: String, starter: String, picks: List<(String, Json)>) ! Error {
+        let most = rooms.at_once_of(at(conversation.copy(), "room"))
+        var ids = List<String>()
+        for (id, _) in picks {
+            if ids.len() < most and not ids.contains(id.copy()) { ids.push(id.copy()) }
+        }
+        let names = try i.names_of_agents(user.copy())
+        var first = true
+        for (agent, how) in picks {
+            if not ids.contains(agent.copy()) { continue }
+            var others = List<String>()
+            for id in ids.copy() {
+                if id != agent { others.push(id.copy()) }
+            }
+            let run = if first { run_id.copy() } else { try i.store.new_id("run") }
+            first = false
+            var routed = with_answers(how.copy(), message_id.copy())
+            var told = note.copy()
+            if others.len() > 0 {
+                routed = merge(routed, Obj.new().j("with", rooms.ids_json(others.copy())).done())
+                var with = List<String>()
+                for id in others.copy() {
+                    for (k, n) in names.copy() {
+                        if k == id { with.push(n.copy()) }
+                    }
+                }
+                let also = "[loom: {with.join(", ")} {if with.len() == 1 { "is" } else { "are" }} answering this message too, each for itself, at the same time as you: answer your part of it, not theirs.]"
+                told = if told.len() > 0 { "{told}\n{also}" } else { also }
+            }
+            try i.room_start(RoomWait { user: user.copy(), conversation: str_at(conversation.copy(), "id") ?? String(), agent: agent.copy(), run: run, message: message_id.copy(), text: said.copy(), files: sent_files.copy(), from: from.copy(), note: told, starter: starter.copy(), routed: routed, handed: others }, true)
+        }
+    }
+
+    // A member's run in a group chat that's answering there now, if one is.
+    fn member_run(i: Instance, user: String, conversation: String, agent: String) -> String? {
+        for (id, r) in i.runs {
+            if r.user == user and r.conversation == conversation and r.agent == agent and not i.quiet_turns.contains(id.copy()) { return some(id.copy()) }
+        }
+        return none
+    }
+
+    // Starts `w` in its group chat, unless its member is still answering there:
+    // then it waits for that turn to end, or, where the member's `busy` (or the
+    // person's default) says steer and `steer` lets it, that turn stops for it.
+    // A member looking back over its part of the chat stops for it either way.
+    fn room_start(i: mut Instance, w: RoomWait, steer: bool) ! Error {
+        if let busy = i.member_run(w.user.copy(), w.conversation.copy(), w.agent.copy()) {
+            let compacting = i.compacting.contains(busy.copy())
+            let looking = i.looking_back.contains(busy.copy()) and not compacting
+            let agent = try i.store.agent(w.user.copy(), w.agent.copy()) ?? Json.Null
+            let steers = looking or (steer and not compacting and defaults.busy_of(agent, try i.store.defaults(w.user.copy())) == "steer")
+            var waiting = w.copy()
+            if steers and not looking {
+                let stopped = String("[loom: Your person stopped you to say this. Carry on from where you were, with it in mind.]")
+                waiting.note = if waiting.note.len() > 0 { "{stopped}\n{waiting.note}" } else { stopped }
+            }
+            i.room_waits.push(waiting)
+            if steers { try i.stop_run(busy) }
+            return
+        }
+        let conversation = try i.store.conversation(w.user.copy(), w.conversation.copy()) else return
+        try i.start_run_as(w.user, conversation, w.run, w.message, w.text, w.files, w.from, w.note, w.starter, w.agent, w.routed, w.handed)
+    }
+
+    // Once a turn in a group chat ends, what waited there for a member that's
+    // free now goes, the oldest first, one for each member.
+    fn room_next(i: mut Instance, user: String, conversation: String) ! Error {
+        var k: usize = 0
+        while k < i.room_waits.len() {
+            let w = i.room_waits[k].copy()
+            if w.user != user or w.conversation != conversation or i.member_run(user.copy(), conversation.copy(), w.agent.copy()) != none {
+                k += 1
+                continue
+            }
+            _ = i.room_waits.remove(k)
+            try i.room_start(w, false)
+        }
     }
 
     // Picks the router hasn't made in time go to their chats' fallbacks, and
@@ -15963,7 +16074,7 @@ impl Instance {
                 }
                 if let k = p.routes.position(|r| r == run) { _ = p.routes.remove(k) }
             }
-            if let err(e) = i.picked(run, none) { eprintln("loom: a group chat's message: {e}") }
+            if let err(e) = i.picked(run, List<(String, String)>()) { eprintln("loom: a group chat's message: {e}") }
             var p = i.procs.remove(key.copy()) else continue
             if p.ready { i.route_next(mut p) }
             i.procs.insert(key.copy(), p)
@@ -15996,12 +16107,11 @@ impl Instance {
 
     // A run whose agent handed its message on: the next member answers it.
     fn handed_on(i: mut Instance, r: Run, to: String, why: String) ! Error {
-        let conversation = try i.store.conversation(r.user.copy(), r.conversation.copy()) else return
         let name = if let a = try i.store.agent(r.user.copy(), r.agent.copy()) { str_at(a, "name") ?? String("an agent") } else { String("an agent") }
         var handed = r.handed.copy()
         handed.push(r.agent.copy())
         let run_id = try i.store.new_id("run")
-        try i.start_run_as(r.user.copy(), conversation, run_id, r.answering.copy(), r.prompt.copy(), r.files.copy(), r.from.copy(), "[loom: {name} handed this message on to you: it's yours to answer.]", r.starter.copy(), to, with_answers(rooms.routed("handoff", why, r.agent.copy(), name), r.answering.copy()), handed)
+        try i.room_start(RoomWait { user: r.user.copy(), conversation: r.conversation.copy(), agent: to.copy(), run: run_id, message: r.answering.copy(), text: r.prompt.copy(), files: r.files.copy(), from: r.from.copy(), note: "[loom: {name} handed this message on to you: it's yours to answer.]", starter: r.starter.copy(), routed: with_answers(rooms.routed("handoff", why, r.agent.copy(), name), r.answering.copy()), handed: handed }, false)
     }
 
     // room.create, room.update, room.resend and room.forget.
@@ -16075,7 +16185,7 @@ impl Instance {
         let to = str_at(args, "agent") ?? String()
         let picked_one = str_at(reply.copy(), "agent") ?? String()
         if not members.contains(to.copy()) or to == picked_one { return Answer.Refused(String("bad_request"), String("Pick another member of the chat.")) }
-        if i.answering(user.copy(), id.copy()) != none { return Answer.Refused(String("busy"), String("An agent is answering in the chat. Try once it's done, or stop it.")) }
+        if i.member_run(user.copy(), id.copy(), to.copy()) != none { return Answer.Refused(String("busy"), String("That agent is answering in the chat. Try once it's done, or stop it.")) }
         // The person's message the reply answered.
         var asked = str_at(at(reply.copy(), "routed"), "answers") ?? String()
         if asked.len() == 0 {
@@ -16763,15 +16873,44 @@ impl Instance {
     // The tools an agent's sessions start with: "code" in Code Mode, the
     // default, or "plain" (PLAN.md, "Code Mode"), and a secluded agent's
     // "code private" or "plain private", which have no plugins' tools and
-    // were told they're secluded (PLAN.md, "Secluded agents").
-    fn tools_of(i: Instance, user: String, agent: String) -> str {
-        let wanted = match i.store.agent(user, agent) {
+    // were told they're secluded (PLAN.md, "Secluded agents"). Without Code
+    // Mode a session has its MCP servers only from its start, so "plain" is
+    // followed by a mark of the servers the agent has now (servers_mark): a
+    // server given, taken, changed or signed in to since then is a change of
+    // its tools, in its own chat and in each group chat's seat alike.
+    fn tools_of(i: Instance, user: String, agent: String) -> String {
+        let wanted = match i.store.agent(user.copy(), agent) {
             ok(some(a)) => a,
             _ => Json.Null,
         }
         let code = bool_at(wanted.copy(), "code_mode") ?? true
-        if bool_at(wanted, "private") == some(true) { return if code { "code private" } else { "plain private" } }
-        return if code { "code" } else { "plain" }
+        let private = bool_at(wanted.copy(), "private") == some(true)
+        let base = if code { "code" } else { "plain" }
+        let kind = if private { "{base} private" } else { String(base) }
+        if code { return kind }
+        return "{kind} {i.servers_mark(user, wanted)}"
+    }
+
+    // A short mark of the MCP servers an agent's session starts with: each of its
+    // person's servers it has, as kept (secrets by name, not value), whether the
+    // person is signed in to it, and the plugins' tool servers.
+    fn servers_mark(i: Instance, user: String, agent: Json) -> String {
+        var said = String()
+        if bool_at(agent.copy(), "private") != some(true) {
+            if let Json.Array(names) = at(agent, "mcp") {
+                for n in names {
+                    let name = n.as_str() ?? String()
+                    let server = match i.store.mcp_server(user.copy(), name.copy()) {
+                        ok(some(s)) => s,
+                        _ => Json.Null,
+                    }
+                    let signed = oauth.signed_in(i.grant_of(user.copy(), name.copy()))
+                    said.push_str("{name}={server};{signed}\n")
+                }
+            }
+            for p in i.plugin_servers(user) { said.push_str("plugin {str_at(p, "name") ?? String()}\n") }
+        }
+        return bytes.hex(sha256(said.to_bytes()))[..12].copy()
     }
 
     // Whether the session `session` started with other tools than its agent's
@@ -17501,7 +17640,7 @@ impl Instance {
                     // The router's picks go to their chats' fallbacks.
                     let routes = p.routes.copy()
                     p.routes = List<String>()
-                    for run in routes { try i.picked(run, none) }
+                    for run in routes { try i.picked(run, List<(String, String)>()) }
                     return
                 }
                 p.ready = true
@@ -17608,7 +17747,7 @@ impl Instance {
             Pending.RouteSession(run) => {
                 if let e = error {
                     eprintln("loom: the group chats' router couldn't start a session: {str_at(e, "message") ?? String()}")
-                    try i.picked(run, none)
+                    try i.picked(run, List<(String, String)>())
                     i.route_next(mut p)
                     return
                 }
@@ -17630,7 +17769,7 @@ impl Instance {
                 i.route_prompt(mut p, run, sid)
             },
             Pending.Route(run) => {
-                var chosen: (String, String)? = none
+                var chosen = List<(String, String)>()
                 if error == none {
                     // Its tokens count toward the person's, as a turn's do.
                     let usage = at(result.copy(), "usage")
@@ -17640,7 +17779,7 @@ impl Instance {
                         let total = int_at(usage, "totalTokens") ?? (input + output)
                         if let err(e) = i.store.add_usage(p.user.copy(), p.program.copy(), "route:{run}", input, output, total, p.shared) { eprintln("loom: usage: {e}") }
                     }
-                    if let k = i.picks.find(run.copy()) { chosen = rooms.parse_pick(k.said.copy(), k.told.copy()) }
+                    if let k = i.picks.find(run.copy()) { chosen = rooms.parse_picks(k.said.copy(), k.told.copy()) }
                 }
                 try i.picked(run, chosen)
                 i.route_next(mut p)

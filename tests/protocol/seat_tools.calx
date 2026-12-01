@@ -1,0 +1,120 @@
+module tests.protocol.seat_tools
+
+// A member answers in a group chat with the tools it has in its own chat
+// (PLAN.md, "Group chats", "As itself"): its seat's session there has the same
+// MCP servers and loom tools as its own chat's session, and a server the person
+// gives it after both sessions started is in each from its next turn. In Code
+// Mode the session's loom mcp, kept as a real agent keeps it, takes the server
+// in; with Code Mode off the next turn goes to a fresh session that has it.
+//
+//     calx tests/protocol/seat_tools.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check}
+
+// The first search may wait while the instance fetches Deno.
+const LONG: u32 = 600000
+const SEARCH: str = #"/mcpkeep search_tools {"query":"echo text back"}"#
+const ALL: str = #"/mcpkeep search_tools {}"#
+
+fn reply_in(app: mut Session, conversation: String) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created", LONG)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: String, text: String) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// What a step said, from its "TOOL:" on, without the words of the message
+// before it.
+fn from_step(said: String, tool: str) -> String {
+    let at_step = said.find("{tool}:") ?? 0
+    return said[at_step..].copy()
+}
+
+fn agent(app: mut Session, id: str, name: str, code_mode: bool) -> String ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("Test.")).b("code_mode", code_mode).done())
+    return str_at(at(at(made, "value"), "agent"), "id") ?? String()
+}
+
+fn own_chat(app: mut Session, id: str, of: String) -> String ! Error {
+    return str_at(at(try app.cmd(id, "conversation.create", Obj.new().s("agent", of).done()), "value"), "conversation") ?? String()
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try app.cmd("q_1", "secret.put", Obj.new().s("name", String("FAKE_KEY")).s("value", String("s3cret")).done())
+    let server = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    _ = try app.cmd("q_2", "mcp.put", Obj.new().s("name", String("fake")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).j("env", Obj.new().j("FAKE_KEY", Obj.new().s("secret", String("FAKE_KEY")).done()).done()).done())
+    let coder = try agent(mut app, "q_3", "Coder", true)
+    let plain = try agent(mut app, "q_4", "Plain", false)
+    let coder_own = try own_chat(mut app, "q_5", coder.copy())
+    let plain_own = try own_chat(mut app, "q_6", plain.copy())
+    let made = try app.cmd("q_7", "room.create", Obj.new().s("name", String("Both")).j("members", Json.Array([Json.Str(coder.copy()), Json.Str(plain.copy())])).done())
+    let room = str_at(at(at(made, "value"), "conversation"), "id") ?? String()
+
+    // --- Both sessions start before the agent has the server ---
+    let seat_before = try say(mut app, room.copy(), String("m_1"), "@Coder\n{SEARCH}")
+    let own_before = try say(mut app, coder_own.copy(), String("m_2"), String(SEARCH))
+    try check(not seat_before.contains("mcp.fake.echo(") and not own_before.contains("mcp.fake.echo("), "Code Mode: before, neither its seat's session nor its own chat's has the server")
+    let plain_seat_before = try say(mut app, room.copy(), String("m_3"), String("@Plain\n/session\n/servers"))
+    let plain_own_before = try say(mut app, plain_own.copy(), String("m_4"), String("/session\n/servers"))
+    try check(not plain_seat_before.contains("fake ") and not plain_own_before.contains("fake "), "Code Mode off: nor do the plain agent's")
+
+    // --- The person gives it the server, as its settings or a Spool would ---
+    _ = try app.cmd("q_8", "agent.update", Obj.new().s("agent", coder.copy()).j("mcp", Json.Array([Json.Str(String("fake"))])).done())
+    _ = try app.cmd("q_9", "agent.update", Obj.new().s("agent", plain.copy()).j("mcp", Json.Array([Json.Str(String("fake"))])).done())
+
+    let own_after = try say(mut app, coder_own.copy(), String("m_5"), String(SEARCH))
+    try check(own_after.contains("mcp.fake.echo("), "Code Mode: its own chat's session takes the server in on its next turn")
+    let seat_after = try say(mut app, room.copy(), String("m_6"), "@Coder\n{SEARCH}")
+    try check(seat_after.contains("mcp.fake.echo("), "and so does its seat's session in the group chat, which started before")
+    let seat_all = from_step(try say(mut app, room.copy(), String("m_7"), "@Coder\n{ALL}"), "search_tools")
+    let own_all = from_step(try say(mut app, coder_own.copy(), String("m_8"), String(ALL)), "search_tools")
+    if seat_all != own_all { fail "the seat's tools are its own chat's, not:\n{seat_all}\n---\n{own_all}" }
+    try check(true, "every tool it finds in the group chat, loom's and the server's, is one it finds in its own chat")
+    let seat_list = from_step(try say(mut app, room.copy(), String("m_9"), String("@Coder\n/mcp list")), "tools")
+    let own_list = from_step(try say(mut app, coder_own.copy(), String("m_10"), String("/mcp list")), "tools")
+    try check(seat_list == own_list and seat_list.contains("search_tools"), "and its loom mcp offers the same tools in both")
+
+    let plain_own_after = try say(mut app, plain_own.copy(), String("m_11"), String("/session\n/servers"))
+    try check(plain_own_after.contains("fake {calx()} "), "Code Mode off: its own chat's next turn goes to a session that has the server")
+    let plain_seat_after = try say(mut app, room.copy(), String("m_12"), String("@Plain\n/session\n/servers"))
+    try check(plain_seat_after.contains("fake {calx()} "), "and so does its seat's in the group chat")
+    let given = "fake {calx()}"
+    let seat_servers = plain_seat_after[plain_seat_after.find(given.copy()) ?? 0..].copy()
+    try check(seat_servers == plain_own_after[plain_own_after.find(given) ?? 0..], "with the same servers as its own chat's")
+
+    // --- Several at once each have them ---
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_13")).s("conversation", room.copy()).s("text", "@everyone\n/servers\n{SEARCH}").done())
+    var both = List<String>()
+    while both.len() < 2 { both.push(try reply_in(mut app, room.copy())) }
+    var each = true
+    for said in both {
+        if not said.contains("mcp.fake.echo(") and not said.contains("fake {calx()} ") { each = false }
+    }
+    try check(each, "members answering one message at once each have the server")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nseat_tools: all good")
+}
