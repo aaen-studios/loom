@@ -31,6 +31,34 @@ pub(super) fn route_line(p: Palette, m: &Message, this: WeakEntity<Loom>) -> Opt
     };
     let (message, agent) = (m.id.clone(), r.agent.clone());
     let can_resend = !m.live && !m.queued;
+    // A live reply stops alone from its line, where several answer at once.
+    let stop = m.live.then(|| {
+        let (message, this) = (m.id.clone(), this.clone());
+        div()
+            .id(SharedString::from(format!("routed-stop-{}", m.id)))
+            .role(Role::Button)
+            .aria_label(format!("Stop {}", a.name))
+            .ml(px(space::XS))
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .px(px(5.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(p.line)
+            .cursor_pointer()
+            .hover(|s| s.text_color(p.ink))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = this.update(cx, |loom, _| {
+                    if let Some(f) = loom.model.cancel_reply_run(&message) {
+                        loom.send(f);
+                    }
+                });
+            })
+            .child(Icon::new(Ico::Square).xsmall())
+            .child("Stop")
+    });
     Some(
         div()
             .id(SharedString::from(format!("routed-{}", m.id)))
@@ -62,7 +90,8 @@ pub(super) fn route_line(p: Palette, m: &Message, this: WeakEntity<Loom>) -> Opt
                     .text_color(ink)
                     .child(a.name.clone()),
             )
-            .when(!said.is_empty(), |d| d.child(format!("· {said}"))),
+            .when(!said.is_empty(), |d| d.child(format!("· {said}")))
+            .when_some(stop, |d, stop| d.child(stop)),
     )
 }
 
@@ -249,7 +278,7 @@ impl Loom {
     ) -> Stateful<Div> {
         let p = self.p;
         let open = self.side == Some(Screen::Room);
-        let whole = format!("{} · {}", r.name, members_line(r.members.len()));
+        let whole = format!("{} · {}", r.name, self.room_head_line(r));
         div()
             .id("room-head")
             .role(Role::Button)
@@ -290,9 +319,18 @@ impl Loom {
                         .flex_none()
                         .text_size(px(size::CAPTION))
                         .text_color(p.ink_3)
-                        .child(members_line(r.members.len())),
+                        .child(self.room_head_line(r)),
                 )
             })
+    }
+
+    /// The words after the group chat's name: how many are answering while several
+    /// are, or else how many are in it.
+    fn room_head_line(&self, r: &model::Room) -> String {
+        match self.model.answering() {
+            n if n >= 2 => format!("{n} answering"),
+            _ => members_line(r.members.len()),
+        }
     }
 
     /// How wide the group chat's head is, whole, `name` its name's words, and its
@@ -301,7 +339,7 @@ impl Loom {
         let name = super::ui_text_width(&r.name, size::BODY, FontWeight::MEDIUM, window);
         let members = space::S
             + super::ui_text_width(
-                &members_line(r.members.len()),
+                &self.room_head_line(r),
                 size::CAPTION,
                 FontWeight::NORMAL,
                 window,
@@ -463,6 +501,7 @@ impl Loom {
         } else if let Some(r) = panel.room {
             page = page
                 .child(self.field("When it can't pick", self.default_chips(&r, cx)))
+                .child(self.field("Answer at once", self.at_once_stepper(&r, cx)))
                 .child(self.field("Corrections", self.corrections(&r, cx)));
             // What it follows outside loom, to take away (watch_view.rs).
             if let Some(list) = self.following_list(model::watch::Follower::Room(&r.id), cx) {
@@ -628,6 +667,63 @@ impl Loom {
             );
         }
         row
+    }
+
+    /// How many members may answer one message at the same time: − N +, 1 to 12.
+    fn at_once_stepper(&self, r: &model::Room, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let n = r.at_once;
+        let step = |id: &'static str, label: &'static str, by: i64, on: bool| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .px(px(space::S))
+                .py(px(2.0))
+                .text_color(if on { p.ink_2 } else { p.ink_3 })
+                .when(!on, |d| d.opacity(0.5))
+                .when(on, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.text_color(p.ink))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(f) = this.model.set_room_at_once(n + by) {
+                                this.send(f);
+                            }
+                            cx.notify();
+                        }))
+                })
+                .child(if by < 0 { "−" } else { "+" })
+        };
+        div().flex().child(
+            div()
+                .flex()
+                .items_center()
+                .border_1()
+                .border_color(p.line)
+                .rounded(px(8.0))
+                .text_size(px(size::SMALL))
+                .child(step("room-at-once-less", "Fewer at once", -1, n > 1))
+                .child(
+                    div()
+                        .px(px(space::S))
+                        .py(px(2.0))
+                        .min_w(px(28.0))
+                        .flex()
+                        .justify_center()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(p.line)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.ink)
+                        .child(n.to_string()),
+                )
+                .child(step(
+                    "room-at-once-more",
+                    "More at once",
+                    1,
+                    n < model::AT_ONCE_MOST,
+                )),
+        )
     }
 
     /// Who a message goes to when the router can't pick: the one that answered last,

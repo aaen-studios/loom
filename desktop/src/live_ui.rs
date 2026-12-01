@@ -119,7 +119,7 @@ impl Loom {
             })
             .on_click(cx.listener(move |this, _, window, cx| match main {
                 Main::Stop => {
-                    if let Some(f) = this.model.cancel() {
+                    for f in this.model.cancel() {
                         this.send(f);
                     }
                 }

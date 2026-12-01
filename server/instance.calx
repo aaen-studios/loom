@@ -16873,15 +16873,44 @@ impl Instance {
     // The tools an agent's sessions start with: "code" in Code Mode, the
     // default, or "plain" (PLAN.md, "Code Mode"), and a secluded agent's
     // "code private" or "plain private", which have no plugins' tools and
-    // were told they're secluded (PLAN.md, "Secluded agents").
-    fn tools_of(i: Instance, user: String, agent: String) -> str {
-        let wanted = match i.store.agent(user, agent) {
+    // were told they're secluded (PLAN.md, "Secluded agents"). Without Code
+    // Mode a session has its MCP servers only from its start, so "plain" is
+    // followed by a mark of the servers the agent has now (servers_mark): a
+    // server given, taken, changed or signed in to since then is a change of
+    // its tools, in its own chat and in each group chat's seat alike.
+    fn tools_of(i: Instance, user: String, agent: String) -> String {
+        let wanted = match i.store.agent(user.copy(), agent) {
             ok(some(a)) => a,
             _ => Json.Null,
         }
         let code = bool_at(wanted.copy(), "code_mode") ?? true
-        if bool_at(wanted, "private") == some(true) { return if code { "code private" } else { "plain private" } }
-        return if code { "code" } else { "plain" }
+        let private = bool_at(wanted.copy(), "private") == some(true)
+        let base = if code { "code" } else { "plain" }
+        let kind = if private { "{base} private" } else { String(base) }
+        if code { return kind }
+        return "{kind} {i.servers_mark(user, wanted)}"
+    }
+
+    // A short mark of the MCP servers an agent's session starts with: each of its
+    // person's servers it has, as kept (secrets by name, not value), whether the
+    // person is signed in to it, and the plugins' tool servers.
+    fn servers_mark(i: Instance, user: String, agent: Json) -> String {
+        var said = String()
+        if bool_at(agent.copy(), "private") != some(true) {
+            if let Json.Array(names) = at(agent, "mcp") {
+                for n in names {
+                    let name = n.as_str() ?? String()
+                    let server = match i.store.mcp_server(user.copy(), name.copy()) {
+                        ok(some(s)) => s,
+                        _ => Json.Null,
+                    }
+                    let signed = oauth.signed_in(i.grant_of(user.copy(), name.copy()))
+                    said.push_str("{name}={server};{signed}\n")
+                }
+            }
+            for p in i.plugin_servers(user) { said.push_str("plugin {str_at(p, "name") ?? String()}\n") }
+        }
+        return bytes.hex(sha256(said.to_bytes()))[..12].copy()
     }
 
     // Whether the session `session` started with other tools than its agent's

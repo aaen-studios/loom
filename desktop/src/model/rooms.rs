@@ -38,7 +38,14 @@ pub struct Room {
     pub default: String,
     /// What the person re-sent to another member, newest last.
     pub corrections: Vec<Correction>,
+    /// How many members may answer one message at the same time.
+    pub at_once: i64,
 }
+
+/// How many members answer one message at once, unless a group chat says (protocol.md,
+/// "Group chats"), and the most it can say.
+pub const AT_ONCE: i64 = 6;
+pub const AT_ONCE_MOST: i64 = 12;
 
 /// A message the person re-sent to another member, which the router follows for
 /// messages like it.
@@ -171,6 +178,11 @@ impl Room {
                 .unwrap_or_default(),
             color: s(r, "color"),
             default: s(r, "default"),
+            at_once: r
+                .get("at_once")
+                .and_then(Value::as_i64)
+                .unwrap_or(AT_ONCE)
+                .clamp(1, AT_ONCE_MOST),
             corrections: r
                 .get("corrections")
                 .and_then(Value::as_array)
@@ -401,6 +413,21 @@ impl Model {
             return None;
         };
         Some(self.update_room(&room, json!({"color": color})))
+    }
+
+    /// Sets how many members of the open group chat may answer one message at once,
+    /// from 1 to AT_ONCE_MOST, as Answer at once in its settings does.
+    pub fn set_room_at_once(&mut self, n: i64) -> Option<Value> {
+        let r = self.room_changing()?;
+        let n = n.clamp(1, AT_ONCE_MOST);
+        if n == r.at_once {
+            return None;
+        }
+        let room = r.id.clone();
+        if let Some(r) = self.rooms.iter_mut().find(|r| r.id == room) {
+            r.at_once = n;
+        }
+        Some(self.update_room(&room, json!({"at_once": n})))
     }
 
     /// Makes the group chat in the form, named `name`, once Make is on: never twice for
@@ -1090,6 +1117,72 @@ mod tests {
         assert_eq!(m.room_form.color, "");
         // There's nothing to make from its settings.
         assert_eq!(m.make_form_room("Money"), None);
+    }
+
+    #[test]
+    fn a_group_chat_answers_six_at_once_unless_its_settings_say() {
+        let mut m = Model::new();
+        with_rooms(&mut m);
+        m.show_room("c_9");
+        assert_eq!(m.room_open().map(|r| r.at_once), Some(AT_ONCE));
+        let f = m.set_room_at_once(2).unwrap();
+        assert_eq!(f["name"], "room.update");
+        assert_eq!(f["args"], json!({"conversation": "c_9", "at_once": 2}));
+        assert_eq!(m.room_open().map(|r| r.at_once), Some(2));
+        assert_eq!(m.set_room_at_once(2), None);
+        assert_eq!(m.set_room_at_once(0).unwrap()["args"]["at_once"], 1);
+        assert_eq!(
+            m.set_room_at_once(40).unwrap()["args"]["at_once"],
+            AT_ONCE_MOST
+        );
+    }
+
+    #[test]
+    fn a_group_chat_s_at_picker_has_everyone_first() {
+        let mut m = Model::new();
+        with_rooms(&mut m);
+        m.show_room("c_0");
+        let first = m.picks("").into_iter().next();
+        assert!(
+            matches!(first, Some(super::super::Pick::Agent { id, about, .. }) if id == super::super::EVERYONE && about == "all 3")
+        );
+        assert!(
+            matches!(m.picks("al").first(), Some(super::super::Pick::Agent { id, .. }) if id == super::super::EVERYONE)
+        );
+        assert!(!m.picks("led").iter().any(
+            |p| matches!(p, super::super::Pick::Agent { id, .. } if id == super::super::EVERYONE)
+        ));
+        // Not in an agent's own chat.
+        m.select(Some("a_1".into()));
+        assert!(!m.picks("").iter().any(
+            |p| matches!(p, super::super::Pick::Agent { id, .. } if id == super::super::EVERYONE)
+        ));
+    }
+
+    #[test]
+    fn stop_in_a_group_chat_stops_every_reply_or_one() {
+        let mut m = Model::new();
+        with_rooms(&mut m);
+        m.show_room("c_0");
+        m.take(&json!({"t": "core.data", "what": "runs", "items": [
+            {"run": "r_1", "conversation": "c_0", "agent": "a_1", "message": "msg_1"},
+            {"run": "r_2", "conversation": "c_0", "agent": "a_2", "message": "msg_2"},
+            {"run": "r_3", "conversation": "c_1", "agent": "a_1", "message": "msg_3"}
+        ]}));
+        assert_eq!(m.answering(), 2);
+        let all: Vec<Value> = m.cancel();
+        assert_eq!(
+            all,
+            vec![
+                json!({"t": "cancel", "run": "r_1"}),
+                json!({"t": "cancel", "run": "r_2"})
+            ]
+        );
+        assert_eq!(
+            m.cancel_reply_run("msg_2"),
+            Some(json!({"t": "cancel", "run": "r_2"}))
+        );
+        assert_eq!(m.cancel_reply_run("msg_9"), None);
     }
 
     #[test]

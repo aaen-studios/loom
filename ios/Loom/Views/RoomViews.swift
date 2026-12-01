@@ -84,7 +84,26 @@ struct RouteLine: View {
             }
         }
         .font(Fonts.caption)
-        if message.live || others.isEmpty {
+        if message.live {
+            // A live reply stops alone from its line, where several answer at once.
+            HStack(spacing: Tokens.Space.s) {
+                line
+                Button {
+                    session.send(model.cancelReply(message.id))
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(Fonts.caption)
+                        .imageScale(.small)
+                        .foregroundStyle(P.ink3)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(P.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop \(agent?.name ?? "this reply")")
+            }
+        } else if others.isEmpty {
             line
         } else {
             Menu {
@@ -172,9 +191,15 @@ struct RoomSettingsSheet: View {
                             }
                         }
                     }
+                    Section("Answer at once") {
+                        Stepper(value: Binding(get: { r.atOnce }, set: { session.send(model.updateRoom(r.id, ["at_once": JSON(min(max($0, 1), Room.atOnceMost))])) }), in: 1...Room.atOnceMost) {
+                            Text("\(r.atOnce)").font(Fonts.ui(Tokens.PhoneSize.small, .medium))
+                        }
+                    }
                     Section("Colour") {
                         ColorChoices(color: r.color) { session.send(model.updateRoom(r.id, ["color": JSON($0)])) }
                     }
+
                     Section("Corrections") {
                         if r.corrections.isEmpty {
                             Text("None yet").font(Fonts.small).foregroundStyle(P.ink3)

@@ -3392,8 +3392,8 @@ impl Store {
     }
 
     // `conversation`'s session, new, which loom has told nothing yet, or picked up again.
-    pub fn put_acp_session(self, user: String, conversation: String, program: String, session: String, tools: str) ! Error {
-        _ = try self.db.execute(String("INSERT INTO acp_sessions (user, conversation, program, session, at, tools, told) VALUES (?, ?, ?, ?, ?, ?, '') ON CONFLICT (user, conversation) DO UPDATE SET program = excluded.program, told = CASE WHEN acp_sessions.session = excluded.session THEN acp_sessions.told ELSE '' END, session = excluded.session, at = excluded.at, tools = excluded.tools"), [t(user), t(conversation), t(program), t(session), Value.Int(now()), t(String(tools))])
+    pub fn put_acp_session(self, user: String, conversation: String, program: String, session: String, tools: String) ! Error {
+        _ = try self.db.execute(String("INSERT INTO acp_sessions (user, conversation, program, session, at, tools, told) VALUES (?, ?, ?, ?, ?, ?, '') ON CONFLICT (user, conversation) DO UPDATE SET program = excluded.program, told = CASE WHEN acp_sessions.session = excluded.session THEN acp_sessions.told ELSE '' END, session = excluded.session, at = excluded.at, tools = excluded.tools"), [t(user), t(conversation), t(program), t(session), Value.Int(now()), t(tools)])
     }
 
     // What loom has told `session` that it says once a session (PLAN.md, "One
@@ -4691,14 +4691,14 @@ fn acp_sessions_are_kept_per_conversation_and_program() {
     let s = test_store()
     let a = s.add_user(String("a"), String("password1"), "owner")!
     assert(s.acp_session(a.id.copy(), String("c_1"), String("claude"))! == none)
-    s.put_acp_session(a.id.copy(), String("c_1"), String("claude"), String("s_1"), "code")!
+    s.put_acp_session(a.id.copy(), String("c_1"), String("claude"), String("s_1"), String("code"))!
     assert(s.acp_session(a.id.copy(), String("c_1"), String("claude"))! == some(String("s_1")))
     // It keeps the tools it started with.
     assert(s.acp_session_tools(a.id.copy(), String("c_1"), String("s_1"))! == "code")
     assert(s.acp_session_tools(a.id.copy(), String("c_1"), String("s_9"))! == "")
     // Another program can't take up claude's session.
     assert(s.acp_session(a.id.copy(), String("c_1"), String("codex"))! == none)
-    s.put_acp_session(a.id.copy(), String("c_1"), String("codex"), String("s_2"), "plain")!
+    s.put_acp_session(a.id.copy(), String("c_1"), String("codex"), String("s_2"), String("plain"))!
     assert(s.acp_session_tools(a.id.copy(), String("c_1"), String("s_2"))! == "plain")
     assert(s.acp_session(a.id.copy(), String("c_1"), String("claude"))! == none)
     assert(s.acp_session(a.id.copy(), String("c_1"), String("codex"))! == some(String("s_2")))
@@ -4714,9 +4714,9 @@ fn acp_sessions_are_kept_per_conversation_and_program() {
     assert("{s.acp_session_told(a.id.copy(), String("c_1"), String("s_2"))!}" == #"{"shared":"1","profile":"3"}"#)
     assert("{s.acp_session_told(a.id.copy(), String("c_1"), String("s_1"))!}" == "\{\}")
     // Picked up again, it keeps it; a new session starts with nothing told.
-    s.put_acp_session(a.id.copy(), String("c_1"), String("codex"), String("s_2"), "plain")!
+    s.put_acp_session(a.id.copy(), String("c_1"), String("codex"), String("s_2"), String("plain"))!
     assert("{s.acp_session_told(a.id.copy(), String("c_1"), String("s_2"))!}" == #"{"shared":"1","profile":"3"}"#)
-    s.put_acp_session(a.id.copy(), String("c_1"), String("codex"), String("s_3"), "plain")!
+    s.put_acp_session(a.id.copy(), String("c_1"), String("codex"), String("s_3"), String("plain"))!
     assert("{s.acp_session_told(a.id.copy(), String("c_1"), String("s_3"))!}" == "\{\}")
 }
 
