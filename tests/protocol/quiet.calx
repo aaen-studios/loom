@@ -91,6 +91,8 @@ fn shown(frames: List<Json>) -> List<String> {
 
 fn run(i: Instance) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    // These runs are about the queue, which a person picks; steer is the default.
+    _ = try app.cmd("q_busy", "defaults.put", Obj.new().s("busy", String("queue")).done())
     _ = try app.cmd("q_a", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
 
     // Nothing to say: nothing reaches the chat, and no one hears.

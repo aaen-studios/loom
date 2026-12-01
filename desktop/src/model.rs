@@ -370,7 +370,7 @@ impl Defaults {
             config,
             permission: or(s(d, "permission"), "ask"),
             instructions: s(d, "instructions"),
-            busy: or(s(d, "busy"), "queue"),
+            busy: or(s(d, "busy"), "steer"),
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
             revision: d.get("revision").and_then(Value::as_i64).unwrap_or(0),
