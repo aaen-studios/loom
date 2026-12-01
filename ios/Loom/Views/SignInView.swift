@@ -28,7 +28,12 @@ struct SignInView: View {
                 .padding(.top, 56)
 
                 if let check = model.adding {
-                    Waiting(check: check) { session.send(session.model.cancelLink()) }
+                    Waiting(check: check, words: model.askOnWords, since: model.addingSince, until: model.addingUntil) {
+                        session.send(session.model.cancelLink())
+                    } password: {
+                        session.send(session.model.cancelLink())
+                        withPassword = true
+                    }
                 } else if withPassword {
                     passwordForm(model)
                 } else {
@@ -40,6 +45,16 @@ struct SignInView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(P.bg)
+        // No app can say yes to the code: the password, at the address the code gave.
+        .onChange(of: model.loginFailed) { _, failed in
+            guard failed == "no_device" else { return }
+            model.loginFailed = nil
+            if let at = pasted.split(separator: "@", maxSplits: 1).dropFirst().first {
+                let address = at.trimmingCharacters(in: .whitespaces)
+                server = address.contains("://") ? address : "https://\(address)"
+            }
+            withPassword = true
+        }
         .sheet(isPresented: $scanning) {
             ScanSheet { text in
                 scanning = false
@@ -162,27 +177,62 @@ struct SignInView: View {
     }
 }
 
-/// Waiting for a yes on the device that showed the code: the check both show, large.
+/// Waiting for a yes in loom on one of the person's apps: the check both show, large, the
+/// apps that can say yes named under it, a bar that runs out with the wait, and Cancel
+/// beside signing in with a password instead.
 struct Waiting: View {
     var check: String
+    var words: (before: String, names: [String], after: String)
+    var since: Date?
+    var until: Date?
     var cancel: () -> Void
+    var password: () -> Void
+
+    private var line: AttributedString {
+        var a = AttributedString(words.before)
+        for (n, name) in words.names.enumerated() {
+            if n > 0 { a += AttributedString(" or ") }
+            var named = AttributedString(name)
+            named.foregroundColor = P.ink
+            named.font = Fonts.small.weight(.medium)
+            a += named
+        }
+        a += AttributedString(words.after)
+        return a
+    }
 
     var body: some View {
         VStack(spacing: Tokens.Space.l) {
             Text(check.map(String.init).joined(separator: "\u{2009}"))
                 .font(.system(size: 44, weight: .semibold, design: .monospaced))
                 .foregroundStyle(P.ink)
-            Text("Say yes on your other device if it shows the same")
+            Text(line)
                 .font(Fonts.small)
                 .foregroundStyle(P.ink2)
                 .multilineTextAlignment(.center)
-            ProgressView().tint(P.ink3)
-            Button("Cancel", action: cancel)
-                .font(Fonts.small)
-                .foregroundStyle(P.ink3)
+            TimelineView(.periodic(from: .now, by: 1)) { t in
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(P.line)
+                        Capsule().fill(P.ink3).frame(width: g.size.width * left(at: t.date))
+                    }
+                }
+                .frame(height: 2)
+            }
+            HStack(spacing: Tokens.Space.l + 2) {
+                Button("Cancel", action: cancel)
+                Button("Sign in with a password", action: password)
+            }
+            .font(Fonts.small)
+            .foregroundStyle(P.ink3)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, Tokens.Space.xl)
+    }
+
+    private func left(at now: Date) -> CGFloat {
+        guard let since, let until, until > since else { return 1 }
+        return CGFloat(max(0, min(1, until.timeIntervalSince(now) / until.timeIntervalSince(since))))
     }
 }
 

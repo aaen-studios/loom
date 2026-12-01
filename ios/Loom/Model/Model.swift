@@ -1868,6 +1868,15 @@ final class Model {
     /// This phone used a code, and waits for a yes on the device that showed it: the
     /// check both show.
     var adding: String?
+    /// While it waits: the apps signed in to the account that can say yes, the one that
+    /// made the code first, each with whether it's connected now; when the wait ends,
+    /// and when it started, for the bar that runs out under the check.
+    var askOn: [(name: String, online: Bool)] = []
+    var addingUntil: Date?
+    var addingSince: Date?
+    /// The code of the last sign-in that failed, so the screen can turn to what's left:
+    /// `no_device` to the password.
+    var loginFailed: String?
     /// Whether the account has a password, as welcome says it, and why the last one
     /// wasn't set.
     var hasPassword: Bool?
@@ -2426,12 +2435,18 @@ final class Model {
         case "core.login":
             loggingIn = false
             if f["waiting"].bool == true {
-                // The code was used, and waits for a yes on the device that showed it.
+                // The code was used, and waits for a yes on one of the person's apps.
+                if adding == nil { addingSince = Date() }
                 adding = f["check"].text
+                if let ms = f["expires"].int { addingUntil = Date(timeIntervalSince1970: Double(ms) / 1000) }
+                if case .array(let on) = f["ask_on"] {
+                    askOn = on.map { (name: $0["name"].text, online: $0["online"].bool ?? false) }
+                }
                 loginError = nil
             } else {
                 adding = nil
                 loginError = f["error"].isNull ? nil : f["error"]["message"].string ?? f["error"]["code"].text
+                loginFailed = f["error"].isNull ? nil : f["error"]["code"].text
             }
         case "welcome":
             me = (f["user"].text, f["device"].text)
@@ -3440,8 +3455,20 @@ final class Model {
     func link(qr: String, device: JSON) -> JSON {
         loggingIn = true
         loginError = nil
+        loginFailed = nil
         adding = nil
+        askOn = []
         return ["t": "link", "id": JSON(id("app.link")), "qr": JSON(qr.trimmingCharacters(in: .whitespacesAndNewlines)), "device": device]
+    }
+
+    /// What the check says while this phone waits, in parts so the names stand apart:
+    /// "Say yes in loom on" the apps when one is connected, else "Open loom on" them "and
+    /// say yes". At most two are named, the one that made the code first.
+    var askOnWords: (before: String, names: [String], after: String) {
+        let names = askOn.prefix(2).map(\.name)
+        if names.isEmpty { return ("Say yes in loom on your other device", [], " if it shows the same four digits") }
+        if askOn.contains(where: \.online) { return ("Say yes in loom on ", names, " if it shows the same four digits") }
+        return ("Open loom on ", names, " and say yes if it shows the same four digits")
     }
 
     /// Stops waiting for a yes on the other device.

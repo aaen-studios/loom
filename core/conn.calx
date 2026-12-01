@@ -151,6 +151,10 @@ impl State {
 
 // How often a device waiting to be added asks again (protocol.md, "Adding a device").
 const ADDING_AGAIN_NS: u64 = 2000000000
+// How long it waits at most, whatever the instance says: the five minutes an ask
+// lasts, and a little over, so a server that stopped answering doesn't keep it
+// waiting for ever.
+const ADDING_MOST_NS: u64 = 330000000000
 
 // A device that used a code, waiting for the person's yes on another of theirs.
 struct Adding {
@@ -158,6 +162,10 @@ struct Adding {
     secret: String     // what it asks again with
     id: String?        // the app's id for the link, given back with each answer
     at: Instant        // when it last asked
+    since: Instant     // when it started waiting
+    check: String      // the four digits it shows
+    expires: i64       // when the instance stops waiting, Unix ms
+    ask_on: Json       // the apps that can say yes, as the instance last said
 }
 
 /// The connection, run by the core's thread.
@@ -1750,7 +1758,7 @@ impl Conn {
         let id = str_at(m.copy(), "id")
         let server = address(str_at(m.copy(), "server") ?? (self.server.copy() ?? String()))
         if not valid_server(server.copy()) {
-            self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).j("error", Obj.new().s("code", String("bad_server")).s("message", String("Give the instance's address, starting with https:// or http://.")).done()).done())
+            self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).j("error", Obj.new().s("code", String("bad_server")).s("message", String("Type the server's address, like loom.example.com.")).done()).done())
             return
         }
         if self.pending != none {
@@ -1837,7 +1845,7 @@ impl Conn {
         if let code = str_at(m.copy(), "code") {
             let server = address(str_at(m.copy(), "server") ?? String())
             if not valid_server(server.copy()) or code.len() == 0 {
-                self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).j("error", Obj.new().s("code", String("bad_server")).s("message", String("That isn't a server's http:// or https:// address.")).done()).done())
+                self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).j("error", Obj.new().s("code", String("bad_server")).s("message", String("That isn't a server's address, like loom.example.com.")).done()).done())
                 return
             }
             if self.pending != none {
@@ -1862,7 +1870,8 @@ impl Conn {
             self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).j("error", Obj.new().s("code", String("busy")).s("message", String("A login is already on its way.")).done()).done())
             return
         }
-        var body = Obj.new().s("code", l.code.copy())
+        // A link code that makes the owner takes the username the app gives.
+        var body = Obj.new().s("code", l.code.copy()).maybe("username", str_at(m.copy(), "username"))
         let device = at(m, "device")
         if device != Json.Null { body = body.j("device", device) }
         let server = address(l.server.copy())
@@ -1878,6 +1887,18 @@ impl Conn {
         var server = String()
         var secret = String()
         var id: String? = none
+        var gave_up = false
+        if let a = self.adding {
+            if unsafe { Instant.now() }.nanos_since(a.since) >= ADDING_MOST_NS {
+                gave_up = true
+                id = a.id.copy()
+            }
+        }
+        if gave_up {
+            self.adding = none
+            self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).j("error", Obj.new().s("code", String("expired")).s("message", String("No one said yes in time. Make a new code, or sign in with your password.")).done()).done())
+            return
+        }
         if let a = self.adding {
             if unsafe { Instant.now() }.nanos_since(a.at) < ADDING_AGAIN_NS { return }
             server = a.server.copy()
@@ -1905,12 +1926,23 @@ impl Conn {
         // An answer to asking again after the person stopped waiting is let go.
         if kind == Kind.LinkWait and self.adding == none { return }
         match p.outcome() {
-            Outcome.Waiting(secret, check, expires) => {
+            Outcome.Waiting(secret, check, expires, ask_on) => {
                 if kind == Kind.Link {
-                    self.adding = some(Adding { server: server, secret: secret, id: id.copy(), at: unsafe { Instant.now() } })
-                    self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).b("waiting", true).s("check", check).i("expires", expires).done())
-                } else if let a = mut self.adding {
-                    a.at = unsafe { Instant.now() }
+                    let started = unsafe { Instant.now() }
+                    self.adding = some(Adding { server: server, secret: secret, id: id.copy(), at: started, since: started, check: check.copy(), expires: expires, ask_on: ask_on.copy() })
+                    self.tell(Obj.new().s("t", String("core.login")).maybe("id", id).b("waiting", true).s("check", check).i("expires", expires).j("ask_on", ask_on).done())
+                } else {
+                    // The apps that can say yes changed, as one came online or went:
+                    // the app names them again.
+                    var told: Json? = none
+                    if let a = mut self.adding {
+                        a.at = unsafe { Instant.now() }
+                        if ask_on != Json.Null and ask_on != a.ask_on {
+                            a.ask_on = ask_on.copy()
+                            told = some(Obj.new().s("t", String("core.login")).maybe("id", a.id.copy()).b("waiting", true).s("check", a.check.copy()).i("expires", a.expires).j("ask_on", ask_on).done())
+                        }
+                    }
+                    if let t = told { self.tell(t) }
                 }
             },
             Outcome.Token(user, device, token) => {

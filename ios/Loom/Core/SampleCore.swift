@@ -182,7 +182,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             if f["t"].text == "link" {
                 linkWaiting = true
                 later(0.4) { [self] in
-                    tell(["t": "core.login", "id": f["id"], "waiting": true, "check": "4821", "expires": JSON(Sample.now() + 300_000)])
+                    tell(["t": "core.login", "id": f["id"], "waiting": true, "check": "4821", "expires": JSON(Sample.now() + 300_000), "ask_on": [["name": "Elliot's PC", "kind": "windows", "online": true]]])
                 }
             }
             later(f["t"].text == "link" ? 4 : 0.6) { [self] in
