@@ -1,0 +1,44 @@
+# An agent's computer (PLAN.md, "Agent computers"): a Linux desktop of its own,
+# Xfce on a virtual screen, with a browser, a terminal, a file manager, an office
+# suite and the tools loom watches and drives it with. Nothing of loom's is in it:
+# the instance starts it, streams its screen and sends its input from outside,
+# through the runtime's `exec`.
+#
+# The instance builds it from this file where the release's image can't be
+# fetched (server/computer.calx), so it copies nothing in and needs no context.
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    TZ=Etc/UTC
+
+# The desktop and its apps; Xvfb for the screen; ffmpeg to stream it and take
+# pictures of it; xdotool for the mouse and keys; xclip for the clipboard.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        xvfb x11-utils x11-xserver-utils xdotool xclip ffmpeg dbus-x11 at-spi2-core \
+        xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar \
+        mousepad ristretto xarchiver tumbler adwaita-icon-theme-full elementary-xfce-icon-theme \
+        firefox-esr libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \
+        fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu fontconfig \
+        sudo ca-certificates curl wget git nano less procps file unzip zip python3 locales tzdata \
+    && apt-get purge -y xfce4-screensaver light-locker xscreensaver 2>/dev/null; \
+    rm -rf /var/lib/apt/lists/* \
+    && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen
+
+# The agent's own user, which may do anything in its computer with sudo, as the
+# person at a computer of their own would. Its home is the computer's disk.
+RUN useradd -m -u 1000 -s /bin/bash agent \
+    && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent \
+    && chmod 0440 /etc/sudoers.d/agent \
+    && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+
+LABEL org.opencontainers.image.title="loom computer" \
+      org.opencontainers.image.description="An agent's computer in loom: Xfce on a virtual screen"
+
+USER agent
+WORKDIR /home/agent
+ENV HOME=/home/agent \
+    USER=agent \
+    DISPLAY=:0 \
+    LANG=en_US.UTF-8

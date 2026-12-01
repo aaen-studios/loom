@@ -695,6 +695,105 @@ An email or a message an agent wants to send as the person goes on a draft card 
   - **Proposals.** Agents propose skills (`propose_skill`), notes (`propose_note`) and fixes to skills that failed (`fix_skill`), after a chat ([Memory](#memory)), on their own, or when you ask one to look over its chats, with **Ask Juniper to look over its chats** under Skills' list in the settings. A new skill always waits, at the top of Skills' list, to keep or drop. A note is kept at once, in every permission mode, the agent's own and one for all agents alike: nothing asks first, and the person takes back what they don't want after. The reply it came from has a quiet line under it, "Remembered 2 things", which opens to list them, each with who it's for (Juniper, or all agents) and **Forget**, which forgets a note for all agents from every agent. A fix follows the agent's permission mode, as its everyday changes do. A mode that doesn't ask about them (`allow`, or a list of kinds with `edit`) puts it in on its own, with a quiet line under the reply, "Fixed the skill post-release-notes", which opens to its change and **Undo**. A mode that asks (`ask`, `auto`) puts a card under the reply instead, which says why the skill failed, shows its change as removed and added lines, and has **Drop**, **Change it** (the fix opened at the top of Skills' list, to change before keeping) and **Keep the fix**. A fix to a skill another person shared will ask whatever the mode, once people can share skills. Notes still waiting from before this are kept when the instance starts, as if the person had kept them, and their reply's line says so. What the person doesn't answer waits where it belongs, to keep or drop (LOO-452): a skill or a fix at the top of Skills' list, marked Proposed ("Proposed by Juniper", "Proposed fix, by Juniper") with a dashed tile, which opens beside the list as the skill's form, its change and what the person did, with Drop and Keep; a note on About you, under **Proposed notes**, a row each with who it's from and where it shows, and Drop and Keep. The reply's line for what's put off says "2 waiting in Skills", and opens Skills. Every note and fix kept, on its own or by the person, is in the activity log with **Undo** beside it, which forgets the note or puts the skill back as it was before the fix (unless it has changed since). An agent can't keep, drop or undo one itself.
   - **Site notes.** A note can be tied to a site (`remember`'s or a proposed note's `site`, kept as the host, such as `github.com`). When the agent's browser opens a page on that site, or one under it, the outline it gets ends with its notes for there, once a visit.
 
+## Agent computers
+
+Loom 0.6.0. An agent can have a computer of its own: a Linux desktop with a screen, a window manager and apps (a browser, a terminal, a file manager, an office suite, and whatever it installs), a disk that stays between runs, and the internet. It works there as a person would, from pictures of the screen, the mouse and the keys, and a shell. The person watches it live in loom and takes over when they like. It's beside the agent's browser, not in its place: the browser is quicker for the web, and the computer is for everything else, an app with no website, a document made in an office suite, a program installed and tried.
+
+- **Every agent has one, and nobody turns it on.** New agents and the agents an instance had before 0.6.0 alike, normal, secluded and in group chats. It costs nothing until it's used: the computer is made the first time the agent calls one of its computer tools, or the person opens its screen, and it sleeps when it's idle.
+- **A switch to turn it off.** **Computer** is a switch in the agent's settings, under Runs, on unless the person turns it off (`computer` on the agent, true when it's left out). Off, the agent's computer tools go with its next session, the computer is stopped and its disk is kept, so turning it on again gives back what it had. **Reset computer**, under the switch, makes it again from loom's image, keeping its home folder; **Remove computer** deletes it and its disk, and asks first. Deleting the agent, or removing its person, removes its computer.
+- **Where the instance can't run one, the agent just doesn't get the tools.** Nothing fails: the switch is greyed out with one plain line saying why and what would make it work ("Computers need Docker, Podman or WSL on this PC." with **Set up** where loom can do it, or "Give it a computer on your server" for a person who has one; [Desktop instances](#desktop-instances) below), and `agent.get` says so with `computer_why`. The same holds for an agent held to a list of hosts or to none, for now.
+- **It's the agent's own.** Each agent has its own computer, never shared with another agent, and the person reaches every one of their agents' computers.
+- **After updating to 0.6.0** nothing is changed in the database: an agent with no `computer` has one, so every agent of every person gets the tools, on every kind of instance. A session that began before the update gets the computer tools with loom's own tools' next refresh ([MCP versions](#mcp-versions)), and its next message is told once that it has a computer now and what's on it, as a fresh session is; an agent with Code Mode off gets them in a fresh session, as a change of Code Mode does. A loom from before 0.6.0 that's run on the same data again ignores `computer`, leaves the computers' containers and volumes alone, and loses nothing. The app says once, after the update, "Your agents now have computers of their own", with **See how** opening an agent's computer.
+
+### What a computer is
+
+- **A container with a desktop in it.** On a server, a rootless Podman container per agent (Docker where the instance uses Docker), `loom-computer-<user>-<agent>`, from loom's computer image: Debian, an X server on a virtual screen (Xvfb, 1280 × 800), Xfce, Firefox, LibreOffice (Writer, Calc and Impress), Xfce's terminal, Thunar, Mousepad, and the tools loom drives and watches it with: `ffmpeg` for pictures of the screen, `xdotool` for the mouse and keys and `xclip` for the clipboard. The image is about 1.7 GB, and the first computer on a server waits for it.
+- **The image.** `ghcr.io/aaen-studios/loom-computer:<version>`, pushed with each release, for x86-64 and arm64. Where it can't be fetched (a build from source, or a registry that's down), the instance builds it from the Containerfile it carries (`server/computer/Containerfile`), which copies nothing in, so it needs no files beside it; that takes a few minutes once. A computer isn't made again when loom updates, so what the agent installed stays until the person resets it.
+- **Why a container, not a microVM.** A container is what loom already keeps members' agents in ([Sandboxes](#sandboxes-where-members-agents-run)), it runs on any Linux server, and a desktop at rest in one takes about 120 MB. A microVM (Firecracker, Kata, Cloud Hypervisor) keeps a computer apart with its own kernel, which is stronger, but it needs `/dev/kvm`, which most VPSes don't give, and a kernel and disk image of loom's own to keep up. So loom takes the strongest the server has: Kata (`--runtime kata`) or gVisor (`--runtime runsc`) when the runtime has one, and a plain container otherwise. `loom status` says which. What keeps a plain one apart is below.
+- **What it sees.** Nothing of the instance's: no data folder, no other folder of the person's, no secret, no loom program, no socket to the instance. Its own disk, and one folder of the agent's, at `~/loom` in it ([Its disk](#its-disk)). The instance reaches in only with the runtime's `exec`, and nothing in the computer reaches out to the instance: the agent's tools and the person's view go through the instance.
+- **As whom.** The desktop runs as `agent` (1000), who has `sudo` in it, so the agent installs what it likes with `apt`, as a person with a computer of their own would. In rootless Podman, its root is the instance's own user outside, with no capabilities but those apt and sudo need (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `SETGID`, `SETUID`); with Docker, the same, and a user namespace where the daemon has one. It never gets `--privileged`, a device or the runtime's socket.
+- **Its network.** The internet, but not the server's own loopback or the instance (Podman's pasta with no port of the host's; Docker's network `loom` with the gate not listening for it). An agent held to a list of hosts, or to none, gets no computer in 0.6.0: its switch says so, since the computer has no loom in it to carry its egress. That comes later.
+
+### Its disk
+
+- **Its home is a volume of its own**, `loom-computer-<user>-<agent>`, mounted at `/home/agent`, which stays when the computer stops, sleeps, is reset or loom updates. What it installs outside its home is in the container's own layer, which stays until the computer is reset.
+- **The agent's folder is in it, at `~/loom`.** The same folder the agent's commands run in, so a document it saves there in LibreOffice is a file the agent attaches to its reply, or its shell reads, and a file the person drops in its folder is on its computer's desktop too. Thunar's side list has it as **loom**. A secluded agent's computer gets its own folder ([Secluded agents](#secluded-agents)), and so its computer reaches nothing of the person's either.
+- **It counts toward the person's 10 GB**, with their folder and their secluded agents' folders: its home is measured in it before it wakes, and its own layer by the runtime (`container inspect --size`). Over 10 GB, it doesn't wake, and the agent's call says so, and that the person can make room or reset it.
+
+### Limits, sleep and waking
+
+- **Each computer may use at most** two CPUs, 3 GB of memory and 1,024 processes, and `/dev/shm` of 512 MB, which Firefox needs. A person's computers count toward one limit of theirs: at most two awake at once for a member, as the owner sets it on the person's page under People (`computer.limit`, 0 to 8), and four for the owner. A third that wakes puts the one used longest ago to sleep first.
+- **It wakes on demand.** The agent's first computer call, or the person opening its view, starts it: a few seconds from asleep, and the image's fetch or build the first time. The call says it woke the computer.
+- **It sleeps when idle, in two steps.** After 5 minutes with no call of the agent's and no one watching or holding it, it's **paused**: its processes are frozen, it uses no CPU, and it wakes at once, with every window as it was. After 30 minutes paused, or when it's paused and the instance needs the room for another, it's **stopped**: its memory is freed, its disk stays, and it wakes in a few seconds to a fresh desktop, with its files and apps but none of the windows it had open. A call of the agent's that comes then says the computer had stopped and what that lost. A turn that ends doesn't stop it, unlike the browser: an agent's work on its computer often spans turns.
+- **The instance stopping** stops every computer, and its start stops any it left awake from before.
+
+### The agent's tools
+
+Loom's own, beside the browser's, and in Code Mode under `loom.` too. They're given only to an agent with Computer on, so the others' tools stay as they were.
+
+| Tool | What it does |
+|---|---|
+| `computer_screenshot` | A picture of the screen, 1280 × 800, which the agent looks at. Its result names it for `attach_files` |
+| `computer_click` | Clicks at `x`, `y` (the screen's pixels, as the picture is): `button` left, right or middle, `count` 1 to 3 for a double or triple click, with `keys` held (`shift`, `ctrl`, `alt`, `super`) |
+| `computer_move` | Moves the mouse to `x`, `y`, for a menu or a tip that opens on hover |
+| `computer_drag` | Presses at `x`, `y`, moves to `to_x`, `to_y` and lets go |
+| `computer_scroll` | Scrolls at `x`, `y`, `direction` up, down, left or right, `amount` notches (3 if left out) |
+| `computer_type` | Types `text` where the focus is |
+| `computer_key` | Presses a key or a combination, as xdotool names them: `Return`, `ctrl+s`, `alt+Tab`, `super`; `repeat` times |
+| `computer_run` | Runs `command` in the computer's shell (bash, as `agent`, in its home) and gives what it printed and its exit code, up to 60 s or `timeout` up to 600; with `background`, starts it and returns at once, for an app such as `libreoffice --writer doc.odt` |
+| `computer_read_file`, `computer_write_file` | A file in the computer, text or (with `base64`) bytes, up to 8 MB |
+| `computer_ask_person` | Asks the person to take over, for a login, a code or a CAPTCHA, as `browser_ask_person` does |
+
+- **What they give back.** Each action waits for the screen to settle (no change for 300 ms, at most 2 s) and gives a picture of it after, smaller (1024 × 640), unless `look` is false, so the agent sees what its click did without a second call. Where the picture is in the agent's coordinates is said with it.
+- **They don't ask**, in any permission mode, as the browser's don't: they reach only the agent's own computer, never the person's. The person's rules come first, as for any of loom's tools, so a rule can deny `loom.computer_run`.
+- **While the person has it**, the agent's computer calls wait, in order, as its browser calls do, and `computer_ask_person`'s result comes when they hand it back.
+- **What the agent's told.** An agent with Computer on is told once, with its first prompt: that it has a Linux computer of its own with a desktop, what's on it, that its folder is `~/loom` there, that its person can watch it, and to prefer its shell (`computer_run`) for what a command does well and the screen for the rest.
+- Each wake, sleep, take-over and hand-back goes in the activity log as kind `computer`.
+
+### Watching and taking over
+
+The person's view of a computer is the browser's view, made for a whole screen.
+
+- **On the desktop**, a small window at the chat's bottom right while the agent uses its computer, as the browser's, which opens into the panel beside the chat, and from there full screen. The panel's head has the agent's computer's name, whether it's awake, paused or asleep, and **Take control**, which becomes **Give back** while the person has it. A browser and a computer both open show as two tabs in the panel's head, **Browser** and **Computer**.
+- **Taking control.** Clicking into the screen or Take control gives it to the person: their mouse, scrolling and keys go to the computer, with what's held with them, the screen gets a thin ring in the person's accent, and the agent's calls wait. **Give back** hands it back. Ctrl+Alt+Del, Alt+Tab and the like reach the computer while the pointer is over its screen, except the app's own shortcuts to leave (Esc held, or Give back).
+- **Paste and copy.** The app's clipboard is typed into the computer as text on Ctrl+V (⌘V); **Copy from computer** in the panel's menu gives the computer's clipboard to the app's.
+- **On the iPhone**, a sheet from the chat's header while the agent's computer is awake, with the screen fitted to its width and pinch to zoom; Take control turns a tap into a click, a two-finger drag into scrolling and the keyboard button into typing.
+- **Frames as the browser's.** `computer.watch` and `computer.frame`, with the same size rule and limit of about twelve a second, JPEGs from `ffmpeg` in the computer at the biggest size anyone watches it at, only while someone watches.
+
+### Desktop instances
+
+The same computer, in whatever runs containers on the PC or the Mac. Loom looks for one when the switch is turned on, and the switch says what it found.
+
+| Where | What runs the computer | What the person does |
+|---|---|---|
+| A server (Linux) | Rootless Podman, as `loom install` sets up for sandboxes, or Docker | Nothing |
+| Windows, with Docker Desktop or Podman Desktop | Its engine, in its own WSL2 VM | Nothing |
+| Windows, with WSL2 and neither | Loom's own WSL distro, `loom`, with Podman in it, made by loom once (`wsl --import` of Debian's image, then `apt install podman`), with Windows' drives not mounted in it and no Windows programs run from it, which only loom uses | Turns it on; a few minutes the first time |
+| Windows without WSL2 | Nothing yet | **Set up WSL** runs `wsl --install --no-distribution`, which asks for an administrator's yes and may restart the PC |
+| Mac on macOS 26 or later, Apple silicon | Apple's `container`, which runs each container in a small VM of its own with Virtualization.framework | Installs Apple's container tool once (loom offers its installer, which asks for the Mac's password) |
+| Mac with Docker Desktop, OrbStack or Podman | Its engine | Nothing |
+| Linux desktop | Podman or Docker | Nothing |
+
+- **What isn't possible.** Windows 11 Home has no Hyper-V Manager, so a VM of loom's own there would be WSL's anyway. On an Intel Mac without Docker, OrbStack or Podman, nothing; with one, its engine. A desktop instance's computers sleep with the PC and wake with it, stopped, as after 30 minutes.
+- **Or the server's.** A person with a server instance gives an agent there a computer, and watches it from the desktop or the phone as any other: the desktop's view doesn't care where the computer runs.
+
+### How it's built
+
+- `server/computer.calx` keeps the computers, as `server/sandbox.calx` keeps sandboxes: making one (`run -d`, its volume, its limits, its runtime), waking, pausing, stopping, measuring, resetting and removing it, on a thread of its own so the instance's loop never waits on the runtime. A runtime is a command and the words before its own: `podman`, `docker`, `container` (Apple's) or `wsl.exe -d loom -- podman`.
+- **The screen** is one long `exec` per computer while anyone watches: `ffmpeg -f x11grab` at up to 12 frames a second, scaled to the biggest view, writing JPEGs one after another on its output, which the instance splits and sends as `computer.frame`s. It stops when the last view does.
+- **The mouse and keys** go through one `exec -i` per computer while it's awake, a shell reading a line for each action, which runs `xdotool` with it. The instance makes each line itself from what it checked (numbers, a key's name from xdotool's list, text in base64), so nothing a person or an agent sends is read as a command.
+- **A picture for the agent** is one `ffmpeg` frame, encoded as a JPEG.
+- **Protocol:** [protocol.md, "Agent computers"](protocol/protocol.md#agent-computers).
+
+### Phases
+
+| # | What | Done when |
+|---|---|---|
+| a | The server: `server/computer.calx`, the image and its Containerfile, the tools, the agent's `computer` setting (by command, on when left out), sleep and wake, limits and walls, the agents from before told once | An agent on a server, made before 0.6.0, opens LibreOffice, writes a document and saves it to `~/loom`, by itself, after the instance updates |
+| b | Watching and taking over: `computer.*` frames and input, the desktop's small window, panel and full screen, the switch in the agent's settings, the one-time note after the update | The person watches it on the desktop and takes over mid-task |
+| c | Desktop instances: Docker Desktop and Podman on Windows, loom's own WSL distro, Apple's `container`, Docker and OrbStack on a Mac | The same task on a Windows PC and a Mac with no server |
+| d | Polish and the iPhone: the iPhone's sheet, loom.rip's copy, Reset and Remove, the limits on the People page | Watched and taken over from the phone |
+
 ## Machines and devices
 
 An agent can work on two kinds of machine: the one its instance runs on, and the devices you talk to it from. Both sit behind permissions, and your devices are off until you turn them on.
@@ -1246,6 +1345,7 @@ Not needed: a TLS server in Calx, since Caddy or Cloudflare handles TLS in front
 | 9 | iPhone extras | Widgets, Live Activities in the Dynamic Island, Action Button, Siri and Shortcuts, Control Center. The calendar, reminders, contacts, Health and Shortcuts as device tools | As they come up | Whenever you want, one by one |
 | 10 | For others | Inviting and managing people (invites, roles, budgets, member sandboxes), release builds for every platform, Docker image, docs, setting up agents and keys, a guide to Tailscale, the opt-in push relay with encrypted notifications, a guide to building the iPhone app with your own Apple account | — | Someone else runs their own instance, on a server or on their PC, and invites someone to it |
 | 11 | Agents that do things | Can come before 8–10. The agent's browser, watching it and taking over, secrets filled unseen; queued and steered messages, durable tasks, quieter routines, a backup brain; rules on what's touched, the record before each action, limits on agents messaging agents, sandboxes for anyone; the shared folder, teaching a task ([Agents that do things](#agents-that-do-things)) | — (WebSockets, processes and JSON are there) | An agent signs up for something in its browser, asks you to log in partway, you take over from your phone, and it finishes |
+| 12 | Agent computers (0.6.0) | Every agent's own Linux desktop, made when it's first used, with the tools to drive it, a view to watch it and take over on the desktop and the iPhone, on servers and desktop instances ([Agent computers](#agent-computers)) | — (processes and JSON are there) | An agent made before 0.6.0 makes a document in LibreOffice on its computer and saves it to its folder, while you watch, and you take over partway |
 
 ### How the work runs
 
