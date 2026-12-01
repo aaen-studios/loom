@@ -925,10 +925,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	<div class="keys-scrim" data-switcher hidden>
 		<div class="switcher" role="dialog" aria-label="Quick switcher">
 			<label class="sw-field"
-				><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.search} /><input type="text" placeholder="Find an agent, a chat or a message" aria-label="Find" /></label
+				><svg class="i" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.search} /><input type="text" placeholder="Find an agent, a chat, a setting or an action" aria-label="Find" /></label
 			>
 			<div class="sw-list" data-switch-list></div>
-			<div class="sw-foot"><span>↑↓ choose</span><span>Enter open</span><span>Esc close</span></div>
+			<div class="sw-foot"><span>↑↓ choose</span><span>Enter open</span><span class="sw-hint">&gt; actions</span><span class="sw-hint">@ agents</span><span>Esc close</span></div>
 		</div>
 	</div>
 	<div class="keys-scrim" data-shortcuts hidden>
@@ -2892,6 +2892,30 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.sw-list :global(.sw-group:first-child) {
 		padding-top: 4px;
+	}
+	.sw-list :global(.sw-group) {
+		display: flex;
+		justify-content: space-between;
+	}
+	.sw-list :global(.sw-caps) {
+		flex: none;
+		display: flex;
+		gap: 3px;
+	}
+	.sw-list :global(.sw-cap) {
+		padding: 0 4px;
+		border: 1px solid var(--line-strong);
+		border-radius: 4px;
+		font-size: 11px;
+		line-height: 16px;
+		color: var(--ink-3);
+	}
+	.sw-list :global(b) {
+		font-weight: var(--weight-semibold);
+		color: var(--ink);
+	}
+	.sw-foot :global(.sw-hint[hidden]) {
+		display: none;
 	}
 	.sw-list :global(.sw-row) {
 		display: flex;

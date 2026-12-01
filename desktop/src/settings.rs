@@ -76,7 +76,7 @@ pub(super) fn page_kind(screen: Screen) -> crate::model::popup::Kind {
 /// What each of the person's pages has on it, for search to find besides its name,
 /// with the names of the pages that went into it (Rules, Emoji, Proposals, MCP servers,
 /// Import), so they're found by those too.
-fn page_words(screen: Screen) -> &'static str {
+pub(super) fn page_words(screen: Screen) -> &'static str {
     match screen {
         Screen::Profile => {
             "profile you name instructions what agents know proposals proposed notes memory remember keep drop import openbot grok bring over"

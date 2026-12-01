@@ -1176,7 +1176,7 @@ impl Loom {
         )
         .detach();
         // The quick switcher's search, and the shortcut list's.
-        let switch_in = input(window, cx, "Find an agent, a chat or a message", false);
+        let switch_in = input(window, cx, "Find an agent, a chat, a setting or an action", false);
         cx.subscribe_in(
             &switch_in,
             window,
@@ -11614,37 +11614,9 @@ ACTA_KEY=secret:ACTA_KEY",
                 )
                 .child(
                     self.menu_item("edit", Ico::Pencil, "Edit agent", false)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            for f in this.model.load_mcp() {
-                                this.send(f);
-                            }
-                            let f = this.model.programs();
-                            this.send(f);
-                            for f in this.model.edit_agent() {
-                                this.send(f);
-                            }
-                            if let Some(a) = this
-                                .model
-                                .editing
-                                .as_ref()
-                                .and_then(|id| this.model.agent(id))
-                            {
-                                let (name, instructions) = (a.name.clone(), a.instructions.clone());
-                                let does = a.for_line.clone();
-                                this.for_in
-                                    .update(cx, |s, cx| s.set_value(does, window, cx));
-                                this.name_in
-                                    .update(cx, |s, cx| s.set_value(name, window, cx));
-                                this.instructions_in
-                                    .update(cx, |s, cx| s.set_value(instructions, window, cx));
-                            }
-                            this.fresh_armed = false;
-                            this.private_armed = false;
-                            this.custom_color = false;
-                            this.show_side(Screen::EditAgent, cx);
-                            this.menu = None;
-                            cx.notify();
-                        })),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_edit_agent(window, cx)),
+                        ),
                 )
                 .child(
                     self.menu_item(
@@ -13852,6 +13824,57 @@ ACTA_KEY=secret:ACTA_KEY",
         slot
     }
 
+    /// The selected agent's edit page beside the chat, its fields filled, as the agent
+    /// menu's Edit agent and the quick switcher open it.
+    pub(super) fn open_edit_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for f in self.model.load_mcp() {
+            self.send(f);
+        }
+        let f = self.model.programs();
+        self.send(f);
+        for f in self.model.edit_agent() {
+            self.send(f);
+        }
+        if let Some(a) = self
+            .model
+            .editing
+            .as_ref()
+            .and_then(|id| self.model.agent(id))
+        {
+            let (name, instructions) = (a.name.clone(), a.instructions.clone());
+            let does = a.for_line.clone();
+            self.for_in
+                .update(cx, |s, cx| s.set_value(does, window, cx));
+            self.name_in
+                .update(cx, |s, cx| s.set_value(name, window, cx));
+            self.instructions_in
+                .update(cx, |s, cx| s.set_value(instructions, window, cx));
+        }
+        self.fresh_armed = false;
+        self.private_armed = false;
+        self.custom_color = false;
+        self.show_side(Screen::EditAgent, cx);
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// The selected agent's memory beside the chat, as its edit page opens it.
+    pub(super) fn open_memory(&mut self, cx: &mut Context<Self>) {
+        self.model.notes.clear();
+        if let Some(f) = self.model.load_notes() {
+            self.send(f);
+        }
+        self.show_side(Screen::Memory, cx);
+    }
+
+    /// What the selected agent did, beside the chat, as its edit page opens it.
+    pub(super) fn open_activity(&mut self, cx: &mut Context<Self>) {
+        if let Some(f) = self.model.load_activity() {
+            self.send(f);
+        }
+        self.show_side(Screen::Activity, cx);
+    }
+
     fn edit_agent(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let mut list = div().flex().flex_col();
@@ -14246,11 +14269,7 @@ ACTA_KEY=secret:ACTA_KEY",
             count(summary.as_ref().map(|s| s.memories)),
             true,
             cx.listener(|this, _, _, cx| {
-                this.model.notes.clear();
-                if let Some(f) = this.model.load_notes() {
-                    this.send(f);
-                }
-                this.show_side(Screen::Memory, cx);
+                this.open_memory(cx);
                 cx.notify();
             }),
         );
@@ -14283,10 +14302,7 @@ ACTA_KEY=secret:ACTA_KEY",
             String::new(),
             true,
             cx.listener(|this, _, _, cx| {
-                if let Some(f) = this.model.load_activity() {
-                    this.send(f);
-                }
-                this.show_side(Screen::Activity, cx);
+                this.open_activity(cx);
                 cx.notify();
             }),
         );
