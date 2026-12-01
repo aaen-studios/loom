@@ -37,7 +37,7 @@ module server.catalog
 import std.json.{Json, parse}
 import std.url.{Url}
 import shared.badge
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, merge, str_at}
 
 pub const CATEGORIES: [str; 7] = ["Work", "Code", "Mail & calendar", "Files", "Money", "Home", "Fun"]
 
@@ -407,15 +407,20 @@ const DATA: str = #"
         "website": "https://composio.dev",
         "logo": "composio.svg",
         "server": "composio",
-        "url": "{address}",
-        "fields": [{"name": "address", "label": "MCP address", "placeholder": "https://backend.composio.dev/v3/mcp/…", "kind": "url"}],
-        "hosts": ["composio.dev", "rube.app"],
-        "sign_in": "secret",
-        "secrets": [{"name": "COMPOSIO_API_KEY", "label": "API key", "placeholder": "ak_…", "in": "header", "key": "x-api-key", "optional": true}],
-        "note": "Leave the key empty for a rube.app address, which signs in instead.",
+        "url": "https://connect.composio.dev/mcp",
+        "sign_in": "oauth",
+        "own": {
+          "url": "{address}",
+          "fields": [{"name": "address", "label": "MCP address", "placeholder": "https://backend.composio.dev/v3/mcp/…", "kind": "url"}],
+          "hosts": ["composio.dev", "rube.app"],
+          "sign_in": "secret",
+          "secrets": [{"name": "COMPOSIO_API_KEY", "label": "API key", "placeholder": "ak_…", "in": "header", "key": "x-api-key", "optional": true}],
+          "note": "Your Composio server's MCP address and its API key, from Composio's dashboard."
+        },
+        "apps": [["gmail", "Gmail"], ["outlook", "Outlook"], ["googlecalendar", "Google Calendar"], ["slack", "Slack"], ["github", "GitHub"], ["notion", "Notion"], ["googledrive", "Google Drive"], ["discord", "Discord"]],
         "reads": ["COMPOSIO_SEARCH_TOOLS"],
         "changes": ["COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_MANAGE_CONNECTIONS", "COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"],
-        "tools_from": "https://docs.composio.dev/docs/mcp-quickstart",
+        "tools_from": "https://docs.composio.dev/toolkits/meta-tools/manage_connections",
         "tools_checked": false
       },
       {
@@ -705,7 +710,9 @@ pub fn matches(entry: Json, server: Json) -> bool {
 // The `{field}` values that would make `entry`'s address `url`, for an entry
 // whose address is made of its fields, such as T3 Code's `{address}/mcp`: an
 // object by field name, or none when `url` hasn't that shape.
-pub fn fields_of(entry: Json, url: String) -> Json? {
+pub fn fields_of(asked: Json, url: String) -> Json? {
+    // An entry with a server of the person's own (Composio's) has its shape there.
+    let entry = own_of(asked.copy()) ?? asked.copy()
     let template = str_at(entry.copy(), "url") else return none
     if list(at(entry.copy(), "fields")).is_empty() { return none }
     if not at_hosts(entry.copy(), url.copy()) { return none }
@@ -764,11 +771,38 @@ pub fn recognised(entry: Json, resource_name: String, tools: List<String>) -> bo
 // `entry`'s with fields, by its shape: its address fits the entry's, and
 // recognised says so of it, or, for an entry that names its hosts (Composio's
 // backend.composio.dev and rube.app), it's at one of them, which says so alone.
-pub fn matches_by_shape(entry: Json, server: Json, resource_name: String, tools: List<String>) -> bool {
+pub fn matches_by_shape(given: Json, server: Json, resource_name: String, tools: List<String>) -> bool {
     let address = str_at(server, "url") else return false
-    if fields_of(entry.copy(), address) == none { return false }
+    if fields_of(given.copy(), address) == none { return false }
+    let entry = own_of(given.copy()) ?? given.copy()
     if not names(at(entry.copy(), "hosts")).is_empty() { return true }
     return recognised(entry, resource_name, tools)
+}
+
+/// The entry as it's connected to a server of the person's own, for one that
+/// offers that beside its own sign-in (Composio's `own`: its address and key);
+/// none for the rest.
+pub fn own_of(entry: Json) -> Json? {
+    let mine = at(entry.copy(), "own")
+    if mine == Json.Null { return none }
+    var out = Obj.new()
+    if let Json.Object(m) = entry {
+        for (k, v) in m {
+            if k != "own" { out.m.insert(k.copy(), v.copy()) }
+        }
+    }
+    return some(merge(out.done(), mine))
+}
+
+/// The apps an entry links through its own connect flow (Composio's), each its
+/// toolkit and its name.
+pub fn apps_of(entry: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    for a in list(at(entry, "apps")) {
+        let pair = list(a)
+        if pair.len() == 2 { out.push((pair[0].as_str() ?? String(), pair[1].as_str() ?? String())) }
+    }
+    return out
 }
 
 // An entry as catalog.list gives it, with `have`, the names of the person's
@@ -825,8 +859,17 @@ pub fn listed(entry: Json, have: List<String>, servers: List<String>, icons: (St
     o = o.j("servers", Json.Array(on)).b("connected", not servers.is_empty())
     // One whose fields make its address, such as T3 Code's, can be connected
     // once for each: the person's T3 on each of their computers.
-    if not list(at(e, "fields")).is_empty() { o = o.b("several", true) }
+    if not list(at(e.copy(), "fields")).is_empty() { o = o.b("several", true) }
     if connecting != Json.Null { o = o.j("connecting", connecting) }
+    // A server of the person's own instead, under "Use your own…": its address,
+    // fields, secrets and note, as an entry's are given.
+    if let v = own_of(e.copy()) {
+        let l = listed(v, have.copy(), List<String>(), (String(), String()), Json.Null)
+        o = o.j("own", Obj.new().maybe("url", str_at(l.copy(), "url")).j("fields", at(l.copy(), "fields")).j("secrets", at(l.copy(), "secrets")).s("sign_in", str_at(l.copy(), "sign_in") ?? String()).maybe("note", str_at(l, "note")).done())
+    }
+    var apps = List<Json>()
+    for (toolkit, name) in apps_of(e) { apps.push(Obj.new().s("toolkit", toolkit).s("name", name).done()) }
+    if not apps.is_empty() { o = o.j("apps", Json.Array(apps)) }
     return o.done()
 }
 
@@ -1037,12 +1080,17 @@ fn knows_composio_by_its_host() {
         assert(not matches(e.copy(), backend.copy()) and not matches_by_shape(e.copy(), backend.copy(), String(), List<String>()))
         assert(not matches_by_shape(e, rube.copy(), String(), List<String>()))
     }
-    // Connecting one: the address as it's given, with the key as its x-api-key header.
-    let (spec, why) = spec_of(composio.copy(), Obj.new().s("address", String("https://backend.composio.dev/v3/mcp/abc/mcp?user_id=me")).done(), String())
+    // By default it's Composio's own address, signed in to in the browser.
+    let (plain_spec, plain_why) = spec_of(composio.copy(), Obj.new().done(), String())
+    assert(plain_why.len() == 0 and str_at(plain_spec, "url") == some(String("https://connect.composio.dev/mcp")))
+    assert(str_at(composio.copy(), "sign_in") == some(String("oauth")))
+    // Your own server: the address as it's given, with the key as its x-api-key header.
+    let mine = own_of(composio)!
+    let (spec, why) = spec_of(mine.copy(), Obj.new().s("address", String("https://backend.composio.dev/v3/mcp/abc/mcp?user_id=me")).done(), String())
     assert(why.len() == 0 and "{spec}" == #"{"name":"composio","url":"https://backend.composio.dev/v3/mcp/abc/mcp?user_id=me","headers":{"x-api-key":{"secret":"COMPOSIO_API_KEY"}}}"#)
     assert("{without_secrets(spec, [String("COMPOSIO_API_KEY")])}" == #"{"name":"composio","url":"https://backend.composio.dev/v3/mcp/abc/mcp?user_id=me","headers":{}}"#)
-    let (_, elsewhere) = spec_of(composio.copy(), Obj.new().s("address", String("https://mcp.example.com/mcp")).done(), String())
+    let (_, elsewhere) = spec_of(mine.copy(), Obj.new().s("address", String("https://mcp.example.com/mcp")).done(), String())
     assert(elsewhere == "MCP address is an address at composio.dev or rube.app.")
-    let (_, plain) = spec_of(composio, Obj.new().s("address", String("http://rube.app/mcp")).done(), String())
+    let (_, plain) = spec_of(mine, Obj.new().s("address", String("http://rube.app/mcp")).done(), String())
     assert(plain == "MCP address is an address starting with https://.")
 }
