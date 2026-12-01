@@ -14066,10 +14066,10 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx,
             );
             picks.push(self.field("Permission", modes));
-            let default_busy = if self.model.defaults.busy == "steer" {
-                "steer"
-            } else {
+            let default_busy = if self.model.defaults.busy == "queue" {
                 "queue"
+            } else {
+                "steer"
             };
             let agent_id = a.id.clone();
             let busy = self.choices(

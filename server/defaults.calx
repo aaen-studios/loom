@@ -29,7 +29,7 @@ const FIELDS: str = "brain backup config permission instructions busy router_bra
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("ask")).s("instructions", String()).s("busy", String("queue")).s("router_brain", String()).s("router_model", String("haiku")).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("ask")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -120,7 +120,7 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
     }
     if has(args.copy(), "busy") {
         let v = at(args.copy(), "busy")
-        let busy = text_or(v, "queue") ?? String()
+        let busy = text_or(v, "steer") ?? String()
         if busy != "queue" and busy != "steer" { fail "busy is queue or steer." }
         o.m.insert(String("busy"), Json.Str(busy))
     }
@@ -185,7 +185,7 @@ pub fn busy_of(agent: Json, defaults: Json) -> String {
     if let busy = str_at(agent, "busy") {
         if busy.len() > 0 { return busy }
     }
-    return if str_at(defaults, "busy") == some(String("steer")) { String("steer") } else { String("queue") }
+    return if str_at(defaults, "busy") == some(String("queue")) { String("queue") } else { String("steer") }
 }
 
 // The options an agent's sessions are set to, by id: the default's for its
@@ -212,12 +212,12 @@ pub fn told(defaults: Json) -> String {
 }
 
 @test
-fn blank_defaults_ask_and_queue() {
+fn blank_defaults_ask_and_steer() {
     let b = blank()
     assert(str_at(b.copy(), "permission") == some(String("ask")))
-    assert(str_at(b.copy(), "busy") == some(String("queue")))
-    let f = filled(Obj.new().s("busy", String("steer")).i("permission", 3).done())
-    assert(str_at(f.copy(), "busy") == some(String("steer")))
+    assert(str_at(b.copy(), "busy") == some(String("steer")))
+    let f = filled(Obj.new().s("busy", String("queue")).i("permission", 3).done())
+    assert(str_at(f.copy(), "busy") == some(String("queue")))
     assert(str_at(f.copy(), "permission") == some(String("ask")))
     assert(str_at(f, "instructions") == some(String()))
 }
@@ -234,7 +234,7 @@ fn modes_are_checked() {
 fn putting_changes_only_what_it_names() {
     let first = apply(blank(), Obj.new().s("permission", String("auto")).s("brain", String("claude")).j("config", Obj.new().j("claude", Obj.new().s("model", String("opus")).s("effort", String("high")).done()).done()).done())!
     assert(str_at(first.copy(), "permission") == some(String("auto")))
-    assert(str_at(first.copy(), "busy") == some(String("queue")))
+    assert(str_at(first.copy(), "busy") == some(String("steer")))
     assert("{at(first.copy(), "config")}" == #"{"claude":{"model":"opus","effort":"high"}}"#)
     let second = apply(first.copy(), Obj.new().j("config", Obj.new().j("claude", Obj.new().j("effort", Json.Null).done()).done()).s("busy", String("steer")).done())!
     assert("{at(second.copy(), "config")}" == #"{"claude":{"model":"opus"}}"#)
@@ -266,6 +266,7 @@ fn an_agent_follows_what_it_hasnt_set() {
     assert("{config_of(set, d.copy())}" == #"{"model":"opus","effort":"low"}"#)
     let codex = Obj.new().s("acp_agent", String("codex")).done()
     assert("{config_of(codex.copy(), d.copy())}" == "\{\}")
+    assert(busy_of(Obj.new().done(), blank()) == "steer")
     assert(mode_of(codex, blank()) == "ask")
 }
 

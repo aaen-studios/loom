@@ -710,6 +710,14 @@ impl Store {
         if not run_agents {
             try s.db.execute_script(String("ALTER TABLE runs ADD COLUMN agent TEXT NOT NULL DEFAULT ''; UPDATE runs SET agent = COALESCE((SELECT c.agent FROM conversations c WHERE c.id = runs.conversation), ''); UPDATE runs SET agent = COALESCE((SELECT json_extract(m.json, '$.agent') FROM messages m WHERE m.user = runs.user AND m.conversation = runs.conversation AND json_extract(m.json, '$.run') = runs.id), '') WHERE agent = '' AND conversation IN (SELECT conversation FROM rooms);"))
         }
+        // A message to a busy agent steers by default since 0.5.9 (PLAN.md, "Work that
+        // waits its turn"). Defaults kept before then say queue only because it was the
+        // default, which they kept with whatever the person did change, so they move to
+        // steer once; a queue put after this stays.
+        if try s.meta("busy_steers") == none {
+            try s.db.execute_script(String("UPDATE defaults SET json = json_set(json, '$.busy', 'steer') WHERE json_extract(json, '$.busy') = 'queue';"))
+            try s.set_meta("busy_steers", String("1"))
+        }
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS proposals_by_message ON proposals (user, message) WHERE message != '';"))
         // What prune_rows looks for, by age.
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS runs_by_at ON runs (at); CREATE INDEX IF NOT EXISTS sent_by_at ON sent (at); CREATE INDEX IF NOT EXISTS usage_by_at ON usage (at);"))
@@ -4865,7 +4873,7 @@ fn agent_defaults_are_kept_per_person() {
     assert(int_at(kept.copy(), "revision") == some(2))
     let now_kept = s.defaults(a.id.copy())!
     assert("{now_kept}".contains(#""permission":"auto""#) and "{now_kept}".contains(#""busy":"steer""#) and "{now_kept}".contains("Be brief.") and "{now_kept}".contains(#""by":"a_1""#))
-    assert("{s.defaults(b.id.copy())!}".contains(#""busy":"queue""#))
+    assert("{s.defaults(b.id.copy())!}".contains(#""busy":"steer""#))
 }
 
 @test
