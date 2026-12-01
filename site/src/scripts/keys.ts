@@ -142,6 +142,7 @@ const PATHS: Record<string, string> = {
 	moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
 	sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
 	monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
+	sparkles: '<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.13 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/>',
 };
 
 // The settings popup's pages, as settings.rs lists them, with some of what's on each.
@@ -149,7 +150,7 @@ const PAGES: [string, string, string, string][] = [
 	['About you', 'You', 'user', 'profile name instructions notes import'],
 	['Appearance', 'You', 'palette', 'theme dark light text size font emoji'],
 	['Chat', 'You', 'chat', 'tool calls thoughts context send enter bubbles width'],
-	['App & notifications', 'You', 'bell', 'start login tray notifications sounds quiet hours updates'],
+	['App & notifications', 'You', 'bell', 'start login tray notifications sounds quiet hours updates whats new release notes'],
 	['Voice', 'You', 'mic', 'dictation dictate microphone speech read aloud'],
 	['Defaults', 'Agents', 'sliders', 'every agent brain backup effort permission rules'],
 	['Brains', 'Agents', 'brain', 'models programs claude codex gemini tokens limits'],
@@ -175,6 +176,7 @@ const ACTS: [string, string, string, string][] = [
 	['Dark theme', 'moon', '', 'appearance mode night colours colors'],
 	['Light theme', 'sun', '', 'appearance mode day colours colors'],
 	['Theme as the system has it', 'monitor', '', 'appearance mode auto colours colors'],
+	["What's new", 'sparkles', '', 'release notes changelog update version'],
 ];
 
 const el = (tag: string, cls: string, text?: string) => {
@@ -278,6 +280,8 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				if (title === 'Keyboard shortcuts') show(ks, true);
 				else if (title === 'Dark theme') document.documentElement.dataset.theme = 'dark';
 				else if (title === 'Light theme') document.documentElement.dataset.theme = 'light';
+				// The app shows the notes in a popup; here, the changelog has them.
+				else if (title === "What's new") window.location.href = '/changelog/';
 			},
 		}));
 	// The messages with every word of what's typed, as messages.search finds them: the words
