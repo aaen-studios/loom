@@ -43,6 +43,15 @@ struct RootView: View {
         } message: { ask in
             Text("\(ask.check.map(String.init).joined(separator: " "))\nOnly if the new device shows the same")
         }
+        // What's new after an update, until it's hidden here or on another device.
+        .sheet(isPresented: whatsNew(model)) { WhatsNewSheet() }
+    }
+
+    /// Whether What's new shows: pulled down, it's hidden as Got it hides it.
+    private func whatsNew(_ model: Model) -> Binding<Bool> {
+        Binding(get: { model.whatsNew.open && !model.whatsNew.showingListed && model.conn != .signedOut }, set: { shown in
+            if !shown, let f = model.hideWhatsNew() { session.send(f) }
+        })
     }
 
     private func askTitle(_ model: Model) -> String {

@@ -93,7 +93,7 @@ fn module_text() -> String ! Error {
 fn main() ! Error {
     let a = args()
     let text = try module_text()
-    if a.len() > 1 and a[1] == "--check" {
+    if a.len() > 0 and a[0] == "--check" {
         let had = try fs.read_text(String(OUT)) ?? String()
         if had != text {
             eprintln("notes: {OUT} isn't what the tags make; run calx scripts/notes.calx")

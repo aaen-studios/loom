@@ -99,10 +99,7 @@ impl Loom {
                                 .line_height(rems(line::BODY))
                                 .text_color(p.ink_2)
                                 .child(KeptText::new(
-                                    SharedString::from(format!(
-                                        "whatsnew-{}-{k}-{j}",
-                                        r.version
-                                    )),
+                                    SharedString::from(format!("whatsnew-{}-{k}-{j}", r.version)),
                                     item.clone(),
                                     |v| v.selectable(true),
                                 )),
@@ -179,14 +176,8 @@ impl Loom {
             .px(px(space::XL))
             .pt(px(space::XL))
             .pb(px(space::S))
-            .child(thread::thread(
-                "whatsnew-thread",
-                model::Mood::Idle,
-                tint,
-                84.0,
-                14.0,
-                None,
-            ))
+            // Slack, drifting a little, as a thread held loosely.
+            .child(thread::span("whatsnew-thread", false, tint, 84.0, 14.0))
             .child(
                 div()
                     .pt(px(space::M))
@@ -201,7 +192,11 @@ impl Loom {
                     .font_family(crate::prefs::mono_font())
                     .text_size(px(size::SMALL))
                     .text_color(p.ink_3)
-                    .child(format!("loom {} · {}", newest.version, release_day(newest.date))),
+                    .child(format!(
+                        "loom {} · {}",
+                        newest.version,
+                        release_day(newest.date)
+                    )),
             );
         let mut list = div()
             .id("whatsnew-list")
@@ -226,7 +221,12 @@ impl Loom {
             let open = wn.is_open(i, &r.version);
             list = list.child(self.release_row(r, open, cx));
             if open {
-                list = list.child(div().pl(px(space::XL)).pb(px(space::M)).child(self.release_notes(r)));
+                list = list.child(
+                    div()
+                        .pl(px(space::L + space::XS))
+                        .pb(px(space::M))
+                        .child(self.release_notes(r)),
+                );
             }
         }
         let changelog = div()

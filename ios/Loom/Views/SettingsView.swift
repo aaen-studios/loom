@@ -153,6 +153,13 @@ struct SettingsView: View {
                         Text("Voice").font(Fonts.body).foregroundStyle(P.ink)
                     }
                 }
+                Section {
+                    NavigationLink {
+                        WhatsNewView()
+                    } label: {
+                        Text("What's new").font(Fonts.body).foregroundStyle(P.ink)
+                    }
+                }
                 Section("Credits") {
                     EmojiCredits()
                 }

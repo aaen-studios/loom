@@ -131,9 +131,7 @@ impl Model {
     /// `whatsnew.hidden`: hidden on one of the person's devices, so it closes here too.
     pub(super) fn whatsnew_hidden(&mut self, f: &Value) {
         let up_to = numbers(&s(f, "version"));
-        self.whatsnew
-            .unseen
-            .retain(|r| numbers(&r.version) > up_to);
+        self.whatsnew.unseen.retain(|r| numbers(&r.version) > up_to);
         if self.whatsnew.unseen.is_empty() && !self.whatsnew.showing_listed {
             self.whatsnew.open = false;
         }
