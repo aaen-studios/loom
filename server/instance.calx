@@ -69,6 +69,7 @@ import server.t3ws
 import server.t3find
 import server.acta_panels
 import server.links
+import server.servermark
 import server.oauth
 import server.move
 import server.noise
@@ -779,6 +780,10 @@ pub struct Instance {
     link_done: Receiver<links.Done>
     link_pages: Map<String, Json>    // each page looked up since the instance started -> {title, site}
     site_icons: Map<String, List<u8>>    // each site's icon, as a PNG, or empty when it has none
+    mark_to: Sender<servermark.Job>    // the thread that finds a server's mark (server/servermark.calx)
+    mark_done: Receiver<servermark.Done>
+    marks_found: Map<String, String>    // each address looked at since the instance started -> its mark, or ""
+    mark_waits: Map<String, List<String>>    // an address being looked at -> what waits on it: "server:USER/NAME" or "add:CALL"
     link_waiting: Map<String, List<(String, String)>>    // a page being looked up -> each (user, message) to give it to
     link_pictures: Map<String, List<u8>>    // each page's preview picture, made small, or empty when it has none: only for a page pasted in the composer
     view_pictures: Map<String, Json>    // the pictures views showed by address, as each person's files, by "user url": {file, iw, ih}
@@ -824,6 +829,7 @@ pub struct Instance {
     connects: LinkedMap<String, Connect>    // user/server -> a server being connected from the catalog
     spool_asks: Map<String, SpoolAsk>    // user/server -> the spool_connect card a connect under way follows
     composio_asks: Map<String, ComposioAsk>
+    composio_apps: Map<String, Json>    // "USER/SERVER" -> its Composio apps as Spools' pane last heard them
     signed_waits: Map<String, SignedWait>    // user/server -> the mcp.signed_in waiting on its test
     mcp_registry_at: String    // the MCP Registry's address
     pool_to: Sender<pools.Job>    // the thread that reads usage pools
@@ -1126,6 +1132,8 @@ struct T3FindWait {
 const T3_FOUND_MS: i64 = 60000
 // A T3's computers this old are asked for again.
 const T3_MACHINES_MS: i64 = 600000
+// How long a server whose mark wasn't found waits before it's looked for again (PLAN.md, "A mark for every server").
+const MARK_AGAIN_MS: i64 = 604800000
 
 fn t3_finds() -> T3Finds {
     let (to, done) = t3find.start()
@@ -3205,6 +3213,7 @@ impl Instance {
         let (install_to, install_done) = installer.start()
         let (mcp_test_to, mcp_test_done) = mcptest.start()
         let (link_to, link_done) = links.start()
+        let (mark_to, mark_done) = servermark.start()
         let (call_to, call_done) = mcpcall.start()
         let (oauth_to, oauth_done) = oauth.start()
         let (mcp_registry_to, mcp_registry_done) = mcpregistry.start()
@@ -3224,7 +3233,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4513,6 +4522,12 @@ impl Instance {
                 match i.login_said_one(s) {
                     ok => {},
                     err(e) => eprintln("loom: a brain signing in: {e}"),
+                }
+            }
+            while let d = i.mark_done.next() {
+                match i.mark_found(d) {
+                    ok => {},
+                    err(e) => eprintln("loom: a server's mark: {e}"),
                 }
             }
             while let d = i.pool_done.next() {
@@ -6773,7 +6788,9 @@ impl Instance {
         // Its tools may say which of the catalog's entries it is.
         try i.note_catalog(t.user.copy(), t.server.copy())
         // Its icons first, so a card that shows it ready has them.
+        let picture = if d.icon.light.len() > 0 { d.icon.light.copy() } else { d.icon.dark.copy() }
         try i.took_icons(t.user.copy(), t.server.copy(), d.icon)
+        try i.mark_for(t.user.copy(), t.server.copy(), picture)
         var names = List<Json>()
         for n in d.tools { names.push(Json.Str(n.copy())) }
         var value = Obj.new().j("tools", Json.Array(names))
@@ -6820,6 +6837,106 @@ impl Instance {
         let sha = bytes.hex(sha256(png.copy()))
         _ = try i.keep_file(user, sha.copy(), "{server}.png", String("image/png"), png)
         return sha
+    }
+
+    // --- A mark for every server (PLAN.md, "A mark for every server") ---
+
+    // The mark found for the person's server `name` at `address`, one-colour
+    // SVG: kept with the server, else found for its address since the
+    // instance started. None when none was found, or it wasn't looked for.
+    fn found_mark(i: Instance, user: String, name: String, address: String) -> String? {
+        if let ok(some(text)) = i.store.meta("mcp_mark/{user}/{name}") {
+            let svg = match parse(text) {
+                ok(j) => str_at(j, "svg") ?? String(),
+                err(_) => String(),
+            }
+            if svg.len() > 0 { return some(svg) }
+        }
+        if address.len() == 0 { return none }
+        if let svg = i.marks_found.find(address) {
+            if svg.len() > 0 { return some(svg.copy()) }
+        }
+        return none
+    }
+
+    // Looks for a mark for the person's server `name` when it has none of
+    // Spools' and none was looked for in the last week: from `picture`, its
+    // own icon (or empty), else its site.
+    fn mark_for(i: mut Instance, user: String, name: String, picture: List<u8>) ! Error {
+        let server = try i.store.mcp_server(user.copy(), name.copy()) else return
+        let from = try i.catalog_of(user.copy(), server.copy())
+        let (known, _) = catalog.server_mark(catalog.find(from) ?? Json.Null, server.copy())
+        if known != none { return }
+        if let text = try i.store.meta("mcp_mark/{user}/{name}") {
+            let at_ms = match parse(text) {
+                ok(j) => int_at(j, "at") ?? 0,
+                err(_) => 0,
+            }
+            if now() - at_ms < MARK_AGAIN_MS { return }
+        }
+        let address = str_at(server, "url") ?? String()
+        if address.len() == 0 and picture.len() == 0 { return }
+        i.ask_mark(address, picture, "server:{user}/{name}")
+    }
+
+    // The marks of the person's servers that were never looked for, looked
+    // for: servers kept before marks were.
+    fn marks_missing(i: mut Instance, user: String) ! Error {
+        for s in try i.store.mcp_servers(user.copy()) {
+            let name = str_at(s.copy(), "name") ?? String()
+            if str_at(s, "url") == none { continue }
+            if try i.store.meta("mcp_mark/{user}/{name}") != none { continue }
+            try i.mark_for(user.copy(), name, List<u8>())
+        }
+    }
+
+    // Has the mark thread look at `address` (with `picture`, the server's own
+    // icon), once at a time for each, and `waiting` told what it found. An
+    // address looked at already is answered at once, unless a picture is
+    // given now.
+    fn ask_mark(i: mut Instance, address: String, picture: List<u8>, waiting: String) {
+        let key = if address.len() > 0 and picture.len() == 0 { address.copy() } else { "{waiting}#{address}" }
+        if picture.len() == 0 {
+            var had: String? = none
+            if let m = i.marks_found.find(key.copy()) { had = some(m.copy()) }
+            if let m = had {
+                match i.mark_came(waiting, m) {
+                    ok => {},
+                    err(e) => eprintln("loom: a server's mark: {e}"),
+                }
+                return
+            }
+        }
+        if let w = mut i.mark_waits.find(key.copy()) {
+            if not w.contains(waiting.copy()) { w.push(waiting.copy()) }
+            return
+        }
+        i.mark_waits.insert(key.copy(), [waiting.copy()].to_list())
+        i.mark_to.send(servermark.Job { key: key, address: address.copy(), icon: picture.copy() })
+    }
+
+    // What the mark thread found for a key: kept for its address, and given to
+    // what waits on it.
+    fn mark_found(i: mut Instance, d: servermark.Done) ! Error {
+        if not d.key.contains("#") { i.marks_found.insert(d.key.copy(), d.mark.copy()) }
+        let waits = i.mark_waits.remove(d.key) ?? List<String>()
+        for w in waits { try i.mark_came(w.copy(), d.mark.copy()) }
+    }
+
+    // A mark (or "" for none) given to what waited on it: kept with the
+    // person's server, or drawn on a proposal's card.
+    fn mark_came(i: mut Instance, waiting: String, mark: String) ! Error {
+        if waiting.starts_with("server:") {
+            let rest = waiting[7..].copy()
+            let cut = rest.find("/") else return
+            let user = rest[..cut].copy()
+            let name = rest[cut + 1..].copy()
+            if try i.store.mcp_server(user.copy(), name.copy()) == none { return }
+            try i.store.set_meta("mcp_mark/{user}/{name}", "{Obj.new().s("svg", mark).i("at", now()).done()}")
+        } else if waiting.starts_with("add:") {
+            let call = waiting[4..].copy()
+            if mark.len() > 0 and i.mcp_adds.contains(call.copy()) { _ = try i.show_mcp_add(call) }
+        }
     }
 
     // --- Signing in to MCP servers (PLAN.md, "Signing in to MCP servers") ---
@@ -6891,7 +7008,12 @@ impl Instance {
             let from = try i.catalog_of(user.copy(), s.copy())
             let (icon, dark) = i.icon_of(user.copy(), name.copy())
             // Its mark, one colour: its entry's, or the one loom knows it by.
-            let (mark, file) = catalog.server_mark(catalog.find(from.copy()) ?? Json.Null, s)
+            let (known, file) = catalog.server_mark(catalog.find(from.copy()) ?? Json.Null, s.copy())
+            // Else the one found for it (A mark for every server).
+            let mark = match known {
+                some(m) => some(m),
+                none => i.found_mark(user.copy(), name.copy(), str_at(s, "url") ?? String()),
+            }
             shown = merge(shown, server_status(signed, try i.tested_of(user.copy(), name.copy())))
             let machines = i.t3_machines(user.copy(), name.copy())
             if machines != Json.Null { shown = merge(shown, Obj.new().j("machines", machines).done()) }
@@ -6940,8 +7062,13 @@ impl Instance {
             ok(f) => f,
             err(_) => String(),
         }
-        let (mark, _) = catalog.server_mark(catalog.find(from) ?? Json.Null, server.copy())
-        var address = str_at(server.copy(), "url") ?? String()
+        let (known, _) = catalog.server_mark(catalog.find(from) ?? Json.Null, server.copy())
+        let at_url = str_at(server.copy(), "url") ?? String()
+        let mark = match known {
+            some(m) => some(m),
+            none => i.found_mark(user.copy(), str_at(server.copy(), "name") ?? String(), at_url.copy()),
+        }
+        var address = at_url
         if address.len() == 0 {
             var line: List<String> = [str_at(server.copy(), "command") ?? String()]
             for a in catalog.list(at(server, "args")) { line.push(a.as_str() ?? String()) }
@@ -13644,6 +13771,14 @@ impl Instance {
             _ = i.mcp_adds.remove(call)
             return some(tool_error(String("The reply ended before the card could go in it.")))
         }
+        // A server that isn't one of Spools': its mark looked for, and drawn
+        // on its card when it comes, before Add if it's quick.
+        var proposed: (String, Json)? = none
+        if let a = i.mcp_adds.find(call.copy()) { proposed = some((a.user.copy(), a.spec.copy())) }
+        if let (who, given) = proposed {
+            let address = str_at(given.copy(), "url") ?? String()
+            if address.len() > 0 and str_at(i.server_look(who, given), "icon_svg") == none { i.ask_mark(address, List<u8>(), "add:{call}") }
+        }
         i.hold_call(call, req)
         return none
     }
@@ -14584,7 +14719,14 @@ impl Instance {
             for (_, c) in i.connects {
                 if c.user == user and c.entry == id { connecting = c.json() }
             }
-            out.push(catalog.listed(e.copy(), have.copy(), servers, own_icons, connecting))
+            // Composio's apps, as Spools' pane last heard them from the person's server.
+            var heard = Json.Null
+            for name in servers.copy() {
+                if let a = i.composio_apps.find("{user}/{name}") { heard = a.copy() }
+            }
+            var shown = catalog.listed(e.copy(), have.copy(), servers, own_icons, connecting)
+            if heard != Json.Null { shown = merge(shown, Obj.new().j("apps", composio.merged(at(shown.copy(), "apps"), catalog.list(heard))).done()) }
+            out.push(shown)
         }
         return out
     }
@@ -14762,9 +14904,14 @@ impl Instance {
         var out = List<Json>()
         for e in entries {
             let server = str_at(e.copy(), "server") ?? String()
-            let light = try i.keep_icon(user.copy(), server.copy(), bytes.from_base64(str_at(e.copy(), "icon_png") ?? String()) ?? List<u8>())
+            let png = bytes.from_base64(str_at(e.copy(), "icon_png") ?? String()) ?? List<u8>()
+            // With no SVG, its picture's shape as its mark (A mark for every server).
+            let outline = if str_at(e.copy(), "icon_svg") == none and png.len() > 0 { servermark.of_picture(png.copy()) } else { none }
+            let light = try i.keep_icon(user.copy(), server.copy(), png)
             let dark = try i.keep_icon(user.copy(), server, bytes.from_base64(str_at(e.copy(), "icon_png_dark") ?? String()) ?? List<u8>())
-            out.push(if light.len() > 0 { merge(e.copy(), Obj.new().s("icon", light).s("icon_dark", dark).done()) } else { e.copy() })
+            var with = if light.len() > 0 { merge(e.copy(), Obj.new().s("icon", light).s("icon_dark", dark).done()) } else { e.copy() }
+            if let m = outline { with = merge(with, Obj.new().s("icon_svg", m).done()) }
+            out.push(with)
         }
         return out
     }
@@ -21209,7 +21356,8 @@ impl Instance {
             if a.asking { return }
             a.asking = true
         } else {
-            let (shown, conversation) = try i.spool_card_of(user.copy(), message.copy(), card.copy())
+            // Spools' pane asks with no message, by the server, and has no agent to wake.
+            let (shown, conversation) = if message.len() > 0 { try i.spool_card_of(user.copy(), message.copy(), card.copy()) } else { (Json.Null, String()) }
             i.composio_asks.insert(key.copy(), ComposioAsk { user: user.copy(), server: server.copy(), message: message.copy(), card: card.copy(), agent: str_at(shown, "agent") ?? String(), conversation: conversation, toolkits: toolkits.copy(), told: List<String>(), until: now() + composio.WAIT_MS, next_at: 0, asking: true, waiters: List<(String, Waiter)>() })
         }
         var asked = List<String>()
@@ -21273,7 +21421,16 @@ impl Instance {
         for app in catalog.list(at(shown.copy(), "apps")) {
             if str_at(app.copy(), "status") == some(String("linked")) { told.push(str_at(app, "toolkit") ?? String()) }
         }
-        let apps = composio.merged(at(shown, "apps"), came.copy())
+        var before = at(shown, "apps")
+        if message.len() == 0 {
+            if let had = i.composio_apps.find("{user}/{card}") { before = had.copy() }
+        }
+        let apps = composio.merged(before, came.copy())
+        // Spools' pane: kept for catalog.list, and told to the person's devices.
+        if message.len() == 0 {
+            i.composio_apps.insert("{user}/{card}", apps.copy())
+            i.publish(user.copy(), Obj.new().s("t", String("apps")).s("server", card.copy()).j("apps", apps.copy()).s("said", if failed.len() > 0 { "Composio didn't answer: {failed}" } else { String() }).done())
+        }
         try i.spool_card_to(user.copy(), message.copy(), card.copy(), Obj.new().j("apps", apps.copy()).s("said", if failed.len() > 0 { "Composio didn't answer: {failed}" } else { String() }).done())
         // The apps still being linked are asked about again; the rest are done.
         var linking = List<String>()
@@ -21365,6 +21522,38 @@ impl Instance {
         try i.composio_ask(user.copy(), server, message.copy(), card_id.copy(), asked)
         let key = "{user}\n{message}\n{card_id}"
         if let a = mut i.composio_asks.find(key) {
+            a.waiters.push((toolkit, w.copy()))
+            return
+        }
+        i.answer_cmd(w, Answer.Refused(String("sign_in_needed"), String("Composio needs you to sign in again.")))
+    }
+
+    // catalog.app: Connect for one of Composio's apps on Spools' pane, for the
+    // person's server `server`: answered as spool.app is, with the app's link
+    // once Composio gives it; how its apps stand after comes as `apps` frames.
+    fn catalog_app(i: mut Instance, w: Waiter, user: String, args: Json) ! Error {
+        let server = str_at(args.copy(), "server") ?? String()
+        let toolkit = (str_at(args, "toolkit") ?? String()).trim().copy()
+        if not composio.good_toolkit(toolkit.copy()) {
+            i.answer_cmd(w, Answer.Refused(String("bad_request"), String("toolkit is a Composio app's id, such as gmail.")))
+            return
+        }
+        let spec = try i.store.mcp_server(user.copy(), server.copy()) else {
+            i.answer_cmd(w, Answer.Refused(String("not_found"), "There's no MCP server {server}."))
+            return
+        }
+        if catalog.apps_of(catalog.find(try i.catalog_of(user.copy(), spec)) ?? Json.Null).is_empty() {
+            i.answer_cmd(w, Answer.Refused(String("bad_request"), "{server} links no apps."))
+            return
+        }
+        if i.callable(user.copy(), server.copy()) == none {
+            i.answer_cmd(w, Answer.Refused(String("sign_in_needed"), "{server} needs you to sign in again."))
+            return
+        }
+        var asked = List<String>()
+        asked.push(toolkit.copy())
+        try i.composio_ask(user.copy(), server.copy(), String(), server.copy(), asked)
+        if let a = mut i.composio_asks.find("{user}\n\n{server}") {
             a.waiters.push((toolkit, w.copy()))
             return
         }
@@ -21849,6 +22038,11 @@ impl Instance {
         // app's link once Composio gives it.
         if name == "spool.app" {
             try i.spool_app(Waiter { socket: some(s), id: id }, user, args)
+            return
+        }
+        // Connect for one of Composio's apps on Spools' pane.
+        if name == "catalog.app" {
+            try i.catalog_app(Waiter { socket: some(s), id: id }, user, args)
             return
         }
         if name == "spool.tidy" {
@@ -23394,6 +23588,8 @@ impl Instance {
         }
         if name.starts_with("secret.") { return try i.secret_command(user, device, name, args) }
         if name == "mcp.list" {
+            // Servers kept before marks were have theirs looked for: the next mcp.list has them.
+            try i.marks_missing(user.copy())
             // A T3's computers, looked up again after ten minutes, come in the next mcp.list.
             for s in i.t3_servers(user.copy()) {
                 var at_ms: i64 = 0

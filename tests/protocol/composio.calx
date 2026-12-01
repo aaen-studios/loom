@@ -158,6 +158,23 @@ fn run(i: Instance, fake: String) ! Error {
     let refused = reply_text(try say(mut app, chat.copy(), "m_3", "/mcpkeep run_command {Obj.new().s("name", String("spool.app")).j("args", Obj.new().s("message", message.copy()).s("card", card_id.copy()).s("toolkit", String("slack")).done()).done()}"))
     try check(refused.contains("run_command failed"), "an agent can't press Connect itself")
 
+    // --- Spools' pane links an app with no card (catalog.app) ---
+    let notion = try app.cmd("q_14", "catalog.app", Obj.new().s("server", String("composio")).s("toolkit", String("notion")).done())
+    try check(str_at(at(notion, "value"), "link") == some(String("https://connect.composio.dev/link/ln_notion")), "Connect on Spools' pane answers with the app's link")
+    var pane = String()
+    for _ in 0..8 {
+        let f = try app.until("apps", "", 20000)
+        pane = "{at(f, "apps")}"
+        if pane.contains(#""toolkit":"notion","status":"linked""#) { break }
+    }
+    try check(pane.contains(#""toolkit":"notion","status":"linked""#), "an apps frame tells the person's devices once it's linked")
+    var entry_apps = String()
+    for e in items(at(at(try app.cmd("q_15", "catalog.list", Obj.new().done()), "value"), "entries")) {
+        if str_at(e.copy(), "id") == some(String("composio")) { entry_apps = "{at(e, "apps")}" }
+    }
+    try check(entry_apps.contains(#""toolkit":"notion","name":"Notion","status":"linked""#), "and catalog.list has Composio's apps with how each stands")
+    try check(code_of(try app.cmd("q_16", "catalog.app", Obj.new().s("server", String("composio")).s("toolkit", String("Not One")).done())) == "bad_request", "a toolkit that isn't one is refused")
+
     // --- Remove what's left over ---
     let tidied = try app.cmd("q_12", "spool.tidy", Obj.new().s("message", message.copy()).s("card", card_id).done())
     try check("{at(tidied, "value")}" == #"{"servers":["composio-old"],"secrets":["COMPOSIO_API_KEY"]}"#, "Remove deletes the old server and its key")

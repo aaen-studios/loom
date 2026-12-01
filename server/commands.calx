@@ -234,7 +234,7 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "mcp.agents", "spool.connect", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "queue.steer", "proposal.keep", "proposal.ask"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "queue.steer", "proposal.keep", "proposal.ask"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {

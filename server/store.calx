@@ -2297,6 +2297,7 @@ impl Store {
     }
 
     pub fn delete_mcp_server(self, user: String, name: String) -> bool ! Error {
+        try self.delete_meta("mcp_mark/{user}/{name}")
         _ = try self.db.execute(String("DELETE FROM mcp_icons WHERE user = ? AND name = ?"), [t(user.copy()), t(name.copy())])
         return try self.db.execute(String("DELETE FROM mcp_servers WHERE user = ? AND name = ?"), [t(user), t(name)]) > 0
     }
@@ -2310,6 +2311,10 @@ impl Store {
 
     // A renamed MCP server's icons, kept by its new name.
     pub fn rename_mcp_icon(self, user: String, was: String, name: String) ! Error {
+        if let mark = try self.meta("mcp_mark/{user}/{was}") {
+            try self.set_meta("mcp_mark/{user}/{name}", mark)
+            try self.delete_meta("mcp_mark/{user}/{was}")
+        }
         _ = try self.db.execute(String("DELETE FROM mcp_icons WHERE user = ? AND name = ?"), [t(user.copy()), t(name.copy())])
         _ = try self.db.execute(String("UPDATE mcp_icons SET name = ? WHERE user = ? AND name = ?"), [t(name), t(user), t(was)])
     }

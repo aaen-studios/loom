@@ -1,0 +1,336 @@
+module server.servermark
+
+// A mark for a server that isn't one of Spools' (PLAN.md, "A mark for every
+// server"): one colour, as Spools' marks are, so a server added by hand or by
+// an agent shows on its card, its tile and its Installed row in the same black
+// and white. It comes from the server's own icon (`serverInfo.icons`, which
+// the instance already keeps as a picture), else its site's: the page at its
+// address's host, then at the host above it (`mcp.posthog.com`, then
+// `posthog.com`), an SVG icon first, made one colour (`catalog.mono`), else a
+// picture icon, then `/favicon.ico`. A picture becomes its shape alone, as an
+// SVG path in currentColor, from its transparency, or from how far each pixel
+// is from the colour its corners share; one whose shape is a solid block,
+// such as a photo or a filled square, gives none, and the server keeps its
+// initial. Fetched on a thread of its own, each with a cap on its size and
+// its time, only from public https hosts.
+import std.html.{start_tags}
+import std.http.{Header, get}
+import std.image.{Color, Image, Kind, decode_ico}
+import std.thread.{Task}
+import std.url.{Url}
+import server.catalog
+import server.links
+
+// The side of the grid a picture's shape is read on.
+const GRID: usize = 32
+// The most a page, an SVG and a picture may be, in bytes.
+const PAGE_MOST: usize = 524288
+const SVG_MOST: usize = 65536
+const PICTURE_MOST: usize = 262144
+const WAIT_MS: u32 = 5000
+// How much of the grid a shape may cover and still read as one, in pixels.
+const LEAST: usize = 24
+const MOST_COVER: usize = 860
+
+/// The pages a server's site icon may be named on: its address's host, then
+/// the host above it, each `https://host/`, public hosts only.
+pub fn pages_for(address: String) -> List<String> {
+    var out = List<String>()
+    let host = catalog.host_of(address)
+    // Only a public name: never an address, nor the host above one.
+    if host.len() == 0 or not links.lookable("https://{host}/") { return out }
+    var hosts = List<String>()
+    hosts.push(host.copy())
+    let parts = host.split(".")
+    if parts.len() >= 3 {
+        var parent = List<String>()
+        for k in 1..parts.len() { parent.push(parts[k].copy()) }
+        hosts.push(parent.join("."))
+    }
+    for h in hosts {
+        let page = "https://{h}/"
+        if links.lookable(page.copy()) and not out.contains(page.copy()) { out.push(page) }
+    }
+    return out
+}
+
+/// The SVG icons a page names, best first: a mask icon (made for one colour),
+/// then an icon of type SVG. Each a public https address.
+pub fn svg_icons_of(html: String, page: String) -> List<String> {
+    let base = match Url.parse(page) {
+        ok(x) => x,
+        err(_) => return List<String>(),
+    }
+    var masks = List<String>()
+    var icons = List<String>()
+    for tag in start_tags(html) {
+        if tag.name != "link" { continue }
+        let rel = (tag.get("rel") ?? String()).to_lower_root()
+        if not rel.contains("icon") { continue }
+        let href = (tag.get("href") ?? String()).trim().copy()
+        if href.len() == 0 or href.starts_with("data:") { continue }
+        let kind = (tag.get("type") ?? String()).to_lower_root()
+        let svg = kind.contains("svg") or href.to_lower_root().split("?")[0].ends_with(".svg") or rel.contains("mask-icon")
+        if not svg { continue }
+        let full = match base.join(href) {
+            ok(x) => "{x}",
+            err(_) => continue,
+        }
+        if not links.lookable(full.copy()) { continue }
+        if rel.contains("mask-icon") { masks.push(full) } else { icons.push(full) }
+    }
+    for i in icons { masks.push(i.copy()) }
+    return masks
+}
+
+/// A picture's shape as one-colour SVG, or none when it can't be read or its
+/// shape would be a solid block.
+pub fn of_picture(data: List<u8>) -> String? {
+    let picture = match Image.decode(data.copy()) {
+        ok(p) => p,
+        err(_) => {
+            // An ICO whose images Image.decode doesn't take: its largest.
+            let all = match decode_ico(data) {
+                ok(xs) => xs,
+                err(_) => return none,
+            }
+            var best: Image? = none
+            var side: usize = 0
+            for p in all {
+                if p.width() > side {
+                    side = p.width()
+                    best = some(p.copy())
+                }
+            }
+            let got = best else return none
+            got
+        },
+    }
+    if picture.width() == 0 or picture.height() == 0 { return none }
+    let rgba = picture.to(Kind.Rgba).resize(GRID, GRID)
+    return shape_svg(rgba)
+}
+
+// Whether two colours are near: each channel within `by`.
+fn near(a: Color, b: Color, by: u8) -> bool {
+    let d = |x: u8, y: u8| if x > y { x - y } else { y - x }
+    return d(a.r, b.r) <= by and d(a.g, b.g) <= by and d(a.b, b.b) <= by
+}
+
+// The colour most of a picture's opaque pixels share, when at least one in
+// twelve of them is far from it: a glyph on a filled ground. Otherwise none.
+fn main_colour(p: Image) -> Color? {
+    var counts = Map<u32, usize>()
+    var opaque: usize = 0
+    for y in 0..GRID {
+        for x in 0..GRID {
+            let c = p.get(x, y)
+            if c.a < 128 { continue }
+            opaque += 1
+            let k = (u32(c.r) >> 4) << 8 | (u32(c.g) >> 4) << 4 | (u32(c.b) >> 4)
+            counts.insert(k, (counts.get(k) ?? 0) + 1)
+        }
+    }
+    if opaque == 0 { return none }
+    var best: u32 = 0
+    var most: usize = 0
+    for (k, v) in counts {
+        if v > most {
+            most = v
+            best = k
+        }
+    }
+    let ground = Color.rgb(u8.wrap((best >> 8) * 16 + 8), u8.wrap(((best >> 4) & 15) * 16 + 8), u8.wrap((best & 15) * 16 + 8))
+    var far: usize = 0
+    for y in 0..GRID {
+        for x in 0..GRID {
+            let c = p.get(x, y)
+            if c.a >= 128 and not near(c, ground, 64) { far += 1 }
+        }
+    }
+    if far * 12 < opaque { return none }
+    return some(ground)
+}
+
+/// The shape in a GRID by GRID RGBA picture, as an SVG of one path of rows of
+/// runs, or none for one that's a solid block or next to nothing.
+pub fn shape_svg(p: Image) -> String? {
+    let n = GRID
+    // A pixel is in the shape when it's mostly opaque; with no transparency
+    // around it, when it's far from the colour its four corners share.
+    var clear: usize = 0
+    for y in 0..n {
+        for x in 0..n {
+            if p.get(x, y).a < 128 { clear += 1 }
+        }
+    }
+    let corners = [p.get(0, 0), p.get(n - 1, 0), p.get(0, n - 1), p.get(n - 1, n - 1)]
+    let by_alpha = clear >= 16
+    var by_colour = false
+    if not by_alpha {
+        by_colour = true
+        for c in corners {
+            if not near(c, corners[0], 24) { by_colour = false }
+        }
+        if not by_colour { return none }
+    }
+    // A filled shape with a glyph of another colour on it, such as a disc with
+    // a letter: the glyph is cut out of it, as a one-colour mark draws it.
+    let ground = if by_alpha { main_colour(p.copy()) } else { none }
+    var on = List<bool>()
+    var count: usize = 0
+    for y in 0..n {
+        for x in 0..n {
+            let c = p.get(x, y)
+            var inside = if by_alpha { c.a >= 128 } else { not near(c, corners[0], 48) }
+            if let g = ground {
+                if inside and not near(c, g, 64) { inside = false }
+            }
+            on.push(inside)
+            if inside { count += 1 }
+        }
+    }
+    if count < LEAST or count > MOST_COVER { return none }
+    var path = String()
+    for y in 0..n {
+        var x: usize = 0
+        while x < n {
+            if not on[y * n + x] {
+                x += 1
+                continue
+            }
+            let from = x
+            while x < n and on[y * n + x] { x += 1 }
+            path.push_str("M{from} {y}h{x - from}v1h-{x - from}z")
+        }
+    }
+    return some("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {n} {n}\" fill=\"currentColor\"><path d=\"{path}\"/></svg>")
+}
+
+// The bytes at `url`, at most `most`, or empty.
+fn fetch(url: String, most: usize, accept: str) -> List<u8> {
+    var req = get(url, [Header { name: String("Accept"), value: String(accept) }, Header { name: String("User-Agent"), value: String("Mozilla/5.0 (compatible; loom)") }], WAIT_MS, most)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(_) => return List<u8>(),
+    }
+    if r.status != 200 { return List<u8>() }
+    return r.body
+}
+
+/// The mark for a server at `address`, from `given`, the picture of the icon it
+/// names itself (or empty), else from its site: one-colour SVG, or "".
+pub fn find(address: String, given: List<u8>) -> String {
+    if given.len() > 0 {
+        if let m = of_picture(given) { return m }
+    }
+    for page in pages_for(address) {
+        let body = fetch(page.copy(), PAGE_MOST, "text/html,application/xhtml+xml")
+        let html = String.from_utf8(body) ?? String()
+        for src in svg_icons_of(html.copy(), page.copy()) {
+            let svg = String.from_utf8(fetch(src, SVG_MOST, "image/svg+xml")) ?? String()
+            if let m = catalog.mono(svg) { return m }
+        }
+        for src in links.icons_of(html, page) {
+            let picture = fetch(src, PICTURE_MOST, "image/*")
+            if picture.len() == 0 { continue }
+            if let m = of_picture(picture) { return m }
+        }
+    }
+    return String()
+}
+
+// --- On a thread of its own ---
+
+pub struct Job {
+    pub key: String    // what it's for: "user/server", or a proposal's call
+    pub address: String
+    pub icon: List<u8>    // the server's own icon, as a picture, or empty
+}
+
+pub struct Done {
+    pub key: String
+    pub mark: String    // one-colour SVG, or "" for none found
+}
+
+struct Worker {
+    jobs: Receiver<Job>
+    done: Sender<Done>
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        while let job = w.jobs.wait() {
+            w.done.send(Done { key: job.key.copy(), mark: find(job.address, job.icon) })
+        }
+    }
+}
+
+pub fn start() -> (Sender<Job>, Receiver<Done>) {
+    let jobs = Receiver<Job>()
+    let to = jobs.sender()
+    let done = Receiver<Done>()
+    _ = unsafe { Thread.spawn(Worker { jobs: jobs, done: done.sender() }) }
+    return (to, done)
+}
+
+@test
+fn looks_on_the_servers_host_then_the_one_above() {
+    assert("{pages_for(String("https://mcp.posthog.com/mcp"))}" == "[https://mcp.posthog.com/, https://posthog.com/]")
+    assert("{pages_for(String("https://huggingface.co/mcp?login"))}" == "[https://huggingface.co/]")
+    assert(pages_for(String("http://127.0.0.1:9/mcp")).is_empty())
+    assert(pages_for(String("nonsense")).is_empty())
+}
+
+@test
+fn finds_a_pages_svg_icons_mask_first() {
+    let html = "<head><link rel=icon href=/f.png><link rel=icon type=image/svg+xml href='/f.svg'><link rel=mask-icon href=/m.svg color=#000></head>"
+    assert("{svg_icons_of(String(html), String("https://posthog.com/"))}" == "[https://posthog.com/m.svg, https://posthog.com/f.svg]")
+}
+
+@test
+fn reads_a_pictures_shape_and_passes_over_a_block() {
+    // A dark ring on a clear ground: its shape.
+    var ring = Image.new(GRID, GRID, Kind.Rgba, Color.rgba(0, 0, 0, 0))
+    for y in 0..GRID {
+        for x in 0..GRID {
+            let dx = if x > 16 { x - 16 } else { 16 - x }
+            let dy = if y > 16 { y - 16 } else { 16 - y }
+            let d = dx * dx + dy * dy
+            if d >= 64 and d <= 144 { ring.set(x, y, Color.rgb(200, 30, 30)) }
+        }
+    }
+    let svg = shape_svg(ring.copy())!
+    assert(svg.starts_with("<svg ") and svg.contains("fill=\"currentColor\"") and svg.contains("<path d=\"M"))
+    // Encoded and read back, the same.
+    assert(of_picture(ring.encode_png()) == some(svg))
+    // A filled square, and a photo-like blend of colours, aren't shapes.
+    assert(shape_svg(Image.new(GRID, GRID, Kind.Rgba, Color.rgb(20, 20, 20))) == none)
+    var blend = Image.new(GRID, GRID, Kind.Rgba, Color.rgb(0, 0, 0))
+    for y in 0..GRID {
+        for x in 0..GRID { blend.set(x, y, Color.rgb(u8.wrap(x * 8), u8.wrap(y * 8), 90)) }
+    }
+    assert(shape_svg(blend) == none)
+    // A dark mark on a white ground, with no transparency: its shape, by colour.
+    var ink = Image.new(GRID, GRID, Kind.Rgba, Color.rgb(255, 255, 255))
+    for y in 8usize..24 {
+        for x in 8usize..24 { ink.set(x, y, Color.rgb(10, 10, 10)) }
+    }
+    assert(shape_svg(ink) != none)
+    assert(of_picture([1u8, 2, 3].to_list()) == none)
+    // A filled disc with a light square on it: the square is cut out.
+    var disc = Image.new(GRID, GRID, Kind.Rgba, Color.rgba(0, 0, 0, 0))
+    for y in 0..GRID {
+        for x in 0..GRID {
+            let dx = if x > 16 { x - 16 } else { 16 - x }
+            let dy = if y > 16 { y - 16 } else { 16 - y }
+            if dx * dx + dy * dy <= 196 { disc.set(x, y, Color.rgb(30, 60, 220)) }
+        }
+    }
+    for y in 12usize..20 {
+        for x in 12usize..20 { disc.set(x, y, Color.rgb(255, 255, 255)) }
+    }
+    let cut = shape_svg(disc)!
+    assert(cut.contains("M2 16h10v1h-10zM20 16h"))
+}

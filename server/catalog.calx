@@ -54,6 +54,20 @@ const PLAYWRIGHT: [u8; 4902] = embed("catalog/playwright.svg")
 const COMPOSIO: [u8; 1511] = embed("catalog/composio.svg")
 // Marks of services a draft is sent through (server/drafts.calx), which no entry has.
 const GMAIL: [u8; 328] = embed("catalog/gmail.svg")
+const POSTHOG: [u8; 983] = embed("catalog/posthog.svg")
+const SENTRY: [u8; 674] = embed("catalog/sentry.svg")
+const STRIPE: [u8; 576] = embed("catalog/stripe.svg")
+const SUPABASE: [u8; 289] = embed("catalog/supabase.svg")
+const ATLASSIAN: [u8; 363] = embed("catalog/atlassian.svg")
+const NEON: [u8; 183] = embed("catalog/neon.svg")
+const INTERCOM: [u8; 969] = embed("catalog/intercom.svg")
+const NETLIFY: [u8; 717] = embed("catalog/netlify.svg")
+const CLICKUP: [u8; 327] = embed("catalog/clickup.svg")
+const TODOIST: [u8; 851] = embed("catalog/todoist.svg")
+const HUGGINGFACE: [u8; 3009] = embed("catalog/huggingface.svg")
+const PAYPAL: [u8; 440] = embed("catalog/paypal.svg")
+const SQUARE: [u8; 447] = embed("catalog/square.svg")
+const AIRTABLE: [u8; 638] = embed("catalog/airtable.svg")
 const DISCORD: [u8; 1361] = embed("catalog/discord.svg")
 
 // The marks loom knows a server by when it isn't an entry, or is a registry
@@ -74,6 +88,20 @@ const KNOWN: str = #"
       {"logo": "home-assistant.svg", "names": ["home-assistant", "homeassistant", "hass"], "hosts": ["home-assistant.io", "nabu.casa"]},
       {"logo": "composio.svg", "names": ["composio", "rube"], "hosts": ["composio.dev", "rube.app"]},
       {"logo": "gmail.svg", "names": ["gmail"], "hosts": ["gmail.com"]},
+      {"logo": "posthog.svg", "names": ["posthog"], "hosts": ["posthog.com"]},
+      {"logo": "sentry.svg", "names": ["sentry"], "hosts": ["sentry.dev", "sentry.io"]},
+      {"logo": "stripe.svg", "names": ["stripe"], "hosts": ["stripe.com"]},
+      {"logo": "supabase.svg", "names": ["supabase"], "hosts": ["supabase.com"]},
+      {"logo": "atlassian.svg", "names": ["atlassian", "jira", "confluence"], "hosts": ["atlassian.com", "atlassian.net"]},
+      {"logo": "neon.svg", "names": ["neon"], "hosts": ["neon.tech", "neon.com"]},
+      {"logo": "intercom.svg", "names": ["intercom"], "hosts": ["intercom.com"]},
+      {"logo": "netlify.svg", "names": ["netlify"], "hosts": ["netlify.com", "netlify.app"]},
+      {"logo": "clickup.svg", "names": ["clickup"], "hosts": ["clickup.com"]},
+      {"logo": "todoist.svg", "names": ["todoist"], "hosts": ["todoist.net", "todoist.com"]},
+      {"logo": "huggingface.svg", "names": ["huggingface", "hugging-face", "hf"], "hosts": ["huggingface.co"]},
+      {"logo": "paypal.svg", "names": ["paypal"], "hosts": ["paypal.com"]},
+      {"logo": "square.svg", "names": ["square"], "hosts": ["squareup.com"]},
+      {"logo": "airtable.svg", "names": ["airtable"], "hosts": ["airtable.com"]},
       {"logo": "discord.svg", "names": ["discord"], "hosts": ["discord.com"]}
     ]
     "#
@@ -104,6 +132,34 @@ pub fn logo_svg(name: String) -> String? {
         String.from_utf8(GMAIL[..])
     } else if name == "discord.svg" {
         String.from_utf8(DISCORD[..])
+    } else if name == "posthog.svg" {
+        String.from_utf8(POSTHOG[..])
+    } else if name == "sentry.svg" {
+        String.from_utf8(SENTRY[..])
+    } else if name == "stripe.svg" {
+        String.from_utf8(STRIPE[..])
+    } else if name == "supabase.svg" {
+        String.from_utf8(SUPABASE[..])
+    } else if name == "atlassian.svg" {
+        String.from_utf8(ATLASSIAN[..])
+    } else if name == "neon.svg" {
+        String.from_utf8(NEON[..])
+    } else if name == "intercom.svg" {
+        String.from_utf8(INTERCOM[..])
+    } else if name == "netlify.svg" {
+        String.from_utf8(NETLIFY[..])
+    } else if name == "clickup.svg" {
+        String.from_utf8(CLICKUP[..])
+    } else if name == "todoist.svg" {
+        String.from_utf8(TODOIST[..])
+    } else if name == "huggingface.svg" {
+        String.from_utf8(HUGGINGFACE[..])
+    } else if name == "paypal.svg" {
+        String.from_utf8(PAYPAL[..])
+    } else if name == "square.svg" {
+        String.from_utf8(SQUARE[..])
+    } else if name == "airtable.svg" {
+        String.from_utf8(AIRTABLE[..])
     } else {
         return none
     }
@@ -454,6 +510,230 @@ const DATA: str = #"
         "changes": ["execute"],
         "tools_from": "https://github.com/cloudflare/mcp",
         "tools_checked": true
+      },
+      {
+        "id": "posthog",
+        "name": "PostHog",
+        "category": "Code",
+        "description": "Product analytics, feature flags, experiments and errors in PostHog.",
+        "maker": "PostHog",
+        "website": "https://posthog.com",
+        "logo": "posthog.svg",
+        "server": "posthog",
+        "url": "https://mcp.posthog.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["actions-get-all", "alerts-list", "annotations-list", "billing-usage-get", "apm-trace-get", "anomaly-search"],
+        "changes": ["action-create", "action-update", "action-delete", "alert-create", "annotation-create", "batch-export-create"],
+        "tools_from": "https://posthog.com/docs/model-context-protocol/tools.md",
+        "tools_checked": false
+      },
+      {
+        "id": "sentry",
+        "name": "Sentry",
+        "category": "Code",
+        "description": "Errors, traces, logs and releases in Sentry.",
+        "maker": "Sentry",
+        "website": "https://sentry.io",
+        "logo": "sentry.svg",
+        "server": "sentry",
+        "url": "https://mcp.sentry.dev/mcp",
+        "sign_in": "oauth",
+        "reads": ["whoami", "find_organizations", "find_projects", "find_teams", "find_releases", "search_issues", "search_events", "get_issue_details", "get_trace_details", "search_docs"],
+        "changes": ["update_issue", "create_project", "update_project", "create_team", "create_dsn", "analyze_issue_with_seer"],
+        "tools_from": "https://github.com/getsentry/toolkit/tree/main/packages/mcp-core/src/tools/catalog",
+        "tools_checked": false
+      },
+      {
+        "id": "stripe",
+        "name": "Stripe",
+        "category": "Money",
+        "description": "Customers, payments, invoices and subscriptions in a Stripe account.",
+        "maker": "Stripe",
+        "website": "https://stripe.com",
+        "logo": "stripe.svg",
+        "server": "stripe",
+        "url": "https://mcp.stripe.com",
+        "sign_in": "oauth",
+        "reads": ["get_stripe_account_info", "stripe_api_search", "stripe_api_details", "stripe_api_read", "stripe_analytics", "get_balance_summary", "search_stripe_documentation"],
+        "changes": ["stripe_api_write", "send_money", "transfer_money", "setup_recipient", "convert_currency"],
+        "tools_from": "https://docs.stripe.com/mcp",
+        "tools_checked": true
+      },
+      {
+        "id": "supabase",
+        "name": "Supabase",
+        "category": "Code",
+        "description": "Supabase projects, their Postgres databases, edge functions and branches.",
+        "maker": "Supabase",
+        "website": "https://supabase.com",
+        "logo": "supabase.svg",
+        "server": "supabase",
+        "url": "https://mcp.supabase.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["list_tables", "list_extensions", "list_migrations", "query_logs", "get_advisors", "get_project_url", "generate_typescript_types", "list_edge_functions", "list_projects", "get_project", "list_organizations", "search_docs", "list_branches"],
+        "changes": ["execute_sql", "apply_migration", "deploy_edge_function", "create_project", "pause_project", "restore_project", "create_branch", "delete_branch", "merge_branch", "reset_branch", "rebase_branch"],
+        "tools_from": "https://supabase.com/docs/guides/getting-started/mcp",
+        "tools_checked": true
+      },
+      {
+        "id": "atlassian",
+        "name": "Atlassian",
+        "category": "Work",
+        "description": "Jira issues and Confluence pages.",
+        "maker": "Atlassian",
+        "website": "https://www.atlassian.com",
+        "logo": "atlassian.svg",
+        "server": "atlassian",
+        "url": "https://mcp.atlassian.com/v2/mcp",
+        "sign_in": "oauth",
+        "reads": ["search", "searchAtlassian", "getTeamworkGraphContext"],
+        "changes": ["execute"],
+        "tools_from": "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/",
+        "tools_checked": false
+      },
+      {
+        "id": "neon",
+        "name": "Neon",
+        "category": "Code",
+        "description": "Neon Postgres projects, branches, databases and SQL.",
+        "maker": "Neon",
+        "website": "https://neon.com",
+        "logo": "neon.svg",
+        "server": "neon",
+        "url": "https://mcp.neon.tech/mcp",
+        "sign_in": "oauth",
+        "reads": ["list_projects", "describe_project", "list_branches", "describe_branch", "get_database_tables", "describe_table_schema", "explain_sql_statement", "list_slow_queries", "get_connection_string", "search_docs"],
+        "changes": ["run_sql", "run_sql_transaction", "create_project", "delete_project", "create_branch", "delete_branch", "prepare_database_migration", "complete_database_migration"],
+        "tools_from": "https://mcp.neon.tech/api/list-tools",
+        "tools_checked": false
+      },
+      {
+        "id": "intercom",
+        "name": "Intercom",
+        "category": "Work",
+        "description": "Intercom conversations, contacts, companies and help articles.",
+        "maker": "Intercom",
+        "website": "https://www.intercom.com",
+        "logo": "intercom.svg",
+        "server": "intercom",
+        "url": "https://mcp.intercom.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["search", "fetch", "search_conversations", "get_conversation", "search_contacts", "get_contact", "list_companies", "get_company", "list_articles", "search_articles", "get_article"],
+        "changes": ["create_article", "update_article", "add_internal_note", "send_operator_message"],
+        "tools_from": "https://developers.intercom.com/docs/guides/mcp",
+        "tools_checked": true
+      },
+      {
+        "id": "netlify",
+        "name": "Netlify",
+        "category": "Code",
+        "description": "Netlify projects, deploys, environment variables and forms.",
+        "maker": "Netlify",
+        "website": "https://www.netlify.com",
+        "logo": "netlify.svg",
+        "server": "netlify",
+        "url": "https://mcp.netlify.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["get-deploy", "get-projects", "get-project", "get-forms-for-project", "get-team", "get-user"],
+        "changes": ["deploy-site", "create-new-project", "update-project-name", "manage-project-env-vars", "manage-form-submissions"],
+        "tools_from": "https://github.com/netlify/netlify-mcp/tree/main/src/tools",
+        "tools_checked": false
+      },
+      {
+        "id": "clickup",
+        "name": "ClickUp",
+        "category": "Work",
+        "description": "ClickUp tasks, docs, chat and time tracking.",
+        "maker": "ClickUp",
+        "website": "https://clickup.com",
+        "logo": "clickup.svg",
+        "server": "clickup",
+        "url": "https://mcp.clickup.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["clickup_search", "clickup_get_task", "clickup_filter_tasks", "clickup_get_task_comments", "clickup_get_document_pages", "clickup_get_list", "clickup_get_workspace_hierarchy", "clickup_get_time_entries"],
+        "changes": ["clickup_create_task", "clickup_update_task", "clickup_delete_task", "clickup_move_task", "clickup_create_comment", "clickup_create_document", "clickup_send_chat_message", "clickup_add_time_entry"],
+        "tools_from": "https://developer.clickup.com/docs/mcp-tools",
+        "tools_checked": true
+      },
+      {
+        "id": "todoist",
+        "name": "Todoist",
+        "category": "Work",
+        "description": "Todoist tasks, projects, labels and reminders.",
+        "maker": "Doist",
+        "website": "https://todoist.com",
+        "logo": "todoist.svg",
+        "server": "todoist",
+        "url": "https://ai.todoist.net/mcp",
+        "sign_in": "oauth",
+        "reads": ["user-info", "search", "fetch", "find-tasks", "find-tasks-by-date", "find-completed-tasks", "find-projects", "find-labels", "get-overview"],
+        "changes": ["add-tasks", "update-tasks", "complete-tasks", "reschedule-tasks", "delete-object", "add-projects", "add-comments", "add-reminders"],
+        "tools_from": "https://github.com/todoist/todoist-mcp/tree/main/src/tools",
+        "tools_checked": false
+      },
+      {
+        "id": "huggingface",
+        "name": "Hugging Face",
+        "category": "Code",
+        "description": "Models, datasets, Spaces, papers and docs on the Hugging Face Hub.",
+        "maker": "Hugging Face",
+        "website": "https://huggingface.co",
+        "logo": "huggingface.svg",
+        "server": "huggingface",
+        "url": "https://huggingface.co/mcp?login",
+        "sign_in": "oauth",
+        "reads": ["hub_repo_search", "hf_fs"],
+        "changes": [],
+        "tools_from": "https://huggingface.co/docs/hub/hf-mcp-server",
+        "tools_checked": false
+      },
+      {
+        "id": "paypal",
+        "name": "PayPal",
+        "category": "Money",
+        "description": "PayPal invoices, orders, disputes, subscriptions and transactions.",
+        "maker": "PayPal",
+        "website": "https://www.paypal.com",
+        "logo": "paypal.svg",
+        "server": "paypal",
+        "url": "https://mcp.paypal.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["list_invoices", "get_invoice", "get_order", "list_disputes", "get_dispute", "list_products", "list_transactions"],
+        "changes": ["create_invoice", "send_invoice", "cancel_sent_invoice", "create_order", "create_refund", "create_product", "cancel_subscription"],
+        "tools_from": "https://github.com/paypal/agent-toolkit",
+        "tools_checked": false
+      },
+      {
+        "id": "square",
+        "name": "Square",
+        "category": "Money",
+        "description": "Square customers, orders, catalog and payments.",
+        "maker": "Block",
+        "website": "https://squareup.com",
+        "logo": "square.svg",
+        "server": "square",
+        "url": "https://mcp.squareup.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["get_service_info", "get_type_info"],
+        "changes": ["make_api_request"],
+        "tools_from": "https://github.com/square/square-mcp-server",
+        "tools_checked": true
+      },
+      {
+        "id": "airtable",
+        "name": "Airtable",
+        "category": "Work",
+        "description": "Airtable bases, records and interfaces.",
+        "maker": "Airtable",
+        "website": "https://airtable.com",
+        "logo": "airtable.svg",
+        "server": "airtable",
+        "url": "https://mcp.airtable.com/mcp",
+        "sign_in": "oauth",
+        "reads": ["list_workspaces", "list_pages_for_base", "list_records_for_page", "get_record_for_page"],
+        "changes": ["create_base"],
+        "tools_from": "https://support.airtable.com/docs/using-the-airtable-mcp-server",
+        "tools_checked": false
       },
       {
         "id": "playwright",
@@ -939,7 +1219,7 @@ fn every_entry_is_whole() {
         }
     }
     assert(logo_svg(String("nothing.svg")) == none)
-    assert(categories() == [String("Work"), String("Code"), String("Home")])
+    assert(categories() == [String("Work"), String("Code"), String("Money"), String("Home")])
     // Every entry has a mark of its own.
     for e in entries() {
         let (svg, file) = mark_of(e.copy())
