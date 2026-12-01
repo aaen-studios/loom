@@ -244,16 +244,22 @@ fn find_on_mac() -> Found {
 
 // What makes loom's WSL distro for computers, as root in it, once WSL has
 // installed it: its user, Podman, and WSL's settings, so that none of Windows'
-// drives are mounted in it and it runs no Windows program.
+// drives are mounted in it and it runs no Windows program. It runs systemd, with
+// loom's user lingering, so Podman has cgroups of its own to hold a computer to
+// its CPU and memory and to pause it. Its mounts are shared from boot, so an
+// agent's folder, mounted once Podman is running, reaches Podman's own
+// namespace, and so the computer.
 pub const DISTRO_SETUP: str = #"
 set -eu
 id -u loom >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash loom
 grep -q '^loom:' /etc/subuid || echo 'loom:100000:65536' >> /etc/subuid
 grep -q '^loom:' /etc/subgid || echo 'loom:100000:65536' >> /etc/subgid
+mkdir -p /var/lib/systemd/linger
+touch /var/lib/systemd/linger/loom
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q podman passt uidmap fuse-overlayfs >/dev/null
-printf '[automount]\nenabled=false\nmountFsTab=false\n[interop]\nenabled=false\nappendWindowsPath=false\n[user]\ndefault=loom\n[boot]\nsystemd=false\n' > /etc/wsl.conf
+printf '[automount]\nenabled=false\nmountFsTab=false\n[interop]\nenabled=false\nappendWindowsPath=false\n[user]\ndefault=loom\n[boot]\nsystemd=true\ncommand=mount --make-rshared /\n' > /etc/wsl.conf
 mkdir -p /mnt/loom
 echo ready
 "#
@@ -722,11 +728,25 @@ impl Worker {
         }
         let tag = images[images.len() - 1].copy()
         self.back.send(Back.Note(self.key.copy(), String("Building the image for computers, once")))
-        let context = "{self.spec.data}/computers/.build"
-        try fs.make_dir_all(context.copy())
+        // An empty folder the runtime sees: in loom's WSL distro, one of its own.
+        var context = "{self.spec.data}/computers/.build"
         var file = List<u8>()
         for b in CONTAINERFILE { file.push(b) }
-        let built = try self.rt.command().args([String("build"), String("-q"), String("-t"), tag.copy(), String("-f"), String("-"), context]).input(file).output()
+        var from = String("-")
+        if self.rt.host == "wsl" {
+            // Through wsl.exe, Podman can't open /dev/stdin; the Containerfile is
+            // written into the distro first, by tee, which reads its input as is.
+            context = String("/home/loom/.computer-build")
+            from = "{context}/Containerfile"
+            let wsl = Runtime { program: String("wsl.exe"), before: [String("-d"), distro(), String("-u"), String("loom"), String("-e")], kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
+            let (made, _, why) = wsl.output([String("mkdir"), String("-p"), context.copy()])
+            if not made { fail "the image for computers couldn't be built: {why}" }
+            let wrote = try wsl.command().args([String("tee"), from.copy()]).input(file.copy()).output()
+            if not wrote.status.success() { fail "the image for computers couldn't be built: {cut(wrote.error_text(), 2000)}" }
+        } else {
+            try fs.make_dir_all(context.copy())
+        }
+        let built = try self.rt.command().args([String("build"), String("-q"), String("-t"), tag.copy(), String("-f"), from, context]).input(file).output()
         if not built.status.success() { fail "the image for computers couldn't be built: {cut(built.error_text(), 2000)}" }
         return tag
     }
