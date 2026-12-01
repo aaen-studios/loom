@@ -1176,7 +1176,12 @@ impl Loom {
         )
         .detach();
         // The quick switcher's search, and the shortcut list's.
-        let switch_in = input(window, cx, "Find an agent, a chat, a setting or an action", false);
+        let switch_in = input(
+            window,
+            cx,
+            "Find an agent, a chat, a setting or an action",
+            false,
+        );
         cx.subscribe_in(
             &switch_in,
             window,

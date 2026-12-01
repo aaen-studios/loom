@@ -447,9 +447,9 @@ fn scored(
     title: &str,
     words: &str,
     query: &str,
-) -> Option<(u8, Vec<Range<usize>>, Option<String>)> {
+) -> Option<(u16, Vec<Range<usize>>, Option<String>)> {
     if let Some((r, marks)) = matched(title, query) {
-        return Some((r, marks, None));
+        return Some((u16::from(r) * 100, marks, None));
     }
     let all = format!("{title} {words}");
     let r = rank(&all, query)?;
@@ -457,26 +457,31 @@ fn scored(
     let same = low.len() == title.len();
     let q = query.trim().to_lowercase();
     let mut marks = Vec::new();
-    let mut hit = None;
+    let mut hit: Option<(usize, String)> = None;
     for w in q.split_whitespace() {
         match word_start(&low, w) {
             Some(i) if same => marks.push(i..i + w.len()),
             Some(_) => {}
             None if hit.is_none() => {
-                hit = words
-                    .split_whitespace()
-                    .find(|x| x.to_lowercase().starts_with(w))
-                    .or_else(|| {
-                        words
-                            .split_whitespace()
-                            .find(|x| x.to_lowercase().contains(w))
-                    })
-                    .map(String::from);
+                let at = |f: &dyn Fn(&str) -> bool| {
+                    words
+                        .split_whitespace()
+                        .enumerate()
+                        .find(|(_, x)| f(&x.to_lowercase()))
+                        .map(|(i, x)| (i, x.to_string()))
+                };
+                hit = at(&|x| x.starts_with(w)).or_else(|| at(&|x| x.contains(w)));
             }
             None => {}
         }
     }
-    Some((10 + r, merged(marks), hit))
+    // As good, the page that has the word nearer the start of what's on it.
+    let place = hit.as_ref().map_or(99, |(i, _)| (*i).min(99)) as u16;
+    Some((
+        u16::from(10 + r) * 100 + place,
+        merged(marks),
+        hit.map(|(_, w)| w),
+    ))
 }
 
 /// `rows` that `score` finds, best first; as good, the one opened more lately, then the
@@ -484,16 +489,17 @@ fn scored(
 fn ranked(
     rows: Vec<Row>,
     recent: &[Jump],
-    score: impl Fn(&Row) -> Option<(u8, Vec<Range<usize>>, Option<String>)>,
-) -> Vec<Row> {
+    score: impl Fn(&Row) -> Option<(u16, Vec<Range<usize>>, Option<String>)>,
+) -> (Vec<Row>, u16) {
     let lately = |j: &Jump| recent.iter().position(|r| r == j).unwrap_or(usize::MAX);
-    let mut found: Vec<(u8, usize, usize, Row)> = rows
+    let mut found: Vec<(u16, usize, usize, Row)> = rows
         .into_iter()
         .enumerate()
         .filter_map(|(i, mut row)| {
             let (r, marks, hit) = score(&row)?;
             row.marks = marks;
-            if let Some(w) = hit {
+            let said = |w: &str| row.line.to_lowercase().contains(&w.to_lowercase());
+            if let Some(w) = hit.filter(|w| !said(w)) {
                 row.line = if row.line.is_empty() {
                     w
                 } else {
@@ -504,7 +510,8 @@ fn ranked(
         })
         .collect();
     found.sort_by_key(|(r, l, i, _)| (*r, *l, *i));
-    found.into_iter().map(|(_, _, _, row)| row).collect()
+    let best = found.first().map_or(u16::MAX, |f| f.0);
+    (found.into_iter().map(|(_, _, _, row)| row).collect(), best)
 }
 
 impl Model {
@@ -785,13 +792,17 @@ impl Model {
     pub fn switcher(&self, query: &str) -> Vec<Section> {
         let (only, q) = only(query);
         let mut out = Vec::new();
-        let mut push = |group: Group, rows: Vec<Row>, max: usize| {
+        // Each group with its best match, by which the groups typed for are in order.
+        let mut push = |group: Group, (rows, best): (Vec<Row>, u16), max: usize| {
             if !rows.is_empty() {
-                out.push(Section {
-                    group,
-                    found: rows.len(),
-                    rows: rows.into_iter().take(max).collect(),
-                });
+                out.push((
+                    best,
+                    Section {
+                        group,
+                        found: rows.len(),
+                        rows: rows.into_iter().take(max).collect(),
+                    },
+                ));
             }
         };
         let recent = &self.switch.recent;
@@ -812,11 +823,11 @@ impl Model {
                         rows.push(r);
                     }
                 }
-                push(Group::Recent, rows, RECENT_MAX);
-                push(Group::Actions, acts(), ACTIONS_EMPTY);
+                push(Group::Recent, (rows, 0), RECENT_MAX);
+                push(Group::Actions, (acts(), 0), ACTIONS_EMPTY);
             }
-            (Only::Actions, true) => push(Group::Actions, acts(), usize::MAX),
-            (Only::Agents, true) => push(Group::Agents, self.agents_shown(), usize::MAX),
+            (Only::Actions, true) => push(Group::Actions, (acts(), 0), usize::MAX),
+            (Only::Agents, true) => push(Group::Agents, (self.agents_shown(), 0), usize::MAX),
             (_, false) => {
                 let for_line: std::collections::HashMap<String, String> = self
                     .agents
@@ -838,7 +849,7 @@ impl Model {
                 }
                 if only == Only::All {
                     let chats = ranked(self.chats(), recent, |r| {
-                        matched(&r.title, q).map(|(s, m)| (s, m, None))
+                        matched(&r.title, q).map(|(s, m)| (u16::from(s) * 100, m, None))
                     });
                     push(Group::Chats, chats, CHATS_MAX);
                     let pages = self.pages();
@@ -899,9 +910,11 @@ impl Model {
                     }
                 })
                 .collect();
-            push(Group::Messages, messages, MESSAGES_MAX);
+            push(Group::Messages, (messages, u16::MAX), MESSAGES_MAX);
         }
-        out
+        // Stable: as good, Agents, Chats, Settings, Actions, then Messages.
+        out.sort_by_key(|(best, _)| *best);
+        out.into_iter().map(|(_, s)| s).collect()
     }
 
     /// Every row the switcher's arrows step through, in order: each group's, then, when
@@ -1170,7 +1183,8 @@ mod tests {
         // Changed before the search for the new words went: the old words' messages
         // aren't shown for them.
         assert_eq!(groups(&m, "bud"), [Group::Chats]);
-        assert_eq!(groups(&m, "money"), [Group::Agents, Group::Chats]);
+        // The group with the best match first: the chat called that, then the agent for it.
+        assert_eq!(groups(&m, "money"), [Group::Chats, Group::Agents]);
         // The new answer lands after the person lit a row: the light stays on it.
         let jumps = m.switcher_jumps("money");
         let lit = jumps[1].clone();
@@ -1203,6 +1217,12 @@ mod tests {
                 "Appearance",
                 "Settings · You",
                 "theme dark light",
+            ),
+            page(
+                "pop-app",
+                "App & notifications",
+                "Settings · You",
+                "start login tray dictation preview",
             ),
             page(
                 "pop-voice",
@@ -1272,13 +1292,23 @@ mod tests {
         assert_eq!(voice.title, "Voice");
         assert_eq!(voice.line, "Settings · You · dictation");
         assert_eq!(voice.jump, Jump::Page("pop-voice".into()));
+        // Before a page that has the word further down what's on it.
+        assert_eq!(
+            titles(&m, "dictation", Group::Settings),
+            ["Voice", "App & notifications"]
+        );
         // "settings" finds every page of the popup, then the agents' own, and the action.
         let s = m.switcher("settings");
         let set = s.iter().find(|s| s.group == Group::Settings).unwrap();
         assert_eq!(set.rows.len(), SETTINGS_MAX);
-        assert_eq!(set.found, 4 + 5);
+        assert_eq!(set.found, 5 + 5);
         assert_eq!(set.rows[0].title, "Appearance");
+        // Not "settings" again on a line that says it.
+        assert_eq!(set.rows[0].line, "Settings · You");
         assert_eq!(titles(&m, "settings", Group::Actions), ["Settings"]);
+        // The action is called that, so its group comes first, lit.
+        assert_eq!(groups(&m, "settings")[0], Group::Actions);
+        assert_eq!(m.switcher_jumps("settings")[0], Jump::Act(Act::Settings));
         // An agent's own pages, by its name and what's on them.
         let s = m.switcher("casper code mode");
         let set = s.iter().find(|s| s.group == Group::Settings).unwrap();

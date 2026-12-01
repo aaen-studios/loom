@@ -69,18 +69,25 @@ function matched(text: string, query: string): [number, Marks] | null {
 /** As the app's `scored`: by the name, else (10 and on) each word in the name or the words, with the word found. */
 function scored(title: string, words: string, query: string): [number, Marks, string?] | null {
 	const m = matched(title, query);
-	if (m) return m;
+	if (m) return [m[0] * 100, m[1]];
 	const r = rank(`${title} ${words}`, query);
 	if (r === null) return null;
 	const low = title.toLowerCase();
 	const marks: Marks = [];
 	let hit: string | undefined;
+	let place = 99;
+	const list = words.split(/\s+/);
 	for (const w of query.trim().toLowerCase().split(/\s+/)) {
 		const i = wordStart(low, w);
 		if (i >= 0) marks.push([i, i + w.length]);
-		else hit ??= words.split(/\s+/).find((x) => x.startsWith(w)) ?? words.split(/\s+/).find((x) => x.includes(w));
+		else if (hit === undefined) {
+			let at = list.findIndex((x) => x.startsWith(w));
+			if (at < 0) at = list.findIndex((x) => x.includes(w));
+			if (at >= 0) [hit, place] = [list[at], Math.min(at, 99)];
+		}
 	}
-	return [10 + r, marks, hit];
+	// As good, the page that has the word nearer the start of what's on it.
+	return [(10 + r) * 100 + place, marks, hit];
 }
 
 /** Every shortcut, as model/shortcuts.rs lists them. */
@@ -325,9 +332,10 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 		const raw = swIn.value.trim();
 		const only = raw.startsWith('>') ? 'act' : raw.startsWith('@') ? 'agent' : '';
 		const q = only ? raw.slice(1).trim() : raw;
-		const sections: [string, Row[], number][] = [];
-		const push = (group: string, list: Row[], max: number) => {
-			if (list.length) sections.push([group, list.slice(0, max).map((r) => ({ ...r, group })), list.length]);
+		// Each group with its best match, by which the groups typed for are in order.
+		const sections: [string, Row[], number, number][] = [];
+		const push = (group: string, list: Row[], max: number, best = 0) => {
+			if (list.length) sections.push([group, list.slice(0, max).map((r) => ({ ...r, group })), list.length, best]);
 		};
 		const lately = (r: Row) => {
 			const i = recent.indexOf(r.title);
@@ -339,11 +347,13 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 					const s = by(r);
 					if (!s) return null;
 					const [score, marks, hit] = s;
-					return [score, lately(r), i, { ...r, marks, line: hit ? (r.line ? `${r.line} · ${hit}` : hit) : r.line }] as const;
+					const said = hit && r.line.toLowerCase().includes(hit.toLowerCase());
+					return [score, lately(r), i, { ...r, marks, line: hit && !said ? (r.line ? `${r.line} · ${hit}` : hit) : r.line }] as const;
 				})
 				.filter((x) => x !== null)
 				.sort((a, b) => a![0] - b![0] || a![1] - b![1] || a![2] - b![2])
 				.map((x) => x![3]);
+		const best = (list: Row[], by: (r: Row) => [number, Marks, string?] | null) => (list.length ? (by(list[0])?.[0] ?? 0) : 0);
 		if (!q && !only) {
 			const all = [...agents(), ...chats(), ...pages(), ...acts()];
 			const first = recent.map((t) => all.find((r) => r.title === t)).filter((r): r is Row => !!r);
@@ -353,14 +363,28 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 		} else if (!q) push(only === 'act' ? 'Actions' : 'Agents', only === 'act' ? acts() : agents(), 99);
 		else {
 			if (only !== 'act')
-				push('Agents', ranked(agents(), (a) => { const s = scored(a.title, a.line, q); return s && [s[0], s[1]]; }), only ? 99 : 5);
+				{
+				const by = (a: Row) => { const s = scored(a.title, a.line, q); return s && ([s[0], s[1]] as [number, Marks]); };
+				const list = ranked(agents(), by);
+				push('Agents', list, only ? 99 : 5, best(list, by));
+			}
 			if (!only) {
-				push('Chats', ranked(chats(), (c) => matched(c.title, q)), 6);
-				push('Settings', ranked(pages(), (p) => scored(p.title, p.words!, q)), 6);
+				const byChat = (c: Row) => { const m = matched(c.title, q); return m && ([m[0] * 100, m[1]] as [number, Marks]); };
+				const chatList = ranked(chats(), byChat);
+				push('Chats', chatList, 6, best(chatList, byChat));
+				const byPage = (p: Row) => scored(p.title, p.words!, q);
+				const pageList = ranked(pages(), byPage);
+				push('Settings', pageList, 6, best(pageList, byPage));
 			}
 			if (only !== 'agent')
-				push('Actions', ranked(acts(), (a) => { const s = scored(a.title, a.words!, q); return s && [s[0], s[1]]; }), only ? 99 : 5);
-			if (!only) push('Messages', messages(q), 5);
+				{
+				const by = (a: Row) => { const s = scored(a.title, a.words!, q); return s && ([s[0], s[1]] as [number, Marks]); };
+				const list = ranked(acts(), by);
+				push('Actions', list, only ? 99 : 5, best(list, by));
+			}
+			if (!only) push('Messages', messages(q), 5, 1e9);
+			// Stable: as good, Agents, Chats, Settings, Actions, then Messages.
+			sections.sort((a, b) => a[3] - b[3]);
 		}
 		const found = sections.flatMap(([, list]) => list);
 		if (q && !only) found.push({ group: '', kind: 'all', title: `Search every chat for “${q}”`, line: '', keys: keysOf('Search every chat'), go: () => {} });
