@@ -1176,11 +1176,37 @@ struct Tool: Equatable, Sendable {
     /// (server/steps.calx, `KINDS`): `command`, `script`, `web`, `device`… Empty from an
     /// instance before them.
     var icon = ""
+    /// For a message_agent call, who it asked, where, and once answered, the answer
+    /// (protocol.md, "Tool calls").
+    var asked: Asked? = nil
 
     /// What it's doing, or its title from an instance before the words.
     var doingWords: String { !doing.isEmpty ? doing : title.isEmpty ? "Using a tool" : title }
     /// What it did, or its title from an instance before the words.
     var didWords: String { !did.isEmpty ? did : title.isEmpty ? "Used a tool" : title }
+}
+
+/// A message_agent call's message in the other agent's chat with the person, and its
+/// answer there, as `asked` on the call says.
+struct Asked: Equatable, Sendable {
+    /// The agent asked, by id.
+    var agent: String
+    var conversation: String
+    var message: String
+    var text: String
+    /// `done`, `failed` or `cancelled` once it's answered; nil while it waits or runs.
+    var status: String?
+    var answer: String
+
+    init?(_ j: JSON) {
+        guard case .object = j else { return nil }
+        agent = j["agent"].text
+        conversation = j["conversation"].text
+        message = j["message"].text
+        text = j["text"].text
+        status = j["status"].string
+        answer = j["reply"]["text"].text
+    }
 }
 
 /// A done turn's fold line: how many steps it took.
@@ -2374,6 +2400,22 @@ final class Model {
         return devices.first { $0.id == me.device }
     }
 
+    /// A reply to another agent's message just before it (message_agent): that agent's
+    /// name, as its answer went back to it.
+    func sentBack(_ m: Message) -> String? {
+        guard m.role == "agent", !m.live, !m.deleted, let i = messages.firstIndex(where: { $0.id == m.id }), i > 0 else { return nil }
+        let before = messages[i - 1]
+        guard before.role == "person", before.fromAgent != nil else { return nil }
+        return before.from
+    }
+
+    /// Opens agent `agent`'s chat at `message`, the message another agent sent it, from the
+    /// asking agent's step.
+    func openAsked(agent: String, message: String) {
+        select(agent)
+        jumpTo = message
+    }
+
     // MARK: Taking frames from the core
 
     func select(_ agent: String?) {
@@ -2829,7 +2871,7 @@ final class Model {
             routedLive = Dictionary(items.compactMap { r in Routed.of(r).map { (r["message"].text, $0) } }, uniquingKeysWith: { a, _ in a })
         case .tools:
             tools = items.map {
-                Tool(call: $0["call"].text, run: $0["run"].text, title: $0["title"].text, status: $0["status"].string, block: $0["block"].int, parent: $0["parent"].string, name: $0["name"].text, doing: $0["doing"].text, did: $0["did"].text, said: $0["said"].bool ?? false, icon: $0["icon"].text)
+                Tool(call: $0["call"].text, run: $0["run"].text, title: $0["title"].text, status: $0["status"].string, block: $0["block"].int, parent: $0["parent"].string, name: $0["name"].text, doing: $0["doing"].text, did: $0["did"].text, said: $0["said"].bool ?? false, icon: $0["icon"].text, asked: Asked($0["asked"]))
             }
         case .approvals:
             approvals = items.map { a in

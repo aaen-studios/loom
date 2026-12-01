@@ -1052,8 +1052,25 @@ struct Reply: View {
             if pin == nil {
                 ThreadCards(message: message)
             }
+            // An answer to another agent's message: it went back to that agent.
+            if pin == nil, let asker = model.sentBack(message) {
+                Label("Sent back to \(asker)", systemImage: "arrow.uturn.backward")
+                    .font(Fonts.caption)
+                    .foregroundStyle(P.ink3)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The message_agent calls among a turn's steps, by block.
+    private func asks(_ steps: [Part]) -> [Int] {
+        var out: [Int] = []
+        for step in steps {
+            if case .tools(let run) = step {
+                out += run.filter { session.model.tool(message.blocks[$0].call)?.asked != nil }
+            }
+        }
+        return out
     }
 
     private var links: Inline { session.model.inline(message) }
@@ -1100,11 +1117,25 @@ struct Reply: View {
         case .pictures(let run):
             PictureFan(files: run.compactMap { message.blocks[$0].file })
         case .fold(let words, let icon, let working, let steps):
-            Steps(words: words, icon: icon, working: working, count: stepCount(steps), open: openThoughts.contains(foldKey), canOpen: !steps.isEmpty) {
-                if openThoughts.contains(foldKey) { openThoughts.remove(foldKey) } else { openThoughts.insert(foldKey) }
-            } steps: {
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                    AnyView(self.part(step, onTheWay: true))
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                Steps(words: words, icon: icon, working: working, count: stepCount(steps), open: openThoughts.contains(foldKey), canOpen: !steps.isEmpty) {
+                    if openThoughts.contains(foldKey) { openThoughts.remove(foldKey) } else { openThoughts.insert(foldKey) }
+                } steps: {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                        AnyView(self.part(step, onTheWay: true))
+                    }
+                }
+                // Each message_agent call, a line of its own under the steps (PLAN.md,
+                // "Agents talk to each other").
+                ForEach(asks(steps), id: \.self) { i in
+                    if let asked = session.model.tool(message.blocks[i].call)?.asked {
+                        let key = "ask/\(message.id)/\(i)"
+                        AskLine(asked: asked, agent: session.model.agent(asked.agent), open: openThoughts.contains(key)) {
+                            if openThoughts.contains(key) { openThoughts.remove(key) } else { openThoughts.insert(key) }
+                        } openChat: {
+                            session.model.openAsked(agent: asked.agent, message: asked.message)
+                        }
+                    }
                 }
             }
         }
@@ -1325,6 +1356,82 @@ struct Shimmer: View {
                             }
                     }
             }
+        }
+    }
+}
+
+/// One message_agent call under a turn's steps: the asked agent's thread, "Asked NAME: …"
+/// with the name in its colour, and how it went. Tapped, it opens to the answer by a bar
+/// in that colour, with a link that opens the agent's chat at the message.
+struct AskLine: View {
+    var asked: Asked
+    var agent: Agent?
+    var open: Bool
+    var toggle: () -> Void
+    var openChat: () -> Void
+
+    private var name: String { agent?.name ?? "another agent" }
+    private var color: Color { agent.map { P.mention($0.color) } ?? P.ink3 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Button(action: toggle) {
+                HStack(spacing: Tokens.Space.s) {
+                    if let agent {
+                        Image(uiImage: MentionGlyph.thread(agent.outline))
+                            .renderingMode(.template)
+                            .foregroundStyle(color)
+                            .accessibilityHidden(true)
+                    }
+                    (Text("Asked ").foregroundStyle(P.ink2)
+                        + Text(name).fontWeight(.medium).foregroundStyle(color)
+                        + Text(": \(asked.text.split(separator: "\n").first.map(String.init) ?? "")").foregroundStyle(P.ink2))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    switch asked.status {
+                    case "done": Text("✓").foregroundStyle(P.ok)
+                    case nil: Text("…").foregroundStyle(P.ink3)
+                    default: Text("✕").foregroundStyle(P.bad)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .foregroundStyle(P.ink3)
+                    Spacer(minLength: 0)
+                }
+                .font(Fonts.small)
+                .frame(minHeight: stepRow)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text(said)
+                        .font(Fonts.small)
+                        .foregroundStyle(P.ink2)
+                        .textSelection(.enabled)
+                    Button("Open in \(name)'s chat", action: openChat)
+                        .font(Fonts.caption)
+                        .foregroundStyle(P.ink3)
+                        .underline()
+                        .buttonStyle(.plain)
+                }
+                .padding(.leading, Tokens.Space.m)
+                .padding(.vertical, Tokens.Space.xs)
+                .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 2) }
+                .padding(.leading, 7)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: open)
+    }
+
+    private var said: AttributedString {
+        switch asked.status {
+        case "done" where !asked.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            return (try? AttributedString(markdown: asked.answer, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(asked.answer)
+        case "done": return AttributedString("It answered with nothing to read.")
+        case nil: return AttributedString("\(name) hasn't answered yet.")
+        default: return AttributedString("\(name) couldn't finish answering.")
         }
     }
 }

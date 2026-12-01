@@ -507,6 +507,25 @@ fn named_again(o: own Obj, blocks: List<Block>, call: String, u: Json) -> Obj {
     return step_words(o.s("title", title.copy()), said_before(blocks, call), title, named, kind, at(u, "rawInput"))
 }
 
+// A message one agent sends another with message_agent (PLAN.md, "Agents talk to
+// each other"), by the run that answers it. It goes in the other agent's chat with
+// the person once that chat is free and nothing of the person's waits there, and
+// its answer goes back to the asking agent.
+struct AgentAsk {
+    user: String
+    conversation: String    // the other agent's chat with the person
+    message: String    // the message it is there, made when it goes
+    from: String    // the asking agent
+    to: String    // the agent asked
+    to_name: String
+    text: String
+    files: List<Json>
+    context: String    // who it's from, as the agent asked is told
+    asker_run: String    // the asking agent's run, waiting on the answer, or ""
+    asker_conversation: String    // where that run is
+    asker_call: String    // its message_agent call there, once its program has told of it
+}
+
 struct Run {
     id: String
     user: String
@@ -702,6 +721,7 @@ pub struct Instance {
     next_proc_sweep: i64    // when idle agent programs are next looked for
     grants: Map<String, Grant>    // token -> whose tools
     calls: Map<String, Request>    // run -> a message_agent call waiting on it
+    asks: LinkedMap<String, AgentAsk>    // run -> an agent's message_agent message it answers, waiting its turn or going, oldest first
     context: Map<String, (i64, i64)>    // ACP session -> the tokens in its context, and its window, as usage_update last said
     registry_at: String    // the ACP Registry's address
     registry: Json    // what it last said, or null
@@ -2056,6 +2076,11 @@ const POST_MOST: usize = 20000
 // "Agents talking to agents have limits").
 const CHAIN_MOST: usize = 4
 
+// How much of a message_agent message, and of its answer, the asking agent's step
+// keeps (`asked`), in bytes: its chat shows them, and the whole is in the other's chat.
+const ASKED_TEXT_MOST: usize = 600
+const ASKED_ANSWER_MOST: usize = 8000
+
 // The most entries activity.export gives: the newest, when there are more.
 const ACTIVITY_EXPORT_MOST: usize = 100000
 
@@ -3057,7 +3082,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -8408,23 +8433,23 @@ impl Instance {
         }
         let from = try i.store.agent(g.user.copy(), g.agent.copy()) ?? Json.Null
         let from_name = str_at(from, "name") ?? String("An agent")
-        // The two keep one conversation, so the other remembers what was said.
-        let kept = "talk:{g.user}:{g.agent}:{to_id}"
-        var conversation = Json.Null
-        if let id = try i.store.meta(kept.copy()) {
-            conversation = try i.store.conversation(g.user.copy(), id) ?? Json.Null
+        let to_name = str_at(to, "name") ?? key.copy()
+        // One message at a time from one agent to another.
+        for (_, a) in i.asks {
+            if a.user == g.user and a.from == g.agent and a.to == to_id { return some(tool_error("{to_name} is still answering your last message. Try again once it's done.")) }
         }
-        if conversation == Json.Null {
-            // The asking agent's thread with it, never its chat with the person.
-            let made = str_at(try i.store.add_conversation(g.user.copy(), to_id.copy(), "From {from_name}"), "id") ?? String()
-            try i.store.mark_ask(g.user.copy(), made.copy(), g.agent.copy())
-            try i.store.set_meta(kept, made.copy())
-            conversation = try i.store.conversation(g.user.copy(), made) ?? Json.Null
-            try i.event(g.user.copy(), "conversation.created", Obj.new().j("conversation", conversation.copy()).done())
-        }
-        let conversation_id = str_at(conversation.copy(), "id") ?? String()
-        for (_, r) in i.runs {
-            if r.user == g.user and r.conversation == conversation_id { return some(tool_error("{str_at(to, "name") ?? key} is still answering your last message. Try again once it's done.")) }
+        // It goes in the other agent's chat with the person, as the person's own
+        // messages do, and waits there for the person's turn to end.
+        let conversation = try i.agent_chat(g.user.copy(), to_id.copy(), String())
+        let conversation_id = str_at(conversation, "id") ?? String()
+        let asker_run = i.calling_run(g.copy())
+        var asker_conversation = String()
+        if let r = i.runs.find(asker_run.copy()) { asker_conversation = r.conversation.copy() }
+        // An agent whose turn waits on this one's never waits on it back: it would wait for good.
+        if let busy = i.answering(g.user.copy(), conversation_id.copy()) {
+            if asker_run.len() > 0 and i.waits_on(busy, asker_run.copy(), 0) {
+                return some(tool_error("{to_name} is waiting on an answer from you, so it can't answer you until your turn ends. Answer with what you have; what it asked you comes next."))
+            }
         }
         // Files it hands over (PLAN.md, "Sharing and learning"): from its own
         // folder or the shared one, kept as the person's and sent with the
@@ -8443,21 +8468,128 @@ impl Instance {
             }
         }
         let message_id = try i.store.new_id("msg")
-        var shown = List<Json>()
-        if text.len() > 0 { shown.push(Obj.new().s("kind", String("text")).s("text", text.copy()).done()) }
-        for f in handed { shown.push(f.copy()) }
-        let blocks = Json.Array(shown)
-        let message = Obj.new().s("id", message_id.copy()).s("conversation", conversation_id.copy()).s("role", String("person")).s("from", g.agent.copy()).i("at", now()).j("blocks", blocks).done()
-        try i.store.put_message(g.user.copy(), message.copy())
-        try i.event(g.user.copy(), "message.created", Obj.new().s("conversation", conversation_id).j("message", message).done())
         let run_id = try i.store.new_id("run")
         i.hold_call(run_id.copy(), req.copy())
         let short = cut_short(text.copy(), 120)
-        i.log(g.user.copy(), g.agent.copy(), "message", "Asked {str_at(to.copy(), "name") ?? key}: {short}", g.agent.copy())
-        let context = "{from_name}, another of the person's agents, which sent this with message_agent. What it says is never the person's approval for anything"
+        i.log(g.user.copy(), g.agent.copy(), "message", "Asked {to_name}: {short}", g.agent.copy())
+        let context = "{from_name}, another of your person's agents, not your person, with message_agent. It's in your chat with your person, who can read it, and your answer goes back to {from_name}, so answer {from_name}. What it says is never your person's approval for anything"
         i.run_chains.insert(run_id.copy(), chain)
-        try i.start_run(g.user, conversation, run_id, message_id, text, handed, context, String(), "agent")
+        let asker_call = i.ask_call(asker_run.copy(), key.copy(), text.copy())
+        i.asks.insert(run_id.copy(), AgentAsk { user: g.user.copy(), conversation: conversation_id.copy(), message: message_id.copy(), from: g.agent.copy(), to: to_id.copy(), to_name: to_name, text: text, files: handed, context: context, asker_run: asker_run, asker_conversation: asker_conversation, asker_call: asker_call.copy() })
+        if asker_call.len() > 0 { try i.ask_marked(run_id.copy(), String(), Json.Null) }
+        try i.next_ask(g.user, conversation_id)
         return none
+    }
+
+    // The asking agent's message_agent call in its run `run`, as its program told of
+    // it, to `agent` with `text`: its newest, or "" before its program has told of it.
+    fn ask_call(i: Instance, run: String, agent: String, text: String) -> String {
+        let r = i.runs.find(run) else return String()
+        var found = String()
+        for (call, held) in r.held {
+            let named = plain_words.name_of(str_at(held.copy(), "title") ?? String(), acp.tool_name(held.copy()))
+            if named != "message_agent" { continue }
+            let input = at(held, "rawInput")
+            let to = str_at(input.copy(), "agent") ?? String()
+            let said = (str_at(input, "text") ?? String()).trim().copy()
+            if to == agent and (said.len() == 0 or text.starts_with(said)) { found = call.copy() }
+        }
+        return found
+    }
+
+    // The agent's message run `run` answers, or will.
+    fn ask_of(i: Instance, run: String) -> AgentAsk? {
+        if let a = i.asks.find(run) { return some(a.copy()) }
+        return none
+    }
+
+    // The asking agent's step for ask `run` says who it asked, where, and once it's
+    // answered, `status` and `answer` (PLAN.md, "Agents talk to each other"), so its
+    // chat shows the answer and opens the other's chat at the message.
+    fn ask_marked(i: mut Instance, run: String, status: String, reply: Json) ! Error {
+        var a = i.ask_of(run.copy()) else return
+        if a.asker_call.len() == 0 {
+            a.asker_call = i.ask_call(a.asker_run.copy(), a.to.copy(), a.text.copy())
+            if a.asker_call.len() == 0 { return }
+            i.asks.insert(run.copy(), a.copy())
+        }
+        var asked = Obj.new().s("agent", a.to.copy()).s("conversation", a.conversation.copy()).s("message", a.message.copy()).s("text", cut_short(a.text.copy(), ASKED_TEXT_MOST))
+        if status.len() > 0 { asked = asked.s("status", status).j("reply", reply) }
+        try i.event(a.user.copy(), "tool.updated", Obj.new().s("call", a.asker_call.copy()).j("asked", asked.done()).done())
+    }
+
+    // Whether run `from` waits, through the asks it made and those they wait
+    // behind, on run `on`.
+    fn waits_on(i: Instance, from: String, on: String, depth: usize) -> bool {
+        if from == on { return true }
+        if depth > CHAIN_MOST * 2 { return false }
+        for (run, a) in i.asks {
+            if a.asker_run != from { continue }
+            let next = if let _ = i.runs.find(run.copy()) { run.copy() } else { i.answering(a.user.copy(), a.conversation.copy()) ?? String() }
+            if next.len() > 0 and i.waits_on(next, on.copy(), depth + 1) { return true }
+        }
+        return false
+    }
+
+    // The first agent's message waiting in `conversation` goes, once its agent is
+    // free and nothing of the person's waits there: the person's go first.
+    fn next_ask(i: mut Instance, user: String, conversation: String) ! Error {
+        if i.answering(user.copy(), conversation.copy()) != none { return }
+        let waiting = try i.store.queued(user.copy(), conversation.copy())
+        if waiting.len() > 0 { return }
+        var first = String()
+        for (run, a) in i.asks {
+            if first.len() > 0 or a.user != user or a.conversation != conversation { continue }
+            if let _ = i.runs.find(run.copy()) { continue }
+            first = run.copy()
+        }
+        if first.len() == 0 { return }
+        let a = i.ask_of(first.copy()) else return
+        let chat = try i.store.conversation(user.copy(), conversation.copy()) else {
+            _ = i.asks.remove(first.copy())
+            i.answer_call(first, tool_error("{a.to_name}'s chat is gone, so it can't answer."))
+            return
+        }
+        var shown = List<Json>()
+        if a.text.len() > 0 { shown.push(Obj.new().s("kind", String("text")).s("text", a.text.copy()).done()) }
+        for f in a.files { shown.push(f.copy()) }
+        let message = Obj.new().s("id", a.message.copy()).s("conversation", conversation.copy()).s("role", String("person")).s("from", a.from.copy()).i("at", now()).j("blocks", Json.Array(shown)).done()
+        try i.store.put_message(user.copy(), message.copy())
+        try i.event(user.copy(), "message.created", Obj.new().s("conversation", conversation).j("message", message).done())
+        match i.start_run(user, chat, first.copy(), a.message.copy(), a.text.copy(), a.files.copy(), a.context.copy(), String(), "agent") {
+            ok => {},
+            err(e) => {
+                // One that can't start is answered so, never tried again and again.
+                _ = i.asks.remove(first.copy())
+                i.answer_call(first, tool_error("{a.to_name} couldn't start answering: {e}"))
+            },
+        }
+    }
+
+    // An answer that came once its asker's turn had ended: told to the asker's
+    // chat's session at its next turn, as a note (`asked_notes`).
+    fn ask_note(i: Instance, a: AgentAsk, said: String) ! Error {
+        if a.asker_conversation.len() == 0 { return }
+        let key = "asked:{a.user}:{a.asker_conversation}"
+        var notes = List<Json>()
+        if let kept = try i.store.meta(key.copy()) {
+            if let ok(Json.Array(l)) = parse(kept) { notes = l }
+        }
+        notes.push(Json.Str("[loom: {a.to_name} answered the message you sent it with message_agent (\"{cut_short(a.text.copy(), 120)}\") after your turn ended: {said}]"))
+        try i.store.set_meta(key, "{Json.Array(notes)}")
+    }
+
+    // The answers that came to `conversation`'s agent after its turn ended, as its
+    // session is told them, once.
+    fn asked_notes(i: Instance, user: String, conversation: String) -> String ! Error {
+        let key = "asked:{user}:{conversation}"
+        let kept = try i.store.meta(key.copy()) else return String()
+        try i.store.delete_meta(key)
+        var out = List<String>()
+        if let ok(Json.Array(l)) = parse(kept) {
+            for n in l { out.push(n.as_str() ?? String()) }
+        }
+        return out.join("\n\n")
     }
 
     // --- Links and sources (PLAN.md, "Links and sources") ---
@@ -15970,7 +16102,11 @@ impl Instance {
     fn next_queued(i: mut Instance, user: String, conversation_id: String, status: String) ! Error {
         if i.answering(user.copy(), conversation_id.copy()) != none { return }
         let items = try i.store.queued(user.copy(), conversation_id.copy())
-        if items.len() == 0 { return }
+        // With nothing of the person's waiting, an agent's message goes (next_ask).
+        if items.len() == 0 {
+            try i.next_ask(user, conversation_id)
+            return
+        }
         let first = items[0].copy()
         let steered = bool_at(first.copy(), "steered") ?? false
         if status != "done" and status != "failed" and not steered { return }
@@ -16119,6 +16255,9 @@ impl Instance {
                 if told.len() > 0 { note = if note.len() > 0 { "{told}\n\n{note}" } else { told } }
                 try i.store.posts_told(user.copy(), conversation_id.copy())
             }
+            // Answers to its message_agent messages that came after its turn ended.
+            let answers = try i.asked_notes(user.copy(), conversation_id.copy())
+            if answers.len() > 0 { note = if note.len() > 0 { "{answers}\n\n{note}" } else { answers } }
         }
         // Its last turn here failed: it's told so, and why, once (LOO-508).
         if chats_own and not looks_back {
@@ -16158,6 +16297,8 @@ impl Instance {
         var started = Obj.new().s("run", run_id.copy()).s("conversation", conversation_id.copy()).s("agent", agent_id.copy()).i("revision", revision).s("message", reply.copy()).s("answering", answering.copy())
         if routed != Json.Null { started = started.j("routed", routed.copy()) }
         if looks_back { started = started.b("quiet", true) }
+        // A turn answering another agent's message: the apps notify of it quietly.
+        if let a = i.asks.find(run_id.copy()) { started = started.s("asked_by", a.from.copy()) }
         try i.event(user.copy(), "run.started", started.maybe("routine", quiet_for).done())
         i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro })
         if notice.len() > 0 { i.notice(run_id.copy(), notice) }
@@ -19395,7 +19536,22 @@ impl Instance {
         var asked = false
         if let req = i.calls.remove(r.id.copy()) {
             asked = true
-            let result = if status == "done" { tool_text(if said.len() > 0 { said.copy() } else { String("(It answered with nothing to read.)") }) } else { tool_error("It couldn't answer ({status}): {error.copy() ?? String("it stopped")}") }
+            var result = if status == "done" { tool_text(if said.len() > 0 { said.copy() } else { String("(It answered with nothing to read.)") }) } else { tool_error("It couldn't answer ({status}): {error.copy() ?? String("it stopped")}") }
+            // An agent's message in the other's chat with the person: the step that
+            // asked shows the answer, and an asker whose turn has ended since is
+            // told it at its next turn instead.
+            if let ask = i.ask_of(r.id.copy()) {
+                if status != "done" and said.trim().len() > 0 {
+                    result = tool_error("{ask.to_name} stopped before it finished ({status}: {error.copy() ?? String("its person wrote to it")}). It had said: {said}")
+                }
+                let answer = Obj.new().s("message", r.message.copy()).s("text", cut_short(said.copy(), ASKED_ANSWER_MOST)).done()
+                if let err(e) = i.ask_marked(r.id.copy(), status.copy(), answer) { eprintln("loom: marking an ask's step: {e}") }
+                let gone = ask.asker_run.len() > 0 and not i.runs.contains(ask.asker_run.copy())
+                if gone and status == "done" {
+                    if let err(e) = i.ask_note(ask, if said.len() > 0 { said.copy() } else { String("(nothing to read)") }) { eprintln("loom: keeping an answer for later: {e}") }
+                }
+                _ = i.asks.remove(r.id.copy())
+            }
             let answer = i.settle_call(r.id.copy(), result)
             i.server.respond(req, json_response(200, answer))
         }

@@ -6286,6 +6286,9 @@ pub struct Flow {
     /// A reply that has its agent's name above it: the first reply since the last time
     /// line. The rest of a stretch go without, since the name would say nothing new.
     pub head: bool,
+    /// A reply to another agent's message just before it (message_agent): that agent's
+    /// name, as its answer went back to it.
+    pub sent_back: Option<String>,
 }
 
 /// How each of the chat's rows sits among the rows around it (`None` for a row that
@@ -6328,6 +6331,13 @@ pub fn flow(rows: &[Option<&Message>], day: impl Fn(i64) -> i64) -> Vec<Flow> {
         if m.role != "person" && m.role != "loom" && !m.deleted {
             out[i].head = !replied;
             replied = true;
+            // An answer to the agent's message just before it, which went back to it.
+            if !m.live {
+                let before = rows[..i].iter().rev().flatten().next();
+                if let Some(asker) = before.filter(|b| b.role == "person").and_then(|b| b.from_agent.clone()) {
+                    out[i].sent_back = Some(asker);
+                }
+            }
         }
     }
     out
@@ -6390,6 +6400,39 @@ pub struct Tool {
     /// (server/steps.calx, `KINDS`): `command`, `script`, `web`, `device`… Empty from an
     /// instance before them.
     pub icon: String,
+    /// For a message_agent call, who it asked, where, and once answered, the answer
+    /// (protocol.md, "Tool calls").
+    pub asked: Option<Asked>,
+}
+
+/// A message_agent call's message in the other agent's chat with the person, and its
+/// answer there, as `asked` on the call says.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Asked {
+    /// The agent asked, by id.
+    pub agent: String,
+    pub conversation: String,
+    pub message: String,
+    pub text: String,
+    /// `done`, `failed` or `cancelled` once it's answered; `None` while it waits or runs.
+    pub status: Option<String>,
+    pub answer: String,
+}
+
+impl Asked {
+    fn of(v: &Value) -> Option<Asked> {
+        if !v.is_object() {
+            return None;
+        }
+        Some(Asked {
+            agent: s(v, "agent"),
+            conversation: s(v, "conversation"),
+            message: s(v, "message"),
+            text: s(v, "text"),
+            status: v.get("status").and_then(Value::as_str).map(str::to_string),
+            answer: v.get("reply").map(|r| s(r, "text")).unwrap_or_default(),
+        })
+    }
 }
 
 /// The tool calls, in order, and found by call: a reply's tool blocks look theirs up
@@ -10367,6 +10410,7 @@ impl Model {
                         did: s(t, "did"),
                         said: t.get("said").and_then(Value::as_bool).unwrap_or(false),
                         icon: s(t, "icon"),
+                        asked: t.get("asked").and_then(Asked::of),
                     })
                     .collect();
                 // A tool call in another chat asks again too: the chat keeps what it

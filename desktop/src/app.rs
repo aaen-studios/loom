@@ -20393,6 +20393,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 &self.card_secrets,
                 show,
                 this.clone(),
+                None,
             )
         };
         // Show more where the words run past their cut, and Show less once it's open.
@@ -20599,6 +20600,14 @@ ACTA_KEY=secret:ACTA_KEY",
                     .pb(px(space::L))
                     .child(Input::new(&self.aside_in).large()),
             )
+    }
+
+    /// Opens agent `agent`'s chat at `message`, the message another agent sent it with
+    /// message_agent, from the asking agent's step.
+    fn open_asked(&mut self, agent: String, message: String, cx: &mut Context<Self>) {
+        self.select(agent, cx);
+        self.jumping = Some(message);
+        self.jump_on(cx);
     }
 
     /// Scrolls the chat to a message and lights it for a moment. One further back than the
@@ -27309,7 +27318,151 @@ impl ReplyDraw<'_> {
             }
             out = out.child(list);
         }
+        for line in self.ask_lines(parts) {
+            out = out.child(line);
+        }
         out.into_any_element()
+    }
+
+    /// The turn's message_agent calls, each a line of its own under the steps (PLAN.md,
+    /// "Agents talk to each other").
+    fn ask_lines(&self, parts: &[model::Part]) -> Vec<AnyElement> {
+        let mut asks = Vec::new();
+        for part in parts {
+            if let model::Part::Tools(run) = part {
+                for &i in run {
+                    let asked = self.m.blocks[i]
+                        .call
+                        .as_ref()
+                        .and_then(|c| self.tools.get(c))
+                        .and_then(|t| t.asked.clone());
+                    if let Some(a) = asked {
+                        asks.push(self.ask_line(i, a));
+                    }
+                }
+            }
+        }
+        asks
+    }
+
+    /// One message_agent call: the asked agent's thread, "Asked NAME: …" with the name in
+    /// its colour, and how it went. A click opens it to the answer, by a bar in that
+    /// colour, with a link that opens the agent's chat at the message.
+    fn ask_line(&self, i: usize, a: model::Asked) -> AnyElement {
+        let p = self.p;
+        let agents = MENTION_AGENTS.with(|x| x.borrow().clone());
+        let agent = agents.iter().find(|x| x.id == a.agent).cloned();
+        let name = agent
+            .as_ref()
+            .map(|x| x.name.clone())
+            .unwrap_or_else(|| "another agent".into());
+        let hex = agent.as_ref().map(|x| mention_color(p, &x.color));
+        let color = hex.as_deref().and_then(hex_color).unwrap_or(p.ink_3);
+        let glyph = agent
+            .as_ref()
+            .zip(hex.as_ref())
+            .and_then(|(x, h)| mention_thread(x, h));
+        let key = format!("ask/{}", self.key(i));
+        let opened = self.open.contains(&key);
+        let (mark, mark_color) = match a.status.as_deref() {
+            Some("done") => ("✓", p.ok),
+            Some(_) => ("✕", p.bad),
+            None => ("…", p.ink_3),
+        };
+        let this = self.this.clone();
+        let k = key.clone();
+        let line = div()
+            .id(SharedString::from(format!("a-{}", self.key(i))))
+            .h(px(STEP_ROW))
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .min_w_0()
+            .text_size(px(size::SMALL))
+            .cursor_pointer()
+            .soft_ink(p.ink_2, p.ink)
+            .when_some(glyph, |d, path| {
+                d.child(
+                    img(std::path::PathBuf::from(path))
+                        .flex_none()
+                        .size(px(14.0)),
+                )
+            })
+            .child(div().flex_none().child("Asked"))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!(": {}", a.text.lines().next().unwrap_or(""))),
+            )
+            .child(div().flex_none().text_color(mark_color).child(mark))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.ink_3)
+                    .child(if opened { "⌄" } else { "›" }),
+            )
+            .on_click(move |_, _, cx| {
+                let _ = this.update(cx, |loom, cx| loom.toggle_thought(k.clone(), cx));
+            });
+        if !opened {
+            return line.into_any_element();
+        }
+        let said = match a.status.as_deref() {
+            Some("done") if !a.answer.trim().is_empty() => a.answer.clone(),
+            Some("done") => "It answered with nothing to read.".to_string(),
+            Some(_) => format!("{name} couldn't finish answering."),
+            None => format!("{name} hasn't answered yet."),
+        };
+        let this = self.this.clone();
+        let (to, at) = (a.agent.clone(), a.message.clone());
+        let answer = div()
+            .ml(px(7.0))
+            .pl(px(space::M))
+            .py(px(space::XS))
+            .border_l_2()
+            .border_color(color)
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(
+                div()
+                    .text_size(px(size::SMALL * self.show.text_scale))
+                    .line_height(relative(line::REPLY))
+                    .text_color(p.ink_2)
+                    .child(KeptText::new(
+                        SharedString::from(format!("ask-{}-{}", self.key(i), self.show.room)),
+                        said,
+                        |v| v.selectable(true),
+                    )),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("ao-{}", self.key(i))))
+                    .text_size(px(size::CAPTION))
+                    .soft_ink(p.ink_3, p.ink)
+                    .underline()
+                    .cursor_pointer()
+                    .child(format!("Open in {name}'s chat"))
+                    .on_click(move |_, _, cx| {
+                        let (to, at) = (to.clone(), at.clone());
+                        let _ = this.update(cx, |loom, cx| loom.open_asked(to, at, cx));
+                    }),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(line)
+            .child(answer)
+            .into_any_element()
     }
 
     /// A call among a turn's steps, in a line: its kind's icon, then what it did in plain
@@ -27528,6 +27681,7 @@ fn reply(
     secrets: &HashMap<String, Entity<InputState>>,
     show: Show,
     this: WeakEntity<Loom>,
+    sent_back: Option<&str>,
 ) -> Div {
     let mut body = div().flex().flex_col().gap(px(space::S)).flex_1().min_w_0();
     // Its agent's name, over the first reply after a time line (`model::flow`).
@@ -27677,6 +27831,19 @@ fn reply(
     // A pin has its agent's thread and name over it, in the Pinned popover.
     if show.pin.is_some() {
         return body.w_full();
+    }
+    // An answer to another agent's message: it went back to that agent.
+    if let Some(asker) = sent_back {
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .text_size(px(size::CAPTION))
+                .text_color(p.ink_3)
+                .child(Icon::new(Ico::Undo2).xsmall())
+                .child(format!("Sent back to {asker}")),
+        );
     }
     // What its agent kept or proposed from it: a quiet line, or a card that asks.
     if let Some(under) =
@@ -31678,6 +31845,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             secrets,
             show,
             this.clone(),
+            here.sent_back.as_deref(),
         ),
         Row::Approval(a) => approval(
             p,
