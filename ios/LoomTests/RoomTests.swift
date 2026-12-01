@@ -210,7 +210,7 @@ import Testing
             ["run": "r_3", "conversation": "c_1", "agent": "a_1", "message": "m_3"],
         ]))
         #expect(m.roomOpen?.atOnce == Room.atOnceDefault)
-        #expect(m.answering == 2)
+        #expect(m.repliesGoing == 2)
         #expect(m.cancel() == [["t": "cancel", "run": "r_1"], ["t": "cancel", "run": "r_2"]])
         #expect(m.cancelReply("m_2") == ["t": "cancel", "run": "r_2"])
         #expect(m.cancelReply("m_9") == nil)

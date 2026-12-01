@@ -3587,7 +3587,7 @@ final class Model {
     }
 
     /// How many replies are going in the shown chat.
-    var answering: Int {
+    var repliesGoing: Int {
         guard let conversation else { return 0 }
         return runs.filter { !$0.quiet && $0.conversation == conversation }.count
     }
