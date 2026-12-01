@@ -41,9 +41,20 @@ import Testing
         let going = Draft(reply("sending", extra: ["at": 1000, "until": 6000])["blocks"].array[0]["card"])
         #expect(going.shown(now: 1500) == .going(what: "Re: Partnership", to: "hello@example.com", at: 1000, left: 5))
         #expect(going.shown(now: 6000) == .sending(what: "Re: Partnership", to: "hello@example.com"))
-        let failed = Draft(reply("failed", extra: ["why": "Bad address"])["blocks"].array[0]["card"])
-        #expect(failed.shown(now: 0) == .failed(what: "Re: Partnership", to: "hello@example.com", why: "Bad address"))
+        // One that couldn't go stays open, with why, its details, and From to fix.
+        let failed = Draft(reply("failed", extra: ["why": "Couldn't send: pick which Gmail account to send from", "details": "{\"successful\":false}", "fix": "account",
+                                                   "accounts": [["id": "gmail_work", "who": "work@example.com"], ["id": "gmail_home", "who": "home@example.com"]], "account": ""])["blocks"].array[0]["card"])
+        #expect(failed.shown(now: 0) == .open)
+        #expect(failed.picksAccount && failed.accountWanted)
+        #expect(failed.accounts[1] == DraftAccount(id: "gmail_home", who: "home@example.com"))
         #expect(Draft(reply("rejected")["blocks"].array[0]["card"]).shown(now: 0) == .rejected(what: "Re: Partnership"))
+    }
+
+    @Test func pickingAnAccountAnswersWithIt() {
+        let m = caughtUp()
+        let cmd = m.pickDraftAccount(message: "msg_9", card: "draft_1", account: "gmail_home")
+        #expect(cmd["name"] == "draft.answer")
+        #expect(cmd["args"] == ["message": "msg_9", "card": "draft_1", "answer": "account", "account": "gmail_home"])
     }
 
     @Test func answersGoAsDraftAnswerAndARefusalShows() throws {
