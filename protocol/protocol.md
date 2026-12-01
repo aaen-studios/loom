@@ -28,6 +28,7 @@ Version 2, and version 1, which an instance still speaks ([Versions](#versions))
 - [The agent's browser](#the-agents-browser)
 - [Files in a reply](#files-in-a-reply)
 - [Where things go in a reply](#where-things-go-in-a-reply)
+- [Views](#views)
 - [Teaching a task, and proposals](#teaching-a-task-and-proposals)
 - [Deleting a message](#deleting-a-message)
 - [Watches](#watches)
@@ -811,6 +812,16 @@ An agent says where each page (`html_render`), file (`attach_files`) and card (`
 - **A marker**: each one has a name, which its tool's result gives: a page's from its title (`sales-this-week`), a file's from its name (`chart.png`), a card's its `id` (`card_2`), with `-2`, `-3` after one a reply already has. A line in the answer (its last words, outside a subagent's) that's only `[[name]]` puts it there instead, between the words before and after, each then its own `text` block with `answer: true`, which the apps show as the answer. A marker that names nothing, or names one already placed, comes out of the words, as one in the reply's other words does. A card at the `end` keeps its place. The deltas stream a marker as the agent wrote it, and `message.created` has it gone.
 - **`fit`**, for a page or a file: `across`, the default, across the reply, outside its words' bubbles, as before; `inside`, in the bubble with the words next to it, which widens to the reply's width; or `beside`, next to the words after it, or before it when none come after, about 320px wide, and above them where the reply is too narrow (a phone). A `file` block has `fit` only when it's `inside` or `beside`, and a page at `beside` has its pictures taken 320 CSS pixels wide. Several pictures next to each other with no `fit` are still drawn as one stack.
 - A bad `place` or `fit` fails the call, saying which there are.
+
+## Views
+
+A view is a piece of native UI an agent wrote in Weft and put in its reply ([PLAN.md](../PLAN.md#weft), [docs/weft-spec.md](../docs/weft-spec.md)). It's behind the instance's `weft` setting until Weft is on by default; with it off, `show_view` isn't offered.
+
+- **The block.** `{"kind": "view", "view": {…}}`, placed as a card is ([Where things go in a reply](#where-things-go-in-a-reply)), with `fit` as a page has. Its `view` has `id`, `v` (the Weft version, `1`), `title`, `width` (`fill`, `fit` or pixels), `tree` (the resolved tree, [docs/weft-ir.md](../docs/weft-ir.md)), `actions` (the actions it declared), `logic` (true for a view with a script), `rev` (how many times it has changed), and once they're made `picture` and `picture_dark` (the person's files, as a page's are), and `state` and `data` where it has them.
+- **While the reply is written**, `show_view` sends a `view` frame (`run`, `message`, `view`) where `here` puts it, as a card's `card` frame, and the finished reply has it in `message.created`.
+- **`view.changed`** (an event, with a number) says a view changed, by `update_view`, its logic or its data: `message`, `view` (its id), `rev`, and whichever of `tree`, `state` and `data` changed. The message keeps the view as it is now.
+- **From the apps**, as commands: `view.action` (`message`, `view`, `action`, `value`) for a button, a link or a form with an `action`; `view.event` (`message`, `view`, `node`, `handler`, `value`) for a view with logic; `view.watch` (`views`: the `message` and `view` of each on screen) for timers and live data; `view.export` (`message`, `view`, `format`: `png`, `pdf` or `html`, `scheme`, `width`), which answers with the file.
+- **Versions.** `hello`'s `weft` is the newest Weft version the app draws. Each view keeps its pictures for an app that draws an older one, or none.
 
 ## Teaching a task, and proposals
 
