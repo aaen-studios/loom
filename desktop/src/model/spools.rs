@@ -428,6 +428,31 @@ pub struct Spools {
     pub for_agent: Option<String>,
     /// The search of the MCP Registry for what's typed, once it's long enough.
     pub search: Search,
+    /// The T3s loom found on its own, for T3's pane (`catalog.list`'s `t3`, and
+    /// `t3.found`), each with the server it's connected as.
+    pub t3_found: Vec<(super::spool_card::Found, String)>,
+}
+
+/// The T3s loom found, as `catalog.list`'s `t3` and `t3.found` give them: each, and the
+/// name it's connected as.
+fn t3_found_of(v: &Value) -> Vec<(super::spool_card::Found, String)> {
+    v.get("found")
+        .and_then(Value::as_array)
+        .map(|fs| {
+            fs.iter()
+                .map(|f| {
+                    (
+                        super::spool_card::Found {
+                            name: s(f, "name"),
+                            address: s(f, "address"),
+                            here: s(f, "where") == "here",
+                        },
+                        s(f, "server"),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// How few letters the MCP Registry is searched for.
@@ -918,6 +943,9 @@ impl Model {
             .unwrap_or_default();
         self.spools.came = true;
         self.spools.error = None;
+        if let Some(t3) = v.get("t3") {
+            self.spools.t3_found = t3_found_of(t3);
+        }
         for e in &entries {
             if let Some(c) = e.get("connecting").and_then(Connect::of) {
                 self.spools.connects.entry(c.server.clone()).or_insert(c);
@@ -998,13 +1026,43 @@ impl Model {
 
     /// Connect, or Connect another, in the open pane: its form, where it asks for
     /// something first, or else connecting at once.
+    /// A `t3.found` frame: a look for the person's T3 that Spools started ended.
+    pub(super) fn t3_found_frame(&mut self, f: &Value) {
+        self.spools.t3_found = t3_found_of(&f["t3"]);
+    }
+
+    /// Connect on a T3 loom found, in T3's pane: connected as `server`, at its address,
+    /// with nothing typed.
+    pub fn spool_connect_found(&mut self, address: &str, server: &str) -> Option<Value> {
+        let open = self.spools.flow.as_ref()?.entry.clone();
+        let entry = self.entry(&open)?.clone();
+        let mut args = entry.connect_args();
+        args["fields"] = json!({"address": address});
+        args["name"] = json!(server);
+        let flow = self.spools.flow.as_mut()?;
+        flow.another = true;
+        flow.said.clear();
+        flow.agents.clear();
+        flow.server = server.to_string();
+        flow.stage = Stage::Going(Step::Adding);
+        let id = self.id("app.spools_connect");
+        Some(json!({"t": "cmd", "id": id, "name": "catalog.connect", "args": args}))
+    }
+
     pub fn spool_connect(&mut self, another: bool) -> Option<Value> {
         let open = self.spools.flow.as_ref()?.entry.clone();
         let entry = self.entry(&open)?.clone();
         if !entry.unsupported.is_empty() {
             return None;
         }
+        let found = entry.id == "t3" && !self.spools.t3_found.is_empty();
         let flow = self.spools.flow.as_mut()?;
+        // T3's Connect shows what loom found first; only Enter address manually
+        // (`another`) asks for one.
+        if found && !another {
+            flow.stage = Stage::About;
+            return None;
+        }
         flow.another = another;
         flow.said.clear();
         flow.agents.clear();
@@ -1677,6 +1735,30 @@ mod tests {
             .unwrap();
         assert_eq!(f["args"]["name"], "t3-vps");
         assert_eq!(m.spools.flow.as_ref().unwrap().server, "t3-vps");
+    }
+
+    #[test]
+    fn t3_connects_one_loom_found_with_nothing_typed() {
+        let mut m = with_catalog();
+        m.take(&json!({"t": "t3.found", "t3": {"looking": false, "found": [
+            {"address": "https://vps.tail1.ts.net:8444", "name": "vps", "where": "here", "server": "t3-vps"}]}}));
+        assert_eq!(m.spools.t3_found[0].1, "t3-vps");
+        m.spool_open("t3");
+        // Connect shows what was found, and doesn't ask for an address.
+        assert!(m.spool_connect(false).is_none());
+        assert_eq!(m.spools.flow.as_ref().unwrap().stage, Stage::About);
+        let f = m
+            .spool_connect_found("https://vps.tail1.ts.net:8444", "t3-vps")
+            .unwrap();
+        assert_eq!(f["name"], "catalog.connect");
+        assert_eq!(
+            (&f["args"]["fields"]["address"], &f["args"]["name"]),
+            (&json!("https://vps.tail1.ts.net:8444"), &json!("t3-vps"))
+        );
+        // Enter address manually still asks.
+        m.spool_open("t3");
+        assert!(m.spool_connect(true).is_none());
+        assert_eq!(m.spools.flow.as_ref().unwrap().stage, Stage::Form);
     }
 
     #[test]

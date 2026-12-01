@@ -626,7 +626,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<svg data-thread data-color="mint" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Moss</div>
-						<div class="said"><p>T3 is reachable now. Sign in and I'll start the thread.</p></div>
+						<div class="said"><p>I found T3 on your server. Sign in and I'll start the thread.</p></div>
 						<div class="spool" data-spool-card>
 							<div class="spool-tie">
 								<span class="spool-knot"><Knot size={20} /></span>
@@ -635,7 +635,21 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							</div>
 							<div class="spool-text">
 								<span class="spool-name">T3 Code</span>
-								<span class="spool-addr">vps.tail1234.ts.net:8444</span>
+								<span class="spool-addr" data-spool-addr hidden>vps.tail1234.ts.net:8444</span>
+							</div>
+							<!-- The T3 loom found by itself, as a chip whose menu has the others (app.rs,
+							     spool_t3_chip); once connected, the computers it reaches. -->
+							<span class="spool-pick" data-spool-pick>
+								<svg class="i" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path></svg>
+								vps <span class="spool-where">· where loom runs</span>
+								<svg class="i chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
+							</span>
+							<div class="spool-reach" data-spool-reach hidden>
+								<span class="spool-reach-title">Reaches</span>
+								<span class="spool-chips">
+									<span class="spool-chip"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg>Laptop</span>
+									<span class="spool-chip"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg>Desktop</span>
+								</span>
 							</div>
 							<div class="spool-foot">
 								<span class="spool-state" data-spool-state>For Moss</span>
@@ -3932,6 +3946,63 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink-2);
 		white-space: nowrap;
 		text-overflow: ellipsis;
+	}
+	.spool-pick {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		width: max-content;
+		height: 28px;
+		padding: 0 10px;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-chip);
+		font-size: var(--size-small);
+		color: var(--ink);
+		white-space: nowrap;
+	}
+	.spool-pick[hidden],
+	.spool-addr[hidden],
+	.spool-reach[hidden] {
+		display: none;
+	}
+	.spool-pick .i {
+		width: 13px;
+		height: 13px;
+		color: var(--ink-2);
+	}
+	.spool-pick .chev,
+	.spool-where {
+		color: var(--ink-3);
+	}
+	.spool-reach {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+	.spool-reach-title {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
+	.spool-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.spool-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		padding: 0 9px;
+		border-radius: var(--radius-chip);
+		background: var(--raised-2);
+		font-size: var(--size-small);
+		color: var(--ink);
+	}
+	.spool-chip .i {
+		width: 13px;
+		height: 13px;
+		color: var(--ink-2);
 	}
 	.spool-foot {
 		display: flex;

@@ -473,6 +473,31 @@ pub fn projects_of(listed: Json) -> List<(String, String)> {
     return out
 }
 
+/// The person's other computers a T3 reaches (PLAN.md, "T3 Code, found on its
+/// own"), from its t3_environment_links: each one's name, its `environment`,
+/// which T3's tools take as `environmentId` to work there, and whether it
+/// answers now. One whose link has ended is left out.
+pub fn machines_of(links: Json) -> Json {
+    var out = List<Json>()
+    if let Json.Array(ls) = at(links, "links") {
+        for l in ls {
+            let env = str_at(l.copy(), "environmentId") ?? String()
+            let name = str_at(l.copy(), "label") ?? String()
+            let status = str_at(l.copy(), "status") ?? String()
+            if env.len() == 0 or name.len() == 0 or status == "expired" { continue }
+            out.push(Obj.new().s("name", cut(name, 60)).s("environment", env).b("reachable", status == "reachable").done())
+        }
+    }
+    return Json.Array(out)
+}
+
+@test
+fn reads_the_computers_a_t3_reaches() {
+    let links = parse(String(#"{"environmentId":"e0","links":[{"environmentId":"e1","label":"Elliot's MacBook Pro","status":"reachable","access":"auto"},{"environmentId":"e2","label":"aaen-vps","status":"unreachable"},{"environmentId":"e3","label":"old","status":"expired"},{"label":"no id"}]}"#))!
+    assert("{machines_of(links)}" == #"[{"name":"Elliot's MacBook Pro","environment":"e1","reachable":true},{"name":"aaen-vps","environment":"e2","reachable":false}]"#)
+    assert("{machines_of(Json.Null)}" == "[]")
+}
+
 @test
 fn finds_thread_links() {
     let text = "Started [Fix the flaky sign-in test](t3-thread://v2/env-1/mcp:3ce1a19f), and see t3-thread://v2/env-2/thread%3Aa%3Ab. Not `t3-thread://v2/env-1/x` here.\n```\nt3-thread://v2/env-1/y\n```\nAgain [x](t3-thread://v2/env-1/mcp:3ce1a19f)."

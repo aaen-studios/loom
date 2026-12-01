@@ -110,6 +110,22 @@ fn card_in(app: mut Session, mark: usize, id: String, state: str) -> Json ! Erro
     }
 }
 
+// The spool card of message `id` once it has `key`, the same way.
+fn card_with(app: mut Session, mark: usize, id: String, key: str) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "kind") != some(String("message.updated")) { continue }
+            let m = at(f, "message")
+            let c = spool_card(m.copy())
+            if str_at(m, "id") == some(id.copy()) and at(c.copy(), key) != Json.Null { return c }
+        }
+        _ = try app.until("event", "message.updated", 120000)
+    }
+}
+
 fn ask(entry: str, fields: Json, name: str, agents: List<String>) -> String {
     var named = List<Json>()
     for a in agents { named.push(Json.Str(a.copy())) }
@@ -139,6 +155,11 @@ fn run(i: Instance, fake: String) ! Error {
     let no_agent = reply_text(try say(mut app, chat.copy(), "m_3", ask("t3", address_is("{fake}/"), "", [String("Nobody")])))
     try check(no_agent.contains("spool_connect failed: Your person has no agent Nobody."), "an agent that isn't there is refused")
 
+    // --- T3 found on its own (PLAN.md, "T3 Code, found on its own") ---
+    let looked = try say(mut app, chat.copy(), "m_0", ask("t3", Json.Null, "", List<String>()))
+    let looked_card = spool_card(looked.copy())
+    try check(reply_text(looked.copy()).contains("which loom found by itself") and str_at(looked_card.copy(), "address") == some("{fake}/mcp") and str_at(looked_card.copy(), "server") == some(String("t3")) and at(looked_card, "manual") == Json.Null, "with no address, loom finds the T3 its runtime file names, and the card signs in to it")
+
     // --- The card, and nothing kept ---
     let asked = try say(mut app, chat.copy(), "m_4", ask("t3", address_is("{fake}/"), "t3-fake", [String("Helper"), builder.copy()]))
     try check(reply_text(asked.copy()).contains("spool_connect: Your person has a card in your reply to connect T3 Code as t3-fake for Helper, Builder"), "the agent hears its person has a card, and doesn't wait")
@@ -165,7 +186,11 @@ fn run(i: Instance, fake: String) ! Error {
     let kept = server_in(try app.cmd("q_9", "mcp.list", Obj.new().done()), "t3-fake")
     try check("{at(kept.copy(), "agents")}" == "[\"{builder}\",\"{helper}\"]" and str_at(kept, "catalog") == some(String("t3")), "the agents the card named have it, from the catalog's T3")
     let woken = reply_text(try reply_in(mut app, mark, chat.copy()))
-    try check(woken.contains("T3 Code is connected as t3-fake, with"), "the agent that asked is woken in its chat")
+    try check(woken.contains("T3 Code is connected as t3-fake, with") and woken.contains("t3_environment_links"), "the agent that asked is woken in its chat, and told how to reach the other computers")
+    let reaching = try card_with(mut app, mark, message.copy(), "machines")
+    try check("{at(reaching, "machines")}" == #"[{"name":"Test MacBook","environment":"env-mac","reachable":true}]"#, "the card shows the computers T3 reaches")
+    let again = reply_text(try say(mut app, chat.copy(), "m_5b", ask("t3", Json.Null, "", List<String>())))
+    try check(again.contains("T3 Code is connected already, as t3-fake"), "with T3 connected, the agent hears so, with no card")
     try check(code_of(try app.cmd("q_10", "spool.connect", Obj.new().s("message", message.copy()).s("card", String("spool_nope")).done())) == "not_found", "a card that isn't there is not_found")
 
     // --- One that fails ---
@@ -196,7 +221,13 @@ fn start_fake() -> (Child, String) ! Error {
 fn main() ! Error {
     let (fake_child, fake) = try start_fake()
     var fake_server = fake_child
-    let inst = match Instance.start() {
+    // A T3 home whose runtime file names the fake, which says it's T3 Code.
+    let home = try fs.temp_dir()
+    try fs.make_dir_all("{home}/userdata")
+    let colon = fake.find_last(":") ?? 0
+    let port = fake[colon + 1..].copy()
+    try fs.write_text("{home}/userdata/server-runtime.json", "\{\"version\":1,\"port\":{port}\}")
+    let inst = match Instance.start_with([String("--test-t3-home"), home.copy()]) {
         ok(x) => x,
         err(e) => {
             fake_server.kill()

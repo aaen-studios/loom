@@ -62,6 +62,7 @@ import server.mcpcall
 import server.acta
 import server.t3
 import server.t3ws
+import server.t3find
 import server.acta_panels
 import server.links
 import server.oauth
@@ -118,6 +119,7 @@ pub struct Config {
     pub mcp: String    // the program each session's `loom mcp` runs: the desktop app's own small one (server/mcp_main.calx), or "" for this one
     pub private_unconfined: bool    // for tests only: secluded agents run with no sandbox (`--test-private-unconfined`)
     pub acta: String    // a test's fake Acta, whose MCP server counts as Acta's (`--test-acta`), or ""
+    pub t3_home: String    // for tests only: the only T3 home loom looks for T3 in (`--test-t3-home`), with no tailnet, or ""
 }
 
 // An update of the instance's own program (server/update.calx), while one is
@@ -723,6 +725,9 @@ pub struct Instance {
     acta_waits: Map<i64, ActaWait>    // each call for Acta beside the chat under way -> what waits on it
     watch: Watches    // what the person follows outside loom, and what that has under way (server/watches.calx)
     t3: T3State    // T3 Code's threads on messages (PLAN.md, "T3 threads")
+    t3finds: T3Finds    // T3 Code found on its own (server/t3find.calx)
+    in_app: bool    // inside the desktop app, where the browser is on the same machine
+    t3_home: String    // for tests only: the only T3 home looked in (Config.t3_home)
     oauth_to: Sender<oauth.Job>    // the thread that signs in to MCP servers and renews their tokens
     oauth_done: Receiver<oauth.Done>
     oauth_jobs: Map<i64, OauthJob>
@@ -981,11 +986,44 @@ struct T3State {
     approving: Map<i64, T3Approval>    // approvals being answered, by the job's id
     ws_to: Sender<t3ws.Job>    // the thread that answers approvals over /ws (server/t3ws.calx)
     ws_done: Receiver<t3ws.Done>
+    machines: Map<String, (Json, i64)>    // "user/server" -> the computers that T3 reaches (t3.machines_of), and when they came
+}
+
+// The person's T3 Code as loom found it on its own (PLAN.md, "T3 Code, found on
+// its own"): what the last look found, when, and the spool_connect calls
+// waiting on a look. Only the owner's: it's their machine and their tailnet.
+struct T3Finds {
+    to: Sender<t3find.Job>
+    done: Receiver<t3find.Done>
+    found: List<Json>    // [{address, name, where}], the one here first
+    here: Json    // a T3 on this machine the browser can't reach yet: {port, name}, or null
+    installed: bool    // T3's CLI is on this machine
+    at: i64    // when the last look ended, or 0
+    looking: bool
+    waiting: List<T3FindWait>
+    tell: List<String>    // the people whose Spools hears what the look found (t3.found)
+}
+
+// A spool_connect for T3 with no address, held until a look ends.
+struct T3FindWait {
+    call: String
+    grant: Grant
+    args: Json
+}
+
+// A look this old is looked again before it's used.
+const T3_FOUND_MS: i64 = 60000
+// A T3's computers this old are asked for again.
+const T3_MACHINES_MS: i64 = 600000
+
+fn t3_finds() -> T3Finds {
+    let (to, done) = t3find.start()
+    return T3Finds { to: to, done: done, found: List<Json>(), here: Json.Null, installed: false, at: 0, looking: false, waiting: List<T3FindWait>(), tell: List<String>() }
 }
 
 fn t3_state() -> T3State {
     let (to, done) = t3ws.start()
-    return T3State { known: Map<String, Json>(), looks: Map<String, T3Look>(), shown: Map<String, List<String>>(), homes: Map<String, String>(), projects: Map<String, (Json, i64)>(), projects_waiting: Map<String, List<String>>(), forms_waiting: Map<String, List<Waiter>>(), efforts: Map<String, String>(), started: Map<String, List<t3.Ref>>(), viewing: Map<u32, (String, List<String>)>(), next_poll: 0, answering: Map<String, Waiter>(), starting: Map<String, T3Start>(), approving: Map<i64, T3Approval>(), ws_to: to, ws_done: done }
+    return T3State { known: Map<String, Json>(), looks: Map<String, T3Look>(), shown: Map<String, List<String>>(), homes: Map<String, String>(), projects: Map<String, (Json, i64)>(), projects_waiting: Map<String, List<String>>(), forms_waiting: Map<String, List<Waiter>>(), efforts: Map<String, String>(), started: Map<String, List<t3.Ref>>(), viewing: Map<u32, (String, List<String>)>(), next_poll: 0, answering: Map<String, Waiter>(), starting: Map<String, T3Start>(), approving: Map<i64, T3Approval>(), ws_to: to, ws_done: done, machines: Map<String, (Json, i64)>() }
 }
 
 // Whether a thread's card was looked up long enough ago to be looked up again:
@@ -2538,6 +2576,11 @@ fn shaped_entries(server: Json) -> List<Json> {
 }
 
 // Whether the agent `agent` has the MCP server `server`.
+// The T3 address a spool_connect's fields give, or "".
+fn t3_address(args: Json) -> String {
+    return (str_at(at(args, "fields"), "address") ?? String()).trim().copy()
+}
+
 fn has_server(agent: Json, server: String) -> bool {
     if let Json.Array(names) = at(agent, "mcp") { return names.contains(Json.Str(server.copy())) }
     return false
@@ -2973,7 +3016,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4279,6 +4322,12 @@ impl Instance {
                 match i.called(d) {
                     ok => {},
                     err(e) => eprintln("loom: calling an MCP server: {e}"),
+                }
+            }
+            while let d = i.t3finds.done.next() {
+                match i.t3_looked(d) {
+                    ok => {},
+                    err(e) => eprintln("loom: looking for T3: {e}"),
                 }
             }
             i.t3_tick()
@@ -6614,6 +6663,8 @@ impl Instance {
             // Its mark, one colour: its entry's, or the one loom knows it by.
             let (mark, file) = catalog.server_mark(catalog.find(from.copy()) ?? Json.Null, s)
             shown = merge(shown, server_status(signed, try i.tested_of(user.copy(), name.copy())))
+            let machines = i.t3_machines(user.copy(), name.copy())
+            if machines != Json.Null { shown = merge(shown, Obj.new().j("machines", machines).done()) }
             shown = merge(shown, Obj.new().j("agents", Json.Array(having)).maybe("catalog", if from.len() > 0 { some(from) } else { none }).j("badge", badge.badge(name, icon, dark)).maybe("icon_svg", mark).maybe("mark", if file.len() > 0 { some(file.trim_suffix(".svg").copy()) } else { none }).done())
             out.push(shown)
         }
@@ -7878,6 +7929,14 @@ impl Instance {
             return try i.propose_mcp(req, g, args)
         }
         if name == "spool_connect" {
+            // T3 with no address: loom looks for it first, and the call waits on that.
+            if try i.finds_t3(g.copy(), args.copy()) and now() - i.t3finds.at > T3_FOUND_MS {
+                let call = try i.store.new_id("t3")
+                i.hold_call(call.copy(), req)
+                i.t3finds.waiting.push(T3FindWait { call: call, grant: g.copy(), args: args.copy() })
+                i.look_for_t3()
+                return none
+            }
             return some(try i.propose_spool(g, args))
         }
         if name == "voice_settings" {
@@ -13095,17 +13154,135 @@ impl Instance {
     // its reply with Sign in. Nothing is kept until the person signs in there,
     // which runs catalog.connect's steps as them; the agent hears at once that
     // it's asked, and is woken once the connect is done or has failed.
+    // Whether a spool_connect is for T3 with no address, from the instance's
+    // owner, whose machine and tailnet loom looks on for it.
+    fn finds_t3(i: Instance, g: Grant, args: Json) -> bool ! Error {
+        if (str_at(args.copy(), "entry") ?? String()).trim() != "t3" or t3_address(args).len() > 0 { return false }
+        return try i.store.role(g.user) == some(String("owner"))
+    }
+
+    // The T3s found, as catalog.list and t3.found give them to the owner:
+    // `found` ([{address, name, where}]) and whether a look is under way.
+    fn t3_found_json(i: Instance) -> Json {
+        return Obj.new().j("found", Json.Array(i.t3finds.found.copy())).b("looking", i.t3finds.looking).done()
+    }
+
+    // Starts a look for the person's T3, unless one is under way.
+    fn look_for_t3(i: mut Instance) {
+        if i.t3finds.looking { return }
+        i.t3finds.looking = true
+        i.t3finds.to.send(t3find.Job { id: 0, in_app: i.in_app, tailnet: i.t3_home.len() == 0, home: i.t3_home.copy() })
+    }
+
+    // A look for T3 ended: what it found is kept, and each spool_connect that
+    // waited on it goes on.
+    fn t3_looked(i: mut Instance, d: t3find.Done) ! Error {
+        i.t3finds.looking = false
+        i.t3finds.found = d.found.copy()
+        i.t3finds.here = d.here.copy()
+        i.t3finds.installed = d.installed
+        i.t3finds.at = now()
+        let found = i.t3_found_json()
+        for user in i.t3finds.tell.copy() { i.publish(user, Obj.new().s("t", String("t3.found")).j("t3", found.copy()).done()) }
+        i.t3finds.tell = List<String>()
+        let waiting = i.t3finds.waiting.copy()
+        i.t3finds.waiting = List<T3FindWait>()
+        for w in waiting {
+            let result = match i.propose_spool(w.grant.copy(), w.args.copy()) {
+                ok(r) => r,
+                err(e) => tool_error("{e}"),
+            }
+            i.answer_call(w.call.copy(), result)
+        }
+    }
+
+    // The person's T3 server, the one connected first: its name, its address
+    // and how it stands (server_status), or "" when they have none.
+    fn t3_had(i: Instance, user: String) -> (String, String, String) ! Error {
+        var best = (String(), String(), String())
+        for s in try i.store.mcp_servers(user.copy()) {
+            if try i.catalog_of(user.copy(), s.copy()) != "t3" { continue }
+            let name = str_at(s.copy(), "name") ?? String()
+            let g = i.grant_of(user.copy(), name.copy())
+            let signed = if oauth.signed_in(g.copy()) { String("signed_in") } else if g != Json.Null { String("needed") } else { String() }
+            let status = str_at(server_status(signed, try i.tested_of(user.copy(), name.copy())), "status") ?? String()
+            let (had, _, _) = best.copy()
+            if had.len() == 0 or status == "connected" { best = (name, str_at(s, "url") ?? String(), status.copy()) }
+            if status == "connected" { break }
+        }
+        return best
+    }
+
+    // What spool_connect's result tells the agent of the T3s loom found, after
+    // its card is in: the one it picked and the others, or with none, what the
+    // agent can do itself before its person types an address.
+    fn t3_found_words(i: Instance, looked: bool, found: List<Json>, picked: String) -> String {
+        if picked.len() > 0 {
+            var others = List<String>()
+            for f in found {
+                if str_at(f.copy(), "address") != some(picked.copy()) { others.push(str_at(f, "name") ?? String()) }
+            }
+            let rest = if others.is_empty() { String() } else { " Loom found T3 on {others.join(", ")} too, which they can pick on the card instead, though one T3 reaches the others through T3's own links." }
+            return " It's the T3 at {picked}, which loom found by itself.{rest} Once it's connected, T3's t3_environment_links lists your person's other computers: pass one's environmentId to its tools to work there."
+        }
+        if not looked { return String(" Loom looks for T3 by itself only for the instance's owner, so the card asks your person for its address.") }
+        var o = String(" Loom found no T3 it can reach, on its own machine or your person's tailnet.")
+        if let port = int_at(i.t3finds.here.copy(), "port") {
+            o = "{o} T3 runs on loom's machine, on port {port}, but only that machine reaches it: make it reachable over Tailscale HTTPS yourself, with `tailscale serve --bg --https=8444 http://127.0.0.1:{port}`, then call spool_connect again with no address."
+        } else if i.t3finds.installed {
+            o = "{o} T3 is installed on loom's machine but isn't running: start it yourself, in the background, with `t3 serve --tailscale-serve --no-browser`, then call spool_connect again with no address."
+        } else {
+            o = "{o} Look on your person's computers yourself (list_devices and use_device): a running T3 writes its port to ~/.t3/userdata/server-runtime.json, and `tailscale serve status` gives the https address it's served at. Once you have it, call spool_connect again with that address. If T3 isn't installed anywhere, say so in one line, with https://t3.codes."
+        }
+        return o
+    }
+
     fn propose_spool(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
         let id = (str_at(args.copy(), "entry") ?? String()).trim().copy()
         let entry = catalog.find(id.copy()) else return tool_error("There's no {id} in Spools. Name an entry by its id, such as acta or t3.")
-        let given_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
+        var given_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
+        var fields_given = at(args.copy(), "fields")
+        // T3 with no address (PLAN.md, "T3 Code, found on its own"): the one the
+        // person has, or else the one loom found, with the others to pick on the
+        // card; with none, the card asks for its address.
+        var t3s = List<Json>()
+        var t3_words = String()
+        var auto_name = false
+        let t3_bare = id == "t3" and t3_address(args.copy()).len() == 0
+        if t3_bare {
+            let (had_name, had_url, had_status) = try i.t3_had(g.user.copy())
+            if had_name.len() > 0 and had_status == "connected" {
+                if let agent = try i.store.agent(g.user.copy(), g.agent.copy()) {
+                    if has_server(agent, had_name.copy()) { return tool_text("T3 Code is connected already, as {had_name}, and you have it. To work on another of your person's computers, call its t3_environment_links and pass that computer's environmentId to its other tools.") }
+                }
+            }
+            if try i.finds_t3(g.copy(), args.copy()) { t3s = i.t3finds.found.copy() }
+            var address = String()
+            if had_name.len() > 0 and had_status != "failing" {
+                address = t3.origin_of(had_url)
+                if given_name.len() == 0 { given_name = had_name.copy() }
+            } else if let best = t3find.best(t3s.copy()) {
+                address = str_at(best, "address") ?? String()
+                if given_name.len() == 0 {
+                    given_name = if had_name.len() > 0 { had_name.copy() } else { t3find.server_name(address.copy()) }
+                    auto_name = had_name.len() == 0
+                }
+            }
+            if address.len() > 0 { fields_given = Obj.new().s("address", address.copy()).done() }
+            t3_words = i.t3_found_words(try i.finds_t3(g.copy(), args.copy()), t3s.copy(), address)
+        }
         let server = if given_name.len() > 0 { given_name } else { str_at(entry.copy(), "server") ?? String() }
-        let (made, why) = catalog.spec_of(entry.copy(), at(args.copy(), "fields"), server.copy())
-        if why.len() > 0 { return tool_error(why) }
-        let (spec, bad) = mcp_spec(made)
-        if bad.len() > 0 { return tool_error(bad) }
+        let manual = t3_bare and str_at(fields_given.copy(), "address") == none
+        var spec = Obj.new().s("name", server.copy()).done()
+        if not manual {
+            let (made, why) = catalog.spec_of(entry.copy(), fields_given.copy(), server.copy())
+            if why.len() > 0 { return tool_error(why) }
+            let (checked, bad) = mcp_spec(made)
+            if bad.len() > 0 { return tool_error(bad) }
+            spec = checked
+        }
         if let had = try i.store.mcp_server(g.user.copy(), server.copy()) {
-            if try i.catalog_of(g.user.copy(), had.copy()) != id and not catalog.same_server(had, spec.copy()) { return tool_error("Your person has an MCP server named {server} already. Give this one another name, such as {server}-2.") }
+            if try i.catalog_of(g.user.copy(), had.copy()) != id and (manual or not catalog.same_server(had, spec.copy())) { return tool_error("Your person has an MCP server named {server} already. Give this one another name, such as {server}-2.") }
         }
         // The agents that get it: those named, by id or name, or the one asking.
         let all = try i.store.agents(g.user.copy())
@@ -13128,17 +13305,22 @@ impl Instance {
         var fields = Obj.new()
         for f in catalog.list(at(entry.copy(), "fields")) {
             let name = str_at(f, "name") ?? String()
-            let value = ((at(args.copy(), "fields").get(name.copy()) ?? Json.Null).as_str() ?? String()).trim().copy()
+            let value = ((fields_given.get(name.copy()) ?? Json.Null).as_str() ?? String()).trim().copy()
             if value.len() > 0 { fields.m.insert(name, Json.Str(value)) }
         }
         let listed = catalog.listed(entry, try i.secret_names_of(g.user.copy()), List<String>(), i.icon_of(g.user.copy(), server.copy()), Json.Null)
         let call = try i.store.new_id("tc")
-        let card = merge(cards.spool_card(call, listed.copy(), spec, fields.done(), agents.copy(), String("asking"), String(), List<String>()), Obj.new().s("agent", g.agent.copy()).done())
+        var extra = Obj.new().s("agent", g.agent.copy())
+        if not t3s.is_empty() { extra = extra.j("found", Json.Array(t3s.copy())) }
+        if manual { extra = extra.b("manual", true) }
+        if auto_name { extra = extra.b("auto_name", true) }
+        let card = merge(cards.spool_card(call, listed.copy(), spec, fields.done(), agents.copy(), String("asking"), String(), List<String>()), extra.done())
         if not i.put_own_card(run_id, card) { return tool_error(String("The reply ended before the card could go in it.")) }
         var names = List<String>()
         for a in agents { names.push(str_at(a, "name") ?? String()) }
         let entry_name = str_at(listed, "name") ?? id
-        return tool_text("Your person has a card in your reply to connect {entry_name} as {server} for {names.join(", ")}, with Sign in. Nothing is connected until they sign in there, which you never see. You're woken in this chat once it's connected, or if it fails.")
+        let asked = if manual { String("with a field for its address, as a last resort, and Sign in") } else { String("with Sign in") }
+        return tool_text("Your person has a card in your reply to connect {entry_name} as {server} for {names.join(", ")}, {asked}. Nothing is connected until they sign in there, which you never see. You're woken in this chat once it's connected, or if it fails.{t3_words}")
     }
 
     // The spool card `card` in `user`'s reply `message` as it is now, in the
@@ -13189,12 +13371,26 @@ impl Instance {
     fn spool_connect(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
         let message = str_at(args.copy(), "message") ?? String()
         let card_id = str_at(args.copy(), "card") ?? String()
-        let (card, conversation) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
-        if str_at(card.copy(), "type") != some(String("spool_connect")) { return Answer.Refused(String("not_found"), String("There's no such card.")) }
-        if str_at(card.copy(), "state") == some(String("connected")) { return Answer.Refused(String("not_now"), String("It's connected already.")) }
-        let id = str_at(card.copy(), "entry") ?? String()
+        let (asked_card, conversation) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
+        if str_at(asked_card.copy(), "type") != some(String("spool_connect")) { return Answer.Refused(String("not_found"), String("There's no such card.")) }
+        if str_at(asked_card.copy(), "state") == some(String("connected")) { return Answer.Refused(String("not_now"), String("It's connected already.")) }
+        let id = str_at(asked_card.copy(), "entry") ?? String()
         let entry = catalog.find(id.copy()) else return Answer.Refused(String("not_found"), "There's no {id} in the catalog.")
-        let server = str_at(card.copy(), "server") ?? String()
+        var server = str_at(asked_card.copy(), "server") ?? String()
+        // Another T3 picked on the card, or one typed in where loom found none
+        // (PLAN.md, "T3 Code, found on its own"): the person's own pick, on their device.
+        let picked = (str_at(args.copy(), "address") ?? String()).trim().copy()
+        let pickable = bool_at(asked_card.copy(), "manual") == some(true) or at(asked_card.copy(), "found") != Json.Null
+        if picked.len() > 0 and pickable {
+            let fields = Obj.new().s("address", picked.copy()).done()
+            if bool_at(asked_card.copy(), "auto_name") == some(true) { server = t3find.server_name(picked.copy()) }
+            let (made, why) = catalog.spec_of(entry.copy(), fields.copy(), server.copy())
+            if why.len() > 0 { return Answer.Refused(String("bad_request"), why) }
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().j("fields", fields).s("server", server.copy()).s("address", str_at(made, "url") ?? String()).done())
+        }
+        let (now_card, _) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
+        let card = if now_card == Json.Null { asked_card } else { now_card }
+        if bool_at(card.copy(), "manual") == some(true) and str_at(at(card.copy(), "fields"), "address") == none { return Answer.Refused(String("bad_request"), String("Enter T3's address first.")) }
         let key = "{user}/{server}"
         i.spool_asks.insert(key.copy(), SpoolAsk { agent: str_at(card.copy(), "agent") ?? String(), conversation: conversation, message: message.copy(), card: card_id.copy(), device: device.copy() })
         // One under way already, waiting for the browser, goes on as it is.
@@ -13277,12 +13473,14 @@ impl Instance {
         if step != "done" and step != "failed" { return }
         _ = i.spool_asks.remove(key)
         let changes = if step == "done" { Obj.new().s("state", String("connected")).s("said", String()).j("tools", strings_json(offers.copy())).done() } else { Obj.new().s("state", String("failed")).s("said", said.copy()).done() }
-        try i.spool_card_to(user.copy(), message, card_id, changes)
+        try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), changes)
+        if step == "done" and str_at(card.copy(), "entry") == some(String("t3")) { i.t3_ask_machines(user.copy(), server.copy(), message, card_id) }
         if agent.len() == 0 or conversation.len() == 0 { return }
         if step == "done" { i.log(user.copy(), agent.copy(), "approval", "Connected {name} as {server}, as {i.agent_name(user.copy(), agent.copy())} asked", device) }
         let offered = if offers.len() == 1 { ", with 1 tool: {offers[0]}" } else if offers.len() > 1 { ", with {offers.len()} tools: {offers.join(", ")}" } else { String() }
         let why = if said.ends_with(".") { said.copy() } else { "{said}." }
-        let came = if step == "done" { "Your person signed in on your card, and {name} is connected as {server}{offered}." } else { "Connecting {name} as {server} failed: {why} Your person can try again on your card." }
+        let reach = if str_at(card.copy(), "entry") == some(String("t3")) { String(" Its t3_environment_links lists your person's other computers: pass one's environmentId to T3's tools to work there.") } else { String() }
+        let came = if step == "done" { "Your person signed in on your card, and {name} is connected as {server}{offered}.{reach}" } else { "Connecting {name} as {server} failed: {why} Your person can try again on your card." }
         i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String() })
         try i.wakes_waited()
     }
@@ -13382,10 +13580,13 @@ impl Instance {
 
     // catalog.list: every entry, in the catalog's order.
     fn catalog_list(i: Instance, user: String) -> Answer ! Error {
+        let owner = try i.store.role(user.copy()) == some(String("owner"))
         let out = try i.listed_entries(user, catalog.entries())
         var categories = List<Json>()
         for c in catalog.categories() { categories.push(Json.Str(c.copy())) }
-        return Answer.Value(Obj.new().j("entries", Json.Array(out)).j("categories", Json.Array(categories)).done())
+        var answer = Obj.new().j("entries", Json.Array(out)).j("categories", Json.Array(categories))
+        if owner { answer = answer.j("t3", i.t3_found_json()) }
+        return Answer.Value(answer.done())
     }
 
     // catalog.connect: the entry `id`, with the person's `fields` and
@@ -19172,6 +19373,20 @@ impl Instance {
         return none
     }
 
+    // Asks the person's T3 server `server` for the other computers it reaches
+    // (t3_environment_links), for Spools and for the spool card `card` in
+    // `message` that connected it, when there is one.
+    fn t3_ask_machines(i: mut Instance, user: String, server: String, message: String, card: String) {
+        let extra = if message.len() > 0 { "{message}\n{card}" } else { String() }
+        _ = i.t3_call(user, server.copy(), "t3_machines", server.copy(), extra, "t3_environment_links", Obj.new().done())
+    }
+
+    // The computers the person's T3 server `server` reaches, as last asked, or null.
+    fn t3_machines(i: Instance, user: String, server: String) -> Json {
+        let (m, _) = i.t3.machines.find("{user}/{server}") else return Json.Null
+        return m.copy()
+    }
+
     // Calls `tool` of the person's T3 server `server` on the thread that calls MCP
     // servers, for `kind` (OutCall): false when that server isn't one they can call.
     fn t3_call(i: mut Instance, user: String, server: String, kind: str, id: own String, extra: own String, tool: str, arguments: own Json) -> bool {
@@ -19283,6 +19498,16 @@ impl Instance {
         let said = if d.error.len() > 0 { d.error.copy() } else { mcpcall.tool_failed(d.result.copy()) ?? String() }
         let j = mcpcall.json_of(d.result.copy())
         let key = "{c.user}\n{c.id}"
+        if c.kind == "t3_machines" {
+            // An older T3 has no t3_environment_links: it reaches no other computers.
+            let machines = if failed { Json.Array(List<Json>()) } else { t3.machines_of(j) }
+            i.t3.machines.insert("{c.user}/{c.server}", (machines.copy(), now()))
+            // The spool card that connected it, which shows them.
+            if let nl = c.board.find("\n") {
+                try i.spool_card_to(c.user.copy(), c.board[..nl].copy(), c.board[nl + 1..].copy(), Obj.new().j("machines", machines).done())
+            }
+            return
+        }
         if c.kind == "t3_read" {
             if not i.t3.looks.contains(key.copy()) { return }
             if failed {
@@ -19932,6 +20157,12 @@ impl Instance {
             return
         }
         if name == "catalog.list" or name == "catalog.connect" or name == "mcp.agents" {
+            // The owner's Spools shows the T3s loom found: an old look is looked again,
+            // and its end comes as a t3.found frame.
+            if name == "catalog.list" and try i.store.role(user.copy()) == some(String("owner")) and now() - i.t3finds.at > T3_FOUND_MS {
+                if not i.t3finds.tell.contains(user.copy()) { i.t3finds.tell.push(user.copy()) }
+                i.look_for_t3()
+            }
             let answer = if name == "catalog.list" { try i.catalog_list(user) } else if name == "catalog.connect" { try i.catalog_connect(user, device, args) } else { try i.give_server(user, device, args) }
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
@@ -21414,6 +21645,15 @@ impl Instance {
         }
         if name.starts_with("secret.") { return try i.secret_command(user, device, name, args) }
         if name == "mcp.list" {
+            // A T3's computers, looked up again after ten minutes, come in the next mcp.list.
+            for s in i.t3_servers(user.copy()) {
+                var at_ms: i64 = 0
+                if let (_, t) = i.t3.machines.find("{user}/{s.name}") { at_ms = t }
+                if now() - at_ms > T3_MACHINES_MS {
+                    i.t3.machines.insert("{user}/{s.name}", (i.t3_machines(user.copy(), s.name.copy()), now()))
+                    i.t3_ask_machines(user.copy(), s.name.copy(), String(), String())
+                }
+            }
             return Answer.Value(Obj.new().j("servers", Json.Array(try i.listed_servers(user))).done())
         }
         if name == "mcp.put" {

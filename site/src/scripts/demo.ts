@@ -701,7 +701,7 @@ export function play(app: HTMLElement) {
 	app.querySelector('.agent[data-agent="Moss"]')?.addEventListener('click', () => openChat('moss'));
 	app.querySelector('.agent[data-agent="Juniper"]')?.addEventListener('click', () => openChat('juniper'));
 
-	// Moss's earlier reply: Spools' card for T3 Code (app.rs, spool_connect_card). Sign in, pressed
+	// Moss's earlier reply: Spools' card for the T3 loom found (app.rs, spool_connect_card). Sign in, pressed
 	// a moment after Moss's chat first opens or by the visitor, connects it: Connecting…, then the
 	// tie pulls taut in ink and it says Connected · 12 tools, with Change…. Its tie is made once
 	// Moss's chat shows, so it's measured at the width it has there.
@@ -716,6 +716,10 @@ export function play(app: HTMLElement) {
 		const tie = tieOf(svg);
 		if (tie) tie.pull();
 		else svg?.setAttribute('data-taut', '');
+		// The chip gives way to the address, and the computers that T3 reaches show.
+		spool?.querySelector<HTMLElement>('[data-spool-pick]')?.setAttribute('hidden', '');
+		spool?.querySelector<HTMLElement>('[data-spool-addr]')?.removeAttribute('hidden');
+		spool?.querySelector<HTMLElement>('[data-spool-reach]')?.removeAttribute('hidden');
 		spoolState.textContent = 'Connected · 12 tools';
 		spoolState.classList.add('on');
 		spoolBtn.textContent = 'Change…';

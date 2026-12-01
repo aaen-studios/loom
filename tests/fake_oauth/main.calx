@@ -194,6 +194,12 @@ impl Fake {
             // `whoami {as: "admin"}` needs the scope admin, which a sign-in
             // has only when it asked for it: without, it's 403 with the
             // scopes it needs (step-up authorization).
+            // T3's t3_environment_links, as a T3 linked to one other computer answers it.
+            if str_of(m.get(String("params")) ?? Json.Null, "name") == "t3_environment_links" {
+                let links = #"{"environmentId":"env-here","links":[{"environmentId":"env-mac","label":"Test MacBook","status":"reachable","access":"auto"}]}"#
+                result = object([("content", Json.Array([object([("type", text("text")), ("text", text(links))])]))])
+                return json(200, object([("jsonrpc", text("2.0")), ("id", id), ("result", result)]))
+            }
             let as_admin = str_of((m.get(String("params")) ?? Json.Null).get(String("arguments")) ?? Json.Null, "as") == "admin"
             if as_admin and not scopes.split(" ").contains(String("admin")) {
                 self.insufficient += 1

@@ -1,0 +1,335 @@
+module server.t3find
+
+// Finding the person's T3 Code on its own (PLAN.md, "T3 Code, found on its
+// own"), so connecting it never starts with the person typing an address.
+//
+// A running T3 says where it listens in `~/.t3/userdata/server-runtime.json`
+// (its `port`), and answers its sign-in's metadata at
+// `/.well-known/oauth-protected-resource/mcp` with `resource_name` "T3 Code".
+// Its browser address is the https one `tailscale serve` gives that port, which
+// the person's browser and the instance both reach; the loopback one works only
+// for an instance in the desktop app, where the browser is on the same machine.
+// The person's other computers are looked for on the tailnet, at the HTTPS
+// ports T3 is served on. It all runs on a thread of its own, as probing a
+// machine that's away waits.
+import std.env
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.net.{host_name}
+import std.process.{Command, which}
+import std.thread.{Task}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+
+// The port T3 listens on when nothing else says.
+pub const PORT: i64 = 3773
+// How long a probe of one address, and Tailscale, may take.
+const PROBE_MS: u32 = 2500
+const TAILSCALE_MS: u64 = 5000
+// The HTTPS ports a T3 on the tailnet is looked for at: `t3 serve
+// --tailscale-serve`'s own, and those people pick beside something else on 443.
+const TAILNET_PORTS: [i64; 3] = [443, 8444, 8443]
+// The most of the tailnet's machines probed, so a big tailnet doesn't take minutes.
+const PEERS_MOST: usize = 12
+// What a T3's sign-in metadata names it.
+const NAME: str = "T3 Code"
+
+pub struct Job {
+    pub id: i64
+    pub in_app: bool    // the instance is inside the desktop app, so a loopback address is the browser's too
+    pub tailnet: bool    // look on the person's tailnet too
+    pub home: String    // for tests: the only T3 home looked in, whose T3 is reached on loopback, with no Tailscale; "" for the person's own
+}
+
+pub struct Done {
+    pub id: i64
+    pub found: List<Json>    // [{address, name, where: here|tailnet}], here first
+    pub here: Json    // a T3 on this machine the browser can't reach yet: {port, name}, or null
+    pub installed: bool    // T3's CLI is on this machine
+}
+
+// --- What a T3 says ---
+
+/// The port a T3's `server-runtime.json` says it listens on.
+pub fn runtime_port(text: String) -> i64? {
+    let j = match parse(text) {
+        ok(v) => v,
+        err(_) => return none,
+    }
+    let port = int_at(j, "port") else return none
+    if port <= 0 or port > 65535 { return none }
+    return some(port)
+}
+
+/// Whether a sign-in's metadata is a T3's.
+pub fn is_t3(text: String) -> bool {
+    let j = match parse(text) {
+        ok(v) => v,
+        err(_) => return false,
+    }
+    return (str_at(j, "resource_name") ?? String()).trim() == NAME
+}
+
+// Whether a serve handler's proxy `to` is `port` on this machine.
+fn proxies_to(to: String, port: i64) -> bool {
+    let t = to.trim_suffix("/").copy()
+    for host in ["http://127.0.0.1", "http://localhost", "127.0.0.1", "localhost", "http://[::1]"] {
+        if t == "{host}:{port}" { return true }
+    }
+    return t == "{port}"
+}
+
+/// The https address `tailscale serve status --json` gives `port` on this
+/// machine at its root, in the background config or a foreground session's:
+/// `https://pc.tailnet.ts.net`, or with its port when that isn't 443.
+pub fn served_https(serve: Json, port: i64) -> String? {
+    var configs: List<Json> = [serve.copy()]
+    if let Json.Object(sessions) = at(serve, "Foreground") {
+        for (_, c) in sessions { configs.push(c.copy()) }
+    }
+    for c in configs {
+        let Json.Object(web) = at(c, "Web") else continue
+        for (host_port, site) in web {
+            let h = at(at(site.copy(), "Handlers"), "/")
+            let to = str_at(h, "Proxy") ?? String()
+            if not proxies_to(to, port) { continue }
+            let cut = host_port.find_last(":") else continue
+            let host = host_port[..cut].copy()
+            let https = host_port[cut + 1..].copy()
+            if host.len() == 0 { continue }
+            return some(if https == "443" { "https://{host}" } else { "https://{host}:{https}" })
+        }
+    }
+    return none
+}
+
+/// The person's other machines on the tailnet that are online, from
+/// `tailscale status --json`: each one's MagicDNS name and its own name.
+/// Phones are left out, since T3 doesn't run on one.
+pub fn tailnet_peers(status: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    let Json.Object(peers) = at(status, "Peer") else return out
+    for (_, p) in peers {
+        let os = (str_at(p.copy(), "OS") ?? String()).to_lower_root()
+        if os == "ios" or os == "android" { continue }
+        if bool_at(p.copy(), "Online") == some(false) { continue }
+        let dns = (str_at(p.copy(), "DNSName") ?? String()).trim_suffix(".").copy()
+        if dns.len() == 0 { continue }
+        let name = str_at(p, "HostName") ?? String()
+        out.push((dns.copy(), if name.len() > 0 { name } else { first_label(dns) }))
+    }
+    return out
+}
+
+fn first_label(host: String) -> String {
+    return if let dot = host.find(".") { host[..dot].copy() } else { host.copy() }
+}
+
+/// The host of an address: `pc.tailnet.ts.net` of `https://pc.tailnet.ts.net:8444`.
+pub fn host_of(address: String) -> String {
+    var rest = address.trim().copy()
+    if let k = rest.find("://") { rest = rest[k + 3..].copy() }
+    if let slash = rest.find("/") { rest = rest[..slash].copy() }
+    if let colon = rest.find_last(":") { rest = rest[..colon].copy() }
+    return rest
+}
+
+/// What a T3 at `address` is named among the person's servers: `t3-` and its
+/// machine's name (`t3-aaen-vps`), or `t3` for one on loopback.
+pub fn server_name(address: String) -> String {
+    let host = host_of(address)
+    if host == "127.0.0.1" or host == "localhost" or host == "[::1]" or host.len() == 0 { return String("t3") }
+    var name = String("t3-")
+    for r in first_label(host).to_lower_root().runes() {
+        if (r >= 'a' and r <= 'z') or (r >= '0' and r <= '9') or r == '-' { name.push(r) }
+    }
+    return if name == "t3-" { String("t3") } else { name }
+}
+
+/// One found T3, as the instance keeps it and the apps and agents get it, with the
+/// name it's connected as.
+pub fn found_one(address: String, name: String, place: str) -> Json {
+    return Obj.new().s("address", address.copy()).s("name", name).s("where", String(place)).s("server", server_name(address)).done()
+}
+
+/// The T3 to connect without asking, of those found: one on the instance's own
+/// machine first, as the rest are reached through it (T3's environment links),
+/// else the first on the tailnet.
+pub fn best(found: List<Json>) -> Json? {
+    for f in found.copy() {
+        if str_at(f.copy(), "where") == some(String("here")) { return some(f.copy()) }
+    }
+    if found.is_empty() { return none }
+    return some(found[0].copy())
+}
+
+// --- Looking ---
+
+fn fetch(url: String) -> String? {
+    var req = get(url, [Header { name: String("Accept"), value: String("application/json") }], PROBE_MS, 65536)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(_) => return none,
+    }
+    if r.status != 200 { return none }
+    return String.from_utf8(r.body)
+}
+
+// Whether a T3 answers at `origin`.
+fn answers(origin: String) -> bool {
+    let text = fetch("{origin}/.well-known/oauth-protected-resource/mcp") else return false
+    return is_t3(text)
+}
+
+fn t3_home() -> String? {
+    if let set = env.variable(String("T3CODE_HOME")) {
+        if set.len() > 0 { return some(set) }
+    }
+    let home = env.variable(String(if env.os() == "windows" { "USERPROFILE" } else { "HOME" })) else return none
+    return some("{home}/.t3")
+}
+
+// The ports a T3 on this machine may listen on: the one its runtime file says, then its own.
+fn ports(given: String) -> List<i64> {
+    var out = List<i64>()
+    let home_now = if given.len() > 0 { some(given.copy()) } else { t3_home() }
+    if let home = home_now {
+        if let ok(some(text)) = fs.read_text("{home}/userdata/server-runtime.json") {
+            if let p = runtime_port(text) { out.push(p) }
+        }
+    }
+    if given.len() == 0 and not out.contains(PORT) { out.push(PORT) }
+    return out
+}
+
+fn tailscale() -> String {
+    let places: List<str> = if env.os() == "windows" { ["C:/Program Files/Tailscale/tailscale.exe"] } else if env.os() == "macos" { ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"] } else { List<str>() }
+    for p in places {
+        if fs.exists(String(p)) { return String(p) }
+    }
+    return String("tailscale")
+}
+
+fn tailscale_json(args: List<str>) -> Json {
+    var c = Command.new(tailscale())
+    for a in args { c = c.arg(String(a)) }
+    let out = match c.timeout(TAILSCALE_MS).output() {
+        ok(o) => o,
+        err(_) => return Json.Null,
+    }
+    if not out.status.success() { return Json.Null }
+    return match parse(out.text()) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+// Whether T3's CLI is on this machine, running or not.
+fn installed() -> bool {
+    if which(String("t3")) != none { return true }
+    let home = t3_home() else return false
+    return fs.exists("{home}/bin/t3") or fs.exists("{home}/bin/t3.cmd")
+}
+
+/// Looks for the person's T3s, as `job` asks.
+pub fn look(job: Job) -> Done {
+    var done = Done { id: job.id, found: List<Json>(), here: Json.Null, installed: installed() }
+    let testing = job.home.len() > 0
+    let serve = if testing { Json.Null } else { tailscale_json(["serve", "status", "--json"]) }
+    let machine = host_name()
+    for port in ports(job.home.copy()) {
+        if not answers("http://127.0.0.1:{port}") { continue }
+        if let https = served_https(serve.copy(), port) {
+            done.found.push(found_one(https, machine.copy(), "here"))
+        } else if job.in_app or testing {
+            done.found.push(found_one("http://127.0.0.1:{port}", machine.copy(), "here"))
+        } else {
+            done.here = Obj.new().i("port", port).s("name", machine.copy()).done()
+        }
+        break
+    }
+    if not job.tailnet { return done }
+    var seen = List<String>()
+    for f in done.found.copy() { seen.push(host_of(str_at(f, "address") ?? String())) }
+    var peers = tailnet_peers(tailscale_json(["status", "--json"]))
+    if peers.len() > PEERS_MOST { peers.truncate(PEERS_MOST) }
+    for (dns, name) in peers {
+        if seen.contains(dns.copy()) { continue }
+        for port in TAILNET_PORTS {
+            let origin = if port == 443 { "https://{dns}" } else { "https://{dns}:{port}" }
+            if answers(origin.copy()) {
+                done.found.push(found_one(origin, name.copy(), "tailnet"))
+                break
+            }
+        }
+    }
+    return done
+}
+
+struct Worker {
+    jobs: Receiver<Job>
+    done: Sender<Done>
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        while let job = w.jobs.wait() {
+            w.done.send(look(job))
+        }
+    }
+}
+
+pub fn start() -> (Sender<Job>, Receiver<Done>) {
+    let jobs = Receiver<Job>()
+    let to = jobs.sender()
+    let done = Receiver<Done>()
+    _ = unsafe { Thread.spawn(Worker { jobs: jobs, done: done.sender() }) }
+    return (to, done)
+}
+
+@test
+fn reads_a_runtime_file() {
+    assert(runtime_port(String(#"{"version":1,"pid":26184,"host":"0.0.0.0","port":3773,"origin":"http://127.0.0.1:3773"}"#)) == some(3773))
+    assert(runtime_port(String("nope")) == none and runtime_port(String(#"{"port":0}"#)) == none)
+}
+
+@test
+fn knows_a_t3_by_its_metadata() {
+    assert(is_t3(String(#"{"resource":"http://127.0.0.1:3773/mcp","resource_name":"T3 Code"}"#)))
+    assert(not is_t3(String(#"{"resource_name":"Acta"}"#)) and not is_t3(String("<html>")))
+}
+
+@test
+fn finds_where_tailscale_serves_it() {
+    let pc = parse(String(#"{"Web":{"pc.tail1.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}},"pc.tail1.ts.net:8317":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8317"}}}}}"#))!
+    assert(served_https(pc.copy(), 3773) == some(String("https://pc.tail1.ts.net")))
+    let vps = parse(String(#"{"Web":{"vps.tail1.ts.net:443":{"Handlers":{"/api":{"Proxy":"http://127.0.0.1:4700/api"}}},"vps.tail1.ts.net:8444":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}"#))!
+    assert(served_https(vps, 3773) == some(String("https://vps.tail1.ts.net:8444")))
+    let fg = parse(String(#"{"Foreground":{"s":{"Web":{"box.tail1.ts.net:8443":{"Handlers":{"/":{"Proxy":"localhost:4000/"}}}}}}}"#))!
+    assert(served_https(fg, 4000) == some(String("https://box.tail1.ts.net:8443")))
+    assert(served_https(pc, 9999) == none and served_https(Json.Null, 3773) == none)
+}
+
+@test
+fn lists_the_tailnets_computers() {
+    let status = parse(String(#"{"Self":{"DNSName":"vps.tail1.ts.net."},"Peer":{"a":{"DNSName":"macbook.tail1.ts.net.","HostName":"Elliot's MacBook","OS":"macOS","Online":true},"b":{"DNSName":"iphone.tail1.ts.net.","OS":"iOS","Online":true},"c":{"DNSName":"old.tail1.ts.net.","OS":"linux","Online":false},"d":{"DNSName":"pc.tail1.ts.net.","OS":"windows"}}}"#))!
+    let peers = tailnet_peers(status)
+    assert(peers.len() == 2)
+    assert(peers.contains((String("macbook.tail1.ts.net"), String("Elliot's MacBook"))) and peers.contains((String("pc.tail1.ts.net"), String("pc"))))
+}
+
+@test
+fn names_a_t3_for_its_machine() {
+    assert(server_name(String("https://aaen-vps.tail1.ts.net:8444")) == "t3-aaen-vps")
+    assert(server_name(String("https://iPod_2GB.tail1.ts.net")) == "t3-ipod2gb")
+    assert(server_name(String("http://127.0.0.1:3773")) == "t3")
+    assert(host_of(String("https://pc.tail1.ts.net:8444/mcp")) == "pc.tail1.ts.net")
+}
+
+@test
+fn picks_the_one_here_first() {
+    let found: List<Json> = [found_one(String("https://pc.tail1.ts.net"), String("pc"), "tailnet"), found_one(String("https://vps.tail1.ts.net:8444"), String("vps"), "here")]
+    assert(str_at(best(found)!, "name") == some(String("vps")))
+    assert(best(List<Json>()) == none)
+}

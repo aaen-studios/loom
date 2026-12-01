@@ -547,6 +547,8 @@ pub struct McpServer {
     /// Its mark, one colour in currentColor: its entry's, or the one loom knows it by,
     /// by its host or its name; none for one loom knows nothing of.
     pub icon_svg: Option<String>,
+    /// For a T3, the computers it reaches (its `t3_environment_links`), once loom asked.
+    pub machines: Vec<spool_card::Machine>,
 }
 
 /// How one of the person's MCP servers stands, as `mcp.list` says.
@@ -640,6 +642,18 @@ impl McpServer {
                 .and_then(Value::as_str)
                 .filter(|svg| !svg.is_empty())
                 .map(str::to_string),
+            machines: v
+                .get("machines")
+                .and_then(Value::as_array)
+                .map(|ms| {
+                    ms.iter()
+                        .map(|m| spool_card::Machine {
+                            name: s(m, "name"),
+                            reachable: m["reachable"] == true,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -2641,7 +2655,10 @@ pub enum CardBody {
     /// server it becomes and its address, the agents it's for, the keys the person
     /// types, how it stands (`asking`, `connecting`, `sign_in`, `connected` or
     /// `failed`), why, its tools, the reply it's in, whether Sign in is on its way, and
-    /// what the instance said to one it refused.
+    /// what the instance said to one it refused. For T3, the T3s loom found, the one
+    /// picked (the card's, or another the person picked here), whether its address is
+    /// typed in (`manual`, or picked so from the menu), whether the menu is open, and the
+    /// computers it reaches once connected (PLAN.md, "T3 Code, found on its own").
     SpoolConnect {
         entry: String,
         name: String,
@@ -2656,6 +2673,12 @@ pub enum CardBody {
         message: String,
         sending: bool,
         error: String,
+        found: Vec<spool_card::Found>,
+        picked: String,
+        manual: bool,
+        typing: bool,
+        menu: bool,
+        machines: Vec<spool_card::Machine>,
     },
     /// The engine an agent set up with voice_setup (loom's own card; `model/voice.rs`):
     /// its tile, its rows as set, and whether it waits for the person's key.
@@ -8380,6 +8403,7 @@ impl Model {
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
             "connect" => self.connect_frame(f),
+            "t3.found" => self.t3_found_frame(f),
             "browser.frame" => {
                 // From an instance of protocol version 1, the JPEG in base64; later
                 // ones send it as a binary message (`take_page`).
@@ -10567,10 +10591,16 @@ impl Model {
                         message,
                         sending,
                         error,
+                        picked,
+                        manual,
+                        typing,
+                        menu,
                         ..
                     }) => {
                         *message = reply.clone();
                         (*sending, *error) = self.spool_sending(&card_id);
+                        (*picked, *typing) = self.spool_pick(&card_id, picked, *manual);
+                        *menu = self.spool_menu_open(&card_id);
                     }
                     // A proposed server's card left waiting for a sign-in says Signed in
                     // once the person has, too.
