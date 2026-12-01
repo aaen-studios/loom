@@ -33,6 +33,7 @@ import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
 import shared.tools
 import server.codemode
 import server.codemode.{Tool}
+import server.gates
 import server.icons
 import server.mcpclient.{Server}
 import server.mcpclient
@@ -1216,13 +1217,14 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
 //                                           calls TOOL as the person, under the agent's rules
 //     loom state get KEY | set KEY VALUE | delete KEY | list
 //     loom post [--notify] TEXT ...         posts TEXT in the chat the routine posts in
+//     loom gate                             a ready-made gate, as LOOM_GATE says (server/gates.calx)
 //
 // They reach the instance with the grant a routine's gate is given while it
 // runs, LOOM_URL and LOOM_MCP_TOKEN, and nowhere else.
 
 // Whether `cmd` is one of the commands a routine's script calls.
 pub fn is_gate_command(cmd: String) -> bool {
-    return cmd == "tool" or cmd == "state" or cmd == "post"
+    return cmd == "tool" or cmd == "state" or cmd == "post" or cmd == "gate"
 }
 
 fn gate_link() -> Link? {
@@ -1282,6 +1284,7 @@ pub fn gate_command(words: List<String>) -> u8 {
 
 fn gate_run(link: Link, cmd: String, words: List<String>) -> String ! Error {
     if cmd == "state" { return try state_run(link, words) }
+    if cmd == "gate" { return try ready_gate(link) }
     if cmd == "post" {
         var notify = false
         var words_said = List<String>()
@@ -1331,31 +1334,7 @@ fn state_run(link: Link, words: List<String>) -> String ! Error {
 
 fn tool_run(link: Link, words: List<String>) -> String ! Error {
     let name = words[0].copy()
-    let given = try link.fetch("/api/mcp/servers", 30000)
-    var spec = Json.Null
-    var names = List<String>()
-    if let Json.Array(specs) = at(given.copy(), "servers") {
-        for s in specs {
-            let n = str_at(s.copy(), "name") ?? String()
-            if n == name { spec = s.copy() }
-            names.push(n)
-        }
-    }
-    if spec == Json.Null {
-        let has = if names.len() == 0 { String("none") } else { names.join(", ") }
-        fail "this routine's agent has no MCP server {name}. It has: {has}"
-    }
-    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), added: false, runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>() }
-    c.take_in(link, [spec])
-    if c.signing.contains(name.copy()) {
-        c.stop()
-        fail "{name} needs your person to sign in: they do it in loom, on the MCP servers page"
-    }
-    if c.trouble.len() > 0 and not c.servers.contains(name.copy()) {
-        let why = c.trouble.join("; ")
-        c.stop()
-        fail "{why}"
-    }
+    var c = try opened(link, name.copy())
     if words.len() == 1 {
         var lines = List<String>()
         for t in c.tools {
@@ -1383,6 +1362,132 @@ fn tool_run(link: Link, words: List<String>) -> String ! Error {
     }
     c.stop()
     return out
+}
+
+// The first of `calls` (each a tool's name and its arguments) that server
+// `name` has, called, and what it gave.
+fn call_first(link: Link, name: String, calls: List<(String, Json)>) -> Json ! Error {
+    var c = try opened(link, name.copy())
+    for (tool, given) in calls.copy() {
+        if not c.tools.any(|t| t.name == tool) { continue }
+        // Only the arguments its schema has, so a version of the tool that
+        // takes fewer still answers.
+        var args = given.copy()
+        for t in c.tools {
+            if t.name != tool { continue }
+            if let Json.Object(props) = at(t.input.copy(), "properties") {
+                if let Json.Object(m) = given.copy() {
+                    var kept = Obj.new()
+                    for (k, v) in m {
+                        if props.contains(k.copy()) { kept.m.insert(k.copy(), v.copy()) }
+                    }
+                    args = kept.done()
+                }
+            }
+        }
+        let path = "{codemode.space_of(name.copy())}.{codemode.ident(tool.copy())}"
+        let out = match c.call(link, path, args) {
+            ok(v) => v,
+            err(e) => {
+                c.stop()
+                fail "{name}.{tool}: {e}"
+            },
+        }
+        c.stop()
+        return out
+    }
+    c.stop()
+    var wanted = List<String>()
+    for (tool, _) in calls { wanted.push(tool.copy()) }
+    fail "the MCP server {name} has none of {wanted.join(", ")}"
+}
+
+// One of the person's MCP servers that the routine's agent has, started as
+// Code Mode starts it, with its tools.
+fn opened(link: Link, name: String) -> Code ! Error {
+    let given = try link.fetch("/api/mcp/servers", 30000)
+    var spec = Json.Null
+    var names = List<String>()
+    if let Json.Array(specs) = at(given.copy(), "servers") {
+        for s in specs {
+            let n = str_at(s.copy(), "name") ?? String()
+            if n == name { spec = s.copy() }
+            names.push(n)
+        }
+    }
+    if spec == Json.Null {
+        let has = if names.len() == 0 { String("none") } else { names.join(", ") }
+        fail "this routine's agent has no MCP server {name}. It has: {has}"
+    }
+    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), added: false, runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>() }
+    c.take_in(link, [spec])
+    if c.signing.contains(name.copy()) {
+        c.stop()
+        fail "{name} needs your person to sign in: they do it in loom, on the MCP servers page"
+    }
+    if c.trouble.len() > 0 and not c.servers.contains(name.copy()) {
+        let why = c.trouble.join("; ")
+        c.stop()
+        fail "{why}"
+    }
+    return c
+}
+
+// --- `loom gate`: a ready-made gate (server/gates.calx) ---
+//
+// The routine's gate as LOOM_GATE gives it: it finds what's there now, as the
+// routine's agent would, compares it with what it kept in the routine's state,
+// keeps what it saw, and prints what's new for the agent, or nothing.
+
+fn state_get(link: Link, key: str) -> String ! Error {
+    let v = at(try gate_send(link, "/api/mcp/state", Obj.new().s("op", String("get")).s("key", String(key)).done()), "value")
+    return v.as_str() ?? String()
+}
+
+fn ready_gate(link: Link) -> String ! Error {
+    let given = env.variable(String("LOOM_GATE")) else { fail "LOOM_GATE isn't set: loom gives it to a routine's ready-made gate" }
+    let g = try parse(given)
+    let kind = str_at(g.copy(), "kind") ?? String()
+    let seen = try state_get(link, gates.SEEN_KEY)
+    var decided = gates.Decided { out: String(), keep: seen.copy() }
+    if kind == "url" {
+        let address = str_at(g.copy(), "url") ?? String()
+        var req = get(address.copy(), [Header { name: String("User-Agent"), value: String("loom") }], 30000, MAX_ANSWER)
+        let r = try req.wait()
+        if r.status >= 400 { fail "{address} answered {r.status}" }
+        let text = String.from_utf8(r.body) ?? String()
+        decided = match gates.feed_items(text.copy()) {
+            some(found) => gates.decide(found, seen.copy(), String("new"), false, "entries in {address}"),
+            none => gates.decide_page(address, gates.watched(text, str_at(g.copy(), "find") ?? String()), seen.copy()),
+        }
+    } else if kind == "github" {
+        var headers: List<Header> = [Header { name: String("User-Agent"), value: String("loom") }, Header { name: String("Accept"), value: String("application/vnd.github+json") }]
+        if let token = env.variable(String("GITHUB_TOKEN")) ?? env.variable(String("GH_TOKEN")) { headers.push(Header { name: String("Authorization"), value: "Bearer {token}" }) }
+        var req = get(gates.github_url(g.copy()), headers, 30000, MAX_ANSWER)
+        let r = try req.wait()
+        if r.status >= 400 { fail "GitHub answered {r.status}: {String.from_utf8(r.body) ?? String()}" }
+        var found = List<(String, String)>()
+        if let Json.Array(list) = try parse(String.from_utf8(r.body) ?? String("[]")) {
+            for item in list {
+                if not gates.github_wants(g.copy(), item.copy()) { continue }
+                found.push((gates.id_of(item.copy(), String("number")), gates.line_of(item, String("number"))))
+            }
+        }
+        decided = gates.decide(found, seen.copy(), String("new"), false, "{gates.wakes_for(g.copy())[4..]} in {str_at(g.copy(), "repo") ?? String()}")
+    } else {
+        let server = str_at(g.copy(), "server") ?? String()
+        let mail = kind == "mail"
+        let calls = if mail { gates.mail_calls(g.copy()) } else { [(str_at(g.copy(), "tool") ?? String(), at(g.copy(), "args"))] }
+        let answer = try call_first(link, server.copy(), calls)
+        let key = if mail { gates.mail_key(g.copy()) } else { str_at(g.copy(), "id") ?? String() }
+        let (items, used) = gates.items_in(answer, str_at(g.copy(), "path") ?? String(), key)
+        var found = List<(String, String)>()
+        for item in items { found.push((gates.id_of(item.copy(), used.copy()), gates.line_of(item, used.copy()))) }
+        let what = if mail { "emails ({gates.detail(g.copy())})" } else { "items from {server}.{str_at(g.copy(), "tool") ?? String()}" }
+        decided = gates.decide(found, seen.copy(), str_at(g.copy(), "wake") ?? String("new"), mail, what)
+    }
+    if decided.keep != seen { _ = try gate_send(link, "/api/mcp/state", Obj.new().s("op", String("set")).s("key", String(gates.SEEN_KEY)).s("value", decided.keep).done()) }
+    return decided.out
 }
 
 pub fn serve() ! Error {

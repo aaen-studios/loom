@@ -262,6 +262,13 @@ impl Fake {
         if env.variable(String("FAKE_SENT")) != none {
             list.push(tool("send_email", "Sends an email.", schema([("to", prop("string", "Who it goes to.")), ("cc", prop("string", "Who gets a copy.")), ("subject", prop("string", "Its subject.")), ("body", prop("string", "What it says."))], ["to", "subject", "body"]), false))
         }
+        // Mail as Composio's Gmail gives it, for a routine's ready-made mail gate:
+        // not marked as only reading, as Composio's tools aren't.
+        if env.variable(String("FAKE_MAIL")) != none {
+            list.push(tool("GMAIL_FETCH_EMAILS", "Fetches emails.", schema([("query", prop("string", "Gmail's search.")), ("max_results", prop("integer", "How many.")), ("verbose", prop("boolean", "Whole messages.")), ("include_payload", prop("boolean", "With their payload."))], List<str>()), false))
+            list.push(tool("GMAIL_LIST_LABELS", "Lists the mailbox's labels.", schema(List<(str, Json)>(), List<str>()), false))
+            list.push(tool("GMAIL_ADD_LABEL_TO_EMAIL", "Adds and removes labels on an email, such as removing INBOX to archive it.", schema([("message_id", prop("string", "The email's messageId.")), ("add_label_ids", prop("array", "Labels to add.")), ("remove_label_ids", prop("array", "Labels to remove."))], ["message_id"]), false))
+        }
         if self.grows {
             list.push(tool("grow", "Offers one tool more.", schema(List<(str, Json)>(), List<str>()), false))
             if self.grown { list.push(tool("grown", "Is there once grow was called.", schema(List<(str, Json)>(), List<str>()), true)) }
@@ -303,6 +310,17 @@ impl Fake {
             let sum = number(args.get(String("a")) ?? Json.Null) + number(args.get(String("b")) ?? Json.Null)
             return object([("content", content("{sum}"))])
         }
+        // The messages in FAKE_MAIL's file, inside Composio's envelope, as text.
+        if name == "GMAIL_FETCH_EMAILS" {
+            let file = env.variable(String("FAKE_MAIL")) ?? String()
+            let messages = match fs.read_text(file) {
+                ok(some(t)) => t,
+                _ => String("[]"),
+            }
+            return object([("content", content("\{\"successful\":true,\"data\":\{\"messages\":{messages.trim()},\"resultSizeEstimate\":0\}\}"))])
+        }
+        if name == "GMAIL_LIST_LABELS" { return object([("content", content(String(#"{"successful":true,"data":{"labels":[{"id":"INBOX","name":"INBOX"},{"id":"Label_1","name":"Invoices"},{"id":"Label_2","name":"Work"}]}}"#)))]) }
+        if name == "GMAIL_ADD_LABEL_TO_EMAIL" { return object([("content", content(String(#"{"successful":true,"data":{}}"#)))]) }
         if name == "key_length" {
             let key = env.variable(String("FAKE_KEY")) ?? String()
             return object([("content", content("{key.len()}"))])

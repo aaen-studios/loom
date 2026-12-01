@@ -145,9 +145,9 @@ struct RoutinePage: View {
         .onDisappear { _ = model.loadRoutineRuns(nil) }
         // A routine's page opened before the routines came fills once its routine has.
         .onChange(of: saved == nil) { fill() }
-        // Its Next, from the instance, for the schedule as it stands.
-        .onChange(of: draft?.scheduleJSON, initial: true) { _, now in
-            session.send(model.askScheduleNext(now ?? .null))
+        // Its Next and what it will cost, from the instance, for the page as it stands.
+        .onChange(of: draft?.nextArgs, initial: true) { _, now in
+            session.send(model.askNext(now ?? .null))
         }
     }
 
@@ -280,7 +280,7 @@ struct RoutinePage: View {
             }
             if runsShown {
                 Section("History") {
-                    RunHistory(runs: model.routineRuns)
+                    RunHistory(runs: model.routineRuns, history: saved?.cost.history ?? "")
                 }
                 .id("history")
             }
@@ -320,27 +320,34 @@ struct RoutinePage: View {
     private func script(_ saved: Routine?, _ d: Binding<RoutineDraft>) -> some View {
         let model = session.model
         let testing = model.routineTest?.status == "running"
+        let servers = model.mcpServers.map(\.name)
         return Section("Script") {
-            Picker(selection: d.useCalx) {
-                Text("Command").tag(false)
-                Text("Calx").tag(true)
+            Picker(selection: Binding { d.wrappedValue.scriptKind } set: { d.wrappedValue.pick(script: $0, server: servers.first ?? "") }) {
+                Text("Ready-made").tag("ready")
+                Text("Command").tag("command")
+                Text("Calx").tag("calx")
             } label: {
                 EmptyView()
             }
             .pickerStyle(.segmented)
-            Group {
-                if d.wrappedValue.useCalx {
-                    TextField("fn main() { … }", text: d.calx, axis: .vertical)
-                        .lineLimit(4...20)
-                } else {
-                    TextField("gh pr view 8006 --json state", text: d.gate, axis: .vertical)
-                        .lineLimit(1...4)
+            switch d.wrappedValue.scriptKind {
+            case "ready":
+                readyRows(d.ready, servers)
+            default:
+                Group {
+                    if d.wrappedValue.useCalx {
+                        TextField("fn main() { … }", text: d.calx, axis: .vertical)
+                            .lineLimit(4...20)
+                    } else {
+                        TextField("gh pr view 8006 --json state", text: d.gate, axis: .vertical)
+                            .lineLimit(1...4)
+                    }
                 }
+                .font(Fonts.code)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(P.ink2)
             }
-            .font(Fonts.code)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .foregroundStyle(P.ink2)
             HStack {
                 Text("Seconds").font(Fonts.body).foregroundStyle(P.ink)
                 TextField("60", text: d.gateSeconds)
@@ -358,6 +365,63 @@ struct RoutinePage: View {
             } else if let last = model.routineRuns.first(where: { !$0.printed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
                 ScriptOut(label: "Last run", text: last.printed)
             }
+            let said = model.pageEstimate(saved, d.wrappedValue)
+            if !said.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                    Image(systemName: "bolt").font(.system(size: 12, weight: .medium)).foregroundStyle(P.ink3)
+                    Text(said).font(Fonts.caption).foregroundStyle(P.ink2)
+                }
+            }
+        }
+    }
+
+    /// A ready-made gate's rows: Wake when, then the kind's own.
+    @ViewBuilder
+    private func readyRows(_ g: Binding<ReadyGate>, _ servers: [String]) -> some View {
+        let gate = g.wrappedValue
+        menu("Wake when", Binding { gate.kind } set: { g.wrappedValue.pick(kind: $0) }, readyGateKinds)
+        switch gate.kind {
+        case "mail":
+            connection(g, servers)
+            menu("Mailbox", g.mailbox, [("gmail", "Gmail"), ("outlook", "Outlook")])
+            field("Search", "is:unread in:inbox", g.query)
+            menu("Wakes for", g.wake, gate.wakes)
+        case "items":
+            connection(g, servers)
+            field("Tool", "list_items", g.tool)
+            field("Arguments", "{}", g.args)
+            field("Path", "data.items", g.path)
+            menu("Wakes for", g.wake, gate.wakes)
+        case "url":
+            field("Address", "https://…", g.url, keyboard: .URL)
+            field("Find", "regular expression", g.find)
+        case "github":
+            field("Repository", "owner/name", g.repo)
+            menu("Watch", g.what, [("issues", "Issues"), ("prs", "Pull requests"), ("both", "Both")])
+        default:
+            EmptyView()
+        }
+    }
+
+    /// The MCP server a ready-made gate checks through: the person's, and the gate's own
+    /// when it's one they no longer have.
+    private func connection(_ g: Binding<ReadyGate>, _ servers: [String]) -> some View {
+        let now = g.wrappedValue.server
+        let all = servers.contains(now) || now.isEmpty ? servers : servers + [now]
+        return menu("Connection", g.server, (now.isEmpty ? [("", "None")] : []) + all.map { ($0, $0) })
+    }
+
+    /// A row typed in mono: its title, and its value with its placeholder.
+    private func field(_ label: String, _ placeholder: String, _ text: Binding<String>, keyboard: UIKeyboardType = .asciiCapable) -> some View {
+        HStack(spacing: Tokens.Space.m) {
+            Text(label).font(Fonts.body).foregroundStyle(P.ink)
+            TextField(placeholder, text: text)
+                .font(Fonts.code)
+                .multilineTextAlignment(.trailing)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(P.ink2)
         }
     }
 
@@ -616,22 +680,29 @@ private struct ScriptResult: View {
 /// it took. A tap opens one to what it posted, why it failed and what to do, or its answer.
 private struct RunHistory: View {
     var runs: [RoutineRun]
+    /// What it did a day over the last week, in words, or empty.
+    var history = ""
     @State private var open: String?
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(runs.prefix(20).reversed()) { r in
-                RoundedRectangle(cornerRadius: 3).fill(tint(r.mark)).frame(width: 9, height: 22)
-                    .overlay(alignment: .bottom) {
-                        if r.unposted { Rectangle().fill(P.warn).frame(height: 5) }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(open == r.run ? P.ink : Color.clear, lineWidth: 2))
-                    .onTapGesture { open = open == r.run ? nil : r.run }
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(runs.prefix(20).reversed()) { r in
+                    RoundedRectangle(cornerRadius: 3).fill(tint(r.mark)).frame(width: 9, height: 22)
+                        .overlay(alignment: .bottom) {
+                            if r.unposted { Rectangle().fill(P.warn).frame(height: 5) }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(open == r.run ? P.ink : Color.clear, lineWidth: 2))
+                        .onTapGesture { open = open == r.run ? nil : r.run }
+                }
+            }
+            .accessibilityHidden(true)
+            if !history.isEmpty {
+                Text(history).font(Fonts.caption).foregroundStyle(P.ink2)
             }
         }
         .padding(.vertical, Tokens.Space.xs)
-        .accessibilityHidden(true)
         if runs.prefix(20).contains(where: \.unposted) {
             HStack(spacing: 5) {
                 unpostedIcon

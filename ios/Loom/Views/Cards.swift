@@ -516,6 +516,7 @@ struct CardView: View {
         case "secret_new": SecretNewCard(card: card, tint: tint, agent: agent)
         case "spool_connect": SpoolConnectCard(card: card)
         case "voice_setup": VoiceSetupCard(card: card)
+        case "routine": RoutineCardView(card: card, tint: tint)
         case "form": FormCard(card: card, tint: tint)
         case "draft": DraftCard(card: card)
         case "run_failed": RunFailedCard(card: card)

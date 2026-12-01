@@ -290,13 +290,27 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             case "routine.state":
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["state": f["args"]["id"] == "rt_7" ? Sample.labelState : [:]]])
             case "routine.test":
+                if f["args"]["gate"].isNull && routines.contains(where: { $0["id"] == f["args"]["id"] && $0["gate"]["kind"] == "mail" }) {
+                    // A routine card's Test the gate, on its gate as it's kept.
+                    later(0.4) { [self] in
+                        tell(["t": "result", "id": f["id"], "ok": true, "value": ["status": "wake", "printed": "", "errors": "", "posted": [], "wrote": [],
+                                                                                  "said": "2 new since the last check"]])
+                    }
+                    return
+                }
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["status": "quiet", "printed": "{\"labelled\": 3}", "errors": "", "posted": [],
                                                                           "wrote": ["set since"], "steered": false, "said": "Its script ran."]])
             case "routine.next":
-                // Every two hours from now, as the instance would work it out.
+                // Every two hours from now, as the instance would work it out, and what it
+                // would cost with the gate as it is.
                 let hour = 3_600_000
                 let start = (Sample.now() / hour + 1) * hour
-                tell(["t": "result", "id": f["id"], "ok": true, "value": ["next": [JSON(start), JSON(start + 2 * hour), JSON(start + 4 * hour)], "when": "", "tz": "Europe/Oslo"]])
+                let gate = f["args"]["gate"]
+                let estimate: JSON = gate["kind"] == "mail" ? Sample.mailEstimate
+                    : gate.isNull && f["args"]["script_only"].bool != true
+                    ? ["checks": 12, "gated": false, "when": "Every 2 hours", "hours": "08:00–20:00, every day", "gate": "Wakes its agent every time", "said": "12 turns a day", "warn": true]
+                    : ["checks": 12, "gated": true, "when": "Every 2 hours", "hours": "08:00–20:00, every day", "gate": "Wakes its agent when its script says so", "said": "12 checks a day · its agent runs only when its script says so", "warn": false]
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["next": [JSON(start), JSON(start + 2 * hour), JSON(start + 4 * hour)], "when": "", "tz": "Europe/Oslo", "estimate": estimate]])
             case "conversation.read":
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["read": f["args"]["at"]]])
             case "defaults.get":
@@ -916,9 +930,33 @@ enum Sample {
         ["id": "rt_5", "name": "Release notes", "agent": "a_1", "prompt": "Write the release notes from the thread's changes.", "schedule": .null,
          "when": "when the thread th_9 finishes", "on": false, "next": 0,
          "event": ["integration": "t3", "server": "t3", "target": ["thread": "th_9"], "kind": "finished"]],
+        // A ready-made gate: Postmaster wakes only for new mail.
+        ["id": "rt_8", "name": "Sort the inbox", "agent": "a_3", "prompt": "Sort the new mail: label it, archive newsletters, and tell me what needs me.",
+         "schedule": ["every": 15, "from": "06:00", "to": "00:00"], "when": "every 15 minutes from 06:00 to 00:00", "on": true, "notify": true, "catch_up": false,
+         "next": JSON(now() + 8 * 60 * 1000), "upcoming": [JSON(now() + 8 * 60 * 1000), JSON(now() + 23 * 60 * 1000), JSON(now() + 38 * 60 * 1000)],
+         "gate": ["kind": "mail", "server": "composio", "mailbox": "gmail", "query": "is:unread in:inbox", "wake": "new", "timeout": 60],
+         "estimate": Sample.mailEstimate,
+         "last": ["status": "quiet", "at": 1795165200000],
+         "cost": ["run": 13_000, "day": 38_000, "runs": 497, "quiet": 476,
+                  "history": "Last 7 days, a day: 71 checks · 68 quiet · 3 woke Postmaster · 38k tokens"]],
         // Off after five failures in a row, with its card in Builder's chat.
         ["id": "rt_3", "name": "Running shoe prices", "agent": "a_1", "prompt": "", "schedule": ["times": ["09:00"]], "when": "every day at 09:00", "on": false, "next": 0,
          "failures": 5, "off_card": "msg_14", "last": ["status": "failed", "error": "XXL's product page didn't load (503)", "at": 1795187129000]],
+    ]
+
+    /// What Sort the inbox will cost, as the instance works it out.
+    static let mailEstimate: JSON = ["checks": 72, "gated": true, "when": "Every 15 min", "hours": "06:00–00:00, every day",
+                                     "gate": "Wakes Postmaster only for new mail", "detail": "Gmail · is:unread in:inbox",
+                                     "said": "72 checks a day, no tokens · Postmaster runs only for new mail", "warn": false]
+
+    /// Sort the inbox's card, in Postmaster's reply that made it.
+    static let routineCard: JSON = [
+        "id": "routine_rt_8", "type": "routine", "title": "Sort the inbox", "routine": "rt_8", "agent": "a_3", "on": true,
+        "posts": "Routine · posts in this chat", "when": "Every 15 min", "hours": "06:00–00:00, every day",
+        "gate": "Wakes Postmaster only for new mail", "detail": "Gmail · is:unread in:inbox",
+        "said": "72 checks a day, no tokens · Postmaster runs only for new mail", "gated": true, "warn": false,
+        "prompt": "Sort the new mail: label it, archive newsletters, and tell me what needs me.",
+        "badge": ["name": "composio", "initial": "C", "color": "plum"],
     ]
 
     /// Label new mail's script, as an agent wrote it.
@@ -1048,6 +1086,12 @@ enum Sample {
              "sources": [["url": "https://support.apple.com/en-us/102119", "title": "How iOS and macOS report storage capacity", "site": "support.apple.com"]]],
         ],
         "c_3": [
+            // A routine Postmaster made, with a ready-made gate: its card.
+            ["id": "msg_18", "conversation": "c_3", "role": "person", "from": "d_4", "at": 1795160000000,
+             "blocks": [["kind": "text", "text": "Sort my inbox every 15 minutes, but only when there's new mail."]]],
+            ["id": "msg_19", "conversation": "c_3", "role": "agent", "agent": "a_3", "run": "run_18", "at": 1795160030000,
+             "blocks": [["kind": "text", "text": "Done. It checks Gmail through Composio and wakes me only for mail it hasn't seen."],
+                        ["kind": "card", "card": Sample.routineCard]]],
             // A routine's prompt kept from before routines ran quietly: not shown.
             ["id": "msg_20", "conversation": "c_3", "role": "person", "from": "rt_1", "at": 1795170000000,
              "blocks": [["kind": "text", "text": "Read the new mail in every inbox and tell me what needs me."]]],

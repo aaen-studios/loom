@@ -112,7 +112,7 @@ fn scripted(i: Instance) ! Error {
     try i.add_fake(String("rec"), "--record={record}")
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let server = try fs.absolute(String("tests/fake_mcp/main.calx"))
-    _ = try app.cmd("q_mcp", "mcp.put", Obj.new().s("name", String("fake")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).done())
+    _ = try app.cmd("q_mcp", "mcp.put", Obj.new().s("name", String("fake")).s("command", calx()).j("args", Json.Array([Json.Str(server.copy())])).done())
     let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Hermes")).s("acp_agent", String("rec")).s("instructions", String("Test.")).j("mcp", Json.Array([Json.Str(String("fake"))])).done())
     let hermes = str_at(at(at(made, "value"), "agent"), "id") ?? String()
     let other = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Ledger")).s("acp_agent", String("rec")).s("instructions", String("Test.")).done())
@@ -205,6 +205,30 @@ fn scripted(i: Instance) ! Error {
     let alone_test = try app.cmd("q_test3", "routine.test", Obj.new().s("agent", String("Hermes")).b("script_only", true).j("gate", gate(String("echo 3 new mails"))).done())
     let woke_test = try app.cmd("q_test4", "routine.test", Obj.new().s("agent", String("Hermes")).j("gate", gate(String("echo 3 new mails"))).done())
     try check(str_at(at(alone_test, "value"), "status") == some(String("quiet")) and str_at(at(woke_test, "value"), "status") == some(String("wake")), "a test run is script only as it's asked")
+
+    // --- A ready-made mail gate: no script, its own state, and a test that reads ---
+    let inbox = "{i.data}/inbox.json"
+    try fs.write_text(inbox.copy(), String(#"[{"messageId":"m1","subject":"Faktura","sender":"a@b.no"},{"messageId":"m2","subject":"Møte","sender":"c@d.no"}]"#))
+    _ = try app.cmd("q_mail", "mcp.put", Obj.new().s("name", String("mail")).s("command", calx()).j("args", Json.Array([Json.Str(server.copy())])).j("env", Obj.new().s("FAKE_MAIL", inbox.copy()).done()).done())
+    _ = try app.cmd("q_mail_agent", "agent.update", Obj.new().s("agent", hermes.copy()).j("mcp", Json.Array([Json.Str(String("fake")), Json.Str(String("mail"))])).done())
+    let mail_gate = Obj.new().s("kind", String("mail")).s("server", String("mail")).done()
+    let mail_test = at(try app.cmd("q_test5", "routine.test", Obj.new().s("agent", String("Hermes")).j("gate", mail_gate.copy()).done()), "value")
+    try check(str_at(mail_test.copy(), "status") == some(String("wake")) and (str_at(mail_test, "printed") ?? String()).contains("2 new emails"), "a test of a ready-made mail gate calls Composio's Gmail, which reads by its name, and says it would wake for the mail waiting")
+    let sorter = try make(mut app, Obj.new().s("name", String("Sort the inbox")).s("agent", hermes.copy()).s("prompt", String("/tokens 5\n/mcp routine_quiet \{\}")).j("schedule", Obj.new().i("every", 15).s("from", String("06:00")).s("to", String("00:00")).done()).b("webhook", true).j("gate", mail_gate).done())
+    let e = at(sorter.copy(), "estimate")
+    try check(int_at(e.copy(), "checks") == some(72) and str_at(e.copy(), "hours") == some(String("06:00–00:00, every day")) and str_at(e, "gate") == some(String("Wakes Hermes only for new mail")), "a routine says what it will cost: 72 checks a day, 06–00, waking its agent only for new mail")
+    mark = try lines_now(record.copy())
+    let first_mail = try run_it(mut app, id_of(sorter.copy()))
+    let woke_mail = try recorded(record.copy(), mark)
+    try check(str_at(first_mail, "status") == some(String("quiet")) and woke_mail.len() == 1 and woke_mail[0].context.contains("Faktura") and woke_mail[0].context.contains("messageId m2"), "its first run wakes its agent for the mail waiting, with each one's id")
+    mark = try lines_now(record.copy())
+    let second_mail = try run_it(mut app, id_of(sorter.copy()))
+    try check(str_at(second_mail.copy(), "status") == some(String("quiet")) and bool_at(second_mail, "woke") == some(false) and (try recorded(record.copy(), mark)).len() == 0, "and the next, with nothing new, wakes no one")
+    try fs.write_text(inbox, String(#"[{"messageId":"m3","subject":"Ny ordre","sender":"e@f.no"},{"messageId":"m1","subject":"Faktura","sender":"a@b.no"}]"#))
+    mark = try lines_now(record.copy())
+    _ = try run_it(mut app, id_of(sorter))
+    let third = try recorded(record.copy(), mark)
+    try check(third.len() == 1 and third[0].context.contains("1 new email ") and third[0].context.contains("Ny ordre") and not third[0].context.contains("Faktura"), "and a new one wakes it for that one only")
 
     // --- What the script saved ---
     var saves = Json.Null

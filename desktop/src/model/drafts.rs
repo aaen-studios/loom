@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::gates::ReadyGate;
 use super::watch::RoutineEvent;
 use super::{flow_is_chain, FlowStep, McpServer, Proposal, Routine, Schedule, Skill};
 
@@ -91,6 +92,9 @@ pub struct RoutineDraft {
     pub gate: String,
     pub calx: String,
     pub use_calx: bool,
+    /// Whether Ready-made shows, and its gate as picked and typed.
+    pub use_ready: bool,
+    pub ready: ReadyGate,
     pub gate_seconds: String,
     pub script_only: bool,
     pub model: String,
@@ -140,8 +144,12 @@ impl RoutineDraft {
             gate: r.gate.clone(),
             calx: r.calx.clone(),
             use_calx: !r.calx.is_empty(),
+            use_ready: r.ready.is_some() || (r.gate.is_empty() && r.calx.is_empty()),
+            ready: r.ready.clone().unwrap_or_default(),
             script_only: r.script_only,
-            gate_seconds: if (r.gate.is_empty() && r.calx.is_empty()) || r.gate_seconds <= 0 {
+            gate_seconds: if (r.gate.is_empty() && r.calx.is_empty() && r.ready.is_none())
+                || r.gate_seconds <= 0
+            {
                 String::new()
             } else {
                 r.gate_seconds.to_string()
@@ -165,6 +173,8 @@ impl RoutineDraft {
             notify: true,
             on: true,
             catch_up: true,
+            use_ready: true,
+            ready: ReadyGate::default(),
             ..RoutineDraft::default()
         }
         .with_schedule(Schedule::default())
@@ -844,12 +854,31 @@ mod tests {
             ..r.clone()
         };
         let d = RoutineDraft::of(&scripted);
-        assert!(d.use_calx && d.script_only);
+        assert!(d.use_calx && d.script_only && !d.use_ready);
         assert_eq!(
             (d.calx.as_str(), d.gate_seconds.as_str()),
             ("fn main() {}", "30")
         );
         assert!(!RoutineDraft::of(&r).use_calx);
+        // A command opens on Command; none, or a ready-made one, on Ready-made, with its
+        // fields filled.
+        assert!(!RoutineDraft::of(&gated).use_ready);
+        assert!(RoutineDraft::of(&r).use_ready);
+        let mail = ReadyGate {
+            kind: "mail".into(),
+            server: "composio".into(),
+            query: "is:unread".into(),
+            ..ReadyGate::default()
+        };
+        let ready = Routine {
+            ready: Some(mail.clone()),
+            gate_seconds: 60,
+            ..r.clone()
+        };
+        let d = RoutineDraft::of(&ready);
+        assert!(d.use_ready && !d.use_calx);
+        assert_eq!((d.ready, d.gate_seconds.as_str()), (mail, "60"));
+        assert!(RoutineDraft::new(None).use_ready);
     }
 
     #[test]

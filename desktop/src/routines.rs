@@ -41,6 +41,17 @@ pub(super) struct RoutineUi {
     pub use_calx: bool,
     pub gate_seconds_in: Entity<InputState>,
     pub script_only: bool,
+    /// Whether Ready-made shows, and its gate as picked (its kind, connection, mailbox
+    /// and what it wakes for); what's typed for it is in the fields after.
+    pub use_ready: bool,
+    pub ready: model::gates::ReadyGate,
+    pub query_in: Entity<InputState>,
+    pub tool_in: Entity<InputState>,
+    pub args_in: Entity<InputState>,
+    pub path_in: Entity<InputState>,
+    pub url_in: Entity<InputState>,
+    pub find_in: Entity<InputState>,
+    pub repo_in: Entity<InputState>,
     /// Its runs' model and effort as picked, values its agent's program takes; empty for
     /// its agent's own.
     pub model: String,
@@ -64,10 +75,36 @@ impl RoutineUi {
                 .auto_grow(6, 24)
                 .placeholder("fn main() { … }")
         });
-        for state in [&thread_in, &gate_in, &gate_seconds_in] {
+        let query_in = field(window, cx, "is:unread in:inbox");
+        let tool_in = field(window, cx, "list_tasks");
+        let args_in = field(window, cx, "{}");
+        let path_in = field(window, cx, "data.items");
+        let url_in = field(window, cx, "https://…");
+        let find_in = field(window, cx, "regular expression");
+        let repo_in = field(window, cx, "owner/name");
+        let ready = [
+            &query_in, &tool_in, &args_in, &path_in, &url_in, &find_in, &repo_in,
+        ];
+        for state in [&thread_in, &gate_in, &gate_seconds_in]
+            .into_iter()
+            .chain(ready)
+        {
             super::form_drafts::watch(state, window, cx);
         }
         super::form_drafts::watch(&calx_in, window, cx);
+        // A change to the gate asks again what the routine would cost.
+        for state in [&gate_in].into_iter().chain(ready) {
+            cx.subscribe_in(
+                state,
+                window,
+                |this: &mut Loom, _, event: &InputEvent, _, cx| {
+                    if let InputEvent::Change = event {
+                        this.routine_schedule_changed(cx);
+                    }
+                },
+            )
+            .detach();
+        }
         // A change to the hours or the window asks again when it runs next.
         for state in [&every_in, &from_in, &to_in] {
             cx.subscribe_in(
@@ -111,9 +148,63 @@ impl RoutineUi {
             use_calx: false,
             gate_seconds_in,
             script_only: false,
+            use_ready: true,
+            ready: model::gates::ReadyGate::default(),
+            query_in,
+            tool_in,
+            args_in,
+            path_in,
+            url_in,
+            find_in,
+            repo_in,
             model: String::new(),
             effort: String::new(),
         }
+    }
+
+    /// The fields typed for a ready-made gate, in the order `ready_now` reads them.
+    pub fn ready_fields(&self) -> [Entity<InputState>; 7] {
+        [
+            self.query_in.clone(),
+            self.tool_in.clone(),
+            self.args_in.clone(),
+            self.path_in.clone(),
+            self.url_in.clone(),
+            self.find_in.clone(),
+            self.repo_in.clone(),
+        ]
+    }
+
+    /// The ready-made gate as it's picked and typed now.
+    pub fn ready_now(&self, cx: &App) -> model::gates::ReadyGate {
+        let text = |s: &Entity<InputState>| s.read(cx).value().to_string();
+        model::gates::ReadyGate {
+            query: text(&self.query_in),
+            tool: text(&self.tool_in),
+            args: text(&self.args_in),
+            path: text(&self.path_in),
+            url: text(&self.url_in),
+            find: text(&self.find_in),
+            repo: text(&self.repo_in),
+            ..self.ready.clone()
+        }
+    }
+
+    /// Its gate as `routine.next` takes it now, for what it would cost: the seconds it
+    /// may take aren't part of that.
+    fn gate_now(&self, cx: &App) -> Value {
+        let (gate, calx) = if self.use_calx {
+            (String::new(), self.calx_in.read(cx).value().to_string())
+        } else {
+            (self.gate_in.read(cx).value().to_string(), String::new())
+        };
+        let form = model::RoutineForm {
+            gate,
+            calx,
+            ready: self.use_ready.then(|| self.ready_now(cx)),
+            ..model::RoutineForm::default()
+        };
+        form.gate_json()
     }
 }
 
@@ -194,11 +285,23 @@ impl Loom {
         if self.routine_open.is_none() {
             return;
         }
+        self.ask_routine_next(cx);
+        cx.notify();
+    }
+
+    /// Asks when the routine in the form would run next, and what it would cost with
+    /// its gate, agent and Script only, unless that's what was asked last.
+    fn ask_routine_next(&mut self, cx: &App) {
         let schedule = self.routine_schedule(cx).to_json();
-        if let Some(f) = self.model.ask_schedule_next(&schedule) {
+        let ui = &self.routine_ui;
+        let gate = ui.gate_now(cx);
+        let agent = self.routine_agent.clone().unwrap_or_default();
+        if let Some(f) = self
+            .model
+            .ask_schedule_next(&schedule, &gate, &agent, ui.script_only)
+        {
             self.send(f);
         }
-        cx.notify();
     }
 
     /// Adds a time of day to the routine's times, as typed. A time that isn't one says
@@ -1255,6 +1358,14 @@ impl Loom {
                 .child(Icon::new(Ico::CircleAlert).xsmall().text_color(p.warn))
                 .child("Wrote a report, didn't post it"),
         );
+        // Its last week in a line, under the strip.
+        let history = self
+            .routine_open
+            .clone()
+            .flatten()
+            .and_then(|id| self.model.routines.iter().find(|r| r.id == id))
+            .map(|r| r.cost.history.clone())
+            .filter(|h| !h.is_empty());
         let mut rows = vec![div()
             .px(px(space::L))
             .py(px(space::M))
@@ -1262,6 +1373,12 @@ impl Loom {
             .flex_col()
             .gap(px(space::S))
             .child(strip)
+            .children(history.map(|h| {
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(h)
+            }))
             .child(legend)
             .into_any_element()];
         let now = Local::now();
@@ -1402,20 +1519,33 @@ impl Loom {
         let p = self.p;
         let ui = &self.routine_ui;
         let calx = ui.use_calx;
-        let mut kinds = div().flex().gap(px(space::XS + 2.0));
-        for (word, is_calx) in [("Command", false), ("Calx", true)] {
+        let ready = ui.use_ready;
+        let mut kinds = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(space::XS + 2.0));
+        for (word, is_ready, is_calx) in [
+            ("Ready-made", true, false),
+            ("Command", false, false),
+            ("Calx", false, true),
+        ] {
+            let on = if is_ready {
+                ready
+            } else {
+                !ready && calx == is_calx
+            };
             kinds = kinds.child(
-                self.chip(
-                    format!("routine-script-{word}"),
-                    word,
-                    calx == is_calx,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.routine_ui.use_calx = is_calx;
-                    this.keep_draft(cx);
-                    cx.notify();
-                })),
+                self.chip(format!("routine-script-{word}"), word, on, false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.routine_ui.use_ready = is_ready;
+                        if !is_ready {
+                            this.routine_ui.use_calx = is_calx;
+                        }
+                        this.keep_draft(cx);
+                        this.routine_schedule_changed(cx);
+                    })),
             );
         }
         let testing =
@@ -1468,10 +1598,18 @@ impl Loom {
             )
             .child(div().flex_1())
             .child(test);
-        let field = if calx {
-            Textarea::new(&ui.calx_in).into_any_element()
+        let field = if ready {
+            self.ready_gate_fields(cx).into_any_element()
+        } else if calx {
+            div()
+                .font_family(font::MONO)
+                .child(Textarea::new(&ui.calx_in))
+                .into_any_element()
         } else {
-            Input::new(&ui.gate_in).into_any_element()
+            div()
+                .font_family(font::MONO)
+                .child(Input::new(&ui.gate_in))
+                .into_any_element()
         };
         let mut row = div()
             .px(px(space::L))
@@ -1480,12 +1618,188 @@ impl Loom {
             .flex_col()
             .gap(px(space::S))
             .child(head)
-            .child(div().font_family(font::MONO).child(field))
+            .child(field)
             .child(foot);
         if let Some(line) = self.routine_script_result() {
             row = row.child(line);
         }
+        // What it would cost: as the form has it now, or as it's saved.
+        let saved = self
+            .routine_open
+            .clone()
+            .flatten()
+            .and_then(|id| self.model.routines.iter().find(|r| r.id == id))
+            .map(|r| r.estimate.clone());
+        let estimate = if self.model.schedule_estimate.is_empty() {
+            saved.unwrap_or_default()
+        } else {
+            self.model.schedule_estimate.clone()
+        };
+        if !estimate.said.is_empty() {
+            row = row.child(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(if estimate.warn { p.warn } else { p.ink_3 })
+                    .child(estimate.said),
+            );
+        }
         row.into_any_element()
+    }
+
+    /// A ready-made gate's field: its label over its control.
+    fn gate_field(&self, label: &str, control: impl IntoElement, mono: bool) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(self.p.ink_3)
+                    .child(label.to_string()),
+            )
+            .child(
+                div()
+                    .when(mono, |d| d.font_family(font::MONO))
+                    .child(control),
+            )
+    }
+
+    /// Chips for one of a ready-made gate's picks: each value and its words, the one
+    /// picked on, and `pick` sets it.
+    fn gate_chips(
+        &self,
+        id: &str,
+        options: Vec<(String, String)>,
+        picked: &str,
+        cx: &mut Context<Self>,
+        pick: fn(&mut model::gates::ReadyGate, String),
+    ) -> Div {
+        let mut chips = div().flex().flex_wrap().gap(px(space::XS + 2.0));
+        for (value, words) in options {
+            let on = value == picked;
+            chips = chips.child(
+                self.chip(format!("gate-{id}-{value}"), &words, on, false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        pick(&mut this.routine_ui.ready, value.clone());
+                        this.keep_draft(cx);
+                        this.routine_schedule_changed(cx);
+                    })),
+            );
+        }
+        chips
+    }
+
+    /// Ready-made: what it wakes for, then the fields of that kind, each label over its
+    /// control, two side by side where they're short.
+    fn ready_gate_fields(&self, cx: &mut Context<Self>) -> Div {
+        let ui = &self.routine_ui;
+        let g = ui.ready.clone();
+        let pair = |a: Div, b: Div| div().flex().gap(px(space::M)).child(a).child(b);
+        let owned = |options: &[(&str, &str)]| -> Vec<(String, String)> {
+            options
+                .iter()
+                .map(|(v, w)| (v.to_string(), w.to_string()))
+                .collect()
+        };
+        let kinds = owned(&model::gates::KINDS);
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .child(self.gate_field(
+                "Wake when",
+                self.gate_chips("kind", kinds, &g.kind, cx, |g, v| g.kind = v),
+                false,
+            ));
+        // The person's MCP servers, and the one the gate names though it's gone.
+        let mut servers: Vec<(String, String)> = self
+            .model
+            .mcp_servers
+            .iter()
+            .map(|m| (m.name.clone(), m.name.clone()))
+            .collect();
+        if !g.server.is_empty() && !servers.iter().any(|(n, _)| *n == g.server) {
+            servers.push((g.server.clone(), g.server.clone()));
+        }
+        let wakes = || owned(g.wakes());
+        match g.kind.as_str() {
+            "mail" => {
+                out = out
+                    .child(pair(
+                        self.gate_field(
+                            "Connection",
+                            self.gate_chips("server", servers, &g.server, cx, |g, v| g.server = v),
+                            false,
+                        ),
+                        self.gate_field(
+                            "Mailbox",
+                            self.gate_chips(
+                                "mailbox",
+                                owned(&[("gmail", "Gmail"), ("outlook", "Outlook")]),
+                                &g.mailbox,
+                                cx,
+                                |g, v| g.mailbox = v,
+                            ),
+                            false,
+                        ),
+                    ))
+                    .child(self.gate_field("Search", Input::new(&ui.query_in), true))
+                    .child(self.gate_field(
+                        "Wakes for",
+                        self.gate_chips("wake", wakes(), &g.wake, cx, |g, v| g.wake = v),
+                        false,
+                    ));
+            }
+            "items" => {
+                out = out
+                    .child(self.gate_field(
+                        "Connection",
+                        self.gate_chips("server", servers, &g.server, cx, |g, v| g.server = v),
+                        false,
+                    ))
+                    .child(pair(
+                        self.gate_field("Tool", Input::new(&ui.tool_in), true),
+                        self.gate_field("Path", Input::new(&ui.path_in), true),
+                    ))
+                    .child(self.gate_field("Arguments", Input::new(&ui.args_in), true))
+                    .child(self.gate_field(
+                        "Wakes for",
+                        self.gate_chips("wake", wakes(), &g.wake, cx, |g, v| g.wake = v),
+                        false,
+                    ));
+            }
+            "url" => {
+                out = out.child(pair(
+                    self.gate_field("Address", Input::new(&ui.url_in), false),
+                    self.gate_field("Find", Input::new(&ui.find_in), true),
+                ));
+            }
+            "github" => {
+                out = out.child(pair(
+                    self.gate_field("Repository", Input::new(&ui.repo_in), false),
+                    self.gate_field(
+                        "Watch",
+                        self.gate_chips(
+                            "what",
+                            owned(&[
+                                ("issues", "Issues"),
+                                ("prs", "Pull requests"),
+                                ("both", "Both"),
+                            ]),
+                            &g.what,
+                            cx,
+                            |g, v| g.what = v,
+                        ),
+                        false,
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        out
     }
 
     /// Under the script: how its test went, a pill and a line with what it printed,
@@ -1723,9 +2037,18 @@ impl Loom {
         } else {
             None
         };
-        // Its script is the one shown, a command or a Calx script.
+        // Its script is the one shown: a ready-made gate, a command or a Calx script.
         let ui = &self.routine_ui;
-        let (gate, calx) = if ui.use_calx {
+        let ready = ui.use_ready.then(|| ui.ready_now(cx));
+        if let Some(why) = ready.as_ref().and_then(|r| r.missing()) {
+            self.model.notices.push(why.into());
+            cx.notify();
+            return None;
+        }
+        let ui = &self.routine_ui;
+        let (gate, calx) = if ui.use_ready {
+            (String::new(), String::new())
+        } else if ui.use_calx {
             (String::new(), ui.calx_in.read(cx).value().to_string())
         } else {
             (
@@ -1736,7 +2059,13 @@ impl Loom {
         let seconds = ui.gate_seconds_in.read(cx).value().trim().to_string();
         let gate_seconds = match seconds.parse::<i64>() {
             Ok(s) if s > 0 => s,
-            _ if seconds.is_empty() || (gate.is_empty() && calx.trim().is_empty()) => 0,
+            _ if seconds.is_empty()
+                || (gate.is_empty()
+                    && calx.trim().is_empty()
+                    && ready.as_ref().is_none_or(|r| r.kind.is_empty())) =>
+            {
+                0
+            }
             _ => {
                 self.model
                     .notices
@@ -1766,6 +2095,7 @@ impl Loom {
             gate,
             calx,
             gate_seconds,
+            ready,
             script_only: ui.script_only,
             model: model_picked,
             effort: effort_picked,
@@ -1788,6 +2118,8 @@ impl Loom {
     /// new routine's form.
     fn routine_form(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.p;
+        // Its agent or Script only changed: what it would cost is asked again.
+        self.ask_routine_next(cx);
         let open = self.routine_open.clone().unwrap_or_default();
         let head = match open
             .as_ref()

@@ -413,7 +413,10 @@ gpui_kit::assets::icon_assets!(
         FilePen,
         NotebookPen,
         AudioLines,
-        Wrench
+        Wrench,
+        // A routine's card in the chat (routine_card_view.rs).
+        Repeat,
+        Funnel
     ]
 );
 
