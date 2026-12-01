@@ -4,7 +4,9 @@
 //! beside each value; the body; then a foot with "The message it answers", folded, and
 //! Reject, Edit and Send, with Send later under the arrow. Edit makes the rows and the
 //! body editable in place. Once it's sent, one line: the mark, the subject and where it
-//! went, "Sent 14:02 ✓", and Undo with its seconds left while it can be taken back.
+//! went, "Sent 14:02 ✓", and Undo with its seconds left while it can be taken back. One
+//! that couldn't go stays open: why in one line, Details, and Try again; and with more
+//! than one account it can go from, From is a pick.
 
 use super::*;
 use crate::model::draft_card::{self, Draft, Shown, Toggle};

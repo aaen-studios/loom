@@ -5,7 +5,8 @@
 //! folded, and Reject, Edit and Send, with Send later under the arrow. Edit makes the
 //! rows and the body editable in place. Once sent it's one line, the subject and where
 //! it went, Sent and its time, and Undo with its seconds left while it can still be
-//! taken back. One that couldn't go says why, with Try again. `draft.answer` does each.
+//! taken back. One that couldn't go stays open, with why in one line, Details and Try
+//! again. With several accounts it can go from, From is a pick. `draft.answer` does each.
 
 use std::collections::{HashMap, HashSet};
 
