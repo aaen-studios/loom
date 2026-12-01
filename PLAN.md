@@ -618,6 +618,7 @@ An email or a message an agent wants to send as the person goes on a draft card 
 ### Work that waits its turn
 
 - **A message to a busy agent steers**, instead of being refused: it stops the running turn and goes now, in the same ACP session, so the agent carries on from where it was with it in mind. ACP has no way into a turn that's running, so stopping it is how a message gets in. Where the agent, or the person's default, says queue, it waits its turn instead ([Agent defaults](#agent-defaults)); which one is set only there, and Send in the composer is the same either way. The person sees the queue above the composer and can edit, reorder or drop what waits, or **steer** one: send it now. Steer is the default since 0.5.9: defaults kept before then, which said queue only because it was the default, moved to steer once.
+- **Or it's never busy.** With Background, the third choice, the agent answers at once and hands long work to hidden workers it starts itself ([Background mode](#background-mode)).
 - **Long jobs are tasks**: each one an agent working in a conversation of its own, beside its chat, so the chat stays free. The person starts one from the Tasks page, or an agent starts one itself (`start_task`) when it's asked for something long. A task survives a restart of the instance, carrying on in the same ACP session, and the person can watch it, talk to it, pause, resume, cancel or retry it.
 - **Routines say when there's nothing to say.** A run is quiet: only what its agent posts with `routine_post` reaches the chat, so a run with no news leaves no message and no notification. It can report a failure with `routine_failed`, or pause its own routine. A routine that fails five times in a row turns itself off and tells its person, and a card in its chat turns it back on in one click ([Routines](#routines)). A routine can post into its agent's chat or into a thread of its own, beside the chat, for one that would crowd it.
 - **A backup brain.** An agent can have a second program, which takes over when the first one's usage runs out, and the person can move a chat to another program with a handoff: the new one starts with a summary of what came before ([A backup brain](#a-backup-brain)). A chat the program moves to another model on its own says so, and switches back in one click ([A model fallback](#a-model-fallback)).
@@ -796,6 +797,50 @@ The same computer, in whatever runs containers on the PC or the Mac. Loom looks 
 | c | Desktop instances: Docker Desktop and Podman on Windows, loom's own WSL distro, Apple's `container`, Docker and OrbStack on a Mac | The same task on a Windows PC and a Mac with no server |
 | d | Polish and the iPhone: the iPhone's sheet, loom.rip's copy, Reset and Remove, the image pushed with the release, 0.6.0's notes | Watched and taken over from the phone |
 | e | Its system: Arch with Hyprland like Omarchy, Ubuntu, Fedora, an owner's own image, the Wayland driver (LOO-503) | An agent on Hyprland does the same task |
+
+## Background mode
+
+In loom 0.6.0, an agent can be an assistant that's never busy (LOO-512). Background is a third choice for a message that comes while the agent answers, beside Steer and Queue ([Work that waits its turn](#work-that-waits-its-turn)). Steer stays the default, since it's kinder on usage. Background is turned on for one agent or as the person's default ([Agent defaults](#agent-defaults)).
+
+### The lead and its workers
+
+- **The agent is the lead.** It answers each message right away. Anything that takes more than a few seconds goes to a **worker**, which the lead starts itself (`start_worker`), and the lead goes back to listening. A new message never waits for a long job and never interrupts one.
+- **The lead decides** what becomes a worker and what each is told. A worker runs on the lead's program and model unless the lead names another model or effort for it, from what the program offers.
+- **A worker is a hidden task**: a conversation of its own, made by the lead, in a session of its own, which survives a restart of the instance as a task does ([Tasks](protocol/protocol.md#tasks)). Its steps and output never go into the lead's session.
+- **A lead's turn stays short.** A message that comes while the lead answers waits only for that answer. A lead turn still running after 30 s is handed on by loom: the turn stops, a worker starts with what it was asked and loom's summary of what the lead had done so far (as [a backup brain](#a-backup-brain) is given one), and the lead answers the new message.
+
+### What workers tell the lead
+
+- **Only short notes.** A worker reports when it's done, stuck or needs a decision (`report`, with `done`, `stuck` or `ask` and up to 2,000 characters, and files it made). A worker that ends without one reports its last reply, cut to the same length. Nothing else it does reaches the lead, so the lead's context stays small.
+- **The notes go to the lead's inbox**, and the lead gets them as one prompt, `[loom: From your workers: …]`: at once when it's idle, or after its turn when it's answering. Notes that come within a few seconds of each other, or during one turn, go together, so several finished workers make one message to the person.
+- **The lead decides what it can**, tells the person in plain words, and asks them with a card only for a real choice. A worker's question the lead can't answer becomes that card in the chat, and the answer goes back to the worker (`tell_worker`).
+- **The lead can look and steer**: `list_workers` gives each one's job, state and time, `read_worker` its newest steps on request, `tell_worker` sends it a message, and `stop_worker` stops it.
+
+### Where workers work
+
+- **Each worker gets a place of its own**, which the lead names when it starts it: a folder under the agent's (`workers/<id>/`), a git worktree of a repository in the agent's folder, on a branch of its own, or the agent's computer ([Agent computers](#agent-computers)).
+- **The lead splits work so it doesn't overlap.** loom refuses a second worker in a folder or worktree that one is working in, and the computer's screen, mouse and keys are one worker's at a time, while `computer_run` and the files are anyone's.
+- A worktree or folder a worker made is kept after it ends, for the lead to use, merge or remove.
+
+### Limits
+
+- **At most 3 workers at once** for an agent, which the person can set from 1 to 5. A `start_worker` past it is refused, saying so, and the lead waits or stops one.
+- **A daily budget** of tokens across an agent's workers, which the person sets. Past it, no worker starts until the next day, and the lead says so. A member's workers count toward what the owner shares with them, as their turns do.
+- **Workers follow the lead's permission mode and the person's rules.** A risky action still comes to the person as a card, in the lead's chat, naming the worker.
+
+### What the person sees
+
+- **Workers stay out of sight**, except a slim "Working on N things" line above the composer while any run.
+- **It opens** to one line per worker, its job and how long it's run, with **Peek**, which shows its steps, or its computer's screen when it's on the computer, and **Stop**. **Stop everything** stops them all.
+- The desktop and the iPhone show the same line and list. Their designs come first, as every screen's does.
+
+### Phases
+
+| # | What | Done when |
+|---|---|---|
+| a | The server: `busy: background`, workers as hidden tasks, `start_worker`, `report`, `list_workers`, `read_worker`, `tell_worker` and `stop_worker`, the inbox, places, limits, the budget, a lead turn handed on after 30 s | With Background on, the person asks for a long job and then a quick question; the quick one is answered at once while the job runs, and the job's result comes as one plain message |
+| b | The desktop: the Background choice, the "Working on N things" line, Peek and Stop | The person peeks at a worker and stops it |
+| c | The iPhone: the same line and list | The same from the phone |
 
 ## Machines and devices
 
@@ -1349,6 +1394,7 @@ Not needed: a TLS server in Calx, since Caddy or Cloudflare handles TLS in front
 | 10 | For others | Inviting and managing people (invites, roles, budgets, member sandboxes), release builds for every platform, Docker image, docs, setting up agents and keys, a guide to Tailscale, the opt-in push relay with encrypted notifications, a guide to building the iPhone app with your own Apple account | — | Someone else runs their own instance, on a server or on their PC, and invites someone to it |
 | 11 | Agents that do things | Can come before 8–10. The agent's browser, watching it and taking over, secrets filled unseen; queued and steered messages, durable tasks, quieter routines, a backup brain; rules on what's touched, the record before each action, limits on agents messaging agents, sandboxes for anyone; the shared folder, teaching a task ([Agents that do things](#agents-that-do-things)) | — (WebSockets, processes and JSON are there) | An agent signs up for something in its browser, asks you to log in partway, you take over from your phone, and it finishes |
 | 12 | Agent computers (0.6.0) | Every agent's own Linux desktop, made when it's first used, with the tools to drive it, a view to watch it and take over on the desktop and the iPhone, on servers and desktop instances ([Agent computers](#agent-computers)) | — (processes and JSON are there) | An agent made before 0.6.0 makes a document in LibreOffice on its computer and saves it to its folder, while you watch, and you take over partway |
+| 13 | Background mode (0.6.0) | An agent that's never busy: it answers at once and hands long work to hidden workers it starts, which report short notes to its inbox, with a "Working on N things" line to peek and stop, limits and a budget ([Background mode](#background-mode)). After 12 | — | A quick question is answered at once while a long job runs, and the job's result comes as one plain message |
 
 ### How the work runs
 
