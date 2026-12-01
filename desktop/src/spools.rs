@@ -815,6 +815,16 @@ impl Loom {
                 .into_any_element()
         };
         let mut out = Vec::new();
+        // T3's pane: the T3s loom found on its own, each with Connect, or connected.
+        let found = if e.id == "t3" && flow.stage == Stage::About {
+            self.model.spools.t3_found.clone()
+        } else {
+            Vec::new()
+        };
+        if !found.is_empty() {
+            out.push(quiet("Found"));
+            out.push(self.t3_found_list(&found, cx).into_any_element());
+        }
         match flow.stage {
             Stage::About if e.connected() => {
                 let servers: Vec<model::McpServer> = e
@@ -835,13 +845,24 @@ impl Loom {
                         );
                     }
                     out.extend(self.server_block(m, cx));
+                    if !m.machines.is_empty() {
+                        let through = spools::host(&m.url);
+                        let through = through.split(['.', ':']).next().unwrap_or_default();
+                        out.push(quiet(&format!("Reached through {through}")));
+                        out.push(self.machine_chips(&m.machines).into_any_element());
+                    }
                 }
                 if e.several() {
+                    let label = if found.is_empty() {
+                        "Connect another"
+                    } else {
+                        "Enter address manually"
+                    };
                     out.push(
                         div()
                             .flex()
                             .child(
-                                self.small_button("spool-pane-another", "Connect another", false)
+                                self.small_button("spool-pane-another", label, false)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(f) = this.model.spool_connect(true) {
                                             this.send(f);
@@ -855,6 +876,26 @@ impl Loom {
             }
             // One from the registry loom can't connect says why, in Connect's place.
             Stage::About if !e.unsupported.is_empty() => out.push(quiet(&e.unsupported)),
+            Stage::About if !found.is_empty() => {
+                out.push(
+                    div()
+                        .flex()
+                        .child(
+                            self.small_button(
+                                "spool-pane-connect",
+                                "Enter address manually",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(f) = this.model.spool_connect(true) {
+                                    this.send(f);
+                                }
+                                cx.notify();
+                            })),
+                        )
+                        .into_any_element(),
+                );
+            }
             Stage::About => {
                 out.push(
                     div()
@@ -1086,6 +1127,118 @@ impl Loom {
             .border_1()
             .border_color(self.p.line)
             .overflow_hidden()
+    }
+
+    /// The T3s loom found on its own, in T3's pane: each its computer's name, "Where
+    /// loom runs" for the one on loom's own, and Connect, or Connected once one of the
+    /// person's servers is at its address.
+    fn t3_found_list(
+        &mut self,
+        found: &[(model::spool_card::Found, String)],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.p;
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(p.line);
+        for (n, (f, server)) in found.iter().enumerate() {
+            let at = format!("{}/mcp", f.address);
+            let had = self
+                .model
+                .mcp_servers
+                .iter()
+                .any(|m| m.url == at && m.status == model::McpStatus::Connected);
+            let end = if had {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(size::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.ink)
+                    .child(div().size(px(6.0)).rounded_full().bg(p.ink))
+                    .child("Connected")
+                    .into_any_element()
+            } else {
+                let (address, server) = (f.address.clone(), server.clone());
+                self.small_button(format!("spool-found-{n}"), "Connect", true)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.model.spool_connect_found(&address, &server) {
+                            this.send(f);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            };
+            list =
+                list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::M))
+                        .px(px(space::M))
+                        .py(px(10.0))
+                        .when(n > 0, |d| d.border_t_1().border_color(p.line))
+                        .child(div().flex_none().text_color(p.ink_2).child(
+                            Icon::new(if f.here { Ico::Server } else { Ico::Monitor }).small(),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(size::SMALL))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.ink)
+                                        .truncate()
+                                        .child(f.name.clone()),
+                                )
+                                .when(f.here, |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(size::CAPTION))
+                                            .text_color(p.ink_3)
+                                            .child("Where loom runs"),
+                                    )
+                                }),
+                        )
+                        .child(end),
+                );
+        }
+        list
+    }
+
+    /// The computers a T3 reaches, as chips.
+    fn machine_chips(&self, machines: &[model::spool_card::Machine]) -> Div {
+        let p = self.p;
+        let mut chips = div().flex().flex_wrap().gap(px(6.0));
+        for m in machines {
+            chips = chips.child(
+                div()
+                    .h(px(26.0))
+                    .px(px(9.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(radius::CHIP))
+                    .bg(p.raised_2)
+                    .text_size(px(size::SMALL))
+                    .text_color(if m.reachable { p.ink } else { p.ink_3 })
+                    .child(
+                        div()
+                            .text_color(p.ink_2)
+                            .child(Icon::new(Ico::Monitor).xsmall()),
+                    )
+                    .child(m.name.clone()),
+            );
+        }
+        chips
     }
 
     /// The form's Connect, with what's typed in it.
