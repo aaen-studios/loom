@@ -198,7 +198,7 @@ impl Model {
                     .map(|a| SideItem::Agent(a.id.clone())),
             )
             .collect();
-        if let Some(list) = out.iter_mut().find(|sec| sec.part == SidePart::List) {
+        if let Some(list) = out.iter_mut().rev().find(|sec| sec.part == SidePart::List) {
             list.items.extend(made);
         }
         out
@@ -238,12 +238,18 @@ impl Model {
         self.unread.contains(room)
     }
 
-    /// Every agent and group chat in the person's order, as `sidebar.order` takes them:
-    /// the core's, with what was made since at the end.
+    /// Every agent, group chat and folder in the person's order, as `sidebar.order`
+    /// takes them: the core's, with what was made since, and a folder not placed yet, at
+    /// the end.
     fn whole_order(&self, sections: &[Section]) -> Vec<String> {
         let here: HashSet<&str> = sections
             .iter()
-            .flat_map(|sec| sec.items.iter().map(SideItem::id))
+            .flat_map(|sec| {
+                sec.part
+                    .folder()
+                    .into_iter()
+                    .chain(sec.items.iter().map(SideItem::id))
+            })
             .collect();
         let mut order: Vec<String> = self
             .side_order
@@ -252,13 +258,178 @@ impl Model {
             .cloned()
             .collect();
         for sec in sections {
-            for it in &sec.items {
-                if !order.iter().any(|id| id == it.id()) {
-                    order.push(it.id().to_string());
+            for id in sec
+                .part
+                .folder()
+                .into_iter()
+                .chain(sec.items.iter().map(SideItem::id))
+            {
+                if !order.iter().any(|x| x == id) {
+                    order.push(id.to_string());
                 }
             }
         }
         order
+    }
+
+    /// The folder the agent or group chat `id` is in, as the core grouped them.
+    pub fn folder_of(&self, id: &str) -> Option<&str> {
+        self.sidebar
+            .iter()
+            .find(|sec| sec.has(id))
+            .and_then(|sec| sec.part.folder())
+    }
+
+    /// Where the folder `folder`, dragged over `over` (a row, or a folder's name; its
+    /// upper half or not), lands, and where the line shows: the row or folder name it's
+    /// drawn on, and over it or under it. Over a row in another folder it goes after that
+    /// folder, the line under its last row (under its name when it's shut, though the
+    /// rail shows them all); over another folder's name, before it, or after it when
+    /// it's shut or empty and it's the lower half. Over itself, what's in it, the tiles,
+    /// who's waiting or the hidden ones, nowhere.
+    pub fn folder_drop_at(
+        &self,
+        folder: &str,
+        over: &str,
+        upper: bool,
+        rail: bool,
+    ) -> Option<(Drop, (String, bool))> {
+        let sections = self.side_sections();
+        let sec = sections
+            .iter()
+            .find(|sec| sec.part.folder() == Some(over) || sec.has(over))?;
+        let SidePart::Folder { id, collapsed, .. } = &sec.part else {
+            return (sec.part == SidePart::List).then(|| {
+                let to = if upper {
+                    Drop::Before(over.to_string())
+                } else {
+                    Drop::After(over.to_string())
+                };
+                (to, (over.to_string(), upper))
+            });
+        };
+        if id == folder {
+            return None;
+        }
+        let shut = *collapsed && !rail;
+        if id == over {
+            return Some(if upper || (!shut && !sec.items.is_empty()) {
+                (Drop::Before(id.clone()), (id.clone(), true))
+            } else {
+                (Drop::After(id.clone()), (id.clone(), false))
+            });
+        }
+        let under = match sec.items.last() {
+            Some(last) if !shut => last.id().to_string(),
+            _ => id.clone(),
+        };
+        Some((Drop::After(id.clone()), (under, false)))
+    }
+
+    /// Moves the folder `folder`, dragged in the sidebar with what's in it, to `to`:
+    /// before or after a row out of the folders, or another folder; dropped by a row in
+    /// another folder, after that folder, as folders don't go in folders. It shows there
+    /// at once, and the new order to tell the instance comes back, or None when it's
+    /// where it was.
+    pub fn drop_folder(&mut self, folder: &str, to: &Drop) -> Option<Value> {
+        /// A row out of the folders, or a folder, by its section.
+        #[derive(Clone)]
+        enum Slot {
+            Row(SideItem),
+            Folder(Section),
+        }
+        let sections = self.side_sections();
+        let first = sections.iter().position(|sec| sec.part.listed())?;
+        let end = sections.iter().rposition(|sec| sec.part.listed())? + 1;
+        let mut slots: Vec<Slot> = Vec::new();
+        for sec in &sections[first..end] {
+            match sec.part {
+                SidePart::Folder { .. } => slots.push(Slot::Folder(sec.clone())),
+                _ => slots.extend(sec.items.iter().cloned().map(Slot::Row)),
+            }
+        }
+        let folder_of = |slot: &Slot| match slot {
+            Slot::Folder(sec) => sec.part.folder().map(str::to_string),
+            Slot::Row(_) => None,
+        };
+        let was = slots
+            .iter()
+            .position(|slot| folder_of(slot).as_deref() == Some(folder))?;
+        let (t, after) = match to {
+            Drop::Before(t) => (t, false),
+            Drop::After(t) => (t, true),
+            Drop::Folder(_) => return None,
+        };
+        let at = slots.iter().position(|slot| match slot {
+            Slot::Row(it) => it.id() == t,
+            Slot::Folder(sec) => sec.part.folder() == Some(t.as_str()),
+        });
+        // By a row in a folder: after that folder.
+        let (at, after) = match at {
+            Some(k) => (k, after),
+            None => (
+                slots.iter().position(|slot| match slot {
+                    Slot::Folder(sec) => sec.has(t),
+                    Slot::Row(_) => false,
+                })?,
+                true,
+            ),
+        };
+        if at == was {
+            return None;
+        }
+        let mut place = if after { at + 1 } else { at };
+        let moved = slots.remove(was);
+        if was < place {
+            place -= 1;
+        }
+        if place == was {
+            return None;
+        }
+        slots.insert(place, moved);
+        let old_order = self.whole_order(&sections);
+        let mut order = old_order.clone();
+        order.retain(|x| x != folder);
+        let id_of = |slot: &Slot| match slot {
+            Slot::Row(it) => it.id().to_string(),
+            Slot::Folder(sec) => sec.part.folder().unwrap_or_default().to_string(),
+        };
+        let at = place
+            .checked_sub(1)
+            .and_then(|k| order.iter().position(|x| *x == id_of(&slots[k])))
+            .map(|k| k + 1)
+            .or_else(|| {
+                slots
+                    .get(place + 1)
+                    .and_then(|s| order.iter().position(|x| *x == id_of(s)))
+            })
+            .unwrap_or(order.len());
+        order.insert(at, folder.to_string());
+        // The list again, as the core gives it: the rows between folders together, and
+        // the first run even when empty.
+        let mut listed: Vec<Section> = Vec::new();
+        let mut rows = Section::empty(SidePart::List);
+        for slot in slots {
+            match slot {
+                Slot::Row(it) => rows.items.push(it),
+                Slot::Folder(sec) => {
+                    if !rows.items.is_empty() || listed.is_empty() {
+                        listed.push(std::mem::replace(&mut rows, Section::empty(SidePart::List)));
+                    }
+                    listed.push(sec);
+                }
+            }
+        }
+        if !rows.items.is_empty() || listed.is_empty() {
+            listed.push(rows);
+        }
+        let mut next = sections[..first].to_vec();
+        next.extend(listed);
+        next.extend_from_slice(&sections[end..]);
+        self.sidebar = Rc::new(next);
+        self.side_order = order.clone();
+        let cmd = self.id("app.order");
+        Some(json!({"t": "cmd", "id": cmd, "name": "sidebar.order", "args": {"items": order}}))
     }
 
     /// The drop that puts the tile `id` in the place of the tile `onto`: after it when
@@ -433,7 +604,7 @@ mod tests {
             {"kind": "list", "items": [{"kind": "room", "id": "c_1", "name": "Money"}, {"kind": "agent", "id": "a_3"}, {"kind": "agent", "id": "a_4"}]},
             {"kind": "group", "id": "g_1", "name": "Home", "collapsed": false, "items": [{"kind": "agent", "id": "a_5"}, {"kind": "room", "id": "c_2"}]},
             {"kind": "hidden", "agents": ["a_6"]},
-            {"kind": "order", "items": ["a_1", "c_1", "a_2", "a_3", "a_4", "a_5", "c_2", "a_6"]}
+            {"kind": "order", "items": ["a_1", "c_1", "a_2", "a_3", "a_4", "g_1", "a_5", "c_2", "a_6"]}
         ]}));
     }
 
@@ -522,14 +693,14 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(
             order_sent(&f),
-            ["a_1", "a_4", "c_1", "a_2", "a_3", "a_5", "c_2", "a_6"]
+            ["a_1", "a_4", "c_1", "a_2", "a_3", "g_1", "a_5", "c_2", "a_6"]
         );
         assert_eq!(ids(&m, SidePart::List), ["a_4", "c_1", "a_3"]);
         // Money under Juniper. Hermes, waiting, keeps its place to go back to.
         let f = m.drop_item("c_1", &Drop::After("a_3".into()));
         assert_eq!(
             order_sent(&f),
-            ["a_1", "a_4", "a_2", "a_3", "c_1", "a_5", "c_2", "a_6"]
+            ["a_1", "a_4", "a_2", "a_3", "c_1", "g_1", "a_5", "c_2", "a_6"]
         );
         assert_eq!(ids(&m, SidePart::List), ["a_4", "a_3", "c_1"]);
         // Dropped where it is, nothing is sent.
@@ -547,7 +718,7 @@ mod tests {
         assert_eq!(f[0]["args"], json!({"conversation": "c_1", "group": "g_1"}));
         assert_eq!(
             order_sent(&f),
-            ["a_1", "a_2", "a_3", "a_4", "a_5", "c_1", "c_2", "a_6"]
+            ["a_1", "a_2", "a_3", "a_4", "g_1", "a_5", "c_1", "c_2", "a_6"]
         );
         assert_eq!(ids(&m, home()), ["a_5", "c_1", "c_2"]);
         // Nook out of it, over Juniper.
@@ -567,7 +738,7 @@ mod tests {
         assert_eq!(ids(&m, home()), ["a_5", "c_2", "a_3"]);
         assert_eq!(
             order_sent(&f),
-            ["a_1", "c_1", "a_2", "a_4", "a_5", "c_2", "a_3", "a_6"]
+            ["a_1", "c_1", "a_2", "a_4", "g_1", "a_5", "c_2", "a_3", "a_6"]
         );
         assert_eq!(m.agent("a_3").unwrap().group.as_deref(), Some("g_1"));
         // Already last in it: nothing changes.
@@ -636,6 +807,160 @@ mod tests {
         assert_eq!(ids(&m, home()), ["a_5", "c_2", "a_3"]);
         m.group_agent("a_3", None);
         assert_eq!(ids(&m, SidePart::List), ["c_1", "a_4", "a_3"]);
+    }
+
+    /// The parts of the list, a list run as its rows and a folder as its id.
+    fn listed(m: &Model) -> Vec<Vec<String>> {
+        m.side_sections()
+            .into_iter()
+            .filter(|sec| sec.part.listed())
+            .map(|sec| match sec.part.folder() {
+                Some(f) => vec![f.to_string()],
+                None => sec.items.iter().map(|i| i.id().to_string()).collect(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_folder_dragged_goes_anywhere_in_the_list_with_what_is_in_it() {
+        let mut m = Model::new();
+        with_sidebar(&mut m);
+        // Home over Money, at the top: the list's first run is there, empty.
+        let f = m.drop_folder("g_1", &Drop::Before("c_1".into())).unwrap();
+        assert_eq!(f["name"], "sidebar.order");
+        assert_eq!(
+            order_sent(&[f]),
+            ["a_1", "g_1", "c_1", "a_2", "a_3", "a_4", "a_5", "c_2", "a_6"]
+        );
+        assert_eq!(
+            listed(&m),
+            [
+                vec![],
+                vec!["g_1".to_string()],
+                vec!["c_1".into(), "a_3".into(), "a_4".into()]
+            ]
+        );
+        assert_eq!(ids(&m, home()), ["a_5", "c_2"]);
+        // Between Juniper and Shop.
+        let f = m.drop_folder("g_1", &Drop::After("a_3".into())).unwrap();
+        assert_eq!(
+            order_sent(&[f]),
+            ["a_1", "c_1", "a_2", "a_3", "g_1", "a_4", "a_5", "c_2", "a_6"]
+        );
+        assert_eq!(
+            listed(&m),
+            [
+                vec!["c_1".to_string(), "a_3".into()],
+                vec!["g_1".into()],
+                vec!["a_4".into()]
+            ]
+        );
+        // Where it is, on itself, by its own rows, or in a folder: nothing.
+        assert!(m.drop_folder("g_1", &Drop::After("a_3".into())).is_none());
+        assert!(m.drop_folder("g_1", &Drop::Before("a_4".into())).is_none());
+        assert!(m.drop_folder("g_1", &Drop::Before("g_1".into())).is_none());
+        assert!(m.drop_folder("g_1", &Drop::After("a_5".into())).is_none());
+        assert!(m.drop_folder("g_1", &Drop::Folder("g_1".into())).is_none());
+        // Nor are the tiles, who's waiting or the hidden ones somewhere to drop it.
+        assert!(m.drop_folder("g_1", &Drop::Before("a_1".into())).is_none());
+        assert!(m.drop_folder("g_1", &Drop::Before("a_6".into())).is_none());
+    }
+
+    #[test]
+    fn the_line_shows_where_a_dragged_folder_lands() {
+        let mut m = Model::new();
+        with_sidebar(&mut m);
+        m.drop_folder("g_1", &Drop::Before("c_1".into())).unwrap();
+        let mut sections = m.sidebar.as_ref().clone();
+        sections[4].items.retain(|i| i.id() != "a_4");
+        sections.insert(
+            5,
+            Section {
+                part: SidePart::Folder {
+                    id: "g_2".into(),
+                    name: "Later".into(),
+                    collapsed: true,
+                },
+                items: vec![SideItem::Agent("a_4".into())],
+            },
+        );
+        m.sidebar = Rc::new(sections);
+        let at = |m: &Model, over: &str, upper: bool, rail: bool| {
+            m.folder_drop_at("g_2", over, upper, rail)
+        };
+        let line = |id: &str, over: bool| (id.to_string(), over);
+        // Over a row out of the folders, by it.
+        assert_eq!(
+            at(&m, "a_3", false, false),
+            Some((Drop::After("a_3".into()), line("a_3", false)))
+        );
+        // Over a row in Home: after Home, under its last row.
+        assert_eq!(
+            at(&m, "a_5", true, false),
+            Some((Drop::After("g_1".into()), line("c_2", false)))
+        );
+        // Over Home's name, open with rows in it: before it, either half.
+        assert_eq!(
+            at(&m, "g_1", false, false),
+            Some((Drop::Before("g_1".into()), line("g_1", true)))
+        );
+        // Home dragged over Later's name, which is shut: its lower half is after it,
+        // under its name, though on the rail, under its last row.
+        assert_eq!(
+            m.folder_drop_at("g_1", "g_2", false, false),
+            Some((Drop::After("g_2".into()), line("g_2", false)))
+        );
+        assert_eq!(
+            m.folder_drop_at("g_1", "a_4", true, true),
+            Some((Drop::After("g_2".into()), line("a_4", false)))
+        );
+        assert_eq!(at(&m, "a_4", true, false), None);
+        assert_eq!(at(&m, "a_2", true, false), None);
+    }
+
+    #[test]
+    fn a_folder_dropped_on_another_goes_beside_it_not_in_it() {
+        let mut m = Model::new();
+        with_sidebar(&mut m);
+        let mut sections = m.sidebar.as_ref().clone();
+        sections.insert(
+            4,
+            Section {
+                part: SidePart::Folder {
+                    id: "g_2".into(),
+                    name: "Later".into(),
+                    collapsed: true,
+                },
+                items: Vec::new(),
+            },
+        );
+        m.sidebar = Rc::new(sections);
+        // Home after Later, which had no place yet: it gets one, then Home.
+        let f = m.drop_folder("g_1", &Drop::After("g_2".into())).unwrap();
+        assert!(order_sent(&[f]).ends_with(&["g_2".into(), "g_1".into()]));
+        assert_eq!(
+            listed(&m),
+            [
+                vec!["c_1".to_string(), "a_3".into(), "a_4".into()],
+                vec!["g_2".into()],
+                vec!["g_1".into()]
+            ]
+        );
+        assert_eq!(ids(&m, home()), ["a_5", "c_2"]);
+        // Later dropped by a row in Home goes after Home.
+        m.drop_folder("g_2", &Drop::Before("a_5".into())).unwrap();
+        assert_eq!(
+            listed(&m),
+            [
+                vec!["c_1".to_string(), "a_3".into(), "a_4".into()],
+                vec!["g_1".into()],
+                vec!["g_2".into()]
+            ]
+        );
+        // A row dropped after that keeps the folders in their places.
+        let f = m.drop_item("a_4", &Drop::Before("c_1".into()));
+        let sent = order_sent(&f);
+        assert!(sent.iter().position(|x| x == "g_1") < sent.iter().position(|x| x == "g_2"));
     }
 
     #[test]
