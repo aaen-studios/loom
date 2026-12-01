@@ -990,12 +990,51 @@ impl Loom {
                 );
             }
             Stage::Going(Step::Agents) => {
-                let mut chips = self.switch_box();
-                for (n, a) in self.model.agents.clone().iter().enumerate() {
+                // All agents, on: turned off, every agent but the secluded, each with
+                // its own switch.
+                let p = self.p;
+                let mut chips = self.switch_box().child(
+                    div()
+                        .id("spool-agents-all")
+                        .flex()
+                        .items_center()
+                        .gap(px(space::M))
+                        .px(px(space::M))
+                        .py(px(space::S))
+                        .role(Role::Switch)
+                        .aria_label("All agents")
+                        .cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(size::SMALL))
+                                .text_color(p.ink)
+                                .child("All agents"),
+                        )
+                        .child(self.switch("spool-agents-all-switch", flow.everyone))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.spool_everyone();
+                            cx.notify();
+                        })),
+                );
+                let shown: Vec<model::Agent> = if flow.everyone {
+                    Vec::new()
+                } else {
+                    self.model
+                        .agents
+                        .iter()
+                        .filter(|a| !a.private)
+                        .cloned()
+                        .collect()
+                };
+                for a in shown.iter() {
                     let on = flow.agents.contains(&a.id);
                     let id = a.id.clone();
                     chips = chips.child(
-                        self.agent_switch_row(format!("spool-agent-{}", a.id), a, on, n == 0)
+                        self.agent_switch_row(format!("spool-agent-{}", a.id), a, on, false)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.model.spool_pick_agent(&id);
                                 cx.notify();

@@ -380,7 +380,9 @@ struct SpoolFlow: Equatable, Sendable, Identifiable {
     var stage = SpoolStage.about
     /// What went wrong, in one line: a field left out, or the instance's why.
     var said = ""
-    /// The agents picked to get it, at its agents step.
+    /// Whether it goes to all agents, at its agents step: on until the person narrows it.
+    var everyone = true
+    /// The agents picked to get it once it's narrowed: every agent but the secluded, at first.
     var agents: [String] = []
     /// Every tool shown, after Show all.
     var allTools = false
@@ -797,6 +799,7 @@ extension Model {
             flow.server = c.server
             flow.stage = .going(c.step)
             flow.said = c.said
+            if c.step == .agents, flow.agents.isEmpty { flow.agents = openAgents }
             spools.flow = flow
         }
         if c.step == .done { spools.connects[c.server] = nil } else { spools.connects[c.server] = c }
@@ -809,6 +812,7 @@ extension Model {
             flow.server = c.server
             flow.stage = .going(c.step)
             flow.said = c.said
+            if c.step == .agents { flow.agents = openAgents }
         }
         spools.flow = flow
     }
@@ -873,6 +877,18 @@ extension Model {
         spools.flow = flow
     }
 
+    /// The person's agents a server can go to from Spools' agents step: all but the
+    /// secluded.
+    var openAgents: [String] { agents.filter { !$0.isPrivate }.map(\.id) }
+
+    /// All agents at the agents step, turned on or off: off lists each agent, all on.
+    func spoolEveryone() {
+        guard var flow = spools.flow else { return }
+        flow.everyone.toggle()
+        if !flow.everyone { flow.agents = openAgents }
+        spools.flow = flow
+    }
+
     /// An agent's chip at the agents step, turned on or off.
     func spoolPickAgent(_ agent: String) {
         guard var flow = spools.flow else { return }
@@ -883,7 +899,7 @@ extension Model {
     /// Done at the agents step: the server goes to the agents picked.
     func spoolGive() -> JSON? {
         guard let flow = spools.flow, flow.stage == .going(.agents) else { return nil }
-        return ["t": "cmd", "id": JSON(id("app.spools_agents")), "name": "mcp.agents", "args": ["name": JSON(flow.server), "agents": JSON(flow.agents)]]
+        return ["t": "cmd", "id": JSON(id("app.spools_agents")), "name": "mcp.agents", "args": ["name": JSON(flow.server), "everyone": JSON(flow.everyone), "agents": JSON(flow.everyone ? [] : flow.agents)]]
     }
 
     /// An agent's chip on one of the person's servers, turned on or off, as it shows at

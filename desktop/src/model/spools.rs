@@ -330,7 +330,9 @@ pub struct Flow {
     pub stage: Stage,
     /// What went wrong, in one line: a field left out, or the instance's why.
     pub said: String,
-    /// The agents picked to get it, at its agents step.
+    /// Whether it goes to all agents, at its agents step: on until the person narrows it.
+    pub everyone: bool,
+    /// The agents picked to get it once it's narrowed: every agent but the secluded, at first.
     pub agents: Vec<String>,
     /// Every tool shown, after Show all.
     pub all_tools: bool,
@@ -344,6 +346,7 @@ impl Flow {
             server: String::new(),
             stage: Stage::About,
             said: String::new(),
+            everyone: true,
             agents: Vec::new(),
             all_tools: false,
         }
@@ -964,6 +967,7 @@ impl Model {
     }
 
     fn connect_came(&mut self, c: Connect) {
+        let open = self.open_agents();
         let sp = &mut self.spools;
         // Reconnect waits on no one at its agents step: they're as they were.
         if c.step == Step::Agents && sp.reconnecting.remove(&c.server) {
@@ -990,7 +994,7 @@ impl Model {
                 flow.stage = Stage::Going(c.step);
                 flow.said = c.said.clone();
                 if c.step == Step::Agents && flow.agents.is_empty() {
-                    flow.agents = sp.for_agent.iter().cloned().collect();
+                    flow.agents = open;
                 }
             }
         }
@@ -1014,7 +1018,7 @@ impl Model {
             flow.stage = Stage::Going(c.step);
             flow.said = c.said.clone();
             if c.step == Step::Agents {
-                flow.agents = self.spools.for_agent.iter().cloned().collect();
+                flow.agents = self.open_agents();
             }
         }
         self.spools.flow = Some(flow);
@@ -1138,6 +1142,27 @@ impl Model {
         flow.said.clear();
     }
 
+    /// The person's agents that a server can go to from Spools' agents step: all but
+    /// the secluded.
+    fn open_agents(&self) -> Vec<String> {
+        self.agents
+            .iter()
+            .filter(|a| !a.private)
+            .map(|a| a.id.clone())
+            .collect()
+    }
+
+    /// All agents at the agents step, turned on or off: off lists each agent, all on.
+    pub fn spool_everyone(&mut self) {
+        let open = self.open_agents();
+        if let Some(flow) = self.spools.flow.as_mut() {
+            flow.everyone = !flow.everyone;
+            if !flow.everyone {
+                flow.agents = open;
+            }
+        }
+    }
+
     /// An agent's chip at the agents step, turned on or off.
     pub fn spool_pick_agent(&mut self, agent: &str) {
         if let Some(flow) = self.spools.flow.as_mut() {
@@ -1151,10 +1176,15 @@ impl Model {
         if flow.stage != Stage::Going(Step::Agents) {
             return None;
         }
-        let (server, agents) = (flow.server.clone(), flow.agents.clone());
+        let (server, everyone) = (flow.server.clone(), flow.everyone);
+        let agents = if everyone {
+            Vec::new()
+        } else {
+            flow.agents.clone()
+        };
         let id = self.id("app.spools_agents");
         Some(
-            json!({"t": "cmd", "id": id, "name": "mcp.agents", "args": {"name": server, "agents": agents}}),
+            json!({"t": "cmd", "id": id, "name": "mcp.agents", "args": {"name": server, "everyone": everyone, "agents": agents}}),
         )
     }
 
@@ -1635,16 +1665,27 @@ mod tests {
             ..server("t3", "t3", McpStatus::Untested)
         }];
         assert_eq!(m.installed_rows()[0].line, "Connecting…");
-        // At its agents step, the agent Spools was opened for is picked.
+        // At its agents step it's for all agents; narrowed, every agent but the
+        // secluded is listed, on, to turn some off.
+        m.take(&json!({"t": "core.data", "what": "agents", "items": [
+            {"id": "a1", "name": "Hermes"}, {"id": "a2", "name": "Mail"}, {"id": "a3", "name": "Hidden", "private": true}]}));
         m.take(&frame("agents", ""));
         let flow = m.spools.flow.as_ref().unwrap();
         assert_eq!(flow.stage, Stage::Going(Step::Agents));
-        assert_eq!(flow.agents, vec!["a1".to_string()]);
+        assert!(flow.everyone);
+        assert_eq!(
+            m.spool_give().unwrap()["args"],
+            json!({"name": "t3", "everyone": true, "agents": []})
+        );
+        m.spool_everyone();
+        assert_eq!(m.spools.flow.as_ref().unwrap().agents, ["a1", "a2"]);
         m.spool_pick_agent("a1");
-        m.spool_pick_agent("a2");
         let give = m.spool_give().unwrap();
         assert_eq!(give["name"], "mcp.agents");
-        assert_eq!(give["args"], json!({"name": "t3", "agents": ["a2"]}));
+        assert_eq!(
+            give["args"],
+            json!({"name": "t3", "everyone": false, "agents": ["a2"]})
+        );
         let id = give["id"].as_str().unwrap().to_string();
         m.take(&json!({"t": "result", "id": id, "ok": true, "value": {"server": "t3", "agents": ["a2"]}}));
         assert_eq!(
@@ -1695,12 +1736,15 @@ mod tests {
             (flow.stage, flow.server.as_str()),
             (Stage::Going(Step::SignIn), "t3")
         );
-        // One waiting on its agents has the agent Spools was opened for picked.
-        m.spools.for_agent = Some("a1".into());
+        // One waiting on its agents is for all agents, with each listed for narrowing.
+        m.take(
+            &json!({"t": "core.data", "what": "agents", "items": [{"id": "a1", "name": "Hermes"}]}),
+        );
         m.take(&json!({"t": "connect", "connect": {"entry": "github", "server": "github", "step": "agents", "said": "", "tools": []}}));
         m.spool_open("github");
         let flow = m.spools.flow.as_ref().unwrap();
         assert_eq!(flow.stage, Stage::Going(Step::Agents));
+        assert!(flow.everyone);
         assert_eq!(flow.agents, ["a1"]);
     }
 

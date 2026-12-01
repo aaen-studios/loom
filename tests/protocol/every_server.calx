@@ -1,0 +1,149 @@
+module tests.protocol.every_server
+
+// Every agent has every server (PLAN.md, "Every agent has every server"): a
+// server the person adds goes to each of their agents but the secluded, and a
+// new agent starts with every one. mcp.agents with `everyone` false keeps one
+// to the agents picked, which new agents then start without, and `everyone`
+// true gives it to them all again. An agent taken off a server stays off. With
+// Code Mode off, a chat's next message goes to a fresh session that has a
+// server added since. Started for the first time with this, an instance from
+// before gives each person's agents but the secluded the servers they hadn't,
+// once.
+//
+//     calx tests/protocol/every_server.calx
+import std.fs
+import std.json.{Json, parse}
+import std.process.{exit}
+import std.sqlite.{Database, Value}
+import shared.obj.{Obj, at, merge, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check}
+
+fn agent(app: mut Session, id: str, name: str, extra: Json) -> String ! Error {
+    var args = Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("Test.")).done()
+    if let Json.Object(m) = extra {
+        if let Json.Object(a) = mut args {
+            for (k, v) in m { a.insert(k.copy(), v.copy()) }
+        }
+    }
+    let made = try app.cmd(id, "agent.create", args)
+    return str_at(at(at(made, "value"), "agent"), "id") ?? String()
+}
+
+// The servers the agent `id` has, as mcp.list gives them: their names in
+// order, joined with commas.
+fn servers_of(app: mut Session, q: str, id: String) -> String ! Error {
+    let listed = try app.cmd(q, "mcp.list", Obj.new().done())
+    var names = List<String>()
+    if let Json.Array(servers) = at(at(listed, "value"), "servers") {
+        for s in servers {
+            if let Json.Array(agents) = at(s.copy(), "agents") {
+                if agents.contains(Json.Str(id.copy())) { names.push(str_at(s, "name") ?? String()) }
+            }
+        }
+    }
+    names.sort()
+    return names.join(",")
+}
+
+fn put(app: mut Session, q: str, name: str) ! Error {
+    let r = try app.cmd(q, "mcp.put", Obj.new().s("name", String(name)).s("url", "https://{name}.example/mcp").done())
+    if at(r.copy(), "ok") != Json.Bool(true) { fail "mcp.put {name}: {r}" }
+}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", 120000)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: str) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", String(text)).done())
+    return reply_text(try reply_in(mut app, conversation))
+}
+
+fn run(i: own Instance) -> Instance ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let rosa = try agent(mut app, "q_1", "Rosa", Json.Null)
+    let casper = try agent(mut app, "q_2", "Casper", Json.Null)
+    let hidden = try agent(mut app, "q_3", "Hidden", Obj.new().b("private", true).done())
+
+    // --- A new server, and a new agent ---
+    try put(mut app, "q_4", "vercel")
+    try check(try servers_of(mut app, "q_5", rosa.copy()) == "vercel" and try servers_of(mut app, "q_6", casper.copy()) == "vercel", "a server the person adds goes to every agent")
+    try check(try servers_of(mut app, "q_7", hidden.copy()) == "", "but a secluded one")
+    let late = try agent(mut app, "q_8", "Late", Json.Null)
+    try check(try servers_of(mut app, "q_9", late.copy()) == "vercel", "a new agent starts with every server")
+    let late_hidden = try agent(mut app, "q_10", "Late hidden", Obj.new().b("private", true).done())
+    try check(try servers_of(mut app, "q_11", late_hidden.copy()) == "", "and a new secluded agent with none")
+    let picked = try agent(mut app, "q_12", "Picked", Obj.new().j("mcp", Json.Array(List<Json>())).done())
+    try check(try servers_of(mut app, "q_13", picked.copy()) == "", "an agent made with its own list has that")
+
+    // --- Kept to some agents, and to all again ---
+    try put(mut app, "q_14", "github")
+    let narrowed = try app.cmd("q_15", "mcp.agents", Obj.new().s("name", String("github")).b("everyone", false).j("agents", Json.Array([Json.Str(rosa.copy())])).done())
+    try check(at(narrowed, "ok") == Json.Bool(true) and try servers_of(mut app, "q_16", casper.copy()) == "vercel" and try servers_of(mut app, "q_17", rosa.copy()) == "github,vercel", "everyone false keeps a server to the agents picked")
+    let after_narrow = try agent(mut app, "q_18", "After", Json.Null)
+    try check(try servers_of(mut app, "q_19", after_narrow.copy()) == "vercel", "and a new agent starts without it")
+    _ = try app.cmd("q_20", "mcp.agents", Obj.new().s("name", String("github")).b("everyone", true).j("agents", Json.Array(List<Json>())).done())
+    try check(try servers_of(mut app, "q_21", casper.copy()) == "github,vercel" and try servers_of(mut app, "q_22", hidden.copy()) == "", "everyone true gives it to every agent but the secluded again")
+    let after_wide = try agent(mut app, "q_23", "Wide", Json.Null)
+    try check(try servers_of(mut app, "q_24", after_wide.copy()) == "github,vercel", "and new agents start with it again")
+
+    // --- Taken off one agent ---
+    _ = try app.cmd("q_25", "agent.update", Obj.new().s("agent", casper.copy()).j("mcp", Json.Array([Json.Str(String("github"))])).done())
+    try put(mut app, "q_26", "vercel")
+    try check(try servers_of(mut app, "q_27", casper.copy()) == "github", "an agent taken off a server stays off when it's changed")
+    let after_off = try agent(mut app, "q_28", "After off", Json.Null)
+    try check(try servers_of(mut app, "q_29", after_off.copy()) == "github,vercel", "and new agents still get it")
+
+    // --- With Code Mode off ---
+    let plain = try agent(mut app, "q_30", "Plain", Obj.new().b("code_mode", false).done())
+    let chat = str_at(at(try app.cmd("q_31", "conversation.create", Obj.new().s("agent", plain).done()), "value"), "conversation") ?? String()
+    let first = try say(mut app, chat.copy(), "m_1", "/session")
+    let spec = Obj.new().s("name", String("plainfake")).s("command", calx()).j("args", Json.Array([Json.Str(try fs.absolute(String("tests/fake_mcp/main.calx")))])).done()
+    _ = try app.cmd("q_32", "mcp.put", spec)
+    let next = try say(mut app, chat, "m_2", "/session\n/servers")
+    try check(not next.starts_with(first.copy()) and next.contains("plainfake {calx()} "), "with Code Mode off, a chat's next message goes to a fresh session that has a server added since")
+    app.close()
+
+    // --- An instance from before ---
+    let data = i.data.copy()
+    let stopped = try i.halt()
+    let db = try Database.open("{data}/loom.db")
+    // Rosa as an agent added before had it: with none of the servers.
+    let row = try db.query_one(String("SELECT json FROM agents WHERE id = ?"), [Value.Text(rosa.copy())]) else { fail "no agent {rosa}" }
+    let json_text = match row[0].copy() {
+        Value.Text(s) => s,
+        _ => String(),
+    }
+    let cut = merge(try parse(json_text), Obj.new().j("mcp", Json.Array(List<Json>())).done())
+    _ = try db.execute(String("UPDATE agents SET json = ? WHERE id = ?"), [Value.Text("{cut}"), Value.Text(rosa.copy())])
+    _ = try db.execute(String("DELETE FROM meta WHERE key = 'mcp_everyone'"), List<Value>())
+    try db.close()
+    let again = try stopped.start_with([String("--test-private-unconfined")])
+    var back = try Session.connect(again.base.copy(), again.token.copy(), 0)
+    try check(try servers_of(mut back, "q_33", rosa.copy()) == "github,plainfake,vercel", "started again from before, an agent gets the servers it hadn't")
+    try check(try servers_of(mut back, "q_34", hidden.copy()) == "", "but a secluded one")
+    _ = try back.cmd("q_35", "agent.update", Obj.new().s("agent", rosa.copy()).j("mcp", Json.Array(List<Json>())).done())
+    back.close()
+    let third = try again.restart_with([String("--test-private-unconfined")], 0)
+    var last = try Session.connect(third.base.copy(), third.token.copy(), 0)
+    try check(try servers_of(mut last, "q_36", rosa.copy()) == "", "and that happens once")
+    last.close()
+    return third
+}
+
+fn main() ! Error {
+    let i = try Instance.start_with([String("--test-private-unconfined")])
+    match run(i) {
+        ok(left) => left.stop(),
+        err(e) => {
+            eprintln("\n{e}")
+            exit(1)
+        },
+    }
+    println("\nevery_server: all good")
+}
