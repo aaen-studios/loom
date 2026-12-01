@@ -1,0 +1,931 @@
+# Weft
+
+Weft is loom's own UI language. An agent writes a view in it, and the apps draw that view natively in the chat: GPUI on the desktop, SwiftUI on the iPhone, and the DOM on loom.rip and in exports. No web view. It replaces inline HTML pages for nearly everything an agent shows in a reply; an HTML page stays as a rare escape hatch ([The escape hatch](#the-escape-hatch)).
+
+This is the whole language and how it travels. [PLAN.md, "Weft"](../PLAN.md#weft) has the decisions and the phases; [docs/weft-guide.md](weft-guide.md) is what agents are taught.
+
+Contents:
+
+1. [What a view is](#what-a-view-is)
+2. [Syntax](#syntax)
+3. [Elements](#elements)
+4. [Classes and styles](#classes-and-styles)
+5. [Layout](#layout)
+6. [Text](#text)
+7. [Drawing: SVG and canvas](#drawing-svg-and-canvas)
+8. [Charts](#charts)
+9. [Interaction without logic](#interaction-without-logic)
+10. [Logic](#logic)
+11. [Actions](#actions)
+12. [Live data](#live-data)
+13. [Components and templates](#components-and-templates)
+14. [The escape hatch](#the-escape-hatch)
+15. [Export](#export)
+16. [Security](#security)
+17. [The protocol](#the-protocol)
+18. [The tree the apps draw](#the-tree-the-apps-draw)
+19. [Teaching agents](#teaching-agents)
+20. [The component shop](#the-component-shop)
+21. [Limits](#limits)
+22. [Examples](#examples)
+
+## What a view is
+
+- **A view is one piece of UI in a reply**: a card of numbers, a chart, a table, a form, a dashboard, a game. The agent writes it as markup that reads like HTML or JSX with Tailwind classes, which agents already know. It isn't HTML: it's parsed into a tree, checked, and drawn by each app with its own widgets.
+- **The instance owns it.** The agent gives the source to `show_view`. The instance parses it, checks it, expands its components, works out its charts and resolves its classes into plain styles, and keeps the result in the reply as a `view` block. The apps get that resolved tree and only draw it. A view the instance refused never reaches an app, and the agent is told why, with the line and what to write instead.
+- **Only agents make and change views.** The person uses them (presses buttons, picks tabs, fills fields) but can't edit them. An agent changes a view it made by its id, in a later turn too.
+- **It looks like loom.** Colours, fonts, radii and spacing default to loom's tokens, in light and dark, and a view is laid in the reply like a page is ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)): across the column, inside the bubble, or beside a paragraph. Any colour is allowed, but tokens follow the theme and plain colours don't.
+- **It can be live.** A view can carry TypeScript that runs sandboxed on the instance, bind to the person's shared tables so it changes without waking the agent, and call a few actions the person can see.
+
+Prior art it learns from: React Native and Lynx (markup and flexbox drawn natively, logic off the drawing thread), Tailwind (the class vocabulary), SwiftUI (stacks and modifiers). It avoids the fixed component lists of Slack's Block Kit and Adaptive Cards: Weft has boxes, text, drawing and layout, so anything can be built, and templates on top for the common things.
+
+## Syntax
+
+A view is one `<view>` element:
+
+```html
+<view title="Build health">
+  <col class="gap-2 p-4 rounded-card bg-raised">
+    <text class="text-sm text-ink-3">Passing on main</text>
+    <text class="text-3xl font-semibold tabular-nums">97.4%</text>
+  </col>
+</view>
+```
+
+- **Elements** are written as in HTML or JSX: `<name attr="value">children</name>`, or `<name attr="value" />`. Lowercase names are Weft's own elements ([Elements](#elements)); a name that starts with a capital is a component ([Components](#components-and-templates)). HTML's empty elements (`img`, `br`, `hr`, `input`) may be left open, as `<br>`.
+- **Attributes** are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}`, which holds JSON: a number, true or false, a list or an object, as `data={[3, 5, 8]}`. In a view with logic, `{…}` holds a TypeScript expression instead ([Logic](#logic)). Both `class` and `className` are taken, and `style="…"` takes CSS ([Styles in CSS](#styles-in-css)).
+- **Text** is what it says, with runs of spaces and line breaks collapsed into one space, as in HTML, except in `pre` and `code` blocks. `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;` and `&#…;` are entities. `<!-- … -->` is a comment.
+- **`<view>`'s attributes:** `title` (what the view is called in the steps, in exports and to a screen reader; the first heading in it otherwise), `id` (the agent's own name for it, which it changes it by; the instance makes one otherwise), `width` (`fill`, the default, as wide as its place; `fit`, as wide as what's in it, up to its place; or a number of pixels, at most its place), `actions` (the [actions](#actions) it may call), `version` (the Weft version it's written for, `1`, the default).
+- **Mistakes are told plainly**, with the line and column, and the fix where there's one: `line 4: "text-grey" isn't a class. Did you mean "text-ink-3"?`, `line 9: <tr> goes in a <table>`, `line 2: "onclick" needs logic; for a button that answers, use action="reply"`. Unknown attributes, classes and elements are mistakes, never quietly dropped, so the agent learns what the language is.
+
+## Elements
+
+Each element maps to one native widget or to a box with a style. HTML's names work, so plain HTML mostly renders as it is.
+
+### Layout
+
+| Element | What it is |
+|---|---|
+| `view` | The root. One per view |
+| `box`, `div` | A box. Block by default: its children go top to bottom, each as wide as it. `flex`, `grid` and the rest change that |
+| `row` | A box laid out in a row (`flex flex-row items-center`) |
+| `col` | A box laid out in a column (`flex flex-col`) |
+| `grid` | A box laid out as a grid (`grid`); `cols="3"` or `cols="200px 1fr"` is its columns |
+| `stack` | Its children over each other, the first at the back, each as big as the stack unless it says otherwise |
+| `spacer` | Takes the space left in a row or column (`flex-1`) |
+| `scroll` | A box that scrolls when what's in it is bigger: down (`dir="y"`, the default) or across (`dir="x"`). It needs a height (or a width) to scroll in |
+| `section`, `header`, `footer`, `article`, `aside`, `nav`, `main`, `figure`, `figcaption` | Boxes, as `div`, kept for what they mean to a screen reader |
+| `divider`, `hr` | A line across (or down, in a row) in `line` |
+
+### Text
+
+| Element | What it is |
+|---|---|
+| `text`, `span` | Text. Inline inside other text |
+| `p` | A paragraph |
+| `h1`…`h6` | Headings: 26, 22, 18, 16, 14 and 14 px, semibold |
+| `strong`, `b`, `em`, `i`, `u`, `s`, `del`, `mark`, `small`, `sub`, `sup`, `code`, `kbd` | Inline styles, as in HTML |
+| `a` | A link: `href`, an `https` address. It opens in the person's browser when clicked, with its address shown under the pointer first ([Security](#security)) |
+| `br` | A line break |
+| `pre` | Preformatted text, in mono, its spaces kept |
+| `code` | Inline code, or a code block in `pre`, with `lang` for highlighting as the chat highlights |
+| `blockquote` | A quote, with the chat's bar beside it |
+| `md` | Markdown, drawn as the chat draws a reply's: `<md>**Done.** 3 of 4 passed.</md>` |
+| `ul`, `ol`, `li` | Lists |
+
+### Media and small pieces
+
+| Element | What it is |
+|---|---|
+| `img` | A picture: `src` is an `https` address, which the instance fetches when the view is shown and keeps as the person's file, a loom file (`loom:file/<sha256>`), or a `data:` URI. `alt`, `fit` (`cover`, `contain`, `fill`), and a size from its classes or its own |
+| `icon` | One of loom's icons by name, Lucide's names (`icon name="check"`), drawn as the apps draw theirs: Lucide's on the desktop and loom.rip, the system's symbol for the same on the iPhone. Sized by `size` or its text size, coloured by its text colour |
+| `badge` | A small pill of text: `tone` is `neutral`, `ok`, `bad`, `warn`, `accent` or a colour |
+| `avatar` | A round picture (`src`), or initials (`name`) on a thread colour picked from the name, as loom's badges are |
+| `progress` | A bar: `value` from 0 to 1 (or 0 to `max`), `tone` |
+| `ring` | A ring that fills: `value` from 0 to 1, `size`, `tone`, with its children in its middle |
+| `kbd` | A key, as the app draws its shortcuts |
+| `skeleton` | A shimmering placeholder, for what's still coming |
+
+### Tables
+
+`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)). `sticky` keeps its head in view in a `scroll`.
+
+### Controls
+
+| Element | What it is |
+|---|---|
+| `button` | A button: `variant` is `primary` (filled), `secondary` (the default, outlined), `ghost` or `danger`; `action` and `value` say what it does ([Actions](#actions)); `onClick` in a view with logic; `disabled` |
+| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step` |
+| `textarea` | Text over several lines: `name`, `value`, `rows` |
+| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words |
+| `toggle` | A switch: `name`, `on` |
+| `segmented` | A choice of a few, side by side, as the app's settings have: `name`, `value`, `option`s |
+| `form` | Fields sent together: `action` (`reply` or `agent`) and a `button type="submit"`, as [Actions](#actions) says |
+| `label` | A field's label |
+| `tabs`, `tab` | Tabs: each `tab`'s `title` is its tab, and only the picked one's children show. Works without logic |
+| `details`, `summary` | A part that opens and closes. Works without logic |
+| `tooltip` | `text` shown under the pointer over its children (on a long press on the iPhone) |
+
+### Drawing, charts, data and the rest
+
+| Element | What it is |
+|---|---|
+| `svg` and its children | Vector drawing ([SVG](#svg)) |
+| `canvas` | Free drawing from a list of commands, or from logic ([Canvas](#canvas)) |
+| `chart` | A chart from data ([Charts](#charts)) |
+| `data` | Binds a name to the person's data ([Live data](#live-data)) |
+| `component`, `slot` | Defines a component in the view, and where its children go ([Components](#components-and-templates)) |
+| `script` | The view's logic ([Logic](#logic)) |
+| `web` | An HTML region, the escape hatch ([The escape hatch](#the-escape-hatch)) |
+
+Anything else of HTML's (`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<video>` → a picture, or `attach_files` for the video itself, `<iframe>` → `web`.
+
+## Classes and styles
+
+Classes are Tailwind's, with loom's tokens for colours and sizes. The instance resolves them into plain styles, so the apps never parse a class.
+
+### Spacing and size
+
+The scale is Tailwind's: `1` is 4 px, so `p-4` is 16 px. `0`, `px` (1 px), `0.5`, `1`, `1.5`, `2`, `2.5`, `3`, `3.5`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `11`, `12`, `14`, `16`, `20`, `24`, `28`, `32`, `36`, `40`, `44`, `48`, `52`, `56`, `60`, `64`, `72`, `80`, `96`, and any length in brackets, `p-[13px]`.
+
+| Classes | |
+|---|---|
+| `p-`, `px-`, `py-`, `pt-`, `pr-`, `pb-`, `pl-`, `ps-`, `pe-` | Padding |
+| `m-`, `mx-`, `my-`, `mt-`, `mr-`, `mb-`, `ml-`, and `-m…` | Margin, and `mx-auto` |
+| `gap-`, `gap-x-`, `gap-y-`, `space-x-`, `space-y-` | Space between children |
+| `w-`, `h-`, `size-`, `min-w-`, `max-w-`, `min-h-`, `max-h-` | Size: the scale, `full`, `fit`, `auto`, fractions (`w-1/2`, `w-2/3`), `max-w-xs`…`max-w-3xl` (320 to 768 px), `max-w-prose` (600 px) |
+| `aspect-square`, `aspect-video`, `aspect-[4/3]` | Shape |
+
+`h-screen`, `w-screen` and `vh` units are refused: a view is as tall as what's in it, and has no screen.
+
+### Layout
+
+`block`, `flex`, `grid`, `hidden`, `flex-row`, `flex-col`, `flex-row-reverse`, `flex-col-reverse`, `flex-wrap`, `flex-nowrap`, `flex-1`, `flex-auto`, `flex-none`, `grow`, `grow-0`, `shrink`, `shrink-0`, `basis-…`, `items-start|center|end|stretch|baseline`, `justify-start|center|end|between|around|evenly`, `self-…`, `content-…`, `place-items-…`, `order-…`, `grid-cols-N`, `grid-cols-[200px_1fr]`, `grid-rows-N`, `col-span-N`, `col-span-full`, `row-span-N`, `col-start-N`, `grid-flow-row|col|dense`, `auto-cols-…`, `relative`, `absolute`, `inset-…`, `top-|right-|bottom-|left-…`, `z-0`…`z-50`, `overflow-hidden`, `overflow-auto`, `overflow-x-auto`, `overflow-y-auto`.
+
+### Colour
+
+Colours are tokens first, so a view follows light and dark by itself:
+
+| Token | What it is |
+|---|---|
+| `bg`, `side`, `raised`, `raised-2`, `hover`, `active` | Surfaces, from the page to a raised card |
+| `line`, `line-strong` | Lines and borders |
+| `ink`, `ink-2`, `ink-3` | Text, from strongest to quietest |
+| `button`, `button-ink` | A filled button and its text |
+| `ok`, `bad`, `warn` | Went well, went wrong, can change something |
+| `accent` | The agent's own colour |
+| `periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender`, `grey`, `coral`, `moss`, `teal`, `plum` | The thread colours, each in its light and dark shade |
+| `chart-1`…`chart-8` | The charts' series colours, in order |
+
+They go after `bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, `from-`, `via-`, `to-`, `divide-`, `outline-`, `accent-`, `caret-`, `decoration-`: `bg-raised`, `text-ink-3`, `border-line`. `/N` makes one see-through: `bg-accent/15`. Tailwind's palette (`slate`, `gray`, `zinc`, `neutral`, `stone`, `red`, `orange`, `amber`, `yellow`, `lime`, `green`, `emerald`, `teal`, `cyan`, `sky`, `blue`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`, each `50` to `950`, with `black`, `white` and `transparent`) works too, and so does any colour in brackets, `bg-[#0f766e]`. Those stay the same in light and dark, so the lint warns when one is text on a token surface ([The lint](#the-lint)), unless a `dark:` class gives the dark one.
+
+Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's (`bg-teal-500`) and none the token's (`bg-teal`).
+
+### Borders, corners, shadows and effects
+
+`border`, `border-0|2|4|8`, `border-t|r|b|l|x|y…`, `border-dashed`, `border-dotted`, `divide-x`, `divide-y`, `rounded`, `rounded-none|sm|md|lg|xl|2xl|3xl|full`, `rounded-t-…` and each corner, `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble` (loom's own radii), `ring`, `ring-1|2|4`, `ring-offset-…`, `outline-…`, `shadow-sm|shadow|shadow-md|shadow-lg|shadow-xl|shadow-none`, `opacity-0`…`opacity-100`, `blur-sm|blur|blur-md|blur-lg`, `backdrop-blur…`, `bg-gradient-to-t|tr|r|br|b|bl|l|tl` with `from-`, `via-`, `to-` and their stops (`from-10%`), `bg-[radial-gradient(…)]`, `mix-blend-…` (`multiply`, `screen`, `overlay`), `grayscale`, `invert`, `brightness-…`.
+
+### Transforms and motion
+
+`rotate-N`, `-rotate-N`, `scale-N`, `scale-x-N`, `translate-x-…`, `translate-y-…`, `skew-x-N`, `origin-…`. `transition`, `transition-colors|opacity|transform|all`, `duration-75`…`duration-1000`, `ease-linear|in|out|in-out`, `ease-spring` (loom's spring, as its threads snap), `delay-…`. `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, and an entrance: `animate-in` with `fade-in`, `slide-in-from-bottom-2`, `zoom-in-95`, played once when the element first shows. Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
+
+```html
+<view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}, "100%": {"scale": 1}}}}>
+  <box class="animate-[breathe_3s_ease-in-out_infinite] size-16 rounded-full bg-accent" />
+</view>
+```
+
+Keyframes animate `opacity`, `scale`, `rotate`, `translate`, the colours and `width`/`height`. Motion stops off screen, holds still when the person's system asks for less motion, and runs at the display's rate.
+
+### Variants
+
+A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
+
+### Text classes
+
+`text-xs` (12), `text-sm` (13), `text-base` (14, the chat's), `text-lg` (16), `text-xl` (18), `text-2xl` (22), `text-3xl` (26), `text-4xl` (30), `text-5xl` (36), `text-6xl` (48), `text-[15px]`; `font-normal|medium|semibold|bold`, `font-sans` (Geist, or the system's font where the person picked it), `font-mono` (Geist Mono); `italic`, `underline`, `line-through`, `no-underline`, `uppercase`, `lowercase`, `capitalize`, `text-left|center|right|justify`, `leading-none|tight|snug|normal|relaxed|loose|N`, `tracking-tighter…widest`, `tabular-nums`, `truncate`, `line-clamp-N`, `whitespace-nowrap|pre|pre-wrap`, `break-words`, `break-all`, `select-none`, `select-all`. Text in a view can always be selected and copied, unless `select-none`.
+
+### Styles in CSS
+
+`style="…"` takes the CSS each class stands for, so pasted HTML keeps its look: `display` (`block`, `flex`, `grid`, `none`), `flex-direction`, `flex-wrap`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `align-items`, `align-self`, `justify-content`, `gap`, `row-gap`, `column-gap`, `grid-template-columns`, `grid-template-rows`, `grid-column`, `grid-row`, `position`, `top`, `right`, `bottom`, `left`, `inset`, `z-index`, `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding*`, `margin*`, `overflow*`, `color`, `background`, `background-color`, `background-image` (gradients), `border*`, `border-radius*`, `box-shadow`, `opacity`, `filter` (blur, grayscale, brightness), `backdrop-filter`, `transform`, `transition`, `font-size`, `font-weight`, `font-family` (`monospace` is mono, anything else the sans), `font-style`, `font-variant-numeric`, `line-height`, `letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `white-space`, `word-break`, `-webkit-line-clamp`, `fill`, `stroke`, `stroke-width`, `cursor` (ignored). Lengths are `px`, `%`, `em`, `rem` (14 px), and `fr` in a grid. `var(--ink)` and the other tokens are colours. Anything else in a style is a mistake, as an unknown class is.
+
+## Layout
+
+- **Flexbox and grid are CSS's**, laid out by [Taffy](https://github.com/DioxusLabs/taffy) on the desktop (as GPUI lays out everything), by the same rules in a SwiftUI `Layout` of loom's own on the iPhone, and by the browser on the web. What differs between them is only how each system measures text.
+- **A view is as tall as what's in it.** It never scrolls as a whole; a `scroll` inside it does. Its width is its place's ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)): 682 px across the desktop's column at its usual width, 644 inside an agent's words and 320 beside them; the iPhone's column, about 350; or what it's exported at.
+- **Block boxes** stack top to bottom, as HTML's; inline text flows. A `div` with only text in it is a paragraph.
+- **Absolute positioning** places a child against its nearest `relative` box, and `stack` puts children over each other, each filling it unless sized, which is what badges on avatars, overlays and labels on pictures need.
+- **Nothing escapes its view.** What's drawn past a view's edges is cut, and the lint says so ([The lint](#the-lint)).
+
+## Text
+
+- Inline elements inside a block become one paragraph of styled runs, so a `p` with a `strong` and a link in it wraps as one, as in HTML. The instance flattens them, so the apps draw a paragraph and never lay out inline boxes.
+- Fonts are loom's (Geist and Geist Mono), or the system's where the person picked them. A view can't bring its own: a font is a file the apps would have to load from the view, and 14 px Geist reads as loom.
+- Emoji are drawn as the chat draws them (Twemoji).
+- Numbers that change line up with `tabular-nums`, as a dashboard needs.
+
+## Drawing: SVG and canvas
+
+### SVG
+
+An `svg` is drawn natively as vectors, crisp at any size and themed: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use` (of something in the same `svg`), `title` and `marker`, with their usual attributes: `viewBox`, `d`, `x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `width`, `height`, `points`, `transform`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `opacity`, `fill-opacity`, `stroke-opacity`, `font-size`, `text-anchor`, `dominant-baseline`, `marker-end` and `vector-effect`. `fill` and `stroke` take tokens (`fill="var(--accent)"`, `class="fill-ok stroke-line"`) and `currentColor`, so a drawing follows the theme. `animate` (SMIL) isn't drawn; classes animate an `svg`'s parts instead. Scripts, `foreignObject`, outside references and `image` with an address are refused.
+
+### Canvas
+
+A `canvas` draws from commands, for what's easier as code than as markup: many shapes, generated art, a game's board. Without logic, `draw={[…]}` is the commands as JSON; with logic, `draw={…}` is an expression giving them, worked out each time state changes.
+
+```html
+<canvas class="w-full h-40" viewBox="0 0 200 100" draw={[
+  {"op": "rect", "x": 0, "y": 0, "w": 200, "h": 100, "fill": "raised"},
+  {"op": "circle", "cx": 50, "cy": 50, "r": 30, "fill": "accent"},
+  {"op": "path", "d": "M100 80 L140 20 L180 80 Z", "stroke": "ink", "width": 2},
+  {"op": "text", "x": 100, "y": 95, "text": "Hello", "size": 12, "fill": "ink-2", "anchor": "middle"}
+]} />
+```
+
+The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale` and `alpha`. Fills take tokens, colours and gradients (`{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space. At most 5,000 commands.
+
+## Charts
+
+A `chart` draws data natively: the agent gives the numbers, and loom picks the colours, the axes and their ticks, the legend, hover and light and dark.
+
+```html
+<chart type="line" data={[
+  {"day": "Mon", "visits": 120, "signups": 8},
+  {"day": "Tue", "visits": 180, "signups": 12},
+  {"day": "Wed", "visits": 150, "signups": 9}
+]} x="day" y="visits signups" class="h-48" />
+```
+
+| Attribute | |
+|---|---|
+| `type` | `line`, `area`, `bar` (columns), `hbar` (bars across), `stacked` (stacked columns), `pie`, `donut`, `scatter`, `heatmap`, `sparkline` (a small line with no axes, for a stat card) |
+| `data` | The rows, as JSON in the attribute, or a name bound with `<data>` ([Live data](#live-data)) |
+| `x` | The field along the bottom: words, numbers or dates (`2026-12-01`, or Unix milliseconds) |
+| `y` | One field or several, by spaces: a series each |
+| `series` | For long data, the field that splits rows into series (`series="region"`) |
+| `value`, `label` | For a pie or donut: the number and its name. For a heatmap: `x`, `y` and `value` |
+| `colors` | The series' colours, in order, as tokens or colours; `chart-1`… otherwise |
+| `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…, or `{prefix, suffix, decimals}`), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time`), `goal` (a line across at a value, with its label), `labels` (each bar's or slice's value on it) | How it's drawn |
+
+- **The instance works the chart out**: it checks the fields exist, sorts dates, picks nice ticks and their words, sets the domain, and gives each point and bar its place from 0 to 1. The apps draw lines, bars and words where it says, at their size, so every app draws the same chart, and a chart is cheap to redraw.
+- **Hover** (a touch on the iPhone) shows the nearest point's values in a small tip, as one quiet box with each series' colour, and a line down at its x.
+- **A chart is as wide as its place** and as tall as its class says (`h-48`), 200 px otherwise. A `sparkline` is 32 px tall by default.
+- **Up to 12 series and 2,000 points**; past that the instance refuses it and says to sum the data first.
+
+## Interaction without logic
+
+Most interaction needs no script, and so no trip to the instance:
+
+- `tabs` and `segmented` with `for` show the part picked; `details` opens and closes; `tooltip` shows on hover; `scroll` scrolls; `hover:` and `pressed:` restyle. Each app keeps which tab is picked as its own, for that device.
+- **Filters on data**: a `select`, `segmented` or `input type="search"` with `filter="name.field"` filters the bound data `name` by its value, for every chart and table that shows `name`, at once, in the app: `<segmented filter="sales.region"><option>EU</option><option>US</option></segmented>`. `sort` on a table's `th` sorts by that column when it's clicked.
+- **Buttons and forms with an `action`** go to the instance once ([Actions](#actions)).
+
+## Logic
+
+A view can carry TypeScript, for what needs real logic: a calculator, a game, a filter that computes, a timer. It runs sandboxed on the instance, never in the apps, and only ever changes its own view.
+
+```html
+<view title="Tip">
+<script>
+  export const state = { bill: 640, tip: 15, people: 2 }
+
+  export default function View() {
+    const each = (state.bill * (1 + state.tip / 100)) / state.people
+    return (
+      <col class="gap-3 p-4 rounded-card bg-raised">
+        <input type="number" value={state.bill} onInput={(v) => (state.bill = v)} />
+        <segmented value={state.tip} onChange={(v) => (state.tip = v)}>
+          <option value={10}>10%</option><option value={15}>15%</option><option value={20}>20%</option>
+        </segmented>
+        <text class="text-3xl font-semibold tabular-nums">{each.toFixed(0)} kr each</text>
+      </col>
+    )
+  }
+</script>
+</view>
+```
+
+- **The model.** A view with logic is a `<view>` whose content is one `<script>`. The script is a TypeScript module with JSX. Its `state` export is the view's starting state, an object of JSON; its default export is a function that gives the view's content as Weft, written in JSX with Weft's elements, classes and components. Event handlers (`onClick`, `onInput`, `onChange`, `onSubmit`, `onPress`, `onToggle`) change `state`, and the view draws again. `export function every…` and `setInterval` give timers. `export const computed` and plain functions compute. `data` is the view's bound data ([Live data](#live-data)), read-only, and `props` its component's props.
+- **Where it runs.** On the instance, in Deno, which loom already fetches for Code Mode ([PLAN.md, "Code Mode"](../PLAN.md#code-mode)): one Deno for the instance's views, each view a Worker of its own with no permissions, started when someone has the view on screen and stopped a minute after no one does. Its state is kept with the view, so it picks up where it was, and on every device the person has it open: state is the view's, not a device's.
+- **What the person does** goes to the instance as one event (`view.event`: the handler and its value); the Worker runs the handler, draws again, and the instance checks the new tree as it checks any view and sends what changed. On a desktop instance that's a millisecond or two; on a server, one round trip. What has to be instant (hover, tabs, filters, a `details`) needs no script ([Interaction without logic](#interaction-without-logic)). A field's typing shows in the field at once, and its `onInput` is sent at most every 50 ms.
+- **Its whole reach.** The script has its state, its data, its props, `Math`, `Date`, `Intl`, `JSON`, `crypto.getRandomValues` and `crypto.randomUUID`, `structuredClone`, timers (`setTimeout`, `setInterval`, at most every 50 ms, which run only while someone has the view on screen), `console.log` (kept as the view's log, which `preview_view` shows the agent), and `act(action, value)`, which calls one of the view's declared actions ([Actions](#actions)) and resolves with what came of it. It has no network (`fetch`, `WebSocket`, `EventSource` and `XMLHttpRequest` aren't there, and the Worker has no permission to reach anything), no files, no environment, no programs, no imports but Weft's own types, no `eval` of strings from outside the script, and no way to the app, the instance or another view. The Worker is Deno's with `permissions: "none"`, and the prelude takes away what a Worker has that a view doesn't need.
+- **Limits.** 100 ms of time for each event or timer, 32 MB of memory, state of 256 KB, a tree of 5,000 nodes, 30 events a second. A view that goes past one stops, shows its last tree with a quiet "This view stopped: it took too long", and the agent is told why the next time it looks.
+- **Its types.** Weft's elements and their props have TypeScript types (`weft.d.ts`, from the same tables the instance checks against), which Deno checks before the first run, so a mistyped prop is a mistake the agent sees with its line, not a broken view.
+
+## Actions
+
+What a view can make happen outside itself is a short list, each declared on the `<view>` (`actions="reply agent open"`) and checked again by the instance when it's called. A view that calls one it didn't declare is refused.
+
+| Action | What it does | How |
+|---|---|---|
+| `reply` | Sends words as the person's next message in the chat, as a choice card's tile does | `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, one a line, "Size: Large"), or `act("reply", text)` |
+| `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)` |
+| `open` | Opens an `https` address in the person's browser, on their click only | `<a href>`, or `act("open", url)` from a click's handler |
+| `copy` | Puts text on the clipboard, on the person's click | `<button action="copy" value="…">` |
+| `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card |
+| `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
+
+- An action from a press is the person's: `open`, `copy` and `reply` work only from their click or key, never from a timer.
+- `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
+- A button's `confirm="Delete all three?"` asks first, in loom's own small popup, which the view can't draw over.
+
+## Live data
+
+A view can show the person's data and change when it does, without waking the agent.
+
+```html
+<data name="sales" table="sales" where={{"year": 2026}} order="-day" limit="400" />
+<chart type="area" data="sales" x="day" y="total" />
+```
+
+- `<data>` binds a name to rows of one of the person's [shared tables](../PLAN.md#shared-tables), read as the view's agent would read them: `table`, `where` (fields equal to values), `order` (a field, `-` for newest first), `limit` (up to 10,000), `fields`. `write` lets the view's `rows` action change that table.
+- **Updates come by themselves.** When the table's rows change (an agent writes them, a routine run does, the view's own `rows` action does), the instance reads the binding again and sends the view's new data, and its charts, tables and logic draw again. No agent turn.
+- **The agent can update a view by its id** with `update_view`: new data (`data: {name: rows}`), a new `state`, or a whole new source, in any turn, in the chat it's in. A routine run of the same agent can too, which is how a morning dashboard fills itself in.
+- **Inline data** (`data={[…]}` on a chart or table, or `<data name="x" rows={[…]}>`) is kept in the view, and changes only by `update_view`.
+- What a view shows from a table is in its block when it's kept, so it reads offline and in an export as it last was.
+
+## Components and templates
+
+### Components
+
+A component is a piece of Weft with a name and props, used like an element:
+
+```html
+<component name="Metric" props="label value delta? tone=neutral">
+  <col class="gap-1 p-4 rounded-card bg-raised min-w-36">
+    <text class="text-sm text-ink-3">{label}</text>
+    <text class="text-2xl font-semibold tabular-nums">{value}</text>
+    <badge if="delta" tone="{tone}">{delta}</badge>
+    <slot />
+  </col>
+</component>
+
+<row class="gap-3">
+  <Metric label="Revenue" value="412k" delta="+8%" tone="ok" />
+  <Metric label="Churn" value="2.1%" delta="+0.3" tone="bad" />
+</row>
+```
+
+- `props` names its props, `?` after one that may be left out, `=` before what it is otherwise. `{name}` puts a prop's words in text or in an attribute, `if="name"` keeps an element only when that prop was given (and `if="!name"` when it wasn't), `each="name"` repeats an element for each item of a list prop with `{item}` and `{item.field}` in it, and `slot` is where the component's children go (`slot name="footer"` and `<x slot="footer">` for more than one). That's the whole of it without logic: a component without a script is expanded by the instance and drawn as plain elements.
+- A component with logic has its own `<script>`, as a view does, with its own state for each place it's used.
+- **Saved components** are the person's: `save_component` keeps one, made by an agent, for every agent of theirs to use by name, without defining it again. They're listed in the guide each session gets ([Teaching agents](#teaching-agents)), and in Settings › Agents › Skills, where the person can see and remove them. A component in a view wins over a saved one of the same name.
+
+### Templates
+
+Loom ships templates, each a component written in Weft (`design/weft/templates/`), for what agents show most:
+
+| Template | What it is |
+|---|---|
+| `Stat` | A number with its label, change and a sparkline |
+| `Stats` | A row of `Stat`s that wraps |
+| `Dashboard` | A header with filters, a grid of stats, charts and tables that lays itself out for the width |
+| `Report` | A title, a summary, sections with headings, and sources |
+| `Compare` | Options side by side by the same rows, the best of each row marked |
+| `Timeline` | Events down a line, each with its time, title, words and state |
+| `Steps` | Steps of a process, each done, going or waiting |
+| `Kanban` | Columns of cards from a table, moved by `rows` |
+| `FormCard` | A form with a title, fields and Send |
+| `Calendar` | A month or a week, with events on their days |
+| `Gallery` | Pictures in a grid that open big |
+| `Receipt` | Lines, a total and who paid |
+
+They're plain components: an agent can read one (`weft_guide` gives its source) and copy it to make its own.
+
+## The escape hatch
+
+`<web>` is a region of HTML inside a view, for what Weft can't do: a WebGL scene, a library that only exists in JavaScript, a page's own look. Its content is HTML, taken as it is up to `</web>`, or `src`, a page the agent made with `html_render`. It's drawn as an inline page is ([Pages in the chat](../PLAN.md#pages-in-the-chat)): walled off, with no network and no way into loom, in a web view of its own on the desktop and the iPhone, a picture while the chat scrolls. It needs a height (`class="h-64"`). The lint warns on every one, and the guide says to use it only when Weft truly can't.
+
+A whole reply's page (`html_render`) is still there, and pages already in chats keep working as they are.
+
+## Export
+
+A view exports as a PNG, a PDF or an HTML file, from its menu in the apps (Copy as picture, Save as…) or by an agent (`export_view`). The instance draws it with Weft's web renderer in its browser ([The tree the apps draw](#the-tree-the-apps-draw)), in light or dark, at its width or one given: a PNG at twice its size, a PDF of one page as tall as it is, or an HTML file with its styles inlined and no script, which opens anywhere. A view with logic exports as it is at that moment. An export is the person's file, as any other.
+
+## Security
+
+A view is code an agent wrote, maybe from what a web page told it, drawn inside loom. What keeps it in its box:
+
+- **No way out from the drawing.** The apps draw a checked tree of known widgets. There's no HTML engine, no script in the app and no address the app fetches: a picture from the web is fetched by the instance when the view is shown, through the same checks as link previews (https, public hosts, 10 MB at most, really a picture), and kept as the person's file, so the apps only ever load loom files.
+- **The logic is sandboxed on the instance**, a Deno Worker with no permissions ([Logic](#logic)). Its only outputs are a new tree, which the instance checks as it checks any view, and the declared actions, each checked when called.
+- **Nothing it does acts as the person** but what the person sees and presses: `reply` puts words in their mouth only from their click, `open` shows the address under the pointer first, and `rows` changes only a table the view declared and its agent could change anyway.
+- **It can't pass for loom.** A view is drawn inside its agent's reply, never over the app, and loom's own asks (approvals, sign-ins, secrets, a `confirm`) are drawn by the app outside the view's box with the agent's thread beside them. A view can draw a button that says Allow, but pressing it is only ever one of the view's actions.
+- **Checked twice.** The instance checks every tree that reaches the apps, whether the agent wrote it or the logic made it, and the apps check what they draw against the [limits](#limits) again, so a bad tree from a hacked instance draws nothing rather than something wrong.
+- **The escape hatch** has the inline page's walls, and is drawn as a page, never mixed with native widgets that could be overlaid.
+
+## The protocol
+
+A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol.md#messages-and-streaming)):
+
+```json
+{ "kind": "view", "view": { "id": "view_2", "v": 1, "title": "Build health", "width": "fill", "tree": { … }, "state": { … }, "data": { … }, "actions": ["reply"], "logic": false, "rev": 3, "picture": "9c1e…", "picture_dark": "4b0a…" } }
+```
+
+- **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. A change is sent as the parts of the tree that changed, by node id, once it's bigger than 8 KB.
+- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and live data run only for what someone sees, and `view.export` (`message`, `view`, `format`, `scheme`, `width`).
+- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 1`). An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
+- **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
+
+## The tree the apps draw
+
+What the instance sends is a tree of nodes, each with what it is, its style resolved to numbers and tokens, and its children. The apps never see a class or a component.
+
+```json
+{ "t": "box", "id": "n1", "s": { "dir": "col", "gap": 8, "p": [16, 16, 16, 16], "bg": "@raised", "r": [10, 10, 10, 10] },
+  "v": { "hover": { "bg": "@hover" }, "dark": {}, "sm": { "dir": "row" } },
+  "c": [
+    { "t": "text", "id": "n2", "s": { "size": 13, "fg": "@ink-3" }, "runs": [ { "text": "Passing on main" } ] },
+    { "t": "text", "id": "n3", "s": { "size": 26, "weight": 600, "num": "tabular" }, "runs": [ { "text": "97.4%" } ] }
+  ] }
+```
+
+- `t` is one of `box`, `text`, `img`, `icon`, `svg`, `canvas`, `chart`, `table`, `button`, `input`, `select`, `toggle`, `segmented`, `tabs`, `details`, `progress`, `ring`, `badge`, `avatar`, `divider`, `scroll`, `skeleton`, `tooltip`, `md`, `code` and `web`. HTML's names and the templates are already turned into these.
+- `s` is the style: sizes in pixels, colours as `@token`, `@token/alpha` or `#rrggbbaa`, and the rest as [the IR's reference](weft-ir.md) lists. `v` holds what changes under each variant.
+- Text is a node of `runs`, each its words and what's different about it (`b`, `i`, `u`, `s`, `code`, `fg`, `href`, `size`), so the apps lay out a paragraph, never inline boxes.
+- A chart node carries its worked-out scales and marks (each line's points and each bar's place from 0 to 1, the ticks and their words, the legend), so drawing it is only drawing.
+- Each node has an `id`, so a change can name it, and the apps keep an element's own state (a field's text, which tab, a scroll's place) across a change.
+
+**Weft's web renderer**, `design/weft.js`, draws the same tree in a browser. It's what loom.rip uses, what the instance's browser draws for `preview_view`, a view's pictures and its exports, and what its lint measures.
+
+## Teaching agents
+
+- **The guide.** `show_view`'s description is [docs/weft-guide.md](weft-guide.md): how a view is written, the elements, the classes that matter, and the rules of taste (tokens first, one idea per view, quiet surfaces, numbers that line up). It's kept short, since it's in every session. `weft_guide` gives the rest on demand: the whole of this spec, a template's source, the person's saved components, and the gallery's examples by name.
+- **The gallery.** Every example in this spec, and more, is a file in `design/weft/gallery/`, each checked in CI: it must parse, pass the lint, and match its picture. `weft_guide({example: "dashboard"})` gives one.
+- **Exact types.** In Code Mode, `loom.show_view`, `loom.update_view`, `loom.preview_view` and `loom.save_component` have exact TypeScript signatures, and a view with logic is type-checked against `weft.d.ts` before it runs.
+- **Clear mistakes.** Every refusal names the line, what's wrong and what to write ([Syntax](#syntax)). A view that's accepted but has warnings (a plain colour as text on a token surface, a `web` region, 2,000 nodes) is shown, and the agent hears the warnings.
+- **It sees what it made.** `preview_view` (`source`, `width`, `scheme`, `data`) draws a view as the chat would, in light or dark, and gives the agent a picture of it with the lint's findings, before or after showing it. The guide says to look once at anything bigger than a card.
+- **The lint**, run by `show_view` and `preview_view`, measures the drawn view and says: what overflows its box or is cut off (a word wider than its column, a truncated label, a row past the view's edge); text whose contrast with what's behind it is under 4.5 to 1 (3 to 1 for large text) in either theme; crowding (boxes closer than 4 px with no gap, text touching an edge with no padding, more than 7 series, a chart's tick labels over each other); text smaller than 11 px; a view wider than its place; more than 4 colours that aren't tokens. Each finding names the node's line in the source.
+- **The eval suite** (`tests/weft/evals/`) is a list of asks ("show me last week's sales by region", "a quiz about Norway's capitals", "compare these three laptops") with what a good answer has (a view, not HTML; a chart of the right type; no lint errors; under a size). `calx tests/weft/eval.calx` runs each against a real agent on a scratch instance, checks its views, keeps their pictures, and reports a score per ask and in all. It runs before each release that changes Weft or its guide, and weekly as a routine of Elliot's, and CI runs its checks on recorded answers.
+- **Weft first.** The agent defaults' guidance says rich content inline is a view; `html_render`'s description says to use it only when a view can't, and why.
+
+## The component shop
+
+A shop of components and component libraries, on loom.rip, that people and agents browse, preview and install.
+
+### Packages
+
+A package is a folder with a `weft.toml` and its Weft:
+
+```toml
+name = "acme/finance-cards"        # author/name
+version = "1.2.0"                  # semver
+license = "MIT"
+description = "Cards for budgets, invoices and cash flow"
+categories = ["finance", "dashboard"]
+components = ["Budget", "Invoice", "CashFlow"]
+requires = { weft = "1", "loom/charts" = "^1" }   # Weft version, and other packages
+
+[capabilities]
+logic = true                       # has scripts
+actions = ["reply"]                # actions any of its components can call
+data = ["read"]                    # binds the person's tables: none, read, or read and write
+
+[[examples]]                       # each drawn as a live preview, and its picture kept
+name = "A month's budget"
+file = "examples/budget.weft"
+```
+
+- One component is a package of one. `components/Budget.weft` and so on hold each, `examples/` their examples, and `README.md` its docs.
+- **The capability list is the most it can do**, and the shop and loom both hold it to that: a component that calls an action or binds data its package didn't declare is refused at runtime, as an undeclared view action is.
+- **Versions** are semver. An installed library updates by itself within its major version, unless the update asks for more capabilities, which waits for the person's yes; a new major waits for the agent or the person to take it.
+
+### The registry
+
+- **One shop, at loom.rip** (`loom.rip/shop`), with its API at `shop.loom.rip`: a small Calx server (`shop/`, as the push relay is `push/`), with SQLite and its packages' files, beside the static site.
+- **Signed.** Each package version is a `.tar.zst` of its folder, signed by its author's key (Ed25519, made by their instance when they link it) and countersigned by the shop once it's live. Loom checks both before it installs, so a package can't be changed after review, on the shop or on its way.
+- **Search and browse** by words, category, most installed and newest; each package has its page with its live previews (drawn from its examples by `design/weft.js`), its docs, its versions and what it can do, its installs and its author.
+- **Verified authors**: Elliot marks an author verified, and their packages show it.
+
+### Accounts and publishing
+
+- **An identity on loom.rip.** A publisher signs in on loom.rip with GitHub or with an email link, and has an author page (name, picture, packages).
+- **Linking an instance is one click.** Publish in the app, the first time, opens loom.rip in the person's browser with a code (as a device's sign-in does); they sign in there and say yes, and their instance gets a publishing key for that account, which it keeps as a secret. It can be unlinked from either side.
+- **Publishing from the app**: a saved component or a set of them has **Publish…**, which shows the package as it will be (name, version, licence, description, what it can do, its previews) for the person to fill in and confirm. An agent can prepare a package with `publish_component`, which puts that same card in its reply; it's uploaded only when the person presses Publish on it. Agents never publish on their own. A CLI, `loom shop publish <folder>`, does the same for someone who writes packages by hand, with their linked key.
+
+### Moderation
+
+- **Checks on every upload**, before anyone sees it: the manifest and every component parse and pass the checks a view gets; the capabilities declared cover what the scripts actually call and bind (found by reading their code, and by running each example with every action and binding recorded); sizes (a package of 2 MB at most, pictures 1 MB each); pictures checked to be pictures and passed through an image safety check; the name not taken or too close to a verified author's.
+- **New authors are reviewed.** An author's first package, and any version that asks for more capabilities than the one before, go to Elliot's review queue; once an author has a package approved, their later versions go live as soon as the checks pass. Anything a check flags (a capability mismatch, a picture flagged, a name too close to another's) goes to the queue whoever it's from.
+- **The admin area** on loom.rip (`loom.rip/shop/admin`, Elliot's account only): the review queue (each package with its previews, its code, its diff from the version before and the checks' findings, to approve or reject with a reason the author sees), people's reports, unlisting or taking down a package or a version, banning an author (which unlists all their packages), and an audit log of every decision.
+- **Takedown reaches installs.** The shop lists what's been taken down, which every instance reads daily and at each install: a version taken down is turned off where it's installed, its views drawing a quiet "This component was removed" in its place, and the person is told once.
+- **Reports**: each package's page, and its menu in the app, has Report, with a reason.
+
+### In the apps
+
+- **Shop** is a tab of Spools' page in Settings › Agents, beside Find and Installed, since Spools is where loom's add-ons already are; Weft components sit there with MCP servers and skills. Each package is a tile, opening to its live native previews, drawn by the app from its examples, its docs, what it can do, and Install or Remove.
+- **Installed libraries are the person's**, for every agent of theirs, listed with their versions under Installed.
+- **Installing**: a package with no logic, no actions and no data installs at once. One that declares any shows what it can do on a card ("Can send messages as you when you press its buttons", "Can read your tables"), and installs on Install.
+
+### For agents
+
+- `search_components` (words, category), `read_component` (a package's docs, its components' props and its examples' source) and `install_component` (installs at once when it's only visual, and otherwise puts the card above in the reply for the person's yes).
+- The guide tells agents the person's installed components with their props, and that the shop has more.
+
+## Limits
+
+| | |
+|---|---|
+| A view's source | 256 KB |
+| Its tree | 5,000 nodes, 64 deep |
+| Pictures | 30 a view, 10 MB each, fetched within 5 s |
+| Inline data | 2 MB |
+| A bound table | 10,000 rows |
+| A chart | 12 series, 2,000 points |
+| A canvas | 5,000 commands |
+| Logic | 100 ms an event, 32 MB, state 256 KB, 30 events a second |
+| Views in a reply | 12 |
+| Updates | 10 a second for a view, coalesced to the display's rate in the apps |
+
+## Examples
+
+Every example is in `design/weft/gallery/` with the same name, and its pictures in light and dark.
+
+### 1. stat: a number with its label
+
+```html
+<view title="Monthly revenue">
+  <col class="gap-1 p-4 rounded-card bg-raised w-fit min-w-48">
+    <row class="gap-2 text-ink-3 text-sm"><icon name="wallet" /><text>Revenue, November</text></row>
+    <text class="text-3xl font-semibold tabular-nums">412 300 kr</text>
+    <row class="gap-1 text-sm text-ok"><icon name="trending-up" size="14" /><text>+8.2% on October</text></row>
+  </col>
+</view>
+```
+
+### 2. stats-row: four numbers that wrap on a phone
+
+```html
+<view title="This week">
+  <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+    <Stat label="Visitors" value="18.2k" delta="+12%" trend={[9, 11, 10, 14, 13, 17, 18]} />
+    <Stat label="Sign-ups" value="412" delta="+4%" trend={[50, 52, 61, 48, 70, 64, 67]} />
+    <Stat label="Churn" value="1.9%" delta="-0.3" tone="ok" />
+    <Stat label="Tickets" value="37" delta="+9" tone="bad" />
+  </grid>
+</view>
+```
+
+`Stat` is a template: a label, a number, its change in its tone, and a sparkline when `trend` is given.
+
+### 3. line-chart: two series with a goal
+
+```html
+<view title="Latency">
+  <col class="gap-2">
+    <row class="items-baseline gap-2"><h3>p95 latency</h3><text class="text-ink-3 text-sm">last 7 days, ms</text></row>
+    <chart type="line" class="h-52" x="day" y="api web" unit="ms" goal={{"value": 250, "label": "SLO"}} data={[
+      {"day": "2026-11-24", "api": 210, "web": 180}, {"day": "2026-11-25", "api": 232, "web": 176},
+      {"day": "2026-11-26", "api": 268, "web": 190}, {"day": "2026-11-27", "api": 241, "web": 188},
+      {"day": "2026-11-28", "api": 220, "web": 171}, {"day": "2026-11-29", "api": 205, "web": 169},
+      {"day": "2026-11-30", "api": 199, "web": 166}
+    ]} />
+  </col>
+</view>
+```
+
+### 4. compare: three cabins side by side
+
+```html
+<view title="Cabins near Voss">
+  <table class="w-full text-sm">
+    <thead><tr><th></th><th>Fjellro</th><th>Myrkdalen Lodge</th><th>Bordalen</th></tr></thead>
+    <tbody>
+      <tr><th>Price, 3 nights</th><td>8 400 kr</td><td class="text-ok font-medium">6 900 kr</td><td>9 750 kr</td></tr>
+      <tr><th>Sleeps</th><td>6</td><td>4</td><td class="text-ok font-medium">8</td></tr>
+      <tr><th>From the station</th><td class="text-ok font-medium">12 min</td><td>25 min</td><td>18 min</td></tr>
+      <tr><th>Sauna</th><td><icon name="check" class="text-ok" /></td><td><icon name="x" class="text-ink-3" /></td><td><icon name="check" class="text-ok" /></td></tr>
+      <tr><th>Rating</th><td>4.8</td><td>4.5</td><td>4.7</td></tr>
+    </tbody>
+  </table>
+  <row class="gap-2 mt-3">
+    <button action="reply" value="Book Fjellro">Fjellro</button>
+    <button action="reply" value="Book Myrkdalen Lodge">Myrkdalen</button>
+    <button action="reply" value="Book Bordalen">Bordalen</button>
+  </row>
+</view>
+```
+
+With `actions="reply"` left out, the instance adds what the view uses when every use is a plain `action` attribute; logic must declare them.
+
+### 5. timeline: a release's day
+
+```html
+<view title="0.5.9 release">
+  <Timeline items={[
+    {"time": "09:10", "title": "Branch cut", "state": "done"},
+    {"time": "11:42", "title": "CI green on all three", "text": "Windows took 14 min", "state": "done"},
+    {"time": "13:05", "title": "Signed and notarised", "state": "done"},
+    {"time": "now", "title": "Waiting for Elliot to tag", "state": "going"},
+    {"time": "later", "title": "Site and changelog", "state": "waiting"}
+  ]} />
+</view>
+```
+
+Or by hand, which is what `Timeline` expands to:
+
+```html
+<col class="gap-0">
+  <row class="gap-3">
+    <col class="items-center"><box class="size-2.5 rounded-full bg-ok mt-1.5" /><box class="w-px flex-1 bg-line" /></col>
+    <col class="pb-4"><text class="text-xs text-ink-3 tabular-nums">09:10</text><text class="font-medium">Branch cut</text></col>
+  </row>
+  …
+</col>
+```
+
+### 6. form: a trip's details
+
+```html
+<view title="Trip details">
+  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
+    <h3>Where to?</h3>
+    <label>From<input name="From" value="Oslo" /></label>
+    <label>To<input name="To" placeholder="City or station" /></label>
+    <row class="gap-3">
+      <label class="flex-1">Leaving<input type="date" name="Leaving" /></label>
+      <label class="flex-1">Back<input type="date" name="Back" /></label>
+    </row>
+    <segmented name="Class" value="Standard"><option>Standard</option><option>Plus</option></segmented>
+    <toggle name="Bike">Bringing a bike</toggle>
+    <button type="submit" variant="primary" class="self-end">Find trains</button>
+  </form>
+</view>
+```
+
+The person's answer is one message, a line a field ("From: Oslo"), and the agent gets them as JSON too, as a form card's.
+
+### 7. kanban: tasks from a table
+
+```html
+<view title="Cabin trip" actions="rows">
+  <data name="tasks" table="trip_tasks" write />
+  <Kanban data="tasks" status="state" columns="todo doing done" title="task" meta="who" />
+</view>
+```
+
+`Kanban` has logic: its cards move with a drag on the desktop and a long press on the iPhone, and each move is `act("rows", {table: "trip_tasks", where: {id}, set: {state}})`, which the person's other devices see at once. An agent that writes the table moves the cards too.
+
+### 8. dashboard: live sales with filters
+
+```html
+<view title="Sales" actions="agent">
+  <data name="sales" table="sales" order="day" limit="2000" />
+  <col class="gap-4">
+    <row class="items-center gap-3 flex-wrap">
+      <h2>Sales</h2><spacer />
+      <segmented filter="sales.region" value="All"><option>All</option><option>EU</option><option>US</option><option>APAC</option></segmented>
+      <select filter="sales.channel" value="All"><option>All</option><option>Web</option><option>Shop</option></select>
+    </row>
+    <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+      <Stat label="Revenue" sum="sales.total" format="currency:NOK" />
+      <Stat label="Orders" count="sales" />
+      <Stat label="Average" avg="sales.total" format="currency:NOK" />
+      <Stat label="Refunds" sum="sales.refund" tone="bad" format="currency:NOK" />
+    </grid>
+    <grid class="md:grid-cols-3 gap-4">
+      <chart class="md:col-span-2 h-56" type="area" data="sales" x="day" y="total" series="region" stacked />
+      <chart class="h-56" type="donut" data="sales" label="channel" value="total" />
+    </grid>
+    <table data="sales" columns="day region channel total" order="-day" limit="8" class="text-sm" />
+    <button action="agent" value={{"ask": "explain the dip"}} variant="ghost" class="self-start">Ask why the 21st dipped</button>
+  </col>
+</view>
+```
+
+A routine writes `sales` each night, and the dashboard moves with it. The filters work in the app, with no trip to the instance; `Stat`'s `sum`, `count` and `avg` add up the filtered rows.
+
+### 9. calculator: a loan's monthly payment, with logic
+
+```html
+<view title="Loan">
+<script>
+  export const state = { amount: 3_000_000, rate: 5.4, years: 25 }
+
+  export default function View() {
+    const r = state.rate / 100 / 12, n = state.years * 12
+    const monthly = (state.amount * r) / (1 - Math.pow(1 + r, -n))
+    const nok = (x: number) => new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 }).format(x) + " kr"
+    return (
+      <col class="gap-4 p-4 rounded-card bg-raised">
+        <label>Loan<input type="range" min={500_000} max={8_000_000} step={50_000} value={state.amount} onInput={(v) => (state.amount = v)} /><text class="tabular-nums">{nok(state.amount)}</text></label>
+        <label>Rate<input type="number" step={0.1} value={state.rate} onInput={(v) => (state.rate = v)} /> %</label>
+        <segmented value={state.years} onChange={(v) => (state.years = v)}>
+          {[15, 20, 25, 30].map((y) => <option value={y}>{y} years</option>)}
+        </segmented>
+        <divider />
+        <row class="items-baseline justify-between">
+          <text class="text-ink-3">Each month</text>
+          <text class="text-3xl font-semibold tabular-nums">{nok(monthly)}</text>
+        </row>
+        <text class="text-sm text-ink-3">In all {nok(monthly * n)}, of which {nok(monthly * n - state.amount)} is interest</text>
+      </col>
+    )
+  }
+</script>
+</view>
+```
+
+### 10. game: noughts and crosses
+
+```html
+<view title="Noughts and crosses">
+<script>
+  type Cell = "" | "X" | "O"
+  export const state = { board: Array<Cell>(9).fill(""), turn: "X" as Cell, won: "" }
+  const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]
+  const winner = (b: Cell[]) => lines.find(([a, c, d]) => b[a] && b[a] === b[c] && b[a] === b[d])?.[0]
+
+  function play(i: number) {
+    if (state.board[i] || state.won) return
+    state.board[i] = state.turn
+    const w = winner(state.board)
+    if (w !== undefined) state.won = state.board[w]
+    else if (state.board.every(Boolean)) state.won = "draw"
+    state.turn = state.turn === "X" ? "O" : "X"
+  }
+
+  export default function View() {
+    return (
+      <col class="gap-3 items-center">
+        <grid class="grid-cols-3 gap-1.5">
+          {state.board.map((c, i) => (
+            <button class="size-16 text-2xl font-semibold rounded-lg" variant="secondary" onClick={() => play(i)}>{c}</button>
+          ))}
+        </grid>
+        <text class="text-ink-2">{state.won === "draw" ? "A draw" : state.won ? `${state.won} wins` : `${state.turn} to play`}</text>
+        {state.won && <button variant="ghost" onClick={() => Object.assign(state, { board: Array(9).fill(""), turn: "X", won: "" })}>Again</button>}
+      </col>
+    )
+  }
+</script>
+</view>
+```
+
+### 11. weather: a gradient card with icons
+
+```html
+<view title="Voss, Saturday" width="fit">
+  <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-500 to-indigo-600 w-72">
+    <row class="justify-between items-start">
+      <col><text class="text-sm opacity-80">Voss · Saturday</text><text class="text-5xl font-semibold">-4°</text></col>
+      <icon name="cloud-snow" size="44" />
+    </row>
+    <text class="text-sm">Snow from 14:00, about 12 cm. Wind 4 m/s.</text>
+    <row class="justify-between text-sm">
+      <col class="items-center gap-1"><text class="opacity-80">09</text><icon name="sun" /><text>-7°</text></col>
+      <col class="items-center gap-1"><text class="opacity-80">12</text><icon name="cloud" /><text>-5°</text></col>
+      <col class="items-center gap-1"><text class="opacity-80">15</text><icon name="cloud-snow" /><text>-4°</text></col>
+      <col class="items-center gap-1"><text class="opacity-80">18</text><icon name="cloud-snow" /><text>-6°</text></col>
+    </row>
+  </col>
+</view>
+```
+
+White on a fixed gradient is fine in both themes, and the lint checks it against the gradient itself.
+
+### 12. pipeline: a build's steps, updated in place
+
+```html
+<view id="build-418" title="Build #418">
+  <Steps items={[
+    {"title": "Check formatting", "state": "done", "meta": "12 s"},
+    {"title": "Build the core", "state": "done", "meta": "1 min 40 s"},
+    {"title": "Windows tests", "state": "going", "meta": "4 of 9"},
+    {"title": "macOS tests", "state": "waiting"},
+    {"title": "Package", "state": "waiting"}
+  ]} />
+</view>
+```
+
+The agent calls `update_view({id: "build-418", source})` as each step finishes, and the steps tick in place.
+
+### 13. budget: a donut with its legend
+
+```html
+<view title="December budget">
+  <row class="gap-6 items-center flex-wrap">
+    <ring value={0.71} size="120" tone="accent"><col class="items-center"><text class="text-xl font-semibold">71%</text><text class="text-xs text-ink-3">spent</text></col></ring>
+    <chart type="donut" class="h-44 flex-1 min-w-56" label="what" value="kr" legend="right" unit="kr" data={[
+      {"what": "Rent", "kr": 14500}, {"what": "Food", "kr": 5200}, {"what": "Travel", "kr": 3100},
+      {"what": "Gifts", "kr": 2400}, {"what": "Other", "kr": 1800}
+    ]} />
+  </row>
+</view>
+```
+
+### 14. heatmap: a year of commits
+
+```html
+<view title="Commits in 2026">
+  <chart type="heatmap" class="h-32" x="week" y="weekday" value="commits" colors="raised-2 mint" data="commits" />
+  <data name="commits" rows={[ {"week": 1, "weekday": "Mon", "commits": 3}, … ]} />
+</view>
+```
+
+### 15. diagram: how a message travels, in SVG
+
+```html
+<view title="One message's trip">
+  <svg viewBox="0 0 640 140" class="w-full text-ink">
+    <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor" /></marker></defs>
+    <g font-size="13" text-anchor="middle">
+      <rect x="10" y="40" width="130" height="56" rx="10" class="fill-raised stroke-line-strong" />
+      <text x="75" y="73">App</text>
+      <rect x="255" y="40" width="130" height="56" rx="10" class="fill-raised stroke-line-strong" />
+      <text x="320" y="73">Instance</text>
+      <rect x="500" y="40" width="130" height="56" rx="10" class="fill-accent/15 stroke-accent" />
+      <text x="565" y="73">Agent</text>
+      <line x1="140" y1="68" x2="253" y2="68" stroke="currentColor" marker-end="url(#arrow)" />
+      <line x1="385" y1="68" x2="498" y2="68" stroke="currentColor" marker-end="url(#arrow)" />
+      <text x="197" y="58" class="fill-ink-3" font-size="11">send</text>
+      <text x="442" y="58" class="fill-ink-3" font-size="11">ACP prompt</text>
+    </g>
+  </svg>
+</view>
+```
+
+### 16. report: tabs without logic
+
+```html
+<view title="Q4 review">
+  <tabs>
+    <tab title="Summary"><md>Revenue grew **8%**, led by the EU. Two incidents, both under an hour.</md></tab>
+    <tab title="Revenue"><chart type="bar" x="month" y="eu us" data={[{"month":"Oct","eu":120,"us":98},{"month":"Nov","eu":131,"us":101},{"month":"Dec","eu":140,"us":99}]} class="h-48" /></tab>
+    <tab title="Incidents">
+      <ul class="space-y-2">
+        <li><badge tone="bad">SEV2</badge> 14 Nov · push relay down 41 min</li>
+        <li><badge tone="warn">SEV3</badge> 2 Dec · slow sync for 12 min</li>
+      </ul>
+    </tab>
+  </tabs>
+</view>
+```
+
+### 17. recipe: a picture, facts and steps
+
+```html
+<view title="Fiskesuppe">
+  <col class="gap-3">
+    <img src="https://images.example.com/fiskesuppe.jpg" alt="A bowl of fish soup" class="w-full aspect-video rounded-card" fit="cover" />
+    <row class="gap-4 text-sm text-ink-2"><row class="gap-1"><icon name="clock" /><text>45 min</text></row><row class="gap-1"><icon name="users" /><text>4</text></row></row>
+    <details open><summary>Ingredients</summary><ul><li>600 g cod and salmon</li><li>2 carrots, 1 leek</li><li>3 dl cream</li></ul></details>
+    <ol class="space-y-1"><li>Simmer the stock with the vegetables, 15 min.</li><li>Add the cream, then the fish, 5 min off the boil.</li></ol>
+  </col>
+</view>
+```
+
+### 18. countdown: a timer with logic
+
+```html
+<view title="Until the tag">
+<script>
+  export const state = { until: Date.parse("2026-12-05T12:00:00+01:00"), now: Date.now() }
+  setInterval(() => (state.now = Date.now()), 1000)
+  export default function View() {
+    const s = Math.max(0, Math.floor((state.until - state.now) / 1000))
+    const parts = [[Math.floor(s / 86400), "days"], [Math.floor(s / 3600) % 24, "hours"], [Math.floor(s / 60) % 60, "min"], [s % 60, "s"]]
+    return (
+      <row class="gap-3">
+        {parts.map(([n, w]) => <col class="items-center p-3 rounded-lg bg-raised min-w-16"><text class="text-2xl font-semibold tabular-nums">{n}</text><text class="text-xs text-ink-3">{w}</text></col>)}
+      </row>
+    )
+  }
+</script>
+</view>
+```
+
+### 19. component: defined once, used three times
+
+```html
+<view title="Services">
+  <component name="Service" props="name state since">
+    <row class="gap-3 items-center py-2">
+      <box class="size-2 rounded-full {state == 'up' ? 'bg-ok' : 'bg-bad'}" />
+      <text class="font-medium">{name}</text><spacer /><text class="text-sm text-ink-3">{since}</text>
+    </row>
+  </component>
+  <col class="divide-y divide-line">
+    <Service name="loom.rip" state="up" since="up 41 days" />
+    <Service name="Push relay" state="up" since="up 3 h" />
+    <Service name="Acta" state="down" since="down 2 min" />
+  </col>
+</view>
+```
+
+A prop in a class may pick between two with `{prop == 'value' ? 'a' : 'b'}`, the one expression a component without logic has.
+
+### 20. escape: a 3D model through the escape hatch
+
+```html
+<view title="The cabin, in 3D">
+  <col class="gap-2">
+    <web class="h-72 rounded-card">
+      <canvas id="c"></canvas>
+      <script>/* a small WebGL scene, inline, no network */</script>
+    </web>
+    <text class="text-sm text-ink-3">Drag to turn it.</text>
+  </col>
+</view>
+```
+
+The lint warns: `line 3: <web> is drawn as a page, walled off and slower. Use it only for what Weft can't draw.`

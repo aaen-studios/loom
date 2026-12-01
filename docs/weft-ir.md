@@ -1,0 +1,175 @@
+# Weft's tree
+
+What the instance sends the apps for a view, once it has parsed, checked and resolved it ([docs/weft-spec.md](weft-spec.md#the-tree-the-apps-draw)). Every renderer (the desktop's `desktop/src/weft/`, the iPhone's `ios/Loom/Weft/`, and `design/weft.js`) draws exactly this, and nothing in it needs a class, a component or a script to understand. The instance writes it in `shared/weft/tree.calx`.
+
+## The view
+
+```json
+{ "id": "view_2", "v": 1, "title": "Build health", "width": "fill", "rev": 0,
+  "actions": ["reply"], "logic": false,
+  "keyframes": { "breathe": [ [0, {"scale": [1, 1]}], [0.5, {"scale": [1.04, 1.04]}], [1, {"scale": [1, 1]}] ] },
+  "tree": { "t": "box", "id": "n0", … } }
+```
+
+`width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
+
+## Nodes
+
+Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; and `label`, what a screen reader says.
+
+| `t` | Its own fields | Children |
+|---|---|---|
+| `box` | `heading` (1–6), `role` (`list`, `listitem`, `form`, `group`) | Any nodes |
+| `text` | `runs` | None |
+| `img` | `file` (a person's file, by SHA-256), `iw`, `ih` (its size in pixels), `alt`, `fit` (`cover`, `contain`, `fill`) | None |
+| `icon` | `name` (Lucide's), `size` | None |
+| `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
+| `chart` | as [Charts](#charts) says | None |
+| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?}`) | In the cells |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic) | None |
+| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`) | None |
+| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label) | None |
+| `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
+| `details` | `open` (whether it starts open), `summary` (runs) | Its content |
+| `progress` | `value` (0 to 1), `color` | None |
+| `ring` | `value`, `size`, `color`, `width` | What's in its middle |
+| `md` | `text` (Markdown, drawn as the chat draws a reply's) | None |
+| `code` | `text`, `lang` | None |
+| `web` | `page` (the page's file), `html` before it's kept | None |
+
+`badge`, `avatar`, `divider`, `skeleton`, `kbd`, `spacer`, `row`, `col`, `grid`, `stack`, `scroll`, `button`, `form` and every HTML tag that isn't above are turned into these by the instance: a button is a `box` with `press` and the style its variant gives, a badge a `box` with a `text`, and so on.
+
+### Text
+
+```json
+{ "t": "text", "id": "n4", "s": { "size": 14 }, "runs": [
+  { "text": "Revenue grew " }, { "text": "8%", "b": true }, { "text": ", led by the " },
+  { "text": "EU", "href": "https://example.com/eu" }, { "text": ".\n" }, { "text": "Two incidents.", "fg": "@ink-3" } ] }
+```
+
+A run has `text` (a `\n` in it is a line break) and what's different about it: `b` (bold, or a weight as a number), `i`, `u`, `strike`, `code`, `kbd`, `mark`, `sub`, `sup`, `fg`, `bg`, `size`, `font` (`mono`), and `href`, an https address. Everything else about the text is its node's style, and what its node doesn't say it takes from the boxes around it, as CSS inherits.
+
+### Pressing
+
+`press` is one of:
+
+- `{"action": "reply", "value": "Book Fjellro"}`, and so for `agent`, `open`, `copy` and `routine`: the app sends `view.action` with them;
+- `{"handler": "h3"}`: the app sends `view.event` with the node's id, the handler and `null`;
+- `{"submit": true}`: inside a `box` with `form`, the app sends that form's action or handler with its fields' values by `name`, `{"From": "Oslo", "Bike": true}`;
+- with `confirm` (words), the app asks in its own popup first.
+
+A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields: each `input`, `select` and `toggle` in it with a `name`. A `form` that replies sends its fields as lines, `Name: value`, in the order they're in.
+
+A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
+
+## Style
+
+`s` has only what the node sets; anything left out is CSS's initial value, or inherited for the text fields. Lengths are logical pixels.
+
+| Field | What it is |
+|---|---|
+| `display` | `block` (the default for a `box`), `flex`, `grid` or `none` |
+| `dir` | `row`, `col`, `row-rev` or `col-rev`; `flex`'s direction (a `box` with `dir` and no `display` is `flex`) |
+| `wrap` | true to wrap |
+| `gap` | `[row, column]` |
+| `align` | `align-items`: `start`, `center`, `end`, `stretch` or `baseline` |
+| `justify` | `justify-content`: `start`, `center`, `end`, `between`, `around` or `evenly` |
+| `self` | `align-self`, as `align` |
+| `content` | `align-content`, as `justify` with `stretch` |
+| `grow`, `shrink` | Numbers |
+| `basis` | A length |
+| `cols`, `rows` | A grid's tracks: each a number (pixels), `"1fr"` (a fraction), `"auto"`, `"min"`, `"max"`, or `{"minmax": [a, b]}` |
+| `flow` | `row`, `col`, `row-dense` or `col-dense` |
+| `col`, `row` | Where it sits in its grid: `[start, span]`, `start` 0 for auto, `span` -1 for all |
+| `pos` | `rel` or `abs` |
+| `inset` | `[top, right, bottom, left]`, each a length or null |
+| `z` | A number |
+| `w`, `h`, `minw`, `minh`, `maxw`, `maxh` | A length |
+| `aspect` | Width over height |
+| `p`, `m` | `[top, right, bottom, left]`; a margin may be `"auto"` |
+| `overflow` | `hidden`, `scroll` (both ways), `scroll-x` or `scroll-y` |
+| `bg` | A paint |
+| `fg` | A colour: the text's, an icon's, and `current` in a drawing |
+| `bw` | Border widths, `[top, right, bottom, left]` |
+| `bc`, `bs` | The border's colour, and `solid`, `dashed` or `dotted` |
+| `r` | Corner radii, `[top-left, top-right, bottom-right, bottom-left]` |
+| `ring` | `{"w", "color", "offset"}`, a line outside the border |
+| `shadow` | A list of `{"x", "y", "blur", "spread", "color"}` |
+| `opacity` | 0 to 1 |
+| `blur`, `bblur` | A blur of the box, or of what's behind it, in pixels |
+| `filter` | `{"grayscale", "brightness", "invert"}`, each 0 to 1 (brightness to 2) |
+| `tf` | A transform: `{"rotate"` (degrees), `"scale": [x, y]`, `"tx"`, `"ty"`, `"skew": [x, y]`, `"origin": [x, y]` (fractions of the box)`}` |
+| `tr` | A transition: `{"props": ["colors", "opacity", "transform", "size"], "ms", "ease", "delay"}` |
+| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `pulse`, `bounce`, `ping`, `shimmer` |
+| `enter` | Played once when the node first shows: `{"fade": 0 to 1, "y", "x", "scale", "ms", "ease"}`, from those to its own |
+| `size`, `weight` | The text's size, and weight (400 to 700) |
+| `font` | `sans` or `mono` |
+| `italic` | true |
+| `lh` | Line height, a multiple of the size; `lhpx` in pixels |
+| `track` | Letter spacing, in ems |
+| `talign` | `left`, `center`, `right` or `justify` |
+| `case` | `upper`, `lower` or `cap` |
+| `deco` | `underline`, `strike` or `none` |
+| `num` | `tabular` |
+| `clamp` | The most lines, with "…" after the last |
+| `ws` | `nowrap`, `pre` or `pre-wrap` |
+| `wbreak` | `words` or `all` |
+| `select` | false when its text can't be selected |
+
+The text fields (`fg`, `size`, `weight`, `font`, `italic`, `lh`, `lhpx`, `track`, `talign`, `case`, `deco`, `num`, `ws`, `wbreak`, `select`) are inherited by what's inside, as in CSS. Easings are `linear`, `in`, `out`, `in-out` and `spring`.
+
+A **length** is a number of pixels, `"50%"` of the box it's in, `"fit"` (as big as what's in it), `"auto"` or `"full"` (all of it, as `100%`).
+
+A **colour** is `"@token"`, `"@token/0.15"` (that token, 15% opaque), `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or `"current"`. The tokens are loom's own, from `design/tokens.toml`, in the theme the app shows: `bg`, `side`, `raised`, `raised-2`, `hover`, `active`, `line`, `line-strong`, `ink`, `ink-2`, `ink-3`, `button`, `button-ink`, `bubble`, `ok`, `bad`, `warn`, the thread colours (`periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender`, `grey`, `coral`, `moss`, `teal`, `plum`), `accent` (the agent's colour, a thread colour) and `chart-1` to `chart-8` (`periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender` and `coral`, in that order).
+
+A **paint** is a colour, or a gradient: `{"linear": angle, "stops": [[at, colour], …]}`, the angle in degrees as CSS's (`90` is to the right), `at` from 0 to 1; or `{"radial": [cx, cy], "stops": …}`, its middle as fractions of the box.
+
+### Variants
+
+`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts.
+
+## Drawings
+
+A `draw` node is SVG and canvas alike, flattened by the instance into a list of ops in the space of its `vb`, which is scaled to the node's box keeping its shape (`fit: contain`, centred) or not (`fill`).
+
+| `op` | Fields |
+|---|---|
+| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `alpha` |
+| `text` | `x`, `y`, `text`, `size`, `weight`, `font`, `fill`, `anchor` (`start`, `middle`, `end`), `base` (`alphabetic`, `middle`, `hanging`), `alpha` |
+| `image` | `file`, `x`, `y`, `w`, `h` |
+| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha` |
+| `pop` | Ends the group the last `push` started |
+
+A gradient's place in a drawing is in the drawing's space: `{"linear": [x1, y1, x2, y2], "stops": …}`, `{"radial": [cx, cy, r], "stops": …}`.
+
+## Charts
+
+The instance works out everything but the pixels:
+
+```json
+{ "t": "chart", "id": "n7", "kind": "line", "s": { "h": 208 },
+  "x": { "ticks": [ { "at": 0, "label": "24 Nov" }, { "at": 0.5, "label": "27 Nov" }, { "at": 1, "label": "30 Nov" } ] },
+  "y": { "ticks": [ { "at": 0, "label": "0" }, { "at": 0.333, "label": "100" }, { "at": 0.667, "label": "200" }, { "at": 1, "label": "300 ms" } ] },
+  "grid": "y", "legend": "top",
+  "series": [
+    { "name": "api", "color": "@chart-1", "mark": "line", "curve": "smooth", "points": [ [0, 0.7], [0.1667, 0.773], … ] },
+    { "name": "web", "color": "@chart-2", "mark": "line", "points": [ … ] } ],
+  "goal": { "at": 0.833, "label": "SLO 250" },
+  "tips": [ { "at": 0, "title": "24 Nov", "values": ["210 ms", "180 ms"] }, … ] }
+```
+
+- `kind` is the chart's type, for its look: `line`, `area`, `bar`, `hbar`, `stacked`, `scatter`, `pie`, `donut`, `heatmap` or `sparkline`.
+- `x` and `y` are the axes, each with `ticks` at fractions of the plot from its start (the left, or the bottom), and `labels: false` when they're not drawn; a `sparkline` has neither.
+- Each series has `mark`: `line` and `area` have `points`, `[x, y]` from 0 to 1, `area` filled down to `base` (0 unless it's stacked, when each point is `[x, y, y0]`); `bar` has `bars`, each `[x0, x1, y0, y1]`, its place as fractions; `dot` has `points` with a radius, `[x, y, r]`. A `pie` or `donut` has one series of `slices`, each `[from, to]` as fractions of the turn, starting at the top and going clockwise, with `colors` and `labels`; a donut has `hole`, a fraction of its radius. A `heatmap` has `cells`, each `[x0, x1, y0, y1, colour]`.
+- `legend` is `top`, `bottom`, `right` or `none`, each series' name and colour. `goal` is a line across at a fraction, with its words.
+- `tips` are what hovering near each x shows: its title and each series' value, as words, in the series' order.
+
+The app draws the plot inside its node, leaving room on the left for the y ticks' words, below for the x's, and for the legend.
+
+## Changes
+
+`view.changed`'s `tree` is the whole tree. Once a change is bigger than 8 KB, it's `ops` instead: each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced, or `{"op": "style", "id", "s", "v"}`, its style only, or `{"op": "runs", "id", "runs"}`, a text's words only, applied in order.
+
+## Limits
+
+An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 5,000 ops in a drawing, 12 series and 2,000 points in a chart, 30 pictures.
