@@ -297,6 +297,27 @@ pub fn sign_in_card(server: String, icon: String, dark: String) -> Json {
     return Obj.new().s("id", "sign_in_{server}").s("type", String("sign_in")).s("title", tidy("Sign in to {server}", TITLE_MOST)).s("server", server.copy()).j("badge", badge.badge(server, icon, dark)).done()
 }
 
+// The card loom puts in a reply when its agent makes or changes a routine
+// with schedule (PLAN.md, "Routines"): its name, whether it's on, where it
+// posts, and what it will cost, from routine.list's `estimate`: when it runs
+// (`when`, `hours`), what its gate wakes its agent for (`gate`, with what it
+// checks in `detail`, under the badge of the connection it checks through,
+// `badge`, when it has one) and the day in a line (`said`). `warn` is one that
+// runs often and wakes its agent each time, whose card offers to add a gate;
+// `prompt`, what its agent is asked, for Details.
+// `r` is the routine as routine.list gives it.
+pub fn routine_card(r: Json, icon: String, dark: String) -> Json {
+    let id = str_at(r.copy(), "id") ?? String()
+    let e = at(r.copy(), "estimate")
+    let server = str_at(at(r.copy(), "gate"), "server") ?? String()
+    let posts = String(if str_at(r.copy(), "post") == some(String("thread")) { "Routine · posts in a thread of its own" } else { "Routine · posts in this chat" })
+    var o = Obj.new().s("id", "routine_{id}").s("type", String("routine")).s("title", tidy(str_at(r.copy(), "name") ?? String("A routine"), TITLE_MOST)).s("routine", id).s("agent", str_at(r.copy(), "agent") ?? String()).b("on", bool_at(r.copy(), "on") ?? true).s("posts", posts)
+    for key in ["when", "hours", "gate", "detail", "said"] { o = o.s(key, tidy(str_at(e.copy(), key) ?? String(), CELL_MOST)) }
+    o = o.b("gated", bool_at(e.copy(), "gated") ?? false).b("warn", bool_at(e, "warn") ?? false).s("prompt", tidy(str_at(r.copy(), "prompt") ?? String(), CELL_MOST))
+    if server.len() > 0 { o = o.j("badge", badge.badge(server, icon, dark)) }
+    return o.done()
+}
+
 // The states an MCP server an agent proposed goes through on its card:
 // `asking` (Add and Cancel), `adding` (being kept and tried), `sign_in` (it
 // wants its person to sign in: Sign in and Later), `later` (added, the agent
@@ -759,4 +780,15 @@ fn takes_a_form_s_answers() {
     assert(again == "That form was sent already.")
     let (_, _, choices) = form_answer(Obj.new().s("type", String("choices")).done(), Obj.new().done())
     assert(choices == "That card isn't a form.")
+}
+
+@test
+fn makes_the_routine_card() {
+    let e = Obj.new().i("checks", 72).b("gated", true).s("when", String("Every 15 min")).s("hours", String("06:00–00:00, every day")).s("gate", String("Wakes Assistant only for new mail")).s("detail", String("Gmail · is:unread in:inbox")).s("said", String("72 checks a day, no tokens · Assistant runs only for new mail")).b("warn", false).done()
+    let r = Obj.new().s("id", String("rt_1")).s("name", String("Sort the inbox")).s("agent", String("a_1")).b("on", true).s("post", String("chat")).j("gate", Obj.new().s("kind", String("mail")).s("server", String("composio")).done()).j("estimate", e).done()
+    let card = routine_card(r, String(), String())
+    assert(str_at(card.copy(), "type") == some(String("routine")) and str_at(card.copy(), "id") == some(String("routine_rt_1")) and str_at(card.copy(), "posts") == some(String("Routine · posts in this chat")))
+    assert(str_at(card.copy(), "detail") == some(String("Gmail · is:unread in:inbox")) and str_at(at(card.copy(), "badge"), "name") == some(String("composio")) and bool_at(card, "warn") == some(false))
+    let bare = routine_card(Obj.new().s("id", String("rt_2")).s("name", String("Poll")).done(), String(), String())
+    assert(at(bare.copy(), "badge") == Json.Null and bool_at(bare, "on") == some(true))
 }

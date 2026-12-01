@@ -14,6 +14,7 @@ module server.routines
 import std.json.{Json, parse}
 import std.time.{TimeZone, Timestamp}
 import shared.obj.{Obj, at, int_at, merge, str_at}
+import server.gates
 
 // The shortest and longest gap between runs, in minutes.
 pub const EVERY_LEAST: i64 = 5
@@ -21,6 +22,9 @@ pub const EVERY_MOST: i64 = 10080
 
 // The longest gap within a window of the day, in minutes: a day.
 pub const WINDOW_MOST: i64 = 1440
+
+// A window's end at midnight, its day's last minute and one: "24:00".
+pub const MIDNIGHT: i64 = 1440
 
 // The most times of day one routine can have.
 pub const TIMES_MOST: usize = 24
@@ -108,8 +112,14 @@ pub fn read(j: Json) -> Schedule? {
             from = f
         }
         if j.get(String("to")) != none {
-            let e = clock(j.copy(), "to") else return none
-            to = e
+            // Up to midnight: "24:00", or "00:00" after a from later than it.
+            let said = str_at(j.copy(), "to") ?? String()
+            if said == "24:00" or (said == "00:00" and from > 0) {
+                to = MIDNIGHT
+            } else {
+                let e = clock(j.copy(), "to") else return none
+                to = e
+            }
         }
         if to < from { return none }
         let days = days_of(j) else return none
@@ -225,7 +235,8 @@ pub fn describe(s: Schedule) -> String {
         },
         Schedule.Window { gap, from, to, days } => {
             let on = if days == EVERY_DAY { String() } else { " on {days_words(days)}" }
-            return "{gap_words(gap)} from {hh_mm(from)} to {hh_mm(to)}{on}"
+            let end = if to == MIDNIGHT { String("midnight") } else { hh_mm(to) }
+            return "{gap_words(gap)} from {hh_mm(from)} to {end}{on}"
         },
     }
 }
@@ -244,7 +255,7 @@ fn clock_times(s: Schedule) -> (i64, List<i64>)? {
         Schedule.Window { gap, from, to, days } => {
             var times = List<i64>()
             var m = from
-            while m <= to {
+            while m <= to and m < MIDNIGHT {
                 times.push(m)
                 m += gap
             }
@@ -477,20 +488,25 @@ pub const GATE_CALX_MOST: usize = 200000
 pub struct Gate {
     pub command: String    // a shell command, or "" for one in Calx
     pub calx: String    // the Calx script it runs instead, or ""
+    pub ready: Json    // a ready-made gate (server/gates.calx), with its kind, or null
     pub seconds: i64
 }
 
 // Routine `r`'s gate, when it has one.
 pub fn gate_of(r: Json) -> Gate? {
     let g = at(r, "gate")
+    let seconds = int_at(g.copy(), "timeout") ?? GATE_SECONDS
+    if str_at(g.copy(), "kind") != none { return some(Gate { command: String(), calx: String(), ready: g, seconds: seconds }) }
     let command = (str_at(g.copy(), "command") ?? String()).trim().copy()
     let calx = str_at(g.copy(), "calx") ?? String()
     if command.len() == 0 and calx.trim().len() == 0 { return none }
-    return some(Gate { command: command, calx: calx, seconds: int_at(g, "timeout") ?? GATE_SECONDS })
+    return some(Gate { command: command, calx: calx, ready: Json.Null, seconds: seconds })
 }
 
-// What a gate is, in a few words: its command, or that it's a Calx script.
+// What a gate is, in a few words: its command, that it's a Calx script, or
+// the ready-made one it is.
 pub fn gate_words(g: Gate) -> String {
+    if g.ready != Json.Null { return gates.words(g.ready.copy()) }
     if g.calx.trim().len() > 0 { return String("its Calx script") }
     return "the command `{g.command}`"
 }
@@ -500,9 +516,16 @@ pub fn gate_words(g: Gate) -> String {
 // Calx script as `calx`, with the seconds it may take.
 pub fn read_gate(j: Json) -> (Json, String) {
     if j == Json.Null { return (Json.Null, String()) }
+    if at(j.copy(), "kind") != Json.Null {
+        if at(j.copy(), "command") != Json.Null or at(j.copy(), "calx") != Json.Null { return (Json.Null, String("A gate is a ready-made kind, a command or a Calx script, only one.")) }
+        let t = at(j.copy(), "timeout")
+        let n = if t == Json.Null { GATE_SECONDS } else { t.as_i64() ?? 0 }
+        if n < 1 or n > GATE_SECONDS_MOST { return (Json.Null, "A gate's timeout is in seconds, 1 to {GATE_SECONDS_MOST}.") }
+        return gates.read(j, n)
+    }
     let given = at(j.copy(), "command")
     let command = (given.as_str() ?? String()).trim().copy()
-    if given != Json.Null and given.as_str() == none { return (Json.Null, String("A gate is \{\"command\": \"...\", \"timeout\": seconds\}, or \{\"calx\": \"...\"\} for a Calx script.")) }
+    if given != Json.Null and given.as_str() == none { return (Json.Null, String("A gate is \{\"kind\": \"mail\", ...\}, a ready-made one, \{\"command\": \"...\", \"timeout\": seconds\}, or \{\"calx\": \"...\"\} for a Calx script.")) }
     let script_given = at(j.copy(), "calx")
     if script_given != Json.Null and script_given.as_str() == none { return (Json.Null, String("A gate's calx is the Calx script, as text.")) }
     let script = script_given.as_str() ?? String()
@@ -802,7 +825,109 @@ pub fn cost(runs: i64, quiet: i64, tokens: i64, oldest: i64, now: i64) -> Json {
     let per_run = if runs > 0 { tokens / runs } else { 0 }
     let per_day = if runs > 0 { tokens * DAY_MS / span } else { 0 }
     let wasted = runs >= 2 and quiet * 2 > runs and per_day >= WASTED_DAY
-    return Obj.new().i("run", per_run).i("day", per_day).i("runs", runs).i("quiet", quiet).b("wasted", wasted).done()
+    let days = (span + DAY_MS - 1) / DAY_MS
+    return Obj.new().i("run", per_run).i("day", per_day).i("runs", runs).i("quiet", quiet).b("wasted", wasted).i("days", if days > COST_DAYS { COST_DAYS } else { days }).done()
+}
+
+// What its History says it did a day, once it has run: "Last 7 days, a day:
+// 71 checks · 68 quiet · 3 woke Assistant · 38k tokens". `runs`, `quiet`
+// and `woke` are over `days` days, and `tokens` a day; "" before it has run.
+pub fn history_said(runs: i64, quiet: i64, woke: i64, tokens: i64, days: i64, agent: String) -> String {
+    if runs == 0 { return String() }
+    let d: i64 = if days < 1 { 1 } else { days }
+    let span = if d == 1 { String("Last day") } else { "Last {d} days, a day" }
+    return "{span}: {a_day(runs, d)} checks · {a_day(quiet, d)} quiet · {a_day(woke, d)} woke {agent} · {tokens_short(tokens)} tokens"
+}
+
+fn a_day(n: i64, days: i64) -> i64 {
+    return (n + days / 2) / days
+}
+
+// --- What a routine will cost (PLAN.md, "Routines") ---
+
+// How many times a schedule runs on a day it runs.
+pub fn runs_a_day(s: Schedule) -> i64 {
+    match s {
+        Schedule.Every(m) => return (1440 + m - 1) / m,
+        _ => {
+            let (_, times) = clock_times(s) ?? (0i64, List<i64>())
+            return i64.wrap(times.len())
+        },
+    }
+}
+
+fn short_gap(m: i64) -> String {
+    if m == 60 { return String("Every hour") }
+    if m % 60 == 0 { return "Every {m / 60} hours" }
+    return "Every {m} min"
+}
+
+// When it runs, for its card: how often ("Every 15 min", "At 08:00 and
+// 17:00"), and in which hours and on which days ("06:00–00:00, every day",
+// "all day and night").
+pub fn when_short(s: Schedule) -> (String, String) {
+    match s {
+        Schedule.Every(m) => return (short_gap(m), String(if m < 360 { "all day and night" } else { "all day" })),
+        Schedule.Times { days, times } => {
+            var said = List<String>()
+            for t in times { said.push(hh_mm(t)) }
+            return ("At {and_list(said)}", if days == EVERY_DAY { String("every day") } else { "on {days_words(days)}" })
+        },
+        Schedule.Window { gap, from, to, days } => {
+            let end = if to == MIDNIGHT { String("00:00") } else { hh_mm(to) }
+            let on = if days == EVERY_DAY { String("every day") } else { days_words(days) }
+            return (short_gap(gap), "{hh_mm(from)}–{end}, {on}")
+        },
+    }
+}
+
+// The routine's checks a day at which waking its agent each time is waste:
+// one that runs this often with no gate is in the warn colour.
+pub const OFTEN: i64 = 12
+
+// What routine `r` will cost, for its card in the chat and its page, before
+// it has run: how often it runs (`checks`, on a day it runs, 0 for one only a
+// webhook or an event runs), whether a gate decides when its agent (`agent`,
+// by name) wakes, and all of it in words: `when` and `hours` (when_short's),
+// `gate` and `detail` (what its gate wakes it for, and what it checks), and
+// `said`, the day in a line. `warn` is a routine that runs often and wakes
+// its agent each time.
+pub fn estimate(r: Json, agent: String) -> Json {
+    let schedule = read(at(r.copy(), "schedule"))
+    let checks = match schedule.copy() {
+        some(s) => runs_a_day(s),
+        none => 0,
+    }
+    let (when, hours) = match schedule {
+        some(s) => when_short(s),
+        none => (String(), String()),
+    }
+    let script_only = at(r.copy(), "script_only") == Json.Bool(true)
+    let g = gate_of(r.copy())
+    var gate = String()
+    var detail = String()
+    var said = String()
+    let gated = g != none
+    if let found = g {
+        if script_only {
+            gate = String("Runs its script only, and wakes no agent")
+        } else if found.ready != Json.Null {
+            gate = "Wakes {agent} only for {gates.wakes_for(found.ready.copy())}"
+            detail = gates.detail(found.ready.copy())
+        } else {
+            gate = "Wakes {agent} only when its gate finds something"
+            detail = if found.calx.trim().len() > 0 { String("Calx script") } else { found.command.copy() }
+        }
+        if checks > 0 {
+            let then = if script_only { String("no agent wakes") } else if found.ready != Json.Null { "{agent} runs only for {gates.wakes_for(found.ready.copy())}" } else { "{agent} runs only when it finds something" }
+            said = "{checks} checks a day, no tokens · {then}"
+        }
+    } else {
+        gate = "Wakes {agent} every time, with something new or not"
+        if checks > 0 { said = "{checks} turns a day" }
+    }
+    let warn = not gated and checks >= OFTEN
+    return Obj.new().i("checks", checks).b("gated", gated).s("when", when).s("hours", hours).s("gate", gate).s("detail", detail).s("said", said).b("warn", warn).done()
 }
 
 // Tokens in short: 950, 41k, 1.4M.
@@ -998,7 +1123,7 @@ fn a_gate_is_read_and_kept() {
     let (_, too_long) = read_gate(parse(#"{"command":"x","timeout":601}"#)!)
     let (_, not_text) = read_gate(parse(#"{"command":3}"#)!)
     assert(too_long.contains("1 to 600") and not_text.len() > 0)
-    let g = gate_of(Obj.new().j("gate", timed).done()) ?? Gate { command: String(), calx: String(), seconds: 0 }
+    let g = gate_of(Obj.new().j("gate", timed).done()) ?? Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0 }
     assert(g.command == "x" and g.seconds == 5 and gate_of(Obj.new().done()) == none)
 }
 
@@ -1020,7 +1145,7 @@ fn a_gate_wakes_its_agent_only_when_it_prints_something() {
 fn a_gate_can_be_a_calx_script() {
     let (kept, why) = read_gate(parse(#"{"calx":"fn main() {}","timeout":30}"#)!)
     assert(why == "" and "{kept}" == #"{"calx":"fn main() {}","timeout":30}"#)
-    let g = gate_of(Obj.new().j("gate", kept).done()) ?? Gate { command: String(), calx: String(), seconds: 0 }
+    let g = gate_of(Obj.new().j("gate", kept).done()) ?? Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0 }
     assert(g.command == "" and g.calx == #"fn main() {}"# and g.seconds == 30 and gate_words(g) == "its Calx script")
     let (_, both) = read_gate(parse(#"{"command":"x","calx":"y"}"#)!)
     assert(both.contains("not both"))
@@ -1132,7 +1257,7 @@ fn a_model_is_named_by_its_value_or_its_name() {
 fn what_a_routine_costs() {
     let day: i64 = 86400000
     let wasteful = cost(2, 2, 800000, 10 * day, 10 * day + 5000)
-    assert("{wasteful}" == #"{"run":400000,"day":800000,"runs":2,"quiet":2,"wasted":true}"#)
+    assert("{wasteful}" == #"{"run":400000,"day":800000,"runs":2,"quiet":2,"wasted":true,"days":1}"#)
     // A week of runs every 6 hours, all quiet, 1.35 M each.
     let watcher = cost(28, 28, 28 * 1350000, 0, 7 * day)
     assert(int_at(watcher.copy(), "day") == some(5400000) and at(watcher, "wasted") == Json.Bool(true))
@@ -1140,7 +1265,7 @@ fn what_a_routine_costs() {
     assert(at(cost(28, 27, 1350000, 0, 7 * day), "wasted") == Json.Bool(false))
     // One that posts each time isn't wasted, however much it spends.
     assert(at(cost(10, 2, 9000000, 0, day), "wasted") == Json.Bool(false))
-    assert("{cost(0, 0, 0, 0, day)}" == #"{"run":0,"day":0,"runs":0,"quiet":0,"wasted":false}"#)
+    assert("{cost(0, 0, 0, 0, day)}" == #"{"run":0,"day":0,"runs":0,"quiet":0,"wasted":false,"days":1}"#)
 }
 
 @test
@@ -1321,4 +1446,51 @@ fn a_failed_or_skipped_run_says_what_to_do() {
     assert(hint(String("skipped"), String(MISSED)).contains("Catch up") and hint(String("skipped"), String(STILL_RUNNING)).contains("less often"))
     assert(hint(String("skipped"), busy_for(10)).contains("thread of its own") and hint(String("skipped"), String(BUSY_AT_NEXT)).contains("thread of its own"))
     assert(hint(String("failed"), String("the shop was down")).contains("run it again") and hint(String("failed"), String("Its agent was deleted.")).contains("another agent") and hint(String("failed"), String(UPDATE_CUT)).contains("Run it again"))
+}
+
+@test
+fn a_window_can_end_at_midnight() {
+    let s = read(parse(String(#"{"every": 15, "from": "06:00", "to": "00:00"}"#))!)!
+    assert("{to_json(s.copy())}" == #"{"every":15,"from":"06:00","to":"24:00"}"#)
+    assert(describe(s.copy()) == "every 15 minutes from 06:00 to midnight")
+    assert(runs_a_day(s.copy()) == 72)
+    let (when, hours) = when_short(s.copy())
+    assert(when == "Every 15 min" and hours == "06:00–00:00, every day", hours)
+    // Read again as it's kept, it's the same.
+    assert(runs_a_day(read(to_json(s))!) == 72)
+    // The last run is 23:45, never a 24:00 that's the next day.
+    let oslo = String("Europe/Oslo")
+    // Saturday 28 March 2026, 23:50 in Oslo: past its last run, 23:45.
+    let late: i64 = 1774738200000
+    let after = next(read(parse(String(#"{"every": 15, "from": "06:00", "to": "24:00"}"#))!)!, oslo, late, 60000)
+    // 06:00 the next morning, in summer time by then: 04:00 UTC.
+    let clock_said = Timestamp { unix_ms: after }.date_time(0).format("%H:%M")
+    assert(clock_said == "04:00", clock_said)
+    // 00:00 from midnight itself isn't a window that ends.
+    assert(read(parse(String(#"{"every": 15, "from": "00:00", "to": "00:00"}"#))!) != none)
+}
+
+@test
+fn says_what_a_routine_will_cost() {
+    let gated = parse(String(#"{"schedule":{"every":15,"from":"06:00","to":"24:00"},"gate":{"kind":"mail","server":"composio","mailbox":"gmail","wake":"new","timeout":60}}"#))!
+    let e = estimate(gated, String("Assistant"))
+    assert("{e}" == #"{"checks":72,"gated":true,"when":"Every 15 min","hours":"06:00–00:00, every day","gate":"Wakes Assistant only for new mail","detail":"Gmail · is:unread in:inbox","said":"72 checks a day, no tokens · Assistant runs only for new mail","warn":false}"#, "{e}")
+    let bare = estimate(parse(String(#"{"schedule":{"every":15}}"#))!, String("Assistant"))
+    assert("{bare}" == #"{"checks":96,"gated":false,"when":"Every 15 min","hours":"all day and night","gate":"Wakes Assistant every time, with something new or not","detail":"","said":"96 turns a day","warn":true}"#, "{bare}")
+    let daily = estimate(parse(String(#"{"schedule":{"times":["08:00"]}}"#))!, String("Hermes"))
+    assert(str_at(daily.copy(), "said") == some(String("1 turns a day")) and at(daily, "warn") == Json.Bool(false))
+    let hooked = estimate(parse(String(#"{"schedule":null}"#))!, String("Hermes"))
+    assert(int_at(hooked.copy(), "checks") == some(0) and str_at(hooked, "said") == some(String()))
+    assert(history_said(497, 476, 21, 38000, 7, String("Assistant")) == "Last 7 days, a day: 71 checks · 68 quiet · 3 woke Assistant · 38k tokens")
+    assert(history_said(0, 0, 0, 0, 7, String("Assistant")) == "")
+}
+
+@test
+fn a_ready_made_gate_is_a_gate() {
+    let (kept, why) = read_gate(parse(String(#"{"kind":"github","repo":"a/b","timeout":30}"#))!)
+    assert(why == "" and "{kept}" == #"{"kind":"github","repo":"a/b","what":"both","timeout":30}"#, why)
+    let g = gate_of(Obj.new().j("gate", kept).done())!
+    assert(g.seconds == 30 and gate_words(g) == "its ready-made gate for new issues and pull requests (github.com/a/b)")
+    let (_, both) = read_gate(parse(String(#"{"kind":"mail","server":"x","command":"true"}"#))!)
+    assert(both.contains("only one"))
 }

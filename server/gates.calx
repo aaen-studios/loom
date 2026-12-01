@@ -1,0 +1,652 @@
+module server.gates
+
+// Ready-made gates (PLAN.md, "Routines"): the checks most routines need,
+// built into `loom` itself, so they run wherever a routine's gate runs, on a
+// server without Calx, in the desktop app and in a sandbox, and an agent
+// writes no script for them. A routine keeps one as its gate, with `kind`:
+//
+// - `mail`: new mail through the person's connection (Composio's Gmail or
+//   Outlook), by a search;
+// - `items`: new items in what a tool of one of their MCP servers lists;
+// - `url`: a page that changed, or new entries in an RSS or Atom feed;
+// - `github`: new issues or pull requests in a repository.
+//
+// `loom gate` runs it (server/mcp.calx): it finds what's there now, keeps
+// what it saw in the routine's state, and wakes the agent only for what's
+// new. What's here decides; mcp.calx does the calls.
+import std.bytes
+import std.hash.{sha256}
+import std.json.{Json, parse}
+import std.regex.{Regex}
+import shared.obj.{Obj, at, str_at}
+
+pub const KINDS: str = "mail, items, url or github"
+
+// The state key a ready-made gate keeps what it saw under.
+pub const SEEN_KEY: str = "gate:seen"
+
+// How many items it looks at a check, and how much of what it saw it keeps.
+pub const ITEMS_MOST: i64 = 25
+const SEEN_MOST: usize = 3000
+const LINE_MOST: usize = 300
+
+fn text_of(j: Json, key: str) -> String {
+    return (str_at(j, key) ?? String()).trim().copy()
+}
+
+fn one_of(value: String, options: List<str>, fallback: str) -> String? {
+    if value.len() == 0 { return some(String(fallback)) }
+    for o in options {
+        if value == o { return some(value.copy()) }
+    }
+    return none
+}
+
+// A ready-made gate as routine.put takes it, as the routine keeps it, or why
+// it isn't one. Its `timeout` is kept as a command's is.
+pub fn read(j: Json, seconds: i64) -> (Json, String) {
+    let kind = text_of(j.copy(), "kind")
+    var o = Obj.new().s("kind", kind.copy())
+    if kind == "mail" {
+        let server = text_of(j.copy(), "server")
+        if server.len() == 0 { return (Json.Null, String("A mail gate names the MCP server it reads mail through, as server: composio.")) }
+        let mailbox = one_of(text_of(j.copy(), "mailbox"), ["gmail", "outlook"], "gmail") else return (Json.Null, String("A mail gate's mailbox is gmail or outlook."))
+        let query = text_of(j.copy(), "query")
+        if query.len() > 500 { return (Json.Null, String("A mail gate's query is up to 500 bytes.")) }
+        let wake = one_of(text_of(j.copy(), "wake"), ["new", "any"], "new") else return (Json.Null, String("A mail gate's wake is new (mail it hasn't seen) or any (whenever any matches)."))
+        o = o.s("server", server).s("mailbox", mailbox).maybe("query", if query.len() > 0 { some(query) } else { none }).maybe("account", if text_of(j.copy(), "account").len() > 0 { some(text_of(j.copy(), "account")) } else { none }).s("wake", wake)
+    } else if kind == "items" {
+        let server = text_of(j.copy(), "server")
+        let tool = text_of(j.copy(), "tool")
+        if server.len() == 0 or tool.len() == 0 { return (Json.Null, String("An items gate names the server and the tool that lists them: server, tool, and args for it.")) }
+        let args = at(j.copy(), "args")
+        if args != Json.Null {
+            let Json.Object(_) = args.copy() else return (Json.Null, String("An items gate's args are an object, as the tool takes them."))
+        }
+        let path = text_of(j.copy(), "path")
+        let id = text_of(j.copy(), "id")
+        if path.len() > 200 or id.len() > 100 { return (Json.Null, String("An items gate's path is up to 200 bytes, and its id up to 100.")) }
+        let wake = one_of(text_of(j.copy(), "wake"), ["new", "any", "changed"], "new") else return (Json.Null, String("An items gate's wake is new (items it hasn't seen), any (whenever there are any) or changed (whenever the list changes)."))
+        o = o.s("server", server).s("tool", tool).j("args", if args == Json.Null { Obj.new().done() } else { args }).maybe("path", if path.len() > 0 { some(path) } else { none }).maybe("id", if id.len() > 0 { some(id) } else { none }).s("wake", wake)
+    } else if kind == "url" {
+        let address = text_of(j.copy(), "url")
+        if not (address.starts_with("https://") or address.starts_with("http://")) { return (Json.Null, String("A url gate's url is an http or https address.")) }
+        if address.len() > 2000 { return (Json.Null, String("A url gate's url is up to 2000 bytes.")) }
+        let find = text_of(j.copy(), "find")
+        if find.len() > 500 { return (Json.Null, String("A url gate's find is up to 500 bytes.")) }
+        if find.len() > 0 {
+            if let err(e) = Regex.new(find.copy()) { return (Json.Null, "A url gate's find is a regular expression: {e}") }
+        }
+        o = o.s("url", address).maybe("find", if find.len() > 0 { some(find) } else { none })
+    } else if kind == "github" {
+        let repo = text_of(j.copy(), "repo")
+        let parts = repo.split("/")
+        if parts.len() != 2 or parts[0].len() == 0 or parts[1].len() == 0 or repo.contains(" ") { return (Json.Null, String("A github gate's repo is owner/name.")) }
+        let what = one_of(text_of(j.copy(), "what"), ["issues", "prs", "both"], "both") else return (Json.Null, String("A github gate's what is issues, prs or both."))
+        o = o.s("repo", repo).s("what", what)
+    } else {
+        return (Json.Null, "A ready-made gate's kind is {KINDS}.")
+    }
+    return (o.i("timeout", seconds).done(), String())
+}
+
+// --- In words ---
+
+fn mailbox_name(g: Json) -> String {
+    return String(if str_at(g, "mailbox") == some(String("outlook")) { "Outlook" } else { "Gmail" })
+}
+
+// What it wakes its agent for, after "only for": "new mail", "new issues and
+// pull requests".
+pub fn wakes_for(g: Json) -> String {
+    let kind = text_of(g.copy(), "kind")
+    let wake = text_of(g.copy(), "wake")
+    if kind == "mail" { return String(if wake == "any" { "mail that matches" } else { "new mail" }) }
+    if kind == "items" { return String(if wake == "any" { "items in the list" } else if wake == "changed" { "a change in the list" } else { "new items" }) }
+    if kind == "url" { return String("a change to the page") }
+    let what = text_of(g, "what")
+    if what == "issues" { return String("new issues") }
+    if what == "prs" { return String("new pull requests") }
+    return String("new issues and pull requests")
+}
+
+// What it checks, for under that, in mono: "Gmail · is:unread in:inbox",
+// "github.com/owner/name".
+pub fn detail(g: Json) -> String {
+    let kind = text_of(g.copy(), "kind")
+    if kind == "mail" {
+        let query = text_of(g.copy(), "query")
+        let shown = if query.len() > 0 { query } else { default_query(g.copy()) }
+        return "{mailbox_name(g)} · {shown}"
+    }
+    if kind == "items" { return "{text_of(g.copy(), "server")} · {text_of(g, "tool")}" }
+    if kind == "url" { return text_of(g, "url") }
+    return "github.com/{text_of(g, "repo")}"
+}
+
+fn default_query(g: Json) -> String {
+    return String(if str_at(g, "mailbox") == some(String("outlook")) { "unread in Inbox" } else { "is:unread in:inbox" })
+}
+
+// The gate in a few words, as gate_words gives a command's: "its ready-made
+// gate for new mail (Gmail · is:unread in:inbox)".
+pub fn words(g: Json) -> String {
+    return "its ready-made gate for {wakes_for(g.copy())} ({detail(g)})"
+}
+
+// --- Calls ---
+
+// The calls that read mail, in the order to try them: the tool itself where
+// the server has it, or through Composio's COMPOSIO_MULTI_EXECUTE_TOOL. Each
+// a tool's name and its arguments.
+pub fn mail_calls(g: Json) -> List<(String, Json)> {
+    let outlook = str_at(g.copy(), "mailbox") == some(String("outlook"))
+    let query = text_of(g.copy(), "query")
+    var slug = String("GMAIL_FETCH_EMAILS")
+    var args = Obj.new()
+    if outlook {
+        slug = String("OUTLOOK_LIST_MESSAGES")
+        args = args.s("folder", String("inbox")).i("top", ITEMS_MOST)
+        if query.len() > 0 { args = args.s("search", query) } else { args = args.b("is_read", false) }
+    } else {
+        args = args.s("query", if query.len() > 0 { query } else { default_query(g.copy()) }).i("max_results", ITEMS_MOST).b("verbose", false).b("include_payload", false)
+    }
+    let given = args.done()
+    var one = Obj.new().s("tool_slug", slug.copy()).j("arguments", given.copy())
+    let account = text_of(g, "account")
+    if account.len() > 0 { one = one.s("account", account) }
+    let multi = Obj.new().j("tools", Json.Array([one.done()])).b("sync_response_to_workbench", false).done()
+    return [(slug, given), (String("COMPOSIO_MULTI_EXECUTE_TOOL"), multi)]
+}
+
+// The key that names each mail in what came back.
+pub fn mail_key(g: Json) -> String {
+    return String(if str_at(g, "mailbox") == some(String("outlook")) { "id" } else { "messageId" })
+}
+
+// The address a github gate reads: the repository's newest open issues,
+// which GitHub lists with its pull requests.
+pub fn github_url(g: Json) -> String {
+    return "https://api.github.com/repos/{text_of(g, "repo")}/issues?state=open&sort=created&direction=desc&per_page={ITEMS_MOST}"
+}
+
+// Whether an item of GitHub's list is one a github gate looks at.
+pub fn github_wants(g: Json, item: Json) -> bool {
+    let pr = at(item, "pull_request") != Json.Null
+    let what = text_of(g, "what")
+    if what == "issues" { return not pr }
+    if what == "prs" { return pr }
+    return true
+}
+
+// --- What came back ---
+
+// A tool's text that's JSON, as JSON; anything else as it was.
+fn unwrapped(j: Json) -> Json {
+    if let Json.Str(s) = j.copy() {
+        let t = s.trim()
+        if t.starts_with("\{") or t.starts_with("[") {
+            match parse(t.copy()) {
+                ok(v) => return v,
+                err(_) => return j.copy(),
+            }
+        }
+    }
+    return j.copy()
+}
+
+const ID_KEYS: str = "messageId id guid number node_id url link"
+
+// How many of `list` are objects with `key`.
+fn with_key(list: List<Json>, key: String) -> usize {
+    var n: usize = 0
+    for item in list {
+        if unwrapped(item).get(key.copy()) != none { n += 1 }
+    }
+    return n
+}
+
+// The longest list in `j`, however deep, of objects with `key` (or with the
+// first of ID_KEYS most of them have, when `key` is ""), and that key.
+fn longest(j: Json, key: String) -> (List<Json>, String) {
+    var best = List<Json>()
+    var best_key = key.copy()
+    var best_n: usize = 0
+    let v = unwrapped(j)
+    match v {
+        Json.Array(list) => {
+            var keys = List<String>()
+            if key.len() > 0 { keys.push(key.copy()) } else { keys = ID_KEYS.split(" ") }
+            for k in keys {
+                let n = with_key(list.copy(), k.copy())
+                if n > best_n {
+                    best_n = n
+                    best_key = k.copy()
+                }
+            }
+            if best_n > 0 {
+                for item in list.copy() {
+                    let it = unwrapped(item)
+                    if it.get(best_key.copy()) != none { best.push(it) }
+                }
+            }
+            for item in list {
+                let (inner, k) = longest(item, key.copy())
+                if inner.len() > best.len() {
+                    best = inner
+                    best_key = k
+                }
+            }
+        },
+        Json.Object(m) => {
+            for (_, item) in m {
+                let (inner, k) = longest(item.copy(), key.copy())
+                if inner.len() > best.len() {
+                    best = inner
+                    best_key = k
+                }
+            }
+        },
+        _ => {},
+    }
+    return (best, best_key)
+}
+
+// What `path` names in `j`: keys and list indexes by dots, as
+// `data.messages` or `.data.results[0].items[]`.
+fn follow(j: Json, path: String) -> Json {
+    var here = unwrapped(j)
+    let clean = path.trim().replace("[]", "").replace("[", ".").replace("]", "")
+    for part in clean.split(".") {
+        if part.len() == 0 { continue }
+        let next = match here.copy() {
+            Json.Array(list) => {
+                let k = i64.parse(part.copy()) ?? -1
+                if k >= 0 and usize.wrap(k) < list.len() { list[usize.wrap(k)].copy() } else { Json.Null }
+            },
+            _ => here.get(part.copy()) ?? Json.Null,
+        }
+        here = unwrapped(next)
+    }
+    return here
+}
+
+// The items in what a tool gave, and the key that names each: at `path` when
+// it's given, or else the longest list of objects with `key` (or with an id
+// of a kind ID_KEYS has).
+pub fn items_in(j: Json, path: String, key: String) -> (List<Json>, String) {
+    let from = if path.trim().len() > 0 { follow(j, path) } else { j.copy() }
+    return longest(from, key)
+}
+
+// An item's id, as text.
+pub fn id_of(item: Json, key: String) -> String {
+    let v = item.get(key) ?? Json.Null
+    if let Json.Str(s) = v.copy() { return s.copy() }
+    return "{v}"
+}
+
+fn cut(text: String, most: usize) -> String {
+    let one = text.replace("\r", " ").replace("\n", " ").trim().copy()
+    if one.len() <= most { return one }
+    var out = String()
+    for r in one.runes() {
+        if out.len() >= most { break }
+        out.push(r)
+    }
+    out.push_str("…")
+    return out
+}
+
+fn first_text(item: Json, keys: List<str>) -> String {
+    for k in keys {
+        let v = at(item.copy(), k)
+        if let Json.Str(s) = v.copy() {
+            if s.trim().len() > 0 { return s.trim().copy() }
+        }
+        // Outlook's from is {emailAddress: {name, address}}, GitHub's user {login}.
+        let name = str_at(at(v.copy(), "emailAddress"), "address") ?? str_at(v, "login") ?? String()
+        if name.len() > 0 { return name }
+    }
+    return String()
+}
+
+// An item in one line, for its agent: what it's called, from whom, and its id.
+pub fn line_of(item: Json, key: String) -> String {
+    let id = id_of(item.copy(), key.copy())
+    let title = first_text(item.copy(), ["subject", "title", "name"])
+    if title.len() == 0 { return "- {cut("{item}", LINE_MOST)}" }
+    let from = first_text(item.copy(), ["sender", "from", "author", "user"])
+    let preview = first_text(item.copy(), ["preview", "snippet", "bodyPreview", "messageText"])
+    var line = if key == "number" { "- #{id} {cut(title, 150)}" } else { "- {cut(title, 150)}" }
+    if from.len() > 0 { line.push_str(" · from {cut(from, 80)}") }
+    if preview.len() > 0 { line.push_str(" · {cut(preview, 120)}") }
+    if key != "number" { line.push_str(" · {key} {id}") }
+    if let link = str_at(item, "html_url") { line.push_str(" · {link}") }
+    return line
+}
+
+// --- Feeds and pages ---
+
+fn rx(pattern: String) -> Regex? {
+    return match Regex.new(pattern) {
+        ok(r) => some(r),
+        err(_) => none,
+    }
+}
+
+fn tag_text(block: String, tag: str) -> String {
+    var re = rx("(?is)<{tag}(?:\\s[^>]*)?>(.*?)</{tag}>") else return String()
+    let c = re.captures(block.copy()) else return String()
+    var s = (c.get(1) ?? String()).trim().copy()
+    if s.starts_with("<![CDATA[") and s.ends_with("]]>") { s = s[9..s.len() - 3].trim().copy() }
+    return s
+}
+
+// The entries of an RSS or Atom feed, each its id and its line, or none when
+// `text` isn't a feed.
+pub fn feed_items(text: String) -> List<(String, String)>? {
+    let head = if text.len() > 1000 { text[..1000].to_lower_root() } else { text.to_lower_root() }
+    if not (head.contains("<rss") or head.contains("<feed") or head.contains("<rdf:rdf")) { return none }
+    var out = List<(String, String)>()
+    var re = rx(String(#"(?is)<(item|entry)(?:\s[^>]*)?>.*?</(item|entry)>"#)) else return some(out)
+    var href = rx(String(#"(?is)<link[^>]*href="([^"]+)""#)) else return some(out)
+    for m in re.find_all(text) {
+        let block = m.text.copy()
+        var link = tag_text(block.copy(), "link")
+        if link.len() == 0 {
+            if let c = href.captures(block.copy()) { link = c.get(1) ?? String() }
+        }
+        var id = tag_text(block.copy(), "guid")
+        if id.len() == 0 { id = tag_text(block.copy(), "id") }
+        if id.len() == 0 { id = link.copy() }
+        let title = tag_text(block, "title")
+        if id.len() == 0 and title.len() == 0 { continue }
+        let key = if id.len() > 0 { id } else { title.copy() }
+        out.push((key, "- {cut(title, 150)}{if link.len() > 0 { " · " } else { "" }}{link}"))
+        if i64.wrap(out.len()) >= ITEMS_MOST { break }
+    }
+    return some(out)
+}
+
+// A page's words, without its markup, scripts and styles, so a change to
+// what it shows changes them and a change to its scripts doesn't.
+pub fn page_text(html: String) -> String {
+    var t = html.copy()
+    for p in [#"(?is)<script[^>]*>.*?</script>"#, #"(?is)<style[^>]*>.*?</style>"#, #"(?s)<!--.*?-->"#, #"<[^>]+>"#] {
+        if let found = rx(String(p)) {
+            var re = found
+            t = re.replace_all(t, String(" "))
+        }
+    }
+    if let found = rx(String(#"\s+"#)) {
+        var space = found
+        t = space.replace_all(t, String(" "))
+    }
+    return t.trim().copy()
+}
+
+// What of a page a url gate watches: what `find` matches in it, each on a
+// line, or its words.
+pub fn watched(html: String, find: String) -> String {
+    let text = page_text(html)
+    if find.len() == 0 { return text }
+    var re = rx(find) else return text
+    var found = List<String>()
+    for m in re.find_all(text) { found.push(m.text.copy()) }
+    return found.join("\n")
+}
+
+// --- Deciding ---
+
+// What's kept of an id: a short hash, so long ones (Outlook's) fit.
+pub fn mark(id: String) -> String {
+    return bytes.hex(sha256(id.to_bytes()))[..16].copy()
+}
+
+// What a check decided: what it prints (nothing for a quiet run), and what it
+// keeps as SEEN_KEY.
+pub struct Decided {
+    pub out: String
+    pub keep: String
+}
+
+// What a gate that lists things decides, from what it `found` now (each its
+// id and line), what it kept last time (`seen`, its marks a line each, ""
+// before its first check) and how it wakes (`wake`: new, any or changed).
+// `what` names them for its agent ("emails in Gmail (is:unread in:inbox)").
+// Its first check counts everything as new for mail, which is what's
+// waiting, and as seen for the rest, so a feed or a repository doesn't wake
+// its agent with its whole past.
+pub fn decide(found: List<(String, String)>, seen: String, wake: String, first_new: bool, what: String) -> Decided {
+    let had = seen.trim().len() > 0
+    let before = seen.split("\n")
+    var marks = List<String>()
+    var fresh = List<String>()
+    for (id, line) in found.copy() {
+        let m = mark(id)
+        if not had and not first_new {
+            marks.push(m)
+            continue
+        }
+        if not before.any(|b| b == m) { fresh.push(line.copy()) }
+        marks.push(m)
+    }
+    // What it saw now first, then what it saw before, up to SEEN_MOST.
+    var keep = marks.copy()
+    for b in before {
+        if keep.len() >= SEEN_MOST { break }
+        if b.len() > 0 and not keep.contains(b.copy()) { keep.push(b.copy()) }
+    }
+    // A list that was empty is kept as "-", so its first check is over.
+    let kept = if keep.len() == 0 { String("-") } else { keep.join("\n") }
+    if wake == "changed" {
+        var now = marks.copy()
+        now.sort()
+        var then = List<String>()
+        for b in before {
+            if b.len() > 0 and b != "-" { then.push(b.copy()) }
+        }
+        then.sort()
+        let changed = had and now != then
+        if not changed { return Decided { out: String(), keep: marks_or_dash(marks) } }
+        var lines = List<String>()
+        for (_, line) in found { lines.push(line.copy()) }
+        return Decided { out: "The list of {what} changed. It has {lines.len()} now:\n{lines.join("\n")}", keep: marks_or_dash(marks) }
+    }
+    if wake == "any" {
+        if found.len() == 0 { return Decided { out: String(), keep: kept } }
+        var lines = List<String>()
+        for (_, line) in found { lines.push(line.copy()) }
+        return Decided { out: "{counted(i64.wrap(lines.len()), what.copy())}, {fresh.len()} of them new since the last check:\n{lines.join("\n")}", keep: kept }
+    }
+    if fresh.len() == 0 { return Decided { out: String(), keep: kept } }
+    return Decided { out: "{counted_new(i64.wrap(fresh.len()), what.copy())} since the last check:\n{fresh.join("\n")}", keep: kept }
+}
+
+fn marks_or_dash(marks: List<String>) -> String {
+    if marks.len() == 0 { return String("-") }
+    return marks.join("\n")
+}
+
+// What a url gate that isn't a feed decides: whether what it watches changed
+// since the last check, by its hash; its first check only keeps it.
+pub fn decide_page(address: String, now: String, seen: String) -> Decided {
+    let m = mark(now.copy())
+    if seen.trim().len() == 0 or seen.trim() == m { return Decided { out: String(), keep: m } }
+    return Decided { out: "The page {address} changed since the last check. What it shows now:\n{cut_lines(now, 3000)}", keep: m }
+}
+
+fn cut_lines(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var out = String()
+    for r in text.runes() {
+        if out.len() >= most { break }
+        out.push(r)
+    }
+    out.push_str("…")
+    return out
+}
+
+// --- Tool calls that only read ---
+
+const READ_VERBS: str = "FETCH LIST GET SEARCH FIND QUERY READ COUNT CHECK RETRIEVE LOOKUP DESCRIBE"
+const WRITE_VERBS: str = "SEND CREATE DELETE ADD REMOVE UPDATE MODIFY MOVE TRASH REPLY FORWARD POST PATCH PUT INSERT ARCHIVE MARK SET APPLY UPLOAD EXECUTE RUN STAR UNSTAR LABEL UNLABEL DRAFT MERGE CLOSE OPEN INVITE CANCEL"
+
+// Whether a Composio tool, by its slug (GMAIL_FETCH_EMAILS), only reads: the
+// first word after its app's that's a verb says so, a verb that reads.
+pub fn slug_reads(slug: String) -> bool {
+    let parts = slug.split("_")
+    if parts.len() < 2 { return false }
+    let reads = READ_VERBS.split(" ")
+    let writes = WRITE_VERBS.split(" ")
+    for w in parts[1..].copy() {
+        if writes.contains(w.copy()) { return false }
+        if reads.contains(w.copy()) { return true }
+    }
+    return false
+}
+
+// Whether a call only reads, though its tool isn't marked so: one of
+// Composio's by a slug that reads, or COMPOSIO_MULTI_EXECUTE_TOOL running
+// only such tools. A routine's test run may make these.
+pub fn reads_by_name(tool: String, args: Json) -> bool {
+    if tool == "COMPOSIO_MULTI_EXECUTE_TOOL" {
+        let Json.Array(tools) = at(args, "tools") else return false
+        if tools.len() == 0 { return false }
+        for t in tools {
+            if not slug_reads(str_at(t, "tool_slug") ?? String()) { return false }
+        }
+        return true
+    }
+    if tool.starts_with("COMPOSIO_") { return false }
+    if tool != tool.to_upper_root() { return false }
+    return slug_reads(tool)
+}
+
+@test
+fn a_ready_made_gate_is_read_and_kept() {
+    let (mail, why) = read(parse(String(#"{"kind":"mail","server":"composio"}"#))!, 60)
+    assert(why == "" and "{mail}" == #"{"kind":"mail","server":"composio","mailbox":"gmail","wake":"new","timeout":60}"#, "{mail} {why}")
+    assert(words(mail.copy()) == "its ready-made gate for new mail (Gmail · is:unread in:inbox)")
+    let (_, no_server) = read(parse(String(#"{"kind":"mail"}"#))!, 60)
+    assert(no_server.contains("server"))
+    let (_, bad_kind) = read(parse(String(#"{"kind":"weather"}"#))!, 60)
+    assert(bad_kind.contains("mail, items, url or github"))
+    let (gh, _) = read(parse(String(#"{"kind":"github","repo":"aaen-studios/loom","what":"prs"}"#))!, 30)
+    assert(detail(gh.copy()) == "github.com/aaen-studios/loom" and wakes_for(gh) == "new pull requests")
+    let (_, bad_repo) = read(parse(String(#"{"kind":"github","repo":"loom"}"#))!, 30)
+    assert(bad_repo.contains("owner/name"))
+    let (_, bad_find) = read(parse(String(#"{"kind":"url","url":"https://example.com","find":"("}"#))!, 30)
+    assert(bad_find.contains("regular expression"))
+}
+
+@test
+fn mail_is_read_through_the_tool_or_composio() {
+    let (g, _) = read(parse(String(#"{"kind":"mail","server":"composio","account":"gmail_work"}"#))!, 60)
+    let calls = mail_calls(g.copy())
+    assert(calls[0].0 == "GMAIL_FETCH_EMAILS" and "{calls[0].1}" == #"{"query":"is:unread in:inbox","max_results":25,"verbose":false,"include_payload":false}"#)
+    assert(calls[1].0 == "COMPOSIO_MULTI_EXECUTE_TOOL" and "{calls[1].1}".contains(#""tool_slug":"GMAIL_FETCH_EMAILS""#) and "{calls[1].1}".contains(#""account":"gmail_work""#))
+    let (o, _) = read(parse(String(#"{"kind":"mail","server":"composio","mailbox":"outlook"}"#))!, 60)
+    let oc = mail_calls(o.copy())
+    assert(oc[0].0 == "OUTLOOK_LIST_MESSAGES" and "{oc[0].1}" == #"{"folder":"inbox","top":25,"is_read":false}"# and mail_key(o) == "id")
+}
+
+@test
+fn finds_the_items_however_deep() {
+    // Composio's answer: its data as JSON in text, the messages a list in it.
+    let answer = Json.Str(String(#"{"successful":true,"data":{"results":[{"response":{"data":{"messages":[{"messageId":"m1","subject":"Faktura","sender":"a@b.no","preview":"Hei"},{"messageId":"m2","subject":"Møte","sender":"c@d.no"}],"resultSizeEstimate":2}}}]}}"#))
+    let (items, key) = items_in(answer.copy(), String(), String())
+    assert(items.len() == 2 and key == "messageId", "{items.len()} {key}")
+    assert(line_of(items[0].copy(), key.copy()) == "- Faktura · from a@b.no · Hei · messageId m1")
+    let (by_path, _) = items_in(answer, String("data.results[0].response.data.messages[]"), String("messageId"))
+    assert(by_path.len() == 2)
+    let issues = parse(String(#"[{"number":7,"title":"Crash","user":{"login":"kim"},"html_url":"https://github.com/a/b/issues/7"},{"number":8,"title":"Docs","pull_request":{}}]"#))!
+    let (gi, gk) = items_in(issues, String(), String())
+    assert(gk == "messageId" or gk == "number" or gk == "id", gk)
+    assert(gi.len() == 2 and line_of(gi[0].copy(), String("number")) == "- #7 Crash · from kim · https://github.com/a/b/issues/7")
+}
+
+@test
+fn wakes_only_for_what_it_hasnt_seen() {
+    let found: List<(String, String)> = [(String("m1"), String("- A")), (String("m2"), String("- B"))]
+    // Mail's first check wakes for what's waiting.
+    let first = decide(found.copy(), String(), String("new"), true, String("emails in Gmail"))
+    assert(first.out.starts_with("2 new emails in Gmail since the last check:\n- A\n- B"), first.out)
+    // The next, with nothing new, is quiet.
+    let again = decide(found.copy(), first.keep.copy(), String("new"), true, String("emails"))
+    assert(again.out == "" and again.keep == first.keep)
+    let more: List<(String, String)> = [(String("m3"), String("- C")), (String("m1"), String("- A"))]
+    let third = decide(more, again.keep.copy(), String("new"), true, String("emails"))
+    assert(third.out == "1 new email since the last check:\n- C" and third.keep.split("\n").len() == 3, third.out)
+    // A feed's first check only keeps what's there.
+    let feed = decide(found.copy(), String(), String("new"), false, String("entries"))
+    assert(feed.out == "" and feed.keep.split("\n").len() == 2)
+    // An empty inbox ends its first check too.
+    let none_yet = decide(List<(String, String)>(), String(), String("new"), true, String("emails"))
+    assert(none_yet.out == "" and none_yet.keep == "-")
+    let any = decide(found.copy(), first.keep.copy(), String("any"), true, String("emails"))
+    assert(any.out.starts_with("2 emails, 0 of them new"), any.out)
+    let changed = decide(found.copy(), mark(String("m1")), String("changed"), false, String("items"))
+    assert(changed.out.starts_with("The list of items changed. It has 2 now:"), changed.out)
+    let same = decide(found, changed.keep.copy(), String("changed"), false, String("items"))
+    assert(same.out == "")
+}
+
+@test
+fn reads_feeds_and_pages() {
+    let rss = String(#"<?xml version="1.0"?><rss><channel><title>Blog</title><item><title><![CDATA[Hello]]></title><link>https://x.no/1</link><guid>g1</guid></item><item><title>Two</title><link>https://x.no/2</link></item></channel></rss>"#)
+    let items = feed_items(rss)!
+    assert(items.len() == 2 and items[0].0 == "g1" and items[0].1 == "- Hello · https://x.no/1" and items[1].0 == "https://x.no/2")
+    let atom = String(#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:1</id><title>A</title><link href="https://x.no/a"/></entry></feed>"#)
+    assert(feed_items(atom)![0].1 == "- A · https://x.no/a")
+    assert(feed_items(String("<html><body>hi</body></html>")) == none)
+    assert(page_text(String("<html><script>var t=1</script><p>Price: <b>120</b> kr</p></html>")) == "Price: 120 kr")
+    assert(watched(String("<p>Price: 120 kr</p><p>Stock: 3</p>"), String(#"Price: \d+"#)) == "Price: 120")
+    let first = decide_page(String("https://x.no"), String("a"), String())
+    assert(first.out == "")
+    let changed = decide_page(String("https://x.no"), String("b"), first.keep.copy())
+    assert(changed.out.starts_with("The page https://x.no changed"))
+    assert(decide_page(String("https://x.no"), String("a"), first.keep).out == "")
+}
+
+@test
+fn knows_composio_calls_that_only_read() {
+    assert(slug_reads(String("GMAIL_FETCH_EMAILS")) and slug_reads(String("OUTLOOK_LIST_MESSAGES")) and slug_reads(String("GITHUB_GET_A_REPOSITORY")))
+    assert(not slug_reads(String("GMAIL_SEND_EMAIL")) and not slug_reads(String("GMAIL_ADD_LABEL_TO_EMAIL")) and not slug_reads(String("OUTLOOK_BATCH_MOVE_MESSAGES")) and not slug_reads(String("GMAIL")))
+    let reading = parse(String(#"{"tools":[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{}},{"tool_slug":"GMAIL_LIST_LABELS","arguments":{}}]}"#))!
+    assert(reads_by_name(String("COMPOSIO_MULTI_EXECUTE_TOOL"), reading))
+    let mixed = parse(String(#"{"tools":[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{}},{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{}}]}"#))!
+    assert(not reads_by_name(String("COMPOSIO_MULTI_EXECUTE_TOOL"), mixed))
+    assert(not reads_by_name(String("COMPOSIO_REMOTE_BASH_TOOL"), Json.Null) and not reads_by_name(String("list_issues"), Json.Null) and reads_by_name(String("GMAIL_FETCH_EMAILS"), Json.Null))
+}
+
+// "2 emails (…)", or "1 email (…)": `what` is plural, its first word made one.
+fn counted(n: i64, what: String) -> String {
+    if n != 1 { return "{n} {what}" }
+    return "1 {one_of_them(what)}"
+}
+
+// "2 new emails", "1 new email".
+fn counted_new(n: i64, what: String) -> String {
+    if n != 1 { return "{n} new {what}" }
+    return "1 new {one_of_them(what)}"
+}
+
+fn one_of_them(what: String) -> String {
+    let both = what.replace(" and pull requests", " or pull request")
+    let space = both.find(" ") ?? both.len()
+    let first = both[..space].copy()
+    let rest = both[space..].copy()
+    if first.ends_with("ies") { return "{first[..first.len() - 3]}y{rest}" }
+    if first.ends_with("s") { return "{first[..first.len() - 1]}{rest}" }
+    return both
+}
+
+@test
+fn says_one_as_one() {
+    assert(counted_new(1, String("emails (Gmail · is:unread)")) == "1 new email (Gmail · is:unread)")
+    assert(counted_new(1, String("entries in https://x.no")) == "1 new entry in https://x.no")
+    assert(counted_new(1, String("issues and pull requests in a/b")) == "1 new issue or pull request in a/b")
+    assert(counted(3, String("emails")) == "3 emails")
+}

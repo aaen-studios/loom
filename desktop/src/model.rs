@@ -14,6 +14,7 @@ pub mod attached;
 pub mod context;
 pub mod draft_card;
 pub mod drafts;
+pub mod gates;
 pub mod header;
 pub mod live;
 pub mod logins;
@@ -23,6 +24,7 @@ pub mod pools;
 mod popover;
 pub mod popup;
 mod rooms;
+pub mod routine_card;
 pub mod routine_off;
 pub mod run_failed;
 pub mod spool_card;
@@ -1429,6 +1431,10 @@ pub struct Routine {
     pub effort: String,
     /// What its runs cost over the last week.
     pub cost: RoutineCost,
+    /// Its gate, when it's a ready-made one (`model/gates.rs`).
+    pub ready: Option<gates::ReadyGate>,
+    /// What it will cost, as the instance works it out.
+    pub estimate: gates::Estimate,
 }
 
 /// What a routine's runs cost over the last week (protocol.md, `routine.list`): tokens a
@@ -1444,6 +1450,9 @@ pub struct RoutineCost {
     /// What its script saves, in words: "80% of runs used no tokens · 1.2M tokens saved
     /// by its script". Empty before it has run.
     pub saves: String,
+    /// Its last week in a line, for under its history: "Last 7 days, a day: 71 checks ·
+    /// 68 quiet · 3 woke Assistant · 38k tokens". Empty before it has run.
+    pub history: String,
 }
 
 impl RoutineCost {
@@ -1456,6 +1465,7 @@ impl RoutineCost {
             quiet: n("quiet"),
             wasted: v.get("wasted").and_then(Value::as_bool).unwrap_or(false),
             saves: v.get("saves").map(|x| s(x, "said")).unwrap_or_default(),
+            history: s(v, "history"),
         }
     }
 
@@ -1756,6 +1766,8 @@ impl Routine {
             model: s(r, "model"),
             effort: s(r, "effort"),
             cost: RoutineCost::of(r.get("cost").unwrap_or(&Value::Null)),
+            ready: r.get("gate").and_then(gates::ReadyGate::of),
+            estimate: gates::Estimate::of(r.get("estimate").unwrap_or(&Value::Null)),
         }
     }
 }
@@ -1977,6 +1989,8 @@ pub struct RoutineForm {
     pub gate: String,
     pub calx: String,
     pub gate_seconds: i64,
+    /// Its ready-made gate, when Ready-made is picked: it, not `gate` or `calx`.
+    pub ready: Option<gates::ReadyGate>,
     /// Whether it runs its script only, never waking its agent.
     pub script_only: bool,
     /// Its runs' model and effort, values its agent's program takes; empty for its
@@ -1988,6 +2002,9 @@ pub struct RoutineForm {
 impl RoutineForm {
     /// Its gate as `routine.put` and `routine.test` take it, or null for none.
     pub fn gate_json(&self) -> Value {
+        if let Some(ready) = &self.ready {
+            return ready.to_json(self.gate_seconds);
+        }
         let (key, text) = match self.calx.trim() {
             "" => ("command", self.gate.trim()),
             _ => ("calx", self.calx.as_str()),
@@ -2687,6 +2704,8 @@ pub enum CardBody {
     VoiceSetup(Box<voice::Card>),
     /// A turn that failed (loom's own card, at the end of its reply; `model/run_failed.rs`).
     RunFailed(Box<run_failed::Failed>),
+    /// A routine an agent made or changed (loom's own card; `model/routine_card.rs`).
+    Routine(Box<routine_card::Card>),
 }
 
 /// A field the person fills in on a card: what it's for, whether it's hidden as it's
@@ -2859,6 +2878,7 @@ impl Card {
                 tools: strings(v.get("tools")),
             },
             "routine_off" => routine_off::body_of(v),
+            "routine" => routine_card::body_of(v),
             "model_fallback" => model_fallback::body_of(v),
             "run_failed" => run_failed::body_of(v),
             "member_backup" => member_backup::body_of(v),
@@ -7041,6 +7061,9 @@ pub struct Model {
     /// Turn on, on the cards routines leave when they turn off on their own
     /// (`model/routine_off.rs`).
     routine_off: routine_off::Turning,
+    /// Details and Test the gate on the cards agents' routines leave in their replies
+    /// (`model/routine_card.rs`).
+    routine_cards: routine_card::Cards,
     /// Switch back and New chat, on the cards of chats on a fallback model
     /// (`model/model_fallback.rs`).
     fallback_ui: model_fallback::Pending,
@@ -7073,6 +7096,8 @@ pub struct Model {
     /// schedule that was asked about, and the ask, so a late answer to an older one is
     /// dropped.
     pub schedule_next: Vec<i64>,
+    /// What the routine in the form would cost, as `routine.next` answers it.
+    pub schedule_estimate: gates::Estimate,
     schedule_next_for: Value,
     schedule_next_id: String,
     /// When each routine runs in the week on the Routines page (`routine.calendar`): its
@@ -9181,6 +9206,10 @@ impl Model {
         if self.take_routine_on_answer(&id, f) {
             return;
         }
+        // Test the gate, on a routine's card (src/model/routine_card.rs).
+        if self.take_routine_card_answer(&id, f) {
+            return;
+        }
         // Switch back or New chat, on a chat's fallback card (src/model/model_fallback.rs).
         if self.take_fallback_answer(&id, f) {
             return;
@@ -9927,6 +9956,8 @@ impl Model {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(Value::as_i64).collect())
                     .unwrap_or_default();
+                self.schedule_estimate =
+                    gates::Estimate::of(f.pointer("/value/estimate").unwrap_or(&Value::Null));
             }
         } else if id.starts_with("app.calendar_routines") {
             if id == self.routine_week_id {
@@ -10578,6 +10609,7 @@ impl Model {
         }
         self.line_cards(&mut out);
         self.routine_off_cards(&mut out);
+        self.routine_cards(&mut out);
         self.fallback_cards(&mut out);
         self.failed_cards(&mut out);
         self.member_backup_cards(&mut out);
@@ -12633,20 +12665,36 @@ impl Model {
     }
 
     /// Asks when `schedule` (as `routine.put` takes it) would run next, for the routine
-    /// form's "Next", unless that's what it last asked. Null forgets it.
-    pub fn ask_schedule_next(&mut self, schedule: &Value) -> Option<Value> {
-        if *schedule == self.schedule_next_for {
+    /// form's "Next", and what it would cost with the form's gate, agent and Script
+    /// only, unless that's what it last asked. A null schedule forgets them.
+    pub fn ask_schedule_next(
+        &mut self,
+        schedule: &Value,
+        gate: &Value,
+        agent: &str,
+        script_only: bool,
+    ) -> Option<Value> {
+        let mut args = json!({"schedule": schedule, "gate": gate, "script_only": script_only});
+        if !agent.is_empty() {
+            args["agent"] = json!(agent);
+        }
+        if args == self.schedule_next_for {
             return None;
         }
-        self.schedule_next_for = schedule.clone();
-        self.schedule_next.clear();
+        // Only the cost changed: the times stay while it's asked again.
+        if self.schedule_next_for.get("schedule") != Some(schedule) {
+            self.schedule_next.clear();
+        }
+        self.schedule_next_for = args.clone();
         if schedule.is_null() {
+            self.schedule_next.clear();
+            self.schedule_estimate = gates::Estimate::default();
             self.schedule_next_id.clear();
             return None;
         }
         let cmd = self.id("app.schedule_next");
         self.schedule_next_id = cmd.clone();
-        Some(json!({"t": "cmd", "id": cmd, "name": "routine.next", "args": {"schedule": schedule}}))
+        Some(json!({"t": "cmd", "id": cmd, "name": "routine.next", "args": args}))
     }
 
     /// Asks when each routine runs from `from` up to `to` (Unix ms), for the week on the
@@ -18220,24 +18268,95 @@ mod tests {
     }
 
     #[test]
+    fn a_ready_made_gate_is_read_saved_and_tested() {
+        let r = Routine::of(&json!({
+            "id": "rt_7", "name": "Sort the inbox", "agent": "a_1", "prompt": "Sort it.",
+            "gate": {"kind": "mail", "server": "composio", "mailbox": "gmail",
+                     "query": "is:unread in:inbox", "wake": "new", "timeout": 60},
+            "estimate": {"checks": 72, "gated": true, "when": "Every 15 min",
+                         "hours": "06:00–00:00, every day",
+                         "gate": "Wakes Assistant only for new mail",
+                         "detail": "Gmail · is:unread in:inbox",
+                         "said": "72 checks a day, no tokens · Assistant runs only for new mail",
+                         "warn": false},
+            "cost": {"runs": 71, "quiet": 68,
+                     "history": "Last 7 days, a day: 71 checks · 68 quiet · 3 woke Assistant · 38k tokens"}
+        }));
+        let ready = r.ready.clone().expect("a ready-made gate");
+        assert_eq!(
+            (
+                ready.kind.as_str(),
+                ready.server.as_str(),
+                ready.query.as_str()
+            ),
+            ("mail", "composio", "is:unread in:inbox")
+        );
+        assert_eq!(
+            (r.gate.as_str(), r.calx.as_str(), r.gate_seconds),
+            ("", "", 60)
+        );
+        assert_eq!(r.estimate.checks, 72);
+        assert!(r.estimate.gated && !r.estimate.warn);
+        assert_eq!(
+            r.cost.history,
+            "Last 7 days, a day: 71 checks · 68 quiet · 3 woke Assistant · 38k tokens"
+        );
+        // Saved and tested as the form has it, in place of a command.
+        let mut m = Model::new();
+        let form = RoutineForm {
+            id: "rt_7".into(),
+            agent: "a_1".into(),
+            gate: "ignored".into(),
+            gate_seconds: 60,
+            ready: Some(ready),
+            ..RoutineForm::default()
+        };
+        let gate = json!({"kind": "mail", "server": "composio", "mailbox": "gmail",
+                          "query": "is:unread in:inbox", "wake": "new", "timeout": 60});
+        assert_eq!(m.save_routine(&form)["args"]["gate"], gate);
+        assert_eq!(m.test_routine(&form)["args"]["gate"], gate);
+        // A routine with a command has none.
+        assert_eq!(
+            Routine::of(&json!({"id": "rt_8", "gate": {"command": "true"}})).ready,
+            None
+        );
+    }
+
+    #[test]
     fn the_routine_form_asks_when_it_runs_and_the_week_follows_the_routines() {
         let mut m = Model::new();
         let schedule = json!({"times": ["08:00"]});
-        let ask = m.ask_schedule_next(&schedule).expect("asks");
+        let ask = m
+            .ask_schedule_next(&schedule, &Value::Null, "a_1", false)
+            .expect("asks");
         assert_eq!(ask["name"], "routine.next");
+        assert_eq!(
+            ask["args"],
+            json!({"schedule": schedule, "gate": null, "agent": "a_1", "script_only": false})
+        );
         assert!(
-            m.ask_schedule_next(&schedule).is_none(),
+            m.ask_schedule_next(&schedule, &Value::Null, "a_1", false)
+                .is_none(),
             "the same schedule isn't asked about twice"
         );
         let later = m
-            .ask_schedule_next(&json!({"times": ["09:00"]}))
+            .ask_schedule_next(&json!({"times": ["09:00"]}), &Value::Null, "a_1", false)
             .expect("a change asks again");
         // The answer to the first ask comes late, and is dropped.
         m.take(&json!({"t": "result", "id": ask["id"], "ok": true, "value": {"next": [1, 2, 3]}}));
         assert!(m.schedule_next.is_empty());
         m.take(
-            &json!({"t": "result", "id": later["id"], "ok": true, "value": {"next": [4, 5, 6]}}),
+            &json!({"t": "result", "id": later["id"], "ok": true, "value": {"next": [4, 5, 6],
+                    "estimate": {"checks": 1, "gated": false, "when": "08:00", "said": "1 turns a day"}}}),
         );
+        assert_eq!(m.schedule_next, vec![4, 5, 6]);
+        assert_eq!(m.schedule_estimate.said, "1 turns a day");
+        // A gate picked asks what it would cost then, and the times stay meanwhile.
+        let gate = json!({"kind": "mail", "server": "composio", "mailbox": "gmail", "wake": "new"});
+        let gated = m
+            .ask_schedule_next(&json!({"times": ["09:00"]}), &gate, "a_1", false)
+            .expect("a gate asks again");
+        assert_eq!(gated["args"]["gate"], gate);
         assert_eq!(m.schedule_next, vec![4, 5, 6]);
         let week = m.load_routine_week(100, 200);
         assert_eq!(week["args"], json!({"from": 100, "to": 200}));

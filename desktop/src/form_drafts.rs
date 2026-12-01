@@ -125,6 +125,8 @@ impl Loom {
                     gate: text(&ui.gate_in),
                     calx: area(&ui.calx_in),
                     use_calx: ui.use_calx,
+                    use_ready: ui.use_ready,
+                    ready: ui.ready_now(cx),
                     gate_seconds: text(&ui.gate_seconds_in),
                     script_only: ui.script_only,
                     model: ui.model.clone(),
@@ -189,11 +191,20 @@ impl Loom {
                     window,
                     cx,
                 );
+                let r = &d.ready;
+                let ready = self.routine_ui.ready_fields();
+                for (state, value) in ready.iter().zip([
+                    &r.query, &r.tool, &r.args, &r.path, &r.url, &r.find, &r.repo,
+                ]) {
+                    put(state, value, window, cx);
+                }
                 let ui = &mut self.routine_ui;
+                ui.ready = d.ready;
                 ui.event = d.event;
                 ui.model = d.model;
                 ui.effort = d.effort;
                 ui.use_calx = d.use_calx;
+                ui.use_ready = d.use_ready;
                 ui.script_only = d.script_only;
                 ui.minutes = d.minutes;
                 ui.adding_time = false;

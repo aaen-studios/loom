@@ -68,6 +68,8 @@ mod mic_ui;
 mod model_fallback_view;
 #[path = "picked_ui.rs"]
 mod picked_ui;
+#[path = "routine_card_view.rs"]
+mod routine_card_view;
 #[path = "routine_off_view.rs"]
 mod routine_off_view;
 #[path = "routines.rs"]
@@ -23765,6 +23767,7 @@ fn card_view(
         CardBody::Draft(_) => draft_view::card(p, card, key, scale, this),
         CardBody::VoiceSetup(c) => voice_ui::setup_card(p, c, key, tint, scale, secrets, this),
         CardBody::RunFailed(f) => run_failed_view::card(p, &card.title, f, scale, this),
+        CardBody::Routine(c) => routine_card_view::card(p, card, c, key, tint, scale, this),
         _ => shown_card(p, card, tint, scale),
     }
 }
@@ -25132,6 +25135,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::SpoolConnect { .. }
         | CardBody::VoiceSetup(_)
         | CardBody::RunFailed(_)
+        | CardBody::Routine(_)
         | CardBody::Form { .. } => {}
     }
     // A table has columns to fit, and takes the reply's room.

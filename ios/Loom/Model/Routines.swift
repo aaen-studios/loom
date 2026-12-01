@@ -228,6 +228,9 @@ struct RoutineCost: Equatable, Sendable {
     /// What its script saves, in words, as the instance says it: "80% of runs used no
     /// tokens · 1.2M tokens saved by its script".
     var saves = ""
+    /// What it did a day, in words, for its History: "Last 7 days, a day: 71 checks · 68
+    /// quiet · 3 woke Assistant · 38k tokens". Empty before it has run.
+    var history = ""
 
     init() {}
 
@@ -238,6 +241,7 @@ struct RoutineCost: Equatable, Sendable {
         quiet = v["quiet"].int ?? 0
         wasted = v["wasted"].bool ?? false
         saves = v["saves"]["said"].text
+        history = v["history"].text
     }
 
     /// What it costs, for its page's head: "1.4M tokens a run · 5.4M a day · mostly
@@ -283,9 +287,11 @@ struct Routine: Equatable, Sendable, Identifiable {
     /// Where it posts: "chat", its agent's chat, or "thread", a thread of its own.
     var post: String
     var event: RoutineEvent?
-    /// Its gate's command or Calx script, and the seconds it may take. Both empty for none.
+    /// Its gate's command or Calx script, and the seconds it may take. Both empty for none,
+    /// and for a ready-made one (`ready`).
     var gate: String
     var calx: String
+    var ready: ReadyGate?
     var gateSeconds: Int
     /// Whether it runs its script only, never waking its agent.
     var scriptOnly: Bool
@@ -296,6 +302,8 @@ struct Routine: Equatable, Sendable, Identifiable {
     var model: String
     var effort: String
     var cost: RoutineCost
+    /// What it will cost, as the instance works it out.
+    var estimate: RoutineEstimate
 
     init(_ r: JSON) {
         id = r["id"].text
@@ -317,12 +325,14 @@ struct Routine: Equatable, Sendable, Identifiable {
         event = RoutineEvent(r["event"])
         gate = r["gate"]["command"].text
         calx = r["gate"]["calx"].text
+        ready = ReadyGate(r["gate"])
         gateSeconds = r["gate"]["timeout"].int ?? 0
         scriptOnly = r["script_only"].bool ?? false
         gateMaySaid = r["gate_may_said"].text
         model = r["model"].text
         effort = r["effort"].text
         cost = RoutineCost(r["cost"])
+        estimate = RoutineEstimate(r["estimate"])
     }
 }
 
@@ -390,9 +400,11 @@ struct RoutineDraft: Equatable, Sendable {
     var schedule = Schedule()
     var event = RoutineEvent()
     var gate = ""
-    /// Its Calx script, and whether that's what its page shows, in place of a command.
+    /// Its Calx script, and its ready-made gate.
     var calx = ""
-    var useCalx = false
+    var ready = ReadyGate()
+    /// Which script its page shows: "ready", "command" or "calx".
+    var scriptKind = "command"
     var gateSeconds = ""
     var scriptOnly = false
     var model = ""
@@ -423,9 +435,10 @@ struct RoutineDraft: Equatable, Sendable {
         event = r.event ?? RoutineEvent()
         gate = r.gate
         calx = r.calx
-        useCalx = !r.calx.isEmpty
+        if let g = r.ready { ready = g }
+        scriptKind = r.ready != nil ? "ready" : !r.calx.isEmpty ? "calx" : "command"
         scriptOnly = r.scriptOnly
-        gateSeconds = (r.gate.isEmpty && r.calx.isEmpty) || r.gateSeconds <= 0 ? "" : String(r.gateSeconds)
+        gateSeconds = (r.gate.isEmpty && r.calx.isEmpty && r.ready == nil) || r.gateSeconds <= 0 ? "" : String(r.gateSeconds)
         model = r.model
         effort = r.effort
         on = r.on
@@ -437,6 +450,22 @@ struct RoutineDraft: Equatable, Sendable {
         repeatKind = eventAlone ? "event" : r.schedule.repeatKind.isEmpty ? "webhook" : r.schedule.repeatKind
         // A schedule it doesn't have yet starts as a new routine's.
         if r.schedule.repeatKind.isEmpty { schedule = Schedule() }
+    }
+
+    /// Whether its page shows its Calx script, in place of a command.
+    var useCalx: Bool {
+        get { scriptKind == "calx" }
+        set { scriptKind = newValue ? "calx" : "command" }
+    }
+
+    /// Picks the Script's kind, Ready-made, Command or Calx: a ready-made gate picked for
+    /// the first time is new mail, through `server`, the person's first MCP server.
+    mutating func pick(script kind: String, server: @autoclosure () -> String) {
+        scriptKind = kind
+        if kind == "ready" && ready.kind.isEmpty {
+            ready.pick(kind: "mail")
+            if ready.server.isEmpty { ready.server = server() }
+        }
     }
 
     /// Whether it runs by its webhook alone, which "Webhook too" isn't asked for.
@@ -480,6 +509,7 @@ struct RoutineDraft: Equatable, Sendable {
         default: s.repeatKind = ""
         }
         guard let script = gateJSON else { return .missing("Write the seconds its script may take as a number.") }
+        if scriptKind == "ready", let why = ready.missing { return .missing(why) }
         var args: [String: JSON] = [
             "name": JSON(name.trimmingCharacters(in: .whitespaces)), "agent": JSON(agent), "prompt": JSON(prompt),
             "schedule": s.json, "notify": JSON(notify), "on": JSON(on), "catch_up": JSON(catchUp),
@@ -509,23 +539,34 @@ struct RoutineDraft: Equatable, Sendable {
 
 extension RoutineDraft {
     /// Its script as `routine.put` and `routine.test` take it: the one its page shows, a
-    /// command or a Calx script, null for none; nil for seconds that aren't a number.
+    /// ready-made gate, a command or a Calx script, null for none; nil for seconds that
+    /// aren't a number.
     var gateJSON: JSON? {
         let text = useCalx ? calx : gate.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .null }
+        if scriptKind == "ready" ? ready.kind.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .null }
         let seconds = gateSeconds.trimmingCharacters(in: .whitespaces)
-        var g: [String: JSON] = [useCalx ? "calx" : "command": JSON(text)]
+        var n = 0
         if !seconds.isEmpty {
-            guard let n = Int(seconds), n > 0 else { return nil }
-            g["timeout"] = JSON(n)
+            guard let s = Int(seconds), s > 0 else { return nil }
+            n = s
         }
+        if scriptKind == "ready" { return ready.json(seconds: n) }
+        var g: [String: JSON] = [useCalx ? "calx" : "command": JSON(text)]
+        if n > 0 { g["timeout"] = JSON(n) }
         return .object(g)
+    }
+
+    /// What `routine.next` is asked for the page's Next and what it will cost: its
+    /// schedule, gate, agent and whether it runs its script only.
+    var nextArgs: JSON {
+        ["schedule": scheduleJSON, "gate": gateJSON ?? .null, "agent": JSON(agent), "script_only": JSON(scriptOnly)]
     }
 
     /// `routine.test` for its script as the page has it, with `id` for the command.
     func test(id cmd: String) -> RoutineSave {
         if agent.isEmpty { return .missing("Pick the agent it runs.") }
         guard let script = gateJSON else { return .missing("Write the seconds its script may take as a number.") }
+        if scriptKind == "ready", let why = ready.missing { return .missing(why) }
         var args: [String: JSON] = ["gate": script, "agent": JSON(agent), "script_only": JSON(scriptOnly)]
         if !id.isEmpty { args["id"] = JSON(id) }
         return .frame(["t": "cmd", "id": JSON(cmd), "name": "routine.test", "args": .object(args)])
@@ -881,15 +922,24 @@ extension Model {
     /// Asks when `schedule` (as `routine.put` takes it) would run next, for its page's
     /// Next, unless that's what it last asked. Null forgets it.
     func askScheduleNext(_ schedule: JSON) -> JSON? {
-        if schedule == scheduleNextFor { return nil }
+        askNext(["schedule": schedule])
+    }
+
+    /// Asks `routine.next` with `args` (the page's `nextArgs`): when its schedule would run
+    /// next, and what it would cost, unless that's what it last asked.
+    func askNext(_ args: JSON) -> JSON? {
+        if args == scheduleNextArgs { return nil }
+        let schedule = args["schedule"]
+        scheduleNextArgs = args
+        if schedule != scheduleNextFor { scheduleNext = [] }
         scheduleNextFor = schedule
-        scheduleNext = []
+        scheduleEstimate = nil
         if schedule.isNull {
             scheduleNextAsk = ""
             return nil
         }
         scheduleNextAsk = id("app.schedule_next")
-        return ["t": "cmd", "id": JSON(scheduleNextAsk), "name": "routine.next", "args": ["schedule": schedule]]
+        return ["t": "cmd", "id": JSON(scheduleNextAsk), "name": "routine.next", "args": args]
     }
 
     /// When the page's schedule runs next: the routine's own while it's as saved, so one
@@ -899,11 +949,20 @@ extension Model {
         return d.scheduleJSON == scheduleNextFor ? scheduleNext : []
     }
 
+    /// What the page's routine will cost, in a line: as the instance last said it for the
+    /// page as it is, or the routine's own while its schedule and script are as saved.
+    func pageEstimate(_ saved: Routine?, _ d: RoutineDraft) -> String {
+        if let e = scheduleEstimate, d.nextArgs == scheduleNextArgs, !e.said.isEmpty { return e.said }
+        if let saved, saved.schedule.json == d.scheduleJSON, RoutineDraft(saved).gateJSON == d.gateJSON { return saved.estimate.said }
+        return ""
+    }
+
     /// The answers to `routine.put`, `routine.delete`, `routine.runs`, `routine.test`, `routine.state`, `routine.next` and
     /// `defaults.get`. Gives whether it was one.
     func routineResult(_ f: JSON) -> Bool {
         let id = f["id"].text
         let error = f["error"].isNull ? nil : f["error"]["message"].string ?? f["error"]["code"].text
+        if routineCardResult(id, f, error: error) { return true }
         if id.hasPrefix("app.runs_of_routine") {
             if error == nil, routineRunsFor != nil { routineRuns = f["value"]["runs"].array.map(RoutineRun.init) }
             return true
@@ -931,7 +990,11 @@ extension Model {
         }
         if id.hasPrefix("app.schedule_next") {
             // Only the last asked; a schedule that isn't one says nothing until it's saved.
-            if id == scheduleNextAsk, error == nil { scheduleNext = f["value"]["next"].array.compactMap(\.int) }
+            if id == scheduleNextAsk, error == nil {
+                scheduleNext = f["value"]["next"].array.compactMap(\.int)
+                let e = RoutineEstimate(f["value"]["estimate"])
+                scheduleEstimate = e.isEmpty ? nil : e
+            }
             return true
         }
         if id.hasPrefix("app.defaults") {

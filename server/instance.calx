@@ -74,6 +74,7 @@ import server.push
 import server.routines
 import server.routine_gate
 import server.gate
+import server.gates
 import server.tables
 import server.flows
 import server.steps as plain_words
@@ -2035,10 +2036,20 @@ fn install_text(domain: String) -> String {
     return "On a Linux server (x86-64 or arm64), as root:\n\ncurl -fsSL https://github.com/aaen-studios/loom/releases/latest/download/install.sh | sudo sh{flags}\n\nIt fetches loom, checks it, and makes the loom user and the service. {front} At the end it prints the server's address, a setup code and a link code (with --json, `address`, `setup_code` and `link_code`). Then add the server to your person's app with add_server, that address and the link code: their yes makes them its owner and signs their app in, with nothing to type. Once they're in, `sudo -u loom loom import openbot --data /var/lib/loom` brings OpenBot over, with a script token it makes itself. The link code works once, for 15 minutes; `sudo -u loom loom link --data /var/lib/loom --json` makes a new one. To move this whole instance there instead, run loom receive on it, and use move_instance with the code it prints. If the server is one of your person's hosts (list_devices, kind host), call install_server with host instead: it does all of this on one yes from them."
 }
 
-// What the schedule tool says it did, with the webhook when there is one.
-fn scheduled(r: Json) -> String {
+// What the schedule tool says it did, with what it will cost and the webhook
+// when there is one. `card` says its card is in the agent's reply.
+fn scheduled(r: Json, card: bool) -> String {
     let zone = if routines.by_clock(at(r.copy(), "schedule")) { " ({str_at(r.copy(), "tz") ?? String("UTC")} time)" } else { String() }
     var text = "Scheduled: {str_at(r.copy(), "name") ?? String()}, {str_at(r.copy(), "when") ?? String()}{zone}, as routine {str_at(r.copy(), "id") ?? String()}."
+    let e = at(r.copy(), "estimate")
+    let said = str_at(e.copy(), "said") ?? String()
+    if said.len() > 0 { text.push_str(" A day: {said}.") }
+    if bool_at(e.copy(), "warn") == some(true) {
+        text.push_str(" That wakes you every time, with something new or not, each a whole turn. If it checks for something (mail, messages, a feed, a page, issues), change it now: give it a gate, a ready-made one such as \{\"kind\": \"mail\", \"server\": \"composio\"\} where one fits, so a check that finds nothing costs nothing; and keep it to the hours it's needed, such as \{\"every\": 15, \"from\": \"06:00\", \"to\": \"00:00\"\}.")
+    } else if str_at(e.copy(), "hours") == some(String("all day and night")) and (int_at(e.copy(), "checks") ?? 0) >= routines.OFTEN {
+        text.push_str(" It runs all day and night. Unless your person asked for it at night, change it now, without asking: the same schedule with from 06:00 and to 00:00, so it's quiet at night.")
+    }
+    if card { text.push_str(" Your person has its card in your reply, saying all this, so you needn't repeat it.") }
     if let g = routines.gate_of(r.copy()) {
         if bool_at(r.copy(), "script_only") == some(true) {
             text.push_str(" It runs {routines.gate_words(g)} only, and wakes no agent: the script posts with loom post, or ends quiet. Try it with run_command routine.test.")
@@ -7644,8 +7655,11 @@ impl Instance {
     // for a tool marked readOnlyHint and other for the rest; and a tool that
     // sends as the person goes only where a rule allows it. A gate runs with no
     // one watching, so what would ask the person is refused instead, saying how
-    // to allow it, and a test run only reads.
-    fn gate_allow(i: mut Instance, g: Grant, token: String, agent: Json, mode: String, server: String, tool: String, read_only: bool, args: Json, body: Json) -> Response ! Error {
+    // to allow it, and a test run only reads. A tool not marked readOnlyHint
+    // still reads when its name says so (gates.reads_by_name): Composio's
+    // GMAIL_FETCH_EMAILS, or COMPOSIO_MULTI_EXECUTE_TOOL running only such.
+    fn gate_allow(i: mut Instance, g: Grant, token: String, agent: Json, mode: String, server: String, tool: String, marked: bool, args: Json, body: Json) -> Response ! Error {
+        let read_only = marked or gates.reads_by_name(tool.copy(), args.copy())
         let (_, testing, by, _) = match i.gate_running(g.gate.copy()) {
             some(x) => x,
             none => return json_response(200, tool_error(String("The routine's script has finished."))),
@@ -8113,8 +8127,16 @@ impl Instance {
                     if str_at(a.copy(), "agent") == some(g.agent.copy()) { a = merge(a, Obj.new().s("agent", str_at(old, "agent") ?? String()).done()) }
                 }
             }
-            return some(match try i.command(g.user, g.agent, String("routine.put"), a) {
-                Answer.Value(v) => tool_text(scheduled(at(v, "routine"))),
+            return some(match try i.command(g.user.copy(), g.agent.copy(), String("routine.put"), a) {
+                Answer.Value(v) => {
+                    // Its card in the reply: when it runs, what wakes its agent, and what a day costs.
+                    let r = at(v, "routine")
+                    let run_id = i.calling_run(g.copy())
+                    let server = str_at(at(r.copy(), "gate"), "server") ?? String()
+                    let (icon, dark) = if server.len() > 0 { i.icon_of(g.user.copy(), server) } else { (String(), String()) }
+                    let shown = run_id.len() > 0 and not i.quiet_turns.contains(run_id.copy()) and i.put_own_card(run_id, cards.routine_card(r.copy(), icon, dark))
+                    tool_text(scheduled(r, shown))
+                },
                 Answer.Refused(_, message) => tool_error(message),
             })
         }
@@ -10933,6 +10955,13 @@ impl Instance {
         routine_gate.start(job, i.routine_work.done.sender(), i.waker)
     }
 
+    // The program a gate on the instance's own computer runs as `loom`: this
+    // one, or in the desktop app its loom-mcp.
+    fn loom_exe(i: Instance) -> String {
+        if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { return i.mcp_exe.copy() }
+        return current_exe()
+    }
+
     // Where `loom` is for a gate on the instance's own computer: a folder with a
     // `loom` that runs this program (or the desktop app's loom-mcp), which goes
     // first in the gate's PATH, so `loom tool`, `loom state` and `loom post`
@@ -10940,7 +10969,7 @@ impl Instance {
     fn gate_bin(i: Instance) -> String ! Error {
         let folder = "{try fs.absolute(i.data.copy())}/gate-bin"
         try fs.make_dir_all(folder.copy())
-        let exe = if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { i.mcp_exe.copy() } else { current_exe() }
+        let exe = i.loom_exe()
         let windows = os() == "windows"
         let path = if windows { "{folder}/loom.cmd" } else { "{folder}/loom" }
         let wanted = if windows { "@echo off\r\n\"{exe}\" %*\r\n" } else { "#!/bin/sh\nexec \"{exe}\" \"$@\"\n" }
@@ -10983,6 +11012,20 @@ impl Instance {
         for n in ["LOOM_URL", "LOOM_MCP_TOKEN", "LOOM_ROUTINE"] { names.push(String(n)) }
         let ms = u64.wrap(checks.seconds) * 1000
         try fs.make_dir_all(folder.copy())
+        // A ready-made gate is `loom gate` itself, with what it checks in
+        // LOOM_GATE: no shell, and no Calx needed where it runs.
+        if checks.ready != Json.Null {
+            env.push((String("LOOM_GATE"), "{checks.ready}"))
+            names.push(String("LOOM_GATE"))
+            if let p = place.copy() {
+                let b = i.boxes.copy() else { fail "its agent runs in a sandbox, and this instance has none" }
+                try b.ready(p.copy())
+                if p.closed { _ = try i.door(user.copy(), agent.copy()) }
+                let (c, a) = b.wrap(p, folder.copy(), names, String("loom"), [String("gate")])
+                return routine_gate.Job { run: run.copy(), program: c, args: a, env: env, dir: folder, ms: ms }
+            }
+            return routine_gate.Job { run: run.copy(), program: i.loom_exe(), args: [String("gate")], env: env, dir: folder, ms: ms }
+        }
         // A Calx script, kept with the routine, goes into its agent's folder each run.
         let command = checks.command.copy()
         var calx_file = String()
@@ -11048,7 +11091,7 @@ impl Instance {
             }
             // Handed to another agent, the run goes in that agent's chat.
             let conversation = if choice.agent.len() > 0 { try i.agent_chat(w.user.copy(), run_agent, str_at(r.copy(), "name") ?? String()) } else { try i.routine_chat(w.user.copy(), r.copy()) }
-            let note = if steer.given { routines.steered_note(routines.gate_words(routines.gate_of(r.copy()) ?? routines.Gate { command: String(), calx: String(), seconds: 0 }), steer) } else { said }
+            let note = if steer.given { routines.steered_note(routines.gate_words(routines.gate_of(r.copy()) ?? routines.Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0 }), steer) } else { said }
             try i.start_routine(w.user, r, conversation, d.run, w.by, w.came, note, w.at, choice, w.posted)
             return
         }
@@ -11069,7 +11112,7 @@ impl Instance {
         for p in g.posted { posts.push(Json.Str(p.copy())) }
         var wrote = List<Json>()
         for k in g.wrote { wrote.push(Json.Str(k.copy())) }
-        var o = Obj.new().s("status", what.copy()).s("printed", routines.cut(d.out.copy(), routines.SAID_MOST)).s("errors", routines.cut(d.errors.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts)).j("wrote", Json.Array(wrote)).b("steered", steer.given)
+        var o = Obj.new().s("status", what.copy()).s("printed", routines.cut(d.out.copy(), routines.SAID_MOST)).s("errors", routines.cut(d.errors.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts)).j("wrote", Json.Array(wrote)).b("steered", steer.given).s("kept", String("Nothing: no post, no state, no run. The routine's next run finds what this test found."))
         if what == "failed" { o = o.s("error", said.copy()) }
         if what == "wake" {
             let choice = try i.gate_choice(g.user.copy(), r.copy(), steer)
@@ -11354,7 +11397,17 @@ impl Instance {
         var agents = List<String>()
         for a in may.agent { agents.push(str_at(try i.store.agent(user.copy(), a.copy()) ?? Json.Null, "name") ?? a.copy()) }
         let said = if bool_at(r.copy(), "script_only") == some(true) { String() } else { routines.may_words(models, efforts, agents) }
-        return merge(routines.shown(r, i.minute_ms), Obj.new().j("cost", with_saves).s("gate_may_said", said).done())
+        // What it will cost, and, once it has run, what it did a day.
+        let agent_name = str_at(agent, "name") ?? String("its agent")
+        let estimate = routines.estimate(r.copy(), agent_name.copy())
+        var runs: i64 = 0
+        var woke: i64 = 0
+        for (_, n, _, w, _, _) in try i.store.routine_days(user.copy(), today - routines.COST_DAYS + 1, today + 1, id.copy()) {
+            runs = n
+            woke = w
+        }
+        let history = routines.history_said(runs, runs - woke, woke, int_at(with_saves.copy(), "day") ?? 0, int_at(with_saves.copy(), "days") ?? routines.COST_DAYS, agent_name)
+        return merge(routines.shown(r, i.minute_ms), Obj.new().j("cost", merge(with_saves, Obj.new().s("history", history).done())).s("gate_may_said", said).j("estimate", estimate).done())
     }
 
     // Routine `r` was turned off by something other than its person: five
@@ -21821,7 +21874,12 @@ impl Instance {
             let first = routines.next(s.copy(), tz.copy(), now(), i.minute_ms)
             var times = List<Json>()
             for t in routines.upcoming(s.copy(), tz.copy(), first, i.minute_ms, routines.UPCOMING) { times.push(Json.Int(t)) }
-            return Answer.Value(Obj.new().j("next", Json.Array(times)).s("when", routines.describe(s)).s("tz", tz).done())
+            // What it would cost, with the gate and agent the form has.
+            let (drafted_gate, _) = routines.read_gate(at(args.copy(), "gate"))
+            let agent = try i.find_agent(user.copy(), str_at(args.copy(), "agent") ?? String()) ?? Json.Null
+            let draft = Obj.new().j("schedule", routines.to_json(s.copy())).j("gate", drafted_gate).b("script_only", bool_at(args, "script_only") ?? false).done()
+            let estimate = routines.estimate(draft, str_at(agent, "name") ?? String("its agent"))
+            return Answer.Value(Obj.new().j("next", Json.Array(times)).s("when", routines.describe(s)).s("tz", tz).j("estimate", estimate).done())
         }
         // When each routine that's on runs between two times, for the week
         // on the Routines page.

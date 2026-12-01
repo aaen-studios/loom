@@ -392,6 +392,9 @@ struct Card: Equatable, Sendable {
     /// For `voice_setup` (Voice.swift): its kind, its engine's tile, its settings and whose
     /// key it needs; `message`, `sending` and `error` are its Add's.
     var voice: VoiceCard?
+    /// For `routine` (RoutineCard.swift): the routine an agent made or changed, as the
+    /// card shows it.
+    var routineCard: RoutineCard?
     /// For choices, the answer the person sent once the chat went on.
     var chosen: Int?
     /// For `secret_new` (Vault.swift): what an agent asks to be kept, and where it would
@@ -434,8 +437,9 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
+        routineCard = type == "routine" ? RoutineCard(c) : nil
         ask = type == "secret_new" ? SecretAsk(c) : nil
         voice = type == "voice_setup" ? VoiceCard(c) : nil
         entry = c["entry"].text
@@ -2000,6 +2004,14 @@ final class Model {
     var scheduleNext: [Int] = []
     var scheduleNextFor: JSON = .null
     var scheduleNextAsk = ""
+    /// All `routine.next` was last asked with, and what it said the page's routine would
+    /// cost.
+    var scheduleNextArgs: JSON = .null
+    var scheduleEstimate: RoutineEstimate?
+    /// The routine cards' Details open, and Test the gate's runs, by routine
+    /// (RoutineCard.swift).
+    var routineCardDetails: Set<String> = []
+    var routineCardTests: [String: RoutineTest] = [:]
     var recentFiles: [RecentFile] = []
     /// The person's own emoji, the suggestion row and the picker (PLAN.md, "Emoji").
     let emoji = Emojis()
@@ -2310,6 +2322,7 @@ final class Model {
                     c.sending = routineOnSending.contains(c.routine)
                     c.error = routineOnErrors[c.routine] ?? ""
                 }
+                if c.type == "routine" { routineCardNow(&c) }
                 if c.type == "draft" {
                     let key = "\(out[i].id)/\(c.id)"
                     c.message = out[i].id
