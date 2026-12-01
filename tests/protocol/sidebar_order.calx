@@ -6,7 +6,8 @@ module tests.protocol.sidebar_order
 // room, so every device lists them the same; neither is a revision. A new agent
 // or group chat goes at the end once anything is placed. A group chat goes in a
 // folder with room.update, as an agent does with agent.group, and deleting the
-// folder takes it out.
+// folder takes it out. A folder has a place among them too, kept on itself; a new
+// one has none, and is listed after the rest until it's placed.
 //
 //     calx tests/protocol/sidebar_order.calx
 import std.json.{Json}

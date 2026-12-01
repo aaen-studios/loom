@@ -1018,31 +1018,39 @@ export function play(app: HTMLElement) {
 
 	// A row drags to a new place in the list, or into the folder over its name, as in the app
 	// (app.rs, droppable): it fades where it was, and a line in the accent shows where it lands.
+	// The folder drags by its name, lifting whole with its rows, to anywhere among the rows out
+	// of it (app.rs, folder_head).
 	const sideList = app.querySelector<HTMLElement>('.side .list')!;
+	const folderHead = sideList.querySelector<HTMLElement>(':scope > .group-head.folder')!;
+	const folderBlock = () => [folderHead, ...sideList.querySelectorAll<HTMLElement>(':scope > .agent[data-folder]')];
 	let dragged: HTMLElement | null = null;
 	let target: { el: HTMLElement; where: 'before' | 'after' | 'in' } | null = null;
 	const untarget = () => {
 		target?.el.classList.remove('drop-before', 'drop-after', 'drop-in');
 		target = null;
 	};
-	for (const row of sideList.querySelectorAll<HTMLElement>(':scope > .agent')) {
+	for (const row of [...sideList.querySelectorAll<HTMLElement>(':scope > .agent'), folderHead]) {
 		row.draggable = true;
 		row.addEventListener('dragstart', (e) => {
 			dragged = row;
-			const ghost = row.cloneNode(true) as HTMLElement;
-			ghost.classList.add('ghost');
+			const lifted = row === folderHead ? folderBlock() : [row];
+			const ghost = document.createElement('div');
+			ghost.className = 'ghost';
+			// The page's styles are scoped to its markup: the ghost takes the row's scope.
+			for (const a of row.attributes) if (a.name.startsWith('data-astro-cid')) ghost.setAttribute(a.name, '');
 			ghost.style.width = `${row.offsetWidth}px`;
+			for (const el of lifted) ghost.append(el.cloneNode(true));
 			app.append(ghost);
 			e.dataTransfer?.setDragImage(ghost, 24, 16);
 			e.dataTransfer?.setData('text/plain', '');
 			if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 			setTimeout(() => {
 				ghost.remove();
-				row.classList.add('dragging');
+				for (const el of lifted) el.classList.add('dragging');
 			});
 		});
 		row.addEventListener('dragend', () => {
-			row.classList.remove('dragging');
+			for (const el of sideList.querySelectorAll('.dragging')) el.classList.remove('dragging');
 			dragged = null;
 			untarget();
 		});
@@ -1050,10 +1058,12 @@ export function play(app: HTMLElement) {
 	sideList.addEventListener('dragover', (e) => {
 		if (!dragged) return;
 		const over = (e.target as Element).closest<HTMLElement>('.list > .agent, .list > .group-head.folder');
-		if (!over || over === dragged) return untarget();
+		const folder = dragged === folderHead;
+		// The folder goes beside a row out of it, never in itself.
+		if (!over || over === dragged || (folder && folderBlock().includes(over))) return untarget();
 		e.preventDefault();
 		const box = over.getBoundingClientRect();
-		const where = over.classList.contains('folder') ? 'in' : e.clientY < box.top + box.height / 2 ? 'before' : 'after';
+		const where = over === folderHead ? 'in' : e.clientY < box.top + box.height / 2 ? 'before' : 'after';
 		if (target?.el === over && target.where === where) return;
 		untarget();
 		target = { el: over, where };
@@ -1066,10 +1076,13 @@ export function play(app: HTMLElement) {
 		if (!dragged || !target) return;
 		e.preventDefault();
 		const { el, where } = target;
-		// In the folder, last; the folder is the list's last part, so that's over + New.
-		if (where === 'in') sideList.querySelector('.new-row')!.before(dragged);
-		else if (where === 'before') el.before(dragged);
-		else el.after(dragged);
+		const moved = dragged === folderHead ? folderBlock() : [dragged];
+		if (where === 'in') folderBlock().filter((x) => x !== dragged).at(-1)!.after(dragged);
+		else if (where === 'before') el.before(...moved);
+		else el.after(...moved);
+		// A row in the folder now, last in it or beside one in it, is in it; beside one out of
+		// it, it's out.
+		if (dragged !== folderHead) dragged.toggleAttribute('data-folder', where === 'in' || el.hasAttribute('data-folder'));
 		untarget();
 	});
 

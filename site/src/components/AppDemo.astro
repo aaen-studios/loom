@@ -1,7 +1,7 @@
 ---
 // A live copy of loom's desktop app, for the first screen: the sidebar with the pinned agents as
 // tiles, centred, then one list of agents and group chats in the person's order, which a drag
-// rearranges, with a folder in it; and three chats, each with one scene that plays once: Juniper's,
+// rearranges, with a folder in it, which drags too; and three chats, each with one scene that plays once: Juniper's,
 // under yesterday's page it made (html_render), whose answer names an Acta card; the Flat group chat, where the router picks who answers and
 // the line over the reply says so, under the email Biscuit drafted there earlier; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
@@ -273,7 +273,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			</div>
 			{
 				inFolder.map((a) => (
-					<div class="agent" data-agent={a.name} data-for={a.for}>
+					<div class="agent" data-agent={a.name} data-for={a.for} data-folder>
 						<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
 						<span class="agent-text">
 							<span class="agent-name">{a.name}</span>
@@ -1293,11 +1293,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	/* A row dragged to a new place (app.rs, droppable): it fades where it was, lifted beside
 	   the pointer, and a line in the accent shows where it lands; over a folder's name, it goes
-	   in. */
-	.list > .agent {
+	   in. The folder drags by its name, lifted whole with its rows. */
+	.list > :is(.agent, .group-head.folder) {
 		cursor: grab;
 	}
-	.list > .agent.dragging {
+	.list > .dragging {
 		opacity: 0.35;
 	}
 	.list > .drop-before {
@@ -1311,10 +1311,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: var(--hover);
 		color: var(--ink);
 	}
-	.agent.ghost {
+	.ghost {
 		position: fixed;
 		top: -200px;
 		left: 0;
+		border-radius: var(--radius-row);
 		background: var(--raised-2);
 		box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
 	}
