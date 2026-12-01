@@ -20,11 +20,12 @@ module tests.protocol.computer
 //     calx tests/protocol/computer.calx
 import std.env
 import std.fs
+import std.json.{Json}
 
 import std.process.{Command, Stdio}
 import std.thread.{sleep}
 import shared.client.{Session, reply_text}
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import tests.kit.{Instance, calx, check, end, loom, remove_scratch}
 
 const WAIT: u64 = 120000
@@ -163,6 +164,35 @@ fn main() ! Error {
     try see(bad_key.contains("failed") and not log_of(state.copy()).contains("reboot"), "a key that isn't one never reaches it", bad_key.copy())
     let off_screen = try say(mut app, chat.copy(), String("m_9"), String("/mcp computer_click \{\"x\":-1,\"y\":5\}"))
     try see(off_screen.contains("failed"), "nor a point off the screen", off_screen.copy())
+
+    // --- Watching and taking over ---
+    let watched = try app.cmd("q_w1", "computer.watch", Obj.new().s("agent", old.copy()).i("width", 640).i("height", 400).done())
+    try check(str_at(at(watched.copy(), "value"), "state") == some(String("running")) and bool_at(at(watched, "value"), "available") == some(true), "the person opens its screen, which is awake")
+    let frame = try app.until("computer.frame", "", 15000)
+    try check(str_at(frame.copy(), "agent") == some(old.copy()) and int_at(frame, "width") == some(1280) and app.binary and app.body.len() > 2 and app.body[0] == 0xFF and app.body[1] == 0xD8, "its screen comes as pictures, in the screen's own pixels")
+    try check(until_logged(state.copy(), "-vf scale=640:400", 5000), "made no bigger than the person shows it")
+    let early = try app.cmd("q_w2", "computer.input", Obj.new().s("agent", old.copy()).s("kind", String("click")).i("x", 5).i("y", 5).done())
+    try check(str_at(at(early, "error"), "code") == some(String("not_yours")), "what the person does goes in only once they take control")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_w1")).s("conversation", chat.copy()).s("text", String("/mcp computer_ask_person \{\"why\":\"a sign-in code\"\}")).done())
+    loop {
+        let st = try app.until("computer.state", "", 20000)
+        if str_at(st, "asked") == some(String("a sign-in code")) { break }
+    }
+    println("ok    the agent asks the person to take over, and every device hears")
+    let took = try app.cmd("q_w3", "computer.take", Obj.new().s("agent", old.copy()).done())
+    try check(bool_at(at(took, "value"), "person") == some(true), "the person takes control")
+    _ = try app.cmd("q_w4", "computer.input", Obj.new().s("agent", old.copy()).s("kind", String("click")).i("x", 100).i("y", 200).done())
+    _ = try app.cmd("q_w5", "computer.input", Obj.new().s("agent", old.copy()).s("kind", String("key")).s("key", String("Enter")).j("modifiers", Json.Array([Json.Str(String("ctrl"))])).done())
+    _ = try app.cmd("q_w6", "computer.input", Obj.new().s("agent", old.copy()).s("kind", String("text")).s("text", String("123456")).done())
+    try check(until_logged(state.copy(), "helper: click 100 200 1 1 -", 5000) and until_logged(state.copy(), "helper: key ctrl+Return 1", 5000) and until_logged(state.copy(), "helper: type MTIzNDU2", 5000), "their clicks, keys and text go to its screen")
+    let bad = try app.cmd("q_w7", "computer.input", Obj.new().s("agent", old.copy()).s("kind", String("key")).s("key", String("$(reboot)")).done())
+    try check(str_at(at(bad, "error"), "code") == some(String("bad_request")) and not log_of(state.copy()).contains("reboot"), "and only what's a key")
+    let gave = try app.cmd("q_w8", "computer.give", Obj.new().s("agent", old.copy()).done())
+    try check(bool_at(at(gave, "value"), "person") == some(false), "they give it back")
+    let answered = try reply_in(mut app, chat.copy())
+    try see(answered.contains("gave your computer back"), "and the agent's ask is answered", answered.copy())
+    let closed = try app.cmd("q_w9", "computer.watch", Obj.new().s("agent", old.copy()).b("on", false).done())
+    try check(str_at(at(closed, "value"), "agent") == some(old.copy()), "they close its screen")
 
     // --- Sleeping ---
     try check(until_state(state.copy(), old.copy(), "paused", 20000), "once the turn's over and nothing needs it, it pauses")
