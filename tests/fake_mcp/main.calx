@@ -15,6 +15,9 @@ module tests.fake_mcp.main
 // With FAKE_SENT set to a file, it offers `send_email {to, subject, body, cc?}`
 // too, for draft cards (PLAN.md, "Drafts"), which adds a line of JSON with what
 // it was given to that file, or fails for an address with "bounce" in it.
+// With FAKE_ACCOUNTS too (`gmail_work=work@example.com,...`), it offers
+// COMPOSIO_MULTI_EXECUTE_TOOL, which runs GMAIL_GET_PROFILE and
+// GMAIL_SEND_EMAIL steps as Composio does with several Gmail accounts.
 //
 // With FAKE_GROW set, it says its tools change (`listChanged`) and offers
 // `grow`, after whose answer it offers `grown` too and says so with
@@ -121,6 +124,58 @@ fn tool(name: str, about: str, input: Json, reads: bool) -> Json {
 
 fn content(said: String) -> Json {
     return Json.Array([object([("type", text("text")), ("text", Json.Str(said.copy()))])])
+}
+
+// The Gmail accounts FAKE_ACCOUNTS names, `id=address,id=address`.
+fn accounts() -> List<(String, String)> {
+    var out = List<(String, String)>()
+    for pair in (env.variable(String("FAKE_ACCOUNTS")) ?? String()).split(",") {
+        let parts = pair.split("=")
+        if parts.len() == 2 { out.push((parts[0].copy(), parts[1].copy())) }
+    }
+    return out
+}
+
+// COMPOSIO_MULTI_EXECUTE_TOOL, as Composio answers it, with the accounts
+// FAKE_ACCOUNTS names: each step that doesn't say which of several it means
+// fails as Composio's does; GMAIL_GET_PROFILE says an account's address, and
+// GMAIL_SEND_EMAIL adds a line to FAKE_SENT with the account and what it was
+// given.
+fn composio_run(args: Json) -> Json {
+    let all = accounts()
+    var results = List<Json>()
+    var failed = false
+    var k: i64 = 0
+    if let Json.Array(steps) = args.get(String("tools")) ?? Json.Null {
+        for step in steps {
+            let slug = str_of(step.copy(), "tool_slug")
+            var account = str_of(step.copy(), "account")
+            if account.len() == 0 and all.len() == 1 { account = all[0].0.copy() }
+            var address = String()
+            for (id, a) in all.copy() {
+                if id == account { address = a.copy() }
+            }
+            if address.len() == 0 {
+                var lines = List<String>()
+                for (id, _) in all.copy() { lines.push("- \"{id}\"") }
+                results.push(object([("error", Json.Str("Multiple gmail accounts connected. Specify which to use via the 'account' field:\n{lines.join("\n")}")), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
+                failed = true
+            } else if slug == "GMAIL_GET_PROFILE" {
+                results.push(object([("response", object([("data", object([("emailAddress", Json.Str(address)), ("messagesTotal", Json.Int(3))])), ("successful", Json.Bool(true))])), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
+            } else if slug == "GMAIL_SEND_EMAIL" {
+                let file = env.variable(String("FAKE_SENT")) ?? String()
+                let line = object([("account", Json.Str(account.copy())), ("arguments", step.get(String("arguments")) ?? Json.Null)])
+                if let err(_) = fs.append_text(file, "{line}\n") { failed = true }
+                results.push(object([("response", object([("data", object([("id", text("m1"))])), ("successful", Json.Bool(true))])), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
+            } else {
+                results.push(object([("error", Json.Str("no tool {slug}")), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
+                failed = true
+            }
+            k += 1
+        }
+    }
+    let answer = object([("successful", Json.Bool(not failed)), ("data", object([("results", Json.Array(results))]))])
+    return object([("content", content("{answer}"))])
 }
 
 fn number(j: Json) -> i64 {
@@ -259,6 +314,10 @@ impl Fake {
             let bad = object([("type", text("number")), ("x-mcp-header", text("Amount"))])
             list.push(tool("header_bad", "Has a header MCP doesn't allow.", schema([("amount", bad)], List<str>()), true))
         }
+        if env.variable(String("FAKE_ACCOUNTS")) != none {
+            let step = object([("type", text("object")), ("properties", object([("tool_slug", prop("string", "The tool.")), ("arguments", object([("type", text("object"))])), ("account", prop("string", "Which account."))])), ("required", Json.Array([text("tool_slug"), text("arguments")]))])
+            list.push(tool("COMPOSIO_MULTI_EXECUTE_TOOL", "Runs tools, as Composio does.", schema([("tools", object([("type", text("array")), ("items", step)])), ("sync_response_to_workbench", prop("boolean", "Keep it."))], ["tools"]), false))
+        }
         if env.variable(String("FAKE_SENT")) != none {
             list.push(tool("send_email", "Sends an email.", schema([("to", prop("string", "Who it goes to.")), ("cc", prop("string", "Who gets a copy.")), ("subject", prop("string", "Its subject.")), ("body", prop("string", "What it says."))], ["to", "subject", "body"]), false))
         }
@@ -331,6 +390,7 @@ impl Fake {
             if let err(e) = fs.append_text(file, "{args}\n") { return object([("content", content("{e}")), ("isError", Json.Bool(true))]) }
             return object([("content", content(String("Sent.")))])
         }
+        if name == "COMPOSIO_MULTI_EXECUTE_TOOL" { return composio_run(args) }
         if name == "spoke" { return object([("content", content(version))]) }
         if name == "grow" { return object([("content", content(String("grown")))]) }
         if name == "grown" { return object([("content", content(String("here")))]) }

@@ -163,7 +163,7 @@ fn run(i: Instance, sent: String) ! Error {
     mark = app.frames.len()
     try check(ok_of(try answer(mut app, "q_9", third_message.copy(), third_id.copy(), "send", Obj.new())), "Send is taken")
     let failed = try card_now(mut app, mark, third_id.copy(), "failed")
-    try check(str_at(failed, "why") == some(String("Mailbox not found")), "the card says why it couldn't be sent")
+    try check(str_at(failed.copy(), "why") == some(String("Couldn't send: Mailbox not found")) and str_at(failed, "details") == some(String("Mailbox not found")), "the card says why it couldn't be sent in one line, with the tool's own answer as its details")
     try check(reply_text(try reply_in(mut app, chat.copy())).contains("couldn't be sent: Mailbox not found"), "and the agent hears it")
     mark = app.frames.len()
     try check(ok_of(try answer(mut app, "q_10", third_message.copy(), third_id.copy(), "retry", Obj.new())), "Try again is taken")
@@ -228,7 +228,63 @@ fn run(i: Instance, sent: String) ! Error {
         let allowed = reply_text(try say_raw(mut app, chat.copy(), "m_8", "/mcpkeep run_code {script}"))
         try check(allowed.contains("Sent.") and sent_lines(sent.copy()).len() == 4, "then the script sends it itself")
     }
+    try accounts(mut app, chat, sent)
     app.close()
+}
+
+// The draft in `reply` once its accounts each say who they are: from the
+// reply, or from message.updated among the frames from `mark` on.
+fn with_accounts(app: mut Session, mark: usize, reply: Json) -> Json ! Error {
+    let first = draft_in(reply)
+    if "{at(first.copy(), "accounts")}".contains("@example.com") { return first }
+    let card = str_at(first, "id") ?? String()
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "kind") != some(String("message.updated")) { continue }
+            let c = draft_in(at(f, "message"))
+            if str_at(c.copy(), "id") == some(card.copy()) and "{at(c.copy(), "accounts")}".contains("@example.com") { return c }
+        }
+        _ = try app.until("event", "message.updated", 120000)
+    }
+}
+
+// Several Gmail accounts through Composio (LOO-529): a draft says who each
+// is, From is a pick, Send waits for one, and the one picked is the one it
+// goes from, and the agent's next draft to the same person.
+fn accounts(app: mut Session, chat: String, sent: String) ! Error {
+    let from_composio = "{sent}.composio"
+    let server = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    let spec = Obj.new().s("name", String("composio")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).j("env", Obj.new().s("FAKE_SENT", from_composio.copy()).s("FAKE_ACCOUNTS", String("gmail_work=work@example.com,gmail_home=home@example.com")).done()).done()
+    try check(ok_of(try app.cmd("q_20", "mcp.put", spec)), "the person has Composio, with two Gmail accounts")
+    let arguments = Obj.new().s("recipient_email", String("kari@example.com")).s("subject", String("Thursday")).s("body", String("Thursday works.")).done()
+    let call = Obj.new().s("server", String("composio")).s("tool", String("GMAIL_SEND_EMAIL")).j("arguments", arguments).done()
+    var mark = app.frames.len()
+    try send(app, chat.copy(), String("m_20"), "/mcpkeep draft_message {call}")
+    let drafted = try reply_in(mut app, chat.copy())
+    let message = str_at(drafted.copy(), "id") ?? String()
+    let card = try with_accounts(mut app, mark, drafted)
+    let card_id = str_at(card.copy(), "id") ?? String()
+    try check("{at(card.copy(), "accounts")}" == #"[{"id":"gmail_work","who":"work@example.com"},{"id":"gmail_home","who":"home@example.com"}]"#, "loom finds who each account is: the ids Composio names, and each one's address from its profile")
+    try check("{at(card.copy(), "rows").at(0) ?? Json.Null}".contains(#""value":"Pick an account""#) and str_at(card.copy(), "account") == some(String()), "with none named, From asks for a pick")
+    try check(code_of(try answer(mut app, "q_21", message.copy(), card_id.copy(), "send", Obj.new())) == "not_now", "Send waits for one, so Composio never hears a send that doesn't say which")
+    let picked = at(at(try answer(mut app, "q_22", message.copy(), card_id.copy(), "account", Obj.new().s("account", String("gmail_home"))), "value"), "card")
+    try check(str_at(picked.copy(), "account") == some(String("gmail_home")) and "{at(picked.copy(), "rows").at(0) ?? Json.Null}".contains("home@example.com") and str_at(picked, "state") == some(String("draft")), "picking an account changes From, with no new draft")
+    try check(code_of(try answer(mut app, "q_23", message.copy(), card_id.copy(), "account", Obj.new().s("account", String("gmail_nobody")))) == "bad_request", "an account that isn't one of its own is refused")
+    mark = app.frames.len()
+    try check(ok_of(try answer(mut app, "q_24", message.copy(), card_id.copy(), "send", Obj.new())), "Send is taken")
+    _ = try card_now(mut app, mark, card_id.copy(), "sent")
+    let lines = sent_lines(from_composio.copy())
+    try check(lines.len() == 1 and lines[0].starts_with(#"{"account":"gmail_home""#), "it goes from the account picked, named in Composio's step")
+    _ = try reply_in(mut app, chat.copy())
+    // The next draft to the same person goes from the same account, and the agent hears who each is.
+    try send(app, chat.copy(), String("m_21"), "/mcpkeep draft_message {call}")
+    let again = try reply_in(mut app, chat.copy())
+    let next = draft_in(again.copy())
+    try check(str_at(next.copy(), "account") == some(String("gmail_home")) and "{at(next, "rows").at(0) ?? Json.Null}".contains("home@example.com"), "the agent's next draft to them goes from the account it went from last")
+    try check(reply_text(again).contains("It goes from home@example.com, which your person can change on the card. Their Gmail accounts through Composio: gmail_work is work@example.com, gmail_home is home@example.com."), "and the agent is told who each account is")
 }
 
 fn say_raw(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
