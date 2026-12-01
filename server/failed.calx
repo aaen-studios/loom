@@ -23,7 +23,7 @@ pub fn kind_of(status: String, error: String) -> str {
     let m = error.to_lower_root()
     if status == "limit" and (m.len() == 0 or m.contains("max_tokens") or m.contains("max_turn")) { return "limit" }
     if m.contains("instance restarted") { return "restarted" }
-    let auth: List<str> = ["401", "unauthorized", "authentication", "not authenticated", "invalid api key", "invalid_api_key", "invalid x-api-key", "oauth token", "token has expired", "token expired", "/login", "log in again", "sign in again", "please login", "please log in", "credentials"]
+    let auth: List<str> = ["401", "unauthorized", "authentication", "not authenticated", "invalid api key", "invalid_api_key", "invalid x-api-key", "isn't signed in", "not signed in", "oauth token", "token has expired", "token expired", "/login", "log in again", "sign in again", "please login", "please log in", "credentials"]
     for p in auth {
         if m.contains(p) { return "auth" }
     }
@@ -166,6 +166,7 @@ fn cut(text: String, most: usize) -> String {
 fn failures_are_told_apart() {
     assert(kind_of(String("failed"), String(#"API Error: 401 {"type":"authentication_error"}"#)) == "auth")
     assert(kind_of(String("failed"), String("OAuth token has expired. Please run /login")) == "auth")
+    assert(kind_of(String("failed"), String("Claude Code isn't signed in. Sign it in under Settings → Brains.")) == "auth")
     assert(kind_of(String("failed"), String("Claude AI usage limit reached|1764000000")) == "usage")
     assert(kind_of(String("failed"), String("prompt is too long: 210000 tokens > 200000 maximum")) == "context")
     assert(kind_of(String("failed"), String("API Error: 529 Overloaded")) == "overloaded")
