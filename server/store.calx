@@ -343,6 +343,8 @@ CREATE INDEX IF NOT EXISTS code_runs_at ON code_runs (user, at);
 CREATE TABLE IF NOT EXISTS code_tools (
     user TEXT NOT NULL REFERENCES users(id), agent TEXT NOT NULL, path TEXT NOT NULL,
     sig TEXT NOT NULL, used INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user, agent, path));
+-- What's new: the newest release each person hid its notes for (server/whatsnew.calx).
+CREATE TABLE IF NOT EXISTS whatsnew (user TEXT PRIMARY KEY, seen TEXT NOT NULL);
 "#
 
 /// What search marks a matched word with, before and after.
@@ -3060,6 +3062,22 @@ impl Store {
         return text(r[0].copy()).len() > 0
     }
 
+    // When the account was made, Unix ms.
+    pub fn joined(self, user: String) -> i64 ! Error {
+        let r = try self.db.query_one(String("SELECT at FROM users WHERE id = ?"), [t(user)]) else return 0
+        return int(r[0].copy())
+    }
+
+    // The newest release whose notes the person hid in What's new, or empty when they never hid any.
+    pub fn whatsnew_seen(self, user: String) -> String ! Error {
+        let r = try self.db.query_one(String("SELECT seen FROM whatsnew WHERE user = ?"), [t(user)]) else return String()
+        return text(r[0].copy())
+    }
+
+    pub fn set_whatsnew_seen(self, user: String, version: String) ! Error {
+        _ = try self.db.execute(String("INSERT INTO whatsnew (user, seen) VALUES (?, ?) ON CONFLICT(user) DO UPDATE SET seen = excluded.seen"), [t(user), t(version)])
+    }
+
     // --- Invites (PLAN.md, "Accounts and invites") ---
 
     // An invite whose code's SHA-256 is `hash`, giving `role`, for `uses`
@@ -3193,7 +3211,7 @@ impl Store {
 
     fn remove_rows(self, user: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM sent WHERE device IN (SELECT id FROM devices WHERE user = ?)"), [t(user.copy())])
-        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "devices"] {
+        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "devices"] {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])

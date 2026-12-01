@@ -82,6 +82,8 @@ mod vault_ui;
 mod voice_ui;
 #[path = "watch_view.rs"]
 mod watch_view;
+#[path = "whatsnew_ui.rs"]
+mod whatsnew_ui;
 use crate::model::drafts::Page as DraftPage;
 use crate::model::popup::{self, Pane};
 use list_page::ListPage;
@@ -29392,6 +29394,7 @@ impl Render for Loom {
         let popup = self.popup_view(window, cx);
         let switcher = self.switcher_view(window, cx);
         let keys_list = self.keys_view(window, cx);
+        let whatsnew = self.whatsnew_view(window, cx);
         let ask = self.ask_view(cx);
         let browser_full = self.browser_full(window, cx);
         let viewer = self.viewer(window, cx);
@@ -29426,6 +29429,7 @@ impl Render for Loom {
             .when_some(popup, |d, p| d.child(p))
             .when_some(switcher, |d, s| d.child(s))
             .when_some(keys_list, |d, k| d.child(k))
+            .when_some(whatsnew, |d, w| d.child(w))
             .when_some(ask, |d, a| d.child(a))
             .when_some(browser_full, |d, b| d.child(b))
             .when_some(viewer, |d, v| d.child(v))

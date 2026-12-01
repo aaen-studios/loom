@@ -1,0 +1,107 @@
+// Every release's notes, for What's new (PLAN.md, "What's new"): the message of each
+// release tag `vX.Y.Z`, which is what the release's page on GitHub says, with when the
+// tag was made, newest first, into server/release_notes.calx, which the server carries.
+// The release runs it before it builds, with the tags fetched, so a release carries its
+// own notes and every one before it with nothing done by hand.
+//
+//     calx scripts/notes.calx           writes server/release_notes.calx from the tags here
+//     calx scripts/notes.calx --check   fails when it isn't what the tags here make
+//
+// Run it from the repository's root.
+import std.env.{args}
+import std.fs
+import std.json.{Json}
+import std.process.{Command, exit}
+
+const OUT: str = "server/release_notes.calx"
+
+/// A version as a release's tag has it: digits and dots, three parts, nothing after.
+fn plain_version(v: String) -> bool {
+    let parts = v.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts {
+        if p.len() == 0 { return false }
+        for c in p.runes() {
+            if c < '0' or c > '9' { return false }
+        }
+    }
+    return true
+}
+
+/// A tag's message without its first line when that's only the release's name,
+/// "loom 0.5.8", which What's new shows anyway.
+fn body_of(message: String, version: String) -> String {
+    let text = message.replace("\r\n", "\n").trim().copy()
+    let lines = text.split("\n")
+    if lines.len() > 0 and lines[0].trim() == "loom {version}" {
+        return lines[1..].join("\n").trim().copy()
+    }
+    return text
+}
+
+/// Text as a Calx string literal: quotes, backslashes and braces escaped.
+fn literal(text: String) -> String {
+    var out = String("\"")
+    for c in text.runes() {
+        if c == '\\' {
+            out.push_str("\\\\")
+        } else if c == '"' {
+            out.push_str("\\\"")
+        } else if c == '{' {
+            out.push_str("\\\{")
+        } else if c == '}' {
+            out.push_str("\\\}")
+        } else if c == '\n' {
+            out.push_str("\\n")
+        } else if c == '\r' {
+            // Dropped.
+        } else if c == '\t' {
+            out.push_str("\\t")
+        } else {
+            out.push(c)
+        }
+    }
+    out.push('"')
+    return out
+}
+
+/// The module: each release's version, date (Unix ms) and notes, as JSON, newest first.
+fn module_text() -> String ! Error {
+    // Fields split by 0x1f and tags by 0x1e, which no message has.
+    let said = try Command.new(String("git")).args([String("for-each-ref"), String("--sort=-v:refname"), String("--format=%(refname:short)%1f%(creatordate:unix)%1f%(contents)%1e"), String("refs/tags/v*")]).read()
+    var list = List<Json>()
+    for record in said.split("\u{1e}") {
+        let fields = record.trim_start().split("\u{1f}")
+        if fields.len() < 3 { continue }
+        let tag = fields[0].trim().copy()
+        if not tag.starts_with("v") { continue }
+        let version = tag[1..].copy()
+        if not plain_version(version.copy()) { continue }
+        let secs = i64.parse(fields[1].trim()) ?? 0
+        var notes = body_of(fields[2].copy(), version.copy())
+        if notes.len() == 0 { notes = "loom {version}" }
+        var m = LinkedMap<String, Json>()
+        m.insert(String("version"), Json.Str(version))
+        m.insert(String("date"), Json.Int(secs * 1000))
+        m.insert(String("notes"), Json.Str(notes))
+        list.push(Json.Object(m))
+    }
+    let json = "{Json.Array(list)}"
+    return "module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown. Made by `calx scripts/notes.calx` from the release tags, which\n// the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n"
+}
+
+fn main() ! Error {
+    let a = args()
+    let text = try module_text()
+    if a.len() > 0 and a[0] == "--check" {
+        let had = try fs.read_text(String(OUT)) ?? String()
+        if had != text {
+            eprintln("notes: {OUT} isn't what the tags make; run calx scripts/notes.calx")
+            exit(1)
+        }
+        println("notes: {OUT} is up to date")
+        return
+    }
+    try fs.write_text(String(OUT), text)
+    println("notes: wrote {OUT}")
+}

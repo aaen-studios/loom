@@ -38,6 +38,14 @@ jobs:
 
       - uses: ./.github/actions/calx
 
+      # Every release's notes, this one's among them, from the tags, which the server
+      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
+      - name: Release notes
+        shell: bash
+        run: |
+          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+          calx scripts/notes.calx
+
       - name: Rust
         run: rustup update stable && rustup default stable
 
@@ -93,6 +101,14 @@ jobs:
 
       - uses: ./.github/actions/calx
 
+      # Every release's notes, this one's among them, from the tags, which the server
+      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
+      - name: Release notes
+        shell: bash
+        run: |
+          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+          calx scripts/notes.calx
+
       - name: Rust
         run: rustup update stable && rustup default stable
 
@@ -136,6 +152,14 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/calx
+
+      # Every release's notes, this one's among them, from the tags, which the server
+      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
+      - name: Release notes
+        shell: bash
+        run: |
+          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+          calx scripts/notes.calx
 
       - name: Build
         shell: bash
@@ -240,6 +264,16 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+
+      # Every release's notes, this one's among them, from the tags, which the server
+      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
+      - name: Release notes
+        shell: bash
+        run: |
+          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+          calx scripts/notes.calx
 
       - name: Build and push
         env:

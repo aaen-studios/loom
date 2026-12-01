@@ -89,7 +89,10 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private func connect() {
         tell(["t": "core.conn", "state": "connecting"])
         tell(["t": "core.conn", "state": "live"])
-        tell(["t": "welcome", "version": 1, "user": "u_1", "device": "d_4", "seq": JSON(seq), "reset": false, "has_password": false])
+        // What's new, at launch with `-whatsNew`, for its screenshots.
+        var welcome: [String: JSON] = ["t": "welcome", "version": 1, "user": "u_1", "device": "d_4", "seq": JSON(seq), "reset": false, "has_password": false]
+        if ProcessInfo.processInfo.arguments.contains("-whatsNew") { welcome["whatsnew"] = .array(Sample.releases) }
+        tell(.object(welcome))
         tell(["t": "synced", "seq": JSON(seq)])
     }
 
@@ -241,6 +244,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                     ["id": "d_2", "name": "Elliot's MacBook", "kind": "macos", "at": 2, "seen": JSON(Sample.now()), "online": true],
                     ["id": "d_4", "name": "iPhone", "kind": "ios", "at": 3, "seen": JSON(Sample.now()), "online": true],
                 ]]])
+            case "whatsnew.list":
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["releases": .array(Sample.releases), "unseen": []]])
+            case "whatsnew.hide":
+                tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
+                event("whatsnew.hidden", ["version": f["args"]["version"]])
             case "device.revoke", "password.set":
                 tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
             case "mcp.sign_in", "mcp.signed_in":
@@ -767,6 +775,20 @@ final class SampleCore: CoreLink, @unchecked Sendable {
 /// The sample data: three agents, their chats, and one waiting on a question.
 enum Sample {
     static func now() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
+
+    /// Two releases' notes, newest first, as the instance gives them for What's new.
+    static let releases: [JSON] = [
+        ["version": "0.5.9", "date": JSON(now() - 3_600_000), "url": "https://github.com/aaen-studios/loom/releases/tag/v0.5.9", "intro": "",
+         "sections": [
+            ["title": "New", "items": ["After an update, **What's new** shows the release's notes until you hide them. Hiding them on one device hides them on all of them.", "Open it again from Settings, or from `Ctrl+K` on a computer.", "Brains show each program's plan limits beside its usage."]],
+            ["title": "Fixes", "items": ["The T3 connection comes back on its own after the computer sleeps.", "A link in a release's notes, like [the changelog](https://loom.rip/changelog/), opens in the browser."]],
+         ]],
+        ["version": "0.5.8", "date": JSON(now() - 90_000_000), "url": "https://github.com/aaen-studios/loom/releases/tag/v0.5.8", "intro": "",
+         "sections": [
+            ["title": "New", "items": ["Ctrl+K opens a quick switcher: type to jump to an agent or a chat, or find a message.", "An agent's settings show this month's tokens split by model."]],
+            ["title": "Fixes", "items": ["An agent in a sandbox, and everything it started there, ends when loom stops it."]],
+         ]],
+    ]
 
     /// A few of Unicode's emoji, by group, with their names, as shared/emoji.calx has
     /// them.

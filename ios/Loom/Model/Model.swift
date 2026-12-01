@@ -1860,6 +1860,8 @@ final class Model {
     /// wasn't set.
     var hasPassword: Bool?
     var passwordError: String?
+    /// What's new: the releases the person hasn't seen, and the sheet (Model/WhatsNew.swift).
+    var whatsNew = WhatsNewState()
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
@@ -2411,6 +2413,7 @@ final class Model {
         case "welcome":
             me = (f["user"].text, f["device"].text)
             hasPassword = f["has_password"].bool
+            whatsNewWelcome(f)
         case "synced":
             synced = true
             dirty.formUnion(CoreList.allCases)
@@ -2570,6 +2573,8 @@ final class Model {
             }
         case "account":
             if let has = f["has_password"].bool { hasPassword = has }
+        case "whatsnew":
+            whatsNewHidden(f)
         case "watch":
             // The person's watches, for Follow on a card's sheet and a board.
             takeWatchEvent(kind, f)
@@ -2618,6 +2623,7 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
+        if whatsNewResult(f) { return }
         if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
