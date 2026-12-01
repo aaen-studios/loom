@@ -2141,9 +2141,10 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.model.login_error = None;
                 self.form_at = Instant::now();
             }
-        } else if self.make.step == Step::SignIn {
-            self.make.step = Step::Brain;
-        } else if self.make.step == Step::Name {
+        } else if self.make.step == Step::Name && self.make.signs_in {
+            // Back to signing the brain in, as the back arrow goes.
+            self.make.step = Step::SignIn;
+        } else if self.make.step == Step::Name || self.make.step == Step::SignIn {
             self.make.step = Step::Brain;
         } else if self.make.step == Step::Weaving {
             // It's being made; there's nothing to step back to.
