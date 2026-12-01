@@ -188,7 +188,7 @@ pub fn catalog() -> List<Json> {
 // The commands the instance has that list_commands doesn't list: the app's own, which
 // an agent reaches only by asking its person. The test below reads the instance's
 // commands, so a new one is here or in COMMANDS from its first day.
-const UNLISTED: [str; 34] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "sidebar.order", "status.since", "tool.call"]
+const UNLISTED: [str; 35] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call"]
 
 // Whether the instance has the command `name`, listed or not.
 pub fn known(name: String) -> bool {

@@ -1,0 +1,143 @@
+module tests.protocol.failed_turns
+
+// When a turn fails (PLAN.md, "When a turn fails"): every turn that fails
+// leaves a reply in the chat that ends with loom's run_failed card, its why in
+// one plain line and what the program said behind Details, with Try again and
+// the other ways on; Try again sends the person's message again; the agent is
+// told with its next turn that its last one failed; and a turn a crash of the
+// instance cut short says so in its chat once it's back.
+//
+//     calx tests/protocol/failed_turns.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+// The agent's next reply in `conversation`.
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: str) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", String(text)).done())
+    return try reply_in(mut app, conversation)
+}
+
+// A reply's run_failed card, or null.
+fn failed_card(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            let c = at(b.copy(), "card")
+            if str_at(c.copy(), "type") == some(String("run_failed")) { return c }
+        }
+    }
+    return Json.Null
+}
+
+fn chat(app: mut Session, id: str, agent_id: String) -> String ! Error {
+    let c = try app.cmd(id, "conversation.create", Obj.new().s("agent", agent_id).done())
+    return str_at(at(c, "value"), "conversation") ?? String()
+}
+
+fn before(i: Instance) -> String ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("backup", String("none")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let home = try chat(mut app, "q_2", agent.copy())
+
+    // --- The program errs: the reply ends with the card ---
+    let failed = try say(mut app, home.copy(), "m_1", "Open Composio on my PC\n/fail API Error: 401 authentication_error: OAuth token has expired.")
+    let card = failed_card(failed.copy())
+    try check(card != Json.Null and str_at(failed.copy(), "status") == some(String("failed")), "a failed turn leaves a reply that ends with loom's run_failed card")
+    try check(str_at(card.copy(), "title") == some(String("fake's sign-in ran out, so this reply stopped.")) and str_at(card.copy(), "kind") == some(String("auth")), "its line says why in plain words")
+    try check((str_at(card.copy(), "details") ?? String()).contains("OAuth token has expired."), "and Details has what the program said")
+    try check("{at(card.copy(), "actions")}" == #"["retry","sign_in","switch"]"#, "with Try again, Sign in and Switch brain")
+    _ = try app.until("event", "run.finished")
+
+    // --- The agent hears of it with its next turn, once ---
+    let next = try say(mut app, home.copy(), "m_2", "/context\nAnd now?")
+    try check(reply_text(next.copy()).contains("[loom: Your last turn in this chat failed before you finished: fake's sign-in ran out"), "the next turn tells the agent its last one failed, and why")
+    _ = try app.until("event", "run.finished")
+    let after = try say(mut app, home.copy(), "m_3", "/context\nAgain?")
+    try check(not reply_text(after).contains("Your last turn in this chat failed"), "only once")
+    _ = try app.until("event", "run.finished")
+
+    // --- Try again sends the person's message again ---
+    let flaky = try chat(mut app, "q_3", agent.copy())
+    let first = try say(mut app, flaky.copy(), "m_4", "hello\n/fail the fake agent failed")
+    _ = try app.until("event", "run.finished")
+    let first_card = failed_card(first.copy())
+    try check(str_at(first_card.copy(), "answering") != none and str_at(first_card, "title") == some(String("the fake agent failed")), "a reason without an error's marks is the line as it is")
+    let retried = try app.cmd("q_4", "run.retry", Obj.new().s("message", str_at(first.copy(), "id") ?? String()).done())
+    try check(str_at(at(retried, "value"), "run") != none, "run.retry starts a new turn")
+    let updated = try app.event("message.updated")
+    let shown = failed_card(at(updated, "message"))
+    try check(str_at(shown.copy(), "state") == some(String("retried")) and "{at(shown, "actions")}" == "[]", "the card says it was tried again, with no buttons")
+    let again = try reply_in(mut app, flaky.copy())
+    try check(failed_card(again.copy()) != Json.Null and reply_text(again).contains("hello"), "and the same message goes to the agent again")
+    _ = try app.until("event", "run.finished")
+    let twice = try app.cmd("q_5", "run.retry", Obj.new().s("message", str_at(first, "id") ?? String()).done())
+    try check(str_at(at(twice, "error"), "code") == some(String("not_now")), "a card tried again already isn't tried twice")
+
+    // --- The program stops; the model declines; a turn hits its limit ---
+    let crashed = try say(mut app, home.copy(), "m_5", "first\n/crash")
+    let crash_card = failed_card(crashed)
+    try check(str_at(crash_card.copy(), "kind") == some(String("stopped")) and (str_at(crash_card, "details") ?? String()).contains("fake agent: crashing"), "a program that stops leaves the card, with its last words in Details")
+    _ = try app.until("event", "run.finished")
+    let refused = try say(mut app, home.copy(), "m_6", "/stop refusal")
+    try check(str_at(failed_card(refused), "kind") == some(String("refused")), "a refusal, which says nothing, still leaves the card")
+    _ = try app.until("event", "run.finished")
+    let long = try say(mut app, home.copy(), "m_7", "/stop max_tokens")
+    try check(str_at(failed_card(long), "kind") == some(String("limit")), "so does a turn that hit its limit")
+    _ = try app.until("event", "run.finished")
+
+    // --- The instance crashes in the middle of a turn ---
+    let cut = try chat(mut app, "q_6", agent)
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_8")).s("conversation", cut.copy()).s("text", String("/sleep 60000")).done())
+    _ = try app.until("event", "run.started")
+    app.close()
+    return cut
+}
+
+fn after_restart(i: Instance, cut: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let listed = try app.cmd("q_7", "messages.list", Obj.new().s("conversation", cut).done())
+    var restarted = Json.Null
+    if let Json.Array(ms) = at(at(listed, "value"), "messages") {
+        for m in ms {
+            if str_at(m.copy(), "role") == some(String("agent")) { restarted = failed_card(m) }
+        }
+    }
+    try check(str_at(restarted.copy(), "kind") == some(String("restarted")) and str_at(restarted, "answering") != none, "a turn a crash cut short says so in its chat, with Try again")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    var failure: String? = none
+    var cut = String()
+    match before(inst.copy()) {
+        ok(c) => cut = c,
+        err(e) => failure = some("{e}"),
+    }
+    if failure != none {
+        inst.stop()
+    } else {
+        let back = try inst.restart()
+        match after_restart(back.copy(), cut) {
+            ok => {},
+            err(e) => failure = some("{e}"),
+        }
+        back.stop()
+    }
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nfailed_turns: all good")
+}

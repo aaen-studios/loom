@@ -203,6 +203,10 @@ An agent can follow an Acta board, a card on one, or a T3 thread for you, and te
 
 What an agent or a group chat follows is under **Following** in its settings: each as its pill, with a red dot and why when loom couldn't look, and an × to stop following it. It shows only when there's something followed.
 
+## When a reply fails
+
+A reply that couldn't finish ends with a card that says why in one line, such as "Claude Code's sign-in ran out, so this reply stopped." **Details** shows what the program said. **Try again** sends your message again; **Sign in**, **Switch brain** and **New session** show where they help. The sidebar says "Couldn't finish" until you open the chat or a later reply goes through.
+
 ## A backup program
 
 An agent runs on an agent program, its brain. When that program runs out of usage or hits a rate limit, or doesn't start, a backup program can take the turn over. The reply says so first, in one line, such as "Claude Code ran out of usage, so Codex answers this chat now."

@@ -365,6 +365,14 @@ struct Card: Equatable, Sendable {
     /// For `model_fallback` (ModelFallback.swift): the model the chat was on, by name. Its
     /// `state` is `fallback`, `back`, `moved` or `picked`, with `said` once it's done.
     var fromName = ""
+    /// For `run_failed` (RunFailed.swift): what the failure was, what the program said
+    /// (Details), its program, and its buttons by name. Its `state` is `failed`, or
+    /// `retried` once Try again sent the message again; `message`, `sending` and `error`
+    /// are its Try again's.
+    var failKind = ""
+    var details = ""
+    var program = ""
+    var actions: [String] = []
     /// For `member_backup` (MemberBackup.swift): the group chat, and the program its
     /// member (`agent`, `name`) was on, by value; `fromName` is its name. Its `state` is
     /// `backup`, `back`, `moved`, `removed` or `deleted`, with `said` once it's done.
@@ -426,7 +434,7 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
         ask = type == "secret_new" ? SecretAsk(c) : nil
         voice = type == "voice_setup" ? VoiceCard(c) : nil
@@ -438,6 +446,10 @@ struct Card: Equatable, Sendable {
         routine = c["routine"].text
         why = c["why"].text
         fromName = c["from_name"].text
+        failKind = type == "run_failed" ? c["kind"].text : ""
+        details = c["details"].text
+        program = c["program"].text
+        actions = c["actions"].array.map(\.text)
         room = c["room"].text
         from = c["from"].text
         failures = c["failures"].int ?? 0
@@ -1993,6 +2005,10 @@ final class Model {
     var modelBackSending: Set<String> = []
     var fallbackChatSending: Set<String> = []
     var fallbackErrors: [String: String] = [:]
+    /// Try again, on failed replies' cards: the ones on their way, by reply, and what
+    /// the instance said to ones it refused (RunFailed.swift).
+    var retrySending: Set<String> = []
+    var retryErrors: [String: String] = [:]
     /// Move back, on the cards of group chat members on their backup: the ones on their
     /// way, by card, and what the instance said to ones it refused (MemberBackup.swift).
     var memberBackSending: Set<String> = []
@@ -2250,6 +2266,11 @@ final class Model {
                     c.sending = voiceCardSending.contains(c.id)
                     c.error = voiceCardErrors[c.id] ?? ""
                 }
+                if c.type == "run_failed" {
+                    c.message = out[i].id
+                    c.sending = retrySending.contains(out[i].id)
+                    c.error = retryErrors[out[i].id] ?? ""
+                }
                 if c.type == "routine_off" {
                     c.sending = routineOnSending.contains(c.routine)
                     c.error = routineOnErrors[c.routine] ?? ""
@@ -2358,6 +2379,8 @@ final class Model {
     func select(_ agent: String?) {
         let back = away
         away = false
+        // Its chat shows the failed reply's card, so the list needn't say it (LOO-508).
+        if let agent { failed[agent] = nil }
         // Picking an agent leaves a group chat, even for one of its members.
         guard selected != agent || room != nil else {
             // Its chat opened again from the agents list: afresh (`leaveChat`).
@@ -2543,11 +2566,16 @@ final class Model {
             dirty.insert(.runs)
             if kind == "run.finished" {
                 if let r = runs.first(where: { $0.id == f["run"].text }) {
-                    if f["status"].text == "failed" {
-                        failed[r.agent] = .now
+                    let status = f["status"].text
+                    if (status == "failed" || status == "limit") && !r.quiet {
+                        // Couldn't finish, as the reply's card says, unless its chat is
+                        // open, where the card is seen already (LOO-508).
+                        if selected != r.agent || away { failed[r.agent] = .now }
                     } else if !r.quiet {
                         // A routine's quiet run never showed working, so it doesn't snap.
                         finished[r.agent] = .now
+                        // A turn that ended well is past the one that failed.
+                        failed[r.agent] = nil
                     }
                 }
                 dirty.formUnion([.tools, .approvals])
@@ -2721,6 +2749,9 @@ final class Model {
         case let id where id.hasPrefix(modelBackAnswer) || id.hasPrefix(fallbackChatAnswer):
             // Switch back or New chat, on a fallback card (ModelFallback.swift).
             _ = takeFallbackAnswer(id, error: error)
+        case let id where id.hasPrefix(runRetryAnswer):
+            // Try again, on a failed reply's card (RunFailed.swift).
+            takeRetryAnswer(id, error: error)
         case let id where id.hasPrefix(memberBackAnswer):
             // Move back, on a group chat member's backup card (MemberBackup.swift).
             takeMemberBackAnswer(id, error: error)

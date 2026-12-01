@@ -1,4 +1,4 @@
-| `voice.put` | `dictation`?, `speech`? and `live`?, each with what changes, as `voice.get` gives them |# The loom protocol
+# The loom protocol
 
 Version 2, and version 1, which an instance still speaks ([Versions](#versions)). This is what an app (always through its core) and an instance say to each other. It's the contract between `core/` and `server/`, and its types live once, in `shared/`, which both import.
 
@@ -22,6 +22,7 @@ Version 2, and version 1, which an instance still speaks ([Versions](#versions))
 - [Tasks](#tasks)
 - [A backup brain](#a-backup-brain)
 - [A model fallback](#a-model-fallback)
+- [When a turn fails](#when-a-turn-fails)
 - [Group chats](#group-chats)
 - [Agents run commands](#agents-run-commands)
 - [Secluded agents](#secluded-agents)
@@ -704,6 +705,17 @@ An agent program can move a session to another model on its own, as Claude's ada
 - **`conversation.model_back`** (`conversation`) sends the chat's live session `session/set_config_option` with its model option and `from`, or with no live session, sets its next session to `from`; takes `model_now` away (`conversation.updated` with `null`); and turns the card to `back`. It gives `conversation`, as it is now, and does nothing for a chat with no `model_now`.
 - **Usage** keeps each turn's tokens with the model its session was on as it ended (empty for one from before), and `agent.summary` has `models_month`, each model named and marked as a `fallback` where the agent's chats were moved onto it, which the desktop draws as a bar under the agent's Tokens.
 
+## When a turn fails
+
+Every turn that ends `failed` or `limit` leaves a reply in its chat ([PLAN.md](../PLAN.md#when-a-turn-fails)), however it failed: the program erred, ran out of usage, stopped, didn't start, declined, hit its limit, or the instance restarted under it. A routine's quiet run and an agent looking back over its chat are the exceptions, as they leave nothing in the chat either way.
+
+- **Loom's card** `run_failed` is the reply's last block: `title`, why in one plain line (`Claude Code's sign-in ran out, so this reply stopped.`), `kind` (`auth`, `usage`, `context`, `overloaded`, `timeout`, `network`, `stopped`, `restarted`, `refused`, `limit`, `start` or `other`), `details`, what the program said with stack frames left out (at most 2,000 bytes), `program` and `program_name`, `actions`, `answering` (the person's message it answered, or `""`) and `state`. `actions` are its buttons, the main one first: `retry` (**Try again**, which sends `run.retry`; only with `answering`), `sign_in` (the program under Brains, to sign in again), `switch` (the chat's brain picker) and `new` (**New session**, `conversation.create` with the agent). The apps fold `details` under **Details**. With `state` `retried` it has no `actions`, and the apps draw its line quietly.
+- **`run.retry`** (`message`, the failed reply) sends the person's message it answered to the same agent again, as a new turn, and turns the card to `retried` with `message.updated`. It gives `run`. `not_found` for a reply without the card, `not_now` for one tried again already, `busy` while a turn runs in the chat, `forbidden` from anything but a device.
+- **The agent is told** with its next turn in that chat, once, that its last turn failed and why, as a `[loom: …]` block before the message.
+- **The instance logs** each failed turn's run, agent, program, chat and what the program said.
+- **A turn a crash or a restart cut short** gets its reply when the instance starts again: only the card, `kind` `restarted`, answering the person's newest message there.
+- **A device call** waits for its device 3 minutes once it's sent (an install of loom on a host, 30), and then fails, saying so, so a device that never answers doesn't hold the turn.
+
 ## Group chats
 
 A group chat is a conversation where several of the person's agents take part, and a router picks which one answers each message ([PLAN.md](../PLAN.md#group-chats)). It's a conversation like any other (`send`, `messages.list`, the queue, pins, `conversation.rename` and `conversation.delete` work on it as they do on a chat), with `agent` `""` and `room`:
@@ -958,7 +970,7 @@ A run is one turn of an agent, answering one message.
 | Kind | Fields | When |
 |---|---|---|
 | `run.started` | `run`, `conversation`, `agent`, `revision`, `message` (the reply's id), `answering` (the person's message id, or `""` for a turn with none), in a group chat `routed`, how its agent was picked ([Group chats](#group-chats)), and for a routine's quiet run or a step of its flow, `routine` (its id): the apps don't draw that run in the chat, whose reply is never kept, failed or not ([PLAN.md](../PLAN.md#routines)); for an agent looking back over its paused chat, `quiet: true`, which the apps don't draw either, and whose reply is never kept ([Teaching a task, and proposals](#teaching-a-task-and-proposals)) | The agent was given the message |
-| `run.finished` | `run`, `status` (`done`, `cancelled`, `failed` or `limit`), `error` (for `failed`), `usage` (`input`, `output` and `total` tokens, where the agent program reports them with ACP's `usage`) | The turn is over, after `message.created` for its reply. A `failed` or `limit` reply ends with a `notice` block whose `text` is the `error`, so the chat says why. It comes for every run that started, however it ended, even when its reply couldn't be kept. Only the owner's agents run as the instance's own user, unless they're isolated. Anyone else's run in their sandbox ([Sandboxes](#sandboxes)), and on an instance without sandboxes their runs are `failed`, saying so |
+| `run.finished` | `run`, `status` (`done`, `cancelled`, `failed` or `limit`), `error` (for `failed`), `usage` (`input`, `output` and `total` tokens, where the agent program reports them with ACP's `usage`) | The turn is over, after `message.created` for its reply. A `failed` or `limit` reply ends with loom's `run_failed` card, so the chat says why and what to do next ([When a turn fails](#when-a-turn-fails)). It comes for every run that started, however it ended, even when its reply couldn't be kept. Only the owner's agents run as the instance's own user, unless they're isolated. Anyone else's run in their sandbox ([Sandboxes](#sandboxes)), and on an instance without sandboxes their runs are `failed`, saying so |
 | `queue.changed` | `conversation`, `queue` (the whole queue, first first) | A message waits for its agent, or one that waited was edited, reordered, dropped, steered or sent ([The queue](#the-queue)) |
 | `task.updated` | `task` (the whole task) | A task started, or its status changed ([Tasks](#tasks)) |
 | `table.changed` | `table`, `by` (the agent or device), `dropped`? (`true` when it's gone) | A shared table was made, written to, had rows deleted, or was dropped ([PLAN.md](../PLAN.md#shared-tables)) |
@@ -1038,6 +1050,7 @@ Version 1's commands:
 | `room.update` | `conversation`, and what changes: `name`, `members`, `color`, `default` (`""` for none), `group` (a sidebar folder's id; `""` takes it out of any) | `conversation`, as it is now, and `conversation.updated` with `room`. `not_found` for a folder that isn't there |
 | `room.resend` | `message` (an agent's reply in a group chat), `agent` (another member) | `run`: the person's message that reply answered goes to `agent`, answering after it, with `routed` `{by: "person"}`, and the router's pick is kept as a correction for the chat (its newest 20), with `conversation.updated`. `busy` while a turn runs in the chat, `bad_request` for one that isn't a member or answered already |
 | `room.forget` | `conversation`, `correction` (its `id`) | `conversation`, without it, and `conversation.updated` |
+| `run.retry` | `message` (a failed reply) | `run`: the person's message the reply answered goes to its agent again ([When a turn fails](#when-a-turn-fails)). `not_found`, `not_now`, `busy`; only from a device |
 | `room.summary` | `conversation` (a group chat) | What its settings show: `tokens_today` and `tokens_month`, what its members' turns there used, and `router_today` and `router_month`, what the router's picks for its messages used, from the start of the day and month in UTC. `bad_request` for an agent's own chat |
 | `messages.list` | `conversation`, `before`? (a message id), `limit`? (up to 100) | `messages`, newest last, and `more` |
 | `chat.ask` | `conversation` (a chat), `question` (up to 4,000 bytes) | `reply`, the agent's answer, once it's done ([PLAN.md](../PLAN.md#side-questions)). It's asked in the agent's conversation for side questions (made the first time, with `side: true`), with the chat's 40 newest messages in a `[loom: …]` block, and a tool that asks is refused there. `busy` while the last is being answered. Not for agents |

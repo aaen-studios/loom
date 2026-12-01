@@ -914,13 +914,16 @@ impl Conn {
                 n.status = str_at(e.copy(), "status") ?? String()
                 // The reply the run ended with, which message.created brought just before.
                 tag = str_at(run, "message") ?? String()
+                var why = String()
                 if let ok(some(m)) = self.cache.message(tag.copy()) {
                     n.kept = true
                     n.at = int_at(m.copy(), "at") ?? 0
+                    why = failed_line(m.copy())
                     body = summary(m)
                 }
                 if n.status == "failed" {
-                    body = "Couldn't finish: {str_at(e.copy(), "error") ?? String("it stopped")}"
+                    // The reply's run_failed card says why in plain words (LOO-508).
+                    body = if why.len() > 0 { "Couldn't finish: {why}" } else { "Couldn't finish: {str_at(e.copy(), "error") ?? String("it stopped")}" }
                 } else if body.len() == 0 {
                     body = String("Done.")
                 }
@@ -2585,6 +2588,17 @@ fn quiet_run(run: Json) -> bool {
 }
 
 /// A message's text, cut short for a notification.
+// The line of a reply's run_failed card, or "" for a reply without one.
+fn failed_line(message: Json) -> String {
+    if let Json.Array(blocks) = at(message, "blocks") {
+        for b in blocks {
+            let c = at(b.copy(), "card")
+            if str_at(c.copy(), "type") == some(String("run_failed")) { return str_at(c, "title") ?? String() }
+        }
+    }
+    return String()
+}
+
 fn summary(message: Json) -> String {
     var out = String()
     if let Json.Array(blocks) = at(message, "blocks") {

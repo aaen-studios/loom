@@ -39,6 +39,7 @@ import server.announce
 import server.browser
 import server.cards
 import server.drafts
+import server.failed as turn_failed
 import server.catalog
 import server.codemode
 import server.commands
@@ -192,6 +193,8 @@ struct DeviceCall {
     device: String
     agent: String
     title: String
+    // When it gives up waiting on the device, once it was sent there; 0 before.
+    due: i64
 }
 
 // loom going onto one of the person's hosts, for install_server (PLAN.md,
@@ -936,6 +939,10 @@ const T3_POLL_MS: i64 = 4000
 const T3_LIVE_MS: i64 = 3000
 const T3_FRESH_MS: i64 = 2000
 const T3_SETTLED_MS: i64 = 60000
+// How long a device call waits on its device once sent: a command runs for up to
+// 2 minutes there, an install of loom on a host for up to 20 (protocol.md, "Devices as tools").
+const DEVICE_WAIT_MS: i64 = 180000
+const DEVICE_INSTALL_WAIT_MS: i64 = 1800000
 
 // One of the person's T3 servers the instance can call as them.
 struct T3Server {
@@ -2938,6 +2945,26 @@ fn error_frame(code: str, message: String, ref_id: String?) -> String {
     return "{Obj.new().s("t", String("error")).s("code", String(code)).s("message", message).maybe("ref", ref_id).done()}"
 }
 
+// The reply of `agent`'s run `run` in `conversation`, which a crash or a restart
+// cut short: loom's run_failed card alone, answering the person's newest message
+// there, and the chat's session told of it with its next turn.
+fn restarted_reply(store: Store, user: String, run: String, conversation: String, agent: String) ! Error {
+    let a = try store.agent(user.copy(), agent.copy()) ?? Json.Null
+    let program = try store.conversation_program(user.copy(), conversation.copy()) ?? str_at(a, "acp_agent") ?? String()
+    var answering = String()
+    let (newest, _) = try store.messages(user.copy(), conversation.copy(), none, 10)
+    for m in newest {
+        if str_at(m.copy(), "role") == some(String("person")) { answering = str_at(m, "id") ?? String() }
+    }
+    let shown = turn_failed.card(String("run_failed"), String("failed"), String("the instance restarted"), program, answering)
+    try store.set_meta("failed_turn/{user}/{conversation}/{agent}", turn_failed.told(shown.copy()))
+    let id = try store.new_id("msg")
+    let block = Obj.new().s("kind", String("card")).j("card", shown).done()
+    let message = Obj.new().s("id", id).s("conversation", conversation.copy()).s("role", String("agent")).s("agent", agent).s("run", run).i("at", now()).s("status", String("failed")).j("blocks", Json.Array([block])).done()
+    try store.put_message(user.copy(), message.copy())
+    _ = try store.append(user, "message.created", Obj.new().s("conversation", conversation).j("message", message).done())
+}
+
 impl Instance {
     pub fn open(config: Config) -> Instance ! Error {
         try fs.make_dir_all("{config.data}/files")
@@ -2957,6 +2984,14 @@ impl Instance {
                 if ended.len() == 0 { _ = try store.append(user.copy(), "tool.finished", call_closed(call, refused)) }
             }
             try store.finish_run(run.copy(), String("failed"))
+            eprintln("loom: run {run} in {conversation} was cut short by a restart")
+            // Its chat says so where the reply would have been (LOO-508); a routine's
+            // run says so in its runs instead.
+            if let (agent, routine) = try store.run_parts(run.copy()) {
+                if routine.len() == 0 and agent.len() > 0 {
+                    if let err(e) = restarted_reply(store, user.copy(), run.copy(), conversation.copy(), agent) { eprintln("loom: run {run}: {e}") }
+                }
+            }
             _ = try store.append(user, "run.finished", Obj.new().s("run", run).s("conversation", conversation).s("status", String("failed")).s("error", String("the instance restarted")).done())
         }
         // And routines whose run that was, in their runs too. A run that waited
@@ -4246,6 +4281,7 @@ impl Instance {
                 none => {
                     if signal.take() != none { break }
                     i.prune()
+                    if i.device_calls.len() > 0 { i.time_out_device_calls() }
                     if now() >= i.next_proc_sweep {
                         i.stop_idle_procs()
                         i.drop_stale_boxes()
@@ -16084,6 +16120,11 @@ impl Instance {
                 try i.store.posts_told(user.copy(), conversation_id.copy())
             }
         }
+        // Its last turn here failed: it's told so, and why, once (LOO-508).
+        if chats_own and not looks_back {
+            let failed_told = try i.failed_note(user.copy(), conversation_id.copy(), agent_id.copy())
+            if failed_told.len() > 0 { note = if note.len() > 0 { "{failed_told}\n\n{note}" } else { failed_told } }
+        }
         // A run in a task's conversation is the task's, running again.
         let task: Json? = if compacting { none } else { try i.store.task_in(user.copy(), conversation_id.copy()) }
         if let t = task {
@@ -17385,9 +17426,12 @@ impl Instance {
                     return
                 }
                 i.used(p, run.copy(), at(result.copy(), "usage"))
-                let status = acp.status_of(str_at(result, "stopReason") ?? String())
-                if i.close_first(mut p, run.copy(), status.copy(), none) { return }
-                try i.finish(run, status, none)
+                let stop = str_at(result, "stopReason") ?? String()
+                let status = acp.status_of(stop.copy())
+                // A turn that stopped short says how, for its card.
+                let why: String? = if stop == "refusal" { some(String("The model declined to go on (refusal).")) } else if status == "limit" { some("It stopped at its limit ({stop}).") } else { none }
+                if i.close_first(mut p, run.copy(), status.copy(), why.copy()) { return }
+                try i.finish(run, status, why)
             },
             Pending.Close(run, status, run_error) => {
                 if let e = error { eprintln("loom: agent {p.agent} didn't close a run's session: {str_at(e, "message") ?? String()}") }
@@ -18453,7 +18497,7 @@ impl Instance {
             try i.event(g.user.copy(), "tool.started", step_words(started, said, plain, tool_name.copy(), kind.copy(), Json.Null).done())
         }
         i.hold_call(call.copy(), req.copy())
-        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy() })
+        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0 })
         if mode == "ask" {
             let action = Obj.new().s("name", String("device.call")).s("device", device.copy()).s("request", request.copy()).done()
             i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run_id.copy(), agent: g.agent.copy(), rpc: Json.Null, options: Json.Null, title: title.copy(), action: action, proc: String(), always: String() })
@@ -18520,7 +18564,7 @@ impl Instance {
         let started = Obj.new().s("run", run_id.copy()).s("call", call.copy()).i("block", place).s("tool", String("execute")).s("title", title.copy()).j("input", detail.copy()).j("locations", Json.Null)
         try i.event(g.user.copy(), "tool.started", step_words(started, said, "Install loom on {host}", String("install_loom"), String("execute"), Json.Null).done())
         i.hold_call(call.copy(), req.copy())
-        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy() })
+        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0 })
         i.setups.insert(call.copy(), Setup { run: run_id.copy(), card: card, host: host.copy(), steps: steps })
         // An install always asks, even on a host that's allowed: it's several
         // commands, and the device acts on none without its own signed yes.
@@ -18593,7 +18637,27 @@ impl Instance {
                 sent = true
             }
         }
-        if not sent { try i.device_done(call, String("failed"), String("The device went offline before it got the request."), Json.Null) }
+        if not sent {
+            try i.device_done(call, String("failed"), String("The device went offline before it got the request. Loom has to be open on it, signed in to this server, for you to use it."), Json.Null)
+            return
+        }
+        // A device that never answers doesn't hold the turn for good (LOO-508).
+        let wait = if request.contains(#""tool":"install_loom""#) { DEVICE_INSTALL_WAIT_MS } else { DEVICE_WAIT_MS }
+        if let dc = mut i.device_calls.find(call) { dc.due = now() + wait }
+    }
+
+    // Device calls sent that their device didn't answer in time: the agent hears so,
+    // in words it can act on, and its turn goes on.
+    fn time_out_device_calls(i: mut Instance) {
+        let t = now()
+        var late = List<String>()
+        for (call, dc) in i.device_calls {
+            if dc.due > 0 and t >= dc.due { late.push(call.copy()) }
+        }
+        for call in late {
+            eprintln("loom: device call {call} got no answer in time")
+            if let err(e) = i.device_done(call, String("failed"), String("The device didn't answer in time. Loom may be closed or asleep there; ask your person to open it, then try again."), Json.Null) { eprintln("loom: device: {e}") }
+        }
     }
 
     fn device_result(i: mut Instance, user: String, device: String, f: Json) ! Error {
@@ -19110,10 +19174,18 @@ impl Instance {
         let looked_back = i.looking_back.contains(run_id.copy())
         if let k = i.compacting.position(|x| x == run_id) { _ = i.compacting.remove(k) }
         _ = i.spoken.remove(run_id.copy())
-        match i.wind_up(r, status.copy(), error.copy()) {
+        // The real cause, on the instance, for whoever looks into it.
+        if status == "failed" or status == "limit" {
+            eprintln("loom: run {run_id} of agent {r.agent} ({r.program}) in {r.conversation} ended {status}: {error.copy() ?? String("(it said nothing)")}")
+        }
+        match i.wind_up(r.copy(), status.copy(), error.copy()) {
             ok(ends) => if not ends { return },
             err(e) => {
                 eprintln("loom: ending run {run_id}: {e}")
+                // A failed turn whose reply couldn't be kept still says so in the chat.
+                if (status == "failed" or status == "limit") and not looked_back and not own_seat_of(r.seat.copy()) {
+                    if let err(e2) = i.failed_reply(r.copy(), status.copy(), error.copy()) { eprintln("loom: ending run {run_id}: {e2}") }
+                }
                 // One an update stopped is the restart's to end, as it would have been.
                 if let k = i.restart_stops.position(|x| x == r.id) {
                     _ = i.restart_stops.remove(k)
@@ -19259,12 +19331,11 @@ impl Instance {
             for b in r.ending {
                 blocks.push(Obj.new().s("kind", b.kind.copy()).j("card", b.card.copy()).done())
             }
-            // Why a turn failed or hit a limit goes at its end, as loom's own line, so
-            // the chat says it, not only the run's event (LOO-468).
+            // Why a turn failed or hit a limit goes at its end, as loom's run_failed
+            // card, whatever it said or didn't, so the chat always says it and what
+            // to do next (LOO-468, LOO-508).
             if status == "failed" or status == "limit" {
-                if let reason = error.copy() {
-                    if reason.trim().len() > 0 { blocks.push(Obj.new().s("kind", String("notice")).s("text", reason.trim().copy()).done()) }
-                }
+                blocks.push(try i.failed_block(r.copy(), status.copy(), error.copy()))
             }
             var o = Obj.new().s("id", r.message.copy()).s("conversation", r.conversation.copy()).s("role", String("agent")).s("agent", r.agent.copy()).s("run", r.id.copy()).i("at", now()).s("status", status.copy()).j("blocks", Json.Array(blocks.copy()))
             if sources.len() > 0 { o = o.j("sources", Json.Array(sources)) }
@@ -19355,6 +19426,89 @@ impl Instance {
             i.push_reply(r.user.copy(), r.agent.copy(), r.conversation.copy(), r.message.copy(), body)
         }
         return true
+    }
+
+    // --- When a turn fails (PLAN.md, "When a turn fails") ---
+
+    // The run_failed card block a failed turn of `r` ends with. The chat's own
+    // session is told of it with its next turn.
+    fn failed_block(i: Instance, r: Run, status: String, error: String?) -> Json ! Error {
+        let said = error.copy() ?? String()
+        let shown = turn_failed.card(String("run_failed"), status, said, r.program.copy(), if r.starter == "person" { r.answering.copy() } else { String() })
+        if not own_seat_of(r.seat.copy()) and not i.watch.alone.contains(r.id.copy()) {
+            try i.store.set_meta("failed_turn/{r.user}/{r.conversation}/{r.agent}", turn_failed.told(shown.copy()))
+        }
+        return Obj.new().s("kind", String("card")).j("card", shown).done()
+    }
+
+    // A failed turn whose reply couldn't be kept as it was still leaves one, with
+    // only its run_failed card, so the chat never says nothing.
+    fn failed_reply(i: Instance, r: Run, status: String, error: String?) ! Error {
+        if try i.store.message(r.user.copy(), r.message.copy()) != none { return }
+        let block = try i.failed_block(r.copy(), status.copy(), error)
+        let message = Obj.new().s("id", r.message.copy()).s("conversation", r.conversation.copy()).s("role", String("agent")).s("agent", r.agent.copy()).s("run", r.id.copy()).i("at", now()).s("status", status).j("blocks", Json.Array([block])).done()
+        try i.store.put_message(r.user.copy(), message.copy())
+        try i.event(r.user.copy(), "message.created", Obj.new().s("conversation", r.conversation.copy()).j("message", message).done())
+    }
+
+    // What the chat's session is told first with its next turn of `agent`: that
+    // its last one failed, and why, once.
+    fn failed_note(i: Instance, user: String, conversation: String, agent: String) -> String ! Error {
+        let key = "failed_turn/{user}/{conversation}/{agent}"
+        let told = try i.store.meta(key.copy()) ?? String()
+        if told.len() > 0 { try i.store.delete_meta(key) }
+        return told
+    }
+
+    // run.retry: the person's message a failed reply answered is sent to its
+    // agent again, as a new turn, and the reply's card says it was tried again.
+    fn retry_run(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
+        let reply_id = str_at(args, "message") ?? String()
+        let reply = try i.store.message(user.copy(), reply_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {reply_id}.")
+        var shown = Json.Null
+        var place: usize = 0
+        var blocks = List<Json>()
+        if let Json.Array(bs) = at(reply.copy(), "blocks") {
+            for b in bs {
+                let c = at(b.copy(), "card")
+                if str_at(c.copy(), "type") == some(String("run_failed")) {
+                    shown = c.copy()
+                    place = blocks.len()
+                }
+                blocks.push(b.copy())
+            }
+        }
+        if shown == Json.Null { return Answer.Refused(String("not_found"), String("That reply didn't fail.")) }
+        if str_at(shown.copy(), "state") != some(String("failed")) { return Answer.Refused(String("not_now"), String("It was tried again already.")) }
+        let asked = str_at(shown.copy(), "answering") ?? String()
+        let id = str_at(reply.copy(), "conversation") ?? String()
+        let c = try i.store.conversation(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), String("That message's chat was deleted."))
+        if i.answering(user.copy(), id.copy()) != none { return Answer.Refused(String("busy"), String("The agent is answering in this chat. Try once it's done, or stop it.")) }
+        let message = try i.store.message(user.copy(), asked.copy()) else return Answer.Refused(String("not_found"), String("The message it answered isn't there any more."))
+        let words = rooms.words_of(message.copy())
+        let (said, _) = mentions_in(words)
+        var sent_files = List<Json>()
+        if let Json.Array(bs) = at(message.copy(), "blocks") {
+            for b in bs {
+                if str_at(b.copy(), "kind") == some(String("file")) { sent_files.push(without(b, "kind")) }
+            }
+        }
+        // The card keeps its line, with no buttons.
+        blocks[place] = merge(blocks[place].copy(), Obj.new().j("card", turn_failed.retried(shown)).done())
+        // The agent that failed answers again, a group chat's member too.
+        let to = str_at(reply.copy(), "agent") ?? String()
+        let changed = merge(reply, Obj.new().j("blocks", Json.Array(blocks)).done())
+        try i.store.put_message(user.copy(), changed.copy())
+        try i.event(user.copy(), "message.updated", Obj.new().s("conversation", id.copy()).j("message", changed).done())
+        let run_id = try i.store.new_id("run")
+        let from = try i.writing_from(user.copy(), str_at(message, "from") ?? device.copy())
+        let note = String("[loom: Your person asked you to try their message again, after your last turn failed.]")
+        if at(c.copy(), "room") != Json.Null and to.len() > 0 {
+            try i.start_run_as(user, c, run_id.copy(), asked.copy(), said, sent_files, from, note, String("person"), to, with_answers(rooms.routed("person", String(), String(), String()), asked.copy()), List<String>())
+        } else {
+            try i.start_run(user, c, run_id.copy(), asked, said, sent_files, from, note, "person")
+        }
+        return Answer.Value(Obj.new().s("run", run_id).done())
     }
 
     // --- T3 Code's threads (PLAN.md, "T3 threads") ---
@@ -20784,6 +20938,10 @@ impl Instance {
         }
         if name.starts_with("voice.") { return try i.voice_command(user, device, name, args) }
         if name == "room.resend" { return try i.resend(user, device, args) }
+        if name == "run.retry" {
+            if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only the person, on one of their devices, tries a reply again.")) }
+            return try i.retry_run(user, device, args)
+        }
         if name.starts_with("room.") {
             let answer = try i.room_cmd(user.copy(), device, name.copy(), args)
             // A new group chat's first message is likely soon.

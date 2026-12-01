@@ -123,7 +123,8 @@ fn run(i: Instance) ! Error {
     if let Json.Array(bs) = at(failed_reply, "blocks") {
         if bs.len() > 0 { last_block = bs[bs.len() - 1].copy() }
     }
-    try check(str_at(last_block.copy(), "kind") == some(String("notice")) and str_at(last_block, "text") == some(why.trim().copy()), "and its reply in the chat ends with why")
+    let why_card = at(last_block, "card")
+    try check(str_at(why_card.copy(), "type") == some(String("run_failed")) and str_at(why_card.copy(), "kind") == some(String("usage")) and str_at(why_card, "details") == some(why.trim().copy()), "and its reply in the chat ends with loom's card saying why")
 
     // --- Its program stops: the reply says how, with the last it wrote on its errors ---
     let crasher_id = try agent(mut app, "q_10b", Obj.new().s("name", String("Crasher")).s("acp_agent", String("fake")).s("backup", String("none")).s("instructions", String("You are a test.")).done())
@@ -131,7 +132,7 @@ fn run(i: Instance) ! Error {
     let crashed = try say(mut app, crasher_chat.copy(), "m_6b", "first\n/crash")
     var crash_line = String()
     if let Json.Array(bs) = at(crashed, "blocks") {
-        if bs.len() > 0 { crash_line = str_at(bs[bs.len() - 1].copy(), "text") ?? String() }
+        if bs.len() > 0 { crash_line = str_at(at(bs[bs.len() - 1].copy(), "card"), "details") ?? String() }
     }
     try check(crash_line.starts_with("The agent program stopped (exit status ") and crash_line.ends_with("):\nfake agent: crashing, as the prompt asked"), "a program that stops says why in the chat, with what it wrote on its errors")
 
