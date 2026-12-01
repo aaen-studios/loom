@@ -7,21 +7,26 @@ module core.sidebar
 //
 //     [{"kind": "pinned", "agents": ["a_1"]},
 //      {"kind": "waiting", "agents": ["a_4"]},
-//      {"kind": "list", "items": [{"kind": "room", "id": "c_4", "name": "House", "color": "sky"}, {"kind": "agent", "id": "a_2"}]},
+//      {"kind": "list", "items": [{"kind": "room", "id": "c_4", "name": "House", "color": "sky"}]},
 //      {"kind": "group", "id": "g_1", "name": "Work", "collapsed": false, "items": [{"kind": "agent", "id": "a_3"}]},
+//      {"kind": "list", "items": [{"kind": "agent", "id": "a_2"}]},
 //      {"kind": "hidden", "agents": ["a_5"]},
-//      {"kind": "order", "items": ["a_1", "c_4", "a_2", "a_3", "a_4", "a_5"]}]
+//      {"kind": "order", "items": ["a_1", "c_4", "g_1", "a_2", "a_3", "a_4", "a_5"]}]
 //
 // - `pinned`: the pinned agents, as tiles.
 // - `waiting`: every agent with a question open, hidden or in a folder too, but
 //   a pinned one, whose tile stays where it is.
 // - `list`: the agents and group chats that aren't in a folder, together, each
-//   item an agent or a group chat (with its `name` and `color`).
-// - `group`: one for each folder, in the order they were made, empty ones too,
-//   with its agents and group chats as `list` has them.
+//   item an agent or a group chat (with its `name` and `color`). Folders sit
+//   among them where the person put them, so the list comes in runs: one before
+//   the first folder, empty or not, and one after each folder that has any.
+// - `group`: each folder, where it was put among the list's runs, empty ones
+//   too, with its agents and group chats as `list` has them. Folders never
+//   placed come last, in the order they were made.
 // - `hidden`: the hidden agents.
-// - `order`: every agent and group chat in the person's order, pinned ones
-//   first, waiting and hidden ones where they'd be, as `sidebar.order` takes them.
+// - `order`: every agent, group chat and folder in the person's order, pinned
+//   ones first, waiting and hidden ones where they'd be, as `sidebar.order`
+//   takes them.
 //
 // Each agent and group chat is in one section but `order`. Within each, they're
 // in the person's order: pinned ones as they were dragged, then as they were
@@ -43,12 +48,20 @@ fn section(kind: str, agents: List<String>) -> Json {
     return Obj.new().s("kind", String(kind)).j("agents", ids(agents)).done()
 }
 
-/// An agent or a group chat in the sidebar's list.
+/// An agent, a group chat or a folder in the sidebar's list.
 struct Item {
     id: String,
-    /// The group chat's room, or the agent.
+    /// The group chat's room, the agent, or the folder.
     of: Json,
     room: bool,
+    folder: bool,
+}
+
+/// A run of the list's agents and group chats out of any folder, or one folder, by its
+/// place among the folders.
+enum Slot {
+    Loose(List<Json>)
+    Folder(usize)
 }
 
 fn item_json(it: Item) -> Json {
@@ -56,11 +69,12 @@ fn item_json(it: Item) -> Json {
     return Obj.new().s("kind", String("room")).s("id", it.id.copy()).s("name", str_at(it.of.copy(), "name") ?? String()).s("color", str_at(it.of.copy(), "color") ?? String()).done()
 }
 
-/// The agents and group chats in the person's order: pinned agents first, as
-/// dragged and then as pinned; then the rest, group chats never placed first,
+/// The agents, group chats and folders in the person's order: pinned agents first,
+/// as dragged and then as pinned; then the rest, group chats never placed first,
 /// as they were made, then as they were placed, then agents never placed, as
-/// they were made.
-fn ordered(rooms: List<Json>, agents: List<Json>) -> List<Item> {
+/// they were made, then folders never placed, as they were made, which is where
+/// folders were before they could be placed.
+fn ordered(rooms: List<Json>, agents: List<Json>, groups: List<Json>) -> List<Item> {
     var all = List<Item>()
     var keys = List<(i64, i64, i64, i64)>()
     for c in rooms {
@@ -68,13 +82,19 @@ fn ordered(rooms: List<Json>, agents: List<Json>) -> List<Item> {
         let n = i64.wrap(all.len())
         let key: (i64, i64, i64, i64) = if let o = int_at(r.copy(), "order") { (2, o, 0, n) } else { (1, 0, 0, n) }
         keys.push(key)
-        all.push(Item { id: str_at(c, "id") ?? String(), of: r, room: true })
+        all.push(Item { id: str_at(c, "id") ?? String(), of: r, room: true, folder: false })
     }
     for a in agents {
         let n = i64.wrap(all.len())
         let key: (i64, i64, i64, i64) = if let p = int_at(a.copy(), "pinned") { (0, int_at(a.copy(), "order") ?? i64.MAX, p, n) } else if let o = int_at(a.copy(), "order") { (2, o, 0, n) } else { (3, 0, 0, n) }
         keys.push(key)
-        all.push(Item { id: str_at(a.copy(), "id") ?? String(), of: a.copy(), room: false })
+        all.push(Item { id: str_at(a.copy(), "id") ?? String(), of: a.copy(), room: false, folder: false })
+    }
+    for g in groups {
+        let n = i64.wrap(all.len())
+        let key: (i64, i64, i64, i64) = if let o = int_at(g.copy(), "order") { (2, o, 0, n) } else { (4, 0, 0, n) }
+        keys.push(key)
+        all.push(Item { id: str_at(g.copy(), "id") ?? String(), of: g.copy(), room: false, folder: true })
     }
     keys.sort()
     var out = List<Item>()
@@ -98,8 +118,19 @@ pub fn arrange(rooms: List<Json>, agents: List<Json>, groups: List<Json>, waitin
     for _ in groups.copy() {
         foldered.push(List<Json>())
     }
-    for it in ordered(rooms, agents) {
+    // The list as it shows: runs of agents and group chats out of any folder, and
+    // the folders between them, each where it was put.
+    var slots = List<Slot>()
+    for it in ordered(rooms, agents, groups.copy()) {
         order.push(it.id.copy())
+        if it.folder {
+            if let k = known.position(|g| g.copy() == it.id.copy()) {
+                if loose.len() > 0 or slots.len() == 0 { slots.push(Slot.Loose(loose)) }
+                loose = List<Json>()
+                slots.push(Slot.Folder(k))
+            }
+            continue
+        }
         let a = it.of.copy()
         let folder = known.position(|g| some(g.copy()) == str_at(a.copy(), "group"))
         if it.room {
@@ -122,9 +153,16 @@ pub fn arrange(rooms: List<Json>, agents: List<Json>, groups: List<Json>, waitin
     var out = List<Json>()
     out.push(section("pinned", pinned))
     out.push(section("waiting", asking))
-    out.push(Obj.new().s("kind", String("list")).j("items", Json.Array(loose)).done())
-    for (k, g) in groups.enumerate() {
-        out.push(Obj.new().s("kind", String("group")).s("id", str_at(g.copy(), "id") ?? String()).s("name", str_at(g.copy(), "name") ?? String()).b("collapsed", bool_at(g.copy(), "collapsed") ?? false).j("items", Json.Array(foldered[k].copy())).done())
+    // What comes after the last folder; the list's first run is there even when empty.
+    if loose.len() > 0 or slots.len() == 0 { slots.push(Slot.Loose(loose)) }
+    for slot in slots {
+        match slot {
+            Slot.Loose(items) => out.push(Obj.new().s("kind", String("list")).j("items", Json.Array(items.copy())).done()),
+            Slot.Folder(k) => {
+                let g = groups[k].copy()
+                out.push(Obj.new().s("kind", String("group")).s("id", str_at(g.copy(), "id") ?? String()).s("name", str_at(g.copy(), "name") ?? String()).b("collapsed", bool_at(g, "collapsed") ?? false).j("items", Json.Array(foldered[k].copy())).done())
+            },
+        }
     }
     out.push(section("hidden", hidden))
     out.push(Obj.new().s("kind", String("order")).j("items", ids(order)).done())
@@ -179,7 +217,8 @@ fn each_agent_is_in_one_section_in_the_lists_order() {
     assert(in_section(s.copy(), "group") == [String("a_6"), String("a_3")])
     assert(in_section(s.copy(), "hidden") == [String("a_4")])
     assert(in_section(s.copy(), "waiting").len() == 0)
-    assert(in_section(s.copy(), "order") == [String("a_2"), String("a_5"), String("a_6"), String("a_1"), String("a_3"), String("a_4")])
+    // Folders never placed come last, as they always did.
+    assert(in_section(s.copy(), "order") == [String("a_2"), String("a_5"), String("a_6"), String("a_1"), String("a_3"), String("a_4"), String("g_1"), String("g_2")])
     let Json.Array(all) = s else return
     assert(all.len() == 7)
     assert(str_at(all[3].copy(), "name") == some(String("Work")) and bool_at(all[3].copy(), "collapsed") == some(true))
@@ -202,7 +241,7 @@ fn an_agent_waiting_on_the_person_comes_to_the_top_but_a_pinned_one() {
     assert(in_section(s.copy(), "group").len() == 0 and in_section(s.copy(), "hidden").len() == 0)
     assert(in_section(s.copy(), "list") == [String("a_4")])
     // It keeps its place in the order, to go back to once it's answered.
-    assert(in_section(s, "order") == [String("a_3"), String("a_1"), String("a_2"), String("a_4")])
+    assert(in_section(s, "order") == [String("a_3"), String("a_1"), String("a_2"), String("a_4"), String("g_1")])
 }
 
 @test
@@ -251,4 +290,41 @@ fn a_group_chat_goes_in_a_folder_as_an_agent_does() {
     let s = arrange(rooms, [agent("a_1").s("group", String("g_1")).i("order", 5).done(), agent("a_2").done()], groups, List<String>())
     assert(in_section(s.copy(), "group") == [String("c_7"), String("a_1")])
     assert(in_section(s, "list") == [String("a_2")])
+}
+
+@test
+fn a_folder_sits_where_it_was_put_among_the_rest() {
+    let rooms: List<Json> = [chat("c_7", Obj.new().s("name", String("Money")).i("order", 3))]
+    let agents: List<Json> = [
+        agent("a_1").i("order", 0).done(),
+        agent("a_2").i("order", 2).done(),
+        agent("a_3").s("group", String("g_1")).i("order", 5).done(),
+        agent("a_4").s("group", String("g_2")).done(),
+    ]
+    let groups: List<Json> = [
+        Obj.new().s("id", String("g_1")).s("name", String("Work")).i("order", 1).done(),
+        Obj.new().s("id", String("g_2")).s("name", String("Home")).i("order", 4).done(),
+    ]
+    let s = arrange(rooms, agents, groups, List<String>())
+    let Json.Array(all) = s.copy() else return
+    var kinds = List<String>()
+    for sec in all.copy() {
+        kinds.push(str_at(sec, "kind") ?? String())
+    }
+    // a_1, then Work, then a_2 and Money, then Home, with nothing after it.
+    assert(kinds == [String("pinned"), String("waiting"), String("list"), String("group"), String("list"), String("group"), String("hidden"), String("order")])
+    assert(in_section(s.copy(), "list") == [String("a_1")])
+    let Json.Array(second) = at(all[4].copy(), "items") else return
+    assert(second.len() == 2 and str_at(second[0].copy(), "id") == some(String("a_2")) and str_at(second[1].copy(), "id") == some(String("c_7")))
+    assert(str_at(all[3].copy(), "id") == some(String("g_1")) and str_at(all[5].copy(), "id") == some(String("g_2")))
+    assert(in_section(s, "order") == [String("a_1"), String("g_1"), String("a_2"), String("c_7"), String("g_2"), String("a_3"), String("a_4")])
+}
+
+@test
+fn a_folder_first_still_has_the_list_before_it() {
+    let groups: List<Json> = [Obj.new().s("id", String("g_1")).s("name", String("Work")).i("order", 0).done()]
+    let s = arrange(List<Json>(), [agent("a_1").i("order", 1).done()], groups, List<String>())
+    let Json.Array(all) = s else return
+    assert(str_at(all[2].copy(), "kind") == some(String("list")) and at(all[2].copy(), "items") == Json.Array(List<Json>()))
+    assert(str_at(all[3].copy(), "kind") == some(String("group")) and str_at(all[4].copy(), "kind") == some(String("list")))
 }

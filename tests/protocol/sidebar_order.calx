@@ -87,11 +87,26 @@ fn run(i: Instance) ! Error {
     let back = try app.cmd("q_17", "room.update", Obj.new().s("conversation", money.copy()).s("group", String()).done())
     try check(str_at(at(back, "error"), "code") == none and str_at(room_of(back), "group") == none, "and an empty folder takes it out of any")
 
+    // --- A folder has a place in the list too ---
+    let home = try app.cmd("q_18", "group.create", Obj.new().s("name", String("Home")).done())
+    let hid = str_at(at(at(home, "value"), "group"), "id") ?? String()
+    try check(int_at(at(at(home.copy(), "value"), "group"), "order") == none, "a new folder has no place yet: it's listed after the rest, as folders always were")
+    let c = str_at(casper.copy(), "id") ?? String()
+    let code = str_at(at(at(later, "value"), "conversation"), "id") ?? String()
+    let mixed = try app.cmd("q_19", "sidebar.order", Obj.new().j("items", strs([money.copy(), hid.copy(), h.copy(), l.copy(), c.copy(), code.copy()])).done())
+    var folder_told = Json.Null
+    for f in app.frames.copy() {
+        if str_at(f.copy(), "kind") == some(String("group.updated")) and str_at(at(f.copy(), "group"), "id") == some(hid.copy()) { folder_told = at(f, "group") }
+    }
+    try check(str_at(at(mixed, "error"), "code") == none and int_at(folder_told.copy(), "order") == some(1) and str_at(folder_told, "name") == some(String("Home")), "sidebar.order places a folder among the agents and group chats, and every device hears it")
+    let after = try agent(mut app, "q_20", "Pip")
+    try check(int_at(after, "order") == some(6), "a new agent goes after the folders too, at the end")
+
     // --- Another device lists them the same ---
     let phone = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let there = int_at(last_about(phone, "agent.updated", l), "order")
     let room_there = int_at(at(last_about(phone, "conversation.updated", money), "room"), "order")
-    try check(there == some(2) and room_there == some(0), "another device catching up has each one's place")
+    try check(there == some(3) and room_there == some(0), "another device catching up has each one's place")
     phone.close()
     app.close()
 }
