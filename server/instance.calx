@@ -294,6 +294,7 @@ struct Connect {
     step: String
     said: String
     tools: List<String>    // what it offers, once it works
+    rekey: bool    // it failed because the server turned the person's key away: a new key, or Sign in
 }
 
 impl Connect {
@@ -301,7 +302,8 @@ impl Connect {
     fn json(self) -> Json {
         var offers = List<Json>()
         for t in self.tools { offers.push(Json.Str(t.copy())) }
-        return Obj.new().s("entry", self.entry.copy()).s("server", self.server.copy()).s("step", self.step.copy()).s("said", self.said.copy()).j("tools", Json.Array(offers)).done()
+        let o = Obj.new().s("entry", self.entry.copy()).s("server", self.server.copy()).s("step", self.step.copy()).s("said", self.said.copy()).j("tools", Json.Array(offers))
+        return if self.rekey { o.b("rekey", true).done() } else { o.done() }
     }
 }
 
@@ -14328,7 +14330,14 @@ impl Instance {
         if str_at(asked_card.copy(), "state") == some(String("connected")) { return Answer.Refused(String("not_now"), String("It's connected already.")) }
         let id = str_at(asked_card.copy(), "entry") ?? String()
         let found_entry = i.find_entry(id.copy()) else return Answer.Refused(String("not_found"), "There's no {id} in the catalog.")
-        let theirs = bool_at(asked_card.copy(), "own") == some(true)
+        // Sign in instead, on a card for a server of the person's own whose key
+        // was turned away: the entry's own sign-in, with no address or key.
+        let instead = bool_at(args.copy(), "own") == some(false) and bool_at(asked_card.copy(), "own") == some(true)
+        if instead {
+            let (plain, _) = catalog.spec_of(found_entry.copy(), Obj.new().done(), String())
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().b("own", false).j("fields", Obj.new().done()).s("address", str_at(plain, "url") ?? String()).b("rekey", false).done())
+        }
+        let theirs = bool_at(asked_card.copy(), "own") == some(true) and not instead
         let entry = if theirs { catalog.own_of(found_entry.copy()) ?? found_entry } else { found_entry }
         var server = str_at(asked_card.copy(), "server") ?? String()
         // Another T3 picked on the card, or one typed in where loom found none
@@ -14426,7 +14435,9 @@ impl Instance {
         }
         if step != "done" and step != "failed" { return }
         _ = i.spool_asks.remove(key)
-        let changes = if step == "done" { Obj.new().s("state", String("connected")).s("said", String()).j("tools", strings_json(offers.copy())).done() } else { Obj.new().s("state", String("failed")).s("said", said.copy()).done() }
+        var rekey = false
+        if let c = i.connects.find(key.copy()) { rekey = c.rekey }
+        let changes = if step == "done" { Obj.new().s("state", String("connected")).s("said", String()).j("tools", strings_json(offers.copy())).b("rekey", false).done() } else { Obj.new().s("state", String("failed")).s("said", said.copy()).b("rekey", rekey).done() }
         try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), changes)
         if step == "done" {
             // What a sign-in replaced: the person's servers from the same entry
@@ -14625,7 +14636,7 @@ impl Instance {
         }
         try i.store.set_meta("mcp_catalog/{user}/{server}", id.copy())
         let key = "{user}/{server}"
-        i.connects.insert(key.copy(), Connect { user: user.copy(), server: server.copy(), entry: id.copy(), step: String("adding"), said: String(), tools: List<String>() })
+        i.connects.insert(key.copy(), Connect { user: user.copy(), server: server.copy(), entry: id.copy(), step: String("adding"), said: String(), tools: List<String>(), rekey: false })
         if i.sandboxed(user.copy()) {
             // A sandboxed person's servers run only in their sandboxes, so it isn't tried here.
             if let c = mut i.connects.find(key.copy()) { c.step = String("agents") }
@@ -14794,6 +14805,10 @@ impl Instance {
             Answer.Refused(code, message) => {
                 if code == "sign_in_needed" {
                     i.connect_to(key, "sign_in", String())
+                } else if code == "key_rejected" {
+                    // A new key, or Sign in, on the card (PLAN.md, "A key never goes where a sign-in does").
+                    if let c = mut i.connects.find(key.copy()) { c.rekey = true }
+                    i.connect_to(key, "failed", message)
                 } else if code == "key_not_taken" {
                     // Its address signs in in the browser: the key is dropped
                     // from it, never sent there again, and it goes on to Sign in.

@@ -582,6 +582,9 @@ pub struct Loom {
     /// screenshot, sent on from the window's task.
     device_tx: std::sync::mpsc::Sender<Value>,
     device_rx: std::sync::mpsc::Receiver<Value>,
+    /// A sign-in page the system wouldn't open, and why, from the thread that tried.
+    browse_tx: std::sync::mpsc::Sender<(String, String)>,
+    browse_rx: std::sync::mpsc::Receiver<(String, String)>,
     p: Palette,
     screen: Screen,
     menu: Option<Menu>,
@@ -1193,6 +1196,7 @@ impl Loom {
             .and_then(|mut c| c.take())
             .unwrap_or_else(|| Core::start(&core_config("", None)));
         let (device_tx, device_rx) = std::sync::mpsc::channel();
+        let (browse_tx, browse_rx) = std::sync::mpsc::channel();
         // The sound prefs, to this core and every core started after it.
         let sounds = settings::sounds_frame(&prefs);
         crate::core::set_first_frame(&sounds);
@@ -1796,8 +1800,23 @@ ACTA_KEY=secret:ACTA_KEY",
                     for a in &mut loom.away {
                         to_browse.append(&mut a.model.to_browse);
                     }
+                    // Opened off this thread, so a failure can be told: the card then
+                    // says why, with the page's link to open or copy.
                     for url in to_browse {
-                        cx.open_url(&url);
+                        let tx = loom.browse_tx.clone();
+                        std::thread::spawn(move || {
+                            if let Err(why) = crate::shell::browse(&url) {
+                                let _ = tx.send((url, why));
+                            }
+                        });
+                    }
+                    while let Ok((url, why)) = loom.browse_rx.try_recv() {
+                        loom.model.browse_failed(&url, &why);
+                        for a in &mut loom.away {
+                            a.model.browse_failed(&url, &why);
+                        }
+                        loom.rows_dirty = true;
+                        changed = true;
                     }
                     // A spool card this app signed in from, waiting for the sign-in.
                     for server in std::mem::take(&mut loom.model.spool_sign_ins) {
@@ -1940,6 +1959,8 @@ ACTA_KEY=secret:ACTA_KEY",
             adding: None,
             device_tx,
             device_rx,
+            browse_tx,
+            browse_rx,
             p: Palette::new(dark),
             screen: Screen::Chat,
             menu: None,

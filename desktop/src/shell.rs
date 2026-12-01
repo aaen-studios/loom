@@ -627,6 +627,61 @@ pub fn apply_update(dmg: &std::path::Path, background: bool) -> std::io::Result<
     crate::swap::hand_over(&staged, &bundle, background)
 }
 
+/// Opens `url` in the person's default browser and says whether that worked, which
+/// GPUI's `open_url` only logs (PLAN.md, "Where the browser comes back to"). It waits
+/// for the system, so it runs off the window's thread. On Windows it's ShellExecuteW
+/// on a thread of its own with COM set up, as the shell asks of whoever calls it.
+#[cfg(windows)]
+pub fn browse(url: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, target) = (wide("open"), wide(url));
+    // SAFETY: COM is set up for this thread only, which is the thread's own; a failure
+    // to (it was already) changes nothing the shell needs.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED
+                | windows::Win32::System::Com::COINIT_DISABLE_OLE1DDE,
+        )
+    };
+    // SAFETY: both strings end in a nul and outlive the call; the rest are null.
+    let done = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Anything above 32 is the shell saying it opened it.
+    if done as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows couldn't open your browser ({})",
+            std::io::Error::last_os_error()
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn browse(url: &str) -> Result<(), String> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    match std::process::Command::new(program).arg(url).status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{program} couldn't open your browser ({s})")),
+        Err(e) => Err(format!("{program} couldn't open your browser ({e})")),
+    }
+}
+
 /// Why this app can't update itself where it runs, for the update icon to say, or none
 /// when it can. Only a Mac's app can be somewhere it can't, such as its disk image.
 pub fn cant_update() -> Option<&'static str> {

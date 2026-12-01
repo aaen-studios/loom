@@ -7311,6 +7311,10 @@ pub struct Model {
     pub mcp_tests: HashMap<String, McpTest>,
     /// MCP servers whose sign-in is under way, while the person's browser is away.
     pub mcp_signing: std::collections::HashSet<String>,
+    /// Each sign-in under way: the page it opens, by server, so its card can offer it
+    /// again to open or copy, and why it didn't open or was refused, once it says.
+    pub sign_in_pages: HashMap<String, String>,
+    pub sign_in_why: HashMap<String, String>,
     /// Addresses to open in the person's browser: a sign-in page.
     pub to_browse: Vec<String>,
     /// The Import page: what each other app has on the instance's computer, once it has
@@ -9406,10 +9410,14 @@ impl Model {
             match f.get("error") {
                 Some(e) => {
                     self.mcp_signing.remove(name);
+                    // The card says it too, where the person looks.
+                    self.sign_in_why.insert(name.to_string(), s(e, "message"));
                     self.notices.push(s(e, "message"));
                 }
                 None => {
                     if let Some(url) = f.pointer("/value/url").and_then(Value::as_str) {
+                        self.sign_in_pages.insert(name.to_string(), url.to_string());
+                        self.sign_in_why.remove(name);
                         self.to_browse.push(url.to_string());
                     }
                 }
@@ -11982,7 +11990,32 @@ impl Model {
     /// coming back to `redirect`; the answer's address goes to `to_browse`.
     pub fn sign_in_mcp(&mut self, name: &str, redirect: &str) -> Value {
         self.mcp_signing.insert(name.to_string());
+        self.sign_in_why.remove(name);
+        self.sign_in_pages.remove(name);
         json!({"t": "cmd", "id": format!("app.mcp_sign_in:{name}"), "name": "mcp.sign_in", "args": {"name": name, "redirect": redirect}})
+    }
+
+    /// The system wouldn't open the sign-in page `url`: the card of the server it's for
+    /// says why, and keeps the page to open or copy.
+    pub fn browse_failed(&mut self, url: &str, why: &str) {
+        let servers: Vec<String> = self
+            .sign_in_pages
+            .iter()
+            .filter(|(_, page)| page.as_str() == url)
+            .map(|(server, _)| server.clone())
+            .collect();
+        for server in servers {
+            self.sign_in_why
+                .insert(server, format!("{why}. Open the sign-in page from here, or copy its link."));
+        }
+    }
+
+    /// The sign-in page under way for `server`, and why it didn't open, for its card.
+    pub fn sign_in_page(&self, server: &str) -> (Option<&str>, Option<&str>) {
+        (
+            self.sign_in_pages.get(server).map(String::as_str),
+            self.sign_in_why.get(server).map(String::as_str),
+        )
     }
 
     pub fn sign_out_mcp(&mut self, name: &str) -> Value {
