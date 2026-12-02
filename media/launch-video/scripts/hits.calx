@@ -1,0 +1,135 @@
+// Finds every drum hit in the part of the music the video uses, bar by bar, so the drum machine
+// lights a pad when its drum is really hit: which sixteenths each drum plays, how late the swung
+// ones are, the snare that brings the drums in and the last hit before they stop. It hears the
+// track through ffmpeg in three bands (the kick's lows, the snare's middle, the hats' highs) and
+// prints each bar's hits as sixteenths from the bar's start, with how hard each is (0 to 9).
+//
+//     calx media/launch-video/scripts/hits.calx public/music/cheese-puffs-and-caviar.mp3
+//
+// The beat's length and the track's first beat are src/beat.ts's, from scripts/beats.calx. What it
+// prints goes into src/views/DrumMachine.tsx (the pattern and SWING) and the scene's cues by hand.
+// The lows hold the bass line too, so the kick's row is read together with the other two.
+import std.env.{args}
+import std.fs.{make_dir_all, temp_dir}
+import std.process.{Command}
+import std.wave.{Wave}
+
+const RATE: u32 = 22050
+const HOP: usize = 32
+const WINDOW: usize = 256
+const BEAT: f64 = 0.58816
+const FIRST: f64 = 0.62348
+/// The track's beat the video's beat 0 is, and the video's beats to look through.
+const LEAD: f64 = 45.0
+const FROM: f64 = 0.0
+const TO: f64 = 52.0
+
+/// The track's mono samples in one band, through an ffmpeg filter.
+fn band(src: String, dir: String, name: str, filter: str) -> List<f64> ! Error {
+    let out = "{dir}/{name}.wav"
+    try Command.new(String("ffmpeg")).args([String("-v"), String("error"), String("-y"), String("-t"), String("90"), String("-i"), src.copy(), String("-ac"), String("1"), String("-ar"), "{RATE}", String("-af"), String(filter), out.copy()]).run()
+    let w = try Wave.open(out)
+    var xs: List<f64> = []
+    for s in w.samples_f32() {
+        xs.push(f64(s))
+    }
+    return xs
+}
+
+/// How loud the band is round each hop, over a window.
+fn loudness(xs: List<f64>) -> List<f64> {
+    var env: List<f64> = []
+    var i: usize = 0
+    while i + WINDOW <= xs.len() {
+        var sum = 0.0
+        for j in i..i + WINDOW {
+            sum += xs[j] * xs[j]
+        }
+        env.push((sum / f64.nearest(WINDOW)).sqrt())
+        i += HOP
+    }
+    return env
+}
+
+/// The seconds a hop's window is centred on.
+fn seconds_of(hop: usize) -> f64 {
+    return (f64.nearest(hop * HOP) + f64.nearest(WINDOW) / 2.0) / f64(RATE)
+}
+
+/// The video's beat at a time in the track.
+fn beat_of(seconds: f64) -> f64 {
+    return (seconds - FIRST) / BEAT - LEAD
+}
+
+struct Hit {
+    beat: f64
+    strength: f64
+}
+
+/// The hits in a band: where its loudness rises fastest, each the strongest rise within `apart`
+/// seconds of itself, kept if it's at least `least` of the band's strongest.
+fn hits(env: List<f64>, apart: f64, least: f64) -> List<Hit> {
+    let span = usize.wrap(i64.round(apart * f64(RATE) / f64.nearest(HOP)))
+    // The rise over about 6 ms.
+    let back: usize = 4
+    var rise: List<f64> = []
+    for i in 0..env.len() {
+        rise.push(if i >= back and env[i] > env[i - back] { env[i] - env[i - back] } else { 0.0 })
+    }
+    var found: List<Hit> = []
+    var most = 0.0
+    for i in span..rise.len() - span {
+        let b = beat_of(seconds_of(i))
+        if b < FROM or b > TO { continue }
+        var top = true
+        for j in i - span..i + span + 1 {
+            if rise[j] > rise[i] or (rise[j] == rise[i] and j < i) {
+                top = false
+                break
+            }
+        }
+        if top and rise[i] > 0.0 {
+            // The rise is steepest when the hit's first half window has just come in, so the hit
+            // is a quarter window after this window's middle.
+            found.push(Hit { beat: beat_of(seconds_of(i) + f64.nearest(WINDOW) / 4.0 / f64(RATE)), strength: rise[i] })
+            most = most.max(rise[i])
+        }
+    }
+    var kept: List<Hit> = []
+    for h in found {
+        if h.strength >= least * most {
+            kept.push(Hit { beat: h.beat, strength: h.strength / most })
+        }
+    }
+    return kept
+}
+
+fn main() ! Error {
+    let a = args()
+    if a.len() < 1 {
+        println("give the track's path")
+        return
+    }
+    let dir = "{try temp_dir()}/loom-hits"
+    try make_dir_all(dir.copy())
+    let names = ["kick", "snare", "hat"]
+    let filters = ["lowpass=f=110,lowpass=f=110", "bandpass=f=2200:width_type=o:w=1.5,highpass=f=900", "highpass=f=7000,highpass=f=7000"]
+    let least = [0.22, 0.25, 0.16]
+    for n in 0..names.len() {
+        let found = hits(loudness(try band(a[0].copy(), dir.copy(), names[n], filters[n])), 0.06, least[n])
+        println("\n{names[n]}: {found.len()} hits. Each bar's, as sixteenths from its start and strength (0 to 9):")
+        var bar: i64 = -1
+        var line = String()
+        for h in found {
+            let this = i64.saturate((h.beat / 4.0).floor())
+            if this != bar {
+                if line.len() > 0 { println(line) }
+                bar = this
+                line = "  bar at beat {this * 4:2}: "
+            }
+            let six = (h.beat - f64.nearest(this * 4)) * 4.0
+            line.push_str("{six:5.2}/{i64.round(h.strength * 9.0)} ")
+        }
+        if line.len() > 0 { println(line) }
+    }
+}

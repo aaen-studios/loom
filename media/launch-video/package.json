@@ -1,0 +1,22 @@
+{
+  "name": "loom-launch-video",
+  "private": true,
+  "description": "loom's launch video, animated in Remotion.",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render Launch out/loom.mp4 --codec h264 --crf 18",
+    "render:vertical": "remotion render Launch-Vertical out/loom-vertical.mp4 --codec h264 --crf 18",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.544",
+    "@remotion/google-fonts": "4.0.544",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.544"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "typescript": "5.9.3"
+  }
+}
