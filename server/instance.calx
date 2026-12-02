@@ -21192,6 +21192,9 @@ impl Instance {
         var started = Obj.new().s("run", run_id.copy()).s("conversation", conversation_id.copy()).s("agent", agent_id.copy()).i("revision", revision).s("message", reply.copy()).s("answering", answering.copy())
         if routed != Json.Null { started = started.j("routed", routed.copy()) }
         if looks_back { started = started.b("quiet", true) }
+        // A worker's turn says whose it is, so the apps keep it out of sight
+        // (PLAN.md, "Background mode").
+        if let w = i.worker_in(user.copy(), conversation_id.copy()) { started = started.s("worker", str_at(w, "id") ?? String()) }
         // A turn answering another agent's message: the apps notify of it quietly.
         if let a = i.asks.find(run_id.copy()) { started = started.s("asked_by", a.from.copy()) }
         try i.event(user.copy(), "run.started", started.maybe("routine", quiet_for).done())

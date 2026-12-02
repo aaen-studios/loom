@@ -91,6 +91,19 @@ fn came(app: Session, mark: usize, state: str) -> bool {
     return false
 }
 
+// The first run.started since `mark` that says it's worker `id`'s.
+fn worker_run(app: mut Session, mark: usize, id: String) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") == some(String("run.started")) and str_at(f.copy(), "worker") == some(id.copy()) { return f }
+        }
+        _ = try app.until("event", "run.started", 60000)
+    }
+}
+
 fn agent(app: mut Session, id: str, chat_id: str, name: str, busy: str) -> (String, String) ! Error {
     let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).s("busy", String(busy)).s("permission", String("ask")).done())
     let agent_id = str_at(at(at(made, "value"), "agent"), "id") ?? String()
@@ -116,6 +129,8 @@ fn run(i: Instance) ! Error {
     let socks = try wait_worker(mut app, mark, String(), "running")
     let socks_id = str_at(socks.copy(), "id") ?? String()
     try check(str_at(socks.copy(), "job") == some(String("Count the socks")) and str_at(socks.copy(), "lead") == some(chat.copy()) and str_at(at(socks.copy(), "place"), "path") == some("workers/{socks_id}"), "it's a worker of the lead's chat, in a folder of its own")
+    let its_run = try worker_run(mut app, mark, socks_id.copy())
+    try check(str_at(its_run, "conversation") != some(chat.copy()), "and its turns say they're the worker's, so the apps keep them out of sight")
     mark = app.frames.len()
     let ack = try send(mut app, chat.copy(), "m_3", String("two and two is four"))
     try check(str_at(ack, "run") != none, "a message while a worker runs goes at once")

@@ -94,6 +94,8 @@ module tests.fake_agent.main
 //     /next STEP          plays STEP at the start of its next turn, before what that
 //                         turn's prompt says, for a prompt of only "[loom: ...]"
 //                         blocks, which has no steps of its own; several go in order
+//     /end                ends the turn there, with the rest of the prompt unplayed, as
+//                         a /next step can, before the person's words it would say
 //     /limits S SR W WR   reports its plan's limits as Claude's adapter does, on a
 //                         usage_update's _meta "_claude/rateLimit": the session S%
 //                         used, resetting at SR (Unix seconds), and the week W%, at WR
@@ -262,6 +264,7 @@ pub enum Step {
     Account(String)
     Compacted(i64, i64)
     Next(String)    // a step for its next turn
+    End             // ends the turn here, the rest of the prompt unplayed
     Compact(i64, i64, i64)
     Fallback(String, String)    // the model it goes to, and how it says so: "notice" (a notice, or the words for a client without), "words" or "once"
     Suggest(String)    // the next message it suggests once its turn has ended
@@ -372,6 +375,8 @@ pub fn script(text: String) -> List<Step> {
             steps.push(Step.Usage(i64.parse(used) ?? 0, i64.parse(size) ?? 0))
         } else if word == "/next" {
             steps.push(Step.Next(rest))
+        } else if word == "/end" {
+            steps.push(Step.End)
         } else if word == "/limits" {
             steps.push(Step.Limits(rest))
         } else if word == "/account" {
@@ -1472,6 +1477,7 @@ impl Agent {
                 Step.Compacted(used, size) => compacted = some((used, size)),
                 Step.Suggest(s) => suggestion = some(s.copy()),
                 Step.Next(s) => a.later.push(s.copy()),
+                Step.End => break,
                 Step.Compact(before, after, size) => {
                     a.next_id += 1
                     // A bare /compact, as loom sends when the person asks: from the
