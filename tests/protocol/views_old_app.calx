@@ -1,0 +1,95 @@
+module tests.protocol.views_old_app
+
+// An app from before view.frame (protocol.md, "Views"): its hello doesn't say
+// view_frames, so a view drawn on every frame that it watches comes to it as
+// view.changed every 100 ms, as before, and never as view.frame.
+//
+// Without Deno for this computer, or a network to fetch it, it's skipped, and
+// it says so.
+//
+//     calx tests/protocol/views_old_app.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import std.time.{Instant}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+// The view waits while the instance fetches Deno.
+const LONG: u32 = 600000
+
+const TICKING: str = #"
+<view id="ticks"><script>
+export const state = { n: 0 }
+function frame() { state.n++; requestAnimationFrame(frame) }
+requestAnimationFrame(frame)
+export default function View() { return <text>{state.n}</text> }
+</script></view>
+"#
+
+fn ms_since(t: Instant) -> u64 {
+    return unsafe { Instant.now() }.nanos_since(t) / 1000000
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let text = "/mcp show_view {Obj.new().s("source", String(TICKING)).done()}"
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", chat.copy()).s("text", text).done())
+    var shown = Json.Null
+    while shown == Json.Null {
+        let m = at(try app.until("event", "message.created", LONG), "message")
+        if str_at(m.copy(), "role") == some(String("agent")) { shown = m }
+    }
+    let said = reply_text(shown.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("skip  an app from before view.frame: {said}")
+        app.close()
+        return
+    }
+    let message = str_at(shown, "id") ?? String()
+    var old = try Session.connect_without_frames(i.base.copy(), i.token.copy(), app.seq)
+    _ = try old.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message).s("view", String("ticks")).done()])).done())
+    let from = old.frames.len()
+    let began = unsafe { Instant.now() }
+    while ms_since(began) < 2000 {
+        match old.until("view.frame", "", 300) {
+            ok(_) => {},
+            err(_) => {},
+        }
+    }
+    var frames = 0
+    var changes = 0
+    for f in old.frames[from..] {
+        let t = str_at(f.copy(), "t") ?? String()
+        if t == "view.frame" { frames += 1 }
+        if t == "event" and str_at(f.copy(), "kind") == some(String("view.changed")) and str_at(f, "view") == some(String("ticks")) { changes += 1 }
+    }
+    if frames > 0 or changes < 6 { eprintln("it said: {frames} view.frame, {changes} view.changed in 2 s") }
+    try check(frames == 0 and changes >= 6, "an app from before view.frame gets view.changed every 100 ms instead")
+    old.close()
+    app.close()
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nan app from before view.frame: all good")
+}

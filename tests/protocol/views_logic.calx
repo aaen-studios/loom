@@ -448,14 +448,6 @@ fn run(i: Instance, pictures: String) ! Error {
     _ = frames_in(mut app, String("ticks"), 600)
     let (stopped_frames, _, _) = frames_in(mut app, String("ticks"), 1500)
     try see(stopped_frames == 0, "and its frames stop once no one watches it", "{stopped_frames} frames")
-    // An app from before view.frame has its view.changed as often as before.
-    var old = try Session.connect_without_frames(i.base.copy(), i.token.copy(), app.seq)
-    _ = try old.cmd("w_o1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", ticks_message.copy()).s("view", String("ticks")).done()])).done())
-    _ = frames_in(mut old, String("ticks"), 500)
-    let (old_frames, old_changes, _) = frames_in(mut old, String("ticks"), 2000)
-    try see(old_frames == 0 and old_changes >= 6, "an app from before view.frame gets view.changed every 100 ms instead", "{old_frames} frames, {old_changes} view.changed in 2 s")
-    _ = try old.cmd("w_o2", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
-    old.close()
 
     // --- Frames of a big drawing go as its changes ---
     let life_src = try fs.read_text(String("design/weft/gallery/life.weft")) ?? String()
