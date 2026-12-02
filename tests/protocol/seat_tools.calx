@@ -41,7 +41,7 @@ fn from_step(said: String, tool: str) -> String {
 }
 
 fn agent(app: mut Session, id: str, name: str, code_mode: bool) -> String ! Error {
-    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("Test.")).b("code_mode", code_mode).done())
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("Test.")).b("code_mode", code_mode).j("mcp", Json.Array(List<Json>())).done())
     return str_at(at(at(made, "value"), "agent"), "id") ?? String()
 }
 

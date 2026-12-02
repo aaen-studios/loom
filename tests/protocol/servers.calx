@@ -85,7 +85,7 @@ fn run(i: Instance) ! Error {
 
     let made = try app.cmd("q_7", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("Test.")).b("code_mode", false).j("mcp", Json.Array([Json.Str(String("acta")), Json.Str(String("web"))])).done())
     let main_id = str_at(at(at(made, "value"), "agent"), "id") ?? String()
-    let plain = try app.cmd("q_8", "agent.create", Obj.new().s("name", String("Plain")).s("acp_agent", String("fake")).s("instructions", String("Test.")).b("code_mode", false).done())
+    let plain = try app.cmd("q_8", "agent.create", Obj.new().s("name", String("Plain")).s("acp_agent", String("fake")).s("instructions", String("Test.")).b("code_mode", false).j("mcp", Json.Array(List<Json>())).done())
     let plain_id = str_at(at(at(plain, "value"), "agent"), "id") ?? String()
 
     let got = try servers_of(mut app, main_id.copy(), "q_9")

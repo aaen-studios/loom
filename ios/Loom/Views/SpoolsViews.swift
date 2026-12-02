@@ -554,9 +554,16 @@ private struct SpoolDetailSheet: View {
             .buttonStyle(CardButtonStyle(primary: true))
         case .going(.agents):
             field("Agents") {
-                Flow {
-                    ForEach(model.agents) { a in
-                        AgentChip(agent: a, on: flow.agents.contains(a.id)) { model.spoolPickAgent(a.id) }
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    Toggle(isOn: Binding(get: { flow.everyone }, set: { _ in model.spoolEveryone() })) {
+                        Text("All agents").font(Fonts.body).foregroundStyle(P.ink)
+                    }
+                    if !flow.everyone {
+                        Flow {
+                            ForEach(model.agents.filter { !$0.isPrivate }) { a in
+                                AgentChip(agent: a, on: flow.agents.contains(a.id)) { model.spoolPickAgent(a.id) }
+                            }
+                        }
                     }
                 }
             }

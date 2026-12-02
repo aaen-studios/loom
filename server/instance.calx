@@ -3026,6 +3026,38 @@ fn restarted_reply(store: Store, user: String, run: String, conversation: String
     _ = try store.append(user, "message.created", Obj.new().s("conversation", conversation).j("message", message).done())
 }
 
+// Once, when loom first starts with every agent having every server (PLAN.md,
+// "Every agent has every server"): each person's agents but the secluded get
+// each of their MCP servers they don't have yet. Which agents had a server was
+// the person's pick until now, but a pick and the old default of only the
+// agent it was added for look alike, so every server goes to every agent, and
+// the person takes one off an agent again in Spools or the agent's settings.
+fn every_agent_every_server(store: Store) ! Error {
+    if try store.meta("mcp_everyone") != none { return }
+    for u in try store.users() {
+        var names = List<Json>()
+        for s in try store.mcp_servers(u.id.copy()) {
+            if let n = str_at(s, "name") { names.push(Json.Str(n)) }
+        }
+        if names.is_empty() { continue }
+        for a in try store.agents(u.id.copy()) {
+            if bool_at(a.copy(), "private") == some(true) { continue }
+            var had = catalog.list(at(a.copy(), "mcp"))
+            var changed = false
+            for n in names.copy() {
+                if not had.contains(n.copy()) {
+                    had.push(n.copy())
+                    changed = true
+                }
+            }
+            if not changed { continue }
+            let revision = (int_at(a.copy(), "revision") ?? 1) + 1
+            try store.put_agent(u.id.copy(), merge(a, Obj.new().j("mcp", Json.Array(had)).i("revision", revision).done()), String("loom"))
+        }
+    }
+    try store.set_meta("mcp_everyone", String("1"))
+}
+
 impl Instance {
     pub fn open(config: Config) -> Instance ! Error {
         try fs.make_dir_all("{config.data}/files")
@@ -3036,6 +3068,7 @@ impl Instance {
             try store.set_meta("instance", "i_{bytes.hex(random_bytes(4))}")
             try store.set_meta("key", bytes.hex(random_bytes(32)))
         }
+        try every_agent_every_server(store)
         // Runs a crash or a restart cut short.
         var restarted = List<(String, String, String)>()
         for (user, run, conversation) in try store.unfinished_runs() {
@@ -9820,6 +9853,7 @@ impl Instance {
                     continue
                 }
                 try i.store.put_mcp_server(user.copy(), server.done())
+                _ = try i.give_everyone(user.copy(), device.copy(), server_name.copy())
                 try i.store.mark_imported(user.copy(), from.copy(), "mcp", source_name.copy(), server_name.copy())
                 servers_for_agents.push(Json.Str(server_name.copy()))
                 if bool_at(s, "had_secrets") == some(true) { left.push("MCP server {server_name} came without its environment and headers: add its keys with mcp.put, as secrets.") }
@@ -13218,7 +13252,7 @@ impl Instance {
         if let a = try i.store.agent(user.copy(), agent.copy()) {
             var names = List<Json>()
             if let Json.Array(had) = at(a.copy(), "mcp") { names = had.copy() }
-            names.push(Json.Str(server.copy()))
+            if not names.contains(Json.Str(server.copy())) { names.push(Json.Str(server.copy())) }
             _ = try i.command(user.copy(), device.copy(), String("agent.update"), Obj.new().s("agent", agent.copy()).j("mcp", Json.Array(names)).done())
             // With Code Mode off, the agent program has its servers only from a session's
             // start, so its chat's next message goes to a fresh session that has it.
@@ -14263,14 +14297,53 @@ impl Instance {
         i.answer_cmd(wait.waiter, Answer.Value(value.done()))
     }
 
+    // A new MCP server goes to every one of `user`'s agents but the
+    // secluded (PLAN.md, "Every agent has every server"), each changed as
+    // agent.update changes it, as `device`.
+    fn give_everyone(i: mut Instance, user: String, device: String, server: String) -> Answer ! Error {
+        try i.store.delete_meta("mcp_narrowed/{user}/{server}")
+        for a in try i.store.agents(user.copy()) {
+            if bool_at(a.copy(), "private") == some(true) or has_server(a.copy(), server.copy()) { continue }
+            var names = catalog.list(at(a.copy(), "mcp"))
+            names.push(Json.Str(server.copy()))
+            if let Answer.Refused(code, message) = try i.command(user.copy(), device.copy(), String("agent.update"), Obj.new().s("agent", str_at(a, "id") ?? String()).j("mcp", Json.Array(names)).done()) { return Answer.Refused(code, message) }
+        }
+        return Answer.Value(Obj.new().done())
+    }
+
+    // The MCP servers a new agent of `user`'s starts with: every one but
+    // those the person narrowed to some agents.
+    fn servers_for_new(i: Instance, user: String) -> Json ! Error {
+        var names = List<Json>()
+        for s in try i.store.mcp_servers(user.copy()) {
+            let name = str_at(s, "name") ?? String()
+            if name.len() > 0 and try i.store.meta("mcp_narrowed/{user}/{name}") == none { names.push(Json.Str(name)) }
+        }
+        return Json.Array(names)
+    }
+
     // mcp.agents: the person's agents that have the server `name` are
     // `agents` (their ids), each changed as agent.update changes it, as the
-    // device. A connect that waits for its agents is done.
+    // device. With `everyone` true it's every agent but the secluded, as a
+    // new server is, and new agents get it too; false narrows it to `agents`,
+    // and new agents start without it. A connect that waits for its agents
+    // is done.
     fn give_server(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
         let server = str_at(args.copy(), "name") ?? String()
         if try i.store.mcp_server(user.copy(), server.copy()) == none { return Answer.Refused(String("not_found"), "There's no MCP server {server}.") }
-        let Json.Array(wanted) = at(args, "agents") else return Answer.Refused(String("bad_request"), String("agents is a list of agents' ids."))
+        let everyone = bool_at(args.copy(), "everyone")
         let all = try i.store.agents(user.copy())
+        var picked = at(args.copy(), "agents")
+        if everyone == some(true) {
+            var every = List<Json>()
+            for a in all.copy() {
+                if bool_at(a.copy(), "private") != some(true) { every.push(Json.Str(str_at(a, "id") ?? String())) }
+            }
+            picked = Json.Array(every)
+        }
+        let Json.Array(wanted) = picked else return Answer.Refused(String("bad_request"), String("agents is a list of agents' ids."))
+        if everyone == some(true) { try i.store.delete_meta("mcp_narrowed/{user}/{server}") }
+        if everyone == some(false) { try i.store.set_meta("mcp_narrowed/{user}/{server}", String("1")) }
         var ids = List<String>()
         for w in wanted {
             let id = w.as_str() else return Answer.Refused(String("bad_request"), String("agents is a list of agents' ids."))
@@ -14324,7 +14397,7 @@ impl Instance {
         if g != Json.Null { try i.keep_grant(user.copy(), name.copy(), g) }
         _ = try i.store.delete_mcp_auth(user.copy(), was.copy())
         try i.store.rename_mcp_icon(user.copy(), was.copy(), name.copy())
-        for kept in ["mcp_tested", "mcp_catalog", "mcp_scopes"] {
+        for kept in ["mcp_tested", "mcp_catalog", "mcp_scopes", "mcp_narrowed"] {
             if let value = try i.store.meta("{kept}/{user}/{was}") { try i.store.set_meta("{kept}/{user}/{name}", value) }
             try i.store.delete_meta("{kept}/{user}/{was}")
         }
@@ -21839,7 +21912,9 @@ impl Instance {
             let color = str_at(args.copy(), "color") ?? String(COLORS[count % COLORS.len()])
             // What it's for, which the group chats' router reads: given, or from its instructions.
             let for_line = rooms.cut(str_at(args.copy(), "for") ?? rooms.for_line(str_at(args.copy(), "instructions") ?? String()), rooms.FOR_MOST)
-            var agent = Obj.new().s("id", id).s("name", str_at(args.copy(), "name") ?? String("Agent")).s("color", color).s("for", for_line).s("acp_agent", program).s("instructions", str_at(args.copy(), "instructions") ?? String()).maybe("folder", str_at(args.copy(), "folder")).j("mcp", names_of(at(args.copy(), "mcp"))).maybe("permission", permission).maybe("busy", busy).maybe("backup", backup).b("code_mode", bool_at(args.copy(), "code_mode") ?? true).b("isolated", isolated).b("private", private).j("network", network).i("revision", 1).i("at", now()).done()
+            // Left out, it has every MCP server the person has but those they narrowed to some agents; a secluded agent has none.
+            let servers = if at(args.copy(), "mcp") != Json.Null { names_of(at(args.copy(), "mcp")) } else if private { Json.Array(List<Json>()) } else { try i.servers_for_new(user.copy()) }
+            var agent = Obj.new().s("id", id).s("name", str_at(args.copy(), "name") ?? String("Agent")).s("color", color).s("for", for_line).s("acp_agent", program).s("instructions", str_at(args.copy(), "instructions") ?? String()).maybe("folder", str_at(args.copy(), "folder")).j("mcp", servers).maybe("permission", permission).maybe("busy", busy).maybe("backup", backup).b("code_mode", bool_at(args.copy(), "code_mode") ?? true).b("isolated", isolated).b("private", private).j("network", network).i("revision", 1).i("at", now()).done()
             if network == Json.Null { agent = without(agent, "network") }
             agent = with_shape(agent, new_shape, drawing)
             // What its program offers, as the person's other agents on it learned it.
@@ -22460,6 +22535,7 @@ impl Instance {
                 }
             }
             let done = server.done()
+            let is_new = not renamed and try i.store.mcp_server(user.copy(), saved.copy()) == none
             // A sign-in is for one address: a server moved elsewhere signs in again.
             if let had = try i.store.mcp_server(user.copy(), saved.copy()) {
                 // What its last test found was for the server as it was.
@@ -22477,6 +22553,9 @@ impl Instance {
             if renamed {
                 if let Answer.Refused(code, message) = try i.rename_server(user.copy(), device.copy(), was, server_name.copy()) { return Answer.Refused(code, message) }
             }
+            if is_new {
+                if let Answer.Refused(code, message) = try i.give_everyone(user.copy(), device.copy(), server_name.copy()) { return Answer.Refused(code, message) }
+            }
             var shown = done.copy()
             if let secret = at(done, "client_secret").as_str() { shown = merge(without(shown, "client_secret"), Obj.new().b("client_secret_set", secret.len() > 0).done()) }
             return Answer.Value(Obj.new().j("server", shown).done())
@@ -22490,6 +22569,7 @@ impl Instance {
             try i.store.delete_meta("mcp_catalog/{user}/{server_name}")
             try i.store.delete_meta("mcp_tested/{user}/{server_name}")
             try i.store.delete_meta("mcp_scopes/{user}/{server_name}")
+            try i.store.delete_meta("mcp_narrowed/{user}/{server_name}")
             _ = i.connects.remove("{user}/{server_name}")
             let g = i.grant_of(user.copy(), server_name.copy())
             _ = try i.store.delete_mcp_auth(user.copy(), server_name.copy())
