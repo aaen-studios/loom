@@ -237,6 +237,10 @@ struct Ask: Hashable, Identifiable {
 struct Viewing: Identifiable {
     let id = UUID()
     var stack: [FileRef]
+    /// For pictures attached in the composer, each page's attachment, which the viewer's
+    /// bin takes out of the message with `remove` (LOO-550).
+    var attached: [String] = []
+    var remove: ((String) -> Void)? = nil
 }
 
 /// A file in a message, or one sent: its SHA-256, name, type and size.
@@ -3559,6 +3563,29 @@ final class Model {
     func view(_ stack: [FileRef]) {
         guard !stack.isEmpty else { return }
         viewing = Viewing(stack: stack)
+    }
+
+    /// Opens the pictures attached in the composer with these ids in the viewer, each
+    /// drawn from its copy on this phone while there is one, so it shows before it's gone
+    /// up, and with a bin that takes the one shown out of the message (`remove`).
+    func viewAttached(_ ids: [String], remove: @escaping (String) -> Void) {
+        var stack: [FileRef] = []
+        var attached: [String] = []
+        for id in ids {
+            guard let a = attachments.first(where: { $0.id == id }) else { continue }
+            if !a.path.isEmpty {
+                let key = "attached:\(a.id)"
+                files[key] = a.path
+                stack.append(FileRef(file: key, name: a.name, mime: "image/jpeg", size: 0))
+            } else if let f = a.file {
+                stack.append(f)
+            } else {
+                continue
+            }
+            attached.append(a.id)
+        }
+        guard !stack.isEmpty else { return }
+        viewing = Viewing(stack: stack, attached: attached, remove: remove)
     }
 
     /// Fetches a picture whole, for the viewer, unless it's here or on its way.

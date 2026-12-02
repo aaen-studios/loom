@@ -188,7 +188,7 @@ struct Composer: View {
                 ReplyBar(reply: r) { model.replying = nil }
             }
             if !model.attachments.isEmpty {
-                AttachedRow(take: { box.take($0) })
+                AttachedRow(take: { box.take($0) }, view: { ids in model.viewAttached(ids) { box.take($0) } })
             }
             HStack(alignment: .bottom, spacing: Tokens.Space.s) {
                 Button {
@@ -557,8 +557,8 @@ struct Composer: View {
                 UIApplication.shared.open(url)
             } else if piece.id.hasPrefix(PieceKind.attach),
                       let a = model.attachments.first(where: { PieceKind.attach + $0.id == piece.id }),
-                      let f = a.file, f.isImage {
-                model.view([f])
+                      isPicture(a.name), a.error == nil {
+                model.viewAttached([a.id]) { box.take($0) }
             }
         }
     }
@@ -1303,6 +1303,8 @@ private struct ComposerField: UIViewRepresentable {
 private struct AttachedRow: View {
     @Environment(Session.self) private var session
     var take: (String) -> Void
+    /// Opens the pictures with these ids big, a tap on them (LOO-550).
+    var view: ([String]) -> Void
     /// How big a piece's tiny picture is made, in points.
     static let picture: CGFloat = 32
 
@@ -1314,9 +1316,15 @@ private struct AttachedRow: View {
             HStack(alignment: .bottom, spacing: Tokens.Space.s) {
                 if pictures.count == 1, let a = pictures.first {
                     AttachedPicture(attachment: a, path: model.picturePath(a))
+                        .contentShape(Rectangle())
+                        .onTapGesture { view([a.id]) }
+                        .accessibilityAddTraits(.isButton)
                         .overlay(alignment: .topTrailing) { cross("Remove \(a.name)") { take(a.id) } }
                 } else if pictures.count > 1 {
                     AttachedFan(pictures: pictures, paths: pictures.map(model.picturePath))
+                        .contentShape(Rectangle())
+                        .onTapGesture { view(pictures.map(\.id)) }
+                        .accessibilityAddTraits(.isButton)
                         .overlay(alignment: .topTrailing) {
                             cross("Remove \(pictures.count) pictures") { for a in pictures { take(a.id) } }
                         }

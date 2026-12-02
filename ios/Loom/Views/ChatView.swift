@@ -419,7 +419,7 @@ struct ChatView: View {
         .toolbarBackground(P.bg, for: .navigationBar)
         .quickLookPreview(warming ? .constant(nil) : Bindable(model).toOpen)
         .fullScreenCover(item: warming ? .constant(nil) : Bindable(model).viewing) { v in
-            PictureViewer(stack: v.stack)
+            PictureViewer(stack: v.stack, attached: v.attached, remove: v.remove)
         }
         .sheet(isPresented: warming ? .constant(false) : $pinsOpen) {
             PinsSheet(agent: agent)
@@ -1926,6 +1926,10 @@ struct PictureViewer: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     var stack: [FileRef]
+    /// For pictures attached in the composer, each page's attachment, and what takes one
+    /// out of the message: the bin across from ×.
+    var attached: [String] = []
+    var remove: ((String) -> Void)? = nil
     @State private var page = 0
     @State private var shown: Int? = 0
     @State private var zoomed = false
@@ -1965,6 +1969,22 @@ struct PictureViewer: View {
             }
             .accessibilityLabel("Close")
             .padding(.horizontal, Tokens.PhoneSpace.gutter)
+        }
+        .overlay(alignment: .topLeading) {
+            if let remove, attached.indices.contains(page) {
+                Button {
+                    remove(attached[page])
+                    dismiss()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.white.opacity(0.12), in: Circle())
+                }
+                .accessibilityLabel("Remove")
+                .padding(.horizontal, Tokens.PhoneSpace.gutter)
+            }
         }
         .overlay(alignment: .bottom) {
             // With a count, the name ends just left of the middle and the count starts
