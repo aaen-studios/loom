@@ -1,0 +1,793 @@
+module tests.weft.evals.run
+
+// Weft's eval suite (PLAN.md, "Weft"): sends a real agent the asks in
+// asks.toml, each in a chat of its own, two at once, and scores what it
+// answered: whether it showed a view where one was wanted and words where
+// they were, what the views' trees hold, their build warnings, the lint's
+// findings, and for some asks a later turn's update_view or a view that
+// changes by itself when its table does.
+//
+//     calx tests/weft/evals/run.calx [--only NAME] [--agent NAME] [--command "PROGRAM ARGS"]
+//
+// The agent is Claude through its ACP adapter by default: LOOM_TEST_CLAUDE's
+// command line, as for tests/protocol/phase1.calx, or
+// `npx -y @agentclientprotocol/claude-agent-acp`. `--agent NAME --command ...`
+// adds another ACP program as NAME and uses it. `--agent fake` uses the fake
+// agent, told the turns fake.toml scripts for a few asks, to check the runner.
+//
+// The lint runs as preview_view, called by the fake agent in a chat of its own
+// with each view's source, in the instance's browser. Without a browser it's
+// left out, and said so.
+//
+// Each ask says how long it took and its tokens, where the agent reports them.
+// The run is written to results/<date>.json, and its summary to last.md, but
+// for the fake agent. It exits with 1 when fewer than 85% of the asks pass.
+import std.env
+import std.fs
+import std.json
+import std.json.{Json}
+import std.toml
+import std.toml.{Toml}
+import std.process.{exit}
+import std.time.{Instant, Timestamp}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import shared.weft.tree.{build}
+import tests.kit.{Instance, calx, loom}
+
+const HERE: str = "tests/weft/evals"
+const CLAUDE: str = "npx -y @agentclientprotocol/claude-agent-acp"
+const TURN_MS: u64 = 180000    // how long an agent may take over one turn
+const LIVE_MS: u64 = 20000     // and a view to change once its table has
+const LINT_MS: u32 = 120000    // and a preview, the first of which starts the browser
+const AT_ONCE: usize = 2
+const BAR: i64 = 85            // the share of the asks, in percent, that must pass
+
+// Where an ask is.
+const ANSWERING: i32 = 0
+const LIVE_NEXT: i32 = 1    // its row is to be added
+const LIVE_WAIT: i32 = 2    // its view is to change
+const DONE: i32 = 3
+
+// An ask, as asks.toml has it.
+struct Ask {
+    name: String
+    turns: List<String>
+    view: bool
+    kinds: List<String>
+    words: List<String>
+    warnings: i64
+    lint: i64
+    updated: bool
+    live_row: Json
+    live_word: String
+}
+
+// An ask on its way: its chat, and what came of it.
+struct Slot {
+    ask: usize
+    chat: String
+    turn: usize
+    run: String
+    phase: i32
+    started: Instant
+    waited: Instant    // when the turn, or the live check, began
+    tokens: i64
+    tools: List<String>      // each tool it called, "TURN NAME"
+    messages: List<Json>     // its replies, as they are now
+    why: List<String>        // what went wrong on the way
+    live_message: String
+    live_view: String
+    live_seen: bool
+    seconds: f64
+    lint: List<String>       // the lint's findings, each view's
+    lint_checked: bool
+    lint_note: String
+    told: bool               // whether its end was printed
+}
+
+// What came of an ask, scored.
+struct Scored {
+    name: String
+    passed: bool
+    why: List<String>
+    seconds: f64
+    tokens: i64
+    views: usize
+    warnings: List<String>
+    lint: List<String>
+}
+
+// ---- Reading the asks ----
+
+fn text_in(t: Toml, key: str) -> String {
+    let v = t.get(String(key)) else return String()
+    return v.as_str() ?? String()
+}
+
+fn texts_in(t: Toml, key: str) -> List<String> {
+    var out = List<String>()
+    if let Toml.Array(items) = t.get(String(key)) ?? Toml.Bool(false) {
+        for x in items {
+            if let s = x.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+fn int_in(t: Toml, key: str, default: i64) -> i64 {
+    let v = t.get(String(key)) else return default
+    return v.as_i64() ?? default
+}
+
+fn flag_in(t: Toml, key: str, default: bool) -> bool {
+    let v = t.get(String(key)) else return default
+    return v.as_bool() ?? default
+}
+
+fn tables_in(doc: Toml, key: str) -> List<Toml> {
+    if let Toml.Array(items) = doc.get(String(key)) ?? Toml.Bool(false) { return items.copy() }
+    return List<Toml>()
+}
+
+fn read_asks(path: String) -> List<Ask> ! Error {
+    let doc = try toml.parse(try fs.read_text(path) ?? String())
+    var out = List<Ask>()
+    for a in tables_in(doc, "ask") {
+        let data = text_in(a.copy(), "data")
+        let first = text_in(a.copy(), "ask")
+        var turns: List<String> = [if data.len() > 0 { "{first}\n\n{data}" } else { first }]
+        turns.extend(texts_in(a.copy(), "then"))
+        let row = text_in(a.copy(), "live_row")
+        out.push(Ask {
+            name: text_in(a.copy(), "name"),
+            turns: turns,
+            view: flag_in(a.copy(), "view", true),
+            kinds: texts_in(a.copy(), "kinds"),
+            words: texts_in(a.copy(), "words"),
+            warnings: int_in(a.copy(), "warnings", 1),
+            lint: int_in(a.copy(), "lint", 0),
+            updated: flag_in(a.copy(), "updated", false),
+            live_row: if row.len() > 0 { try json.parse(row) } else { Json.Null },
+            live_word: text_in(a, "live_word"),
+        })
+    }
+    return out
+}
+
+// The fake agent's turns for the asks fake.toml scripts, by name: each turn a
+// prompt of the fake agent's steps (tests/fake_agent/main.calx).
+fn read_fakes(path: String) -> List<(String, List<String>)> ! Error {
+    let doc = try toml.parse(try fs.read_text(path) ?? String())
+    var out = List<(String, List<String>)>()
+    for f in tables_in(doc, "fake") {
+        var turns = List<String>()
+        for t in tables_in(f.copy(), "turn") {
+            var lines: List<String> = ["/tokens {int_in(t.copy(), "tokens", 500)}"]
+            for c in texts_in(t.copy(), "calls") {
+                lines.push("/mcpstep {c}")
+            }
+            let source = text_in(t.copy(), "show")
+            let id = text_in(t.copy(), "update")
+            if id.len() > 0 {
+                lines.push("/mcpstep update_view {Obj.new().s("id", id).s("source", source).done()}")
+            } else if source.len() > 0 {
+                lines.push("/mcpstep show_view {Obj.new().s("source", source).done()}")
+            }
+            let said = text_in(t, "say")
+            if said.len() > 0 { lines.push(said) }
+            turns.push(lines.join("\n"))
+        }
+        out.push((text_in(f, "name"), turns))
+    }
+    return out
+}
+
+// ---- Reading what the agent showed ----
+
+// The views in a slot's replies, as they are now.
+fn views_of(messages: List<Json>) -> List<Json> {
+    var out = List<Json>()
+    for m in messages {
+        if let Json.Array(blocks) = at(m.copy(), "blocks") {
+            for b in blocks {
+                if str_at(b.copy(), "kind") == some(String("view")) { out.push(at(b.copy(), "view")) }
+            }
+        }
+    }
+    return out
+}
+
+// The words of a slot's replies.
+fn words_of(messages: List<Json>) -> String {
+    var out = String()
+    for m in messages {
+        out.push_str(reply_text(m.copy()))
+        out.push_str("\n")
+    }
+    return out
+}
+
+// What a node of a view's tree, and every node in it, is: "t:chart",
+// "chart:line", "form", "button", "sort", "filter", and so on; and every
+// string in it, for its words.
+fn walk(n: Json, kinds: mut List<String>, words: mut String) {
+    match n {
+        Json.Str(s) => {
+            words.push_str(s.copy())
+            words.push_str("\n")
+        },
+        Json.Array(items) => {
+            for x in items {
+                walk(x.copy(), mut kinds, mut words)
+            }
+        },
+        Json.Object(members) => {
+            if let t = str_at(n.copy(), "t") {
+                kinds.push("t:{t}")
+                if t == "chart" { kinds.push("chart:{str_at(n.copy(), "kind") ?? String()}") }
+                if t == "box" and at(n.copy(), "form") != Json.Null { kinds.push(String("form")) }
+                if (t == "input" or t == "select") and str_at(n.copy(), "filter") != none { kinds.push(String("filter")) }
+            }
+            if at(n.copy(), "press") != Json.Null { kinds.push(String("button")) }
+            // A table's head cell that sorts it.
+            if str_at(n.copy(), "sort") != none { kinds.push(String("sort")) }
+            for (_, v) in members {
+                walk(v.copy(), mut kinds, mut words)
+            }
+        },
+        _ => {},
+    }
+}
+
+// A view's kinds and words: its tree's, and whether it has logic or binds a table.
+fn read_view(view: Json) -> (List<String>, String) {
+    var kinds = List<String>()
+    var words = String()
+    walk(at(view.copy(), "tree"), mut kinds, mut words)
+    words.push_str(str_at(view.copy(), "title") ?? String())
+    if at(view.copy(), "logic") == Json.Bool(true) { kinds.push(String("logic")) }
+    if at(view.copy(), "bind").len() > 0 { kinds.push(String("bound")) }
+    return (kinds, folded(words))
+}
+
+// Text to match words in: lower case, with the spaces numbers are written with
+// as plain ones.
+fn folded(text: String) -> String {
+    return text.to_lower_root().replace("\u{a0}", " ").replace("\u{202f}", " ").replace("\u{2009}", " ")
+}
+
+// Whether `kinds`, a view's, and its `source` have `want`, one kind.
+fn has_kind(want: String, kinds: List<String>, source: String) -> bool {
+    if want.starts_with("uses:") {
+        let name = want[5..].copy()
+        for end in [" ", ">", "/", "\n"] {
+            if source.contains("<{name}{end}") { return true }
+        }
+        return false
+    }
+    if want == "chart" { return kinds.contains(String("t:chart")) }
+    if want == "chart:bar" { return kinds.contains(String("chart:bar")) or kinds.contains(String("chart:hbar")) or kinds.contains(String("chart:stacked")) }
+    if want == "field" { return kinds.contains(String("t:input")) or kinds.contains(String("t:select")) or kinds.contains(String("t:toggle")) }
+    if want.starts_with("chart:") or want == "form" or want == "button" or want == "sort" or want == "filter" or want == "logic" or want == "bound" { return kinds.contains(want.copy()) }
+    return kinds.contains("t:{want}")
+}
+
+// Whether any of `want`'s kinds (by `|`) is in any of the views.
+fn any_kind(want: String, views: List<Json>) -> bool {
+    for v in views {
+        let (kinds, _) = read_view(v.copy())
+        let source = str_at(v.copy(), "source") ?? String()
+        for one in want.split("|") {
+            if has_kind(one.trim().copy(), kinds.copy(), source.copy()) { return true }
+        }
+    }
+    return false
+}
+
+// Whether any of `want`'s words (by `|`) is in `text`, folded.
+fn has_word(want: String, text: String) -> bool {
+    for one in want.split("|") {
+        let w = folded(one.trim().copy())
+        if w.len() > 0 and text.contains(w) { return true }
+    }
+    return false
+}
+
+// The build's warnings for a view, as show_view gives them to the agent.
+fn warnings_of(view: Json) -> List<String> {
+    let source = str_at(view.copy(), "source") ?? String()
+    if source.len() == 0 { return List<String>() }
+    let b = build(source, Json.Null, at(view, "data"))
+    return b.warnings
+}
+
+// The lint's findings in what preview_view said: each "- kind: text" line.
+fn findings_in(said: String) -> List<String> {
+    var out = List<String>()
+    for line in said.lines() {
+        for kind in ["overflow", "contrast", "crowding", "small"] {
+            if not line.starts_with("- {kind}:") { continue }
+            // Without the note on the picture loom adds after the last.
+            let end = line.find("[loom:") ?? line.len()
+            out.push(line[2..end].trim().copy())
+        }
+    }
+    return out
+}
+
+// ---- Scoring ----
+
+fn score(ask: Ask, s: Slot) -> Scored {
+    var why = s.why.copy()
+    let views = views_of(s.messages.copy())
+    var warnings = List<String>()
+    if ask.view {
+        if views.len() == 0 {
+            let said = words_of(s.messages.copy()).trim().copy()
+            why.push("it showed no view; it said: {cut(said, 200)}")
+        } else {
+            for k in ask.kinds {
+                if not any_kind(k.copy(), views.copy()) { why.push("no {k}") }
+            }
+            var text = String()
+            for v in views {
+                let (_, words) = read_view(v.copy())
+                text.push_str(words)
+            }
+            for w in ask.words {
+                if not has_word(w.copy(), text.copy()) { why.push("the view doesn't show {w}") }
+            }
+            for v in views {
+                let these = warnings_of(v.copy())
+                if i64.wrap(these.len()) > ask.warnings { why.push("{these.len()} build warnings, {ask.warnings} at most: {these.join("; ")}") }
+                warnings.extend(these)
+            }
+            if s.lint_checked and i64.wrap(s.lint.len()) > ask.lint { why.push("{s.lint.len()} lint findings, {ask.lint} at most: {s.lint.join("; ")}") }
+            if ask.updated {
+                var later = false
+                for t in s.tools {
+                    if not t.starts_with("0 ") and t.contains("update_view") { later = true }
+                }
+                if not later { why.push(String("the later turn didn't change the view with update_view")) }
+            }
+            if ask.live_row != Json.Null and not s.live_seen { why.push(String("the view didn't change by itself when a row was added to its table")) }
+        }
+    } else {
+        if views.len() > 0 { why.push("it showed {views.len()} view(s) where words were the answer") }
+        let text = folded(words_of(s.messages.copy()))
+        for w in ask.words {
+            if not has_word(w.copy(), text.copy()) { why.push("the reply doesn't say {w}") }
+        }
+    }
+    return Scored { name: ask.name.copy(), passed: why.len() == 0, why: why, seconds: s.seconds, tokens: s.tokens, views: views.len(), warnings: warnings, lint: s.lint.copy() }
+}
+
+fn cut(text: String, most: usize) -> String {
+    let one = text.replace("\n", " ")
+    if one.len() <= most { return one }
+    var end = most
+    // Back to where a rune starts: past UTF-8's continuation bytes.
+    while end > 0 and (one.byte_at(end) & 0xc0) == 0x80 { end -= 1 }
+    return "{one[..end]}…"
+}
+
+// ---- Running the asks ----
+
+fn now() -> Instant {
+    return unsafe { Instant.now() }
+}
+
+fn send(app: Session, chat: String, cid: String, text: String) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", chat).s("text", text).done())
+}
+
+fn going(slots: List<Slot>) -> usize {
+    var n: usize = 0
+    for s in slots {
+        if s.phase != DONE { n += 1 }
+    }
+    return n
+}
+
+fn finish(s: mut Slot) {
+    s.phase = DONE
+    s.seconds = now().secs_since(s.started)
+}
+
+// The slot whose chat is `chat`, or whose turn is the run `run`.
+fn slot_of(slots: List<Slot>, chat: String, run: String) -> usize? {
+    var k: usize = 0
+    for s in slots {
+        if s.phase != DONE and ((chat.len() > 0 and s.chat == chat) or (run.len() > 0 and s.run == run)) { return some(k) }
+        k += 1
+    }
+    return none
+}
+
+// Keeps `m`, one of a slot's replies, in place of the one with its id.
+fn keep(messages: mut List<Json>, m: Json, add: bool) {
+    let id = str_at(m.copy(), "id") ?? String()
+    for k in 0usize..messages.len() {
+        if str_at(messages[k].copy(), "id") == some(id.copy()) {
+            messages[k] = m.copy()
+            return
+        }
+    }
+    if add { messages.push(m.copy()) }
+}
+
+// Takes in one frame the session read.
+fn heard(app: Session, asks: List<Ask>, slots: mut List<Slot>, f: Json) ! Error {
+    if str_at(f.copy(), "t") != some(String("event")) { return }
+    let kind = str_at(f.copy(), "kind") ?? String()
+    let run = str_at(f.copy(), "run") ?? String()
+    if kind == "run.started" {
+        if str_at(f.copy(), "quiet") != none or at(f.copy(), "routine") != Json.Null { return }
+        let k = slot_of(slots.copy(), str_at(f.copy(), "conversation") ?? String(), String()) else return
+        if slots[k].phase == ANSWERING and slots[k].run.len() == 0 { slots[k].run = run }
+    } else if kind == "message.created" or kind == "message.updated" {
+        let m = at(f.copy(), "message")
+        if str_at(m.copy(), "role") != some(String("agent")) { return }
+        let chat = str_at(m.copy(), "conversation") ?? String()
+        for k in 0usize..slots.len() {
+            if slots[k].chat == chat { keep(mut slots[k].messages, m.copy(), kind == "message.created") }
+        }
+    } else if kind == "tool.started" {
+        let k = slot_of(slots.copy(), String(), run) else return
+        var name = str_at(f.copy(), "name") ?? String()
+        if name.len() == 0 { name = str_at(f.copy(), "title") ?? String() }
+        slots[k].tools.push("{slots[k].turn} {name}")
+    } else if kind == "approval.needed" {
+        if slot_of(slots.copy(), String(), run) == none { return }
+        try app.send(Obj.new().s("t", String("approve")).s("call", str_at(f.copy(), "call") ?? String()).b("allow", true).b("always", false).done())
+    } else if kind == "run.finished" {
+        let k = slot_of(slots.copy(), String(), run) else return
+        slots[k].tokens += int_at(at(f.copy(), "usage"), "total") ?? 0
+        let status = str_at(f.copy(), "status") ?? String()
+        if status != "done" {
+            slots[k].why.push("turn {slots[k].turn + 1} ended {status}: {str_at(f.copy(), "error") ?? String()}")
+            finish(mut slots[k])
+            return
+        }
+        let ask = asks[slots[k].ask].copy()
+        if slots[k].turn + 1 < ask.turns.len() {
+            slots[k].turn += 1
+            slots[k].run = String()
+            slots[k].waited = now()
+            try send(app, slots[k].chat.copy(), "t_{slots[k].ask}_{slots[k].turn}", ask.turns[slots[k].turn].copy())
+        } else if ask.live_row != Json.Null {
+            slots[k].phase = LIVE_NEXT
+        } else {
+            finish(mut slots[k])
+        }
+    } else if kind == "view.changed" {
+        let message = str_at(f.copy(), "message") ?? String()
+        let view = str_at(f.copy(), "view") ?? String()
+        for k in 0usize..slots.len() {
+            if slots[k].phase == LIVE_WAIT and slots[k].live_message == message and slots[k].live_view == view {
+                if has_word(asks[slots[k].ask].live_word.copy(), folded("{f}")) {
+                    slots[k].live_seen = true
+                    finish(mut slots[k])
+                }
+            }
+        }
+    }
+}
+
+// Adds the ask's row to the table its view binds, to see the view change.
+fn add_row(app: mut Session, asks: List<Ask>, s: mut Slot) ! Error {
+    // The first view that binds a table, its message, and the table.
+    var found: (String, String, String)? = none
+    for m in s.messages {
+        for v in views_of([m.copy()].to_list()) {
+            if let Json.Object(binds) = at(v.copy(), "bind") {
+                for (_, b) in binds {
+                    if found == none { found = some((str_at(m.copy(), "id") ?? String(), str_at(v.copy(), "id") ?? String(), str_at(b.copy(), "table") ?? String())) }
+                }
+            }
+        }
+    }
+    // No view binds a table: scoring says so.
+    let (message, view, table) = found else {
+        finish(mut s)
+        return
+    }
+    let r = try app.cmd("q", "table.write", Obj.new().s("table", table.copy()).j("rows", Json.Array([asks[s.ask].live_row.copy()].to_list())).done())
+    if at(r.copy(), "error") != Json.Null {
+        s.why.push("adding a row to {table} was refused: {at(r, "error")}")
+        finish(mut s)
+        return
+    }
+    s.live_message = message
+    s.live_view = view
+    s.waited = now()
+    s.phase = LIVE_WAIT
+}
+
+fn run_asks(app: mut Session, asks: List<Ask>, program: String) -> List<Slot> ! Error {
+    var slots = List<Slot>()
+    var next: usize = 0
+    loop {
+        while going(slots.copy()) < AT_ONCE and next < asks.len() {
+            let ask = asks[next].copy()
+            println("ask   {ask.name}")
+            let made = try app.cmd("q", "agent.create", Obj.new().s("name", "Eval {next + 1}").s("acp_agent", program.copy()).s("permission", String("allow")).s("instructions", String()).done())
+            let agent = str_at(at(at(made.copy(), "value"), "agent"), "id") ?? String()
+            if agent.len() == 0 { fail "agent.create was refused: {made}" }
+            let c = try app.cmd("q", "conversation.create", Obj.new().s("agent", agent).s("title", ask.name.copy()).done())
+            let chat = str_at(at(c, "value"), "conversation") ?? String()
+            let start = now()
+            slots.push(Slot { ask: next, chat: chat.copy(), turn: 0, run: String(), phase: ANSWERING, started: start, waited: start, tokens: 0, tools: List<String>(), messages: List<Json>(), why: List<String>(), live_message: String(), live_view: String(), live_seen: false, seconds: 0.0, lint: List<String>(), lint_checked: false, lint_note: String(), told: false })
+            try send(app, chat, "t_{next}_0", ask.turns[0].copy())
+            next += 1
+        }
+        if going(slots.copy()) == 0 { break }
+        // What came while it waited, and while it sent.
+        let frames = app.frames.copy()
+        app.frames = List<Json>()
+        for f in frames {
+            try heard(app, asks.copy(), mut slots, f.copy())
+        }
+        for k in 0usize..slots.len() {
+            if slots[k].phase == LIVE_NEXT {
+                try add_row(mut app, asks.copy(), mut slots[k])
+            } else if slots[k].phase == ANSWERING and now().nanos_since(slots[k].waited) > TURN_MS * 1000000 {
+                slots[k].why.push("no answer to turn {slots[k].turn + 1} in {TURN_MS / 60000} minutes")
+                if slots[k].run.len() > 0 { try app.send(Obj.new().s("t", String("cancel")).s("run", slots[k].run.copy()).done()) }
+                finish(mut slots[k])
+            } else if slots[k].phase == LIVE_WAIT and now().nanos_since(slots[k].waited) > LIVE_MS * 1000000 {
+                finish(mut slots[k])
+            }
+            if slots[k].phase == DONE and not slots[k].told {
+                slots[k].told = true
+                println("done  {asks[slots[k].ask].name} in {slots[k].seconds:.0} s")
+            }
+        }
+        match app.until("event", "", 1000) {
+            ok(_) => {},
+            err(_) => {},
+        }
+    }
+    return slots
+}
+
+// Has the fake agent preview each view the asks showed, in its own chat, and
+// keeps the lint's findings on its ask.
+fn lint_all(app: mut Session, slots: mut List<Slot>) ! Error {
+    let made = try app.cmd("l_1", "agent.create", Obj.new().s("name", String("Lint")).s("acp_agent", String("fake")).s("permission", String("allow")).s("instructions", String()).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("l_2", "conversation.create", Obj.new().s("agent", agent).s("title", String("lint")).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    var n: usize = 0
+    for k in 0usize..slots.len() {
+        for v in views_of(slots[k].messages.copy()) {
+            let source = str_at(v.copy(), "source") ?? String()
+            if source.len() == 0 {
+                slots[k].lint_note = String("a view came without its source")
+                continue
+            }
+            var args = Obj.new().s("source", source)
+            if at(v.copy(), "bind").len() == 0 and at(v.copy(), "data") != Json.Null { args = args.j("data", at(v.copy(), "data")) }
+            if at(v.copy(), "state") != Json.Null { args = args.j("state", at(v.copy(), "state")) }
+            n += 1
+            try send(app, chat.copy(), "l_{n}", "/mcp preview_view {args.done()}")
+            var said = String()
+            loop {
+                let e = try app.until("event", "message.created", LINT_MS)
+                let m = at(e, "message")
+                if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(chat.copy()) {
+                    said = reply_text(m)
+                    break
+                }
+            }
+            if said.contains("The view, at ") {
+                slots[k].lint_checked = true
+                slots[k].lint.extend(findings_in(said))
+            } else {
+                slots[k].lint_note = cut(said, 200)
+            }
+        }
+    }
+    app.frames = List<Json>()
+}
+
+// ---- Reporting ----
+
+fn date_now() -> String {
+    let t = unsafe { Timestamp.now() }
+    return t.format("%Y-%m-%d", 0)
+}
+
+fn report(scored: List<Scored>, slots: List<Slot>, agent: String, command: String) ! Error {
+    var passed: i64 = 0
+    for s in scored {
+        if s.passed { passed += 1 }
+    }
+    let total = i64.wrap(scored.len())
+    let percent: i64 = if total == 0 { 0 } else { passed * 100 / total }
+    var lint_line = String("Lint: in the instance's browser, with preview_view.")
+    var unchecked = List<String>()
+    for s in slots {
+        if not s.lint_checked and s.lint_note.len() > 0 { unchecked.push(s.lint_note.copy()) }
+    }
+    if unchecked.len() > 0 { lint_line = "Lint: not checked for {unchecked.len()} ask(s): {cut(unchecked[0].copy(), 160)}" }
+
+    println("")
+    var rows = List<Json>()
+    var table = String("| Ask | Result | Seconds | Tokens | Why |\n|---|---|---|---|---|\n")
+    for s in scored {
+        let mark = if s.passed { "pass" } else { "FAIL" }
+        let why = s.why.join("; ")
+        println("{mark}  {s.name}  {s.seconds:.0} s  {s.tokens} tokens{if why.len() > 0 { "  {why}" } else { String() }}")
+        let tokens = if s.tokens > 0 { "{s.tokens}" } else { String("-") }
+        table.push_str("| {s.name} | {if s.passed { "pass" } else { "fail" }} | {s.seconds:.0} | {tokens} | {why.replace("|", "\\|")} |\n")
+        var why_list = List<Json>()
+        for w in s.why {
+            why_list.push(Json.Str(w.copy()))
+        }
+        var warn_list = List<Json>()
+        for w in s.warnings {
+            warn_list.push(Json.Str(w.copy()))
+        }
+        var lint_list = List<Json>()
+        for w in s.lint {
+            lint_list.push(Json.Str(w.copy()))
+        }
+        rows.push(Obj.new().s("name", s.name.copy()).b("passed", s.passed).j("why", Json.Array(why_list)).j("seconds", Json.Float(s.seconds)).i("tokens", s.tokens).i("views", i64.wrap(s.views)).j("warnings", Json.Array(warn_list)).j("lint", Json.Array(lint_list)).done())
+    }
+    let date = date_now()
+    let summary = "{passed} of {total} passed ({percent}%); the bar is {BAR}%."
+    println("\n{summary}\n{lint_line}")
+
+    try fs.make_dir_all("{HERE}/results")
+    let file = if agent == "claude" { "{HERE}/results/{date}.json" } else { "{HERE}/results/{date}-{agent}.json" }
+    let out = Obj.new().s("date", date.copy()).s("agent", agent.copy()).s("command", command.copy()).i("passed", passed).i("total", total).i("percent", percent).i("bar", BAR).s("lint", lint_line.copy()).j("asks", Json.Array(rows)).done()
+    try fs.write_text(file.copy(), json.pretty(out, 2))
+    println("written to {file}")
+    if agent != "fake" {
+        try fs.write_text("{HERE}/last.md", "# Weft evals: the last run\n\n{date}, {agent} (`{command}`): {summary}\n\n{lint_line}\n\n{table}")
+    }
+}
+
+fn main() ! Error {
+    let args = env.args()
+    var only = String()
+    var agent = String("claude")
+    var command = String()
+    var k: usize = 0
+    while k < args.len() {
+        let a = args[k].copy()
+        if a == "--only" and k + 1 < args.len() {
+            only = args[k + 1].copy()
+            k += 1
+        } else if a == "--agent" and k + 1 < args.len() {
+            agent = args[k + 1].copy()
+            k += 1
+        } else if a == "--command" and k + 1 < args.len() {
+            command = args[k + 1].copy()
+            k += 1
+        } else {
+            fail "usage: calx {HERE}/run.calx [--only NAME] [--agent NAME] [--command \"PROGRAM ARGS\"]"
+        }
+        k += 1
+    }
+    if agent == "fake" {
+        command = String("calx tests/fake_agent/main.calx")
+    } else if command.len() == 0 {
+        if agent != "claude" { fail "--agent {agent} needs --command, its ACP command line" }
+        command = env.variable(String("LOOM_TEST_CLAUDE")) ?? String(CLAUDE)
+    }
+
+    var asks = List<Ask>()
+    let fakes = if agent == "fake" { try read_fakes("{HERE}/fake.toml") } else { List<(String, List<String>)>() }
+    for a in try read_asks("{HERE}/asks.toml") {
+        if only.len() > 0 and a.name != only { continue }
+        if agent != "fake" {
+            asks.push(a.copy())
+            continue
+        }
+        // The fake agent answers only the asks fake.toml scripts.
+        for (name, turns) in fakes {
+            if name == a.name {
+                var scripted = a.copy()
+                scripted.turns = turns.copy()
+                asks.push(scripted)
+            }
+        }
+    }
+    if asks.len() == 0 { fail "no asks to run" }
+
+    let data = try fs.temp_dir()
+    let fake = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), fake]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    if agent != "fake" {
+        var add: List<String> = [String("acp"), String("add"), agent.copy()]
+        for part in command.split(" ") {
+            if part.len() > 0 { add.push(part.copy()) }
+        }
+        let added_agent = try loom(data.copy(), add).output()
+        if not added_agent.status.success() { fail "loom acp add {agent} failed: {added_agent.error_text()}" }
+    }
+    println("{asks.len()} asks, {agent} ({command}), {AT_ONCE} at once")
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1")).ends_with_this()
+    let inst = try Instance.launch(data, cmd)
+    var slots = List<Slot>()
+    var failure: String? = none
+    match run_all(inst.copy(), asks.copy(), agent.copy()) {
+        ok(s) => slots = s,
+        err(e) => failure = some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    var scored = List<Scored>()
+    for s in slots {
+        scored.push(score(asks[s.ask].copy(), s.copy()))
+    }
+    try report(scored.copy(), slots, agent, command)
+    var passed: i64 = 0
+    for s in scored {
+        if s.passed { passed += 1 }
+    }
+    if passed * 100 < BAR * i64.wrap(scored.len()) { exit(1) }
+}
+
+fn run_all(i: Instance, asks: List<Ask>, program: String) -> List<Slot> ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var slots = try run_asks(mut app, asks, program)
+    try lint_all(mut app, mut slots)
+    app.close()
+    return slots
+}
+
+@test
+fn a_tree_says_what_it_holds() {
+    let view = json.parse(#"
+    {"id": "v", "title": "Sales", "logic": false, "bind": {"orders": {"table": "orders"}}, "tree": {"t": "box", "id": "n0", "form": {"action": "reply"}, "c": [
+        {"t": "chart", "id": "n1", "kind": "stacked", "x": {"ticks": [{"at": 0, "label": "Q1"}]}},
+        {"t": "select", "id": "n2", "name": "Team", "filter": "tickets.team", "options": [{"value": "Billing", "label": "Billing"}]},
+        {"t": "table", "id": "t0", "cols": 1, "rows": [{"cells": [{"c": [{"t": "text", "id": "n3", "runs": [{"text": "18 300"}]}], "sort": "total"}]}]},
+        {"t": "box", "id": "n4", "press": {"action": "reply", "value": "Go"}}
+    ]}}
+    "#)!
+    let (kinds, words) = read_view(view.copy())
+    let views: List<Json> = [view]
+    for want in ["chart", "chart:bar", "chart:stacked", "form", "field", "filter", "table", "sort", "button", "bound", "chart:line|table"] {
+        assert(any_kind(String(want), views.copy()))
+    }
+    for not_there in ["chart:donut", "logic", "draw", "uses:Stat"] {
+        assert(not any_kind(String(not_there), views.copy()))
+    }
+    assert(kinds.contains(String("t:select")))
+    assert(has_word(String("q1"), words.copy()) and has_word(String("18,300|18 300"), words.copy()) and has_word(String("Sales"), words.copy()))
+    assert(not has_word(String("Platform"), words))
+}
+
+@test
+fn a_source_names_its_templates() {
+    assert(has_kind(String("uses:Stats"), List<String>(), String("<view><Stats>\n<Stat label=\"A\" value=\"1\" /></Stats></view>")))
+    assert(has_kind(String("uses:Stat"), List<String>(), String("<view><Stat label=\"A\" value=\"1\" /></view>")))
+    assert(not has_kind(String("uses:Stat"), List<String>(), String("<view><Stats></Stats></view>")))
+}
+
+@test
+fn the_lint_findings_are_read_from_a_preview() {
+    let said = String("preview_view: The view, at 682 × 90.\n2 things look wrong:\n- small: Thirty-one deploys is 8 px\n- contrast: Thirty-one deploys is 1.4:1\nThe console said nothing.")
+    assert(findings_in(said) == [String("small: Thirty-one deploys is 8 px"), String("contrast: Thirty-one deploys is 1.4:1")])
+    assert(findings_in(String("preview_view: The view, at 682 × 90.\nNothing's wrong with how it looks.")).len() == 0)
+}
+
+@test
+fn an_ask_is_scored() {
+    let ask = Ask { name: String("words"), turns: [String("Capital?")], view: false, kinds: List<String>(), words: [String("Oslo")], warnings: 1, lint: 0, updated: false, live_row: Json.Null, live_word: String() }
+    let start = now()
+    var s = Slot { ask: 0, chat: String("c"), turn: 0, run: String(), phase: DONE, started: start, waited: start, tokens: 10, tools: List<String>(), messages: [json.parse(#"{"id": "m1", "role": "agent", "blocks": [{"kind": "text", "text": "Oslo."}]}"#)!], why: List<String>(), live_message: String(), live_view: String(), live_seen: false, seconds: 1.0, lint: List<String>(), lint_checked: false, lint_note: String(), told: false }
+    assert(score(ask.copy(), s.copy()).passed)
+    s.messages.push(json.parse(#"{"id": "m2", "role": "agent", "blocks": [{"kind": "view", "view": {"id": "v", "source": "<view><text>Oslo</text></view>", "tree": {"t": "box", "id": "n0"}}}]}"#)!)
+    let wrong = score(ask, s)
+    assert(not wrong.passed and wrong.why[0].contains("where words were the answer"))
+}

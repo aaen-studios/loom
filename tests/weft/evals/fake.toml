@@ -1,0 +1,49 @@
+# Turns the fake agent plays for a few asks, to check the runner and its
+# scoring without a model: `calx tests/weft/evals/run.calx --agent fake`.
+# Each turn calls loom's tools in `calls` (TOOL JSON), shows `show` with
+# show_view, or with update_view of the view `update`, and says `say`.
+# donut-budget shows a bar chart and kpis words too faint and small to read,
+# so those two fail, and the run is below the bar.
+
+[[fake]]
+name = "line-revenue"
+[[fake.turn]]
+show = '<view title="Revenue"><chart type="line" class="h-48" x="month" y="nok" data={[{"month": "Jan", "nok": 41200}, {"month": "Feb", "nok": 43800}, {"month": "Mar", "nok": 47100}, {"month": "Apr", "nok": 45900}, {"month": "May", "nok": 51300}, {"month": "Jun", "nok": 54800}]} /></view>'
+say = "Up a third since January."
+
+[[fake]]
+name = "table-sort"
+[[fake.turn]]
+show = '<view title="Customers"><table sort data={[{"customer": "Fjordline", "arr": 1240000}, {"customer": "Sørlandet Sykehus", "arr": 1830000}, {"customer": "Hav & Fisk", "arr": 210000}]} columns="customer arr" /></view>'
+
+[[fake]]
+name = "donut-budget"
+[[fake.turn]]
+show = '<view title="Budget"><chart type="bar" class="h-48" x="what" y="kr" data={[{"what": "Rent", "kr": 14500}, {"what": "Savings", "kr": 4000}]} /></view>'
+
+[[fake]]
+name = "kpis"
+[[fake.turn]]
+show = '<view><row class="gap-4"><Stat label="Active users" value="18,300" /><Stat label="NPS" value="46" /><Stat label="Churn" value="2.1%" /><text class="text-[8px] text-[#e4e4e4]">Revenue 2.4M NOK, up 12% on last quarter</text></row></view>'
+
+[[fake]]
+name = "update-running"
+[[fake.turn]]
+show = '<view id="runs" title="Running"><chart type="bar" class="h-40" x="day" y="km" data={[{"day": "Mon", "km": 5}, {"day": "Wed", "km": 8}, {"day": "Sun", "km": 4}]} /></view>'
+[[fake.turn]]
+update = "runs"
+show = '<view id="runs" title="Running, 41 km"><chart type="bar" class="h-40" x="day" y="km" data={[{"day": "Mon", "km": 5}, {"day": "Wed", "km": 8}, {"day": "Sun", "km": 10}]} /></view>'
+
+[[fake]]
+name = "live-orders"
+[[fake.turn]]
+calls = [
+    'create_table {"table": "eval_orders", "description": "Orders: day, customer, total"}',
+    'write_rows {"table": "eval_orders", "rows": [{"day": "2026-11-28", "customer": "Kafe Lofoten", "total": 1250}, {"day": "2026-12-01", "customer": "Nordre Bistro", "total": 2100}]}',
+]
+show = '<view title="Orders"><data name="orders" table="eval_orders" order="-day" /><table data="orders" columns="day customer total" /></view>'
+
+[[fake]]
+name = "words-capital"
+[[fake.turn]]
+say = "Oslo."
