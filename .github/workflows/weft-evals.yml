@@ -1,0 +1,68 @@
+name: weft evals
+
+# Weft's eval suite (tests/weft/evals/): Claude, through its ACP adapter, answers
+# each ask, and its views are scored. Weekly, and by hand before a release that
+# changes Weft. It needs the ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret,
+# and says so and skips without one. It isn't part of ci.yml.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: One ask, by name
+        required: false
+
+env:
+  CALX_NO_UPDATE_CHECK: "1"
+  NO_COLOR: "1"
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    steps:
+      - name: Claude's key
+        id: key
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::notice::Weft's evals skipped: set the ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret to run them."
+            echo "have=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.key.outputs.have == 'true'
+
+      - uses: ./.github/actions/calx
+        if: steps.key.outputs.have == 'true'
+
+      # Claude's adapter comes with npx, which the runner has.
+      - name: Run
+        if: steps.key.outputs.have == 'true'
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then
+            calx tests/weft/evals/run.calx --only "$ONLY"
+          else
+            calx tests/weft/evals/run.calx
+          fi
+
+      - name: Summary
+        if: always() && steps.key.outputs.have == 'true'
+        run: cat tests/weft/evals/last.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.key.outputs.have == 'true'
+        with:
+          name: weft-evals
+          path: |
+            tests/weft/evals/results
+            tests/weft/evals/last.md
+          if-no-files-found: ignore

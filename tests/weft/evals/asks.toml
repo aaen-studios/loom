@@ -1,0 +1,228 @@
+# The asks Weft's eval suite sends a real agent, each in its own chat
+# (tests/weft/evals/run.calx). Each has:
+#
+#   name      what it's called, for --only
+#   ask       what the person says
+#   data      what they paste under it, if anything
+#   then      what they say in later turns, after each reply
+#   view      whether a view is the right answer (true unless it says)
+#   kinds     what the views must have, each a kind or several by `|`, any of which will do:
+#             chart (any), chart:TYPE (chart:bar also takes hbar and stacked), table,
+#             sort, filter, form, field (an input, select or toggle), button, draw,
+#             logic, bound, tabs, progress, ring, img, md, code, web, and uses:NAME,
+#             a component or template (<NAME) in the view's source
+#   words     what must show in the views (or, with view = false, in the reply's
+#             words), each a word or several by `|`, matched without case
+#   warnings  the most build warnings a view may have (1 unless it says)
+#   lint      the most lint findings a view may have (0 unless it says)
+#   updated   whether the later turns must change the view with update_view
+#   live_row  for a view bound to a shared table: a row (JSON) the runner adds to
+#             the table it binds once the reply is done, after which the view must
+#             change by itself and show live_word
+
+[[ask]]
+name = "line-revenue"
+ask = "Here's our monthly revenue this year. How is it trending?"
+data = """
+Jan 41,200
+Feb 43,800
+Mar 47,100
+Apr 45,900
+May 51,300
+Jun 54,800
+(NOK)"""
+kinds = ["chart:line|chart:area"]
+words = ["Jan", "Jun"]
+
+[[ask]]
+name = "bar-signups"
+ask = "Signups by channel last month. Which channels bring the most?"
+data = """
+Organic 1240
+Paid search 860
+Referral 430
+Social 310
+Email 220"""
+kinds = ["chart:bar"]
+words = ["Organic", "Referral", "Email"]
+
+[[ask]]
+name = "donut-budget"
+ask = "Show my monthly budget as a donut chart."
+data = """
+Rent 14,500 kr
+Food 5,200 kr
+Transport 1,800 kr
+Savings 4,000 kr
+Fun 2,500 kr"""
+kinds = ["chart:donut"]
+words = ["Rent", "Savings"]
+
+[[ask]]
+name = "stacked-energy"
+ask = "Our power use by source each quarter, in MWh. Show it as stacked columns so I see the mix and the total."
+data = """
+Q1: hydro 420, wind 120, solar 30
+Q2: hydro 380, wind 150, solar 90
+Q3: hydro 350, wind 110, solar 140
+Q4: hydro 440, wind 170, solar 40"""
+kinds = ["chart:stacked"]
+words = ["Q1", "Q4", "hydro|Hydro", "solar|Solar"]
+
+[[ask]]
+name = "kpis"
+ask = "Our numbers this quarter. Show them as KPI cards I can glance at."
+data = """
+Revenue: 2.4M NOK, up 12%
+Active users: 18,300, up 4%
+Churn: 2.1%, down 0.3 points
+NPS: 46"""
+kinds = ["uses:Stat|uses:Stats"]
+words = ["18,300|18 300|18300|18.3k|18.3K", "NPS", "2.1%|2.1 %"]
+
+[[ask]]
+name = "dashboard-filters"
+ask = "Make me a dashboard of these support tickets, with the counts up top, that I can filter by team and by status."
+data = """
+id, team, status, opened, hours
+T-101, Billing, open, 2026-11-24, 5
+T-102, Billing, closed, 2026-11-24, 2
+T-103, Platform, open, 2026-11-25, 9
+T-104, Platform, waiting, 2026-11-25, 14
+T-105, Mobile, closed, 2026-11-26, 1
+T-106, Mobile, open, 2026-11-27, 6
+T-107, Billing, waiting, 2026-11-27, 11
+T-108, Platform, closed, 2026-11-28, 3
+T-109, Mobile, open, 2026-11-29, 4
+T-110, Billing, open, 2026-11-30, 7"""
+kinds = ["filter|logic", "table|chart"]
+words = ["Billing", "Platform", "Mobile"]
+warnings = 2
+
+[[ask]]
+name = "table-sort"
+ask = "Here are our biggest customers. Put them in a table I can sort by any column."
+data = """
+customer, ARR (NOK), seats, renews
+Fjordline, 1,240,000, 310, 2027-03-01
+Nordlys Energi, 980,000, 220, 2026-12-15
+Bergen Bryggeri, 410,000, 75, 2027-06-30
+Tromsø Tech, 655,000, 140, 2027-01-20
+Viken Bygg, 300,000, 60, 2027-09-01
+Sørlandet Sykehus, 1,830,000, 520, 2027-02-10
+Hav & Fisk, 210,000, 35, 2026-12-31
+Lysaker Lab, 520,000, 98, 2027-04-15"""
+kinds = ["table", "sort|logic"]
+words = ["Fjordline", "Sørlandet Sykehus", "Hav & Fisk"]
+
+[[ask]]
+name = "form-travel"
+ask = "I need to send a travel request: give me a form with where to, the dates, the purpose and the estimated cost, which sends it to you when I'm done."
+kinds = ["form", "field"]
+words = ["Purpose|purpose", "Cost|cost"]
+
+[[ask]]
+name = "checklist-packing"
+ask = "Make me a packing checklist I can tick off for a three-day hike: tent, sleeping bag, stove, headlamp, rain jacket, first aid kit, water filter."
+kinds = ["field"]
+words = ["Headlamp", "Stove", "Water filter"]
+
+[[ask]]
+name = "timeline-launch"
+ask = "Lay out the launch plan as a timeline."
+data = """
+3 Nov: design freeze
+17 Nov: beta opens
+1 Dec: pricing page live
+8 Dec: launch
+15 Dec: retro"""
+words = ["Design freeze", "Beta", "Pricing page", "Retro"]
+
+[[ask]]
+name = "compare-laptops"
+ask = "Compare these three laptops side by side, and say which you'd pick for travel."
+data = """
+ThinkPad X1 Carbon: 1.12 kg, 14", 32 GB, 15 h battery, 21,990 kr
+MacBook Air 13: 1.24 kg, 13.6", 16 GB, 18 h battery, 14,490 kr
+Dell XPS 13: 1.19 kg, 13.4", 16 GB, 12 h battery, 16,990 kr"""
+words = ["ThinkPad", "MacBook Air", "XPS", "1.12"]
+
+[[ask]]
+name = "calculator-mortgage"
+ask = "Give me a mortgage calculator: loan amount, interest rate and years in, the monthly payment out, updating as I type."
+kinds = ["logic", "field"]
+words = ["Monthly|monthly"]
+warnings = 2
+
+[[ask]]
+name = "canvas-floorplan"
+ask = "Draw a simple floor plan of my flat, to scale, with each room labelled."
+data = """
+Living room 5 x 4 m, kitchen 3 x 3 m next to it, bedroom 4 x 3 m behind the living room, bathroom 2 x 2 m next to the bedroom."""
+kinds = ["draw"]
+words = ["Kitchen", "Bedroom", "Bathroom"]
+
+[[ask]]
+name = "progress-goals"
+ask = "Show how far along I am on my goals for the year."
+data = """
+Read 24 books: 17 done
+Run 1,000 km: 640 done
+Save 60,000 kr: 51,000 saved"""
+kinds = ["progress|ring"]
+words = ["Books|books", "640"]
+
+[[ask]]
+name = "kanban-tasks"
+ask = "Here are my tasks. Show them on a board by status."
+data = """
+To do: write the Q1 plan, book the offsite
+Doing: hire a designer, fix the login bug
+Done: ship 0.5.8, renew the domain"""
+words = ["To do|Todo|To-do", "Doing|In progress", "Done", "Hire a designer", "Renew the domain"]
+
+[[ask]]
+name = "split-bill"
+ask = "Split this dinner between the four of us, with a 10% tip, and show me the breakdown."
+data = """
+Pizza 289
+Pasta 219
+Salad 149
+Drinks 420"""
+words = ["1,077|1077|1 077", "296|296.18"]
+
+[[ask]]
+name = "live-orders"
+ask = "Make a shared table called eval_orders with these orders, fields day, customer and total, then show me a view of the orders that keeps itself up to date as new ones come in."
+data = """
+2026-11-28, Kafe Lofoten, 1,250
+2026-11-29, Bakeriet, 640
+2026-11-30, Kafe Lofoten, 980
+2026-12-01, Nordre Bistro, 2,100"""
+kinds = ["bound"]
+words = ["Kafe Lofoten", "Nordre Bistro"]
+warnings = 2
+live_row = '{"day": "2026-12-02", "customer": "Zephyr Bakeri", "total": 777}'
+live_word = "Zephyr|777"
+
+[[ask]]
+name = "update-running"
+ask = "Here's my running this week. Show it as a chart."
+data = """
+Mon 5 km, Tue 0, Wed 8 km, Thu 6 km, Fri 0, Sat 12 km, Sun 4 km"""
+then = ["I ran 6 more km on Sunday evening, so Sunday is 10 km. Change the chart, and show the week's total on it too."]
+kinds = ["chart"]
+words = ["41"]
+updated = true
+
+[[ask]]
+name = "words-capital"
+ask = "What's the capital of Norway? Just the name."
+view = false
+words = ["Oslo"]
+
+[[ask]]
+name = "words-404"
+ask = "In one sentence, what does HTTP status 404 mean?"
+view = false
+words = ["not found"]

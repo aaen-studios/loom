@@ -39,3 +39,6 @@ Thumbs.db
 
 # The iPhone app's Xcode project, generated from ios/project.yml
 /ios/Loom.xcodeproj/
+
+# Weft eval runs (tests/weft/evals/run.calx); last.md is kept
+/tests/weft/evals/results/
