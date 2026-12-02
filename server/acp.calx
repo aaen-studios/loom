@@ -14,7 +14,7 @@ import std.process.{Child, Command, Confine, Stdio, Waker}
 import std.env.{variable}
 import std.text.utf8.{decode_lossy}
 import std.thread.{Task}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.tools
 import server.steps
 
@@ -286,8 +286,11 @@ pub fn initialize_params() -> Json {
     let files = Obj.new().b("readTextFile", false).b("writeTextFile", false).done()
     // It takes `notice` session updates, so what a program says of the session
     // itself, as that it went to another model, isn't in the agent's words
-    // (PLAN.md, "A model fallback").
-    let session = Obj.new().j("notices", Obj.new().done()).done()
+    // (PLAN.md, "A model fallback"). And `prompt_suggestions_update`, the next
+    // message a program predicts the person sends, which the composer offers
+    // (PLAN.md, "A suggested next message"); session_meta turns them off for a
+    // session that shouldn't make them.
+    let session = Obj.new().j("notices", Obj.new().done()).j("promptSuggestions", Obj.new().done()).done()
     let caps = Obj.new().j("fs", files).b("terminal", false).j("session", session).done()
     let info = Obj.new().s("name", String("loom")).s("version", String("0.2.0-dev")).done()
     return Obj.new().i("protocolVersion", 1).j("clientCapabilities", caps).j("clientInfo", info).done()
@@ -307,7 +310,11 @@ pub fn initialize_params() -> Json {
 // that runs `loom hook`, or "" for none, is Claude Code's PostToolUse hook for
 // every MCP server's tools but loom's, in the session's settings, which cuts a
 // long result when it comes (server/hook.calx; PLAN.md, "Brief answers").
-pub fn session_meta(hook: String) -> Json {
+// `suggest` is whether the session predicts the person's next message: Claude's
+// adapter makes one after each turn for a client that takes them, a request of
+// its own on the turn's prompt cache, so a session that isn't a chat the person
+// writes in, or whose person turned them off, is told not to.
+pub fn session_meta(hook: String, suggest: bool) -> Json {
     var allowed = List<Json>()
     for t in allowed_tools() {
         allowed.push(Json.Str("mcp__loom__{t}"))
@@ -319,6 +326,7 @@ pub fn session_meta(hook: String) -> Json {
         let hooks = Obj.new().j("PostToolUse", Json.Array([matcher])).done()
         options = options.j("settings", Obj.new().j("hooks", hooks).done())
     }
+    if not suggest { options = options.b("promptSuggestions", false) }
     return Obj.new().j("claudeCode", Obj.new().j("options", options.done()).done()).done()
 }
 
@@ -333,6 +341,103 @@ const HOOKED: str = "^mcp__(?!loom__)"
 pub fn hook_command(exe: String) -> String {
     if exe == "loom" { return String("loom hook") }
     return "\"{exe.replace("\\", "/")}\" hook"
+}
+
+// How long a suggested next message may be, in characters: a sentence or two
+// is what programs predict, and the composer shows a line of it.
+pub const SUGGESTION_MOST: usize = 2000
+
+// The message a `prompt_suggestions_update` suggests: its first suggestion's
+// words, trimmed, or "" for an empty list, which withdraws the one offered.
+// Only text blocks are words; a link in it is left out.
+pub fn suggestion_text(update: Json) -> String {
+    let Json.Array(list) = at(update, "suggestions") else return String()
+    if list.len() == 0 { return String() }
+    var words = String()
+    if let Json.Array(blocks) = at(list[0].copy(), "prompt") {
+        for b in blocks {
+            if str_at(b.copy(), "type") == some(String("text")) { words.push_str(str_at(b, "text") ?? String()) }
+        }
+    }
+    var out = String()
+    var n: usize = 0
+    for r in words.trim().runes() {
+        if n == SUGGESTION_MOST { break }
+        out.push(r)
+        n += 1
+    }
+    return out.trim().copy()
+}
+
+// What a turn's result says its session spent since its last one: `_meta.quota`'s
+// tokens by model where the program reports them, which Claude's adapter does for
+// all of it (the turn, its subagents, and the next message it suggested after the
+// last turn), and otherwise its `usage`, the turn's own (PLAN.md, "A suggested
+// next message"). In `usage`'s shape: inputTokens, outputTokens and totalTokens.
+pub fn spent(result: Json) -> Json {
+    let usage = at(result.copy(), "usage")
+    let Json.Array(models) = at(at(at(result, "_meta"), "quota"), "model_usage") else return usage
+    if models.len() == 0 { return usage }
+    var input: i64 = 0
+    var output: i64 = 0
+    var total: i64 = 0
+    for m in models {
+        let t = at(m, "token_count")
+        let i = int_at(t.copy(), "inputTokens") ?? 0
+        let o = int_at(t.copy(), "outputTokens") ?? 0
+        input += i
+        output += o
+        total += int_at(t, "totalTokens") ?? (i + o)
+    }
+    let turns = int_at(usage.copy(), "totalTokens") ?? 0
+    // Never less than the turn says it used itself.
+    if total < turns { return usage }
+    return Obj.new().i("inputTokens", input).i("outputTokens", output).i("totalTokens", total).done()
+}
+
+@test
+fn a_turn_counts_what_its_session_spent() {
+    let count = |i: i64, o: i64, t: i64| Obj.new().i("inputTokens", i).i("outputTokens", o).i("totalTokens", t).done()
+    let usage = Obj.new().i("inputTokens", 4).i("outputTokens", 7).i("cachedReadTokens", 38624).i("totalTokens", 38647).done()
+    let model = |t: Json| Obj.new().s("model", String("claude-opus-5-5")).j("token_count", t).done()
+    // The suggestion made after the last turn is in the model's tokens, not the turn's.
+    let with = Obj.new().j("usage", usage.copy()).j("_meta", Obj.new().j("quota", Obj.new().j("model_usage", Json.Array([model(count(8, 20, 77790))])).done()).done()).done()
+    assert(spent(with) == count(8, 20, 77790))
+    // Two models add up.
+    let two = Obj.new().j("usage", usage.copy()).j("_meta", Obj.new().j("quota", Obj.new().j("model_usage", Json.Array([model(count(8, 20, 77790)), model(count(3, 5, 900))])).done()).done()).done()
+    assert(spent(two) == count(11, 25, 78690))
+    // Without them, or with fewer than the turn's own, the turn's own.
+    assert(spent(Obj.new().j("usage", usage.copy()).done()) == usage)
+    let fewer = Obj.new().j("usage", usage.copy()).j("_meta", Obj.new().j("quota", Obj.new().j("model_usage", Json.Array([model(count(1, 1, 2))])).done()).done()).done()
+    assert(spent(fewer) == usage)
+    assert(spent(Obj.new().done()) == Json.Null)
+}
+
+@test
+fn a_session_is_told_whether_it_suggests() {
+    let on = session_meta(String(), true)
+    let off = session_meta(String(), false)
+    assert(at(at(at(on, "claudeCode"), "options"), "promptSuggestions") == Json.Null)
+    assert(at(at(at(off.copy(), "claudeCode"), "options"), "promptSuggestions") == Json.Bool(false))
+    assert("{at(at(at(off, "claudeCode"), "options"), "allowedTools")}".contains("mcp__loom__run_code"))
+    let caps = at(at(initialize_params(), "clientCapabilities"), "session")
+    assert("{at(caps, "promptSuggestions")}" == "\{\}")
+}
+
+@test
+fn a_suggestion_is_its_first_prompts_words() {
+    let text = |t: str| Obj.new().s("type", String("text")).s("text", String(t)).done()
+    let link = Obj.new().s("type", String("resource_link")).s("uri", String("file:///a.md")).s("name", String("a.md")).done()
+    let first = Obj.new().j("prompt", Json.Array([text("  Run the tests"), link, text(" again ")])).done()
+    let second = Obj.new().j("prompt", Json.Array([text("Ship it")])).done()
+    let u = Obj.new().s("sessionUpdate", String("prompt_suggestions_update")).j("suggestions", Json.Array([first, second])).done()
+    assert(suggestion_text(u) == "Run the tests again")
+    assert(suggestion_text(Obj.new().j("suggestions", Json.Array(List<Json>())).done()) == "")
+    assert(suggestion_text(Obj.new().done()) == "")
+    var long = String()
+    for _ in 0..SUGGESTION_MOST + 5 { long.push_str("é") }
+    let cut = suggestion_text(Obj.new().j("suggestions", Json.Array([Obj.new().j("prompt", Json.Array([Obj.new().s("type", String("text")).s("text", long).done()])).done()])).done())
+    assert(cut.len() == SUGGESTION_MOST * 2)
 }
 
 const OPENCODE_CONFIG: str = "OPENCODE_CONFIG_CONTENT"
@@ -493,7 +598,7 @@ fn allowed_tools() -> List<String> {
 
 @test
 fn claude_code_hands_long_results_to_loom_hook() {
-    let meta = session_meta(hook_command(String("C:\\Program Files\\loom\\loom-mcp.exe")))
+    let meta = session_meta(hook_command(String("C:\\Program Files\\loom\\loom-mcp.exe")), true)
     let hook = at(at(at(at(at(meta, "claudeCode"), "options"), "settings"), "hooks"), "PostToolUse")
     assert("{hook}" == #"[{"matcher":"^mcp__(?!loom__)","hooks":[{"type":"command","command":"\"C:/Program Files/loom/loom-mcp.exe\" hook","timeout":30}]}]"#)
     assert(hook_command(String("loom")) == "loom hook")
@@ -501,7 +606,7 @@ fn claude_code_hands_long_results_to_loom_hook() {
 
 @test
 fn code_tools_are_allowed_in_each_program() {
-    let meta = "{session_meta(String())}"
+    let meta = "{session_meta(String(), true)}"
     assert(meta == #"{"claudeCode":{"options":{"allowedTools":["mcp__loom__search_tools","mcp__loom__run_code","mcp__loom__propose_note","mcp__loom__skill_failed","mcp__loom__fix_skill","mcp__loom__say","mcp__loom__new_topic","mcp__loom__routine_post","mcp__loom__routine_quiet","mcp__loom__routine_failed","mcp__loom__pause_routine","mcp__loom__computer_screenshot","mcp__loom__computer_click","mcp__loom__computer_move","mcp__loom__computer_drag","mcp__loom__computer_scroll","mcp__loom__computer_type","mcp__loom__computer_key","mcp__loom__computer_run","mcp__loom__computer_read_file","mcp__loom__computer_write_file","mcp__loom__computer_ask_person"]}}}"#)
     let fresh = program_env(Obj.new().s("KEY", String("k")).done())
     assert(str_at(fresh.copy(), "KEY") == some(String("k")))

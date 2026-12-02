@@ -77,7 +77,11 @@ struct Composer: View {
                 Composer.keyboard = end.height
             }
         }
-        .onChange(of: box.typed) { _, now in
+        .onChange(of: box.typed) { before, now in
+            // Typing sets the suggested next message aside.
+            if before.isEmpty, !now.isEmpty, model.suggestion != nil, now != model.suggestion {
+                model.setSuggestionAside()
+            }
             // A / alone opens the + sheet with its search.
             if now == "/" && box.attached.isEmpty && box.links.isEmpty {
                 box.clear()
@@ -211,7 +215,28 @@ struct Composer: View {
 
                 ComposerField(box: box, art: PieceArt(model: model, dark: scheme == .dark))
                     .overlay(alignment: .topLeading) {
-                        if box.typed.isEmpty {
+                        if box.typed.isEmpty, model.attachments.isEmpty, let words = model.suggestion {
+                            // The next message the chat's program suggests, in the
+                            // placeholder's place, with Use to fill it in (PLAN.md, "A
+                            // suggested next message").
+                            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                                Text(words)
+                                    .font(Fonts.ui(Tokens.PhoneSize.composer))
+                                    .foregroundStyle(P.ink3)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .allowsHitTesting(false)
+                                Spacer(minLength: 0)
+                                Button("Use") {
+                                    box.view?.insertText(words)
+                                }
+                                .font(Fonts.ui(Tokens.PhoneSize.composer).weight(.medium))
+                                .foregroundStyle(P.ink2)
+                                .accessibilityLabel("Use \(words)")
+                            }
+                            .padding(.top, 8)
+                            .padding(.leading, 2)
+                        } else if box.typed.isEmpty {
                             Text("Reply to \(agentName)")
                                 .font(Fonts.ui(Tokens.PhoneSize.composer))
                                 .foregroundStyle(P.ink3)

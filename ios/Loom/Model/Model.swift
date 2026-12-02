@@ -89,6 +89,9 @@ struct Conversation: Equatable, Sendable {
     var room: Room?
     /// How full its session's context is, once its program has said.
     var context: ContextFill?
+    /// The next message its program suggests, or "" for none (PLAN.md, "A suggested next
+    /// message").
+    var suggestion = ""
     /// Where side questions about the agent's chat are asked.
     var side = false
     /// When its newest message is from, and when the newest the person has read there is
@@ -124,6 +127,7 @@ struct Conversation: Equatable, Sendable {
         room = c["room"].isNull ? nil : Room(id: id, c["room"])
         isChat = c["task"].isNull && !(c["side"].bool ?? false) && c["branch_of"].isNull && c["routine"].isNull && askedBy == nil && madeBy == nil && room == nil
         context = ContextFill(c["context"])
+        suggestion = c["suggestion"].text.trimmingCharacters(in: .whitespacesAndNewlines)
         side = c["side"].bool ?? false
         last = c["last"].int ?? 0
         read = c["read"].int
@@ -2134,6 +2138,11 @@ final class Model {
     /// What a new topic in a long chat does (PLAN.md, "One endless chat"): `ask`, `fresh`
     /// or `keep`, as the person's defaults say.
     var newTopic = "fresh"
+    /// Whether agents' programs suggest the person's next message (`defaults.get`'s
+    /// `suggest`), and the suggestion set aside in each conversation, which stays aside
+    /// until another comes (PLAN.md, "A suggested next message").
+    var suggestDefault = false
+    var suggestionsAside: [String: String] = [:]
     /// The open routine's runs, newest first, and which routine they're for; and when the
     /// schedule on its page would run next (`routine.next`), for which schedule, and the
     /// command that asked.
@@ -4078,6 +4087,28 @@ final class Model {
     var context: ContextFill? {
         guard let chat = conversation else { return nil }
         return conversations.first { $0.id == chat }?.context
+    }
+
+    /// The next message the open chat's program suggests, unless the person set it aside
+    /// (PLAN.md, "A suggested next message").
+    var suggestion: String? {
+        guard let chat = conversation,
+              let words = conversations.first(where: { $0.id == chat })?.suggestion,
+              !words.isEmpty, suggestionsAside[chat] != words else { return nil }
+        return words
+    }
+
+    /// Sets the open chat's suggestion aside, until another comes.
+    func setSuggestionAside() {
+        guard let chat = conversation, let words = suggestion else { return }
+        suggestionsAside[chat] = words
+    }
+
+    /// Turns suggesting the person's next message on or off for every agent that follows
+    /// the default.
+    func setSuggestDefault(_ on: Bool) -> JSON {
+        suggestDefault = on
+        return ["t": "cmd", "id": JSON(id("app.defaults_put")), "name": "defaults.put", "args": ["suggest": JSON(on)]]
     }
 
     /// The context card's title: "Context", or in a group chat, whose it is.

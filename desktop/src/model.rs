@@ -144,6 +144,9 @@ pub struct Agent {
     /// Its own answer to a message while it's busy (queue or steer), or "" when it
     /// follows the person's default.
     pub busy: String,
+    /// Its own answer to whether its program suggests the person's next message, or
+    /// None when it follows the person's default.
+    pub suggest: Option<bool>,
     /// The program it runs on.
     pub program: String,
     /// Its own backup program, which takes over when its own runs out of usage or
@@ -350,6 +353,9 @@ pub struct Defaults {
     pub instructions: String,
     /// "queue" or "steer".
     pub busy: String,
+    /// Whether agents' programs suggest the person's next message, off until they
+    /// turn it on (PLAN.md, "A suggested next message").
+    pub suggest: bool,
     /// The program group chats' router runs on, "" for the one loom picks, and its model.
     pub router_brain: String,
     pub router_model: String,
@@ -388,6 +394,7 @@ impl Defaults {
             permission: or(s(d, "permission"), "auto"),
             instructions: s(d, "instructions"),
             busy: or(s(d, "busy"), "steer"),
+            suggest: d.get("suggest").and_then(Value::as_bool).unwrap_or(false),
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
             computer_system: s(d, "computer_system"),
@@ -7210,6 +7217,11 @@ pub struct Model {
     unseen: bool,
     /// How full each conversation's session context is, as its program last said.
     contexts: HashMap<String, ContextFill>,
+    /// The next message each conversation's program suggests, where it has one.
+    suggestions: HashMap<String, String>,
+    /// The suggestion the person set aside in each conversation, which stays aside
+    /// until another comes.
+    suggestions_aside: HashMap<String, String>,
     /// The list has come, so a chat with no conversation is known to be empty.
     conversations_known: bool,
     /// The conversation `messages` are of, once they've come.
@@ -7911,6 +7923,31 @@ impl Model {
             Some(program) => format!("{}, words and instructions", self.program_title(&program)),
             None => "Words and instructions".into(),
         }
+    }
+
+    /// The next message the open conversation's program suggests, unless the person
+    /// set it aside (PLAN.md, "A suggested next message").
+    pub fn suggestion(&self) -> Option<String> {
+        let id = self.conversation()?;
+        let words = self.suggestions.get(&id)?;
+        (self.suggestions_aside.get(&id) != Some(words)).then(|| words.clone())
+    }
+
+    /// Sets the open conversation's suggestion aside, until another comes.
+    pub fn set_suggestion_aside(&mut self) {
+        let Some(id) = self.conversation() else {
+            return;
+        };
+        if let Some(words) = self.suggestions.get(&id).cloned() {
+            self.suggestions_aside.insert(id, words);
+        }
+    }
+
+    /// Turns suggesting the person's next message on or off for every agent that
+    /// follows the default.
+    pub fn set_suggest_default(&mut self, on: bool) -> Value {
+        self.defaults.suggest = on;
+        self.put_defaults(json!({ "suggest": on }))
     }
 
     /// The context card's title: "Context", or in a group chat, whose it is.
@@ -10777,6 +10814,7 @@ impl Model {
                         drawing: drawing_of(a),
                         permission: s(a, "permission"),
                         busy: s(a, "busy"),
+                        suggest: a.get("suggest").and_then(Value::as_bool),
                         program: s(a, "acp_agent"),
                         backup: s(a, "backup"),
                         defaulted: self.defaults.picks(&s(a, "acp_agent")),
@@ -10851,6 +10889,11 @@ impl Model {
                 self.contexts = items
                     .iter()
                     .filter_map(|c| Some((s(c, "id"), ContextFill::of(c.get("context")?)?)))
+                    .collect();
+                self.suggestions = items
+                    .iter()
+                    .map(|c| (s(c, "id"), s(c, "suggestion")))
+                    .filter(|(_, words)| !words.trim().is_empty())
                     .collect();
                 self.conversations = items
                     .iter()
@@ -13609,6 +13652,20 @@ impl Model {
         let id = self.id("app.busy");
         Some(
             json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "busy": busy}}),
+        )
+    }
+
+    /// Sets whether an agent's program suggests the person's next message, "on" or
+    /// "off", or with None, has it follow the default.
+    pub fn set_suggest(&mut self, agent: &str, suggest: Option<&str>) -> Option<Value> {
+        let a = Rc::make_mut(&mut self.agents)
+            .iter_mut()
+            .find(|a| a.id == agent)?;
+        let on = suggest.map(|s| s == "on");
+        a.suggest = on;
+        let id = self.id("app.suggest");
+        Some(
+            json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "suggest": on}}),
         )
     }
 
@@ -16771,6 +16828,49 @@ mod tests {
         let plain = m.context().expect("its program said");
         assert_eq!(plain.split(), None);
         assert!(plain.turn_rows().is_empty());
+    }
+
+    #[test]
+    fn the_open_chat_offers_its_programs_suggestion_until_set_aside() {
+        let mut m = Model::new();
+        m.take(&conversations(json!([
+            {"id": "c_1", "agent": "a_1", "at": 1, "suggestion": "Run the tests too"},
+            {"id": "c_2", "agent": "a_2", "at": 1, "suggestion": ""},
+        ])));
+        m.select(Some("a_1".into()));
+        assert_eq!(m.suggestion().as_deref(), Some("Run the tests too"));
+        m.set_suggestion_aside();
+        assert_eq!(m.suggestion(), None, "set aside");
+        m.take(&conversations(json!([
+            {"id": "c_1", "agent": "a_1", "at": 1, "suggestion": "Run the tests too"},
+        ])));
+        assert_eq!(m.suggestion(), None, "it stays aside while it's the same");
+        m.take(&conversations(json!([
+            {"id": "c_1", "agent": "a_1", "at": 1, "suggestion": "Ship it"},
+        ])));
+        assert_eq!(
+            m.suggestion().as_deref(),
+            Some("Ship it"),
+            "until another comes"
+        );
+        m.select(Some("a_2".into()));
+        assert_eq!(m.suggestion(), None, "\"\" is none");
+        // Off by default, and an agent's own wins.
+        assert!(!Defaults::of(&json!({})).suggest);
+        let f = m.set_suggest_default(true);
+        assert_eq!(f["name"], "defaults.put");
+        assert_eq!(f["args"]["suggest"], true);
+        assert!(m.defaults.suggest);
+        m.take(&json!({"t": "core.data", "what": "agents", "items": [{"id": "a_1", "name": "Juniper", "suggest": false}]}));
+        assert_eq!(m.agent("a_1").map(|a| a.suggest), Some(Some(false)));
+        let f = m.set_suggest("a_1", None).expect("it's there");
+        assert_eq!(
+            f["args"]["suggest"],
+            Value::Null,
+            "null follows the default"
+        );
+        let f = m.set_suggest("a_1", Some("on")).expect("it's there");
+        assert_eq!(f["args"]["suggest"], true);
     }
 
     #[test]

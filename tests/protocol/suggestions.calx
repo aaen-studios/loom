@@ -1,0 +1,143 @@
+module tests.protocol.suggestions
+
+// The next message an agent's program suggests (PLAN.md, "A suggested next
+// message"): what the program offers after a turn goes to the person's apps on
+// its chat (`conversation.updated` with `suggestion`), sending spends it, and
+// with suggesting off, by default or for the agent, the program is told not to
+// make them and what it says anyway isn't passed on. A group chat's member
+// suggests on the group chat.
+//
+//     calx tests/protocol/suggestions.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+// Sends `text` to `conversation`, and gives the agent's reply's words once its turn is over.
+fn say(app: mut Session, conversation: String, cid: String, text: String) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    var words = String()
+    var runs = List<String>()
+    loop {
+        let e = try app.until("event", "")
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind == "run.started" and str_at(e.copy(), "conversation") == some(conversation.copy()) {
+            runs.push(str_at(e, "run") ?? String())
+        } else if kind == "message.created" {
+            let m = at(e, "message")
+            if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { words = reply_text(m) }
+        } else if kind == "run.finished" and runs.contains(str_at(e, "run") ?? String()) {
+            return words
+        }
+    }
+}
+
+// The suggestions `conversation` was told of among the frames read from `from` on, in order.
+fn told(app: Session, from: usize, conversation: String) -> List<String> {
+    var out = List<String>()
+    var k = from
+    while k < app.frames.len() {
+        let f = app.frames[k].copy()
+        k += 1
+        if str_at(f.copy(), "kind") != some(String("conversation.updated")) { continue }
+        let c = at(f, "conversation")
+        if str_at(c.copy(), "id") != some(conversation.copy()) { continue }
+        if let s = str_at(c, "suggestion") { out.push(s) }
+    }
+    return out
+}
+
+// Reads frames until `conversation` is told of a suggestion that isn't "", or
+// for `ms`, and gives it, or "" when none came.
+fn next_suggestion(app: mut Session, conversation: String, ms: u32) -> String ! Error {
+    loop {
+        let before = app.frames.len()
+        match app.until("event", "conversation.updated", ms) {
+            ok(_) => {},
+            err(_) => return String(),
+        }
+        for s in told(app, before, conversation.copy()) {
+            if s.len() > 0 { return s.copy() }
+        }
+    }
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // Off by default: the program is told not to make them, and what it says
+    // anyway isn't passed on.
+    let d = try app.cmd("q_3", "defaults.get", Obj.new().done())
+    try check(at(at(d, "value"), "suggest") == Json.Bool(false) or at(at(at(d, "value"), "defaults"), "suggest") == Json.Bool(false), "suggesting is off by default")
+    let meta_off = try say(mut app, chat.copy(), String("m_1"), String("/meta"))
+    try check(meta_off.contains(#""promptSuggestions":false"#), "the program is told not to suggest")
+    let quiet_from = app.frames.len()
+    _ = try say(mut app, chat.copy(), String("m_2"), String("/suggest Not this\nok"))
+    try check(try next_suggestion(mut app, chat.copy(), 2000) == "", "with it off, nothing is suggested")
+    try check(not told(app, quiet_from, chat.copy()).contains(String("Not this")), "not even what a program says anyway")
+
+    // Turned on: the program, started again, suggests, and its suggestion after
+    // the turn goes to the apps.
+    let on = try app.cmd("q_4", "defaults.put", Obj.new().b("suggest", true).done())
+    try check(at(on.copy(), "error") == Json.Null, "suggesting can be turned on by default")
+    let meta_on = try say(mut app, chat.copy(), String("m_3"), String("/meta"))
+    try check(not meta_on.contains("promptSuggestions"), "the program, started again, suggests")
+    _ = try say(mut app, chat.copy(), String("m_4"), String("/suggest Run the tests too\nok"))
+    try check(try next_suggestion(mut app, chat.copy(), 10000) == "Run the tests too", "the program's suggestion is told on its chat")
+
+    // Sending spends it, whatever is sent.
+    let before = app.frames.len()
+    _ = try say(mut app, chat.copy(), String("m_5"), String("ok"))
+    let after = told(app, before, chat.copy())
+    try check(after.len() > 0 and after[0] == "", "sending withdraws the suggestion")
+    try check(not after.contains(String("Run the tests too")), "and nothing brings it back")
+
+    // A second device that connects later catches up on it.
+    _ = try say(mut app, chat.copy(), String("m_6"), String("/suggest Ship it\nok"))
+    try check(try next_suggestion(mut app, chat.copy(), 10000) == "Ship it", "a new turn's suggestion is told")
+    var later = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try later.cmd("q_5", "defaults.get", Obj.new().done())
+    let caught = told(later, 0, chat.copy())
+    try check(caught.len() > 0 and caught[caught.len() - 1] == "Ship it", "a device that connects later is told the suggestion that stands")
+    later.close()
+
+    // An agent's own setting wins over the default, and null follows it again.
+    let mine = try app.cmd("q_6", "agent.update", Obj.new().s("agent", agent.copy()).b("suggest", false).done())
+    try check(at(at(at(mine, "value"), "agent"), "suggest") == Json.Bool(false), "an agent keeps its own suggest")
+    let meta_mine = try say(mut app, chat.copy(), String("m_7"), String("/meta"))
+    try check(meta_mine.contains(#""promptSuggestions":false"#), "the agent's own setting wins over the default")
+    let follows = try app.cmd("q_7", "agent.update", Obj.new().s("agent", agent.copy()).j("suggest", Json.Null).done())
+    try check(at(at(at(follows, "value"), "agent"), "suggest") == Json.Null, "null goes back to following the default")
+    _ = try say(mut app, chat.copy(), String("m_8"), String("/suggest Mine\nok"))
+    try check(try next_suggestion(mut app, chat.copy(), 10000) == "Mine", "following the default again, it suggests")
+    let bad = try app.cmd("q_8", "agent.update", Obj.new().s("agent", agent.copy()).s("suggest", String("yes")).done())
+    try check(str_at(at(bad, "error"), "code") == some(String("bad_request")), "suggest is true, false or null")
+
+    // A group chat: its member's suggestion is told on the group chat.
+    let made_b = try app.cmd("q_10", "agent.create", Obj.new().s("name", String("Other")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let other = str_at(at(at(made_b, "value"), "agent"), "id") ?? String()
+    let room = try app.cmd("q_11", "room.create", Obj.new().s("name", String("Both")).j("members", Json.Array([Json.Str(agent.copy()), Json.Str(other)])).s("default", agent.copy()).done())
+    let group = str_at(at(at(room, "value"), "conversation"), "id") ?? String()
+    _ = try say(mut app, group.copy(), String("m_9"), "[@Main](loom:agent/{agent})\n/suggest Both of you\nok")
+    try check(try next_suggestion(mut app, group.copy(), 10000) == "Both of you", "a group chat member's suggestion is told on the group chat")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nsuggestions: all good")
+}
