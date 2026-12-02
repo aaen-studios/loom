@@ -154,4 +154,34 @@ final class ChatUITests: XCTestCase {
         shot(app, "picture pasted")
         XCTAssertTrue(came, "the picture is attached")
     }
+
+    // MARK: A chat opened the first time (LOO-551)
+
+    /// Opens `agent`'s chat from the list, as one the core hasn't fetched yet
+    /// (`-uncached`): its messages come a moment after it slid in, and show at once, at
+    /// their end, with no scroll.
+    private func openUncached(_ agent: String, last: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-sample", "-uncached"]
+        app.launch()
+        let row = app.buttons[agent].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "the agents list")
+        row.tap()
+        XCTAssertTrue(smiley(app).waitForExistence(timeout: 10), "the chat's composer")
+        shot(app, "\(agent) waiting")
+        let newest = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", last)).firstMatch
+        let shown = onScreen(newest, timeout: 8)
+        shot(app, "\(agent) came")
+        XCTAssertTrue(shown, "the newest message is on screen without a scroll")
+    }
+
+    func testAChatOpenedTheFirstTimeShowsItsMessages() {
+        openUncached("Builder", last: "I'll read them from Fiken")
+    }
+
+    func testALongChatOpenedTheFirstTimeShowsItsNewest() {
+        // Its last reply ends with a form.
+        openUncached("Gardener", last: "Next watering")
+    }
 }
