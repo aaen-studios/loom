@@ -1954,6 +1954,10 @@ final class Model {
     /// Whether the selected chat's messages have come since it was selected.
     var messagesCame = false
     var moreMessages = false
+    /// Whether the selected chat's messages are on their way: none have come yet, or they
+    /// came as none while the core fetches them (`more`, then `core.filled`), as for a
+    /// chat this phone hasn't opened before (LOO-551).
+    var messagesComing: Bool { messages.isEmpty && (!messagesCame || moreMessages) }
     /// How many more of the chat's messages it asks for, to reach one a quote goes to.
     private var messagesMore = 0
     /// Asked for more of them, which haven't come yet.

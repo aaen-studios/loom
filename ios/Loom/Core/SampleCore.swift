@@ -771,7 +771,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 // with more to come, and `core.filled` once they've come.
                 if filled[c] == nil {
                     filled[c] = false
-                    later(1.5) { [self] in
+                    later(3) { [self] in
                         filled[c] = true
                         tell(["t": "core.filled", "conversation": JSON(c)])
                     }
