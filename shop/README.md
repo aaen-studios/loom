@@ -83,7 +83,7 @@ The admin area, `loom.rip/shop/admin`, is for authors marked `--admin`; anyone e
 | `POST /shop/api/admin/verify` | `{handle, verified}` |
 | `POST /shop/api/admin/close-report` | `{id, outcome}` |
 
-`tests/protocol/shop.calx` runs it: an author's first package waiting, approved, found, installed with both signatures checked, a later version live at once, a takedown and a report; then, against a GitHub and a mail service it serves itself, a loom asking for a link code and waiting on it, an email's link sent, GitHub's sign-in sent off with its state and refused without it, and a loom unlinking itself.
+`tests/protocol/shop.calx` runs it: an author's first package waiting, approved, found, installed with both signatures checked, a later version live at once, a takedown and a report; then, against a GitHub and a mail service it serves itself, a loom asking for a link code and waiting on it, an email's link sent, GitHub's sign-in sent off with its state and refused without it, and a loom unlinking itself; and the admin API as an author made an admin: the queue, a waiting version opened, a rejection, an approval, a takedown, a ban, a report closed and the log.
 
 ## Running it on loom.rip
 
