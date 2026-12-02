@@ -21,6 +21,8 @@ npm run render:vertical        # out/loom-vertical.mp4, 1080×1920
 
 `calx scripts/commits.calx` counts again each time, so the chart's number is the day's own.
 
+The finished videos aren't on this branch. They're on the `media` branch, in `launch-video/`: [loom.mp4](https://github.com/aaen-studios/loom/blob/media/launch-video/loom.mp4) and [loom-vertical.mp4](https://github.com/aaen-studios/loom/blob/media/launch-video/loom-vertical.mp4), rendered on 2 December 2026.
+
 ## Cutting it to the music
 
 Everything is placed in beats, not seconds. `src/beat.ts` has the track's tempo and where the video starts in it, measured by `calx scripts/beats.calx public/music/cheese-puffs-and-caviar.mp3`.
