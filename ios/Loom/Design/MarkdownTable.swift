@@ -217,7 +217,7 @@ struct TableView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a)
-            .background(row == 0 ? P.raised : Color.clear)
+            .background { Rectangle().fill(row == 0 ? P.raised : Color.clear) }
             .overlay(alignment: .trailing) {
                 if !lastColumn { Rectangle().fill(P.lineStrong).frame(width: 1) }
             }
