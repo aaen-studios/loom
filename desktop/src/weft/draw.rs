@@ -1139,6 +1139,16 @@ impl Draw {
                 if *cover {
                     i = i.object_fit(ObjectFit::Cover);
                 }
+                // Its box's corners cut the picture too (an avatar's `rounded-full`):
+                // the box's overflow clips only to its square edges.
+                if let Some(c) = base.r {
+                    let k = |v: f32| px(v * self.scale);
+                    i = i
+                        .rounded_tl(k(c[0]))
+                        .rounded_tr(k(c[1]))
+                        .rounded_br(k(c[2]))
+                        .rounded_bl(k(c[3]));
+                }
                 let d = if base.w.is_none() && base.h.is_none() {
                     match size {
                         Some((w, h)) => {
