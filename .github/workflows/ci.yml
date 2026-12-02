@@ -51,8 +51,10 @@ jobs:
               - 'scripts/**'
               - 'design/**'
               - 'site/src/weft/**'
+              - 'release-notes/**'
             site:
               - 'site/**'
+              - 'release-notes/**'
             install:
               - 'shared/**'
               - 'server/**'
@@ -163,6 +165,14 @@ jobs:
           perl -pi -e 's/^const VERSION: str = ".*"/const VERSION: str = "99.0.0"/' server/main.calx
           calx build server/main.calx -o "$RUNNER_TEMP/loom"
           grep -q 'Tagged after the code.' "$RUNNER_TEMP/loom"
+
+      - name: A release's file in release-notes/ takes its tag's place
+        run: |
+          printf 'loom 99.0.0\n\n## Views\n\n- **From the file.** Not the tag.\n' > release-notes/99.0.0.md
+          calx scripts/notes.calx
+          grep -q 'From the file.' server/release_notes.calx
+          if grep -q 'Tagged after the code.' server/release_notes.calx; then echo "::error::notes.calx took the tag's message over release-notes/99.0.0.md"; exit 1; fi
+          rm -- release-notes/99.0.0.md
 
       - name: A version with no tag fails, a dry run's doesn't
         run: |

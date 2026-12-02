@@ -20,10 +20,47 @@ pub struct Release {
     pub date: i64,
     /// Its page on GitHub.
     pub url: String,
-    /// The words before its first list, Markdown.
+    /// The words before its first section, Markdown: what the release is about.
     pub intro: String,
-    /// Each list under its title ("New", "Fixes"), each item Markdown.
-    pub sections: Vec<(String, Vec<String>)>,
+    /// Each area of its notes, in order.
+    pub sections: Vec<Section>,
+}
+
+/// One area of a release's notes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    /// Its heading ("Views", "Fixes"), or empty.
+    pub title: String,
+    /// What's under it, Markdown.
+    pub markdown: String,
+}
+
+impl Section {
+    /// A section as the instance gives it. One from before `markdown` (0.6.0 and older)
+    /// has only its items, made a list again here, or its words.
+    fn of(sec: &Value) -> Section {
+        let mut markdown = s(sec, "markdown");
+        if markdown.is_empty() {
+            let items: Vec<&str> = sec
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|i| i.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            markdown = if sec.get("words").and_then(Value::as_bool) == Some(true) {
+                items.join("\n\n")
+            } else {
+                items
+                    .iter()
+                    .map(|i| format!("- {}", i.replace('\n', "\n  ")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+        }
+        Section {
+            title: s(sec, "title"),
+            markdown,
+        }
+    }
 }
 
 impl Release {
@@ -31,23 +68,7 @@ impl Release {
         let sections = v
             .get("sections")
             .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .map(|sec| {
-                        let items = sec
-                            .get("items")
-                            .and_then(Value::as_array)
-                            .map(|i| {
-                                i.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_string)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        (s(sec, "title"), items)
-                    })
-                    .collect()
-            })
+            .map(|a| a.iter().map(Section::of).collect())
             .unwrap_or_default();
         Release {
             version: s(v, "version"),
@@ -240,7 +261,8 @@ mod tests {
         m.take(&json!({"t": "welcome", "device": "d_1", "whatsnew": [release("0.5.9"), release("0.5.8")]}));
         assert!(m.whatsnew.open);
         assert_eq!(m.whatsnew.shown().len(), 2);
-        assert_eq!(m.whatsnew.shown()[0].sections[0].0, "New");
+        assert_eq!(m.whatsnew.shown()[0].sections[0].title, "New");
+        assert_eq!(m.whatsnew.shown()[0].sections[0].markdown, "- A `thing`.");
         assert!(m.whatsnew.is_open(0, "0.5.9") && !m.whatsnew.is_open(1, "0.5.8"));
         m.toggle_whatsnew_release("0.5.8");
         assert!(m.whatsnew.is_open(1, "0.5.8"));
@@ -250,6 +272,32 @@ mod tests {
         // A welcome without any stays shut.
         m.take(&json!({"t": "welcome", "device": "d_1"}));
         assert!(!m.whatsnew.open);
+    }
+
+    #[test]
+    fn sections_are_markdown_under_their_titles() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "welcome", "device": "d_1", "whatsnew": [{
+            "version": "0.6.1", "date": 2, "url": "", "intro": "Agents have computers.",
+            "sections": [
+                {"title": "Views", "items": ["**Live tables.** They update."],
+                 "markdown": "- **Live tables.** They update.\n\n### More\n\nWords."},
+                // From an instance before `markdown`: its items as a list, its words as words.
+                {"title": "Agent computers", "items": ["**One each.** A container.\n- Watch it."]},
+                {"title": "", "items": ["Thanks."], "words": true}
+            ]
+        }]}));
+        let r = &m.whatsnew.shown()[0];
+        assert_eq!(r.intro, "Agents have computers.");
+        assert_eq!(
+            r.sections[0].markdown,
+            "- **Live tables.** They update.\n\n### More\n\nWords."
+        );
+        assert_eq!(
+            r.sections[1].markdown,
+            "- **One each.** A container.\n  - Watch it."
+        );
+        assert_eq!(r.sections[2].markdown, "Thanks.");
     }
 
     #[test]

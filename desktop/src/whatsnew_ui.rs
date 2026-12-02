@@ -1,14 +1,21 @@
-//! What's new (PLAN.md, "What's new"; render B): a popup over the window, as the shortcut
-//! list is, with a thread over its title, the version and date in mono, each release's
-//! sections with their items as Markdown, the releases before the newest collapsed under
-//! it, and Full changelog and Got it at its foot. What's unseen and what's open is the
-//! model's (`model/whatsnew.rs`); this draws it.
+//! What's new (PLAN.md, "What's new"; render A of LOO-558): a popup over the window, as the
+//! shortcut list is, 660 px wide, its head and foot staying put while the notes scroll
+//! between them. The head has a thread over its title, the version and date in mono and
+//! the release's one line; the notes have each area's name in small capitals in the
+//! thread's colour over its Markdown, drawn as the chat draws a reply's, its bold headlines
+//! in ink over quieter words; the releases before the newest are collapsed under it; the
+//! foot has Full changelog and Got it. What's unseen and what's open is the model's
+//! (`model/whatsnew.rs`); this draws it.
 
 use super::*;
 use crate::model::whatsnew::Release;
 
 /// How wide the popup is at the most.
-const WHATS_NEW_W: f32 = 460.0;
+const WHATS_NEW_W: f32 = 660.0;
+/// How big its title is.
+const WHATS_NEW_TITLE: f32 = 24.0;
+/// The room above an area's name.
+const AREA_GAP: f32 = 18.0;
 /// The changelog on loom.rip, every release's notes.
 const CHANGELOG: &str = "https://loom.rip/changelog/";
 
@@ -42,75 +49,75 @@ impl Loom {
         cx.notify();
     }
 
-    /// One release's sections: each title small and quiet, its items as Markdown with a
-    /// dot before each, links opening in the browser.
-    fn release_notes(&self, r: &Release) -> Div {
+    /// The notes' Markdown as the chat draws a reply's, in quieter ink with its bold words,
+    /// each item's headline, in the chat's ink, and a heading inside an area no bigger
+    /// than the words.
+    fn notes_style(&self, cx: &App) -> gpui_kit::base::TextViewStyle {
         let p = self.p;
-        let mut body = div().flex().flex_col().gap(px(space::XS));
-        if !r.intro.is_empty() {
-            body = body.child(
-                div()
+        crate::markdown_style(cx)
+            .with_foreground(p.ink_2)
+            .with_strong(p.ink)
+            .with_muted_foreground(p.ink_3)
+            .with_paragraph_gap(rems(0.5))
+            .with_heading(move |_| {
+                gpui::StyleRefinement::default()
                     .text_size(px(size::BODY))
-                    .text_color(p.ink_2)
-                    .pb(px(space::XS))
-                    .child(KeptText::new(
-                        SharedString::from(format!("whatsnew-{}-intro", r.version)),
-                        r.intro.clone(),
-                        |v| v.selectable(true),
-                    )),
-            );
+                    .text_color(p.ink)
+            })
+    }
+
+    /// Notes' Markdown, kept as `key`, links opening in the browser. GPUI Base's text view
+    /// itself, as the chat's wrapper can't colour bold words.
+    fn notes_text(&self, key: String, md: &str, cx: &App) -> Div {
+        div()
+            .text_size(px(size::BODY))
+            .line_height(rems(line::BODY))
+            .child(
+                gpui_kit::base::TextView::markdown(SharedString::from(key), md.to_string())
+                    .style(self.notes_style(cx))
+                    .selectable(true),
+            )
+    }
+
+    /// One release's areas: each area's name in small capitals in the thread's colour,
+    /// then what's under it as Markdown. With `intro`, the release's one line first, as
+    /// for a release under the newest, whose own line is in the head.
+    fn release_notes(&self, r: &Release, intro: bool, cx: &App) -> Div {
+        let tint = thread::color("periwinkle", self.p.dark);
+        let mut body = div().flex().flex_col();
+        let mut first = true;
+        if intro && !r.intro.is_empty() {
+            body =
+                body.child(self.notes_text(format!("whatsnew-{}-intro", r.version), &r.intro, cx));
+            first = false;
         }
-        for (k, (title, items)) in r.sections.iter().enumerate() {
-            if !title.is_empty() {
+        for (k, sec) in r.sections.iter().enumerate() {
+            if !sec.title.is_empty() {
                 body = body.child(
                     div()
-                        .pt(px(if k == 0 && r.intro.is_empty() {
-                            space::XS
-                        } else {
-                            space::M
-                        }))
-                        .pb(px(space::XS))
+                        .pt(px(if first { space::XS } else { AREA_GAP }))
+                        .pb(px(space::S))
                         .text_size(px(size::CAPTION))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink_3)
-                        .child(title.clone()),
+                        .text_color(tint)
+                        .child(sec.title.to_uppercase()),
                 );
+            } else if !first {
+                body = body.child(div().h(px(space::M)));
             }
-            for (j, item) in items.iter().enumerate() {
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(space::S + 2.0))
-                        .child(
-                            div()
-                                .flex_none()
-                                .mt(px(size::BODY * 0.66))
-                                .ml(px(2.0))
-                                .size(px(4.0))
-                                .rounded_full()
-                                .bg(p.ink_3),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(size::BODY))
-                                .line_height(rems(line::BODY))
-                                .text_color(p.ink_2)
-                                .child(KeptText::new(
-                                    SharedString::from(format!("whatsnew-{}-{k}-{j}", r.version)),
-                                    item.clone(),
-                                    |v| v.selectable(true),
-                                )),
-                        ),
-                );
+            if !sec.markdown.is_empty() {
+                body = body.child(self.notes_text(
+                    format!("whatsnew-{}-{k}", r.version),
+                    &sec.markdown,
+                    cx,
+                ));
             }
+            first = false;
         }
         body
     }
 
-    /// A release after the newest: its name and date on a row that opens it in place.
+    /// A release after the newest: its version and date on a row that opens it in place.
     fn release_row(&self, r: &Release, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let version = r.version.clone();
@@ -123,12 +130,10 @@ impl Loom {
             .gap(px(space::S))
             .mx(px(-space::S))
             .px(px(space::S))
-            .py(px(space::S))
+            .py(px(space::S + 2.0))
             .rounded(px(radius::ROW))
             .cursor_pointer()
             .soft_hover(transparent_black(), p.hover, None)
-            .text_size(px(size::BODY))
-            .text_color(p.ink)
             .child(
                 Icon::new(if open {
                     IconName::ChevronDown
@@ -141,12 +146,15 @@ impl Loom {
             .child(
                 div()
                     .flex_1()
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(size::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
                     .child(format!("loom {}", r.version)),
             )
             .child(
                 div()
-                    .text_size(px(size::CAPTION))
+                    .font_family(crate::prefs::mono_font())
+                    .text_size(px(size::SMALL))
                     .text_color(p.ink_3)
                     .child(release_day(r.date)),
             )
@@ -169,19 +177,19 @@ impl Loom {
         // It comes in: up a little, and from clear.
         let k = motion::arrive(&SharedString::from("whatsnew"), 0.32);
         let tint = thread::color("periwinkle", p.dark);
-        let head = div()
+        let mut head = div()
             .flex_none()
             .flex()
             .flex_col()
-            .px(px(space::XL))
-            .pt(px(space::XL))
-            .pb(px(space::S))
+            .px(px(space::XXL))
+            .pt(px(space::XL + 2.0))
+            .pb(px(space::M))
             // Slack, drifting a little, as a thread held loosely.
             .child(thread::span("whatsnew-thread", false, tint, 84.0, 14.0))
             .child(
                 div()
                     .pt(px(space::M))
-                    .text_size(px(size::HEADING))
+                    .text_size(px(WHATS_NEW_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("What's new"),
@@ -198,6 +206,13 @@ impl Loom {
                         release_day(newest.date)
                     )),
             );
+        if !newest.intro.is_empty() {
+            head = head.child(div().pt(px(space::S + 2.0)).child(self.notes_text(
+                format!("whatsnew-{}-intro", newest.version),
+                &newest.intro,
+                cx,
+            )));
+        }
         let mut list = div()
             .id("whatsnew-list")
             .flex_1()
@@ -205,27 +220,25 @@ impl Loom {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .px(px(space::XL))
-            .pb(px(space::L))
-            .child(self.release_notes(newest));
-        if shown.len() > 1 {
-            list = list.child(
-                div()
-                    .mt(px(space::L))
-                    .border_t_1()
-                    .border_color(p.line)
-                    .pt(px(space::S)),
-            );
-        }
+            .px(px(space::XXL))
+            .pb(px(space::XL))
+            .child(self.release_notes(newest, false, cx));
         for (i, r) in shown.iter().enumerate().skip(1) {
             let open = wn.is_open(i, &r.version);
-            list = list.child(self.release_row(r, open, cx));
+            let row = self.release_row(r, open, cx);
+            list = list.child(
+                div()
+                    .mt(px(if i == 1 { space::XL } else { 0.0 }))
+                    .border_t_1()
+                    .border_color(p.line)
+                    .child(row),
+            );
             if open {
                 list = list.child(
                     div()
                         .pl(px(space::L + space::XS))
-                        .pb(px(space::M))
-                        .child(self.release_notes(r)),
+                        .pb(px(space::L))
+                        .child(self.release_notes(r, true, cx)),
                 );
             }
         }
@@ -254,9 +267,9 @@ impl Loom {
             .flex()
             .items_center()
             .justify_between()
-            .px(px(space::XL - space::M))
+            .pl(px(space::XXL - space::M))
+            .pr(px(space::XXL))
             .py(px(space::M))
-            .pr(px(space::XL))
             .border_t_1()
             .border_color(p.line)
             .child(changelog)
@@ -266,7 +279,7 @@ impl Loom {
             .occlude()
             .w_full()
             .max_w(px(WHATS_NEW_W))
-            .max_h(px((wh * 0.76).max(280.0)))
+            .max_h(px((wh * 0.88).max(280.0)))
             .mt(px((1.0 - k) * 10.0))
             .opacity(k)
             .flex()
@@ -274,7 +287,7 @@ impl Loom {
             .bg(p.bg)
             .border_1()
             .border_color(p.line_strong)
-            .rounded(px(radius::CARD + 4.0))
+            .rounded(px(radius::CARD + 6.0))
             .overflow_hidden()
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_whatsnew(cx)))

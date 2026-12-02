@@ -15,10 +15,10 @@ struct Release: Equatable, Identifiable {
     var date: Int
     /// Its page on GitHub.
     var url: String
-    /// The words before its first list, Markdown.
+    /// The words before its first section, Markdown: what the release is about.
     var intro: String
-    /// Each list under its title ("New", "Fixes"), each item Markdown.
-    var sections: [(title: String, items: [String])]
+    /// Each area of its notes under its heading ("Views", "Fixes"), Markdown.
+    var sections: [(title: String, markdown: String)]
 
     var id: String { version }
 
@@ -27,12 +27,22 @@ struct Release: Equatable, Identifiable {
         date = v["date"].int ?? 0
         url = v["url"].text
         intro = v["intro"].text
-        sections = v["sections"].array.map { s in (s["title"].text, s["items"].array.map(\.text)) }
+        sections = v["sections"].array.map { s in (s["title"].text, Release.markdown(s)) }
+    }
+
+    /// What's under a section's heading. A section from an instance before `markdown`
+    /// (0.6.0 and older) has only its items, made a list again here, or its words.
+    static func markdown(_ s: JSON) -> String {
+        let md = s["markdown"].text
+        if !md.isEmpty { return md }
+        let items = s["items"].array.map(\.text)
+        if s["words"].bool == true { return items.joined(separator: "\n\n") }
+        return items.map { "- " + $0.replacingOccurrences(of: "\n", with: "\n  ") }.joined(separator: "\n")
     }
 
     static func == (a: Release, b: Release) -> Bool {
         a.version == b.version && a.date == b.date && a.intro == b.intro
-            && a.sections.map(\.title) == b.sections.map(\.title) && a.sections.map(\.items) == b.sections.map(\.items)
+            && a.sections.map(\.title) == b.sections.map(\.title) && a.sections.map(\.markdown) == b.sections.map(\.markdown)
     }
 
     /// Its date as the sheet says it: "1 December", with the year when it isn't this one's.

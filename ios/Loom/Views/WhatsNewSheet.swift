@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// What's new (PLAN.md, "What's new"): a sheet from the bottom with a thread over its
-/// title, the version and date in mono, each release's sections with their items as
-/// Markdown, the releases before the newest collapsed under it, and a wide Got it.
+/// title, the version and date in mono and the release's one line, each area of its notes
+/// under its name as Markdown, the releases before the newest collapsed under it, and a
+/// wide Got it.
 struct WhatsNewSheet: View {
     @Environment(Session.self) private var session
 
@@ -80,13 +81,16 @@ struct WhatsNewNotes: View {
                     .font(Fonts.mono(Tokens.PhoneSize.small - 0.5))
                     .foregroundStyle(P.ink3)
                     .padding(.top, Tokens.Space.xs)
-                    .padding(.bottom, Tokens.Space.s)
-                ReleaseNotes(release: newest)
-                if releases.count > 1 {
-                    Rectangle().fill(P.line).frame(height: 1).padding(.top, Tokens.Space.l).padding(.bottom, Tokens.Space.xs)
+                if !newest.intro.isEmpty {
+                    MarkdownView(newest.intro, font: Fonts.body, ink: P.ink2)
+                        .padding(.top, Tokens.Space.s + 2)
                 }
-                ForEach(releases.dropFirst()) { r in
+                ReleaseNotes(release: newest, intro: false)
+                    .padding(.top, Tokens.Space.m)
+                ForEach(Array(releases.dropFirst().enumerated()), id: \.element.id) { i, r in
                     let open = expanded.contains(r.version)
+                    Rectangle().fill(P.line).frame(height: 1)
+                        .padding(.top, i == 0 ? Tokens.Space.xl : 0)
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) {
                             if open { expanded.remove(r.version) } else { expanded.insert(r.version) }
@@ -97,9 +101,9 @@ struct WhatsNewNotes: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(P.ink3)
                                 .frame(width: 16)
-                            Text("loom \(r.version)").font(Fonts.ui(Tokens.PhoneSize.body, .medium)).foregroundStyle(P.ink)
+                            Text("loom \(r.version)").font(Fonts.ui(Tokens.PhoneSize.body, .semibold)).foregroundStyle(P.ink)
                             Spacer()
-                            Text(r.day).font(Fonts.caption).foregroundStyle(P.ink3)
+                            Text(r.day).font(Fonts.mono(Tokens.PhoneSize.small - 0.5)).foregroundStyle(P.ink3)
                         }
                         .padding(.vertical, Tokens.Space.m)
                         .contentShape(Rectangle())
@@ -108,7 +112,7 @@ struct WhatsNewNotes: View {
                     if open {
                         ReleaseNotes(release: r)
                             .padding(.leading, Tokens.Space.xl)
-                            .padding(.bottom, Tokens.Space.m)
+                            .padding(.bottom, Tokens.Space.l)
                             .transition(.opacity)
                     }
                 }
@@ -118,29 +122,37 @@ struct WhatsNewNotes: View {
     }
 }
 
-/// One release's sections: each title small and quiet, its items as Markdown with a dot
-/// before each.
+/// One release's areas: each area's name in small capitals in the thread's colour, then
+/// what's under it as the chat draws Markdown, each item's bold headline in ink over
+/// quieter words, and an item's own items quieter still (PLAN.md, "What's new").
 struct ReleaseNotes: View {
     var release: Release
+    /// Its one line first, as for a release under the newest, whose own line is under the
+    /// version.
+    var intro = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if !release.intro.isEmpty {
+        let hasIntro = intro && !release.intro.isEmpty
+        VStack(alignment: .leading, spacing: 0) {
+            if hasIntro {
                 MarkdownView(release.intro, font: Fonts.body, ink: P.ink2)
             }
             ForEach(release.sections.indices, id: \.self) { k in
                 let s = release.sections[k]
+                let first = k == 0 && !hasIntro
                 if !s.title.isEmpty {
                     Text(s.title)
                         .font(Fonts.ui(Tokens.PhoneSize.caption, .semibold))
-                        .foregroundStyle(P.ink3)
-                        .padding(.top, k == 0 && release.intro.isEmpty ? Tokens.Space.xs : Tokens.Space.m)
+                        .textCase(.uppercase)
+                        .tracking(0.75)
+                        .foregroundStyle(P.thread("periwinkle"))
+                        .padding(.top, first ? Tokens.Space.xs : Tokens.Space.xl - 2)
+                        .padding(.bottom, Tokens.Space.s)
+                } else if !first {
+                    Color.clear.frame(height: Tokens.Space.m)
                 }
-                ForEach(s.items.indices, id: \.self) { j in
-                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s + 2) {
-                        Circle().fill(P.ink3).frame(width: 4, height: 4).alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
-                        MarkdownView(s.items[j], font: Fonts.body, ink: P.ink2)
-                    }
+                if !s.markdown.isEmpty {
+                    MarkdownView(s.markdown, font: Fonts.body, ink: P.ink2, strongInk: true, quiet: P.ink3)
                 }
             }
         }

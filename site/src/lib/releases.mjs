@@ -1,5 +1,7 @@
 // loom's releases, read from GitHub once per build: the download page's version and sizes, and the
 // changelog. The web server builds the site again when a new release is out (site/README.md).
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { marked } from 'marked';
 import { GITHUB } from './site.mjs';
 
@@ -51,9 +53,26 @@ async function load() {
 			title: r.name || r.tag_name,
 			date: r.published_at,
 			url: r.html_url ?? `${GITHUB}/releases/tag/${r.tag_name}`,
-			html: notes(r.body ?? '', r.name || r.tag_name),
+			html: notes(kept(r.tag_name.replace(/^v/, '')) ?? r.body ?? '', r.name || r.tag_name),
 			assets: (r.assets ?? []).map((/** @type {any} */ a) => ({ name: a.name, size: a.size, url: a.browser_download_url })),
 		}));
+}
+
+/**
+ * A release's notes as the repository keeps them, `release-notes/X.Y.Z.md`, which the app's What's
+ * new shows too and which can be rewritten after the release (release-notes/README.md), or
+ * `undefined` when it has none and its page on GitHub has them. The site is built from its own
+ * folder, beside `release-notes/`.
+ * @param {string} version
+ */
+function kept(version) {
+	if (!/^\d+\.\d+\.\d+$/.test(version)) return undefined;
+	try {
+		const text = readFileSync(resolve(process.cwd(), '..', 'release-notes', `${version}.md`), 'utf8');
+		return text.trim() ? text : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -68,7 +87,7 @@ function notes(body, title) {
 		.trim()
 		.split('\n')
 		.filter((l) => !/^\*\*Full Changelog\*\*/.test(l.trim()));
-	if (lines[0]?.trim() === title.trim()) lines.shift();
+	if (lines[0]?.trim().replace(/^#\s+/, '') === title.trim()) lines.shift();
 	return /** @type {string} */ (marked.parse(lines.join('\n').trim(), { async: false }));
 }
 

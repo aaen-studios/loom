@@ -18,6 +18,12 @@ struct MarkdownView: View {
     var links = Inline()
     /// How big an emoji among its words is drawn, in points.
     var emojiSide = Emoji.side(Tokens.PhoneSize.reply)
+    /// Its bold words in the chat's ink over quieter words, as What's new draws each
+    /// item's headline.
+    var strongInk = false
+    /// The colour of a list's items inside an item, each after a hollow dot, when they're
+    /// quieter than the rest, as in What's new.
+    var quiet: Color?
 
     var body: some View {
         // A message of only one to three emoji shows them big (PLAN.md, "Emoji").
@@ -37,7 +43,7 @@ struct MarkdownView: View {
             // Each part is its own view, compared before it's drawn again: as a reply is
             // written, only its last part changes.
             ForEach(parts.indices, id: \.self) { i in
-                PartView(part: parts[i], font: font, ink: ink, links: links, side: emojiSide).equatable()
+                PartView(part: parts[i], font: font, ink: ink, links: links, side: emojiSide, strongInk: strongInk, quiet: quiet).equatable()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,8 +113,8 @@ struct MarkdownView: View {
 
     /// Inline Markdown as the chat draws it. Kept per string, so a part that's drawn
     /// again, or a row that scrolls back, isn't parsed again.
-    static func inline(_ s: String) -> AttributedString {
-        let key = s as NSString
+    static func inline(_ s: String, strongInk: Bool = false) -> AttributedString {
+        let key = (strongInk ? "\u{1}" + s : s) as NSString
         if let kept = inlineKept.object(forKey: key) { return kept.value }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         var out = (try? AttributedString(markdown: s, options: options)) ?? AttributedString(s)
@@ -116,6 +122,9 @@ struct MarkdownView: View {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
                 out[run.range].font = Fonts.code
                 out[run.range].backgroundColor = P.raised2
+            }
+            if strongInk, let intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) {
+                out[run.range].foregroundColor = P.ink
             }
             if run.link != nil {
                 out[run.range].foregroundColor = P.ink
@@ -135,10 +144,10 @@ struct MarkdownView: View {
     ///   tiny copy of a picture sent with it or a reply names once it's fetched;
     /// - each emoji outside code drawn with Twemoji, `side` points square, and the
     ///   person's own as their pictures once fetched (PLAN.md, "Emoji").
-    static func text(_ s: String, links: Inline, side: CGFloat = Emoji.side(Tokens.PhoneSize.reply)) -> Text {
+    static func text(_ s: String, links: Inline, side: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false) -> Text {
         let emoji = Emoji.mayHave(s)
         let s = emoji ? Emoji.linkTokens(s) : s
-        let a = inline(s)
+        let a = inline(s, strongInk: strongInk)
         guard emoji || !links.icons.isEmpty || s.contains("](loom") else { return Text(a) }
         var out = Text("")
         var last: URL?
@@ -266,11 +275,13 @@ private struct PartView: View, Equatable {
     var ink: Color
     var links: Inline
     var side: CGFloat
+    var strongInk = false
+    var quiet: Color?
 
     var body: some View {
         switch part {
         case .paragraph(let s):
-            MarkdownView.text(s, links: links, side: side).font(font).foregroundStyle(ink).lineSpacing(4)
+            MarkdownView.text(s, links: links, side: side, strongInk: strongInk).font(font).foregroundStyle(ink).lineSpacing(4)
                 .pillFrames(s.contains(cardLink))
         case .heading(let level, let s):
             MarkdownView.text(s, links: links, side: side)
@@ -279,9 +290,11 @@ private struct PartView: View, Equatable {
                 .padding(.top, 4)
                 .pillFrames(s.contains(cardLink))
         case .item(let indent, let mark, let s):
+            // An item inside an item, quieter where the text asks for it.
+            let inner = indent > 0 ? quiet : nil
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(mark).font(font).foregroundStyle(P.ink3).frame(minWidth: 14, alignment: .trailing)
-                MarkdownView.text(s, links: links, side: side).font(font).foregroundStyle(ink).lineSpacing(4)
+                Text(inner != nil && mark == "•" ? "◦" : mark).font(font).foregroundStyle(P.ink3).frame(minWidth: 14, alignment: .trailing)
+                MarkdownView.text(s, links: links, side: side, strongInk: strongInk).font(font).foregroundStyle(inner ?? ink).lineSpacing(4)
                     .pillFrames(s.contains(cardLink))
             }
             .padding(.leading, CGFloat(indent) * 16)
@@ -411,8 +424,10 @@ extension MarkdownView {
 }
 
 extension MarkdownView {
-    init(_ text: String, keepBreaks: Bool = false, font: Font = Fonts.reply, ink: Color = P.ink, live: Bool = false, links: Inline = Inline(), emojiSide: CGFloat = Emoji.side(Tokens.PhoneSize.reply)) {
+    init(_ text: String, keepBreaks: Bool = false, font: Font = Fonts.reply, ink: Color = P.ink, live: Bool = false, links: Inline = Inline(), emojiSide: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false, quiet: Color? = nil) {
         self.emojiSide = emojiSide
+        self.strongInk = strongInk
+        self.quiet = quiet
         self.text = text
         self.keepBreaks = keepBreaks
         self.font = font

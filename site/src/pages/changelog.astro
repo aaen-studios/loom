@@ -105,6 +105,37 @@ const all = await releases();
 	.notes :global(li::marker) {
 		color: var(--ink-3);
 	}
+	/* Notes in areas, as release-notes/ keeps them and the app's What's new draws them: each
+	   area's name in small capitals in the thread's colour, each item's bold headline in ink
+	   over quieter words, and an item's own items quieter still. */
+	.notes :global(h2) {
+		margin: 26px 0 10px;
+		font-size: 12.5px;
+		font-weight: var(--weight-semibold);
+		letter-spacing: 0.06em;
+		line-height: 1.4;
+		text-transform: uppercase;
+		color: var(--thread-periwinkle);
+	}
+	.notes :global(h2:first-child) {
+		margin-top: 4px;
+	}
+	.notes :global(h3) {
+		margin: 18px 0 8px;
+		font-size: 15px;
+		letter-spacing: -0.01em;
+		color: var(--ink);
+	}
+	.notes :global(li ul) {
+		margin: 4px 0 0;
+		padding-left: 18px;
+		list-style-type: circle;
+	}
+	.notes :global(li li) {
+		margin: 3px 0;
+		font-size: 14px;
+		color: var(--ink-3);
+	}
 	.notes :global(code) {
 		font-size: 0.88em;
 		padding: 1px 5px;
