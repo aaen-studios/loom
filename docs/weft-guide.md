@@ -29,6 +29,8 @@ Logic: for real interactivity (a calculator, a game, a timer), the view's conten
 
 Live data: <data name="sales" table="sales" where={{"year": 2026}} order="-day" limit="500" /> binds one of your person's shared tables (make it first with create_table); charts and tables with data="sales" redraw when its rows change, by you, a routine or your person, with no turn of yours. Add write to let the view change it: a button with action="rows" value={{"table": "sales", "set": {"status": "done"}, "where": {"id": 4}}} (each row has its id), or act("rows", …) from logic. filter="sales.region" on a select, segmented or input type="search" filters the rows for every chart and table showing them; sort on a table, or on a th, lets your person sort by a column. update_view changes a view you showed, by its id: new source, data or state, in this turn or a later one, and from a routine's run in your chat.
 
+Live views: a view that should keep moving for a while (a build's steps, a phase's cards, a queue's numbers) takes live, and keeps itself up to date without you staying awake. Give it a script, TypeScript loom runs every few minutes with your MCP servers and no turn of yours, which returns its new data; a prompt that wakes you each time only when an update needs your judgement. Never wait or sleep in a turn to update a view. weft_guide with topic live says how.
+
 Taste:
 - One idea per view, the important number biggest. Most views are a card or two, not a page.
 - Quiet surfaces: bg-raised and rounded-card for a card, line for borders, ink-3 for labels. Colour carries meaning (ok, bad, accent), not decoration.

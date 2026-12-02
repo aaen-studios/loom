@@ -69,7 +69,7 @@ fn topics() -> String {
 
 // Other words for a topic.
 fn alias(topic: String) -> String {
-    for (a, b) in [("chart", "charts"), ("drawing", "drawings"), ("svg", "svg"), ("canvas", "canvas"), ("class", "classes"), ("style", "classes"), ("styles", "classes"), ("tailwind", "classes"), ("script", "logic"), ("live data", "data"), ("tables", "tables"), ("action", "actions"), ("filters", "interaction"), ("filter", "interaction"), ("component", "components"), ("view", "views"), ("element", "elements"), ("limit", "limits")] {
+    for (a, b) in [("chart", "charts"), ("drawing", "drawings"), ("svg", "svg"), ("canvas", "canvas"), ("class", "classes"), ("style", "classes"), ("styles", "classes"), ("tailwind", "classes"), ("script", "logic"), ("live data", "data"), ("live view", "live"), ("live views", "live"), ("tables", "tables"), ("action", "actions"), ("filters", "interaction"), ("filter", "interaction"), ("component", "components"), ("view", "views"), ("element", "elements"), ("limit", "limits")] {
         if topic == a { return String(b) }
     }
     return topic.copy()

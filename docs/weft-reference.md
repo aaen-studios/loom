@@ -166,6 +166,31 @@ Declared on `<view actions="reply agent">` (worked out from plain `action` attri
 - `<data name="x" rows={[…]} />`, or `data={[…]}` on a chart or table, is inline: it changes only by update_view.
 - update_view changes a view by its id: a new `source`, new `data` by name, or a new `state`, in any later turn, and from a routine's run in your chat.
 
+## Live
+
+A live view keeps itself up to date for a while, so you don't stay awake calling update_view. Give `live` to show_view, or to update_view for a view you showed.
+
+- **A script first.** `{"script": "…", "every": 5}`: TypeScript loom runs every few minutes as run_code runs one, with `mcp.<server>.*` and loom's tools that only read (`loom.search_messages`, `query_rows`, `list_tables`, `recall`, `status_since`, `list_routines`, `list_agents`). No model runs, so it costs no turns. Use one whenever the numbers can be fetched or counted.
+- **It's given `live`**: `live.data` and `live.state` (the view's now), `live.event` (what happened, for one that runs on an event), `live.count` (its updates so far).
+- **It returns** the view's new data by name, `{tasks: [...], stats: {...}}`, the rest staying; or `{data, state, patch, add, source, summary, notify, done, wake}`; or `null` for no change. `patch` sets fields of its state. `add: {cpu: {t: "12:05", v: 41}}` adds a row to `data.cpu`, keeping the newest `keep` (100), for a chart of how it changed. `summary` is a short line for the list. `notify: "CI is red"` notifies your person. `done: "Phase 6 is done"` ends it. `wake: "Is this worth telling them?"` wakes you for your judgement, which costs a turn.
+- **You, when it needs judgement.** `{"prompt": "Sum up what changed in a line", "every": 15}` wakes you in a quiet turn with the view's data, and you change it with update_view. Each update is a turn of yours, 24 at most unless `turns` says: use it only when a script can't do it.
+- **On events.** `on: [{"t3": THREAD}, {"acta": "workspace/board"}, {"table": "deploys"}, {"routine": "Nightly"}, {"webhook": true}]` updates when something happens, besides `every` or instead of it.
+- **How long.** Two hours unless `for` (minutes, up to 1440), `until` (`"22:00"` on your person's clock), `updates` (after that many) or `reply: true` (until your person's next message in this chat) says. Your person renews, pauses or stops it on the view; `live_view` does too, and `list_live_views` lists yours.
+- **Where.** `placement`: `inline` (where you showed it), `follow` (at the bottom of the chat as it grows) or `header` (pinned in the chat's header).
+- **When it fails**, the view keeps its last good data and says so. Three failures in a row pause it, and you're told in a turn of your own: fix the script and call update_view with `live` again, or stop it.
+
+```ts
+// Every 5 minutes, until your person's next message: a phase's cards from Acta and its thread's last run from T3.
+const cards = await mcp.acta.list_tasks({ board: "aaen-studios/calcite", label: "Phase 6" })
+const run = await mcp.t3_vps.t3_thread_read({ threadId: "th_42", limit: 1 })
+const done = cards.filter(c => c.status === "done").length
+return {
+  stats: { done, open: cards.length - done },
+  steps: cards.map(c => ({ title: c.title, state: c.status === "done" ? "done" : c.status === "in_progress" ? "going" : "waiting" })),
+  summary: `${done} of ${cards.length} done`,
+}
+```
+
 ## Components
 
 ```html
