@@ -723,9 +723,11 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             let form = Obj.new().s("action", action).done()
             built = node("box", s2).j("form", form).j("c", Json.Array(kids2)).done()
         } else {
-            // A box of text alone is that text.
+            // A box of text alone is that text, when the text has nothing of its own.
             if let t = as_text(kids2.copy()) {
-                if name != "view" and name != "form" and name != "scroll" and name != "stack" { built = merge_text(s2, t) }
+                let its_own = t.get(String("s")) != none or t.get(String("press")) != none or t.get(String("tip")) != none
+                if its_own { built = container(s2.copy(), kids2.copy()) }
+                if built == Json.Null and name != "view" and name != "form" and name != "scroll" and name != "stack" { built = merge_text(s2.copy(), t) }
             }
             if built == Json.Null { built = container(s2, kids2) }
         }
@@ -997,7 +999,10 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         return List<Json>()
     }
     // Pressing it, and words under the pointer.
-    if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
+    // A form's action is its own, sent with its fields by its submit button.
+    if name != "form" {
+        if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
+    }
     if name == "a" and has(el.copy(), "href") and built.get(String("press")) == none and boxy(el.copy()) {
         let href = a_str(el.copy(), "href") ?? String()
         b.uses(String("open"))

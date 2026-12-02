@@ -12091,7 +12091,7 @@ impl Instance {
                 note = "{wake_alone_note(said)}\n\n{told}"
                 where = String("in a session of its own, its chat's having gone quiet")
             }
-            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
+            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from == views.FROM { ("a view", "watch") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
             i.log(user.copy(), woken.agent.copy(), "routine", "Woken by {by}, {where}: {cut_short(woken.came.copy(), 120)}", String(kind))
             let from = if woken.from.len() > 0 { woken.from.copy() } else { String(WOKEN_FROM) }
             try i.start_run(user, conversation, run_id, String(), woken.came, List<Json>(), from, note, "webhook")
@@ -21970,6 +21970,23 @@ impl Instance {
                 out.push(Obj.new().s("id", str_at(r, "id") ?? String()).j("times", Json.Array(ts)).b("more", more).done())
             }
             return Answer.Value(Obj.new().j("routines", Json.Array(out)).done())
+        }
+        // A press in a view (protocol.md, "Views"): one of the actions it declared,
+        // which only the instance can do. `agent` wakes the agent that showed it,
+        // with what was pressed, as a draft's card does.
+        if name == "view.action" {
+            let message_id = str_at(args.copy(), "message") ?? String()
+            let view_id = str_at(args.copy(), "view") ?? String()
+            let action = str_at(args.copy(), "action") ?? String()
+            let m = try i.store.message(user.copy(), message_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {message_id}.")
+            let view = views.find(m.copy(), view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
+            if not views.declares(view, action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
+            if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
+            let agent = str_at(m.copy(), "agent") ?? String()
+            if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: views.pressed(view_id, at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE) })
+            try i.wakes_waited()
+            return Answer.Value(Obj.new().b("ok", true).done())
         }
         if name == "routine.delete" or name == "routine.run" {
             let id = str_at(args, "id") ?? String()

@@ -650,7 +650,9 @@ pub fn svg(el: Json, classes: fn(String) -> Json) -> (Json, Drawn) {
     }
     var s = Svg { ops: List<Json>(), problems: List<String>(), gradients: LinkedMap<String, Json>(), defs: LinkedMap<String, Json>() }
     gather(el.copy(), mut s)
-    let start = Paint { fill: Json.Str(String("#000000")), stroke: Json.Str(String("transparent")), sw: 1.0, cap: String("butt"), join: String("miter"), dash: Json.Null, alpha: 1.0, size: 16.0, anchor: String("start"), weight: 400 }
+    // What isn't filled otherwise is filled with the text's colour, not SVG's black, so it
+    // follows the theme.
+    let start = Paint { fill: Json.Str(String("current")), stroke: Json.Str(String("transparent")), sw: 1.0, cap: String("butt"), join: String("miter"), dash: Json.Null, alpha: 1.0, size: 16.0, anchor: String("start"), weight: 400 }
     // An svg's own fill and stroke start what's in it.
     svg_node(el, start, mut s, classes, 0)
     if s.ops.len() > MOST_OPS { s.problems.push("this drawing has more than {MOST_OPS} shapes") }

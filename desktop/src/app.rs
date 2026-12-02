@@ -17739,33 +17739,12 @@ ACTA_KEY=secret:ACTA_KEY",
     /// An on and off switch, whose knob slides across and whose colour fades as it
     /// changes.
     fn switch(&self, id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-        let p = self.p;
-        let id: SharedString = id.into();
-        let k = motion::level(&id, on, motion::SLIDE);
-        let off_hover = motion::mix(p.line_strong, p.ink_3, 0.35);
-        div()
-            .id(id.clone())
-            .relative()
-            .w(px(38.0))
-            .h(px(22.0))
-            .flex_none()
-            .rounded(px(radius::ROW))
-            .cursor_pointer()
-            .soft_hover(
-                motion::mix(p.line_strong, p.button, k),
-                motion::mix(off_hover, p.button, k),
-                None,
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(3.0))
-                    .left(px(3.0 + 16.0 * k))
-                    .size(px(16.0))
-                    .rounded(px(4.0))
-                    .bg(motion::mix(p.bg, p.button_ink, k))
-                    .shadow_sm(),
-            )
+        switch(self.p, id, on)
+    }
+
+    /// One choice of `segments`.
+    fn segment(&self, id: impl Into<SharedString>, label: &str, on: bool) -> Stateful<Div> {
+        segment(self.p, id, label, on)
     }
 
     /// A choice of a few, side by side, as one control.
@@ -17778,30 +17757,6 @@ ACTA_KEY=secret:ACTA_KEY",
             .rounded(px(radius::ROW + 2.0))
             .bg(p.raised_2)
             .children(items)
-    }
-
-    /// One choice of `segments`.
-    fn segment(&self, id: impl Into<SharedString>, label: &str, on: bool) -> Stateful<Div> {
-        let p = self.p;
-        div()
-            .id(id.into())
-            .h(px(control::SEGMENT))
-            .px(px(space::M))
-            .flex()
-            .items_center()
-            .rounded(px(radius::ROW))
-            .text_size(px(size::SMALL))
-            .cursor_pointer()
-            // The picked one stands up off the track: white on light, a lighter step on
-            // dark, where the page's own black would sink into it.
-            .when(on, |d| {
-                d.bg(if p.dark { p.line_strong } else { p.bg })
-                    .text_color(p.ink)
-                    .font_weight(FontWeight::MEDIUM)
-                    .shadow_sm()
-            })
-            .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
-            .child(label.to_string())
     }
 
     /// What a page shows with nothing on it yet: that it's empty, and the way to make the
@@ -21080,6 +21035,38 @@ ACTA_KEY=secret:ACTA_KEY",
         if self.open_thoughts.contains(&key) {
             self.sources_shut = Some((key.clone(), Instant::now()));
             self.toggle_thought(key, cx);
+        }
+    }
+
+    /// A press in a view the agent showed (PLAN.md, "Weft"): `reply` sends its words as
+    /// the person's next message, as a choice does; `open` and `copy` happen here; the
+    /// rest go to the instance.
+    pub fn weft_act(
+        &mut self,
+        message: &str,
+        view: &str,
+        act: crate::weft::draw::Act,
+        cx: &mut Context<Self>,
+    ) {
+        let words = match &act.value {
+            Value::String(s) => s.clone(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        match act.action.as_str() {
+            "reply" => self.choose(&words, cx),
+            "open" => {
+                if words.starts_with("https://") || words.starts_with("http://") {
+                    cx.open_url(&words);
+                }
+            }
+            "copy" => cx.write_to_clipboard(ClipboardItem::new_string(words)),
+            _ => {
+                let frame = self
+                    .model
+                    .view_action(message, view, &act.action, act.value);
+                self.send(frame);
+            }
         }
     }
 
@@ -27725,6 +27712,27 @@ impl ReplyDraw<'_> {
                 .into_any_element(),
                 None => div().into_any_element(),
             },
+            "view" => match &b.view {
+                Some(v) => {
+                    let this = self.this.clone();
+                    let (message, view) = (self.m.id.clone(), v.id.clone());
+                    let on_act: crate::weft::draw::OnAct = Rc::new(move |act, _, cx| {
+                        let _ = this.update(cx, |loom, cx| loom.weft_act(&message, &view, act, cx));
+                    });
+                    crate::weft::draw::WeftView::new(
+                        v.clone(),
+                        key,
+                        p,
+                        tint,
+                        show.room as f32,
+                        show.text_scale,
+                        self.files,
+                        on_act,
+                    )
+                    .into_any_element()
+                }
+                None => div().into_any_element(),
+            },
             _ => div().into_any_element(),
         }
     }
@@ -28326,6 +28334,61 @@ fn routine_went(r: &model::Routine) -> (String, bool) {
 }
 
 /// A button's name, shown under the pointer after a moment, for buttons that are only an icon.
+/// An on and off switch, whose knob slides across and whose colour fades as it changes:
+/// settings' and a view's alike.
+pub fn switch(p: Palette, id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let k = motion::level(&id, on, motion::SLIDE);
+    let off_hover = motion::mix(p.line_strong, p.ink_3, 0.35);
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(38.0))
+        .h(px(22.0))
+        .flex_none()
+        .rounded(px(radius::ROW))
+        .cursor_pointer()
+        .soft_hover(
+            motion::mix(p.line_strong, p.button, k),
+            motion::mix(off_hover, p.button, k),
+            None,
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(3.0))
+                .left(px(3.0 + 16.0 * k))
+                .size(px(16.0))
+                .rounded(px(4.0))
+                .bg(motion::mix(p.bg, p.button_ink, k))
+                .shadow_sm(),
+        )
+}
+
+/// One choice of a few side by side on a track (`Loom::segments`): settings' and a
+/// view's alike.
+pub fn segment(p: Palette, id: impl Into<SharedString>, label: &str, on: bool) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .h(px(control::SEGMENT))
+        .px(px(space::M))
+        .flex()
+        .items_center()
+        .rounded(px(radius::ROW))
+        .text_size(px(size::SMALL))
+        .cursor_pointer()
+        // The picked one stands up off the track: white on light, a lighter step on
+        // dark, where the page's own black would sink into it.
+        .when(on, |d| {
+            d.bg(if p.dark { p.line_strong } else { p.bg })
+                .text_color(p.ink)
+                .font_weight(FontWeight::MEDIUM)
+                .shadow_sm()
+        })
+        .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
+        .child(label.to_string())
+}
+
 fn tip(words: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(window, cx)
 }
@@ -30692,6 +30755,7 @@ mod row_tests {
             mark: String::new(),
             fit: model::Fit::Across,
             answer: false,
+            view: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {

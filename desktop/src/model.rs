@@ -2255,6 +2255,8 @@ pub struct Block {
     /// Words of the answer cut around something placed between them, shown as the
     /// answer rather than folded with the steps.
     pub answer: bool,
+    /// A view the agent showed (PLAN.md, "Weft"), as the instance built it.
+    pub view: Option<std::sync::Arc<crate::weft::View>>,
 }
 
 /// How a page or a file sits among a reply's words (PLAN.md, "Where things go in a
@@ -2291,6 +2293,7 @@ impl Block {
             mark: String::new(),
             fit: Fit::Across,
             answer: false,
+            view: None,
         }
     }
 
@@ -2327,6 +2330,13 @@ impl Block {
             },
             fit: Fit::of(b),
             answer: b.get("answer").and_then(Value::as_bool) == Some(true),
+            view: if kind == "view" {
+                b.get("view")
+                    .and_then(crate::weft::View::of)
+                    .map(std::sync::Arc::new)
+            } else {
+                None
+            },
             kind,
         }
     }
@@ -5798,6 +5808,7 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                 "plan" => !m.blocks[i].text.trim().is_empty(),
                 "file" => m.blocks[i].file.is_some(),
                 "card" => m.blocks[i].card.is_some(),
+                "view" => m.blocks[i].view.is_some(),
                 "notice" => true,
                 _ => false,
             }
@@ -5930,6 +5941,7 @@ pub fn inside(m: &Message, i: usize, shows: Shows) -> (Vec<Part>, usize) {
             "text" | "plan" => !b.text.trim().is_empty(),
             "file" => b.file.is_some(),
             "card" => b.card.is_some(),
+            "view" => b.view.is_some(),
             _ => false,
         })
         .map(|(j, _)| j)
@@ -5945,7 +5957,7 @@ pub fn inside(m: &Message, i: usize, shows: Shows) -> (Vec<Part>, usize) {
 /// or else those before it (PLAN.md, "Where things go in a reply").
 fn lay_out(m: &Message, shown: &[usize]) -> Vec<Part> {
     let fit = |i: usize| {
-        if m.blocks[i].file.is_some() {
+        if m.blocks[i].file.is_some() || m.blocks[i].view.is_some() {
             m.blocks[i].fit
         } else {
             Fit::Across
@@ -8480,6 +8492,7 @@ impl Model {
             }
             "delta" => self.delta(f),
             "card" => self.card(f),
+            "view" => self.view_frame(f),
             "event" => self.event(f),
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
@@ -8877,6 +8890,25 @@ impl Model {
         blocks[block] = Block {
             card: Some(card),
             ..Block::text("card", String::new())
+        };
+    }
+
+    /// A view the agent showed or changed while its reply is written (protocol.md,
+    /// "Views"): in its place among the reply's blocks, the whole of it each time.
+    fn view_frame(&mut self, f: &Value) {
+        let Some(view) = f.get("view").and_then(crate::weft::View::of) else {
+            return;
+        };
+        let message = s(f, "message");
+        let block = f.get("block").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let blocks = self.live.entry(message).or_default();
+        while blocks.len() <= block {
+            blocks.push(Block::text("", String::new()));
+        }
+        blocks[block] = Block {
+            view: Some(std::sync::Arc::new(view)),
+            fit: Fit::of(&f["view"]),
+            ..Block::text("view", String::new())
         };
     }
 
@@ -12659,6 +12691,24 @@ impl Model {
         let cmd = self.id("app.calendar_routines");
         self.routine_week_id = cmd.clone();
         json!({"t": "cmd", "id": cmd, "name": "routine.calendar", "args": {"from": from, "to": to}})
+    }
+
+    /// A press in a view that the instance does (protocol.md, "Views"): one of its
+    /// actions that wakes the agent or runs a routine, or a handler of its logic.
+    pub fn view_action(&mut self, message: &str, view: &str, action: &str, value: Value) -> Value {
+        let cmd = self.id("app.view_action");
+        let (name, args) = if action == "event" {
+            (
+                "view.event",
+                json!({"message": message, "view": view, "handler": value["handler"], "value": value.get("value").cloned().unwrap_or(Value::Null)}),
+            )
+        } else {
+            (
+                "view.action",
+                json!({"message": message, "view": view, "action": action, "value": value}),
+            )
+        };
+        json!({"t": "cmd", "id": cmd, "name": name, "args": args})
     }
 
     pub fn run_routine(&mut self, id: &str) -> Value {
@@ -16504,6 +16554,33 @@ mod tests {
             ("Quiet", RunMark::Quiet, true)
         );
         assert!(!run(json!({"run": "run_5", "status": "quiet"})).unposted);
+    }
+
+    #[test]
+    fn a_view_takes_its_blocks_place() {
+        let mut m = Model::new();
+        let view = |words: &str| {
+            json!({"id": "view_1", "v": 1, "title": "T", "width": "fill", "rev": 0,
+            "tree": {"t": "box", "id": "n0", "c": [{"t": "text", "id": "n1", "runs": [{"text": words}]}]}})
+        };
+        m.view_frame(&json!({"t": "view", "message": "msg_1", "block": 1, "view": view("One")}));
+        m.view_frame(&json!({"t": "view", "message": "msg_1", "block": 1, "view": view("Two")}));
+        let blocks = &m.live["msg_1"];
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1].kind, "view");
+        let shown = blocks[1].view.as_ref().unwrap();
+        assert_eq!(shown.id, "view_1");
+        assert!(
+            matches!(&shown.tree.c[0].kind, crate::weft::Kind::Text { runs } if runs[0].text == "Two")
+        );
+        // Kept in the finished reply, with where it was placed.
+        let kept = Block::of(&json!({"kind": "view", "view": view("Three"), "fit": "inside"}));
+        assert!(kept.view.is_some());
+        assert_eq!(kept.fit, Fit::Inside);
+        // One the app can't draw is no block to draw.
+        assert!(Block::of(&json!({"kind": "view", "view": {"id": "v"}}))
+            .view
+            .is_none());
     }
 
     #[test]

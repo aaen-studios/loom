@@ -105,6 +105,39 @@ pub fn blocks_of(message: Json) -> List<Json> {
     return List<Json>()
 }
 
+// The view `id` in a message, as it is now.
+pub fn find(message: Json, id: String) -> Json? {
+    for b in blocks_of(message) {
+        if is_view(b.copy(), id.copy()) { return some(at(b, "view")) }
+    }
+    return none
+}
+
+// Whether `view` declared the action `action`.
+pub fn declares(view: Json, action: String) -> bool {
+    if let Json.Array(list) = at(view, "actions") {
+        for a in list {
+            if a.as_str() == some(action.copy()) { return true }
+        }
+    }
+    return false
+}
+
+// Who the agent is told a press in its view is from, and the note it's given:
+// its person pressed it, but didn't write to it.
+pub const FROM: str = "loom, saying what your person pressed in a view you showed; your person isn't writing this"
+pub const NOTE: str = "[loom: Your person pressed something in a view you showed, and sees your answer in this chat. Do what it asks, and change the view with update_view when what it shows has changed.]"
+
+// What the agent hears of a press in its view `id`: the value its action gave.
+pub fn pressed(id: String, value: Json) -> String {
+    let given = match value {
+        Json.Str(s) => s.copy(),
+        Json.Null => String(),
+        other => "{other}",
+    }
+    return "In your view {id}, your person pressed: {given}"
+}
+
 @test
 fn makes_a_view() {
     let m = made(Obj.new().s("source", String("<view title=\"Hi\" id=\"hi\"><text>Hello</text></view>")).done(), String("view_1"), 0)

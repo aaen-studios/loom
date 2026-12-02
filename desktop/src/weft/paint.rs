@@ -1,0 +1,832 @@
+//! What a view paints itself, inside its box: drawings (SVG, canvas and icons), charts
+//! and rings. Everything here was worked out by the instance; this only scales it to
+//! the box and paints it (docs/weft-ir.md, "Drawings" and "Charts").
+
+use gpui_kit::*;
+
+use super::draw::Theme;
+use super::{Chart, Color, Ink, Op, Seg};
+
+/// A point in the drawing's space, through `m`, an affine matrix as SVG's.
+fn at(m: &[f32; 6], x: f32, y: f32) -> Point<Pixels> {
+    point(
+        px(m[0] * x + m[2] * y + m[4]),
+        px(m[1] * x + m[3] * y + m[5]),
+    )
+}
+
+/// `a` then `b`: `b` applied in `a`'s space.
+fn times(a: &[f32; 6], b: &[f32; 6]) -> [f32; 6] {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+fn with_alpha(mut c: Hsla, a: f32) -> Hsla {
+    c.a *= a;
+    c
+}
+
+/// What an ink paints, in the space `m` puts the drawing in.
+fn background(t: Theme, ink: &Ink, current: Hsla, alpha: f32, m: &[f32; 6]) -> Background {
+    let stops = |s: &[(f32, Color)]| -> Option<(LinearColorStop, LinearColorStop)> {
+        let (a, b) = (s.first()?, s.last()?);
+        Some((
+            linear_color_stop(with_alpha(t.color(&a.1, current), alpha), a.0),
+            linear_color_stop(with_alpha(t.color(&b.1, current), alpha), b.0),
+        ))
+    };
+    match ink {
+        Ink::Color(c) => with_alpha(t.color(c, current), alpha).into(),
+        Ink::Linear([x1, y1, x2, y2], s) => {
+            let (a, b) = (at(m, *x1, *y1), at(m, *x2, *y2));
+            // CSS's angle: 0 is up, and it turns clockwise.
+            let angle = (b.x.f() - a.x.f()).atan2(a.y.f() - b.y.f()).to_degrees();
+            match stops(s) {
+                Some((from, to)) => linear_gradient(angle.rem_euclid(360.0), from, to),
+                None => transparent_black().into(),
+            }
+        }
+        Ink::Radial(_, s) => match s.last() {
+            Some((_, c)) => with_alpha(t.color(c, current), alpha).into(),
+            None => transparent_black().into(),
+        },
+    }
+}
+
+fn path_of(d: &[Seg], m: &[f32; 6], mut b: PathBuilder) -> Option<Path<Pixels>> {
+    let mut open = false;
+    for s in d {
+        match *s {
+            Seg::M(x, y) => {
+                if open {
+                    b.close();
+                }
+                b.move_to(at(m, x, y));
+                open = true;
+            }
+            Seg::L(x, y) => b.line_to(at(m, x, y)),
+            Seg::C(x1, y1, x2, y2, x, y) => {
+                b.cubic_bezier_to(at(m, x, y), at(m, x1, y1), at(m, x2, y2))
+            }
+            Seg::Q(x1, y1, x, y) => b.curve_to(at(m, x, y), at(m, x1, y1)),
+            Seg::Z => {
+                b.close();
+                open = false;
+            }
+        }
+    }
+    b.build().ok()
+}
+
+/// The words `text` painted with their `anchor` (0 start, 0.5 middle, 1 end) at x and
+/// their middle at y, or their baseline when `baseline` says so.
+#[allow(clippy::too_many_arguments)]
+pub fn words(
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    weight: f32,
+    mono: bool,
+    color: Hsla,
+    anchor: f32,
+    baseline: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let text: String = text.replace('\n', " ");
+    if text.is_empty() {
+        return 0.0;
+    }
+    let family = if mono {
+        crate::prefs::mono_font()
+    } else {
+        crate::tokens::font::UI
+    };
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            weight: FontWeight(weight),
+            ..font(family)
+        },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(SharedString::from(text), px(size), &[run], None);
+    let w = line.width.f();
+    let h = size * 1.25;
+    let top = if baseline {
+        y - line.ascent.f() - (h - (line.ascent.f() + line.descent.f())) / 2.0
+    } else {
+        y - h / 2.0
+    };
+    let _ = line.paint(
+        point(px(x - w * anchor), px(top)),
+        px(h),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
+    w
+}
+
+/// How wide `text` is, at `size`.
+fn width_of(text: &str, size: f32, window: &mut Window) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font(crate::tokens::font::UI),
+        color: black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text.to_string()), px(size), &[run], None)
+        .width
+        .f()
+}
+
+/// A drawing's ops, its `vb` scaled into `b`, keeping its shape unless `fill`.
+#[allow(clippy::too_many_arguments)]
+pub fn drawing(
+    ops: &[Op],
+    vb: [f32; 4],
+    fill: bool,
+    b: Bounds<Pixels>,
+    t: Theme,
+    current: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
+    let (bw, bh) = (b.size.width.f(), b.size.height.f());
+    let (sx, sy) = if fill {
+        (bw / vw, bh / vh)
+    } else {
+        let s = (bw / vw).min(bh / vh);
+        (s, s)
+    };
+    let (ox, oy) = (
+        b.origin.x.f() + (bw - vw * sx) / 2.0 - vb[0] * sx,
+        b.origin.y.f() + (bh - vh * sy) / 2.0 - vb[1] * sy,
+    );
+    let mut stack: Vec<([f32; 6], f32)> = vec![([sx, 0.0, 0.0, sy, ox, oy], 1.0)];
+    for op in ops {
+        let (m, group_alpha) = *stack
+            .last()
+            .unwrap_or(&([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0));
+        let scale = ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0;
+        match op {
+            Op::Push { m: own, alpha } => stack.push((times(&m, own), group_alpha * alpha)),
+            Op::Pop => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+            }
+            Op::Path {
+                d,
+                fill,
+                stroke,
+                sw,
+                dash,
+                round_cap,
+                round_join,
+                alpha,
+            } => {
+                let a = group_alpha * alpha;
+                if let Some(ink) = fill {
+                    if let Some(p) = path_of(d, &m, PathBuilder::fill()) {
+                        window.paint_path(p, background(t, ink, current, a, &m));
+                    }
+                }
+                if let Some(ink) = stroke {
+                    let mut builder = PathBuilder::stroke(px((sw * scale).max(0.5)));
+                    if !dash.is_empty() {
+                        let scaled: Vec<Pixels> = dash.iter().map(|d| px(d * scale)).collect();
+                        builder = builder.dash_array(&scaled);
+                    }
+                    if let Some(p) = path_of(d, &m, builder) {
+                        window.paint_path(p, background(t, ink, current, a, &m));
+                    }
+                    if *round_cap || *round_join {
+                        if let Ink::Color(c) = ink {
+                            let color = with_alpha(t.color(c, current), a);
+                            for p in rounds(d, &m, *round_cap, *round_join) {
+                                let r = (sw * scale / 2.0).max(0.25);
+                                window.paint_quad(
+                                    gpui_kit::fill(
+                                        Bounds::new(
+                                            point(p.x - px(r), p.y - px(r)),
+                                            size(px(2.0 * r), px(2.0 * r)),
+                                        ),
+                                        color,
+                                    )
+                                    .corner_radii(px(r)),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Op::Text {
+                x,
+                y,
+                text,
+                size,
+                weight,
+                mono,
+                fill,
+                anchor,
+                base,
+                alpha,
+            } => {
+                let color = match fill {
+                    Some(Ink::Color(c)) => t.color(c, current),
+                    _ => current,
+                };
+                let p = at(&m, *x, *y);
+                let anchor = match anchor.as_str() {
+                    "middle" => 0.5,
+                    "end" => 1.0,
+                    _ => 0.0,
+                };
+                let size = size * scale;
+                let y = match base.as_str() {
+                    "middle" => p.y.f(),
+                    "hanging" => p.y.f() + size * 0.4,
+                    _ => p.y.f(),
+                };
+                words(
+                    text,
+                    p.x.f(),
+                    y,
+                    size,
+                    *weight,
+                    *mono,
+                    with_alpha(color, group_alpha * alpha),
+                    anchor,
+                    base != "middle" && base != "hanging",
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+}
+
+/// An arc of a circle around (cx, cy), from `from` to `to` as fractions of a turn from
+/// the top, clockwise, as points.
+fn arc(cx_: f32, cy: f32, r: f32, from: f32, to: f32) -> Vec<Point<Pixels>> {
+    let steps = (((to - from).abs() * 96.0).ceil() as usize).max(2);
+    (0..=steps)
+        .map(|i| {
+            let f = from + (to - from) * i as f32 / steps as f32;
+            let a = f * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            point(px(cx_ + r * a.cos()), px(cy + r * a.sin()))
+        })
+        .collect()
+}
+
+/// A ring's track and how far along it is, in `b`.
+pub fn ring(
+    b: Bounds<Pixels>,
+    value: f32,
+    width: f32,
+    track: Hsla,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let (w, h) = (b.size.width.f(), b.size.height.f());
+    let r = (w.min(h) - width) / 2.0;
+    let (cx_, cy) = (b.origin.x.f() + w / 2.0, b.origin.y.f() + h / 2.0);
+    for (from, to, c) in [(0.0, 1.0, track), (0.0, value, color)] {
+        if to - from <= 0.0 {
+            continue;
+        }
+        let pts = arc(cx_, cy, r, from, to);
+        let mut p = PathBuilder::stroke(px(width));
+        p.move_to(pts[0]);
+        for q in &pts[1..] {
+            p.line_to(*q);
+        }
+        if let Ok(path) = p.build() {
+            window.paint_path(path, c);
+        }
+    }
+}
+
+/// Where a chart's plot goes in `b`, with room for its ticks' words.
+pub fn plot_of(ch: &Chart, b: Bounds<Pixels>, window: &mut Window) -> Bounds<Pixels> {
+    if ch.kind == "pie" || ch.kind == "donut" {
+        return b;
+    }
+    if ch.kind == "sparkline" {
+        return Bounds::new(
+            point(b.origin.x + px(2.0), b.origin.y + px(2.0)),
+            size(b.size.width - px(4.0), b.size.height - px(4.0)),
+        );
+    }
+    let left = if ch.y_labels && !ch.y.is_empty() {
+        ch.y.iter()
+            .map(|(_, l)| width_of(l, 11.0, window))
+            .fold(0.0, f32::max)
+            + 8.0
+    } else {
+        4.0
+    };
+    let bottom = if ch.x_labels && !ch.x.is_empty() {
+        20.0
+    } else {
+        4.0
+    };
+    let right = 6.0;
+    Bounds::new(
+        point(b.origin.x + px(left), b.origin.y + px(6.0)),
+        size(
+            (b.size.width - px(left + right)).max(px(1.0)),
+            (b.size.height - px(6.0 + bottom)).max(px(1.0)),
+        ),
+    )
+}
+
+/// Which tip is nearest `x`, a fraction across the plot, or for a pie the slice at
+/// the point `(fx, fy)` from its middle.
+pub fn tip_at(ch: &Chart, fx: f32, fy: f32) -> Option<usize> {
+    if ch.tips.is_empty() {
+        return None;
+    }
+    if ch.kind == "pie" || ch.kind == "donut" {
+        let r = (fx * fx + fy * fy).sqrt();
+        if r > 1.0 || r < ch.hole {
+            return None;
+        }
+        let turn = (fx.atan2(-fy) / std::f32::consts::TAU).rem_euclid(1.0);
+        let slices = &ch.series.first()?.slices;
+        return slices.iter().position(|s| turn >= s[0] && turn < s[1]);
+    }
+    if !(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy) {
+        return None;
+    }
+    ch.tips
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| t.at.map(|a| (i, (a - fx).abs())))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// A line through `pts`, curved through them when `smooth` (Catmull-Rom).
+fn line_through(pts: &[Point<Pixels>], smooth: bool, b: &mut PathBuilder) {
+    let Some(first) = pts.first() else {
+        return;
+    };
+    b.move_to(*first);
+    if !smooth || pts.len() < 3 {
+        for p in &pts[1..] {
+            b.line_to(*p);
+        }
+        return;
+    }
+    for i in 0..pts.len() - 1 {
+        let p0 = pts[i.saturating_sub(1)];
+        let (p1, p2) = (pts[i], pts[i + 1]);
+        let p3 = pts[(i + 2).min(pts.len() - 1)];
+        let c1 = point(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
+        let c2 = point(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
+        b.cubic_bezier_to(p2, c1, c2);
+    }
+}
+
+fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+    .into()
+}
+
+/// A chart, in `b`, with the tip `hover` shown.
+pub fn chart(
+    ch: &Chart,
+    b: Bounds<Pixels>,
+    t: Theme,
+    hover: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let p = t.p;
+    let ink3 = p.ink_3;
+    let plot = plot_of(ch, b, window);
+    let (x0, y0) = (plot.origin.x.f(), plot.origin.y.f());
+    let (w, h) = (plot.size.width.f(), plot.size.height.f());
+    let fx = |f: f32| x0 + f * w;
+    let fy = |f: f32| y0 + h - f * h;
+    let series_color = |i: usize| -> Hsla {
+        ch.series
+            .get(i)
+            .and_then(|s| s.color.as_ref())
+            .map(|c| t.color(c, p.ink))
+            .unwrap_or_else(|| t.color(&Color::Token(format!("chart-{}", i % 8 + 1), 1.0), p.ink))
+    };
+    let round = ch.kind == "pie" || ch.kind == "donut";
+    if !round && ch.kind != "sparkline" {
+        // The grid, under everything.
+        if ch.grid == "y" || ch.grid == "both" {
+            for (at, _) in &ch.y {
+                let y = fy(*at);
+                window.paint_quad(fill(
+                    Bounds::new(point(px(x0), px(y)), size(px(w), px(1.0))),
+                    with_alpha(p.line, 0.8),
+                ));
+            }
+        }
+        if ch.grid == "x" || ch.grid == "both" {
+            for (at, _) in &ch.x {
+                let x = fx(*at);
+                window.paint_quad(fill(
+                    Bounds::new(point(px(x), px(y0)), size(px(1.0), px(h))),
+                    with_alpha(p.line, 0.8),
+                ));
+            }
+        }
+        if ch.y_labels {
+            for (at, label) in &ch.y {
+                words(
+                    label,
+                    x0 - 8.0,
+                    fy(*at),
+                    11.0,
+                    400.0,
+                    false,
+                    ink3,
+                    1.0,
+                    false,
+                    window,
+                    cx,
+                );
+            }
+        }
+        if ch.x_labels {
+            let n = ch.x.len();
+            for (i, (at, label)) in ch.x.iter().enumerate() {
+                // The first and last keep inside the plot.
+                let anchor = if n > 1 && i == 0 && *at < 0.02 {
+                    0.0
+                } else if n > 1 && i == n - 1 && *at > 0.98 {
+                    1.0
+                } else {
+                    0.5
+                };
+                words(
+                    label,
+                    fx(*at),
+                    y0 + h + 12.0,
+                    11.0,
+                    400.0,
+                    false,
+                    ink3,
+                    anchor,
+                    false,
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+    for (i, s) in ch.series.iter().enumerate() {
+        let color = series_color(i);
+        match s.mark.as_str() {
+            "line" | "area" => {
+                let pts: Vec<Point<Pixels>> = s
+                    .points
+                    .iter()
+                    .map(|q| point(px(fx(q[0])), px(fy(q[1]))))
+                    .collect();
+                if pts.len() < 2 {
+                    continue;
+                }
+                if s.mark == "area" {
+                    let mut area = PathBuilder::fill();
+                    line_through(&pts, s.smooth, &mut area);
+                    // Down to its base, back along it.
+                    let stacked = s.points.iter().any(|q| q[2] != 0.0);
+                    if stacked {
+                        for q in s.points.iter().rev() {
+                            area.line_to(point(px(fx(q[0])), px(fy(q[2]))));
+                        }
+                    } else {
+                        area.line_to(point(pts[pts.len() - 1].x, px(fy(0.0))));
+                        area.line_to(point(pts[0].x, px(fy(0.0))));
+                    }
+                    area.close();
+                    if let Ok(path) = area.build() {
+                        window.paint_path(path, with_alpha(color, 0.18));
+                    }
+                }
+                let mut line =
+                    PathBuilder::stroke(px(if ch.kind == "sparkline" { 1.5 } else { 2.0 }));
+                line_through(&pts, s.smooth, &mut line);
+                if let Ok(path) = line.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            "bar" => {
+                for q in &s.bars {
+                    let (l, r) = (fx(q[0]), fx(q[1]));
+                    let (top, bottom) = (fy(q[3]), fy(q[2]));
+                    let bounds = Bounds::new(
+                        point(px(l), px(top)),
+                        size(px((r - l).max(1.0)), px((bottom - top).max(0.0))),
+                    );
+                    let radius = ((r - l) / 4.0).min(3.0);
+                    window.paint_quad(fill(bounds, color).corner_radii(Corners {
+                        top_left: px(radius),
+                        top_right: px(radius),
+                        bottom_right: px(0.0),
+                        bottom_left: px(0.0),
+                    }));
+                }
+            }
+            "dot" => {
+                for q in &s.points {
+                    let r = if q[2] > 0.0 { q[2] } else { 3.5 };
+                    let c = point(px(fx(q[0])), px(fy(q[1])));
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(c.x - px(r), c.y - px(r)),
+                                size(px(2.0 * r), px(2.0 * r)),
+                            ),
+                            with_alpha(color, 0.85),
+                        )
+                        .corner_radii(px(r)),
+                    );
+                }
+            }
+            "slices" => {
+                let (cx_, cy) = (x0 + w / 2.0, y0 + h / 2.0);
+                let r = w.min(h) / 2.0 - 2.0;
+                for (k, sl) in s.slices.iter().enumerate() {
+                    let c = s
+                        .colors
+                        .get(k)
+                        .map(|c| t.color(c, p.ink))
+                        .unwrap_or_else(|| series_color(k));
+                    let lift = if hover == Some(k) { 3.0 } else { 0.0 };
+                    let outer = arc(cx_, cy, r + lift, sl[0], sl[1]);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(outer[0]);
+                    for q in &outer[1..] {
+                        path.line_to(*q);
+                    }
+                    if ch.hole > 0.0 {
+                        let inner = arc(cx_, cy, r * ch.hole, sl[1], sl[0]);
+                        for q in &inner {
+                            path.line_to(*q);
+                        }
+                    } else {
+                        path.line_to(point(px(cx_), px(cy)));
+                    }
+                    path.close();
+                    if let Ok(built) = path.build() {
+                        window.paint_path(built, c);
+                    }
+                    // A thin gap between slices, in the chat's own colour.
+                    let edge = arc(cx_, cy, r + lift, sl[0], sl[0]);
+                    let mut gap = PathBuilder::stroke(px(1.5));
+                    gap.move_to(point(px(cx_), px(cy)));
+                    gap.line_to(edge[0]);
+                    if let Ok(built) = gap.build() {
+                        window.paint_path(built, p.bg);
+                    }
+                }
+                if ch.hole > 0.0 {
+                    let hole = r * ch.hole;
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(px(cx_ - hole), px(cy - hole)),
+                                size(px(2.0 * hole), px(2.0 * hole)),
+                            ),
+                            p.bg,
+                        )
+                        .corner_radii(px(hole)),
+                    );
+                }
+            }
+            "cells" => {
+                let from = s
+                    .colors
+                    .first()
+                    .map(|c| t.color(c, p.ink))
+                    .unwrap_or(p.raised_2);
+                let to = s.colors.get(1).map(|c| t.color(c, p.ink)).unwrap_or(color);
+                for q in &s.cells {
+                    let (l, r) = (fx(q[0]), fx(q[1]));
+                    let (top, bottom) = (fy(q[3]), fy(q[2]));
+                    let bounds = Bounds::new(
+                        point(px(l + 1.0), px(top + 1.0)),
+                        size(
+                            px((r - l - 2.0).max(1.0)),
+                            px((bottom - top - 2.0).max(1.0)),
+                        ),
+                    );
+                    window.paint_quad(fill(bounds, mix(from, to, q[4])).corner_radii(px(3.0)));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((at, label)) = &ch.goal {
+        let y = fy(*at);
+        let mut line = PathBuilder::stroke(px(1.0)).dash_array(&[px(4.0), px(3.0)]);
+        line.move_to(point(px(x0), px(y)));
+        line.line_to(point(px(x0 + w), px(y)));
+        if let Ok(path) = line.build() {
+            window.paint_path(path, p.ink_3);
+        }
+        words(
+            label,
+            x0 + w - 2.0,
+            y - 8.0,
+            11.0,
+            500.0,
+            false,
+            p.ink_2,
+            1.0,
+            false,
+            window,
+            cx,
+        );
+    }
+    // What's under the pointer.
+    let Some(k) = hover else {
+        return;
+    };
+    let Some(tip) = ch.tips.get(k) else {
+        return;
+    };
+    let mut anchor_x = x0 + w / 2.0;
+    if !round {
+        if let Some(at) = tip.at {
+            anchor_x = fx(at);
+            window.paint_quad(fill(
+                Bounds::new(point(px(anchor_x), px(y0)), size(px(1.0), px(h))),
+                with_alpha(p.ink_3, 0.6),
+            ));
+            for (i, s) in ch.series.iter().enumerate() {
+                if s.mark == "line" || s.mark == "area" {
+                    if let Some(q) = s.points.iter().find(|q| (q[0] - at).abs() < 0.0001) {
+                        let c = point(px(fx(q[0])), px(fy(q[1])));
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    point(c.x - px(4.0), c.y - px(4.0)),
+                                    size(px(8.0), px(8.0)),
+                                ),
+                                series_color(i),
+                            )
+                            .corner_radii(px(4.0))
+                            .border_widths(px(2.0))
+                            .border_color(p.bg),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Its box: the title, then each value with its series' colour.
+    let lines: Vec<(String, Option<Hsla>)> = std::iter::once((tip.title.clone(), None))
+        .chain(tip.values.iter().enumerate().map(|(i, v)| {
+            let c = if round {
+                ch.series
+                    .first()
+                    .and_then(|s| s.colors.get(k))
+                    .map(|c| t.color(c, p.ink))
+            } else {
+                Some(series_color(i))
+            };
+            let name = if round || ch.series.len() < 2 {
+                v.clone()
+            } else {
+                match ch.series.get(i) {
+                    Some(s) if !s.name.is_empty() => format!("{}  {}", s.name, v),
+                    _ => v.clone(),
+                }
+            };
+            (name, c)
+        }))
+        .collect();
+    let widest = lines
+        .iter()
+        .map(|(l, c)| width_of(l, 12.0, window) + if c.is_some() { 14.0 } else { 0.0 })
+        .fold(0.0, f32::max);
+    let (bw, bh) = (widest + 20.0, lines.len() as f32 * 18.0 + 12.0);
+    let mut left = anchor_x + 10.0;
+    if left + bw > b.origin.x.f() + b.size.width.f() {
+        left = anchor_x - 10.0 - bw;
+    }
+    let left = left.max(b.origin.x.f());
+    let top = b.origin.y.f() + 2.0;
+    window.paint_quad(
+        fill(
+            Bounds::new(point(px(left), px(top)), size(px(bw), px(bh))),
+            p.raised,
+        )
+        .corner_radii(px(8.0))
+        .border_widths(px(1.0))
+        .border_color(p.line),
+    );
+    for (i, (line, c)) in lines.iter().enumerate() {
+        let y = top + 6.0 + 9.0 + i as f32 * 18.0;
+        let mut x = left + 10.0;
+        if let Some(c) = c {
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(px(x), px(y - 4.0)), size(px(8.0), px(8.0))),
+                    *c,
+                )
+                .corner_radii(px(2.0)),
+            );
+            x += 14.0;
+        }
+        let (weight, color) = if i == 0 {
+            (600.0, p.ink)
+        } else {
+            (400.0, p.ink_2)
+        };
+        words(
+            line, x, y, 12.0, weight, false, color, 0.0, false, window, cx,
+        );
+    }
+}
+
+/// Pixels as a number, for working out where things go.
+pub trait F {
+    fn f(self) -> f32;
+}
+
+impl F for Pixels {
+    fn f(self) -> f32 {
+        f32::from(self)
+    }
+}
+
+/// Where a stroke's round ends and corners go: the ends of each open piece of the
+/// path when `caps`, and the corners between its lines when `joins`. A piece that's
+/// a single point, as a dot in an icon is, has its end there either way.
+fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>> {
+    let mut out = Vec::new();
+    let mut piece: Vec<(f32, f32)> = Vec::new();
+    let mut closed = false;
+    let flush = |piece: &mut Vec<(f32, f32)>, closed: bool, out: &mut Vec<Point<Pixels>>| {
+        if piece.is_empty() {
+            return;
+        }
+        let (first, last) = (piece[0], piece[piece.len() - 1]);
+        let dot = piece
+            .iter()
+            .all(|p| (p.0 - first.0).abs() < 0.01 && (p.1 - first.1).abs() < 0.01);
+        if dot || (caps && !closed) {
+            out.push(at(m, first.0, first.1));
+            out.push(at(m, last.0, last.1));
+        }
+        if joins && piece.len() > 2 {
+            for p in &piece[1..piece.len() - 1] {
+                out.push(at(m, p.0, p.1));
+            }
+        }
+        piece.clear();
+    };
+    for s in d {
+        match *s {
+            Seg::M(x, y) => {
+                flush(&mut piece, closed, &mut out);
+                closed = false;
+                piece.push((x, y));
+            }
+            Seg::L(x, y) | Seg::C(_, _, _, _, x, y) | Seg::Q(_, _, x, y) => piece.push((x, y)),
+            Seg::Z => closed = true,
+        }
+    }
+    flush(&mut piece, closed, &mut out);
+    out
+}

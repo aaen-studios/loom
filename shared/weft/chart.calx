@@ -12,6 +12,8 @@ import shared.weft.classes.{num}
 
 pub const KINDS: str = "line area bar hbar stacked pie donut scatter heatmap sparkline"
 const MOST_SERIES: usize = 12
+// The most slices a pie shows: past them, the rest are one, Other.
+const MOST_SLICES: usize = 8
 const MOST_POINTS: usize = 2000
 const MONTHS: str = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
 
@@ -208,9 +210,22 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         let label = attr_text(a.copy(), "label")
         let value = attr_text(a.copy(), "value")
         if label.len() == 0 or value.len() == 0 { return refuse(String("a pie or donut takes label=\"field\" and value=\"field\"")) }
+        // Rows with the same label are one slice, their values added, in the order
+        // they first come; past the most a pie shows, the rest are one, Other.
+        var names = List<String>()
+        var sums = List<f64>()
         var total = 0.0
         for row in all.copy() {
-            total += (field_num(row.copy(), value.copy()) ?? 0.0).max(0.0)
+            let v = (field_num(row.copy(), value.copy()) ?? 0.0).max(0.0)
+            total += v
+            var name = field_words(row.copy(), label.copy())
+            if names.len() >= MOST_SLICES and not names.contains(name.copy()) { name = String("Other") }
+            if let k = names.position(|x| x == name) {
+                sums[k] = sums[k] + v
+            } else {
+                names.push(name)
+                sums.push(v)
+            }
         }
         if total <= 0.0 { return refuse("value=\"{value}\" adds up to nothing") }
         var slices = List<Json>()
@@ -219,14 +234,12 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         var legend = List<Json>()
         var tips = List<Json>()
         var at = 0.0
-        for (i, row) in all.enumerate() {
-            if i >= MOST_SERIES * 2 { break }
-            let v = (field_num(row.copy(), value.copy()) ?? 0.0).max(0.0)
+        for (i, name) in names.enumerate() {
+            let v = sums[i]
             let to = at + v / total
             slices.push(Json.Array([r4(at), r4(to)]))
             let c = palette_color(i, given_colors.copy())
             colors.push(Json.Str(c.copy()))
-            let name = field_words(row.copy(), label.copy())
             labels.push(Json.Str(name.copy()))
             legend.push(Obj.new().s("name", name.copy()).s("color", c).done())
             tips.push(Obj.new().s("title", name).j("values", Json.Array([Json.Str("{words(v, format.copy(), unit.copy())} · {decimals(v / total * 100.0, 1)}%")])).done())
