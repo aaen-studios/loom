@@ -1117,7 +1117,7 @@ impl Loom {
     /// The systems a computer can have as a row of tiles, each its logo and name, the
     /// picked one filled, with what's on it on a line under them (PLAN.md, "Its
     /// system"). None where the instance names no systems. A click on another calls
-    /// `pick` with its id.
+    /// `pick` with its id. Its place sets the space around it.
     pub(super) fn system_tiles(
         &self,
         prefix: &'static str,
@@ -1189,8 +1189,6 @@ impl Loom {
                 .flex()
                 .flex_col()
                 .gap(px(space::S))
-                .px(px(space::L))
-                .pb(px(space::M))
                 .child(row)
                 .when(!about.is_empty(), |d| {
                     d.child(
@@ -1352,7 +1350,8 @@ impl Loom {
             .flex()
             .flex_col()
             .child(switch)
-            .children(tiles)
+            // Under the switch's row, in line with its words.
+            .children(tiles.map(|t| div().px(px(space::L)).pb(px(space::M)).child(t)))
             .child(self.row(None, "Reset computer", None, Some(reset.into_any_element())))
             .child(self.row(
                 None,

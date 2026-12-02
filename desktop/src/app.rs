@@ -19705,7 +19705,13 @@ ACTA_KEY=secret:ACTA_KEY",
                 },
                 cx,
             )
-            .map(|tiles| self.group(Some("Computer"), vec![tiles]))
+            // The same space on every side as Instructions' box (LOO-570).
+            .map(|tiles| {
+                self.group(
+                    Some("Computer"),
+                    vec![div().p(px(space::L)).child(tiles).into_any_element()],
+                )
+            })
         } else {
             None
         };
