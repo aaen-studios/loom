@@ -1478,7 +1478,7 @@ enum Sample {
          "blocks": [["kind": "text", "text": "Where are we with the trip?"]]],
         ["id": "msg_tables_plan", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1795187305000,
          "blocks": [["kind": "text", "text": """
-         Here's the trip so far[^1]:
+         Here's the trip so far:
 
          | Day | Where | Train | Cost |
          |:---|:---|:---:|---:|
@@ -1486,6 +1486,12 @@ enum Sample {
          | Sat | Flåm | 10:40 | 690 kr |
          | Sun | Bergen | — | 0 kr |
          | Mon | Bergen → Oslo | 15:58 | 1,249 kr |
+
+         The trains come to 3,188 kr each.
+         """]]],
+        ["id": "msg_tables_todo", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1795187306000,
+         "blocks": [["kind": "text", "text": """
+         Still to do before Friday[^1]:
 
          - [x] Book the trains
          - [x] ~~Hostel~~ Hotel by the harbour
