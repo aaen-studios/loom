@@ -23,6 +23,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var vault = SampleVault()
     /// Each agent's computer, and what the person typed on it (SampleComputer.swift).
     var computer = SampleComputer()
+    /// The packages installed from the component shop (SampleShop.swift).
+    var shop = SampleShop()
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []
@@ -99,6 +101,12 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if let i = args.firstIndex(of: "-weft") {
             let name = i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil
             messages["c_1", default: []] += Sample.weftTurns(name)
+        }
+        // `-shopCards` adds a turn of the Builder's with a package to install and one to
+        // publish, each on its card, and `-shopCards installed` has the first installed,
+        // for screenshots of the shop's cards (SampleShop.swift).
+        if let i = args.firstIndex(of: "-shopCards") {
+            messages["c_1", default: []] += Sample.shopTurn(installed: i + 1 < args.count && args[i + 1] == "installed")
         }
         // `-many` lists seven agents, as a person with that many has them (SampleList.swift).
         if args.contains("-many") { Sample.many(agents: &agents, conversations: &conversations, messages: &messages, groups: &groups) }
@@ -431,7 +439,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["file": ["file": JSON(picture ? "sample-leaf" : "sample-\(name)"), "name": JSON(name), "mime": JSON(picture ? "image/png" : "text/markdown"), "size": 2_400]]])
             default:
                 // Acta, T3 and Spools, and the person's MCP servers.
-                if !vaultCmd(f) && !weftCmd(f) { _ = integrations(f) }
+                if !vaultCmd(f) && !weftCmd(f) && !shopCmd(f) { _ = integrations(f) }
             }
         case "voice.listen", "voice.stop", "voice.cancel", "voice.voices", "voice.speak":
             voiceFrame(f)

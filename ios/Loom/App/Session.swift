@@ -216,10 +216,16 @@ final class Session {
     }
 
     /// A `loom:` address the system opened the app with: the end of a sign-in, when one
-    /// is going, or a code that adds this phone (`loom://add?…`, as a QR code the camera
-    /// read), at the step where the person says yes on the device that showed it.
+    /// is going, a code that adds this phone (`loom://add?…`, as a QR code the camera
+    /// read), at the step where the person says yes on the device that showed it, or a
+    /// package in the shop (`loom://shop/AUTHOR/NAME`), which opens Settings › Spools ›
+    /// Shop with its sheet.
     func opened(_ url: URL) {
         let text = url.absoluteString
+        if let name = shopLinked(url) {
+            if model.conn != .signedOut { model.shop.link = name }
+            return
+        }
         if text.hasPrefix("loom://add?") || text.hasPrefix("loom://link?") {
             if model.conn == .signedOut {
                 send(model.link(qr: text, device: Session.device))
