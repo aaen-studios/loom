@@ -1177,9 +1177,11 @@ mod tests {
         assert_eq!(apps.rows.len(), 1);
         let row = &apps.rows[0];
         assert_eq!(
-            (&row.jump, row.line.as_str(), row.marks.clone()),
-            (&Jump::App("app_1".into()), "Casper", vec![0..4])
+            (&row.jump, row.line.as_str()),
+            (&Jump::App("app_1".into()), "Casper")
         );
+        assert_eq!(row.marks.len(), 1);
+        assert_eq!(row.marks[0], 0..4);
         // Its view's title finds it too, and it's kept among what was opened lately.
         assert_eq!(titles(&m, "cabin", Group::Apps), ["packing list"]);
         let key = Jump::App("app_2".into()).key().unwrap();
