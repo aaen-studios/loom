@@ -105,6 +105,70 @@ function view() {
     if (v === undefined) return null;
     try { return JSON.parse(JSON.stringify(v)); } catch { return String(v); }
   }
+  // A canvas drawn by calls, draw={(g) => …}: what it calls, as the canvas's
+  // commands (docs/weft-spec.md, "Canvas"). Fills, strokes and effects hold for
+  // what's drawn after them, as a 2D context's do; save and restore keep them.
+  const MOST_COMMANDS = 20000;
+  function record(fn) {
+    let count = 0;
+    const draw = (into, from) => {
+      let look = { ...(from || {}) };
+      const kept = [];
+      const put = (o, opts) => {
+        if (++count > MOST_COMMANDS) throw new Stop("its canvas drew more than " + MOST_COMMANDS + " commands");
+        into.push(Object.assign(o, look, opts && typeof opts === "object" ? opts : {}));
+        return g;
+      };
+      const set = (k, v) => { if (v === null || v === undefined) delete look[k]; else look[k] = v; return g; };
+      const bytes = (cells) => {
+        let s = "";
+        for (let i = 0; i < cells.length; i += 8192) s += String.fromCharCode.apply(null, cells.subarray(i, i + 8192));
+        return btoa(s);
+      };
+      const g = {
+        fill: (c) => set("fill", c), stroke: (c, w) => { set("stroke", c); if (w !== undefined) set("width", w); return g; },
+        width: (w) => set("width", w), alpha: (a) => set("alpha", a), blur: (b) => set("blur", b),
+        shadow: (s) => set("shadow", s), blend: (m) => set("blend", m),
+        rect: (x, y, w, h, r, o) => put({ op: "rect", x, y, w, h, r: typeof r === "number" ? r : 0 }, typeof r === "object" ? r : o),
+        circle: (cx, cy, r, o) => put({ op: "circle", cx, cy, r }, o),
+        ellipse: (cx, cy, rx, ry, o) => put({ op: "ellipse", cx, cy, rx, ry }, o),
+        line: (x1, y1, x2, y2, o) => put({ op: "line", x1, y1, x2, y2 }, o),
+        path: (d, o) => put({ op: "path", d: String(d) }, o),
+        poly: (points, closed, o) => put({ op: "poly", points, closed: closed !== false }, typeof closed === "object" ? closed : o),
+        text: (x, y, text, o) => put({ op: "text", x, y, text: String(text) }, o),
+        image: (file, x, y, w, h) => put({ op: "image", file, x, y, w, h }),
+        dots: (xyr, fills, o) => put(Array.isArray(fills) ? { op: "dots", xyr: Array.from(xyr), fills } : { op: "dots", xyr: Array.from(xyr) }, Array.isArray(fills) ? o : fills),
+        rects: (xywh, fills, o) => put(Array.isArray(fills) ? { op: "rects", xywh: Array.from(xywh), fills } : { op: "rects", xywh: Array.from(xywh) }, Array.isArray(fills) ? o : fills),
+        pixels: (x, y, w, h, cols, rows, palette, cells, o) => {
+          const cmd = { op: "pixels", x, y, w, h, cols, rows };
+          if (cells instanceof Uint8Array || cells instanceof Uint8ClampedArray) cmd.rgba = bytes(cells);
+          else { cmd.palette = palette; cmd.cells = String(cells); }
+          if (++count > MOST_COMMANDS) throw new Stop("its canvas drew more than " + MOST_COMMANDS + " commands");
+          into.push(Object.assign(cmd, o && typeof o === "object" ? o : {}));
+          return g;
+        },
+        save: () => { kept.push({ ...look }); into.push({ op: "save" }); return g; },
+        restore: () => { if (kept.length) look = kept.pop(); into.push({ op: "restore" }); return g; },
+        translate: (x, y) => { into.push({ op: "translate", x, y }); return g; },
+        rotate: (deg) => { into.push({ op: "rotate", deg }); return g; },
+        scale: (x, y) => { into.push({ op: "scale", x, y: y === undefined ? x : y }); return g; },
+        clip: (d) => { into.push({ op: "clip", d: String(d) }); return g; },
+        group: (opts, inner) => {
+          if (typeof opts === "function") { inner = opts; opts = {}; }
+          const ops = [];
+          draw(ops, look)(inner);
+          if (++count > MOST_COMMANDS) throw new Stop("its canvas drew more than " + MOST_COMMANDS + " commands");
+          into.push({ ...(opts || {}), op: "group", ops });
+          return g;
+        },
+      };
+      return (f) => { if (typeof f === "function") f(g); };
+    };
+    const out = [];
+    draw(out)(fn);
+    return out;
+  }
+
   function h(type, props, ...kids) {
     const p = props || {};
     if (type === Fragment) return kidsOf(kids, []);
@@ -112,7 +176,9 @@ function view() {
     const a = {};
     for (const [k, v] of Object.entries(p)) {
       if (k === "key" || k === "ref" || k === "children" || v === undefined) continue;
-      if (typeof v === "function") {
+      if (type === "canvas" && k === "draw" && typeof v === "function") {
+        a[k] = plain(record(v));
+      } else if (typeof v === "function") {
         const id = "h" + nextHandler++;
         handlers.set(id, { fn: v, press: k === "onClick" || k === "onPress" || k === "onSubmit" });
         a[k] = { $h: id };

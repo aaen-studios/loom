@@ -4,13 +4,21 @@ module shared.weft.draw
 // commands and loom's icons, each flattened into the ops of a `draw` node
 // (docs/weft-ir.md, "Drawings"). Paths become absolute M, L, C, Q and Z; shapes
 // become paths; groups become push and pop.
-import std.json.{Json}
+import std.json.{Json, parse as parse_json}
 import std.math
+import std.bytes.{from_base64}
 import shared.obj.{Obj, str_at}
-import shared.weft.colors.{class_color, css_color}
+import shared.weft.colors.{class_color, css_color, alpha_hex}
 import shared.weft.classes.{num, css_px}
+import shared.weft.parse.{parse as parse_weft}
 
-const MOST_OPS: usize = 5000
+// The most ops a drawing has, and a pixels op's most cells a side (docs/weft-ir.md, "Limits").
+pub const MOST_OPS: usize = 20000
+const MOST_SIDE: i64 = 256
+// What a pixels op's cells name: the palette's colours by place.
+const CELLS: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+// How an op or group mixes with what's under it.
+const BLENDS: str = " normal multiply screen overlay darken lighten plus difference "
 const LUCIDE: [u8; 197422] = embed("lucide.txt")
 
 pub struct Drawn {
@@ -427,6 +435,8 @@ struct Svg {
     problems: List<String>
     gradients: LinkedMap<String, Json>
     defs: LinkedMap<String, Json>
+    // Each filter's effects, by id, as fx_of gives them.
+    filters: LinkedMap<String, Json>
 }
 
 fn line_of(el: Json) -> i64 {
@@ -483,11 +493,92 @@ fn styled(el: Json, inherited: Paint, s: Svg, classes: fn(String) -> Json) -> Pa
     return out
 }
 
-fn shape_op(d: own List<Json>, pt: Paint, el: Json) -> Json {
+// A part's effects, as its op's or its group's fields: `blur` from `blur-…` or
+// a filter's feGaussianBlur, `shadow` from `shadow-…`, `glow-…` or a filter's
+// feDropShadow, `blend` from `mix-blend-…` or `mix-blend-mode`. None of them is
+// inherited, as CSS's filters aren't.
+fn fx_of(el: Json, s: Svg, classes: fn(String) -> Json) -> Obj {
+    let a = el.get(String("a")) ?? Json.Null
+    var o = Obj.new()
+    if let f = attr_s(a.copy(), "filter") {
+        let t = f.trim()
+        if t.starts_with("url(#") and t.ends_with(")") {
+            if let found = s.filters.find(t[5..t.len() - 1]) {
+                let Json.Object(m) = found.copy() else return o
+                for (k, v) in m {
+                    o.m.insert(k.copy(), v.copy())
+                }
+            }
+        } else if t.starts_with("blur(") and t.ends_with(")") {
+            if let b = css_px(t[5..t.len() - 1]) { o = o.j("blur", p(b)) }
+        }
+    }
+    var blend = attr_s(a.copy(), "mix-blend-mode")
+    if let style = attr_s(a.copy(), "style") {
+        for decl in style.split(";") {
+            let (k, v) = decl.split_once(":") else continue
+            if k.trim() == "mix-blend-mode" { blend = some(v.trim().copy()) }
+            if k.trim() == "filter" and v.trim().starts_with("blur(") and v.trim().ends_with(")") {
+                if let b = css_px(v.trim()[5..v.trim().len() - 1]) { o = o.j("blur", p(b)) }
+            }
+        }
+    }
+    if let c = attr_s(a, "class") {
+        for w in c.split_whitespace() {
+            if w.starts_with("mix-blend-") { blend = some(w[10..].copy()) }
+        }
+        let st = classes(c)
+        if let b = (st.get(String("blur")) ?? Json.Null).as_f64() {
+            if b > 0.0 { o = o.j("blur", p(b)) }
+        }
+        if let sh = (st.get(String("shadow")) ?? Json.Null).at(0) {
+            if let x = shadow_of(sh) { o = o.j("shadow", x) }
+        }
+    }
+    if let b = blend {
+        let mode = if b == "plus-lighter" { String("plus") } else { b }
+        if BLENDS.contains(" {mode} ") and mode != "normal" { o = o.s("blend", mode) }
+    }
+    return o
+}
+
+// A gradient given in a shape's own box (SVG's objectBoundingBox, the default) in
+// the drawing's space instead, from the box `d` takes.
+fn in_box(given: own Json, d: List<Json>) -> Json {
+    if given.get(String("box")) != some(Json.Bool(true)) { return given }
+    var lo = [f64.INFINITY, f64.INFINITY]
+    var hi = [-f64.INFINITY, -f64.INFINITY]
+    for c in d {
+        var k = 1usize
+        while k + 1 < c.len() {
+            let x = (c.at(k) ?? Json.Null).as_f64() ?? 0.0
+            let y = (c.at(k + 1) ?? Json.Null).as_f64() ?? 0.0
+            lo = [lo[0].min(x), lo[1].min(y)]
+            hi = [hi[0].max(x), hi[1].max(y)]
+            k += 2
+        }
+    }
+    if lo[0] > hi[0] { return given }
+    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1])
+    var o = Obj.new()
+    if let Json.Object(m) = given.copy() { o.m = m }
+    _ = o.m.remove(String("box"))
+    let n = |v: Json, i: usize| (v.at(i) ?? Json.Null).as_f64() ?? 0.0
+    if let l = given.get(String("linear")) {
+        o = o.j("linear", Json.Array([p(lo[0] + n(l.copy(), 0) * w), p(lo[1] + n(l.copy(), 1) * h), p(lo[0] + n(l.copy(), 2) * w), p(lo[1] + n(l, 3) * h)]))
+    } else if let r = given.get(String("radial")) {
+        o = o.j("radial", Json.Array([p(lo[0] + n(r.copy(), 0) * w), p(lo[1] + n(r.copy(), 1) * h), p(n(r, 2) * (w + h) / 2.0)]))
+    }
+    return o.done()
+}
+
+fn shape_op(d: own List<Json>, pt: Paint, el: Json, fx: Obj) -> Json {
+    let fill = in_box(pt.fill.copy(), d.copy())
+    let stroke = in_box(pt.stroke.copy(), d.copy())
     var op = Obj.new().s("op", String("path")).j("d", Json.Array(d))
-    if pt.fill != Json.Str(String("transparent")) { op = op.j("fill", pt.fill.copy()) }
+    if pt.fill != Json.Str(String("transparent")) { op = op.j("fill", fill) }
     if pt.stroke != Json.Str(String("transparent")) and pt.stroke != Json.Null {
-        op = op.j("stroke", pt.stroke.copy()).j("sw", num(pt.sw))
+        op = op.j("stroke", stroke).j("sw", num(pt.sw))
         if pt.cap != "butt" { op = op.s("cap", pt.cap.copy()) }
         if pt.join != "miter" { op = op.s("join", pt.join.copy()) }
         if pt.dash != Json.Null { op = op.j("dash", pt.dash.copy()) }
@@ -495,6 +586,9 @@ fn shape_op(d: own List<Json>, pt: Paint, el: Json) -> Json {
     if pt.alpha < 1.0 { op = op.j("alpha", num(pt.alpha)) }
     let a = el.get(String("a")) ?? Json.Null
     if attr_s(a, "fill-rule") == some(String("evenodd")) { op = op.b("even", true) }
+    for (k, v) in fx.m {
+        op.m.insert(k.copy(), v.copy())
+    }
     return op.done()
 }
 
@@ -516,19 +610,38 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
     let line = line_of(el.copy())
     if s.ops.len() > MOST_OPS { return }
     if depth > 32 { return }
-    let here = styled(el.copy(), pt, s, classes)
+    var here = styled(el.copy(), pt.copy_paint(), s, classes)
+    let group = name == "g" or name == "a" or (name == "svg" and depth > 0)
+    // A group with effects is drawn as one layer: its push has them, and its own
+    // opacity, which what's in it then doesn't take on.
+    let fx = if depth > 0 { fx_of(el.copy(), s, classes) } else { Obj.new() }
+    let layer = group and fx.m.len() > 0
     var pushed = false
+    var m = List<f64>()
     if let tf = attr_s(a.copy(), "transform") {
-        if let m = transform(tf.copy()) {
-            var list = List<Json>()
-            for v in m {
-                list.push(p(v))
-            }
-            s.ops.push(Obj.new().s("op", String("push")).j("m", Json.Array(list)).done())
-            pushed = true
+        if let got = transform(tf.copy()) {
+            m = got
         } else {
             s.problems.push("line {line}: transform=\"{tf}\" can't be read")
         }
+    }
+    if m.len() == 6 or layer {
+        if m.len() != 6 { m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0].to_list() }
+        var list = List<Json>()
+        for v in m {
+            list.push(p(v))
+        }
+        var push = Obj.new().s("op", String("push")).j("m", Json.Array(list))
+        if layer {
+            for (k, v) in fx.m {
+                push.m.insert(k.copy(), v.copy())
+            }
+            let its = if pt.alpha > 0.0 { here.alpha / pt.alpha } else { 1.0 }
+            if its < 1.0 { push = push.j("alpha", num(its)) }
+            here.alpha = pt.alpha
+        }
+        s.ops.push(push.done())
+        pushed = true
     }
     if name == "g" or name == "svg" or name == "a" {
         let kids = el.get(String("k")) ?? Json.Null
@@ -540,7 +653,7 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
     } else if name == "path" {
         let d = attr_s(a.copy(), "d") ?? String()
         if let cmds = path(d.copy()) {
-            s.ops.push(shape_op(cmds, here, el))
+            s.ops.push(shape_op(cmds, here, el, fx))
         } else {
             s.problems.push("line {line}: this path's d can't be read")
         }
@@ -550,18 +663,18 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
         let w = attr_n(a.copy(), "width") ?? 0.0
         let h = attr_n(a.copy(), "height") ?? 0.0
         let r = attr_n(a.copy(), "rx") ?? (attr_n(a, "ry") ?? 0.0)
-        s.ops.push(shape_op(rect(x, y, w, h, r), here, el))
+        s.ops.push(shape_op(rect(x, y, w, h, r), here, el, fx))
     } else if name == "circle" {
         let r = attr_n(a.copy(), "r") ?? 0.0
-        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a, "cy") ?? 0.0, r, r), here, el))
+        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a, "cy") ?? 0.0, r, r), here, el, fx))
     } else if name == "ellipse" {
-        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a.copy(), "cy") ?? 0.0, attr_n(a.copy(), "rx") ?? 0.0, attr_n(a, "ry") ?? 0.0), here, el))
+        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a.copy(), "cy") ?? 0.0, attr_n(a.copy(), "rx") ?? 0.0, attr_n(a, "ry") ?? 0.0), here, el, fx))
     } else if name == "line" {
         var lp = here.copy_paint()
         lp.fill = Json.Str(String("transparent"))
-        s.ops.push(shape_op([cmd2("M", attr_n(a.copy(), "x1") ?? 0.0, attr_n(a.copy(), "y1") ?? 0.0), cmd2("L", attr_n(a.copy(), "x2") ?? 0.0, attr_n(a, "y2") ?? 0.0)], lp, el))
+        s.ops.push(shape_op([cmd2("M", attr_n(a.copy(), "x1") ?? 0.0, attr_n(a.copy(), "y1") ?? 0.0), cmd2("L", attr_n(a.copy(), "x2") ?? 0.0, attr_n(a, "y2") ?? 0.0)], lp, el, fx))
     } else if name == "polyline" or name == "polygon" {
-        s.ops.push(shape_op(poly(attr_s(a, "points") ?? String(), name == "polygon"), here, el))
+        s.ops.push(shape_op(poly(attr_s(a, "points") ?? String(), name == "polygon"), here, el, fx))
     } else if name == "text" or name == "tspan" {
         let words = text_of(el.copy())
         let x = attr_n(a.copy(), "x") ?? 0.0
@@ -573,13 +686,16 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
         if base == "hanging" or base == "text-before-edge" { op = op.s("base", String("hanging")) }
         if here.weight != 400 { op = op.i("weight", here.weight) }
         if here.alpha < 1.0 { op = op.j("alpha", num(here.alpha)) }
+        for (k, v) in fx.m {
+            op.m.insert(k.copy(), v.copy())
+        }
         s.ops.push(op.done())
     } else if name == "use" {
         let href = attr_s(a.copy(), "href") ?? (attr_s(a, "xlink:href") ?? String())
         var target = Json.Null
         if let t = s.defs.find(href.trim_prefix("#")) { target = t.copy() }
         if target != Json.Null { svg_node(target, here.copy_paint(), mut s, classes, depth + 1) }
-    } else if name == "defs" or name == "title" or name == "desc" or name == "linearGradient" or name == "radialGradient" or name == "marker" or name == "clipPath" or name == "mask" or name == "stop" {
+    } else if name == "defs" or name == "title" or name == "desc" or name == "linearGradient" or name == "radialGradient" or name == "marker" or name == "clipPath" or name == "mask" or name == "stop" or name == "filter" {
         // Read before drawing; nothing to draw here.
     } else {
         s.problems.push("line {line}: <{name}> isn't drawn in an svg. Use path, rect, circle, ellipse, line, polyline, polygon, text and g")
@@ -622,6 +738,28 @@ fn gather(el: Json, s: mut Svg) {
                 if attr_s(a.copy(), "gradientUnits") != some(String("userSpaceOnUse")) { g = g.b("box", true) }
             }
             s.gradients.insert(id.copy(), g.j("stops", Json.Array(stops)).done())
+        } else if name == "filter" {
+            // A blur and a drop shadow are what a filter can be in a drawing.
+            var fx = Obj.new()
+            let kids = el.get(String("k")) ?? Json.Null
+            var i = 0usize
+            while let k = kids.at(i) {
+                i += 1
+                let kn = (k.get(String("el")) ?? Json.Null).as_str() ?? String()
+                let ka = k.get(String("a")) ?? Json.Null
+                let sd = points(attr_s(ka.copy(), "stdDeviation") ?? String("0"))
+                let sigma = if sd.len() > 0 { sd[0] } else { 0.0 }
+                if kn == "feGaussianBlur" and sigma > 0.0 {
+                    fx = fx.j("blur", p(sigma))
+                } else if kn == "feDropShadow" {
+                    var c = css_color(attr_s(ka.copy(), "flood-color") ?? String("black")) ?? String("#000000")
+                    if let o = attr_n(ka.copy(), "flood-opacity") {
+                        if o < 1.0 and c.len() == 7 { c = "{c}{alpha_hex(o)}" }
+                    }
+                    fx = fx.j("shadow", Obj.new().j("x", p(attr_n(ka.copy(), "dx") ?? 2.0)).j("y", p(attr_n(ka, "dy") ?? 2.0)).j("blur", p(sigma * 2.0)).s("color", c).done())
+                }
+            }
+            s.filters.insert(id.copy(), fx.done())
         } else {
             s.defs.insert(id, el.copy())
         }
@@ -648,7 +786,7 @@ pub fn svg(el: Json, classes: fn(String) -> Json) -> (Json, Drawn) {
         let h = attr_n(a, "height") ?? 24.0
         vb = Json.Array([Json.Int(0), Json.Int(0), num(w), num(h)])
     }
-    var s = Svg { ops: List<Json>(), problems: List<String>(), gradients: LinkedMap<String, Json>(), defs: LinkedMap<String, Json>() }
+    var s = Svg { ops: List<Json>(), problems: List<String>(), gradients: LinkedMap<String, Json>(), defs: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>() }
     gather(el.copy(), mut s)
     // What isn't filled otherwise is filled with the text's colour, not SVG's black, so it
     // follows the theme.
@@ -661,24 +799,36 @@ pub fn svg(el: Json, classes: fn(String) -> Json) -> (Json, Drawn) {
 
 // --- Canvas ---
 
+// A paint from a canvas command: a token, a colour, or a gradient in the
+// drawing's space, linear, radial or conic, with any number of stops.
 fn canvas_paint(v: Json) -> Json? {
     if let s = v.as_str() {
         if let c = css_color(s.copy()) { return some(Json.Str(c)) }
         if let c = class_color(s) { return some(Json.Str(c)) }
         return none
     }
-    if v.get(String("linear")) != none or v.get(String("radial")) != none {
+    for key in ["linear", "radial", "conic"] {
+        let place = v.get(String(key)) else continue
+        let want: usize = if key == "linear" { 4 } else { 3 }
+        var at = List<Json>()
+        var k = 0usize
+        while let n = place.at(k) {
+            k += 1
+            let x = n.as_f64() else return none
+            at.push(p(x))
+        }
+        if at.len() != want { return none }
         var stops = List<Json>()
         let given = v.get(String("stops")) ?? Json.Null
         var i = 0usize
         while let st = given.at(i) {
             i += 1
-            let at = (st.at(0) ?? Json.Null).as_f64() ?? 0.0
+            let s_at = (st.at(0) ?? Json.Null).as_f64() ?? 0.0
             let c = canvas_paint(st.at(1) ?? Json.Null) ?? Json.Str(String("transparent"))
-            stops.push(Json.Array([num(at), c]))
+            stops.push(Json.Array([num(s_at.max(0.0).min(1.0)), c]))
         }
-        let key = if v.get(String("linear")) != none { "linear" } else { "radial" }
-        return some(Obj.new().j(key, v.get(String(key)) ?? Json.Null).j("stops", Json.Array(stops)).done())
+        if stops.len() == 0 { return none }
+        return some(Obj.new().j(key, Json.Array(at)).j("stops", Json.Array(stops)).done())
     }
     return none
 }
@@ -687,17 +837,134 @@ fn n_at(c: Json, k: str) -> f64 {
     return (c.get(String(k)) ?? Json.Null).as_f64() ?? 0.0
 }
 
+// A shadow as an op has it, `{x, y, blur, color}`, from a command's or a class's.
+fn shadow_of(v: Json) -> Json? {
+    let given = v.get(String("color")) ?? Json.Str(String("#000000"))
+    let c = canvas_paint(given) else return none
+    if c.as_str() == none { return none }
+    return some(Obj.new().j("x", p(n_at(v.copy(), "x"))).j("y", p(n_at(v.copy(), "y"))).j("blur", p(n_at(v.copy(), "blur").max(0.0))).j("color", c).done())
+}
+
+// An op with a command's effects: `blur`, `shadow` and `blend`.
+fn effects(c: Json, op: own Obj, i: usize, problems: mut List<String>) -> Obj {
+    var o = op
+    if let b = (c.get(String("blur")) ?? Json.Null).as_f64() {
+        if b > 0.0 { o = o.j("blur", p(b)) }
+    }
+    if let sh = c.get(String("shadow")) {
+        if sh != Json.Null {
+            if let s = shadow_of(sh) { o = o.j("shadow", s) } else { problems.push("command {i}: its shadow is \{\"x\", \"y\", \"blur\", \"color\"\}, its color a colour") }
+        }
+    }
+    if let bl = str_at(c.copy(), "blend") {
+        if BLENDS.contains(" {bl} ") {
+            if bl != "normal" { o = o.s("blend", bl) }
+        } else {
+            problems.push("command {i}: blend \"{bl}\" isn't one: {BLENDS.trim().split(" ").join(", ")}")
+        }
+    }
+    if let a = (c.get(String("alpha")) ?? Json.Null).as_f64() {
+        if a < 1.0 { o = o.j("alpha", num(a.max(0.0))) }
+    }
+    return o
+}
+
+// The numbers of a batch op's list (`xyr`, `xywh`), `per` to a shape.
+fn batch(c: Json, key: str, per: usize) -> List<Json>? {
+    let list = c.get(String(key)) ?? Json.Null
+    var out = List<Json>()
+    var k = 0usize
+    while let v = list.at(k) {
+        k += 1
+        let n = v.as_f64() else return none
+        out.push(p(n))
+    }
+    if out.len() % per != 0 { return none }
+    return some(out)
+}
+
+// Pixels: `cols` × `rows` cells over the box, each a character of `cells` naming
+// a colour of `palette`, or the cells as RGBA bytes in base64 (`rgba`).
+fn pixels_op(c: Json, i: usize, problems: mut List<String>) -> Json? {
+    let cols = (c.get(String("cols")) ?? Json.Null).as_i64() ?? 0
+    let rows = (c.get(String("rows")) ?? Json.Null).as_i64() ?? 0
+    if cols < 1 or rows < 1 or cols > MOST_SIDE or rows > MOST_SIDE {
+        problems.push("command {i}: pixels has cols and rows from 1 to {MOST_SIDE}")
+        return none
+    }
+    let count = cols * rows
+    var out = Obj.new().s("op", String("pixels")).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(n_at(c.copy(), "w"))).j("h", p(n_at(c.copy(), "h"))).i("cols", cols).i("rows", rows)
+    if let rgba = str_at(c.copy(), "rgba") {
+        let bytes = from_base64(rgba.copy()) else {
+            problems.push("command {i}: its rgba isn't base64")
+            return none
+        }
+        if i64.wrap(u64(bytes.len())) != count * 4 {
+            problems.push("command {i}: its rgba has {bytes.len()} bytes; {cols} × {rows} cells are {count * 4}")
+            return none
+        }
+        out = out.s("rgba", rgba)
+    } else {
+        let given = c.get(String("palette")) ?? Json.Null
+        var palette = List<Json>()
+        var k = 0usize
+        while let v = given.at(k) {
+            k += 1
+            let pc = canvas_paint(v.copy()) else {
+                problems.push("command {i}: palette colour {k} isn't a colour")
+                return none
+            }
+            if pc.as_str() == none {
+                problems.push("command {i}: a palette has colours, not gradients")
+                return none
+            }
+            palette.push(pc)
+        }
+        if palette.len() == 0 or palette.len() > 64 {
+            problems.push("command {i}: pixels needs a palette of 1 to 64 colours")
+            return none
+        }
+        let cells = str_at(c.copy(), "cells") ?? String()
+        if i64.wrap(u64(cells.len())) != count {
+            problems.push("command {i}: cells has {cells.len()} characters; {cols} × {rows} is {count}")
+            return none
+        }
+        for b in cells.to_bytes() {
+            if b == b'.' { continue }
+            let at = CELLS.to_bytes().position(|x| x == b) else {
+                problems.push("command {i}: cells has \"{String.from_utf8([b].to_list()) ?? String()}\", which isn't a cell: 0-9, a-z, A-Z, - and _ name the palette's colours, . is clear")
+                return none
+            }
+            if at >= palette.len() {
+                problems.push("command {i}: cells names colour {at} of a palette of {palette.len()}")
+                return none
+            }
+        }
+        out = out.j("palette", Json.Array(palette)).s("cells", cells)
+    }
+    if c.get(String("smooth")) == some(Json.Bool(true)) { out = out.b("smooth", true) }
+    return some(effects(c, out, i, mut problems).done())
+}
+
 // A canvas's commands (docs/weft-spec.md, "Canvas") as ops.
 pub fn canvas(commands: Json) -> Drawn {
     var ops = List<Json>()
     var problems = List<String>()
+    var number = 0usize
+    canvas_into(commands, mut ops, mut problems, mut number, 0)
+    if ops.len() > MOST_OPS { problems.push("this canvas has more than {MOST_OPS} commands") }
+    return Drawn { ops, problems }
+}
+
+fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, number: mut usize, depth: usize) {
+    // How many groups each `save` has opened since, which its `restore` closes.
+    var saves = List<usize>()
     var i = 0usize
     while let c = commands.at(i) {
         i += 1
-        if ops.len() >= MOST_OPS {
-            problems.push("this canvas has more than {MOST_OPS} commands")
-            break
-        }
+        number += 1
+        let n = number
+        if ops.len() > MOST_OPS { return }
         let op = str_at(c.copy(), "op") ?? String()
         var d = List<Json>()
         if op == "rect" {
@@ -710,7 +977,7 @@ pub fn canvas(commands: Json) -> Drawn {
             d = [cmd2("M", n_at(c.copy(), "x1"), n_at(c.copy(), "y1")), cmd2("L", n_at(c.copy(), "x2"), n_at(c.copy(), "y2"))]
         } else if op == "path" {
             d = path(str_at(c.copy(), "d") ?? String()) ?? List<Json>()
-            if d.len() == 0 { problems.push("command {i}: its d can't be read") }
+            if d.len() == 0 { problems.push("command {n}: its d can't be read") }
         } else if op == "poly" {
             var pts = String()
             if let s = str_at(c.copy(), "points") {
@@ -729,13 +996,70 @@ pub fn canvas(commands: Json) -> Drawn {
             if let a = str_at(c.copy(), "anchor") { t = t.s("anchor", a) }
             if let b = str_at(c.copy(), "base") { t = t.s("base", b) }
             if let w = (c.get(String("weight")) ?? Json.Null).as_i64() { t = t.i("weight", w) }
-            ops.push(t.done())
+            if str_at(c.copy(), "font") == some(String("mono")) { t = t.s("font", String("mono")) }
+            ops.push(effects(c, t, n, mut problems).done())
             continue
         } else if op == "image" {
             let file = (str_at(c.copy(), "file") ?? String()).trim_prefix("loom:file/")
-            ops.push(Obj.new().s("op", String("image")).s("file", file).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(n_at(c.copy(), "w"))).j("h", p(n_at(c.copy(), "h"))).done())
+            let img = Obj.new().s("op", String("image")).s("file", file).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(n_at(c.copy(), "w"))).j("h", p(n_at(c.copy(), "h")))
+            ops.push(effects(c, img, n, mut problems).done())
             continue
-        } else if op == "save" or op == "translate" or op == "rotate" or op == "scale" or op == "alpha" or op == "clip" {
+        } else if op == "dots" or op == "rects" {
+            let key = if op == "dots" { "xyr" } else { "xywh" }
+            let per: usize = if op == "dots" { 3 } else { 4 }
+            let nums = batch(c.copy(), key, per) else {
+                problems.push("command {n}: {op} needs {key}, numbers, {per} to a {if op == "dots" { "dot" } else { "rect" }}")
+                continue
+            }
+            let count = nums.len() / per
+            var out = Obj.new().s("op", op.copy()).j(key, Json.Array(nums))
+            if op == "rects" and n_at(c.copy(), "r") > 0.0 { out = out.j("r", p(n_at(c.copy(), "r"))) }
+            if let fs = c.get(String("fills")) {
+                var fills = List<Json>()
+                var k = 0usize
+                while let v = fs.at(k) {
+                    k += 1
+                    let pc = canvas_paint(v.copy()) ?? Json.Null
+                    if pc.as_str() == none {
+                        problems.push("command {n}: fills has colours, one to a shape")
+                        break
+                    }
+                    fills.push(pc)
+                }
+                if fills.len() != count { problems.push("command {n}: fills has {fills.len()} colours for {count} shapes") }
+                out = out.j("fills", Json.Array(fills))
+            } else if let f = c.get(String("fill")) {
+                if let pt = canvas_paint(f) { out = out.j("fill", pt) } else { problems.push("command {n}: its fill isn't a colour") }
+            } else {
+                out = out.s("fill", String("current"))
+            }
+            ops.push(effects(c, out, n, mut problems).done())
+            continue
+        } else if op == "pixels" {
+            if let px = pixels_op(c, n, mut problems) { ops.push(px) }
+            continue
+        } else if op == "group" {
+            if depth >= 32 {
+                problems.push("command {n}: groups go 32 deep at most")
+                continue
+            }
+            let push = effects(c.copy(), Obj.new().s("op", String("push")).j("m", Json.Array([Json.Int(1), Json.Int(0), Json.Int(0), Json.Int(1), Json.Int(0), Json.Int(0)])), n, mut problems)
+            ops.push(push.done())
+            canvas_into(c.get(String("ops")) ?? Json.Null, mut ops, mut problems, mut number, depth + 1)
+            ops.push(Obj.new().s("op", String("pop")).done())
+            continue
+        } else if op == "save" {
+            saves.push(0)
+            continue
+        } else if op == "restore" {
+            if saves.len() > 0 {
+                let open = saves.remove(saves.len() - 1)
+                for _ in 0usize..open {
+                    ops.push(Obj.new().s("op", String("pop")).done())
+                }
+            }
+            continue
+        } else if op == "translate" or op == "rotate" or op == "scale" or op == "alpha" or op == "clip" {
             var m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
             if op == "translate" { m = [1.0, 0.0, 0.0, 1.0, n_at(c.copy(), "x"), n_at(c.copy(), "y")] }
             if op == "rotate" {
@@ -751,29 +1075,67 @@ pub fn canvas(commands: Json) -> Drawn {
             if op == "alpha" { push = push.j("alpha", num(n_at(c.copy(), "value"))) }
             if op == "clip" { push = push.j("clip", Json.Array(path(str_at(c.copy(), "d") ?? String()) ?? List<Json>())) }
             ops.push(push.done())
-            continue
-        } else if op == "restore" {
-            ops.push(Obj.new().s("op", String("pop")).done())
+            // What a save opened, its restore closes; one outside any save stays.
+            if saves.len() > 0 {
+                let last = saves.len() - 1
+                saves[last] += 1
+            }
             continue
         } else {
-            problems.push("command {i}: \"{op}\" isn't one. They're rect, circle, ellipse, line, path, poly, text, image, save, restore, translate, rotate, scale, alpha and clip")
+            problems.push("command {n}: \"{op}\" isn't one. They're rect, circle, ellipse, line, path, poly, text, image, dots, rects, pixels, group, save, restore, translate, rotate, scale, alpha and clip")
             continue
         }
         var out = Obj.new().s("op", String("path")).j("d", Json.Array(d))
         if let f = c.get(String("fill")) {
-            if let pt = canvas_paint(f) { out = out.j("fill", pt) } else { problems.push("command {i}: its fill isn't a colour") }
+            if let pt = canvas_paint(f) { out = out.j("fill", pt) } else { problems.push("command {n}: its fill isn't a colour") }
         }
         if let s = c.get(String("stroke")) {
-            if let pt = canvas_paint(s) { out = out.j("stroke", pt).j("sw", num(if n_at(c.copy(), "width") > 0.0 { n_at(c.copy(), "width") } else { 1.0 })) } else { problems.push("command {i}: its stroke isn't a colour") }
+            if let pt = canvas_paint(s) { out = out.j("stroke", pt).j("sw", num(if n_at(c.copy(), "width") > 0.0 { n_at(c.copy(), "width") } else { 1.0 })) } else { problems.push("command {n}: its stroke isn't a colour") }
             if let cap = str_at(c.copy(), "cap") { out = out.s("cap", cap) }
             if let join = str_at(c.copy(), "join") { out = out.s("join", join) }
             if let dash = c.get(String("dash")) { out = out.j("dash", dash) }
         }
         if c.get(String("fill")) == none and c.get(String("stroke")) == none { out = out.s("fill", String("current")) }
-        if let a = (c.get(String("alpha")) ?? Json.Null).as_f64() { out = out.j("alpha", num(a)) }
-        ops.push(out.done())
+        ops.push(effects(c, out, n, mut problems).done())
     }
-    return Drawn { ops, problems }
+    // Groups a save opened and nothing restored close where the list ends.
+    for open in saves {
+        for _ in 0usize..open {
+            ops.push(Obj.new().s("op", String("pop")).done())
+        }
+    }
+}
+
+// --- A drawing's size ---
+
+// How many shapes a drawing's batch ops draw, and how many pixel cells it has.
+pub fn weight_of(ops: Json) -> (usize, i64) {
+    var shapes = 0usize
+    var cells = 0i64
+    var i = 0usize
+    while let o = ops.at(i) {
+        i += 1
+        let op = str_at(o.copy(), "op") ?? String()
+        if op == "dots" {
+            shapes += (o.get(String("xyr")) ?? Json.Null).len() / 3
+        } else if op == "rects" {
+            shapes += (o.get(String("xywh")) ?? Json.Null).len() / 4
+        } else if op == "pixels" {
+            cells += ((o.get(String("cols")) ?? Json.Null).as_i64() ?? 0) * ((o.get(String("rows")) ?? Json.Null).as_i64() ?? 0)
+        }
+    }
+    return (shapes, cells)
+}
+
+// Whether an op is one only Weft 2 draws (docs/weft-ir.md, "Versions").
+pub fn needs_v2(ops: Json) -> bool {
+    var i = 0usize
+    while let o = ops.at(i) {
+        i += 1
+        let op = str_at(o, "op") ?? String()
+        if op == "dots" or op == "rects" or op == "pixels" { return true }
+    }
+    return false
 }
 
 @test
@@ -792,4 +1154,71 @@ fn draws_icons() {
     assert(check.len() == 1)
     assert(has_icon(String("trending-up")))
     assert(not has_icon(String("not-an-icon")))
+}
+
+
+@test
+fn draws_batches_pixels_and_effects() {
+    let cmds = parse_json(String(##"
+[{"op": "dots", "xyr": [10, 10, 2, 20, 20, 3], "fills": ["accent", "#ff0000"], "blend": "screen"},
+ {"op": "rects", "xywh": [0, 0, 4, 4], "r": 1, "fill": "mint", "shadow": {"x": 0, "y": 0, "blur": 8, "color": "pink"}},
+ {"op": "pixels", "x": 0, "y": 0, "w": 30, "h": 20, "cols": 3, "rows": 2, "palette": ["ink", "#00ff00"], "cells": "01.10."},
+ {"op": "circle", "cx": 5, "cy": 5, "r": 4, "fill": {"conic": [5, 5, 90], "stops": [[0, "sky"], [0.5, "gold"], [1, "sky"]]}, "blur": 2},
+ {"op": "group", "blend": "plus", "alpha": 0.5, "ops": [{"op": "rect", "x": 0, "y": 0, "w": 2, "h": 2}]},
+ {"op": "save"}, {"op": "translate", "x": 4, "y": 4}, {"op": "rotate", "deg": 90}, {"op": "rect", "x": 0, "y": 0, "w": 1, "h": 1}, {"op": "restore"}]
+"##))!
+    let d = canvas(cmds)
+    assert(d.problems.len() == 0, "{d.problems}")
+    let text = "{Json.Array(d.ops.copy())}"
+    assert(text.contains(##"{"op":"dots","xyr":[10,10,2,20,20,3],"fills":["@accent","#ff0000"],"blend":"screen"}"##), text)
+    assert(text.contains(##""r":1,"fill":"@mint","shadow":{"x":0,"y":0,"blur":8,"color":"@pink"}"##), text)
+    assert(text.contains(##""palette":["@ink","#00ff00"],"cells":"01.10.""##), text)
+    assert(text.contains(##""conic":[5,5,90]"##) and text.contains(##""blur":2"##), text)
+    assert(text.contains(##"{"op":"push","m":[1,0,0,1,0,0],"blend":"plus","alpha":0.5}"##), text)
+    // A restore closes everything since its save.
+    var pushes = 0
+    var pops = 0
+    for o in d.ops.copy() {
+        if str_at(o.copy(), "op") == some(String("push")) { pushes += 1 }
+        if str_at(o, "op") == some(String("pop")) { pops += 1 }
+    }
+    assert(pushes == 3 and pops == 3, text)
+    assert(needs_v2(Json.Array(d.ops.copy())))
+    let (shapes, cells) = weight_of(Json.Array(d.ops.copy()))
+    assert(shapes == 3 and cells == 6, "{shapes} {cells}")
+    // What's wrong is said, by command.
+    let bad = canvas(parse_json(String(##"
+[{"op": "dots", "xyr": [1, 2]},
+ {"op": "pixels", "x": 0, "y": 0, "w": 1, "h": 1, "cols": 2, "rows": 1, "palette": ["ink"], "cells": "0!"},
+ {"op": "pixels", "x": 0, "y": 0, "w": 1, "h": 1, "cols": 300, "rows": 1, "palette": ["ink"], "cells": ""},
+ {"op": "rect", "w": 1, "h": 1, "blend": "burn"}]
+"##))!)
+    assert(bad.problems.len() == 4, "{bad.problems}")
+    assert(bad.problems[0].contains("xyr") and bad.problems[1].contains("\"!\"") and bad.problems[2].contains("256") and bad.problems[3].contains("burn"), "{bad.problems}")
+}
+
+@test
+fn svg_parts_have_effects() {
+    let src = String(##"
+<svg viewBox="0 0 100 100"><defs><filter id="soft"><feGaussianBlur stdDeviation="3" /></filter>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="white" /><stop offset="1" stop-color="black" /></linearGradient></defs>
+<g class="mix-blend-screen" opacity="0.5"><rect x="10" y="20" width="40" height="60" fill="url(#g)" filter="url(#soft)" /></g>
+<circle cx="5" cy="5" r="2" style="mix-blend-mode: multiply" /></svg>
+"##)
+    let root = parse_weft(src).root
+    var svg_el = root.copy()
+    var i = 0usize
+    while let k = (root.get(String("k")) ?? Json.Null).at(i) {
+        i += 1
+        if let _ = k.get(String("el")) { svg_el = k.copy() }
+    }
+    let (_, d) = svg(svg_el, |_| Json.Object(LinkedMap<String, Json>()))
+    assert(d.problems.len() == 0, "{d.problems}")
+    let text = "{Json.Array(d.ops.copy())}"
+    // The group is one layer with its own opacity; the rect is blurred and its
+    // gradient is in its own box.
+    assert(text.contains(##"{"op":"push","m":[1,0,0,1,0,0],"blend":"screen","alpha":0.5}"##), text)
+    assert(text.contains(##""fill":{"linear":[10,20,10,80],"stops""##) and text.contains(##""blur":3"##), text)
+    assert(not text.contains(##""alpha":0.5,"blur""##), text)
+    assert(text.contains(##""blend":"multiply""##), text)
 }

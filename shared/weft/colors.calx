@@ -5,6 +5,9 @@ module shared.weft.colors
 // tree carries (docs/weft-ir.md, "Style"): "@token", "@token/0.15", "#rrggbb",
 // "#rrggbbaa", "transparent" or "current".
 
+import std.json.{Json}
+import shared.obj.{Obj}
+
 // loom's tokens, which follow the theme (design/tokens.toml).
 pub const TOKENS: str = " bg side raised raised-2 hover active line line-strong ink ink-2 ink-3 button button-ink bubble ok bad warn accent periwinkle mint apricot pink sky gold lavender grey coral moss teal plum chart-1 chart-2 chart-3 chart-4 chart-5 chart-6 chart-7 chart-8 "
 
@@ -82,7 +85,7 @@ fn palette(name: String) -> String? {
     return none
 }
 
-fn alpha_hex(a: f64) -> String {
+pub fn alpha_hex(a: f64) -> String {
     let n = i64.round(a.max(0.0).min(1.0) * 255.0)
     let digits = "0123456789abcdef"
     let hi = usize.try_from(n / 16) ?? 0
@@ -185,6 +188,171 @@ pub fn css_color(text: String) -> String? {
     }
     if is_token(t.copy()) { return some("@{t}") }
     return none
+}
+
+// --- Gradients ---
+
+fn gnum(x: f64) -> Json {
+    let r = f64.nearest(i64.round(x * 10000.0)) / 10000.0
+    if r == r.floor() and r.abs() < 1e15 { return Json.Int(i64.saturate(r)) }
+    return Json.Float(r)
+}
+
+// Splits at `sep` outside brackets, trimmed, dropping empty pieces.
+fn split_out(v: String, sep: rune) -> List<String> {
+    var out = List<String>()
+    var cur = String()
+    var depth = 0
+    for r in v.runes() {
+        if r == '(' { depth += 1 }
+        if r == ')' { depth -= 1 }
+        if r == sep and depth == 0 {
+            if cur.trim().len() > 0 { out.push(cur.trim().copy()) }
+            cur = String()
+            continue
+        }
+        cur.push(r)
+    }
+    if cur.trim().len() > 0 { out.push(cur.trim().copy()) }
+    return out
+}
+
+// An angle as CSS writes it (`90deg`, `0.25turn`, `1.57rad`), in degrees.
+fn angle_of(t: String) -> f64? {
+    if t.ends_with("deg") { return f64.parse(t.trim_suffix("deg")) }
+    if t.ends_with("turn") { return f64.parse(t.trim_suffix("turn")).map(|n| n * 360.0) }
+    if t.ends_with("rad") { return f64.parse(t.trim_suffix("rad")).map(|n| n * 180.0 / 3.141592653589793) }
+    if t == "0" { return some(0.0) }
+    return none
+}
+
+// A position as CSS writes it after `at`: `30% 20%`, `top`, `left center`, as
+// fractions of the box.
+fn place_of(ws: List<String>) -> [f64; 2]? {
+    var x = 0.5
+    var y = 0.5
+    var placed = 0
+    for w in ws {
+        if w == "left" { x = 0.0 } else if w == "right" { x = 1.0 } else if w == "top" { y = 0.0 } else if w == "bottom" { y = 1.0 } else if w == "center" {
+            // The middle, as it starts.
+        } else if w.ends_with("%") {
+            let n = f64.parse(w.trim_suffix("%")) else return none
+            if placed == 0 { x = n / 100.0 } else { y = n / 100.0 }
+        } else {
+            return none
+        }
+        placed += 1
+    }
+    return some([x, y])
+}
+
+// A gradient's stops, `colour [at%]`, each at its place or spread evenly.
+fn stops_of(parts: List<String>) -> Json? {
+    if parts.len() < 2 { return none }
+    var out = List<Json>()
+    for (i, p) in parts.enumerate() {
+        let ws = split_out(p.copy(), ' ')
+        if ws.len() == 0 { return none }
+        let c = css_color(ws[0].copy()) else return none
+        var at = f64.nearest(i) / f64.nearest(parts.len() - 1)
+        if ws.len() > 1 {
+            if ws[1].ends_with("%") {
+                at = (f64.parse(ws[1].trim_suffix("%")) ?? (at * 100.0)) / 100.0
+            } else if let a = angle_of(ws[1].copy()) {
+                at = a / 360.0
+            }
+        }
+        out.push(Json.Array([gnum(at), Json.Str(c)]))
+    }
+    return some(Json.Array(out))
+}
+
+// A box's paint from CSS's `linear-gradient(…)`, `radial-gradient(…)` or
+// `conic-gradient(…)` (docs/weft-ir.md, "Style": a paint), or none.
+pub fn css_gradient(text: String) -> Json? {
+    let t = text.trim().replace("_", " ")
+    let open = t.find("(") else return none
+    if not t.ends_with(")") { return none }
+    let kind = t[..open].trim().to_lower_root()
+    var parts = split_out(t[open + 1..t.len() - 1], ',')
+    if parts.len() == 0 { return none }
+    let first = parts[0].copy()
+    let lead = split_out(first.copy(), ' ')
+    if kind == "linear-gradient" or kind == "repeating-linear-gradient" {
+        var angle = 180.0
+        if let a = angle_of(first.copy()) {
+            angle = a
+            _ = parts.remove(0)
+        } else if first.starts_with("to ") {
+            let sides = "top 0 top-right 45 right 90 bottom-right 135 bottom 180 bottom-left 225 left 270 top-left 315 right-top 45 right-bottom 135 left-bottom 225 left-top 315".split(" ")
+            let key = first[3..].trim().replace(" ", "-")
+            var k = 0usize
+            var found = false
+            while k + 1 < sides.len() {
+                if sides[k] == key {
+                    angle = f64.parse(sides[k + 1]) ?? 180.0
+                    found = true
+                }
+                k += 2
+            }
+            if not found { return none }
+            _ = parts.remove(0)
+        }
+        let stops = stops_of(parts) else return none
+        return some(Obj.new().j("linear", gnum(angle)).j("stops", stops).done())
+    }
+    if kind == "radial-gradient" {
+        var at = [0.5, 0.5]
+        if css_color(lead[0].copy()) == none {
+            // Its shape, size and place: `circle at 30% 20%`, `at top`, `ellipse`.
+            if let i = lead.position(|w| w == "at") {
+                let p = place_of(lead[i + 1..].copy()) else return none
+                at = p
+            }
+            _ = parts.remove(0)
+        }
+        let stops = stops_of(parts) else return none
+        return some(Obj.new().j("radial", Json.Array([gnum(at[0]), gnum(at[1])])).j("stops", stops).done())
+    }
+    if kind == "conic-gradient" {
+        var at = [0.5, 0.5]
+        var from = 0.0
+        if css_color(lead[0].copy()) == none {
+            // `from 90deg at 50% 50%`
+            var i = 0usize
+            while i < lead.len() {
+                if lead[i] == "from" and i + 1 < lead.len() {
+                    let a = angle_of(lead[i + 1].copy()) else return none
+                    from = a
+                    i += 2
+                } else if lead[i] == "at" {
+                    let p = place_of(lead[i + 1..].copy()) else return none
+                    at = p
+                    i = lead.len()
+                } else {
+                    return none
+                }
+            }
+            _ = parts.remove(0)
+        }
+        let stops = stops_of(parts) else return none
+        return some(Obj.new().j("conic", Json.Array([gnum(at[0]), gnum(at[1]), gnum(from)])).j("stops", stops).done())
+    }
+    return none
+}
+
+@test
+fn reads_gradients() {
+    let linear = css_gradient(String("linear-gradient(90deg, #ff0000, var(--mint) 40%, transparent)")) ?? Json.Null
+    assert("{linear}" == ##"{"linear":90,"stops":[[0,"#ff0000"],[0.4,"@mint"],[1,"transparent"]]}"##, "{linear}")
+    let radial = css_gradient(String("radial-gradient(circle at 30% 20%, white, black)")) ?? Json.Null
+    assert("{radial}" == ##"{"radial":[0.3,0.2],"stops":[[0,"#ffffff"],[1,"#000000"]]}"##, "{radial}")
+    let conic = css_gradient(String("conic-gradient(from_90deg_at_50%_0%,red,blue,red)")) ?? Json.Null
+    assert("{conic}" == ##"{"conic":[0.5,0,90],"stops":[[0,"#ff0000"],[0.5,"#0000ff"],[1,"#ff0000"]]}"##, "{conic}")
+    let middle = css_gradient(String("radial-gradient(red, blue)")) ?? Json.Null
+    assert("{middle}".contains("[0.5,0.5]"), "{middle}")
+    assert(css_gradient(String("linear-gradient(to nowhere, red, blue)")) == none)
+    assert(css_gradient(String("conic-gradient(red)")) == none)
 }
 
 @test

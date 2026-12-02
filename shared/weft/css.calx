@@ -5,7 +5,7 @@ module shared.weft.css
 import std.json.{Json}
 import shared.obj.{Obj}
 import shared.weft.classes.{Flat, num, css_px, css_tracks}
-import shared.weft.colors.{css_color}
+import shared.weft.colors.{css_color, css_gradient}
 
 fn set(f: mut Flat, key: str, v: own Json) {
     f.insert(String(key), v)
@@ -81,41 +81,6 @@ fn four(f: mut Flat, keys: str, v: String) -> bool {
     f.insert(ks[1].copy(), r)
     f.insert(ks[2].copy(), b)
     f.insert(ks[3].copy(), l)
-    return true
-}
-
-// `linear-gradient(…)` as the flat style's gradient fields.
-fn gradient(f: mut Flat, v: String) -> bool {
-    let t = v.trim()
-    if not t.starts_with("linear-gradient(") or not t.ends_with(")") { return false }
-    var parts = commas(t[16..t.len() - 1])
-    var angle = 180.0
-    if parts.len() > 0 {
-        let first = parts[0].copy()
-        if first.ends_with("deg") {
-            angle = f64.parse(first.trim_suffix("deg")) ?? 180.0
-            _ = parts.remove(0)
-        } else if first.starts_with("to ") {
-            let sides = "top 0 top-right 45 right 90 bottom-right 135 bottom 180 bottom-left 225 left 270 top-left 315".split(" ")
-            let key = first[3..].trim().replace(" ", "-")
-            var k = 0usize
-            while k + 1 < sides.len() {
-                if sides[k] == key { angle = f64.parse(sides[k + 1]) ?? 180.0 }
-                k += 2
-            }
-            _ = parts.remove(0)
-        }
-    }
-    if parts.len() < 2 { return false }
-    var stops = List<Json>()
-    for (i, p) in parts.enumerate() {
-        let ws = words(p.copy())
-        let c = css_color(ws[0].copy()) else return false
-        var at = f64.nearest(i) / f64.nearest(parts.len() - 1)
-        if ws.len() > 1 and ws[1].ends_with("%") { at = (f64.parse(ws[1].trim_suffix("%")) ?? (at * 100.0)) / 100.0 }
-        stops.push(Json.Array([num(at), Json.Str(c)]))
-    }
-    set(mut f, "gradient", Obj.new().j("linear", num(angle)).j("stops", Json.Array(stops)).done())
     return true
 }
 
@@ -323,7 +288,10 @@ fn declaration(f: mut Flat, prop: String, v: String) -> bool {
         return true
     }
     if p == "background" or p == "background-color" or p == "background-image" {
-        if gradient(mut f, value.copy()) { return true }
+        if let g = css_gradient(value.copy()) {
+            set(mut f, "gradient", g)
+            return true
+        }
         let c = css_color(value) else return false
         set(mut f, "bg", Json.Str(c))
         return true
