@@ -96,7 +96,7 @@ bool      loom_push_open(const uint8_t *keyring, size_t klen, const uint8_t *sea
 
 - Keeps one WebSocket open to the server, reconnects with backoff, and notices sleep and network changes.
 - Logs in, and keeps the device token in the system's credential store (Windows Credential Manager, Apple's Keychain).
-- Keeps a local SQLite cache of conversations, messages and agents, so the app opens at once and can be read offline.
+- Keeps a local SQLite cache of conversations, messages and agents, so the app opens at once and can be read offline. A chat it doesn't have yet, opened the first time on a device, shows three blank bubbles over the composer while its messages are fetched, then opens at its newest.
 - Keeps an outbox. A message written offline gets a client id and goes out on reconnect. The server ignores a client id it has already seen, so nothing is sent twice.
 - Catches up through the event log (below).
 
