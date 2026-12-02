@@ -935,6 +935,70 @@ impl Store {
         try self.delete_meta("weft_component/{user}/{name}")
     }
 
+    // --- The component shop (server/shop.calx) ---
+
+    // The packages the person installed from the shop, each its entry as
+    // shop.installed makes it, kept as `shop_installed/USER/AUTHOR/NAME`.
+    pub fn shop_installed(self, user: String) -> List<Json> ! Error {
+        let prefix = "shop_installed/{user}/"
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT value FROM meta WHERE substr(key, 1, ?) = ? ORDER BY key"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())]) {
+            if let ok(j) = parse(text(r[0].copy())) { out.push(j) }
+        }
+        return out
+    }
+
+    // Every person's installed packages, as (person, entry), for the shop's daily check.
+    pub fn shop_installs(self) -> List<(String, Json)> ! Error {
+        let prefix = String("shop_installed/")
+        var out = List<(String, Json)>()
+        for r in try self.db.query(String("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ? ORDER BY key"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())]) {
+            let key = text(r[0].copy())
+            let (user, _) = key[prefix.len()..].split_once("/") ?? (String(), String())
+            if let ok(j) = parse(text(r[1].copy())) { out.push((user.copy(), j)) }
+        }
+        return out
+    }
+
+    pub fn shop_package(self, user: String, name: String) -> Json? ! Error {
+        let kept = try self.meta("shop_installed/{user}/{name}") else return none
+        return match parse(kept) {
+            ok(j) => some(j),
+            err(_) => none,
+        }
+    }
+
+    pub fn set_shop_package(self, user: String, name: String, entry: Json) ! Error {
+        try self.set_meta("shop_installed/{user}/{name}", "{entry}")
+    }
+
+    pub fn delete_shop_package(self, user: String, name: String) ! Error {
+        try self.delete_meta("shop_installed/{user}/{name}")
+    }
+
+    // The seed of the key the person publishes with, sealed, and the shop
+    // author it's linked to, once it is.
+    pub fn shop_seed(self, user: String) -> List<u8>? ! Error {
+        let kept = try self.meta("shop_key/{user}") else return none
+        return bytes.from_hex(try self.unseal(kept, "loom shop key {user}"))
+    }
+
+    pub fn set_shop_seed(self, user: String, seed: List<u8>) ! Error {
+        try self.set_meta("shop_key/{user}", self.seal(bytes.hex(seed), "loom shop key {user}"))
+    }
+
+    pub fn shop_author(self, user: String) -> String? ! Error {
+        return try self.meta("shop_author/{user}")
+    }
+
+    pub fn set_shop_author(self, user: String, author: String) ! Error {
+        if author.len() == 0 {
+            try self.delete_meta("shop_author/{user}")
+            return
+        }
+        try self.set_meta("shop_author/{user}", author)
+    }
+
     // The renames of `user`'s MCP servers the instance keeps for chats running
     // from before them (`mcp_renamed/USER/WAS`): each name a server had, and
     // the one it was renamed to.
@@ -3362,8 +3426,11 @@ impl Store {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])
-        let components = "weft_component/{user}/"
-        _ = try self.db.execute(String("DELETE FROM meta WHERE substr(key, 1, ?) = ?"), [Value.Int(i64.wrap(u64(components.len()))), t(components.copy())])
+        for kind in ["weft_component", "shop_installed"] {
+            let prefix = "{kind}/{user}/"
+            _ = try self.db.execute(String("DELETE FROM meta WHERE substr(key, 1, ?) = ?"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())])
+        }
+        for kind in ["shop_key", "shop_author"] { try self.delete_meta("{kind}/{user}") }
         _ = try self.db.execute(String("DELETE FROM users WHERE id = ?"), [t(user)])
     }
 

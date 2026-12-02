@@ -1,0 +1,545 @@
+module server.shop
+
+// The component shop from the instance's side (docs/weft-spec.md, "The
+// component shop"; shop/README.md, its API): what it asks the shop, on a
+// thread of its own since an answer can take seconds and the instance's loop
+// never waits; how an installed package is checked and kept; what a
+// takedown leaves in a view; and a package made from a person's saved
+// components, to publish.
+//
+// An installed package is the person's, for every agent of theirs. It's kept
+// as its entry: `{name, version, sha256, author_key, caps, can_do,
+// components, sources, at}`, `sources` its components as a view's build takes
+// them (package.sources), and `removed` once the shop has taken it down.
+import std.bytes.{base64}
+import std.crypto.{Ed25519Key}
+import std.http.{Header, request}
+import std.json.{Json, parse}
+import std.thread.{Task}
+import std.url
+import shared.obj.{Obj, at, str_at}
+import shared.weft.package
+import shared.weft.package.{Caps, Example, Manifest, Package}
+import server.views
+
+pub const SHOP: str = "https://shop.loom.rip"
+// How often the instance reads the shop's takedown list and looks for updates.
+pub const CHECK_MS: i64 = 86400000
+// How long a link code is waited on, and how often the shop is asked about it.
+pub const LINK_MS: i64 = 900000
+pub const LINK_POLL_MS: i64 = 2000
+const WAIT_MS: u32 = 30000
+const MOST: usize = 8000000
+
+// --- Asking the shop ---
+
+pub struct Job {
+    pub key: String    // what the answer goes to
+    pub method: String
+    pub url: String
+    pub headers: List<Header>
+    pub body: List<u8>
+}
+
+pub struct Done {
+    pub key: String
+    pub status: u32    // the shop's, or 0 when it didn't answer
+    pub body: List<u8>
+    pub error: String    // why there's no answer, or ""
+}
+
+impl Done {
+    // Its body as JSON, or null.
+    pub fn json(self) -> Json {
+        return match parse(String.from_utf8(self.body.copy()) ?? String()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+    }
+
+    // Why it isn't what was asked for, as the person reads it: "" when it is.
+    pub fn failed(self) -> String {
+        if self.error.len() > 0 { return "The shop couldn't be reached: {self.error}." }
+        if self.status >= 200 and self.status < 300 { return String() }
+        let j = self.json()
+        if let m = str_at(at(j, "error"), "message") { return m }
+        return "The shop answered {self.status}."
+    }
+}
+
+struct Worker {
+    jobs: Receiver<Job>
+    done: Sender<Done>
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        while let job = w.jobs.wait() {
+            w.done.send(ask(job))
+        }
+    }
+}
+
+pub fn start() -> (Sender<Job>, Receiver<Done>) {
+    let jobs = Receiver<Job>()
+    let to = jobs.sender()
+    let done = Receiver<Done>()
+    _ = unsafe { Thread.spawn(Worker { jobs: jobs, done: done.sender() }) }
+    return (to, done)
+}
+
+fn ask(job: Job) -> Done {
+    var headers = job.headers.copy()
+    headers.push(Header { name: String("User-Agent"), value: String("loom") })
+    var req = request(job.method.copy(), job.url.copy(), headers, job.body.copy(), WAIT_MS, MOST)
+    return match req.wait() {
+        ok(r) => Done { key: job.key.copy(), status: r.status, body: r.body.copy(), error: String() },
+        err(e) => Done { key: job.key.copy(), status: 0, body: List<u8>(), error: "{e}" },
+    }
+}
+
+fn enc(text: String) -> String {
+    return url.encode(text, safe: "")
+}
+
+fn json_headers() -> List<Header> {
+    return [Header { name: String("Accept"), value: String("application/json") }, Header { name: String("Content-Type"), value: String("application/json") }]
+}
+
+pub fn get_job(key: String, address: String) -> Job {
+    return Job { key: key.copy(), method: String("GET"), url: address.copy(), headers: [Header { name: String("Accept"), value: String("application/json") }], body: List<u8>() }
+}
+
+pub fn post_job(key: String, address: String, body: Json) -> Job {
+    return Job { key: key.copy(), method: String("POST"), url: address.copy(), headers: json_headers(), body: "{body}".to_bytes() }
+}
+
+pub fn search_url(base: String, query: String, category: String, newest: bool, offset: i64) -> String {
+    var u = "{base}/api/packages?q={enc(query)}&category={enc(category)}&offset={offset}"
+    if newest { u = "{u}&sort=new" }
+    return u
+}
+
+// A package's name as its address: `author/name`, each part as it is, since
+// both are only lowercase letters, digits and hyphens.
+pub fn package_url(base: String, name: String) -> String {
+    return "{base}/api/packages/{name}"
+}
+
+pub fn version_url(base: String, name: String, version: String) -> String {
+    return "{base}/api/packages/{name}/{enc(version)}"
+}
+
+// Where a version's pictures are, as package.sources takes it.
+pub fn files_base(base: String, name: String, version: String) -> String {
+    return "{version_url(base, name, version)}/files"
+}
+
+// Publishes `archive` with the person's key.
+pub fn publish_job(key: String, base: String, k: Ed25519Key, name: String, version: String, archive: List<u8>) -> Job {
+    let sig = package.sign(k.copy(), name, version, archive.copy())
+    return Job { key: key.copy(), method: String("POST"), url: "{base}/api/publish", headers: [Header { name: String("X-Loom-Key"), value: package.key_text(k.public_key()) }, Header { name: String("X-Loom-Signature"), value: sig }, Header { name: String("Content-Type"), value: String("application/zstd") }], body: archive.copy() }
+}
+
+// Asks the shop for a code that links the person's key to their account.
+pub fn link_job(key: String, base: String, k: Ed25519Key, label: String) -> Job {
+    return post_job(key, "{base}/api/link", Obj.new().s("key", package.key_text(k.public_key())).s("label", label).done())
+}
+
+pub fn link_state_job(key: String, base: String, k: Ed25519Key, code: String) -> Job {
+    return get_job(key, "{base}/api/link/{enc(code)}?key={enc(package.key_text(k.public_key()))}")
+}
+
+pub fn unlink_job(key: String, base: String, k: Ed25519Key, now: i64) -> Job {
+    let pub_key = package.key_text(k.public_key())
+    let sig = base64(k.sign("loom-shop-unlink/1\n{pub_key}\n{now}\n".to_bytes()))
+    return Job { key: key.copy(), method: String("POST"), url: "{base}/api/unlink", headers: [Header { name: String("X-Loom-Key"), value: pub_key }, Header { name: String("X-Loom-At"), value: "{now}" }, Header { name: String("X-Loom-Signature"), value: sig }], body: List<u8>() }
+}
+
+// --- Installing ---
+
+// The entry an installed version is kept as, once its archive is checked
+// against what the shop said of it (`info`, GET …/VERSION) and both its
+// signatures against the shop keys loom trusts. Its pictures are the shop's.
+pub fn installed(info: Json, archive: List<u8>, keys: List<String>, base: String, now: i64) -> Json ! Error {
+    let name = str_at(info.copy(), "name") ?? String()
+    let version = str_at(info.copy(), "version") ?? String()
+    if not package.name_ok(name.copy()) or package.version_of(version.copy()) == none { fail "the shop's answer has no package's name and version" }
+    let sha = package.digest(archive.copy())
+    if str_at(info.copy(), "sha256") != some(sha.copy()) { fail "{name} {version} isn't the archive the shop said it was" }
+    let author_key = str_at(info.copy(), "author_key") ?? String()
+    if not package.trusted(keys, name.copy(), version.copy(), archive.copy(), author_key.copy(), str_at(info.copy(), "author_sig") ?? String(), str_at(info.copy(), "shop_sig") ?? String()) { fail "{name} {version} isn't signed by its author and the shop" }
+    let p = try package.unpack(archive)
+    if p.manifest.name != name or p.manifest.version != version { fail "{name} {version}'s archive says it's {p.manifest.name} {p.manifest.version}" }
+    var names = List<Json>()
+    for c in p.manifest.components.copy() { names.push(Json.Str(c.copy())) }
+    var can = List<Json>()
+    for c in package.can_do(p.manifest.caps.copy()) { can.push(Json.Str(c.copy())) }
+    return Obj.new().s("name", name.copy()).s("version", version.copy()).s("sha256", sha).s("author_key", author_key).s("description", p.manifest.description.copy()).j("caps", package.caps_json(p.manifest.caps.copy())).j("can_do", Json.Array(can)).j("components", Json.Array(names)).j("sources", package.sources(p, files_base(base, name, version))).i("at", now).done()
+}
+
+// What a view's build takes of the person's installed packages: each
+// component by its name. A component of their own by the same name is theirs.
+pub fn sources_of(entries: List<Json>, theirs: Json) -> Json {
+    var o = Obj.new()
+    for e in entries {
+        if let Json.Object(m) = at(e, "sources") {
+            for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+        }
+    }
+    if let Json.Object(m) = theirs {
+        for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+    }
+    if o.m.len() == 0 { return Json.Null }
+    return o.done()
+}
+
+// A taken-down package's components: each says it was removed where it was,
+// taking the props it took, so the views that use it still build.
+pub fn removed(entry: Json) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = at(entry.copy(), "sources") {
+        for (name, v) in m {
+            let source = str_at(v.copy(), "source") ?? String()
+            let (head, _) = source.split_once(">") ?? ("<component name=\"{name}\"", String())
+            let stand_in = "{head}><text class=\"text-sm text-ink-3\">This component was removed</text></component>"
+            o.m.insert(name.copy(), Obj.new().s("source", stand_in).s("package", str_at(v.copy(), "package") ?? String()).j("actions", Json.Array(List<Json>())).s("data", String("none")).b("logic", false).done())
+        }
+    }
+    var out = Obj.new()
+    if let Json.Object(m) = entry {
+        out.m = m.copy()
+    }
+    return out.j("sources", o.done()).b("removed", true).done()
+}
+
+// Whether the shop's takedown list (`list`, the JSON text of each `{name,
+// version}`, `*` for a whole package) has this installed version.
+pub fn taken_down(list: Json, name: String, version: String) -> bool {
+    if let Json.Array(xs) = list {
+        for x in xs {
+            if str_at(x.copy(), "name") == some(name.copy()) {
+                let v = str_at(x, "version") ?? String()
+                if v == "*" or v == version { return true }
+            }
+        }
+    }
+    return false
+}
+
+// Whether `newer`, the shop's latest of a package, is an update to take by
+// itself: the same major version, newer, asking for nothing more.
+pub fn takes_by_itself(had: Json, newer: String, newer_caps: Caps) -> bool {
+    let version = str_at(had.copy(), "version") ?? String()
+    if package.compare(newer.copy(), version.copy()) <= 0 { return false }
+    if package.major_of(newer) != package.major_of(version) { return false }
+    return package.more(newer_caps, package.caps_of(at(had, "caps"))).len() == 0
+}
+
+// --- Publishing ---
+
+// What a person fills in to publish: the package's short name, its version,
+// licence, description and categories, and its examples, each `{name, source}`.
+pub struct Fields {
+    pub name: String
+    pub version: String
+    pub license: String
+    pub description: String
+    pub categories: List<String>
+    pub examples: List<(String, String)>
+}
+
+// The strings in a JSON list.
+pub fn words(j: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(xs) = j {
+        for x in xs {
+            if let s = x.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+// --- What agents read ---
+
+// One package as search_components lists it.
+pub fn line(pkg: Json, have: Map<String, String>) -> String {
+    let name = str_at(pkg.copy(), "name") ?? String()
+    var s = "{name} {str_at(pkg.copy(), "version") ?? String()}: {str_at(pkg.copy(), "description") ?? String()} ({words(at(pkg.copy(), "can_do")).join("; ")})"
+    if let v = have.find(name) {
+        s = if v.len() > 0 { "{s}, installed ({v})" } else { "{s}, taken down" }
+    }
+    return s
+}
+
+// A package as read_component gives it: what it is, what it can do, its
+// docs, each of its components' source, and its examples.
+pub fn read(pkg: Json) -> String {
+    let name = str_at(pkg.copy(), "name") ?? String()
+    let verified = if (at(pkg.copy(), "verified")).as_bool() ?? false { ", verified" } else { "" }
+    var s = "{name} {str_at(pkg.copy(), "version") ?? String()}, by {str_at(pkg.copy(), "author") ?? String()}{verified}: {str_at(pkg.copy(), "description") ?? String()}\nCan do: {words(at(pkg.copy(), "can_do")).join("; ")}\nLicence: {str_at(pkg.copy(), "license") ?? String()}"
+    let readme = str_at(pkg.copy(), "readme") ?? String()
+    if readme.trim().len() > 0 { s = "{s}\n\n{readme.trim()}" }
+    let comps = words(at(pkg.copy(), "components"))
+    s = "{s}\n\nIts components:"
+    let sources = at(pkg.copy(), "sources")
+    for c in comps {
+        let one = sources.get(c.copy()) ?? Json.Null
+        s = "{s}\n\n{str_at(one, "source") ?? String()}"
+    }
+    let examples = at(pkg, "examples")
+    if let Json.Array(xs) = examples {
+        s = "{s}\n\nIts examples:"
+        for e in xs { s = "{s}\n\n{str_at(e.copy(), "name") ?? String()}:\n{str_at(e, "source") ?? String()}" }
+    }
+    return "{s}\n\ninstall_component installs it for your person."
+}
+
+// A version's archive, counted as an install.
+pub fn archive_job(key: String, base: String, name: String, version: String) -> Job {
+    return Job { key: key.copy(), method: String("GET"), url: "{version_url(base, name, version)}/archive?install=1", headers: List<Header>(), body: List<u8>() }
+}
+
+pub fn fields_of(args: Json) -> Fields {
+    var examples = List<(String, String)>()
+    if let Json.Array(xs) = at(args.copy(), "examples") {
+        for x in xs {
+            let source = str_at(x.copy(), "source") ?? String()
+            if source.trim().len() > 0 { examples.push((str_at(x, "name") ?? String("Example"), source)) }
+        }
+    }
+    let short = (str_at(args.copy(), "name") ?? String()).trim().to_lower_root()
+    let (_, after) = short.split_once("/") ?? (String(), short.copy())
+    return Fields { name: after, version: (str_at(args.copy(), "version") ?? String("1.0.0")).trim().copy(), license: (str_at(args.copy(), "license") ?? String("MIT")).trim().copy(), description: (str_at(args.copy(), "description") ?? String()).trim().copy(), categories: words(at(args.copy(), "categories")), examples: examples }
+}
+
+// A file's name for an example: its name in lowercase letters, digits and hyphens.
+fn file_name(text: String, n: usize) -> String {
+    var out = List<u8>()
+    for b in text.to_lower_root().to_bytes() {
+        if (b >= b'a' and b <= b'z') or (b >= b'0' and b <= b'9') {
+            out.push(b)
+        } else if out.len() > 0 and out[out.len() - 1] != b'-' {
+            out.push(b'-')
+        }
+    }
+    var s = String.from_utf8(out) ?? String()
+    while s.ends_with("-") { s = s.trim_suffix("-").copy() }
+    if s.len() == 0 { s = "example-{n}" }
+    return s
+}
+
+// A use of the component in `source` that gives each prop it needs a value:
+// its name, so an example made for it shows where each goes.
+fn used(name: String, source: String) -> String {
+    let (head, _) = source.split_once(">") ?? (source.copy(), String())
+    var attrs = String()
+    if let (_, after) = head.split_once("props=\"") {
+        let (list, _) = after.split_once("\"") ?? (after.copy(), String())
+        for p in list.split_whitespace() {
+            if p.ends_with("?") or p.contains("=") { continue }
+            attrs = "{attrs} {p}=\"{p}\""
+        }
+    }
+    return "<{name}{attrs} />"
+}
+
+// The package `author` publishes from their saved components `picked`
+// (`saved` is every one of theirs, by name, as the store keeps them), with an
+// example of each when none is given. Its capabilities are what its
+// components are found to do, so it never says less than it does; check
+// says what's wrong with it, if anything.
+pub fn made(author: String, saved: List<(String, Json)>, picked: List<String>, f: Fields) -> Package ! Error {
+    if f.name.len() == 0 { fail "Give the package a name: lowercase letters, digits and hyphens." }
+    let name = "{author}/{f.name.trim().to_lower_root()}"
+    if not package.name_ok(name.copy()) { fail "{f.name} can't be a package's name: lowercase letters, digits and hyphens, 2 to 64." }
+    if picked.len() == 0 { fail "Pick the components it has." }
+    var files = List<(String, List<u8>)>()
+    var components = List<String>()
+    for want in picked {
+        var found = false
+        for (n, kept) in saved {
+            if n == want {
+                files.push(("components/{n}.weft", (str_at(kept.copy(), "source") ?? String()).to_bytes()))
+                components.push(n.copy())
+                found = true
+            }
+        }
+        if not found { fail "{want} isn't one of your saved components." }
+    }
+    var examples = List<Example>()
+    var given = f.examples.copy()
+    if given.len() == 0 {
+        for c in components {
+            var src = String()
+            for (n, kept) in saved {
+                if n == c { src = str_at(kept.copy(), "source") ?? String() }
+            }
+            given.push((c.copy(), "<view title=\"{c}\">\n{used(c.copy(), src)}\n</view>"))
+        }
+    }
+    var taken = List<String>()
+    var n: usize = 0
+    for (ex_name, source) in given {
+        n += 1
+        var file = file_name(ex_name.copy(), n)
+        if taken.contains(file.copy()) { file = "{file}-{n}" }
+        taken.push(file.copy())
+        files.push(("examples/{file}.weft", source.to_bytes()))
+        examples.push(Example { name: ex_name.copy(), file: "examples/{file}.weft" })
+    }
+    var m = Manifest { name: name, version: f.version.copy(), license: f.license.copy(), description: f.description.copy(), categories: f.categories.copy(), components: components, requires: [(String("weft"), String(package.WEFT))], caps: package.nothing(), examples: examples }
+    // First as it is, to find what it does; then saying so.
+    var all: List<(String, List<u8>)> = [(String("weft.toml"), package.write_manifest(m.copy()).to_bytes())]
+    for f2 in files.copy() { all.push(f2.copy()) }
+    let first = try package.from_files(all)
+    let found = package.check(first, Json.Null, String()).found
+    m.caps = found
+    var out: List<(String, List<u8>)> = [(String("weft.toml"), package.write_manifest(m).to_bytes())]
+    for f3 in files { out.push(f3.copy()) }
+    return try package.from_files(out)
+}
+
+// What a package to publish is, as its card and the Publish… popup show it.
+pub fn summary(p: Package, problems: List<String>) -> Json {
+    let m = p.manifest.copy()
+    var comps = List<Json>()
+    for c in m.components.copy() { comps.push(Json.Str(c.copy())) }
+    var cats = List<Json>()
+    for c in m.categories.copy() { cats.push(Json.Str(c.copy())) }
+    var can = List<Json>()
+    for c in package.can_do(m.caps.copy()) { can.push(Json.Str(c.copy())) }
+    var exs = List<Json>()
+    for e in m.examples.copy() { exs.push(Obj.new().s("name", e.name.copy()).s("source", p.text(e.file.copy()) ?? String()).done()) }
+    var probs = List<Json>()
+    for x in problems { probs.push(Json.Str(x.copy())) }
+    return Obj.new().s("name", m.name.copy()).s("version", m.version.copy()).s("license", m.license.copy()).s("description", m.description.copy()).j("categories", Json.Array(cats)).j("components", Json.Array(comps)).j("caps", package.caps_json(m.caps.copy())).j("can_do", Json.Array(can)).j("examples", Json.Array(exs)).j("problems", Json.Array(probs)).done()
+}
+
+
+// A view of a package's example, built with its components (and those of the
+// packages it requires) as the shop gives them: null where it doesn't build.
+pub fn view_of(sources: Json, source: String) -> Json {
+    let m = views.made(Obj.new().s("source", source).done(), String("shop-preview"), 0, sources)
+    return m.view
+}
+
+// A package as the apps get it from a search or its page: the shop's summary
+// with its first example drawn (`preview.view`), without its components'
+// sources, and `installed`, the version the person has ("" for none).
+pub fn listed(pkg: Json, have: Map<String, String>) -> Json {
+    let preview = at(pkg.copy(), "preview")
+    let view = view_of(at(pkg.copy(), "sources"), str_at(preview.copy(), "source") ?? String())
+    let name = str_at(pkg.copy(), "name") ?? String()
+    var had = String()
+    if let v = have.find(name) { had = v.copy() }
+    var o = Obj.new()
+    if let Json.Object(m) = pkg {
+        for (k, v) in m {
+            if k != "sources" { o.m.insert(k.copy(), v.copy()) }
+        }
+    }
+    var p = Obj.new()
+    if let Json.Object(m) = preview {
+        p.m = m.copy()
+    }
+    return o.j("preview", p.j("view", view).done()).s("installed", had).done()
+}
+
+// JSON text as JSON, or null.
+pub fn parsed(text: String) -> Json {
+    return match parse(text) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+// --- Cards ---
+
+// The card install_component puts in the agent's reply when a package does
+// more than draw: the package, its first example drawn (`preview`, a view),
+// what it can do, and Install or Not now (`shop.install_answer`). `state` is
+// `asking`, `installing`, `installed`, `failed` or `declined`.
+pub fn install_card(call: String, pkg: Json, preview: Json, state: str, said: String) -> Json {
+    let name = str_at(pkg.copy(), "name") ?? String()
+    return Obj.new().s("id", "shop_install_{call}").s("type", String("shop_install")).s("title", "Install {name}").s("call", call).s("name", name).s("version", str_at(pkg.copy(), "version") ?? String()).s("description", str_at(pkg.copy(), "description") ?? String()).s("author", str_at(pkg.copy(), "author") ?? String()).b("verified", (at(pkg.copy(), "verified")).as_bool() ?? false).j("can_do", at(pkg.copy(), "can_do")).j("components", at(pkg, "components")).j("preview", preview).s("state", String(state)).s("said", said).done()
+}
+
+// The card publish_component puts in the agent's reply: the package as it
+// will be (`summary`), its first two examples drawn (`previews`), and Edit…
+// or Publish (`shop.publish_answer`). `state` is `asking`, `publishing`,
+// `published` (live), `review` (waiting for the shop's review), `failed` or
+// `declined`.
+pub fn publish_card(call: String, sum: Json, previews: List<Json>, state: str, said: String) -> Json {
+    let name = str_at(sum.copy(), "name") ?? String()
+    return Obj.new().s("id", "shop_publish_{call}").s("type", String("shop_publish")).s("title", "Publish {name}").s("call", call).j("package", sum).j("previews", Json.Array(previews.copy())).s("state", String(state)).s("said", said).done()
+}
+
+// --- Tests ---
+
+const BUDGET: str = #"
+<component name="Budget" props="month">
+<col class="gap-2 p-4 rounded-card bg-raised"><text class="font-semibold">{month}</text></col>
+</component>
+"#
+
+const POLL: str = #"
+<component name="Poll" props="q">
+<col><text>{q}</text><button action="reply" text="Yes">Yes</button></col>
+</component>
+"#
+
+@test
+fn a_package_is_made_from_saved_components_and_says_what_it_does() {
+    let saved: List<(String, Json)> = [(String("Budget"), Obj.new().s("source", String(BUDGET).trim().copy()).done()), (String("Poll"), Obj.new().s("source", String(POLL).trim().copy()).done())]
+    let f = Fields { name: String("Cards"), version: String("1.0.0"), license: String("MIT"), description: String("Two cards"), categories: [String("finance")], examples: List<(String, String)>() }
+    let p = match made(String("acme"), saved.copy(), [String("Budget"), String("Poll")], f.copy()) {
+        ok(x) => x,
+        err(e) => panic("{e}"),
+    }
+    assert(p.manifest.name == "acme/cards" and p.manifest.components.len() == 2 and p.manifest.examples.len() == 2)
+    assert(p.manifest.caps.actions == [String("reply")])
+    let r = package.check(p.copy(), Json.Null, String())
+    if r.problems.len() > 0 { panic("{r.problems}") }
+    assert(match made(String("acme"), saved, [String("Nope")], f) { ok(_) => false, err(_) => true })
+}
+
+@test
+fn an_install_is_checked_against_both_signatures() {
+    let author = Ed25519Key.generate()
+    let shop = Ed25519Key.generate()
+    let saved: List<(String, Json)> = [(String("Budget"), Obj.new().s("source", String(BUDGET).trim().copy()).done())]
+    let p = match made(String("acme"), saved, [String("Budget")], Fields { name: String("cards"), version: String("1.0.0"), license: String("MIT"), description: String("Cards"), categories: List<String>(), examples: List<(String, String)>() }) {
+        ok(x) => x,
+        err(e) => panic("{e}"),
+    }
+    let archive = package.pack(p)
+    let author_key = package.key_text(author.public_key())
+    let info = Obj.new().s("name", String("acme/cards")).s("version", String("1.0.0")).s("sha256", package.digest(archive.copy())).s("author_key", author_key.copy()).s("author_sig", package.sign(author.copy(), String("acme/cards"), String("1.0.0"), archive.copy())).s("shop_sig", package.countersign(shop.copy(), String("acme/cards"), String("1.0.0"), archive.copy(), author_key)).done()
+    let keys: List<String> = [package.key_text(shop.public_key())]
+    let e = installed(info.copy(), archive.copy(), keys.copy(), String("https://shop.example"), 1)!
+    assert(str_at(e.copy(), "version") == some(String("1.0.0")) and "{at(e.copy(), "sources")}".contains("\"package\":\"acme/cards\""))
+    assert(match installed(info.copy(), archive.copy(), [package.key_text(author.public_key())], String(), 1) { ok(_) => false, err(_) => true })
+    var other = archive.copy()
+    other.push(0)
+    assert(match installed(info, other, keys, String(), 1) { ok(_) => false, err(_) => true })
+    let gone = removed(e)
+    assert(bool_of(gone.copy(), "removed") and "{at(gone, "sources")}".contains("This component was removed"))
+}
+
+fn bool_of(j: Json, key: str) -> bool {
+    return (j.get(String(key)) ?? Json.Null).as_bool() ?? false
+}
+
+@test
+fn updates_take_only_what_asks_for_nothing_more() {
+    let had = Obj.new().s("version", String("1.2.0")).j("caps", package.caps_json(package.nothing())).done()
+    assert(takes_by_itself(had.copy(), String("1.3.0"), package.nothing()))
+    assert(not takes_by_itself(had.copy(), String("2.0.0"), package.nothing()))
+    assert(not takes_by_itself(had.copy(), String("1.1.0"), package.nothing()))
+    var more_caps = package.nothing()
+    more_caps.data = String("read")
+    assert(not takes_by_itself(had, String("1.3.0"), more_caps))
+    let list = Json.Array([Obj.new().s("name", String("acme/cards")).s("version", String("*")).done()])
+    assert(taken_down(list.copy(), String("acme/cards"), String("1.0.0")) and not taken_down(list, String("acme/other"), String("1.0.0")))
+}

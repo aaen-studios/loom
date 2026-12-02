@@ -102,17 +102,21 @@ fn fenced(source: String) -> String {
 // A saved component as weft_guide shows it.
 fn saved_part(name: String, kept: Json) -> String {
     let src = str_at(kept.copy(), "source") ?? String()
-    var out = "### {name}\n\n{fenced(src)}"
+    // An installed package's component says which package it's from.
+    let from = str_at(kept.copy(), "package") ?? String()
+    var out = if from.len() > 0 { "### {name}, from {from} in the shop\n\n{fenced(src)}" } else { "### {name}\n\n{fenced(src)}" }
     if let prev = str_at(kept, "previous") { out.push_str("\n\nThe one before it, which save_component with name \"{name}\" and undo true puts back:\n\n{fenced(prev)}") }
     return out
 }
 
 fn saved_list(saved: List<(String, Json)>) -> String {
-    if saved.len() == 0 { return String("None yet: save_component keeps one for every agent of your person's.") }
+    let shop = "The component shop has more, made by other people: search_components finds them, and install_component installs one for your person."
+    if saved.len() == 0 { return "None yet: save_component keeps one for every agent of your person's. {shop}" }
     var out = List<String>()
     for (name, kept) in saved {
         out.push(saved_part(name.copy(), kept.copy()))
     }
+    out.push(String(shop))
     return out.join("\n\n")
 }
 
