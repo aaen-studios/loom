@@ -180,6 +180,8 @@ struct TableView: View {
                 cells(scrolls: false)
                 ScrollView(.horizontal, showsIndicators: false) { cells(scrolls: true) }
                     .noEdgeEffect()
+                    // The frame clips it, with its corners.
+                    .scrollClipDisabled()
                     // `-tableEnd` at launch starts each one scrolled to its end, for screenshots.
                     .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-tableEnd") ? .trailing : .leading)
             }
