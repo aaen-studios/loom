@@ -260,8 +260,12 @@ fn main() ! Error {
     let remade = try rig3.sh(String("cat ~/notes/hi.txt; echo; ls ~/loom; echo \"reports: $(ls \"$HOME/.config/mozilla/firefox/Crash Reports/pending\" 2>/dev/null | wc -l)\"; test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
     try check_said(remade.contains("made again from loom's image") and remade.contains("hi\n") and remade.contains("agent-note.odt"), "one made by an older loom is made again as it wakes, with its home as it was:\n{remade}")
     try check_said(remade.contains("reports: 0") and remade.contains("namespaces on"), "with the crash reports from before cleared, and Firefox's sandbox whole again:\n{remade}")
-    let caps = try rt.command().args([String("container"), String("inspect"), String("--format"), String(#"{{.HostConfig.CapAdd}} {{index .Config.Labels "loom.computer.options"}}"#), box.copy()]).output()
-    try check_said(caps.text().contains("SYS_CHROOT") and caps.text().contains(computer.options_tag(rt.kind.copy(), rt.oci.copy(), rt.host.copy())), "made with SYS_CHROOT and labelled with its options: {caps.text().trim()}")
+    // SYS_CHROOT is bit 18 of the computer's bounding set. Podman's inspect
+    // leaves out of CapAdd what's among its own defaults, SYS_CHROOT too, so the
+    // computer's own set is read.
+    let chroot = try rig3.sh(String("b=$(awk '/^CapBnd/ \{print $2\}' /proc/self/status); [ $(( 0x$b >> 18 & 1 )) = 1 ] && echo 'chroot: yes' || echo \"chroot: no ($b)\""), 60)
+    let label = try rt.command().args([String("container"), String("inspect"), String("--format"), String(#"{{index .Config.Labels "loom.computer.options"}}"#), box.copy()]).output()
+    try check_said(chroot.contains("chroot: yes") and label.text().contains(computer.options_tag(rt.kind.copy(), rt.oci.copy(), rt.host.copy())), "made with SYS_CHROOT and labelled with its options: {chroot.trim()} {label.text().trim()}")
     rig3.to.send(In.Stop)
     try rig3.until_state("stopped")
     thread3.join()
