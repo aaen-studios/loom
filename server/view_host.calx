@@ -1,0 +1,505 @@
+module server.view_host
+
+// Views' logic (PLAN.md, "Weft"; docs/weft-spec.md, "Logic"): one Deno for the
+// instance's views, started on first need, each view a Worker of its own with
+// no permissions. Its JavaScript is here, as Code Mode's prelude is, written
+// to a file in the instance's data when the host starts.
+//
+// The instance and the host talk in lines of JSON, each naming a view by its
+// key. The instance sends `start` (`url`, the script as a data: URL of TSX;
+// `state`, or null for the script's own; `data`, `props`, `names`, the
+// components a script draws by name; `watched`), `event` (`handler`, `value`,
+// `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`) and `stop`.
+// The host sends `tree` (`tree`, the elements View() gave; `state`; `id`, the
+// event's, 0 for the first, or null for a timer's), `log` (`text`), `act`
+// (`id`, `action`, `value`, `press`: whether it came from the person's press),
+// `error` (`error`: the script didn't start, or a Worker failed), `stopped`
+// (`why`: a view it stopped, past a limit) and `restart` (it's ending, since a
+// Worker stopped mid-loop keeps its thread; the instance starts it again).
+import std.bytes
+import std.env
+import std.fs
+import std.json.{Json, parse}
+import std.net.{Waker}
+import std.process.{Child, Command, Stdio}
+import shared.obj.{Obj, at, int_at, str_at}
+
+// The limits on a view's logic (docs/weft-spec.md, "Limits").
+pub const MEMORY_MB: str = "32"
+pub const EVENTS_A_SECOND: usize = 30
+// A Worker no one has on screen stops this long after the last looked away.
+pub const IDLE_MS: i64 = 60000
+// A changed view's message is kept at most this often, its changes sent at
+// most ten a second, and its pictures for older apps taken at most this often.
+pub const KEEP_MS: i64 = 1000
+pub const SEND_MS: i64 = 100
+pub const SHOT_MS: i64 = 5000
+// The lines of a view's log kept.
+pub const LOG_MOST: usize = 50
+// reply and agent, from a view, at most once a second.
+pub const ACT_MS: i64 = 1000
+
+// Before each script: JSX into Weft's elements, by the Worker's own functions.
+const PRAGMA: str = "/** @jsxRuntime classic @jsx __weft_h @jsxFrag __weft_fragment */ "
+
+pub const HOST: str = ##"
+const enc = new TextEncoder();
+function send(m) {
+  const b = enc.encode(JSON.stringify(m) + "\n");
+  let o = 0;
+  while (o < b.length) o += Deno.stdout.writeSync(b.subarray(o));
+}
+const LIMIT_MS = 100;
+const START_MS = 3000;
+const views = new Map();
+
+// What runs in each view's Worker, before its script.
+function view() {
+  const post = (m) => self.postMessage(m);
+  const show = (v) => {
+    if (typeof v === "string") return v;
+    if (v instanceof Error) return String(v.stack || v);
+    try { const s = JSON.stringify(v); return s === undefined ? String(v) : s; } catch { return String(v); }
+  };
+  const log = (...xs) => post({ t: "log", text: xs.map(show).join(" ") });
+  for (const k of ["log", "info", "debug", "warn", "error", "trace", "dir", "table"]) console[k] = log;
+  // What a Worker has that a view doesn't: the network, storage, other Workers, Deno.
+  for (const k of ["fetch", "WebSocket", "WebSocketStream", "EventSource", "XMLHttpRequest", "Request", "Response", "Headers", "BroadcastChannel", "Worker", "importScripts", "caches", "localStorage", "sessionStorage", "indexedDB", "navigator", "Deno", "close"]) {
+    try { Object.defineProperty(globalThis, k, { value: undefined, writable: false, configurable: false }); } catch { try { delete globalThis[k]; } catch {} }
+  }
+  const realSetTimeout = setTimeout, realSetInterval = setInterval, realClearTimeout = clearTimeout, realClearInterval = clearInterval;
+  let watched = false;
+  let mod = null;
+  let handlers = new Map();
+  let nextHandler = 0;
+  let last = "";
+  let pressing = false;
+  let stopped = false;
+  let ready = Promise.resolve();
+  const timers = new Map();
+  const waitingTimeouts = [];
+  let nextTimer = 0;
+  const acts = new Map();
+  let nextAct = 0;
+
+  // JSX as Weft's elements, {el, a, k}, with each function a handler {"$h": id}.
+  const Fragment = Symbol("fragment");
+  function kidsOf(list, out) {
+    for (const k of list) {
+      if (k === null || k === undefined || typeof k === "boolean" || k === "") continue;
+      if (Array.isArray(k)) kidsOf(k, out);
+      else if (typeof k === "object" && (typeof k.el === "string" || typeof k.text === "string")) out.push(k);
+      else out.push({ text: String(k) });
+    }
+    return out;
+  }
+  const unitless = /^(opacity|z-index|flex|flex-grow|flex-shrink|font-weight|line-height|order)$/;
+  function css(o) {
+    return Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== false).map(([k, v]) => {
+      const name = k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+      return name + ": " + (typeof v === "number" && !unitless.test(name) ? v + "px" : v);
+    }).join("; ");
+  }
+  function plain(v) {
+    if (v === undefined) return null;
+    try { return JSON.parse(JSON.stringify(v)); } catch { return String(v); }
+  }
+  function h(type, props, ...kids) {
+    const p = props || {};
+    if (type === Fragment) return kidsOf(kids, []);
+    if (typeof type === "function") return type({ ...p, children: kids.length === 1 ? kids[0] : kids });
+    const a = {};
+    for (const [k, v] of Object.entries(p)) {
+      if (k === "key" || k === "ref" || k === "children" || v === undefined) continue;
+      if (typeof v === "function") {
+        const id = "h" + nextHandler++;
+        handlers.set(id, { fn: v, press: k === "onClick" || k === "onPress" || k === "onSubmit" });
+        a[k] = { $h: id };
+      } else if (k === "style" && v && typeof v === "object") {
+        a[k] = css(v);
+      } else {
+        a[k] = plain(v);
+      }
+    }
+    return { el: String(type), a, k: kidsOf(kids, []) };
+  }
+  globalThis.__weft_h = h;
+  globalThis.__weft_fragment = Fragment;
+
+  const stateOf = () => (mod && mod.state && typeof mod.state === "object") ? mod.state : globalThis.state;
+  class Stop extends Error {}
+  // Draws the view, and sends it when it changed, or always for an event.
+  function draw(id) {
+    if (!mod || stopped) return;
+    handlers = new Map();
+    nextHandler = 0;
+    const View = mod.default;
+    if (typeof View !== "function") throw new Stop("its script has no export default function View()");
+    let tree;
+    try { tree = kidsOf([View(globalThis.props)], []); } catch (e) { throw new Stop("its View() threw: " + show(e)); }
+    const s = JSON.stringify(stateOf() ?? {}) ?? "{}";
+    if (s.length > 262144) throw new Stop("its state grew past 256 KB");
+    const text = JSON.stringify(tree) + "\n" + s;
+    if (id === undefined && text === last) return;
+    last = text;
+    post({ t: "tree", tree, state: JSON.parse(s), id: id ?? null });
+  }
+  function stop(why) {
+    stopped = true;
+    for (const [, t] of timers) { realClearTimeout(t); realClearInterval(t); }
+    timers.clear();
+    post({ t: "stop", why });
+  }
+  // One go of the view's code: a handler, a timer or an act's answer, timed by
+  // the host from busy to idle, with the drawing after it.
+  function turn(fn, id, press) {
+    if (stopped) return;
+    post({ t: "busy" });
+    pressing = !!press;
+    try { fn(); } catch (e) {
+      if (e instanceof Stop) { stop(e.message); post({ t: "idle" }); return; }
+      log(show(e));
+    }
+    realSetTimeout(() => {
+      pressing = false;
+      try { draw(id); } catch (e) { stop(e instanceof Stop ? e.message : show(e)); }
+      post({ t: "idle" });
+    }, 0);
+  }
+  // Timers run only while someone has the view on screen, at most every 50 ms.
+  globalThis.setInterval = (fn, ms, ...args) => {
+    const id = ++nextTimer;
+    timers.set(id, realSetInterval(() => { if (watched) turn(() => fn(...args)); }, Math.max(50, Number(ms) || 0)));
+    return id;
+  };
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const id = ++nextTimer;
+    timers.set(id, realSetTimeout(() => {
+      timers.delete(id);
+      if (watched) turn(() => fn(...args)); else waitingTimeouts.push(() => fn(...args));
+    }, Math.max(50, Number(ms) || 0)));
+    return id;
+  };
+  globalThis.clearInterval = globalThis.clearTimeout = (id) => {
+    const t = timers.get(id);
+    if (t === undefined) return;
+    realClearTimeout(t);
+    realClearInterval(t);
+    timers.delete(id);
+  };
+  // One of the view's declared actions, answered by the instance.
+  globalThis.act = (action, value) => new Promise((resolve, reject) => {
+    const id = ++nextAct;
+    acts.set(id, { resolve, reject });
+    post({ t: "act", id, action: String(action), value: plain(value), press: pressing });
+  });
+  self.addEventListener("unhandledrejection", (e) => { e.preventDefault(); log(show(e.reason)); });
+
+  async function begin(m) {
+    watched = !!m.watched;
+    globalThis.data = Object.freeze(m.data ?? {});
+    globalThis.props = Object.freeze(m.props ?? {});
+    globalThis.state = m.state ?? {};
+    for (const n of m.names ?? []) if (!(n in globalThis)) globalThis[n] = n;
+    post({ t: "busy" });
+    try {
+      mod = await import(m.url);
+    } catch (err) {
+      stopped = true;
+      post({ t: "error", error: show(err) });
+      post({ t: "idle" });
+      return;
+    }
+    if (m.state && mod.state && typeof mod.state === "object") {
+      for (const k of Object.keys(mod.state)) delete mod.state[k];
+      Object.assign(mod.state, m.state);
+    }
+    try { draw(0); } catch (err) { stopped = true; post({ t: "error", error: err instanceof Stop ? err.message : show(err) }); }
+    post({ t: "idle" });
+  }
+  function take(m) {
+    if (m.t === "event") {
+      const hd = handlers.get(m.handler);
+      if (!hd) { log("there's no handler " + m.handler + " in what it draws now"); turn(() => {}, m.id); return; }
+      turn(() => hd.fn(m.value), m.id, hd.press);
+    } else if (m.t === "watch") {
+      watched = !!m.on;
+      if (watched) for (const f of waitingTimeouts.splice(0)) turn(f);
+    } else if (m.t === "acted") {
+      const a = acts.get(m.id);
+      if (!a) return;
+      acts.delete(m.id);
+      turn(() => { if (m.ok) a.resolve(m.value); else a.reject(new Error(m.error)); });
+    }
+  }
+  self.onmessage = (e) => {
+    const m = e.data;
+    if (m.t === "start") ready = begin(m);
+    else ready = ready.then(() => take(m));
+  };
+}
+const VIEW_URL = "data:application/javascript," + encodeURIComponent("(" + view.toString() + ")()");
+
+function stopView(key, why) {
+  const v = views.get(key);
+  if (!v) return;
+  views.delete(key);
+  v.w.terminate();
+  if (why) send({ t: "stopped", view: key, why });
+}
+
+function start(m) {
+  stopView(m.view);
+  const w = new Worker(VIEW_URL, { type: "module", deno: { permissions: "none" } });
+  const v = { w, since: Date.now(), limit: START_MS };
+  views.set(m.view, v);
+  w.onmessage = (e) => {
+    const d = e.data;
+    if (views.get(m.view) !== v) return;
+    if (d.t === "busy") { if (!v.since) v.since = Date.now(); return; }
+    if (d.t === "idle") { v.since = 0; v.limit = LIMIT_MS; return; }
+    if (d.t === "stop") { stopView(m.view, d.why); return; }
+    send({ ...d, view: m.view });
+  };
+  w.onerror = (e) => {
+    e.preventDefault();
+    if (views.get(m.view) !== v) return;
+    send({ t: "error", view: m.view, error: String(e.message) });
+    stopView(m.view, "it failed: " + e.message);
+  };
+  w.postMessage({ t: "start", url: m.url, state: m.state, data: m.data, props: m.props, names: m.names, watched: m.watched });
+}
+
+// A view whose code runs past its time is stopped. A Worker stopped in the
+// middle of a loop can keep its thread busy, so the host ends too, once it's
+// said so, and the instance starts it again for the views still wanted.
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, v] of views) {
+    if (v.since && now - v.since > v.limit) {
+      stopView(key, v.limit === START_MS ? "it took too long to start" : "it took too long");
+      send({ t: "restart" });
+      Deno.exit(0);
+    }
+  }
+}, 20);
+
+(async () => {
+  const dec = new TextDecoder();
+  let buf = "";
+  for await (const chunk of Deno.stdin.readable) {
+    buf += dec.decode(chunk, { stream: true });
+    let n;
+    while ((n = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, n);
+      buf = buf.slice(n + 1);
+      if (!line.trim()) continue;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.t === "start") start(m);
+      else if (m.t === "stop") stopView(m.view);
+      else { const v = views.get(m.view); if (v) v.w.postMessage(m); }
+    }
+  }
+  Deno.exit(0);
+})();
+"##
+
+// Starts the host in `folder`, the instance's own for views, with Deno's cache
+// in it. Deno is given no permission, and asked for none: it reads only the
+// host and the scripts it's given, and nothing from the network or npm. Each
+// isolate has MEMORY_MB of heap at most; a view past it ends the host, which
+// the instance hears as its end. Its output wakes the instance's loop.
+pub fn start(deno: String, folder: String, waker: Waker) -> Child ! Error {
+    try fs.make_dir_all(folder.copy())
+    let host = "{folder}/host.js"
+    try fs.write_text(host.copy(), String(HOST))
+    let args: List<String> = [String("run"), String("--quiet"), String("--no-prompt"), String("--no-remote"), String("--no-npm"), String("--no-config"), String("--no-lock"), String("--no-check"), String("--unstable-worker-options"), "--v8-flags=--max-old-space-size={MEMORY_MB}", host]
+    var c = Command.new(deno).args(args).dir(folder.copy()).env_clear().env(String("DENO_DIR"), "{folder}/deno").env(String("NO_COLOR"), String("1")).env(String("DENO_NO_UPDATE_CHECK"), String("1"))
+    // Windows's own folder, which programs there need to start.
+    for name in ["SystemRoot", "SYSTEMROOT", "TEMP", "TMP"] {
+        if let v = env.variable(String(name)) { c = c.env(String(name), v) }
+    }
+    let child = try c.stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group().ends_with_this().spawn()
+    child.wake_on(waker)
+    return child
+}
+
+// A script as its Worker imports it: TSX, as a data: URL, with the JSX pragma
+// on its first line so its lines stay its own.
+pub fn url(script: String) -> String {
+    return "data:text/tsx;base64,{bytes.base64("{PRAGMA}{script}".to_bytes())}"
+}
+
+fn line_of(o: own Obj) -> String {
+    return "{o.done()}\n"
+}
+
+// The line that starts `key`'s Worker with `script`.
+pub fn start_line(key: String, script: String, state: Json, data: Json, props: Json, names: List<String>, watched: bool) -> String {
+    var ns = List<Json>()
+    for n in names {
+        ns.push(Json.Str(n.copy()))
+    }
+    return line_of(Obj.new().s("t", String("start")).s("view", key).s("url", url(script)).j("state", state).j("data", data).j("props", props).j("names", Json.Array(ns)).b("watched", watched))
+}
+
+pub fn event_line(key: String, handler: String, value: Json, id: i64) -> String {
+    return line_of(Obj.new().s("t", String("event")).s("view", key).s("handler", handler).j("value", value).i("id", id))
+}
+
+pub fn watch_line(key: String, on: bool) -> String {
+    return line_of(Obj.new().s("t", String("watch")).s("view", key).b("on", on))
+}
+
+pub fn stop_line(key: String) -> String {
+    return line_of(Obj.new().s("t", String("stop")).s("view", key))
+}
+
+pub fn acted_line(key: String, id: i64, value: Json, error: String) -> String {
+    var o = Obj.new().s("t", String("acted")).s("view", key).i("id", id).b("ok", error.len() == 0)
+    o = if error.len() == 0 { o.j("value", value) } else { o.s("error", error) }
+    return line_of(o)
+}
+
+// What the host said, as a line: none for one that isn't JSON.
+pub fn read(text: String) -> Json? {
+    return match parse(text) {
+        ok(j) => some(j),
+        err(_) => none,
+    }
+}
+
+// What a script's failure says, as the agent reads it: its first line, and
+// where in the view's source it was, from the first place in the script Deno
+// names, `script_line` being the line its <script> starts on.
+pub fn said_of(text: String, script_line: i64) -> String {
+    let lines = text.lines()
+    var first = if lines.len() > 0 { lines[0].copy() } else { String() }
+    if first.starts_with("TypeError: SyntaxError: ") { first = first[11..].copy() }
+    first = first.replace(PRAGMA.trim(), "").trim().copy()
+    let mark = "data:text/tsx;base64,"
+    let k = text.find(mark) else return first
+    let rest = text[k + mark.len()..]
+    // The place is the two numbers after the encoded script, which has no colon.
+    let colon = rest.find(":") else return first
+    let place = rest[colon + 1..]
+    var digits = String()
+    for r in place.runes() {
+        if r >= '0' and r <= '9' { digits.push(r) } else { break }
+    }
+    let n = i64.parse(digits) ?? 0
+    if n <= 0 { return first }
+    return "line {n + script_line - 1}: {first}"
+}
+
+// The names a script can draw as components: each `<component name="…">` in
+// `sources` (loom's templates, the person's and the view's own).
+pub fn component_names(sources: List<String>) -> List<String> {
+    var out = List<String>()
+    let mark = "<component name=\""
+    for s in sources {
+        var rest = s.copy()
+        while let k = rest.find(mark) {
+            let after = rest[k + mark.len()..].copy()
+            let end = after.find("\"") ?? 0
+            let name = after[..end].copy()
+            if name.len() > 0 and not out.contains(name.copy()) { out.push(name) }
+            rest = after
+        }
+    }
+    return out
+}
+
+// A view kept by its Worker: who and where it is, and how it's going.
+pub struct Live {
+    pub key: String
+    pub user: String
+    pub agent: String
+    pub conversation: String
+    pub message: String
+    pub id: String
+    pub view: Json    // as it is now
+    pub running: bool    // its Worker is started
+    pub watchers: List<u32>    // the sessions that have it on screen
+    pub unwatched: i64    // when the last looked away, or 0
+    pub events: List<i64>    // when its events of the last second came
+    pub waiting: i64    // events sent that no tree has answered yet
+    pub dirty: bool    // changed since its message was last kept
+    pub kept: i64    // when its message was last kept
+    pub unsent: bool    // changed since its change was last sent
+    pub sent: i64    // when it was last sent
+    pub shot_due: bool    // changed since its pictures were last taken
+    pub shot: i64    // when they were last taken
+    pub acted: i64    // when it last sent a reply or woke its agent
+    pub device: String    // the device its last event came from
+    pub log: List<String>
+}
+
+pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), waiting: 0, dirty: false, kept: 0, unsent: false, sent: 0, shot_due: false, shot: 0, acted: 0, device: String(), log: List<String>() }
+}
+
+impl Live {
+    // Whether an event at `t` is within the view's rate, counting it if it is.
+    pub fn takes_event(mut self, t: i64) -> bool {
+        var recent = List<i64>()
+        for e in self.events {
+            if t - e < 1000 { recent.push(e) }
+        }
+        self.events = recent
+        if self.events.len() >= EVENTS_A_SECOND { return false }
+        self.events.push(t)
+        return true
+    }
+
+    pub fn logged(mut self, text: own String) {
+        self.log.push(text)
+        while self.log.len() > LOG_MOST {
+            _ = self.log.remove(0)
+        }
+    }
+}
+
+// The key a view is kept by: its person's, its message's and its own id.
+pub fn key_of(user: String, message: String, id: String) -> String {
+    return "{user} {message} {id}"
+}
+
+@test
+fn a_script_s_failure_says_its_line_in_the_view() {
+    let syntax = "TypeError: SyntaxError: Unterminated regexp literal\n  |\n1 | ...Frag __weft_fragment */ export default function View() \{\n    at data:text/tsx;base64,LyoqIEBqc3hSdW50aW1l:4:77"
+    assert(said_of(String(syntax), 3) == "line 6: SyntaxError: Unterminated regexp literal", said_of(String(syntax), 3))
+    let thrown = "its View() threw: Error: nope\n    at View (data:text/tsx;base64,LyoqIE......b3IoIm5v:3:9)\n    at draw (data:application/javascript,(function%20view():79:26)"
+    assert(said_of(String(thrown), 1) == "line 3: its View() threw: Error: nope")
+    assert(said_of(String("it took too long"), 1) == "it took too long")
+}
+
+@test
+fn lines_name_their_view() {
+    let l = start_line(String("u m v"), String("export default function View() \{ return null \}"), Json.Null, Json.Null, Json.Null, [String("Stat")], true)
+    let j = read(l.trim().copy()) ?? Json.Null
+    assert(str_at(j.copy(), "t") == some(String("start")) and str_at(j.copy(), "view") == some(String("u m v")))
+    assert((str_at(j.copy(), "url") ?? String()).starts_with("data:text/tsx;base64,"))
+    let e = read(event_line(String("k"), String("h2"), Json.Int(4), 7).trim().copy()) ?? Json.Null
+    assert(str_at(e.copy(), "handler") == some(String("h2")) and int_at(e.copy(), "id") == some(7) and at(e, "value") == Json.Int(4))
+    let a = read(acted_line(String("k"), 3, Json.Null, String("no")).trim().copy()) ?? Json.Null
+    assert(at(a.copy(), "ok") == Json.Bool(false) and str_at(a, "error") == some(String("no")))
+}
+
+@test
+fn components_are_found_by_name() {
+    let names = component_names([String("<component name=\"Stat\" props=\"a\"></component><component name=\"Steps\">"), String("<component name=\"Stat\">")])
+    assert(names.len() == 2 and names[0] == "Stat" and names[1] == "Steps")
+}
+
+@test
+fn events_past_the_rate_are_dropped() {
+    var l = live(String("k"), String("u"), String("a"), String("c"), String("m"), String("v"), Json.Null)
+    var taken = 0
+    for n in 0i64..40 {
+        if l.takes_event(1000 + n) { taken += 1 }
+    }
+    assert(taken == 30)
+    assert(l.takes_event(2100))
+}

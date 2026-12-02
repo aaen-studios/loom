@@ -877,6 +877,8 @@ pub struct Loom {
     rows_wait: bool,
     /// Where the chat's list is, scrollbar and all, as last drawn; none while it isn't.
     list_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Which views with logic the chat draws, frame by frame, for `view.watch`.
+    weft_watch: Rc<RefCell<crate::weft::logic::Watch>>,
     routine_notify: bool,
     routine_on: bool,
     routine_catch_up: bool,
@@ -2173,6 +2175,7 @@ ACTA_KEY=secret:ACTA_KEY",
             pressed: false,
             rows_wait: false,
             list_at: Rc::default(),
+            weft_watch: Rc::default(),
             routine_notify: true,
             routine_on: true,
             routine_catch_up: true,
@@ -3012,6 +3015,10 @@ ACTA_KEY=secret:ACTA_KEY",
         // not looked at, and it's looked at now.
         a.core.send(r#"{"t":"app.active","active":false}"#);
         a.core.send(r#"{"t":"app.front","conversation":""}"#);
+        // Its views aren't on screen any more; the one here hears its own as it draws.
+        if let Some(frame) = a.model.unwatch() {
+            a.core.send(&frame.to_string());
+        }
         // The core now on screen hears which conversation is in front as the window draws.
         self.sound_ui.front = "?".into();
         self.send(serde_json::json!({"t": "app.active", "active": true}));
@@ -12469,6 +12476,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 kept_images(cx);
                 let scroller = self.scroller.clone();
                 let this = this.clone();
+                let watch = self.weft_watch.clone();
                 let v = cx.new(|_| ChatList {
                     scroller,
                     this,
@@ -12476,6 +12484,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     views: Rc::default(),
                     pruned: None,
                     seen: None,
+                    watch,
                 });
                 self.chat_view = Some(v.clone());
                 v
@@ -21438,6 +21447,38 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
+    /// A frame starts: the chat's list notes each view with logic it draws, and once
+    /// which are on screen has stayed the same a moment, the instance hears it
+    /// (`view.watch`), for the views' timers and live data. Drawn off screen by the
+    /// list, a view scrolled away isn't drawn, so it's not watched.
+    fn watch_views(&mut self, cx: &mut Context<Self>) {
+        if !self.weft_watch.borrow_mut().frame() {
+            return;
+        }
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(crate::weft::logic::SETTLE)
+                .await;
+            let again = this.update(cx, |loom, _| {
+                let check = loom.weft_watch.borrow_mut().check(loom.model.watched());
+                match check {
+                    crate::weft::logic::Check::Send(views) => {
+                        if let Some(frame) = loom.model.watch_views(&views) {
+                            loom.send(frame);
+                        }
+                        false
+                    }
+                    crate::weft::logic::Check::Again => true,
+                    crate::weft::logic::Check::Done => false,
+                }
+            });
+            if !matches!(again, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// An answer picked on an agent's choices card: it goes as the person's message.
     pub fn choose(&mut self, answer: &str, cx: &mut Context<Self>) {
         if let Some(frame) = self.model.send_choice(answer) {
@@ -28386,7 +28427,7 @@ impl ReplyDraw<'_> {
                 Some(v) => {
                     let this = self.this.clone();
                     let (message, view) = (self.m.id.clone(), v.id.clone());
-                    let on_act: crate::weft::draw::OnAct = Rc::new(move |act, _, cx| {
+                    let on_act: crate::weft::draw::OnAct = Rc::new(move |act, cx| {
                         let _ = this.update(cx, |loom, cx| loom.weft_act(&message, &view, act, cx));
                     });
                     crate::weft::draw::WeftView::new(
@@ -30009,6 +30050,7 @@ impl Render for Loom {
         self.sync_emoji_cards();
         // Set again as the chat's list is drawn, if it is.
         self.list_at.set(None);
+        self.watch_views(cx);
         let p = self.p;
         // Before anything is drawn from it: which server is on screen.
         self.settle_server(cx);
@@ -31872,6 +31914,8 @@ struct ChatList {
     /// The newest message when the chat was last at its bottom: the jump button counts
     /// those after it.
     seen: Option<String>,
+    /// Told of each view with logic drawn (`Loom::watch_views`).
+    watch: Rc<RefCell<crate::weft::logic::Watch>>,
 }
 
 impl ChatList {
@@ -32035,6 +32079,7 @@ impl Render for ChatList {
                     self.this.clone(),
                     cx.entity_id(),
                     self.views.clone(),
+                    self.watch.clone(),
                 )
                 // Its own, below, with how many came.
                 .jump_button(false),
@@ -32286,6 +32331,7 @@ fn chat_list(
     this: WeakEntity<Loom>,
     list: EntityId,
     views: Rc<RefCell<HashMap<String, Entity<RowView>>>>,
+    watch: Rc<RefCell<crate::weft::logic::Watch>>,
 ) -> MessageScroller {
     let ChatInputs {
         rows,
@@ -32321,6 +32367,14 @@ fn chat_list(
             Row::Message(m) => Some(m),
             Row::Approval(_) => None,
         };
+        // A view with logic in it is on screen this frame, drawn or from its cache.
+        if let Some(m) = m {
+            for v in m.blocks.iter().filter_map(|b| b.view.as_ref()) {
+                if v.logic {
+                    watch.borrow_mut().saw(&m.id, &v.id);
+                }
+            }
+        }
         // Its time, just outside its left edge while the pointer is over it, or where
         // there's room for it in a narrow chat.
         let when = m

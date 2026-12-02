@@ -8,9 +8,11 @@ module server.views
 // arguments; the instance places it, as it places a card.
 import std.env.{variable}
 import std.json.{Json, parse}
-import shared.obj.{Obj, at, int_at, merge, str_at, without}
-import shared.weft.tree.{build}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
+import shared.weft.tree.{build, build_drawn}
+import shared.weft.templates
 import shared.weft.web
+import server.view_host
 import server.pages.{themed}
 import shared.protocol
 
@@ -50,10 +52,72 @@ pub fn made(args: Json, fallback: String, rev: i64) -> Made {
     if let Json.Object(m) = b.view {
         o.m = m.copy()
     }
+    // A view with logic has no tree until its Worker draws it (`drawn`); its
+    // script stays in its source.
+    _ = o.m.remove(String("script"))
+    _ = o.m.remove(String("script_line"))
     o = o.s("id", id).i("rev", rev).s("source", source)
     if data != Json.Null { o = o.j("data", data) }
     if state != Json.Null { o = o.j("state", state) }
     return Made { view: o.done(), problems: List<String>(), warnings: b.warnings }
+}
+
+// Whether `view` has logic.
+pub fn is_logic(view: Json) -> bool {
+    return bool_at(view, "logic") == some(true)
+}
+
+// A view with logic's script, and the line of its source the script starts on.
+pub fn script_of(view: Json) -> (String, i64) {
+    let b = build(str_at(view, "source") ?? String(), Json.Null, Json.Null)
+    return (str_at(b.view.copy(), "script") ?? String(), int_at(b.view, "script_line") ?? 1)
+}
+
+// The components a view's script can draw by name: loom's templates and the
+// view's own.
+pub fn names_of(view: Json) -> List<String> {
+    return view_host.component_names([String(templates.SOURCE), str_at(view, "source") ?? String()])
+}
+
+// The view `had`, with logic, as what its Worker drew (`elements`, what its
+// View() gave) and its `state` make it, checked as any view is; its rev stays.
+pub fn drawn(had: Json, elements: Json, state: Json) -> Made {
+    let b = build_drawn(str_at(had.copy(), "source") ?? String(), elements, Json.Null, at(had.copy(), "data"))
+    if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
+    var o = Obj.new()
+    if let Json.Object(m) = had.copy() { o.m = m.copy() }
+    _ = o.m.remove(String("keyframes"))
+    for k in ["v", "title", "width", "actions", "logic", "keyframes", "tree"] {
+        let v = at(b.view.copy(), k)
+        if v != Json.Null { o = o.j(k, v) }
+    }
+    o = o.j("state", state)
+    return Made { view: o.done(), problems: List<String>(), warnings: b.warnings }
+}
+
+// What a view's logic changes in it, which a kept copy of it takes on: the
+// rest (its pictures) stays the kept one's.
+const LIVE_FIELDS: str = "tree state rev title width keyframes stopped"
+
+// `kept`, a view as a message keeps it, with what `now` (the same view, as its
+// logic left it) has changed.
+pub fn with_live(kept: Json, now: Json) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = kept { o.m = m.copy() }
+    for k in LIVE_FIELDS.split(" ") {
+        let v = now.get(k.copy()) ?? Json.Null
+        if v == Json.Null {
+            _ = o.m.remove(k)
+        } else {
+            o.m.insert(k.copy(), v)
+        }
+    }
+    return o.done()
+}
+
+// `view` stopped, saying why, one rev on: it keeps its last tree.
+pub fn stopped(view: Json, why: String) -> Json {
+    return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
 }
 
 // The view `had` with what `args` changes (update_view's `source`, `data`
@@ -144,7 +208,11 @@ fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
 // `picture_dark`, each `{file, width, height, page_width}`), taken of it at
 // `rev`: none for a view that has changed since, whose own are coming.
 pub fn shot(view: Json, rev: i64, light: Json, dark: Json) -> Made {
-    if int_at(view.copy(), "rev") != some(rev) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
+    // One with logic changes too often for that, and has them taken every few
+    // seconds instead: a picture of it a little before is kept.
+    let now_rev = int_at(view.copy(), "rev") ?? 0
+    let fits = if is_logic(view.copy()) { rev <= now_rev } else { rev == now_rev }
+    if not fits { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
     var o = Obj.new()
     if light != Json.Null { o = o.j("picture", light.copy()) }
     if dark != Json.Null { o = o.j("picture_dark", dark.copy()) }
@@ -229,8 +297,16 @@ pub fn unbuilt(problems: List<String>) -> String {
 // lint's findings once it's drawn.
 pub fn page(view: Json) -> String {
     // The tree as a script's literal: JSON is one, but for a `</` that would end the script.
-    let tree = "{view}".replace("</", "<\\/")
-    let html = "<!doctype html><html><head><style>body \{ margin: 0; background: var(--bg); \} #weft \{ padding: 0; \}</style></head><body><div id=\"weft\"></div>\n<script>\n{web.SCRIPT}\n</script>\n<script>window.weft.render({tree}, document.getElementById(\"weft\"));</script></body></html>"
+    let tree = "{without(view.copy(), "log")}".replace("</", "<\\/")
+    // A view's log, from its logic, as what the page's console said, which
+    // preview_view tells the agent.
+    var said = String()
+    if let Json.Array(lines) = at(view, "log") {
+        for l in lines {
+            said.push_str("console.log({"{l}".replace("</", "<\\/")});")
+        }
+    }
+    let html = "<!doctype html><html><head><style>body \{ margin: 0; background: var(--bg); \} #weft \{ padding: 0; \}</style></head><body><div id=\"weft\"></div>\n<script>\n{web.SCRIPT}\n</script>\n<script>{said}window.weft.render({tree}, document.getElementById(\"weft\"));</script></body></html>"
     return themed(html, String("loom"))
 }
 
@@ -374,4 +450,26 @@ fn an_older_app_gets_a_views_picture() {
     let bare = for_app(String(#"{"blocks":[{"kind":"view","view":{"id":"v","title":"Sales"}}]}"#), 0) ?? String()
     assert(bare.contains("\"kind\":\"text\"") and bare.contains("Sales: a view"))
     assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"v"}}"#), 0) == none)
+}
+
+@test
+fn a_view_with_logic_is_drawn_by_its_worker() {
+    let source = String("<view id=\"n\" actions=\"agent\">\n<script>\n  export const state = \{ n: 1 \}\n  export default function View() \{ return <text>\{state.n\}</text> \}\n</script>\n</view>")
+    let m = made(Obj.new().s("source", source).done(), String("view_1"), 0)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(is_logic(m.view.copy()) and at(m.view.copy(), "tree") == Json.Null and at(m.view.copy(), "script") == Json.Null)
+    let (script, line) = script_of(m.view.copy())
+    assert(script.contains("export default") and line == 2)
+    assert(names_of(m.view.copy()).contains(String("Stat")))
+    let text = Obj.new().s("el", String("text")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("2")).done()])).done()
+    let d = drawn(m.view.copy(), Json.Array([text]), Obj.new().i("n", 2).done())
+    assert(d.problems.len() == 0, "{d.problems}")
+    assert("{at(d.view.copy(), "tree")}".contains("\"2\"") and int_at(at(d.view.copy(), "state"), "n") == some(2) and str_at(d.view.copy(), "id") == some(String("n")))
+    // A kept copy with its pictures takes the logic's changes and keeps them.
+    let kept = merge(d.view.copy(), Obj.new().j("picture", Obj.new().s("file", String("p")).done()).done())
+    let later = stopped(merge(d.view.copy(), Obj.new().i("rev", 4).done()), String("it took too long"))
+    let both = with_live(kept, later)
+    assert(int_at(both.copy(), "rev") == some(5) and str_at(both.copy(), "stopped") == some(String("it took too long")) and at(both, "picture") != Json.Null)
+    // Its pictures, a little behind, are kept.
+    assert(at(shot(later.copy(), 3, Obj.new().s("file", String("l")).done(), Json.Null).view, "picture") != Json.Null)
 }

@@ -1,7 +1,7 @@
 //! A view drawn natively, in GPUI: each node of its tree as the element it is, its
 //! style as GPUI's, its drawings and charts painted (`paint`). What a person does in
-//! it, a press, a form sent, goes to the app as an `Act`; which tab shows, what's
-//! open and what's typed stay in the view's own `Ui` on screen.
+//! it, a press, a form sent, a field its logic hears, goes to the app as an `Act`;
+//! which tab shows, what's open and what's typed stay in the view's own `Ui` on screen.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -11,13 +11,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{json, Value};
 
+use super::logic::{self, Follow, Push, Throttle};
 use super::paint::F as _;
 use super::{
     eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
@@ -107,14 +108,24 @@ impl Theme {
 }
 
 /// What a press in a view asks the app to do: one of the view's actions with its
-/// value, such as `reply` with the words to send.
-#[derive(Clone)]
+/// value, such as `reply` with the words to send, or `event`, for its logic.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Act {
     pub action: String,
     pub value: Value,
 }
 
-pub type OnAct = Rc<dyn Fn(Act, &mut Window, &mut App)>;
+impl Act {
+    /// What a view's logic hears: its `handler` heard `value` from `node`.
+    pub fn event(node: &str, handler: &str, value: Value) -> Act {
+        Act {
+            action: "event".into(),
+            value: json!({"node": node, "handler": handler, "value": value}),
+        }
+    }
+}
+
+pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 
 /// A view's state on the screen: which tab shows, what's open, what's picked and
 /// typed, and which tip of a chart is under the pointer.
@@ -137,6 +148,21 @@ pub struct Ui {
     started: HashMap<String, Instant>,
     /// Whether the pointer is on each node whose hover moves or eases, and since when.
     hovered: HashMap<String, (bool, Instant)>,
+    /// What each field's tree said last, as words, so a change from the instance shows.
+    seen: HashMap<String, String>,
+    /// What each field sent its logic last, and when, so an older value coming back
+    /// doesn't undo it.
+    sent: HashMap<String, (String, Instant)>,
+    /// Each text field's typing, paced for its logic.
+    throttles: HashMap<String, Throttle>,
+    /// Each text field's handler and kind, as the tree drawn last says.
+    handlers: HashMap<String, (String, String)>,
+    /// Where what a field's logic hears goes, as the view drawn last says.
+    act: Option<OnAct>,
+    /// Its fields' typing, heard.
+    subs: Vec<Subscription>,
+    /// Whether a look again at fields holding against an older value is coming.
+    rechecking: bool,
 }
 
 /// One view in the chat.
@@ -245,6 +271,19 @@ impl RenderOnce for WeftView {
             cx,
             |_, _| Ui::default(),
         );
+        // A view whose logic stopped keeps its last tree, and its handlers do nothing.
+        let on_act: OnAct = if self.view.stopped.is_some() {
+            let inner = self.on_act.clone();
+            Rc::new(move |a: Act, cx: &mut App| {
+                if a.action != "event" {
+                    inner(a, cx)
+                }
+            })
+        } else {
+            self.on_act.clone()
+        };
+        let act = on_act.clone();
+        ui.update(cx, |u, _| u.act = Some(act));
         let width = match self.view.width {
             Width::Px(n) => n.min(self.room),
             _ => self.room,
@@ -258,7 +297,7 @@ impl RenderOnce for WeftView {
             key: self.key.clone(),
             ui,
             files: self.files,
-            on_act: self.on_act,
+            on_act,
         };
         let ctx = Ctx {
             fg: self.theme.p.ink,
@@ -282,7 +321,29 @@ impl RenderOnce for WeftView {
             .text_color(self.theme.p.ink)
             .text_size(px(14.0 * self.scale))
             .child(root)
+            .when_some(self.view.stopped.clone(), |d, why| {
+                d.child(stopped_line(self.theme.p, why))
+            })
     }
+}
+
+/// Under a view whose logic stopped, one quiet line: why.
+fn stopped_line(p: Palette, why: String) -> Div {
+    div()
+        .pt(px(crate::tokens::space::XS + 2.0))
+        .text_size(px(crate::tokens::size::CAPTION))
+        .text_color(p.ink_3)
+        .child(stopped_words(&why))
+}
+
+/// The line under a stopped view, from the words why (docs/weft-spec.md, "Logic"):
+/// "This view stopped: it took too long".
+pub fn stopped_words(why: &str) -> String {
+    let why = why.trim();
+    if why.starts_with("This view stopped") {
+        return why.to_string();
+    }
+    format!("This view stopped: {why}")
 }
 
 fn length(l: Len, scale: f32) -> Length {
@@ -1180,6 +1241,7 @@ impl Draw {
             return div().into_any_element();
         };
         let state = self.input(&n.id, kind, value, placeholder, window, cx);
+        self.input_follows(n, kind, value, &state, window, cx);
         let field = Input::new(&state)
             .appearance(false)
             .with_size(gpui_kit::component::Size::Small);
@@ -1275,6 +1337,7 @@ impl Draw {
         let Kind::Select {
             value,
             options,
+            values,
             segmented,
             ..
         } = &n.kind
@@ -1282,7 +1345,7 @@ impl Draw {
             return div().into_any_element();
         };
         let d = self.start(&l);
-        let d = self.select_body(d, n, value, options, *segmented, cx);
+        let d = self.select_body(d, n, value, options, values, *segmented, cx);
         self.done(d, n, l)
     }
 
@@ -1465,11 +1528,175 @@ impl Draw {
                 .masked(masked)
                 .default_value(value)
         });
+        let (weak, key) = (self.ui.downgrade(), id.to_string());
+        let sub = cx.subscribe(&state, move |state, e: &InputEvent, cx| {
+            Draw::heard(&weak, &key, &state, e, cx)
+        });
         let id = id.to_string();
         self.ui.update(cx, |u, _| {
             u.inputs.insert(id, state.clone());
+            u.subs.push(sub);
         });
         state
+    }
+
+    /// A field as its tree says now: the handler its logic hears it by, and a value the
+    /// instance changed, unless the person is in the field or it's older than what the
+    /// field sent.
+    #[inline(never)]
+    fn input_follows(
+        &self,
+        n: &Node,
+        kind: &str,
+        value: &str,
+        state: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let heard = n.on.clone().map(|h| (h, kind.to_string()));
+        let id = n.id.clone();
+        self.ui.update(cx, |u, _| match heard {
+            Some(h) => {
+                u.handlers.insert(id, h);
+            }
+            None => {
+                u.handlers.remove(&id);
+            }
+        });
+        let focused = state.focus_handle(cx).is_focused(window);
+        if self.follow(&n.id, value, focused, cx) == Follow::Take
+            && state.read(cx).value().as_ref() != value
+        {
+            let v = value.to_string();
+            state.update(cx, |s, cx| s.set_value(v, window, cx));
+        }
+    }
+
+    /// Whether field `id` takes `tree`, its value in the tree now, and what it took.
+    fn follow(&self, id: &str, tree: &str, focused: bool, cx: &mut App) -> Follow {
+        let f = {
+            let u = self.ui.read(cx);
+            logic::follow(
+                u.seen.get(id).map(String::as_str),
+                tree,
+                focused,
+                u.sent.get(id),
+                Instant::now(),
+            )
+        };
+        match f {
+            Follow::Take => {
+                let (id, tree) = (id.to_string(), tree.to_string());
+                self.ui.update(cx, |u, _| {
+                    if u.sent.get(&id).is_some_and(|(v, _)| *v == tree) {
+                        u.sent.remove(&id);
+                    }
+                    u.values.remove(&id);
+                    u.seen.insert(id, tree);
+                });
+            }
+            // Out of the field, an older value waits for the one sent to come back; if
+            // it doesn't, the tree's shows once the wait is over.
+            Follow::Hold if !focused => Self::recheck(&self.ui, cx),
+            _ => {}
+        }
+        f
+    }
+
+    /// Draws the view again once a value sent has had time to come back.
+    fn recheck(ui: &Entity<Ui>, cx: &mut App) {
+        if ui.read(cx).rechecking {
+            return;
+        }
+        ui.update(cx, |u, _| u.rechecking = true);
+        let weak = ui.downgrade();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(logic::ECHO).await;
+            cx.update(|cx| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.update(cx, |u, cx| {
+                        u.rechecking = false;
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What a text field does: typed, its logic hears it, at most every
+    /// `logic::EVERY` and the last value always; left, a value held from the tree shows.
+    fn heard(
+        ui: &WeakEntity<Ui>,
+        id: &str,
+        state: &Entity<InputState>,
+        e: &InputEvent,
+        cx: &mut App,
+    ) {
+        let Some(ui) = ui.upgrade() else {
+            return;
+        };
+        match e {
+            InputEvent::Change => {}
+            InputEvent::Blur => {
+                ui.update(cx, |_, cx| cx.notify());
+                return;
+            }
+            _ => return,
+        }
+        let Some((handler, kind)) = ui.read(cx).handlers.get(id).cloned() else {
+            return;
+        };
+        let text = state.read(cx).value().to_string();
+        let Some(value) = logic::typed(&kind, &text) else {
+            return;
+        };
+        let now = Instant::now();
+        let push = ui.update(cx, |u, _| {
+            u.sent.insert(id.to_string(), (logic::plain(&value), now));
+            u.throttles
+                .entry(id.to_string())
+                .or_default()
+                .push(value, now)
+        });
+        match push {
+            Push::Send(v) => Self::tell(&ui, id, &handler, v, cx),
+            Push::Wait(after) => {
+                let (weak, id) = (ui.downgrade(), id.to_string());
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(after).await;
+                    cx.update(|cx| {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        let v = ui.update(cx, |u, _| {
+                            u.throttles.get_mut(&id).and_then(|t| t.due(Instant::now()))
+                        });
+                        let handler = ui.read(cx).handlers.get(&id).map(|h| h.0.clone());
+                        if let (Some(v), Some(h)) = (v, handler) {
+                            Self::tell(&ui, &id, &h, v, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            Push::Held => {}
+        }
+    }
+
+    /// Tells the view's logic `handler` heard `value` from `node`.
+    fn tell(ui: &Entity<Ui>, node: &str, handler: &str, value: Value, cx: &mut App) {
+        if let Some(act) = ui.read(cx).act.clone() {
+            act(Act::event(node, handler, value), cx);
+        }
+    }
+
+    /// A field's value sent its logic, kept against older ones coming back.
+    fn sent(ui: &Entity<Ui>, id: &str, v: String, cx: &mut App) {
+        let id = id.to_string();
+        ui.update(cx, |u, _| {
+            u.sent.insert(id, (v, Instant::now()));
+        });
     }
 
     fn text_state(&self, key: &str, text: &str, cx: &mut App) -> Entity<TextViewState> {
@@ -1538,10 +1765,10 @@ impl Draw {
             )
             .child(
                 crate::app::card_button(p, format!("{}-{}-yes", self.key, n.id), &label, true)
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         Self::stop_asking(&yes, cx);
                         if let Some(a) = act.clone() {
-                            on_act(a, window, cx);
+                            on_act(a, cx);
                         }
                     }),
             )
@@ -1570,22 +1797,31 @@ impl Draw {
         n: &Node,
         value: &str,
         options: &[(String, String)],
+        values: &[Value],
         segmented: bool,
         cx: &mut App,
     ) -> Div {
         let p = self.t.p;
+        self.follow(&n.id, value, false, cx);
         let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
         let now = now.as_str().unwrap_or_default().to_string();
         let menu_open = self.ui.read(cx).menus.contains(&n.id);
         let pick = |v: &str, i: usize| {
             let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.to_string());
+            // Its logic hears the option's own value, a number where it's one.
+            let heard =
+                n.on.clone()
+                    .map(|h| (h, values.get(i).cloned().unwrap_or(Value::Null)));
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
                 let id = id.clone();
                 ui.update(cx, |u, _| {
                     u.menus.remove(&id);
                 });
-                let _ = i;
+                if let Some((h, raw)) = &heard {
+                    Draw::sent(&ui, &id, v.clone(), cx);
+                    Draw::tell(&ui, &id, h, raw.clone(), cx);
+                }
             }
         };
         if segmented || options.len() <= 1 {
@@ -1692,11 +1928,19 @@ impl Draw {
         cx: &mut App,
     ) -> Div {
         let p = self.t.p;
+        self.follow(&n.id, if value { "true" } else { "false" }, false, cx);
         let on = self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true);
-        let (ui, id) = (self.ui.clone(), n.id.clone());
+        let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
         // The app's own switch, as settings has it.
-        let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on)
-            .on_click(move |_, _, cx| Draw::set_value(&ui, &id, Value::Bool(!on), cx));
+        let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on).on_click(
+            move |_, _, cx| {
+                Draw::set_value(&ui, &id, Value::Bool(!on), cx);
+                if let Some(h) = &heard {
+                    Draw::sent(&ui, &id, (!on).to_string(), cx);
+                    Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
+                }
+            },
+        );
         d.flex()
             .flex_row()
             .items_center()
@@ -2031,7 +2275,7 @@ impl Draw {
         if let Some(press) = n.press.clone() {
             let (on_act, ui, form) = (self.on_act.clone(), self.ui.clone(), ctx.form.clone());
             let id = n.id.clone();
-            s = s.cursor_pointer().on_click(move |_, window, cx| match &press {
+            s = s.cursor_pointer().on_click(move |_, _, cx| match &press {
                 Press::Action {
                     confirm: Some(words),
                     ..
@@ -2047,17 +2291,9 @@ impl Draw {
                         action: action.clone(),
                         value: value.clone(),
                     },
-                    window,
                     cx,
                 ),
-                Press::Handler(h) => on_act(
-                    Act {
-                        action: "event".into(),
-                        value: json!({"handler": h}),
-                    },
-                    window,
-                    cx,
-                ),
+                Press::Handler(h) => on_act(Act::event(&id, h, Value::Null), cx),
                 Press::Submit => {
                     let Some(form) = &form else {
                         return;
@@ -2072,13 +2308,12 @@ impl Draw {
                             action: action.clone(),
                             value: Value::Object(values.into_iter().collect()),
                         },
-                        Press::Handler(h) => Act {
-                            action: "event".into(),
-                            value: json!({"handler": h, "value": Value::Object(values.into_iter().collect())}),
-                        },
+                        Press::Handler(h) => {
+                            Act::event(&form.node, h, Value::Object(values.into_iter().collect()))
+                        }
                         Press::Submit => return,
                     };
-                    on_act(act, window, cx);
+                    on_act(act, cx);
                 }
             });
         }

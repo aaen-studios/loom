@@ -1,0 +1,26 @@
+<view title="Loan">
+<script>
+  export const state = { amount: 3_000_000, rate: 5.4, years: 25 }
+
+  export default function View() {
+    const r = state.rate / 100 / 12, n = state.years * 12
+    const monthly = (state.amount * r) / (1 - Math.pow(1 + r, -n))
+    const nok = (x: number) => new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 }).format(x) + " kr"
+    return (
+      <col class="gap-4 p-4 rounded-card bg-raised">
+        <label>Loan<input type="range" min={500_000} max={8_000_000} step={50_000} value={state.amount} onInput={(v) => (state.amount = v)} /><text class="tabular-nums">{nok(state.amount)}</text></label>
+        <label>Rate<input type="number" step={0.1} value={state.rate} onInput={(v) => (state.rate = v)} /> %</label>
+        <segmented value={state.years} onChange={(v) => (state.years = v)}>
+          {[15, 20, 25, 30].map((y) => <option value={y}>{y} years</option>)}
+        </segmented>
+        <divider />
+        <row class="items-baseline justify-between">
+          <text class="text-ink-3">Each month</text>
+          <text class="text-3xl font-semibold tabular-nums">{nok(monthly)}</text>
+        </row>
+        <text class="text-sm text-ink-3">In all {nok(monthly * n)}, of which {nok(monthly * n - state.amount)} is interest</text>
+      </col>
+    )
+  }
+</script>
+</view>

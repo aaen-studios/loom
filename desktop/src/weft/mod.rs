@@ -4,6 +4,7 @@
 //! holds it in types the renderer reads fast.
 
 pub mod draw;
+pub mod logic;
 mod paint;
 
 use std::collections::hash_map::DefaultHasher;
@@ -30,6 +31,12 @@ pub struct View {
     pub tree: Node,
     /// Its own keyframes, by name, for `anim`.
     pub keyframes: HashMap<String, Vec<Key>>,
+    /// How many times it has changed.
+    pub rev: i64,
+    /// Whether it has a script, run on the instance, which wants to know it's on screen.
+    pub logic: bool,
+    /// Why its script stopped, when it has: it shows its last tree with this under it.
+    pub stopped: Option<String>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
     sum: u64,
 }
@@ -64,9 +71,56 @@ impl View {
             },
             tree,
             keyframes: keyframes(v.get("keyframes")),
+            rev: v.get("rev").and_then(Value::as_i64).unwrap_or(0),
+            logic: v.get("logic").and_then(Value::as_bool) == Some(true),
+            stopped: stopped(v),
             sum: h.finish(),
         })
     }
+
+    /// The view after `view.changed` (protocol.md, "Views"): its new tree where one came,
+    /// at its new `rev`. None for a change older than what it shows, or a tree that
+    /// can't be drawn. Its `state` and `data` are the instance's: the tree has them.
+    pub fn changed(&self, f: &Value) -> Option<View> {
+        let rev = f.get("rev").and_then(Value::as_i64).unwrap_or(self.rev);
+        if rev < self.rev {
+            return None;
+        }
+        let tree = match f.get("tree") {
+            Some(t) => {
+                let mut count = 0;
+                Node::of(t, 0, &mut count)?
+            }
+            None => self.tree.clone(),
+        };
+        let mut h = DefaultHasher::new();
+        self.sum.hash(&mut h);
+        f.to_string().hash(&mut h);
+        Some(View {
+            id: self.id.clone(),
+            width: self.width,
+            tree,
+            keyframes: match f.get("keyframes") {
+                Some(k) => keyframes(Some(k)),
+                None => self.keyframes.clone(),
+            },
+            rev,
+            logic: self.logic,
+            stopped: if f.get("stopped").is_some() {
+                stopped(f)
+            } else {
+                self.stopped.clone()
+            },
+            sum: h.finish(),
+        })
+    }
+}
+
+fn stopped(v: &Value) -> Option<String> {
+    v.get("stopped")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
 }
 
 fn text(v: &Value, k: &str) -> String {
@@ -1058,6 +1112,8 @@ pub struct Field {
 /// A form: what sending it does, and its fields, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Form {
+    /// Its box, the node a handler hears it from.
+    pub node: String,
     pub press: Press,
     pub fields: Vec<Field>,
 }
@@ -1354,7 +1410,10 @@ pub enum Kind {
     Select {
         name: String,
         value: String,
+        /// Each option's value as words, and its label.
         options: Vec<(String, String)>,
+        /// Each option's value as it came, a number or words, which a handler is sent.
+        values: Vec<Value>,
         segmented: bool,
     },
     Toggle {
@@ -1400,6 +1459,8 @@ pub struct Node {
     pub c: Vec<Node>,
     pub tip: Option<String>,
     pub press: Option<Press>,
+    /// A field's handler, which hears its new value as it changes.
+    pub on: Option<String>,
 }
 
 impl Node {
@@ -1423,7 +1484,11 @@ impl Node {
                     for k in &c {
                         k.fields(&mut fields);
                     }
-                    Arc::new(Form { press, fields })
+                    Arc::new(Form {
+                        node: text(v, "id"),
+                        press,
+                        fields,
+                    })
                 }),
             },
             "text" => Kind::Text {
@@ -1483,18 +1548,23 @@ impl Node {
                 },
                 placeholder: text(v, "placeholder"),
             },
-            "select" => Kind::Select {
-                name: text(v, "name"),
-                value: text(v, "value"),
-                options: match v.get("options") {
-                    Some(Value::Array(a)) => a
+            "select" => {
+                let options: &[Value] = match v.get("options") {
+                    Some(Value::Array(a)) => a,
+                    _ => &[],
+                };
+                let raw = |o: &Value| o.get("value").cloned().unwrap_or(Value::Null);
+                Kind::Select {
+                    name: text(v, "name"),
+                    value: logic::plain(v.get("value").unwrap_or(&Value::Null)),
+                    options: options
                         .iter()
-                        .map(|o| (text(o, "value"), text(o, "label")))
+                        .map(|o| (logic::plain(&raw(o)), text(o, "label")))
                         .collect(),
-                    _ => Vec::new(),
-                },
-                segmented: v.get("style").and_then(Value::as_str) == Some("segmented"),
-            },
+                    values: options.iter().map(raw).collect(),
+                    segmented: v.get("style").and_then(Value::as_str) == Some("segmented"),
+                }
+            }
             "toggle" => Kind::Toggle {
                 name: text(v, "name"),
                 value: v.get("value").and_then(Value::as_bool) == Some(true),
@@ -1546,6 +1616,11 @@ impl Node {
             c,
             tip: v.get("tip").and_then(Value::as_str).map(str::to_string),
             press: v.get("press").and_then(Press::of),
+            on: v
+                .get("on")
+                .and_then(Value::as_str)
+                .filter(|h| !h.is_empty())
+                .map(str::to_string),
         })
     }
 
@@ -1639,6 +1714,44 @@ mod tests {
             reply_lines(&[("From".into(), json!("Oslo")), ("Bike".into(), json!(true))]),
             "From: Oslo\nBike: yes"
         );
+    }
+
+    #[test]
+    fn reads_what_a_views_logic_hears() {
+        let v = View::of(&json!({"id": "v1", "rev": 7, "logic": true, "stopped": "This view stopped: it took too long",
+            "tree": {"t": "box", "id": "n0", "form": {"handler": "h4"}, "c": [
+                {"t": "select", "id": "n1", "style": "segmented", "value": 15, "on": "h1",
+                 "options": [{"value": 10, "label": "10%"}, {"value": 15, "label": "15%"}]},
+                {"t": "box", "id": "n2", "press": {"handler": "h2"}}]}}))
+        .unwrap();
+        assert!(v.logic && v.rev == 7);
+        assert_eq!(
+            v.stopped.as_deref(),
+            Some("This view stopped: it took too long")
+        );
+        let Kind::Box { form: Some(f), .. } = &v.tree.kind else {
+            panic!("no form")
+        };
+        assert_eq!(
+            (f.node.as_str(), &f.press),
+            ("n0", &Press::Handler("h4".into()))
+        );
+        let n = &v.tree.c[0];
+        assert_eq!(n.on.as_deref(), Some("h1"));
+        let Kind::Select {
+            value,
+            options,
+            values,
+            ..
+        } = &n.kind
+        else {
+            panic!("not a select")
+        };
+        // Shown and compared as words, sent as the numbers they are.
+        assert_eq!(value, "15");
+        assert_eq!(options[0], ("10".to_string(), "10%".to_string()));
+        assert_eq!(values, &[json!(10), json!(15)]);
+        assert_eq!(v.tree.c[1].press, Some(Press::Handler("h2".into())));
     }
 
     #[test]

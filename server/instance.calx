@@ -20,7 +20,7 @@ import std.net.{Waker as LoopWaker}
 import std.env.{os, user_id, variable}
 import std.process
 import std.path.{parent_dir}
-import std.process.{Command, Confine, confine_supported, current_exe}
+import std.process.{Child, Command, Confine, confine_supported, current_exe}
 import std.signal
 import std.text.utf8.{decode_lossy_unicode}
 import std.time.{DateTime, Timestamp}
@@ -61,6 +61,7 @@ import server.logins
 import server.pages as agent_pages
 import server.placing
 import server.views
+import server.view_host
 import server.mcptest
 import server.mcpcall
 import server.acta
@@ -790,6 +791,16 @@ pub struct Instance {
     view_pictures: Map<String, Json>    // the pictures views showed by address, as each person's files, by "user url": {file, iw, ih}
     view_fetches: Map<String, List<ViewWait>>    // the views waiting on a picture being fetched, by its address
     view_shots: Map<String, ViewShot>    // views' pictures being taken, by the browser call that takes each
+    views_host: Child?    // the Deno that runs views' logic (server/view_host.calx), once one needs it
+    views_live: LinkedMap<String, view_host.Live>    // the views with logic in use, by view_host.key_of
+    view_watching: Map<u32, List<String>>    // the views with logic each session has on screen, by key
+    view_starts: Map<String, ViewStart>    // views with logic drawn for the first time, before they're shown, changed or previewed, by their Worker's key
+    view_lines: List<String>    // lines for the host, while Deno is fetched for it
+    view_deno: bool    // whether Deno is being fetched for the host
+    view_restarting: bool    // whether the host said it's ending, to be started again
+    next_view_try: i64
+    next_view_event: i64
+    view_tick_at: i64
     link_previews: Map<String, List<(String, Waiter)>>    // a page pasted in the composer being looked up -> each (user, link.preview) waiting on it
     acta_at: String    // a test's fake Acta, whose MCP server counts as Acta's, or ""
     call_to: Sender<mcpcall.Job>    // the thread that calls MCP servers' tools as their person (server/mcpcall.calx)
@@ -952,6 +963,7 @@ struct Browser {
     busy: i64    // calls sent that haven't come back
     used: i64    // when the last one did
     open: bool    // whether the browser itself is running
+    browsing: bool    // whether the agent has used it as a browser: one only drawing pictures (previews, views' and pages' pictures) isn't shown as browsing
     person: bool    // whether the person has taken it over
     asked: String    // what browser_ask_person said, while it waits
     asks: List<String>    // browser_ask_person calls, answered when the person hands it back
@@ -984,6 +996,23 @@ enum ViewChange {
     Args(Json)
     Pictures(Map<String, Json>)
     Shots(i64, Json, Json)
+    Set(Json)    // as a view with logic was drawn, in place of what it was
+}
+
+// A view with logic drawn by a Worker of its own for the first time, before
+// show_view shows it, update_view changes it to it, or preview_view draws it:
+// a script that fails, or draws what doesn't build, goes no further.
+struct ViewStart {
+    kind: String    // show, update or preview
+    call: String    // the held tool call it answers
+    g: Grant
+    run: String
+    wanted: String    // where show_view places it
+    fit: String
+    view: Json    // as built, before it's drawn
+    warnings: List<String>
+    args: Json    // preview_view's
+    log: List<String>    // what its script logged
 }
 
 // A view whose pictures the agent's browser is taking, for apps too old to draw
@@ -3238,7 +3267,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), view_shots: Map<String, ViewShot>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4461,6 +4490,7 @@ impl Instance {
                 some(Closed(s, _, _)) => {
                     i.unwatch(s.id())
                     i.unwatch_computer(s.id())
+                    i.view_unwatch(s.id())
                     if let gone = i.sessions.remove(s.id()) {
                         match i.device_gone(gone.user, gone.device) {
                             ok => {},
@@ -4557,6 +4587,7 @@ impl Instance {
                 }
             }
             i.watch_tick()
+            if i.views_host != none or i.views_live.len() > 0 or i.view_starts.len() > 0 { i.views_tick() }
             while let d = i.call_done.next() {
                 match i.called(d) {
                     ok => {},
@@ -4869,13 +4900,18 @@ impl Instance {
             return none
         }
         if wire == "fill" { i.fills.insert(call.copy(), Fill { user: g.user.copy(), agent: g.agent.copy(), name: str_at(wire_args.copy(), "name") ?? String(), ref_id: str_at(wire_args.copy(), "ref") ?? String(), submit: bool_at(wire_args.copy(), "submit") ?? false }) }
-        if let b = mut i.browsers.find(key) {
+        var newly = false
+        if let b = mut i.browsers.find(key.copy()) {
             b.busy += 1
             b.used = now()
+            // The agent browsing, rather than drawing a picture: the person sees it from now on.
+            newly = wire != "preview" and not b.browsing
+            if wire != "preview" { b.browsing = true }
             let o = browser.Op { call: call, name: wire, args: wire_args }
             // While the person has the browser, the agent's calls wait for it back.
             if b.person { b.held.push(o) } else { b.to.send(browser.In.Do(o)) }
         }
+        if newly { i.browser_state(key) }
         return none
     }
 
@@ -4900,7 +4936,7 @@ impl Instance {
         var before: Thread? = none
         if let m = i.closing_browsers.remove(key.copy()) { before = i.stopped_browsers.remove(m) }
         let (to, thread) = browser.start(n, key.copy(), try fs.absolute(i.data.copy()), profile, i.isolated(g.user.copy(), agent), proxy, reopen, before, browser.BackTo { to: i.browser_to.copy(), waker: i.waker })
-        i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0) })
+        i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, browsing: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0) })
         i.watch_changed(key)
         return none
     }
@@ -6184,7 +6220,7 @@ impl Instance {
         let (_, agent) = key.split_once("/") ?? (String(), String())
         var o = Obj.new().s("agent", agent)
         if let b = i.browsers.find(key) {
-            return o.b("open", b.open).b("person", b.person).s("asked", if b.asks.len() > 0 { b.asked.copy() } else { String() }).s("secret", str_at(b.secret_ask.copy(), "why") ?? String()).b("recording", b.recording).i("steps", b.steps)
+            return o.b("open", b.open and b.browsing).b("person", b.person).s("asked", if b.asks.len() > 0 { b.asked.copy() } else { String() }).s("secret", str_at(b.secret_ask.copy(), "why") ?? String()).b("recording", b.recording).i("steps", b.steps)
         }
         o = o.b("open", false).b("person", false).s("asked", String()).s("secret", String()).b("recording", false).i("steps", 0)
         return o
@@ -8927,20 +8963,24 @@ impl Instance {
             return some(try i.show_card(g, args))
         }
         if name == "show_view" and views.on() {
-            return some(try i.show_view(g, args))
+            return try i.show_view(req, g, args)
         }
         if name == "update_view" and views.on() {
-            return some(try i.update_view(g, args))
+            return try i.update_view(req, g, args)
         }
         // preview_view draws the view in the agent's browser with Weft's web renderer,
-        // as the chat shows it, and lints it there (server/views.calx).
+        // as the chat shows it, and lints it there (server/views.calx). One with
+        // logic is drawn by a Worker first.
         if name == "preview_view" and views.on() {
             let m = views.made(args.copy(), String("preview"), 0)
             if m.problems.len() > 0 { return some(tool_error(views.unbuilt(m.problems))) }
-            let width = (int_at(args.copy(), "width") ?? PAGE_WIDTH).max(240).min(1600)
-            let scheme = if str_at(args.copy(), "scheme") == some(String("dark")) { String("dark") } else { String("light") }
-            let page = views.page(m.view)
-            return try i.browse(req, g, String("browser_preview"), Obj.new().s("html", page).i("width", width).i("height", 40).b("full_page", true).b("loom_fit", true).s("scheme", scheme).b("loom_lint", true).done())
+            if views.is_logic(m.view.copy()) {
+                let call = try i.store.new_id("vw")
+                i.hold_call(call.copy(), req)
+                try i.view_try(ViewStart { kind: String("preview"), call: call, g: g.copy(), run: String(), wanted: String(), fit: String(), view: m.view, warnings: m.warnings, args: args.copy(), log: List<String>() })
+                return none
+            }
+            return try i.preview_drawn(req, g, args, m.view)
         }
         if name == "draft_message" {
             return some(try i.draft_message(g, args))
@@ -13527,13 +13567,37 @@ impl Instance {
     // place of the one with its id earlier in the same reply. The apps get it
     // at once, as a `view` frame. One that can't be built goes nowhere, and the
     // agent is told why, line by line.
-    fn show_view(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+    //
+    // A view with logic is drawn by its Worker first, and the call is answered
+    // once it has: a script that fails, or draws what doesn't build, is refused
+    // as a view that doesn't build is.
+    fn show_view(i: mut Instance, req: Request, g: Grant, args: Json) -> Json? ! Error {
         let run_id = i.calling_run(g.copy())
-        if run_id.len() == 0 { return tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it.")) }
+        if run_id.len() == 0 { return some(tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it."))) }
         let (wanted, bad_place) = cards.place_of(args.copy())
-        if bad_place.len() > 0 { return tool_error(bad_place) }
+        if bad_place.len() > 0 { return some(tool_error(bad_place)) }
         let fit = (str_at(args.copy(), "fit") ?? String()).trim().to_lower_root().copy()
-        if fit.len() > 0 and fit != "across" and fit != "inside" and fit != "beside" { return tool_error("fit is \"{fit}\": it's across, inside or beside.") }
+        if fit.len() > 0 and fit != "across" and fit != "inside" and fit != "beside" { return some(tool_error("fit is \"{fit}\": it's across, inside or beside.")) }
+        var count: usize = 0
+        if let r = i.runs.find(run_id.copy()) {
+            for b in r.blocks {
+                if b.kind == "view" { count += 1 }
+            }
+        }
+        let m = views.made(args, "view_{count + 1}", 0)
+        if m.problems.len() > 0 { return some(tool_error(views.refused(m.problems))) }
+        if views.is_logic(m.view.copy()) {
+            let call = try i.store.new_id("vw")
+            i.hold_call(call.copy(), req)
+            try i.view_try(ViewStart { kind: String("show"), call: call, g: g.copy(), run: run_id.copy(), wanted: wanted, fit: fit, view: m.view, warnings: m.warnings, args: Json.Null, log: List<String>() })
+            return none
+        }
+        return some(try i.place_view(g, run_id, wanted, fit, m))
+    }
+
+    // Puts the view `m` made in the run `run_id`'s reply, where `wanted` and
+    // `fit` say, or in place of the one with its id there: show_view's result.
+    fn place_view(i: mut Instance, g: Grant, run_id: String, wanted: String, fit: String, m: views.Made) -> Json ! Error {
         var frame = Json.Null
         var user = String()
         var shown = String()
@@ -13541,13 +13605,8 @@ impl Instance {
         var warnings = List<String>()
         var shown_view = Json.Null
         if let r = mut i.runs.find(run_id.copy()) {
-            var count: usize = 0
-            for b in r.blocks {
-                if b.kind == "view" { count += 1 }
-            }
-            let m = views.made(args, "view_{count + 1}", 0)
             if m.problems.len() > 0 {
-                problems = m.problems
+                problems = m.problems.copy()
             } else {
                 let id = str_at(m.view.copy(), "id") ?? String()
                 var place = r.blocks.len()
@@ -13562,16 +13621,16 @@ impl Instance {
                     r.blocks[place].card = m.view.copy()
                 }
                 shown_view = m.view.copy()
-                frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(place))).j("view", m.view).done()
+                frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(place))).j("view", m.view.copy()).done()
                 user = r.user.copy()
                 shown = id
-                warnings = m.warnings
+                warnings = m.warnings.copy()
             }
         }
         if problems.len() > 0 { return tool_error(views.refused(problems)) }
         if shown.len() == 0 { return tool_error(String("The reply ended before the view could go in it.")) }
         i.publish(user.copy(), frame)
-        let w = ViewWait { g: g.copy(), run: run_id, id: shown.copy() }
+        let w = ViewWait { g: g.copy(), run: run_id.copy(), id: shown.copy() }
         try i.fetch_view_pictures(w.copy(), shown_view.copy())
         try i.shoot_view(w, shown_view)
         let where = if wanted == "start" { "goes at the top of your reply once you've finished" } else if wanted == "end" { "goes after all you say once you've finished" } else { "is in the chat after what you've said so far" }
@@ -13580,14 +13639,47 @@ impl Instance {
 
     // update_view (PLAN.md, "Weft"): changes a view by its id, in the reply
     // being written or in one of the agent's earlier replies in its chat.
-    fn update_view(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+    // A view with logic, as it changes, is drawn by a Worker first, as
+    // show_view's is, and its own Worker starts again from what it's now.
+    fn update_view(i: mut Instance, req: Request, g: Grant, args: Json) -> Json? ! Error {
         let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
-        if id.len() == 0 { return tool_error(String("id is empty: give the id of the view to change.")) }
+        if id.len() == 0 { return some(tool_error(String("id is empty: give the id of the view to change."))) }
         let w = ViewWait { g: g.copy(), run: i.calling_run(g.copy()), id: id.copy() }
-        let m = try i.change_view(w.copy(), ViewChange.Args(args.copy())) else return tool_error("There's no view {id} of yours in this chat: show_view shows a new one.")
-        if m.problems.len() > 0 { return tool_error(views.refused(m.problems)) }
+        if let had = try i.find_view(w.copy()) {
+            let next = views.changed(had, args.copy())
+            if next.problems.len() > 0 { return some(tool_error(views.refused(next.problems))) }
+            if views.is_logic(next.view.copy()) {
+                let call = try i.store.new_id("vw")
+                i.hold_call(call.copy(), req)
+                try i.view_try(ViewStart { kind: String("update"), call: call, g: g.copy(), run: w.run.copy(), wanted: String(), fit: String(), view: next.view, warnings: next.warnings, args: Json.Null, log: List<String>() })
+                return none
+            }
+        }
+        let m = try i.change_view(w.copy(), ViewChange.Args(args.copy())) else return some(tool_error("There's no view {id} of yours in this chat: show_view shows a new one."))
+        if m.problems.len() > 0 { return some(tool_error(views.refused(m.problems))) }
+        try i.view_reset(g.user.copy(), id.copy())
         try i.fetch_view_pictures(w, m.view.copy())
-        return tool_text("Changed {id} in the chat.{views.advice(m.warnings)}")
+        return some(tool_text("Changed {id} in the chat.{views.advice(m.warnings)}"))
+    }
+
+    // The view `w` says, as it is now: in the reply being written, or in one
+    // of the agent's earlier replies in its chat.
+    fn find_view(i: mut Instance, w: ViewWait) -> Json? ! Error {
+        if let r = i.runs.find(w.run.copy()) {
+            for b in r.blocks {
+                if b.kind == "view" and str_at(b.card.copy(), "id") == some(w.id.copy()) { return some(b.card.copy()) }
+            }
+        }
+        if w.g.conversation.len() == 0 { return none }
+        try i.views_keep(w.g.user.copy())
+        let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
+        var n = messages.len()
+        while n > 0 {
+            n -= 1
+            if str_at(messages[n].copy(), "agent") != some(w.g.agent.copy()) { continue }
+            if let v = views.find(messages[n].copy(), w.id.copy()) { return some(v) }
+        }
+        return none
     }
 
     // Changes the view `w` says, as `how` says: in the reply being written, where
@@ -13612,6 +13704,7 @@ impl Instance {
                         ViewChange.Args(a) => views.changed(had.copy(), a.copy()),
                         ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
                         ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
+                        ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
                     }
                     if m.problems.len() == 0 and m.view != had {
                         r.blocks[k].card = m.view.copy()
@@ -13631,6 +13724,8 @@ impl Instance {
             return some(m)
         }
         if w.g.conversation.len() == 0 { return none }
+        // What views' logic changed since their messages were last kept goes in first.
+        try i.views_keep(w.g.user.copy())
         let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
         var n = messages.len()
         while n > 0 {
@@ -13646,6 +13741,7 @@ impl Instance {
                         ViewChange.Args(a) => views.changed(had.copy(), a.copy()),
                         ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
                         ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
+                        ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
                     }
                     if c.problems.len() > 0 or c.view == had { return some(c) }
                     blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", c.view.copy()).done())
@@ -13758,6 +13854,633 @@ impl Instance {
         }
         let rev = int_at(shot.view.copy(), "rev") ?? 0
         _ = try i.change_view(shot.w.copy(), ViewChange.Shots(rev, shot.light.copy(), picture))
+    }
+
+    // --- Views' logic (PLAN.md, "Weft"; server/view_host.calx) ---
+
+    // preview_view of a view that's built (and drawn, for one with logic).
+    fn preview_drawn(i: mut Instance, req: Request, g: Grant, args: Json, view: Json) -> Json? ! Error {
+        let width = (int_at(args.copy(), "width") ?? PAGE_WIDTH).max(240).min(1600)
+        let scheme = if str_at(args.copy(), "scheme") == some(String("dark")) { String("dark") } else { String("light") }
+        let page = views.page(view)
+        return try i.browse(req, g, String("browser_preview"), Obj.new().s("html", page).i("width", width).i("height", 40).b("full_page", true).b("loom_fit", true).s("scheme", scheme).b("loom_lint", true).done())
+    }
+
+    // The view with logic kept by `key`, as it is now.
+    fn live_of(i: Instance, key: String) -> view_host.Live? {
+        if let l = i.views_live.find(key) { return some(l.copy()) }
+        return none
+    }
+
+    // Starts a Worker of its own for `s`'s view, to draw it the first time.
+    fn view_try(i: mut Instance, s: own ViewStart) ! Error {
+        i.next_view_try += 1
+        let key = "try {i.next_view_try}"
+        let (script, _) = views.script_of(s.view.copy())
+        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy()), false)
+        i.view_starts.insert(key, s)
+        try i.view_host_line(line)
+    }
+
+    // Sends the host a line, starting it first when it isn't running.
+    fn view_host_line(i: mut Instance, line: String) ! Error {
+        if i.views_host == none {
+            i.view_lines.push(line.copy())
+            try i.start_view_host()
+            return
+        }
+        var gone = false
+        if let h = i.views_host {
+            if let err(e) = h.write_text(line) {
+                eprintln("loom: the views' Deno didn't take a line: {e}")
+                gone = true
+            }
+        }
+        // It ended: it's started again, and takes the line then.
+        if gone {
+            i.view_lines.push(line.copy())
+            try i.view_host_ended()
+        }
+    }
+
+    // Starts the host, with Deno fetched first as Code Mode's is, and sends it
+    // what waited for it.
+    fn start_view_host(i: mut Instance) ! Error {
+        if i.views_host != none or i.view_deno { return }
+        let folder = try i.deno_folder()
+        let program = if os() == "windows" { "{folder}/deno.exe" } else { "{folder}/deno" }
+        if not fs.exists(program.copy()) {
+            let how = codemode.deno_release(installer.platform()) else {
+                try i.views_unreachable("Deno has no build for this computer, {installer.platform()}")
+                return
+            }
+            i.view_deno = true
+            if i.deno_job == 0 {
+                i.next_job += 1
+                i.deno_job = i.next_job
+                i.install_to.send(installer.Job { id: i.deno_job, work: installer.Work.Install(how, folder) })
+            }
+            return
+        }
+        let here = "{try fs.absolute(i.data.copy())}/views"
+        match view_host.start(program, here, i.waker) {
+            ok(c) => i.views_host = some(c),
+            err(e) => {
+                try i.views_unreachable("Deno didn't start: {e}")
+                return
+            },
+        }
+        i.view_restarting = false
+        let waiting = i.view_lines.copy()
+        i.view_lines = List<String>()
+        for l in waiting {
+            try i.view_host_line(l)
+        }
+    }
+
+    // Deno for the host, fetched, or why it couldn't be.
+    fn view_deno_fetched(i: mut Instance, error: String) ! Error {
+        if not i.view_deno { return }
+        i.view_deno = false
+        if error.len() > 0 {
+            try i.views_unreachable(error)
+            return
+        }
+        try i.start_view_host()
+    }
+
+    // With no host to be had, every view waiting to be drawn the first time is
+    // refused, and what waited is dropped.
+    fn views_unreachable(i: mut Instance, why: String) ! Error {
+        eprintln("loom: views' logic can't run: {why}")
+        i.view_lines = List<String>()
+        let starts = i.view_starts.copy()
+        i.view_starts = Map<String, ViewStart>()
+        for (_, s) in starts {
+            i.answer_call(s.call.copy(), tool_error("Views with logic can't run here: {why}. Show it without a <script>, with action buttons, tabs, details and filters."))
+        }
+        for l in mut i.views_live.values() { l.running = false }
+    }
+
+    // What the host has said, and what's due: changes to send, messages to
+    // keep, pictures to take and Workers no one watches to stop.
+    fn views_tick(i: mut Instance) {
+        var lines = List<String>()
+        var ended = false
+        if let h = i.views_host {
+            while let l = h.read_line(0) { lines.push(l) }
+            if h.try_wait() != none { ended = true }
+        }
+        for l in lines {
+            let m = view_host.read(l.copy()) else {
+                eprintln("loom: the views' Deno said: {cut_short(l, 300)}")
+                continue
+            }
+            if let err(e) = i.view_said(m) { eprintln("loom: a view's logic: {e}") }
+        }
+        // One that said it's ending takes nothing more: it's started again now.
+        if i.view_restarting and i.views_host != none { ended = true }
+        if ended {
+            if let err(e) = i.view_host_ended() { eprintln("loom: the views' Deno: {e}") }
+        }
+        let t = now()
+        if t >= i.view_tick_at {
+            i.view_tick_at = t + 100
+            if let err(e) = i.views_due(t) { eprintln("loom: views' logic: {e}") }
+        }
+    }
+
+    fn view_said(i: mut Instance, m: Json) ! Error {
+        let kind = str_at(m.copy(), "t") ?? String()
+        let key = str_at(m.copy(), "view") ?? String()
+        if kind == "restart" {
+            i.view_restarting = true
+            return
+        }
+        if i.view_starts.contains(key.copy()) {
+            try i.view_start_said(key, kind, m)
+            return
+        }
+        if kind == "tree" {
+            try i.view_drew(key, m)
+        } else if kind == "log" or kind == "error" {
+            if let l = mut i.views_live.find(key) { l.logged(str_at(m, if kind == "log" { "text" } else { "error" }) ?? String()) }
+        } else if kind == "stopped" {
+            try i.view_stop(key, str_at(m, "why") ?? String("it stopped"))
+        } else if kind == "act" {
+            try i.view_act(key, m)
+        }
+    }
+
+    // What a view's first drawing came to: shown, changed or previewed, or
+    // refused with what went wrong.
+    fn view_start_said(i: mut Instance, key: String, kind: String, m: Json) ! Error {
+        if kind == "log" {
+            if let s = mut i.view_starts.find(key.copy()) { s.log.push(str_at(m, "text") ?? String()) }
+            return
+        }
+        if kind == "act" {
+            try i.view_host_line(view_host.acted_line(key, int_at(m, "id") ?? 0, Json.Null, String("A view acts once it's in the chat.")))
+            return
+        }
+        let s = i.view_starts.remove(key.copy()) else return
+        try i.view_host_line(view_host.stop_line(key))
+        let (_, script_line) = views.script_of(s.view.copy())
+        let lead = if s.kind == "update" { "The view wasn't changed." } else if s.kind == "preview" { "The view doesn't build." } else { "The view wasn't shown." }
+        if kind == "error" or kind == "stopped" {
+            let said = if kind == "error" { view_host.said_of(str_at(m, "error") ?? String(), script_line) } else { "its logic stopped: {str_at(m, "why") ?? String()}" }
+            i.answer_call(s.call.copy(), tool_error("{lead} Its script failed. Fix it and call again:\n- {said}"))
+            return
+        }
+        if kind != "tree" { return }
+        var made = views.drawn(s.view.copy(), at(m.copy(), "tree"), at(m, "state"))
+        if made.problems.len() > 0 {
+            i.answer_call(s.call.copy(), tool_error(if s.kind == "preview" { views.unbuilt(made.problems) } else { views.refused(made.problems) }))
+            return
+        }
+        for w in s.warnings { made.warnings.push(w.copy()) }
+        if s.kind == "show" {
+            let result = try i.place_view(s.g.copy(), s.run.copy(), s.wanted.copy(), s.fit.copy(), made)
+            i.answer_call(s.call.copy(), result)
+        } else if s.kind == "update" {
+            let id = str_at(made.view.copy(), "id") ?? String()
+            let w = ViewWait { g: s.g.copy(), run: s.run.copy(), id: id.copy() }
+            if try i.change_view(w.copy(), ViewChange.Set(made.view.copy())) == none {
+                i.answer_call(s.call.copy(), tool_error("There's no view {id} of yours in this chat: show_view shows a new one."))
+                return
+            }
+            try i.view_reset(s.g.user.copy(), id.copy())
+            i.answer_call(s.call.copy(), tool_text("Changed {id} in the chat.{views.advice(made.warnings)}"))
+        } else {
+            // The preview's browser answers the call now, with what the script logged.
+            let req = i.calls.remove(s.call.copy()) else return
+            if let act = i.call_actions.remove(s.call.copy()) { i.settle(act, String("done"), String()) }
+            var logged = List<Json>()
+            for l in s.log { logged.push(Json.Str(l.copy())) }
+            let view = merge(made.view.copy(), Obj.new().j("log", Json.Array(logged)).done())
+            if let r = try i.preview_drawn(req.copy(), s.g.copy(), s.args.copy(), view) { i.server.respond(req, json_response(200, without(r, "loom_rule"))) }
+        }
+    }
+
+    // The host ended: as it said it would, after a view ran past its time, or
+    // by itself, as when a view used more memory than it may, which stops the
+    // views waiting on it. It starts again for what's still wanted.
+    fn view_host_ended(i: mut Instance) ! Error {
+        var said = String()
+        if let h = i.views_host.take() {
+            var c = h
+            c.kill_tree()
+            said = c.wait().error_text().trim().copy()
+        }
+        let planned = i.view_restarting
+        i.view_restarting = false
+        if not planned { eprintln("loom: the views' Deno ended: {cut_short(said, 400)}") }
+        // What it didn't take goes to the next, after the starts.
+        let lost = i.view_lines.copy()
+        i.view_lines = List<String>()
+        var blamed = List<String>()
+        var again = List<String>()
+        for (key, l) in i.views_live {
+            if not l.running { continue }
+            if not planned and l.waiting > 0 { blamed.push(key.copy()) } else if l.watchers.len() > 0 or l.waiting > 0 { again.push(key.copy()) }
+        }
+        for l in mut i.views_live.values() {
+            l.running = false
+            l.waiting = 0
+        }
+        for key in blamed {
+            try i.view_stop(key, String("it used more memory than a view may"))
+        }
+        // A first drawing under way is tried again, once.
+        let starts = i.view_starts.copy()
+        i.view_starts = Map<String, ViewStart>()
+        for (_, s) in starts {
+            if planned {
+                try i.view_try(s.copy())
+            } else {
+                i.answer_call(s.call.copy(), tool_error("The view wasn't shown. Its script failed: it used more memory than a view may."))
+            }
+        }
+        for key in again {
+            try i.view_running(key)
+        }
+        for l in lost {
+            try i.view_host_line(l)
+        }
+    }
+
+    // A new drawing from a view's logic: built as any view is, one rev on, and
+    // sent; a drawing that doesn't build stops it.
+    fn view_drew(i: mut Instance, key: String, m: Json) ! Error {
+        let l = i.live_of(key.copy()) else return
+        let had = l.view.copy()
+        let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"))
+        if let x = mut i.views_live.find(key.copy()) {
+            if at(m.copy(), "id") != Json.Null and x.waiting > 0 { x.waiting -= 1 }
+        }
+        if made.problems.len() > 0 {
+            try i.view_host_line(view_host.stop_line(key.copy()))
+            try i.view_stop(key, "what it drew doesn't build: {made.problems[0]}")
+            return
+        }
+        if at(made.view.copy(), "tree") == at(had.copy(), "tree") and at(made.view.copy(), "state") == at(had.copy(), "state") { return }
+        let t = now()
+        var send = false
+        if let x = mut i.views_live.find(key.copy()) {
+            x.view = merge(made.view, Obj.new().i("rev", (int_at(had, "rev") ?? 0) + 1).done())
+            x.dirty = true
+            x.unsent = true
+            x.shot_due = true
+            send = t - x.sent >= view_host.SEND_MS
+        }
+        if send { try i.view_send(key) }
+    }
+
+    // The run whose reply is the message `message`, while it's being written.
+    fn run_of_message(i: Instance, user: String, message: String) -> String? {
+        for (id, r) in i.runs {
+            if r.user == user and r.message == message { return some(id.copy()) }
+        }
+        return none
+    }
+
+    // Sends a view's change: a `view` frame while its reply is written, or
+    // view.changed (protocol.md, "Views").
+    fn view_send(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        let user = l.user.copy()
+        let message = l.message.copy()
+        let id = l.id.copy()
+        let view = l.view.copy()
+        if let x = mut i.views_live.find(key.copy()) {
+            x.unsent = false
+            x.sent = now()
+        }
+        if let run_id = i.run_of_message(user.copy(), message.copy()) {
+            var frame = Json.Null
+            if let r = mut i.runs.find(run_id) {
+                var k: usize = 0
+                while k < r.blocks.len() {
+                    if r.blocks[k].kind == "view" and str_at(r.blocks[k].card.copy(), "id") == some(id.copy()) {
+                        r.blocks[k].card = views.with_live(r.blocks[k].card.copy(), view.copy())
+                        frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(k))).j("view", r.blocks[k].card.copy()).done()
+                        break
+                    }
+                    k += 1
+                }
+            }
+            if let x = mut i.views_live.find(key) { x.dirty = false }
+            if frame != Json.Null { i.publish(user, frame) }
+            return
+        }
+        var o = Obj.new().s("message", message).s("view", id).i("rev", int_at(view.copy(), "rev") ?? 0).j("tree", at(view.copy(), "tree")).j("state", at(view.copy(), "state"))
+        if let why = str_at(view, "stopped") { o = o.s("stopped", why) }
+        try i.event(user, "view.changed", o.done())
+    }
+
+    // Keeps the message of each of `user`'s views whose logic changed it.
+    fn views_keep(i: mut Instance, user: String) ! Error {
+        var keys = List<String>()
+        for (key, l) in i.views_live {
+            if l.dirty and l.user == user { keys.push(key.copy()) }
+        }
+        for key in keys {
+            try i.view_keep(key)
+        }
+    }
+
+    fn view_keep(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        if not l.dirty { return }
+        let user = l.user.copy()
+        let message = l.message.copy()
+        let id = l.id.copy()
+        let view = l.view.copy()
+        if let x = mut i.views_live.find(key.copy()) {
+            x.dirty = false
+            x.kept = now()
+        }
+        // One whose reply is being written is kept with it.
+        if i.run_of_message(user.copy(), message.copy()) != none { return }
+        let msg = try i.store.message(user.copy(), message) else return
+        var blocks = views.blocks_of(msg.copy())
+        var j: usize = 0
+        while j < blocks.len() {
+            if views.is_view(blocks[j].copy(), id.copy()) {
+                blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", views.with_live(at(blocks[j].copy(), "view"), view.copy())).done())
+                try i.store.put_message(user, merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done()))
+                return
+            }
+            j += 1
+        }
+    }
+
+    // What's due for views with logic at `t`.
+    fn views_due(i: mut Instance, t: i64) ! Error {
+        var send = List<String>()
+        var keep = List<String>()
+        var shoot = List<String>()
+        var idle = List<String>()
+        for (key, l) in i.views_live {
+            if l.unsent and t - l.sent >= view_host.SEND_MS { send.push(key.copy()) }
+            if l.dirty and t - l.kept >= view_host.KEEP_MS { keep.push(key.copy()) }
+            if l.shot_due and t - l.shot >= view_host.SHOT_MS { shoot.push(key.copy()) }
+            if l.watchers.len() == 0 and l.unwatched > 0 and t - l.unwatched >= view_host.IDLE_MS { idle.push(key.copy()) }
+        }
+        for key in send { try i.view_send(key) }
+        for key in keep { try i.view_keep(key) }
+        for key in shoot {
+            let l = i.live_of(key.copy()) else continue
+            let g = Grant { user: l.user.copy(), agent: l.agent.copy(), conversation: l.conversation.copy(), gate: String() }
+            let w = ViewWait { g: g, run: i.run_of_message(l.user.copy(), l.message.copy()) ?? String(), id: l.id.copy() }
+            let view = l.view.copy()
+            if let x = mut i.views_live.find(key.copy()) {
+                x.shot_due = false
+                x.shot = t
+            }
+            try i.shoot_view(w, view)
+        }
+        // A view no one has had on screen for a while stops, its state kept.
+        for key in idle {
+            try i.view_keep(key.copy())
+            let l = i.views_live.remove(key.copy()) else continue
+            if l.running { try i.view_host_line(view_host.stop_line(key)) }
+        }
+    }
+
+    // A view's logic stopped, by the host or with it: it keeps its last tree,
+    // and says why.
+    fn view_stop(i: mut Instance, key: String, why: String) ! Error {
+        if let l = mut i.views_live.find(key.copy()) {
+            if str_at(l.view.copy(), "stopped") != none { return }
+            l.running = false
+            l.waiting = 0
+            l.view = views.stopped(l.view.copy(), why.copy())
+            l.dirty = true
+            l.logged("stopped: {why}")
+        } else {
+            return
+        }
+        try i.view_send(key.copy())
+        try i.view_keep(key)
+    }
+
+    // An act() from a view's logic (docs/weft-spec.md, "Actions"): one it
+    // declared, done as its button would, and answered.
+    fn view_act(i: mut Instance, key: String, m: Json) ! Error {
+        let id = int_at(m.copy(), "id") ?? 0
+        let action = str_at(m.copy(), "action") ?? String()
+        let value = at(m.copy(), "value")
+        let press = bool_at(m, "press") == some(true)
+        let l = i.live_of(key.copy()) else return
+        let user = l.user.copy()
+        let agent = l.agent.copy()
+        let conversation = l.conversation.copy()
+        let device = l.device.copy()
+        let view_id = l.id.copy()
+        let view = l.view.copy()
+        let acted = l.acted
+        var refused = String()
+        if not views.declares(view, action.copy()) {
+            refused = "The view didn't declare \"{action}\": add it to <view actions=\"…\">."
+        } else if (action == "agent" or action == "reply") and now() - acted < view_host.ACT_MS {
+            refused = "A view sends {action} once a second at most."
+        } else if action == "reply" and not press {
+            refused = String("reply sends words as your person's, so only from their press, not a timer.")
+        } else if action != "agent" and action != "reply" and action != "routine" {
+            refused = "act(\"{action}\") isn't something a view's logic can do yet: use a button with action=\"{action}\"."
+        }
+        if refused.len() > 0 {
+            try i.view_host_line(view_host.acted_line(key, id, Json.Null, refused))
+            return
+        }
+        if action == "agent" or action == "reply" {
+            if let x = mut i.views_live.find(key.copy()) { x.acted = now() }
+        }
+        if action == "agent" {
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: conversation, came: views.pressed(view_id, value), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE) })
+            try i.wakes_waited()
+        } else if action == "reply" {
+            let text = match value {
+                Json.Str(s) => s.trim().copy(),
+                Json.Null => String(),
+                other => "{other}",
+            }
+            if text.len() == 0 {
+                try i.view_host_line(view_host.acted_line(key, id, Json.Null, String("reply needs the words to send.")))
+                return
+            }
+            try i.view_reply(user, conversation, device, text)
+        } else {
+            let wanted = match value {
+                Json.Str(s) => s.trim().copy(),
+                _ => String(),
+            }
+            var found = Json.Null
+            for r in try i.store.routines(user.copy()) {
+                if str_at(r.copy(), "agent") != some(agent.copy()) { continue }
+                if str_at(r.copy(), "id") == some(wanted.copy()) or (str_at(r.copy(), "name") ?? String()).to_lower_root() == wanted.to_lower_root() { found = r.copy() }
+            }
+            if found == Json.Null {
+                try i.view_host_line(view_host.acted_line(key, id, Json.Null, "Its agent has no routine \"{wanted}\"."))
+                return
+            }
+            match try i.fire(user, found, device, String()) {
+                Answer.Refused(_, why) => {
+                    try i.view_host_line(view_host.acted_line(key, id, Json.Null, why))
+                    return
+                },
+                Answer.Value(_) => {},
+            }
+        }
+        try i.view_host_line(view_host.acted_line(key, id, Json.Bool(true), String()))
+    }
+
+    // Words a view's logic sends as the person's message, from their press:
+    // after the reply being written, if one is, as a message they queued.
+    fn view_reply(i: mut Instance, user: String, conversation_id: String, device: String, text: String) ! Error {
+        let conversation = try i.store.conversation(user.copy(), conversation_id.copy()) else return
+        let message_id = try i.store.new_id("msg")
+        if i.answering(user.copy(), conversation_id.copy()) != none {
+            let item = Obj.new().s("id", message_id).s("text", text).j("files", Json.Array(List<Json>())).s("from", device).i("at", now()).done()
+            try i.store.put_queued(user.copy(), conversation_id.copy(), item, false)
+            try i.queue_changed(user, conversation_id)
+            return
+        }
+        let run_id = try i.store.new_id("run")
+        try i.person_says(user, conversation, device, message_id, run_id, text, List<Json>(), Json.Null, Json.Null, false)
+    }
+
+    // The view with logic `id` in `user`'s message `message`, kept by its key
+    // from now on: none when there's no such view, or it has no logic.
+    fn view_live(i: mut Instance, user: String, message: String, id: String) -> String? ! Error {
+        let key = view_host.key_of(user.copy(), message.copy(), id.copy())
+        if i.views_live.contains(key.copy()) { return some(key) }
+        var view = Json.Null
+        var agent = String()
+        var conversation = String()
+        if let run_id = i.run_of_message(user.copy(), message.copy()) {
+            if let r = i.runs.find(run_id) {
+                agent = r.agent.copy()
+                conversation = r.conversation.copy()
+                for b in r.blocks {
+                    if b.kind == "view" and str_at(b.card.copy(), "id") == some(id.copy()) { view = b.card.copy() }
+                }
+            }
+        } else if let m = try i.store.message(user.copy(), message.copy()) {
+            agent = str_at(m.copy(), "agent") ?? String()
+            conversation = str_at(m.copy(), "conversation") ?? String()
+            view = views.find(m, id.copy()) ?? Json.Null
+        }
+        if view == Json.Null or not views.is_logic(view.copy()) { return none }
+        i.views_live.insert(key.copy(), view_host.live(key.copy(), user.copy(), agent, conversation, message.copy(), id.copy(), view))
+        return some(key)
+    }
+
+    // Starts a view's Worker, from its state as it's kept, unless it runs.
+    fn view_running(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        if l.running or str_at(l.view.copy(), "stopped") != none { return }
+        let view = l.view.copy()
+        let watched = l.watchers.len() > 0
+        if let x = mut i.views_live.find(key.copy()) { x.running = true }
+        let (script, _) = views.script_of(view.copy())
+        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy()), watched))
+    }
+
+    // After update_view, each of `user`'s views `id` starts again from what it
+    // is now, if it's in use.
+    fn view_reset(i: mut Instance, user: String, id: String) ! Error {
+        var keys = List<(String, String)>()
+        for (key, l) in i.views_live {
+            if l.user == user and l.id == id { keys.push((key.copy(), l.message.copy())) }
+        }
+        for (key, message) in keys {
+            let l = i.views_live.remove(key.copy()) else continue
+            if l.running { try i.view_host_line(view_host.stop_line(key.copy())) }
+            if l.watchers.len() == 0 { continue }
+            // Its watchers have it still: it's kept again, as it is now.
+            let k = try i.view_live(user.copy(), message, id.copy()) else continue
+            if let x = mut i.views_live.find(k.copy()) { x.watchers = l.watchers.copy() }
+            try i.view_running(k)
+        }
+    }
+
+    // view.event and view.watch (protocol.md, "Views"), from a device.
+    fn view_cmd(i: mut Instance, session: u32, user: String, device: String, name: String, args: Json) -> Answer ! Error {
+        if not views.on() { return Answer.Refused(String("bad_request"), String("Views aren't on.")) }
+        if name == "view.watch" {
+            var keys = List<String>()
+            if let Json.Array(list) = at(args, "views") {
+                for v in list {
+                    let message = str_at(v.copy(), "message") ?? String()
+                    let id = str_at(v, "view") ?? String()
+                    if let key = try i.view_live(user.copy(), message, id) {
+                        if not keys.contains(key.copy()) { keys.push(key) }
+                    }
+                }
+            }
+            let n = keys.len()
+            try i.view_watch(session, keys)
+            return Answer.Value(Obj.new().i("watching", i64.wrap(u64(n))).done())
+        }
+        let message = str_at(args.copy(), "message") ?? String()
+        let id = str_at(args.copy(), "view") ?? String()
+        let handler = str_at(args.copy(), "handler") ?? String()
+        if handler.len() == 0 { return Answer.Refused(String("bad_request"), String("A view.event needs its handler.")) }
+        let key = try i.view_live(user.copy(), message, id.copy()) else return Answer.Refused(String("not_found"), "There's no view {id} with logic in that message.")
+        let t = now()
+        if let l = mut i.views_live.find(key.copy()) {
+            if let why = str_at(l.view.copy(), "stopped") { return Answer.Refused(String("stopped"), "That view stopped: {why}.") }
+            // Past its rate, an event is dropped.
+            if not l.takes_event(t) { return Answer.Value(Obj.new().b("dropped", true).done()) }
+            l.device = device.copy()
+            l.waiting += 1
+        }
+        try i.view_running(key.copy())
+        i.next_view_event += 1
+        let line = view_host.event_line(key, handler, at(args, "value"), i.next_view_event)
+        try i.view_host_line(line)
+        return Answer.Value(Obj.new().b("ok", true).done())
+    }
+
+    // The views with logic `session` has on screen now: their timers run, and
+    // those it no longer has stop a while after no one does.
+    fn view_watch(i: mut Instance, session: u32, keys: List<String>) ! Error {
+        let had = i.view_watching.remove(session) ?? List<String>()
+        if keys.len() > 0 { i.view_watching.insert(session, keys.copy()) }
+        let t = now()
+        for key in had {
+            if keys.contains(key.copy()) { continue }
+            var off = false
+            if let l = mut i.views_live.find(key.copy()) {
+                if let k = l.watchers.position(|x| x == session) { _ = l.watchers.remove(k) }
+                if l.watchers.len() == 0 {
+                    l.unwatched = t
+                    off = l.running
+                }
+            }
+            if off { try i.view_host_line(view_host.watch_line(key.copy(), false)) }
+        }
+        for key in keys {
+            var on = false
+            var start = false
+            if let l = mut i.views_live.find(key.copy()) {
+                if l.watchers.contains(session) { continue }
+                on = l.watchers.len() == 0 and l.running
+                start = not l.running
+                l.watchers.push(session)
+                l.unwatched = 0
+            }
+            if on { try i.view_host_line(view_host.watch_line(key.copy(), true)) }
+            if start { try i.view_running(key.copy()) }
+        }
+    }
+
+    // A session that's gone watches nothing.
+    fn view_unwatch(i: mut Instance, session: u32) {
+        if not i.view_watching.contains(session) { return }
+        if let err(e) = i.view_watch(session, List<String>()) { eprintln("loom: views' logic: {e}") }
     }
 
     // The pictures fetched for `user`'s views, by address.
@@ -22611,6 +23334,12 @@ impl Instance {
             try i.side_question(Waiter { socket: some(s), id: id }, user, device, args)
             return
         }
+        // A view's logic: a press or a field's change, and which views are on screen.
+        if name == "view.event" or name == "view.watch" {
+            let answer = try i.view_cmd(s.id(), user, device, name, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
         if name.starts_with("browser.") {
             let answer = try i.browser_cmd(s, user, device, name, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
@@ -22784,6 +23513,7 @@ impl Instance {
         if i.deno_job > 0 and d.id == i.deno_job {
             i.deno_job = 0
             let answer = if d.error.len() > 0 { Obj.new().s("error", "Deno didn't install: {d.error}").done() } else { Obj.new().s("path", str_at(d.value, "command") ?? String()).done() }
+            try i.view_deno_fetched(if d.error.len() > 0 { "Deno couldn't be fetched: {d.error}" } else { String() })
             let waiting = i.deno_waiters.copy()
             i.deno_waiters = List<Request>()
             for w in waiting {

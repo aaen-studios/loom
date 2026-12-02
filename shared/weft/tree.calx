@@ -53,7 +53,10 @@ struct B {
 
 impl B {
     fn problem(mut self, el: Json, text: String) {
-        if self.problems.len() < 30 { self.problems.push("line {line(el)}: {text}") }
+        if self.problems.len() >= 30 { return }
+        // What a view's logic drew has no lines of its own.
+        let at = line(el)
+        self.problems.push(if at > 0 { "line {at}: {text}" } else { text.copy() })
     }
 
     fn uses(mut self, action: String) {
@@ -99,6 +102,24 @@ fn a_json(el: Json, k: str) -> Json? {
 
 fn has(el: Json, k: str) -> bool {
     return attrs(el).get(String(k)) != none
+}
+
+// Whether a yes-or-no attribute is on: there, and not false, as `disabled`
+// or `disabled={false}` from a view's logic.
+fn flag(el: Json, k: str) -> bool {
+    let v = attrs(el).get(String(k)) else return false
+    return v != Json.Bool(false) and v != Json.Null
+}
+
+// The handler a view's logic gave as the first of `names` that it has: the
+// Worker sends each function as {"$h": "h3"}.
+fn handler_of(el: Json, names: List<str>) -> String? {
+    for n in names {
+        if let v = attrs(el.copy()).get(String(n)) {
+            if let h = (v.get(String("$h")) ?? Json.Null).as_str() { return some(h) }
+        }
+    }
+    return none
 }
 
 fn a_num(el: Json, k: str) -> f64? {
@@ -566,10 +587,22 @@ fn defaults(name: String, el: Json, ctx: Ctx) -> String {
 
 fn press_of(b: mut B, el: Json) -> Json? {
     if name_of(el.copy()) == "button" and a_str(el.copy(), "type") == some(String("submit")) { return some(Obj.new().b("submit", true).done()) }
+    // A press a view's logic handles.
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onClick", "onPress"]) {
+            var press = Obj.new().s("handler", h)
+            if let c = a_str(el, "confirm") { press = press.s("confirm", c) }
+            return some(press.done())
+        }
+    }
     let action = a_str(el.copy(), "action") else {
         for h in ["onClick", "onclick", "onPress"] {
             if has(el.copy(), h) {
-                b.problem(el.copy(), "{h} needs logic: put the view in a <script>, or use action=\"reply\" for a button that answers")
+                if b.logic {
+                    b.problem(el.copy(), "{h} takes a function, as {h}=\{() => play(3)\}")
+                } else {
+                    b.problem(el.copy(), "{h} needs logic: put the view in a <script>, or use action=\"reply\" for a button that answers")
+                }
             }
         }
         return none
@@ -674,8 +707,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         return List<Json>()
     }
     if name == "script" {
-        b.logic = true
-        b.problem(el, String("a view's logic (<script>) isn't on yet: for now use action buttons, tabs, details and filters"))
+        b.problem(el, String("a <script> goes in the <view> itself, alone, and draws everything in it from its View()"))
         return List<Json>()
     }
     if name == "web" {
@@ -717,10 +749,16 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             }
         }
         if name == "form" {
-            let action = a_str(el.copy(), "action") ?? String("reply")
-            if action != "reply" and action != "agent" { b.problem(el.copy(), "a form's action is reply or agent, not \"{action}\"") }
-            b.uses(action.copy())
-            let form = Obj.new().s("action", action).done()
+            var form = Json.Null
+            if b.logic {
+                if let h = handler_of(el.copy(), ["onSubmit"]) { form = Obj.new().s("handler", h).done() }
+            }
+            if form == Json.Null {
+                let action = a_str(el.copy(), "action") ?? String("reply")
+                if action != "reply" and action != "agent" { b.problem(el.copy(), "a form's action is reply or agent, not \"{action}\"") }
+                b.uses(action.copy())
+                form = Obj.new().s("action", action).done()
+            }
             built = node("box", s2).j("form", form).j("c", Json.Array(kids2)).done()
         } else {
             // A box of text alone is that text, when the text has nothing of its own.
@@ -858,7 +896,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     } else if name == "button" {
         let kids = build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("row"), pre: false })
         built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { container(sty, kids) }
-        if has(el.copy(), "disabled") { built = set_field(built, "disabled", Json.Bool(true)) }
+        if flag(el.copy(), "disabled") { built = set_field(built, "disabled", Json.Bool(true)) }
     } else if name == "input" or name == "textarea" {
         let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
         if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color or search") }
@@ -875,10 +913,11 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             if let v = a_str(el.copy(), k) { n = n.s(k, v) }
         }
         if let v = a_json(el.copy(), "value") { n = n.j("value", v) } else if name == "textarea" { n = n.s("value", dedent(raw_text(el.copy()))) }
-        if has(el.copy(), "checked") { n = n.b("value", true) }
+        if has(el.copy(), "checked") { n = n.b("value", flag(el.copy(), "checked")) }
         for k in ["min", "max", "step", "rows"] {
             if let v = a_num(el.copy(), k) { n = n.j(k, num(v)) }
         }
+        if let h = handler_of(el.copy(), ["onInput", "onChange"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "select" or name == "segmented" {
         var options = List<Json>()
@@ -898,12 +937,14 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
         n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
         if let f = a_str(el.copy(), "filter") { n = n.s("filter", f) }
+        if let h = handler_of(el.copy(), ["onChange", "onInput"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "toggle" {
         var runs = List<Json>()
         inline_runs(mut b, mut runs, Obj.new().s("el", String("span")).j("k", Json.Array(kids_of(el.copy()))).done(), Obj.new().done(), ctx.copy_ctx())
         var n = node("toggle", sty).j("value", Json.Bool(has(el.copy(), "on") and a_json(el.copy(), "on") != some(Json.Bool(false)))).j("runs", Json.Array(collapse(runs, false)))
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
+        if let h = handler_of(el.copy(), ["onToggle", "onChange"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "option" {
         b.problem(el, String("<option> goes in a <select> or <segmented>"))
@@ -938,7 +979,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             }
         }
         let kids = build_kids(mut b, rest, Ctx { dir: String("block"), pre: false })
-        built = node("details", sty).j("summary", Json.Array(collapse(summary, false))).b("open", has(el.copy(), "open")).j("c", Json.Array(kids)).done()
+        built = node("details", sty).j("summary", Json.Array(collapse(summary, false))).b("open", flag(el.copy(), "open")).j("c", Json.Array(kids)).done()
     } else if name == "svg" {
         let (vb, drawn) = draw.svg(el.copy(), class_style)
         for p in drawn.problems {
@@ -1535,9 +1576,83 @@ fn first_heading(n: Json) -> String {
 // `source` as a view: its tree and what it says of itself. `saved` holds the
 // person's saved components, each name's source; `data` the rows of each bound
 // table, by its `<data>`'s name.
+//
+// A view with logic is its `<view>` with one `<script>` in it: what that gives
+// has `logic`, `script` (the TypeScript) and `script_line` (the line it starts
+// on), and no tree, which comes from its View() (`build_drawn`).
 pub fn build(source: String, saved: Json, data: Json) -> Built {
     let parsed = parse(source.copy())
-    var b = B { problems: parsed.problems, warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: false, depth: 0 }
+    if let script = script_in(parsed.root.copy()) { return logic_view(parsed.root, script, parsed.problems) }
+    return build_root(parsed.root, parsed.problems, saved, data, false)
+}
+
+// What a view with logic drew (`drawn`: the elements its View() gave, as
+// parse.calx makes them, each function a {"$h": id}) built as the view
+// `source` says, checked and resolved as markup is.
+pub fn build_drawn(source: String, drawn: Json, saved: Json, data: Json) -> Built {
+    let parsed = parse(source)
+    var kids = List<Json>()
+    // A component written in the view's Weft can be drawn by name.
+    for k in kids_of(parsed.root.copy()) {
+        if name_of(k.copy()) == "component" or name_of(k.copy()) == "data" { kids.push(k.copy()) }
+    }
+    match drawn {
+        Json.Array(list) => {
+            for k in list {
+                kids.push(k.copy())
+            }
+        },
+        Json.Null => {},
+        one => kids.push(one.copy()),
+    }
+    let root = set_field(parsed.root, "k", Json.Array(kids))
+    return build_root(root, parsed.problems, saved, data, true)
+}
+
+// The `<script>` directly in a view, if it has one.
+fn script_in(root: Json) -> Json? {
+    for k in kids_of(root) {
+        if name_of(k.copy()) == "script" { return some(k.copy()) }
+    }
+    return none
+}
+
+// A view with logic, before its Worker draws it: what it says of itself, and
+// its script. Beside the script it may have components and data, nothing else.
+fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
+    var b = B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: true, depth: 0 }
+    var scripts = 0
+    for k in kids_of(root.copy()) {
+        if let t = (k.get(String("text")) ?? Json.Null).as_str() {
+            if t.trim().len() > 0 { b.problem(k.copy(), String("a view with logic draws everything from its <script>'s View(): put this there")) }
+            continue
+        }
+        let name = name_of(k.copy())
+        if name == "script" {
+            scripts += 1
+            continue
+        }
+        if name != "component" and name != "data" { b.problem(k.copy(), "a view with logic draws everything from its <script>'s View(): put this <{name}> there") }
+    }
+    if scripts > 1 { b.problem(script.copy(), String("a view has one <script>")) }
+    let code = (script.get(String("raw")) ?? Json.Null).as_str() ?? String()
+    if code.trim().len() == 0 { b.problem(script.copy(), String("the <script> is empty: give its state and its View()")) }
+    if not code.contains("export default") { b.problem(script.copy(), String("the <script> needs export default function View() \{ return (…) \}, which draws the view")) }
+    var actions = List<Json>()
+    if let declared = a_str(root.copy(), "actions") {
+        for x in declared.split_whitespace() {
+            if not ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}") }
+            actions.push(Json.Str(x.copy()))
+        }
+    }
+    var view = Obj.new().i("v", VERSION).s("title", a_str(root.copy(), "title") ?? String("View")).j("width", Json.Str(a_str(root.copy(), "width") ?? String("fill"))).j("actions", Json.Array(actions)).b("logic", true)
+    if let id = a_str(root.copy(), "id") { view = view.s("id", id) }
+    view = view.s("script", code).i("script_line", line(script))
+    return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: List<String>() }
+}
+
+fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, logic: bool) -> Built {
+    var b = B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0 }
     // Templates first, then the person's saved components, then the view's own.
     gather_components(mut b, parse(String(templates.SOURCE)).root)
     if let Json.Object(m) = saved {
@@ -1550,7 +1665,6 @@ pub fn build(source: String, saved: Json, data: Json) -> Built {
             b.data.insert(k.copy(), v.copy())
         }
     }
-    let root_el = parsed.root
     gather_components(mut b, root_el.copy())
     var built = build_el(mut b, root_el.copy(), Ctx { dir: String("col"), pre: false })
     var root = if built.len() > 0 { built.remove(0) } else { Obj.new().s("t", String("box")).done() }
@@ -1627,4 +1741,39 @@ fn put(o: own Obj, k: own String, v: own Json) -> Obj {
 fn found(m: LinkedMap<String, Json>, k: String) -> Json? {
     if let v = m.find(k) { return some(v.copy()) }
     return none
+}
+
+@test
+fn a_view_with_logic_keeps_its_script() {
+    let b = build(String("<view title=\"Count\" actions=\"agent\">\n<script>\n  export const state = \{ n: 0 \}\n  export default function View() \{ return <text>\{state.n\}</text> \}\n</script>\n</view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("logic")) == some(Json.Bool(true)) and b.view.get(String("tree")) == none)
+    assert(((b.view.get(String("script")) ?? Json.Null).as_str() ?? String()).contains("export default"))
+    assert(b.view.get(String("script_line")) == some(Json.Int(2)))
+    let beside = build(String("<view><script>export default function View() \{ return null \}</script><text>Hi</text></view>"), Json.Null, Json.Null)
+    assert(beside.problems.len() == 1 and beside.problems[0].contains("View()"), "{beside.problems}")
+}
+
+@test
+fn what_logic_draws_builds_with_its_handlers() {
+    let source = String("<view title=\"Count\"><script>export default function View() \{\}</script></view>")
+    let button = Obj.new().s("el", String("button")).j("a", Obj.new().j("onClick", Obj.new().s("$h", String("h0")).done()).done()).j("k", Json.Array([Obj.new().s("text", String("Add")).done()])).done()
+    let field = Obj.new().s("el", String("input")).j("a", Obj.new().s("type", String("number")).i("value", 3).j("onInput", Obj.new().s("$h", String("h1")).done()).done()).j("k", Json.Array(List<Json>())).done()
+    let stat = Obj.new().s("el", String("Stat")).j("a", Obj.new().s("label", String("Runs")).i("value", 7).done()).j("k", Json.Array(List<Json>())).done()
+    let col = Obj.new().s("el", String("col")).j("a", Obj.new().s("class", String("gap-2")).done()).j("k", Json.Array([button, field, stat])).done()
+    let b = build_drawn(source, col, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains("\"press\":\{\"handler\":\"h0\"\}") and text.contains("\"on\":\"h1\"") and text.contains("Runs"), text)
+    assert(b.view.get(String("logic")) == some(Json.Bool(true)))
+    // A class that isn't one is a problem, with no line to give.
+    let bad = Obj.new().s("el", String("text")).j("a", Obj.new().s("class", String("text-huge")).done()).j("k", Json.Array([Obj.new().s("text", String("x")).done()])).done()
+    let wrong = build_drawn(String("<view><script>export default function View() \{\}</script></view>"), bad, Json.Null, Json.Null)
+    assert(wrong.problems.len() > 0 and wrong.problems[0].contains("text-huge"), "{wrong.problems}")
+}
+
+@test
+fn handlers_need_logic() {
+    let b = build(String("<view><button onClick=\"go()\">Go</button></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 1 and b.problems[0].contains("needs logic"), "{b.problems}")
 }

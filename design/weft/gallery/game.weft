@@ -1,0 +1,31 @@
+<view title="Noughts and crosses">
+<script>
+  type Cell = "" | "X" | "O"
+  export const state = { board: Array<Cell>(9).fill(""), turn: "X" as Cell, won: "" }
+  const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]
+  const winner = (b: Cell[]) => lines.find(([a, c, d]) => b[a] && b[a] === b[c] && b[a] === b[d])?.[0]
+
+  function play(i: number) {
+    if (state.board[i] || state.won) return
+    state.board[i] = state.turn
+    const w = winner(state.board)
+    if (w !== undefined) state.won = state.board[w]
+    else if (state.board.every(Boolean)) state.won = "draw"
+    state.turn = state.turn === "X" ? "O" : "X"
+  }
+
+  export default function View() {
+    return (
+      <col class="gap-3 items-center">
+        <grid class="grid-cols-3 gap-1.5">
+          {state.board.map((c, i) => (
+            <button class="size-16 text-2xl font-semibold rounded-lg" variant="secondary" onClick={() => play(i)}>{c}</button>
+          ))}
+        </grid>
+        <text class="text-ink-2">{state.won === "draw" ? "A draw" : state.won ? `${state.won} wins` : `${state.turn} to play`}</text>
+        {state.won && <button variant="ghost" onClick={() => Object.assign(state, { board: Array(9).fill(""), turn: "X", won: "" })}>Again</button>}
+      </col>
+    )
+  }
+</script>
+</view>
