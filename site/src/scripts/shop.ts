@@ -4,8 +4,9 @@
 
 type Me = {
 	signed_in: boolean;
-	github?: boolean;
-	email?: boolean;
+	// Signed out, whether each way to sign in is on; signed in, the GitHub login and email address.
+	github?: boolean | string;
+	email?: boolean | string;
 	handle?: string;
 	name?: string;
 	picture?: string;
@@ -152,14 +153,35 @@ export async function shop() {
 		return signIn(me, next);
 	}
 	if (path === '/shop/link') return link(me);
+	if (path === '/shop') {
+		const { browsePage } = await import('./shop-browse');
+		const failed = await browsePage(show('browse'));
+		if (failed) return say(show('gone'), failed, true);
+		document.querySelector('.wrap.shop')?.classList.add('wide');
+		return;
+	}
+	if (path === '/shop/account') {
+		if (!me.signed_in) return signIn(me, '/shop/account');
+		const { accountPage } = await import('./shop-browse');
+		document.querySelector('.wrap.shop')?.classList.add('wide');
+		return accountPage(show('account'), me);
+	}
 	if (path === '/shop/admin') {
 		if (!me.signed_in) return signIn(me, '/shop/admin');
 		if (!me.admin) return say(show('gone'), "This page is the shop's admins'.");
 		const { admin } = await import('./shop-admin');
 		return admin(show('admin'), me.handle ?? '');
 	}
-	// A package's page: /shop/AUTHOR/NAME.
 	const parts = path.split('/').slice(2);
+	// An author's page: /shop/AUTHOR.
+	if (parts.length === 1 && /^[a-z0-9-]+$/.test(parts[0])) {
+		const { authorPage } = await import('./shop-browse');
+		const failed = await authorPage(show('author'), parts[0]);
+		if (failed) return say(show('gone'), failed);
+		document.querySelector('.wrap.shop')?.classList.add('wide');
+		return;
+	}
+	// A package's page: /shop/AUTHOR/NAME.
 	if (parts.length === 2 && parts.every((p) => /^[a-z0-9-]+$/.test(p))) {
 		const { packagePage } = await import('./shop-package');
 		const failed = await packagePage(document.querySelector<HTMLElement>('[data-view="package"]')!, parts.join('/'));

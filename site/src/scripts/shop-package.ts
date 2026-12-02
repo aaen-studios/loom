@@ -119,7 +119,10 @@ export async function packagePage(view: HTMLElement, name: string): Promise<stri
 
 	view.querySelector('[data-mark]')!.textContent = initials(p.name);
 	view.querySelector('[data-name]')!.textContent = short;
-	view.querySelector('[data-by]')!.textContent = [`by ${p.author}`, p.verified ? 'Verified' : '', p.version, p.license].filter(Boolean).join(' · ');
+	const author = el('a', '', p.author);
+	author.href = `/shop/${p.author}/`;
+	const rest = [p.verified ? 'Verified' : '', p.version, p.license].filter(Boolean).join(' · ');
+	view.querySelector('[data-by]')!.replaceChildren('by ', author, rest ? ` · ${rest}` : '');
 	view.querySelector('[data-description]')!.textContent = p.description;
 	view.querySelector<HTMLAnchorElement>('[data-open]')!.href = `loom://shop/${p.name}`;
 	const copy = view.querySelector<HTMLButtonElement>('[data-copy]')!;

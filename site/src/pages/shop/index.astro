@@ -1,8 +1,9 @@
 ---
 // The component shop on loom.rip (docs/weft-spec.md, "The component shop"). One page draws whichever of
 // the shop's pages its address is, from the shop's API at /shop/api (shop/README.md), since Caddy
-// gives every /shop address that isn't a file this page: /shop/sign-in, and /shop/link?code=…, where a
-// loom is linked to the person signed in. src/scripts/shop.ts draws them.
+// gives every /shop address that isn't a file this page: /shop itself, to browse; /shop/AUTHOR and
+// /shop/AUTHOR/NAME; /shop/account; /shop/sign-in; /shop/link?code=…, where a loom is linked to the
+// person signed in; and /shop/admin. src/scripts/shop.ts draws them.
 import Base from '../../layouts/Base.astro';
 ---
 
@@ -47,6 +48,51 @@ import Base from '../../layouts/Base.astro';
 
 		<section class="center" data-view="gone" hidden>
 			<p class="said" data-said></p>
+		</section>
+
+		<section class="browse" data-view="browse" hidden>
+			<div class="browse-head">
+				<h1>Shop</h1>
+				<label class="search">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+					<input type="search" placeholder="Search components" aria-label="Search components" data-search />
+				</label>
+			</div>
+			<div class="browse-bar">
+				<div class="pills" data-pills></div>
+				<button class="sort" type="button" data-sort>Most installed</button>
+			</div>
+			<div class="cards" data-cards></div>
+			<p class="quiet empty" data-empty hidden>Nothing found</p>
+			<button class="btn btn-quiet more" type="button" data-more hidden>More</button>
+		</section>
+
+		<section class="browse" data-view="author" hidden>
+			<div class="author-head">
+				<span class="face" data-face></span>
+				<div class="who">
+					<h1 data-name></h1>
+					<span data-line></span>
+				</div>
+			</div>
+			<div class="cards" data-cards></div>
+			<p class="quiet empty" data-empty hidden>No packages yet</p>
+		</section>
+
+		<section class="account-page" data-view="account" hidden>
+			<div class="browse-head">
+				<h1>Your account</h1>
+				<span class="signed">
+					<span class="quiet" data-who></span>
+					<button class="btn btn-quiet small" type="button" data-sign-out>Sign out</button>
+				</span>
+			</div>
+			<h2>Packages</h2>
+			<div class="acct-rows" data-packages></div>
+			<p class="quiet" data-no-packages hidden>None yet. Publish one from loom: Settings › Spools › Shop › Publish….</p>
+			<h2>Looms that publish as you</h2>
+			<div class="acct-rows" data-looms></div>
+			<p class="quiet" data-no-looms hidden>None linked</p>
 		</section>
 
 		<section class="package" data-view="package" hidden>
@@ -460,6 +506,352 @@ import Base from '../../layouts/Base.astro';
 		}
 		.package .frame {
 			padding: 12px;
+		}
+	}
+
+	/* Browsing, an author's page and the account page (src/scripts/shop-browse.ts), whose cards and
+	   rows the script makes. */
+	:is(.browse, .account-page)[hidden] {
+		display: none;
+	}
+	.browse-head,
+	.author-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		margin-bottom: 16px;
+	}
+	:is(.browse, .account-page) h1 {
+		font-size: 30px;
+		line-height: 1.2;
+		margin: 0;
+	}
+	.browse .search {
+		width: 300px;
+		max-width: 50%;
+		height: 38px;
+		padding: 0 12px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		border: 1px solid var(--line-strong);
+		border-radius: 10px;
+		color: var(--ink-3);
+	}
+	.browse .search:focus-within {
+		outline: 2px solid var(--ink);
+		outline-offset: -1px;
+	}
+	.browse .search svg {
+		width: 16px;
+		height: 16px;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.browse .search input {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ink);
+		font: inherit;
+		font-size: 14.5px;
+		outline: none;
+	}
+	.browse-bar {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		margin-bottom: 18px;
+	}
+	.browse .pills {
+		flex: 1;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.browse .pill {
+		height: 30px;
+		padding: 0 13px;
+		border-radius: 999px;
+		border: 1px solid var(--line-strong);
+		background: none;
+		color: var(--ink-2);
+		font: inherit;
+		font-size: 13.5px;
+		cursor: pointer;
+	}
+	.browse .pill:hover {
+		color: var(--ink);
+	}
+	.browse .pill.on {
+		background: var(--button);
+		border-color: var(--button);
+		color: var(--button-ink);
+	}
+	.browse .sort {
+		flex: none;
+		height: 30px;
+		padding: 0 4px;
+		border: 0;
+		background: none;
+		color: var(--ink-3);
+		font: inherit;
+		font-size: 13.5px;
+		cursor: pointer;
+	}
+	.browse .sort:hover {
+		color: var(--ink);
+	}
+	.browse .cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+		gap: 14px;
+	}
+	.browse .pkg-card {
+		min-width: 0;
+		padding: 10px;
+		display: flex;
+		flex-direction: column;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--card);
+		color: var(--ink);
+		text-decoration: none;
+		transition: border-color 0.15s;
+	}
+	.browse .pkg-card:hover {
+		border-color: var(--line-strong);
+	}
+	.browse .mini {
+		height: 128px;
+		padding: 12px;
+		overflow: hidden;
+		border: 1px solid var(--line);
+		border-radius: 9px;
+		background: var(--bg);
+		pointer-events: none;
+	}
+	.browse .mini .drawn {
+		zoom: 0.8;
+	}
+	.browse .words {
+		padding: 10px 4px 2px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		font-size: 14px;
+	}
+	.browse .top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.browse .name {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+		font-weight: var(--weight-medium);
+		font-size: 15px;
+	}
+	:is(.browse, .account-page) svg.i {
+		width: 16px;
+		height: 16px;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.browse .name svg.verified {
+		width: 15px;
+		height: 15px;
+		color: var(--ink-2);
+	}
+	.browse .does {
+		color: var(--ink-3);
+	}
+	.browse .desc {
+		color: var(--ink-2);
+		white-space: normal;
+	}
+	.browse .line {
+		color: var(--ink-3);
+	}
+	.browse .empty {
+		margin-top: 8px;
+	}
+	.browse .more {
+		display: flex;
+		margin: 18px auto 0;
+	}
+	.browse .more[hidden],
+	.browse .empty[hidden],
+	.account-page [hidden] {
+		display: none;
+	}
+	.author-head {
+		justify-content: flex-start;
+		margin-bottom: 20px;
+	}
+	.author-head .face {
+		width: 56px;
+		height: 56px;
+		flex: none;
+		overflow: hidden;
+		border-radius: 50%;
+		background: var(--button);
+		color: var(--button-ink);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 22px;
+		font-weight: var(--weight-semibold);
+	}
+	.author-head .face img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.author-head .who {
+		display: flex;
+		flex-direction: column;
+	}
+	.author-head h1 {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 24px;
+	}
+	.author-head h1 svg.verified {
+		width: 18px;
+		height: 18px;
+		color: var(--ink-2);
+	}
+	.author-head .who > span {
+		font-size: 14px;
+		color: var(--ink-3);
+	}
+	.account-page .signed {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 14px;
+	}
+	.account-page .btn.small {
+		height: 34px;
+		padding: 0 14px;
+		border-radius: 8px;
+		font-size: 14px;
+	}
+	.account-page h2 {
+		margin: 22px 0 4px;
+		font-size: 16px;
+		font-weight: var(--weight-semibold);
+	}
+	.account-page .quiet {
+		font-size: 14px;
+		color: var(--ink-3);
+		padding: 8px 0;
+	}
+	.account-page .acct-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 12px 0;
+		border-top: 1px solid var(--line);
+		color: var(--ink);
+		text-decoration: none;
+	}
+	.account-page a.acct-row:hover .title {
+		text-decoration: underline;
+	}
+	.account-page .mark {
+		width: 32px;
+		height: 32px;
+		flex: none;
+		border-radius: 8px;
+		background: var(--button);
+		color: var(--button-ink);
+		font-size: 12px;
+		font-weight: var(--weight-semibold);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.account-page svg.loom {
+		width: 20px;
+		height: 20px;
+		margin: 0 6px;
+		color: var(--ink-3);
+	}
+	.account-page .words {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.account-page .title {
+		font-weight: var(--weight-medium);
+		font-size: 15px;
+	}
+	.account-page .sub {
+		font-size: 13.5px;
+		color: var(--ink-3);
+		white-space: normal;
+	}
+	.account-page .sub.bad {
+		color: var(--bad);
+	}
+	.account-page .state {
+		flex: none;
+		height: 22px;
+		padding: 0 8px;
+		border-radius: 6px;
+		display: inline-flex;
+		align-items: center;
+		font-size: 12px;
+		font-weight: var(--weight-medium);
+	}
+	.account-page .state.ok {
+		color: var(--ok);
+		background: color-mix(in srgb, var(--ok) 14%, transparent);
+	}
+	.account-page .state.bad {
+		color: var(--bad);
+		background: color-mix(in srgb, var(--bad) 14%, transparent);
+	}
+	.account-page .state.wait {
+		color: var(--ink-2);
+		background: var(--raised-2);
+	}
+	@media (max-width: 720px) {
+		.browse-head {
+			flex-wrap: wrap;
+		}
+		.browse .search {
+			width: 100%;
+			max-width: none;
+		}
+		.browse-bar {
+			flex-direction: column-reverse;
+			align-items: flex-end;
+		}
+		.account-page .browse-head {
+			align-items: flex-start;
+			flex-direction: column;
+		}
+		.account-page .signed {
+			flex-wrap: wrap;
 		}
 	}
 
