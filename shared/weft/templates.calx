@@ -2,8 +2,12 @@ module shared.weft.templates
 
 // loom's templates (docs/weft-spec.md, "Templates"): plain components in Weft,
 // which every view can use by name. An agent reads one with weft_guide.
+
+// Their names, in the order the spec lists them.
+pub const NAMES: str = "Stat Stats Dashboard Report Compare Timeline Steps Kanban FormCard Calendar Gallery Receipt"
+
 pub const SOURCE: str = #"
-<component name="Stat" props="label value? delta? tone=neutral trend? icon? note?">
+<component name="Stat" props="label value? delta? tone=neutral trend? icon? note? data? sum? avg? count? field? format? unit?">
   <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
     <row class="gap-1.5 text-sm text-ink-3">
       <icon if="icon" name="{icon}" size="14" />
@@ -16,6 +20,63 @@ pub const SOURCE: str = #"
     <text if="delta" class="text-sm font-medium {tone == 'neutral' ? 'text-ink-2' : 'text-' + tone}">{delta}</text>
     <text if="note" class="text-xs text-ink-3">{note}</text>
   </col>
+</component>
+
+<component name="Stats" props="items">
+  <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+    <Stat each="items" label="{item.label}" value="{item.value}" delta="{item.delta}" tone="{item.tone}" trend={item.trend} icon="{item.icon}" note="{item.note}" sum="{item.sum}" avg="{item.avg}" count="{item.count}" field="{item.field}" format="{item.format}" unit="{item.unit}" />
+  </grid>
+</component>
+
+<component name="Dashboard" props="title note? stats?">
+  <col class="gap-4">
+    <row class="items-center gap-3 flex-wrap">
+      <col class="gap-0.5 min-w-0">
+        <h2>{title}</h2>
+        <text if="note" class="text-sm text-ink-3">{note}</text>
+      </col>
+      <spacer />
+      <slot name="filters" />
+    </row>
+    <Stats if="stats" items={stats} />
+    <grid class="md:grid-cols-2 gap-4">
+      <slot />
+    </grid>
+  </col>
+</component>
+
+<component name="Report" props="title date? summary? sections? sources?">
+  <col class="gap-5">
+    <col class="gap-1">
+      <h2>{title}</h2>
+      <text if="date" class="text-sm text-ink-3">{date}</text>
+    </col>
+    <box if="summary" class="p-4 rounded-card bg-raised">
+      <md>{summary}</md>
+    </box>
+    <slot />
+    <col each="sections" class="gap-1.5">
+      <h3>{item.title}</h3>
+      <md>{item.text}</md>
+    </col>
+    <col if="sources" class="gap-1.5 pt-3 border-t border-line text-sm">
+      <text class="text-ink-3">Sources</text>
+      <ol class="text-ink-2">
+        <li each="sources"><a if="item.url" href="{item.url}">{item.title}</a><text if="!item.url">{item.title}</text><text if="item.note" class="text-ink-3">, {item.note}</text></li>
+      </ol>
+    </col>
+  </col>
+</component>
+
+<component name="Compare" props="options rows best?">
+  <table class="w-full text-sm">
+    <thead>
+      <tr><th></th><th each="options">{item}</th></tr>
+    </thead>
+    <tbody>
+      <tr each="rows"><th>{item.label}</th><td each="item.values">{item}</td></tr>
+    </tbody>
+  </table>
 </component>
 
 <component name="Timeline" props="items">
@@ -48,20 +109,141 @@ pub const SOURCE: str = #"
   </col>
 </component>
 
-<component name="Stats" props="items">
-  <grid class="grid-cols-2 md:grid-cols-4 gap-3">
-    <Stat each="items" label="{item.label}" value="{item.value}" delta="{item.delta}" tone="{item.tone}" trend={item.trend} icon="{item.icon}" />
+<component name="Kanban" props="data status columns title meta? table?">
+  <row class="gap-3 items-start flex-wrap">
+    <col each="columns" as="column" class="flex-1 min-w-48 gap-2 p-2 rounded-card bg-raised">
+      <text class="px-1 pt-0.5 text-sm font-medium capitalize">{column}</text>
+      <col each="data" if="item[status] == column" class="gap-1 p-3 rounded-lg bg-bg border border-line">
+        <text class="text-sm font-medium">{item[title]}</text>
+        <text if="meta" class="text-xs text-ink-3">{item[meta]}</text>
+        <row if="table" class="gap-1 flex-wrap pt-1">
+          <button each="columns" as="to" if="to != column" variant="ghost" class="h-6 px-1.5 text-xs gap-1" action="rows" value={{"table": "{table}", "set": {"{status}": "{to}"}, "where": {"id": "{item.id}"}}}>
+            <icon name="arrow-right" size="12" />
+            <text class="capitalize">{to}</text>
+          </button>
+        </row>
+      </col>
+    </col>
+  </row>
+</component>
+
+<component name="FormCard" props="title fields note? send=Send action=reply">
+  <form action="{action}" class="gap-3 p-4 rounded-card bg-raised">
+    <col class="gap-0.5">
+      <h3>{title}</h3>
+      <text if="note" class="text-sm text-ink-3">{note}</text>
+    </col>
+    <box each="fields">
+      <toggle if="item.kind == 'toggle'" name="{item.name || item.label}" on={item.value}>{item.label}</toggle>
+      <label if="item.kind != 'toggle'">{item.label}
+        <textarea if="item.kind == 'textarea'" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" rows="3" />
+        <select if="item.kind == 'select'" name="{item.name || item.label}" value="{item.value}">
+          <option each="item.options" as="option">{option}</option>
+        </select>
+        <segmented if="item.kind == 'segmented'" name="{item.name || item.label}" value="{item.value}">
+          <option each="item.options" as="option">{option}</option>
+        </segmented>
+        <input if="item.kind != 'textarea' && item.kind != 'select' && item.kind != 'segmented'" type="{item.kind || 'text'}" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" />
+      </label>
+    </box>
+    <button type="submit" variant="primary" class="self-end">{send}</button>
+  </form>
+</component>
+
+<component name="Calendar" props="month? week? events? today? title?">
+  <col class="gap-2">
+    <h3>{title || month_name(month || week)}</h3>
+    <col class="rounded-card border border-line overflow-hidden">
+      <grid class="grid-cols-7 bg-raised border-b border-line">
+        <text each="'Mon Tue Wed Thu Fri Sat Sun'" as="name" class="px-2 py-1.5 text-xs text-ink-3">{name}</text>
+      </grid>
+      <col class="divide-y divide-line">
+        <grid each="calendar(month || week)" as="days" class="grid-cols-7 divide-x divide-line">
+          <col each="days" as="day" class="gap-1 p-1 min-w-0 {week ? 'min-h-28' : 'min-h-16'} {day.out ? 'bg-raised' : ''}">
+            <text class="self-start px-1.5 rounded-full text-xs tabular-nums {day.date == today ? 'bg-ink text-bg font-semibold' : day.out ? 'text-ink-3' : 'text-ink-2'}">{day.day}</text>
+            <text each="events" as="event" if="event.date == day.date" class="px-1.5 py-0.5 rounded text-xs truncate {event.tone ? 'bg-' + event.tone + '/15 text-' + event.tone : 'bg-accent/15 text-accent'}">{event.time ? event.time + ' ' : ''}{event.title}</text>
+          </col>
+        </grid>
+      </col>
+    </col>
+  </col>
+</component>
+
+<component name="Gallery" props="items cols=3">
+  <grid class="grid-cols-2 sm:grid-cols-{cols} gap-2">
+    <col each="items" class="gap-1 min-w-0">
+      <a if="item.href" href="{item.href}" class="block rounded-lg overflow-hidden">
+        <img src="{item.src}" alt="{item.alt || item.caption}" class="w-full aspect-[4/3]" fit="cover" />
+      </a>
+      <img if="!item.href" src="{item.src}" alt="{item.alt || item.caption}" class="w-full aspect-[4/3] rounded-lg" fit="cover" />
+      <text if="item.caption" class="text-xs text-ink-3 truncate">{item.caption}</text>
+    </col>
   </grid>
 </component>
 
-<component name="Compare" props="options rows best?">
-  <table class="w-full text-sm">
-    <thead>
-      <tr><th></th><th each="options">{item}</th></tr>
-    </thead>
-    <tbody>
-      <tr each="rows"><th>{item.label}</th><td each="item.values">{item}</td></tr>
-    </tbody>
-  </table>
+<component name="Receipt" props="lines total title? date? extras? paid?">
+  <col class="gap-3 p-4 rounded-card bg-raised w-full max-w-md">
+    <row if="title || date" class="items-baseline justify-between gap-3">
+      <h3>{title}</h3>
+      <text if="date" class="text-sm text-ink-3 tabular-nums">{date}</text>
+    </row>
+    <col class="gap-1.5 text-sm">
+      <row each="lines" class="gap-3 items-baseline">
+        <text if="item.qty" class="w-6 shrink-0 text-ink-3 tabular-nums">{item.qty}×</text>
+        <text class="flex-1 min-w-0">{item.label}</text>
+        <text class="tabular-nums">{item.amount}</text>
+      </row>
+    </col>
+    <col if="extras" class="gap-1 pt-2 border-t border-line text-sm text-ink-2">
+      <row each="extras" class="justify-between gap-3">
+        <text>{item.label}</text>
+        <text class="tabular-nums">{item.amount}</text>
+      </row>
+    </col>
+    <row class="justify-between items-baseline gap-3 pt-2 border-t border-line">
+      <text class="font-medium">Total</text>
+      <text class="text-xl font-semibold tabular-nums">{total}</text>
+    </row>
+    <row if="paid" class="gap-1.5 text-sm text-ink-3">
+      <icon name="credit-card" size="14" />
+      <text>{paid}</text>
+    </row>
+  </col>
 </component>
 "#
+
+// Each template's source, by name, as weft_guide gives it.
+pub fn source_of(name: String) -> String? {
+    let mark = "<component name=\"{name}\""
+    let start = SOURCE.find(mark) else return none
+    let rest = SOURCE[start..]
+    let end = rest.find("</component>") else return none
+    return some(String(rest[..end + 12]))
+}
+
+// A template's props, as its source says them.
+pub fn props_of(name: String) -> String? {
+    let src = source_of(name) else return none
+    let at = src.find("props=\"") else return some(String())
+    let rest = src[at + 7..]
+    let end = rest.find("\"") ?? rest.len()
+    return some(rest[..end].copy())
+}
+
+@test
+fn every_template_is_named() {
+    var names = List<String>()
+    var rest = String(SOURCE)
+    let mark = "<component name=\""
+    while let k = rest.find(mark) {
+        let after = rest[k + mark.len()..].copy()
+        names.push(after[..after.find("\"") ?? 0].copy())
+        rest = after
+    }
+    for n in NAMES.split(" ") {
+        assert(names.contains(n.copy()), n)
+        assert((source_of(n.copy()) ?? String()).ends_with("</component>"))
+    }
+    assert(names.len() == NAMES.split(" ").len())
+    assert(props_of(String("Receipt")) == some(String("lines total title? date? extras? paid?")))
+}

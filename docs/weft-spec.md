@@ -369,30 +369,32 @@ A component is a piece of Weft with a name and props, used like an element:
 </row>
 ```
 
-- `props` names its props, `?` after one that may be left out, `=` before what it is otherwise. `{name}` puts a prop's words in text or in an attribute, `if="name"` keeps an element only when that prop was given (and `if="!name"` when it wasn't), `each="name"` repeats an element for each item of a list prop with `{item}` and `{item.field}` in it, and `slot` is where the component's children go (`slot name="footer"` and `<x slot="footer">` for more than one). That's the whole of it without logic: a component without a script is expanded by the instance and drawn as plain elements.
-- A component with logic has its own `<script>`, as a view does, with its own state for each place it's used.
-- **Saved components** are the person's: `save_component` keeps one, made by an agent, for every agent of theirs to use by name, without defining it again. They're listed in the guide each session gets ([Teaching agents](#teaching-agents)), and in Settings › Agents › Skills, where the person can see and remove them. A component in a view wins over a saved one of the same name.
+- `props` names its props, `?` after one that may be left out, `=` before what it is otherwise. `{expr}` puts a value in text or in an attribute, `if="expr"` keeps an element only when it's true (`if="name"` when that prop was given, `if="!name"` when it wasn't), `each="expr"` repeats an element for each item of a list, or each word of words (`each="'Mon Tue Wed'"`), as `item` or the name `as="…"` gives it (an object item has `index`, `first` and `last` too), and `slot` is where the component's children go (`slot name="footer"` and `<x slot="footer">` for more than one).
+- An expression is a prop or a path (`label`, `item.state`), a field named by another value (`item[status]`), `'words'`, a number, `a + b` (joins words), `a == b`, `a != b`, `!a`, `a && b`, `a || b`, `cond ? a : b`, or one of two helpers: `calendar(month)`, the weeks of a month (`"2026-12"`), Monday first, each a list of seven days `{date, day, out, weekend}` with the days around it filled in, or the one week a date (`"2026-12-02"`) is in; and `month_name(month)`, `December 2026`. In a JSON attribute, `{expr}` works in its strings and keys, and a string that's only `{expr}` is the value itself, so a number stays one: `value={{"where": {"id": "{item.id}"}}}`.
+- A `data` prop given a `<data>`'s name is that data's rows, after the view's filters, as a chart's `data` is; a `table` prop left out is then the table that data is bound to. A component with a `value` prop left out, and `sum`, `avg`, `count` or `field`, works its value out from the view's data: `sum="sales.total"`, `avg="sales.total"`, `count="sales"`, `field="sales.total"` (its first row's), or with its own `data="sales"`, `sum="total"` and a bare `count`, written as `format` and `unit` say (`format="currency:NOK"`). That's how `Stat` adds up a dashboard's rows, and it follows the filters and the rows as they change.
+- That's the whole of it without logic: a component without a script is expanded by the instance and drawn as plain elements. A component with logic has its own `<script>`, as a view does, with its own state for each place it's used (not yet).
+- **Saved components** are the person's: `save_component` keeps one, made by an agent, for every agent of theirs to use by name, without defining it again. Its name starts with a capital and isn't a template's or an element's, in any case (`Table` is refused), and it must build: as `example`, a use of it the agent gives, or with each prop it needs given its own name as words. Saving a name again replaces it and keeps the one before, which `undo` puts back (and `undo` again swaps them back). `weft_guide` gives them, with their sources, and Settings › Agents › Skills will list them, where the person can see and remove them. Every view of the person's is built with them, wherever it's built. A component in a view wins over a saved one of the same name.
 
 ### Templates
 
-Loom ships templates, each a component written in Weft (`design/weft/templates/`), for what agents show most:
+Loom ships templates, each a component written in Weft (`shared/weft/templates.calx`), for what agents show most. Each prop is words unless it says:
 
-| Template | What it is |
-|---|---|
-| `Stat` | A number with its label, change and a sparkline |
-| `Stats` | A row of `Stat`s that wraps |
-| `Dashboard` | A header with filters, a grid of stats, charts and tables that lays itself out for the width |
-| `Report` | A title, a summary, sections with headings, and sources |
-| `Compare` | Options side by side by the same rows, the best of each row marked |
-| `Timeline` | Events down a line, each with its time, title, words and state |
-| `Steps` | Steps of a process, each done, going or waiting |
-| `Kanban` | Columns of cards from a table, moved by `rows` |
-| `FormCard` | A form with a title, fields and Send |
-| `Calendar` | A month or a week, with events on their days |
-| `Gallery` | Pictures in a grid that open big |
-| `Receipt` | Lines, a total and who paid |
+| Template | What it is | Props |
+|---|---|---|
+| `Stat` | A number with its label, change and a sparkline | `label`, `value`, `delta`, `tone` (`neutral`, `ok`, `bad`, `warn`, `accent`), `trend` (numbers), `icon`, `note`; or `sum`, `avg`, `count`, `field`, `data`, `format` and `unit` for a figure from data |
+| `Stats` | A row of `Stat`s that wraps | `items`: each with `Stat`'s props |
+| `Dashboard` | A header with filters, a grid of stats, charts and tables that lays itself out for the width | `title`, `note`, `stats` (as `Stats`' `items`); its children go in a grid two across from `md:` and one on a phone, and a child with `slot="filters"` goes in its header |
+| `Report` | A title, a summary, sections with headings, and sources | `title`, `date`, `summary` (Markdown), `sections` (each `{title, text}`, the text Markdown), `sources` (each `{title, url, note}`); its children go after the summary |
+| `Compare` | Options side by side by the same rows, the best of each row marked | `options` (the names), `rows` (each `{label, values}`), `best` |
+| `Timeline` | Events down a line, each with its time, title, words and state | `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting` |
+| `Steps` | Steps of a process, each done, going or waiting | `items`: each `{title, state, meta}` |
+| `Kanban` | Columns of cards from a table, moved by `rows` | `data` (a `<data>` bound to a table with `write`), `status` (the field naming a card's column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field under it), `table` (the data's own table when left out) |
+| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options}`, `kind` being `text`, `number`, `date`, `time`, `textarea`, `select`, `segmented` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
+| `Calendar` | A month or a week, with events on their days | `month` (`2026-12`) or `week` (a date in it), `events` (each `{date, title, time, tone}`), `today` (a date, marked), `title` (the month's name otherwise) |
+| `Gallery` | Pictures in a grid that open big | `items` (each `{src, alt, caption, href}`; one with `href` opens it in the person's browser when pressed), `cols` (3 across from `sm:`, 2 on a phone) |
+| `Receipt` | Lines, a total and who paid | `lines` (each `{qty, label, amount}`), `total`, `title`, `date`, `extras` (lines under the rest, as VAT or a tip: each `{label, amount}`), `paid` |
 
-They're plain components: an agent can read one (`weft_guide` gives its source) and copy it to make its own.
+They're plain components: an agent can read one (`weft_guide` gives its props and source) and copy it to make its own. Each has a gallery view that uses it.
 
 ## The escape hatch
 
@@ -451,14 +453,14 @@ What the instance sends is a tree of nodes, each with what it is, its style reso
 
 ## Teaching agents
 
-- **The guide.** `show_view`'s description is [docs/weft-guide.md](weft-guide.md): how a view is written, the elements, the classes that matter, and the rules of taste (tokens first, one idea per view, quiet surfaces, numbers that line up). It's kept short, since it's in every session. `weft_guide` gives the rest on demand: the whole of this spec, a template's source, the person's saved components, and the gallery's examples by name.
-- **The gallery.** Every example in this spec, and more, is a file in `design/weft/gallery/`, each checked in CI: it must parse, pass the lint, and match its picture. `weft_guide({example: "dashboard"})` gives one.
+- **The guide.** `show_view`'s description is [docs/weft-guide.md](weft-guide.md): how a view is written, the elements, the classes that matter, and the rules of taste (tokens first, one idea per view, quiet surfaces, numbers that line up). It's kept short, since it's in every session. `weft_guide` gives the rest on demand: the language as agents write it, from [docs/weft-reference.md](weft-reference.md), with none of this spec's design, loom's templates with their props and sources, the person's saved components with theirs, and the gallery's examples by name. With `topic`, it gives one part: a section (`charts`, `drawings`, `logic`, `data`, `actions`, `components`…), an element, a template, `templates`, a saved component, or `gallery NAME`. `scripts/weft_guide.calx` builds the guide, the reference and the gallery into the instance, and CI checks they're up to date.
+- **The gallery.** Every example in this spec, and more, is a file in `design/weft/gallery/`, each checked in CI: it must parse, pass the lint, and match its picture. `weft_guide({topic: "gallery dashboard"})` gives one.
 - **Exact types.** In Code Mode, `loom.show_view`, `loom.update_view`, `loom.preview_view` and `loom.save_component` have exact TypeScript signatures, and a view with logic is type-checked against `weft.d.ts` before it runs.
 - **Clear mistakes.** Every refusal names the line, what's wrong and what to write ([Syntax](#syntax)). A view that's accepted but has warnings (a plain colour as text on a token surface, a `web` region, 2,000 nodes) is shown, and the agent hears the warnings.
 - **It sees what it made.** `preview_view` (`source`, `width`, `scheme`, `data`) draws a view as the chat would, in light or dark, and gives the agent a picture of it with the lint's findings, before or after showing it. The guide says to look once at anything bigger than a card.
 - **The lint**, run by `show_view` and `preview_view`, measures the drawn view and says: what overflows its box or is cut off (a word wider than its column, a truncated label, a row past the view's edge); text whose contrast with what's behind it is under 4.5 to 1 (3 to 1 for large text) in either theme; crowding (boxes closer than 4 px with no gap, text touching an edge with no padding, more than 7 series, a chart's tick labels over each other); text smaller than 11 px; a view wider than its place; more than 4 colours that aren't tokens. Each finding names the node's line in the source.
 - **The eval suite** (`tests/weft/evals/`) is a list of asks ("show me last week's sales by region", "a quiz about Norway's capitals", "compare these three laptops") with what a good answer has (a view, not HTML; a chart of the right type; no lint errors; under a size). `calx tests/weft/eval.calx` runs each against a real agent on a scratch instance, checks its views, keeps their pictures, and reports a score per ask and in all. It runs before each release that changes Weft or its guide, and weekly as a routine of Elliot's, and CI runs its checks on recorded answers.
-- **Weft first.** The agent defaults' guidance says rich content inline is a view; `html_render`'s description says to use it only when a view can't, and why.
+- **Weft first.** While Weft is on, each agent session is told once that rich content is a view, with `weft_guide` for the rest; `html_render`'s description starts by saying to use it only for what a view can't draw, and to say why; and `show_card`'s sends bigger things to `show_view`.
 
 ## The component shop
 
@@ -665,7 +667,7 @@ The person's answer is one message, a line a field ("From: Oslo"), and the agent
 </view>
 ```
 
-`Kanban` has logic: its cards move with a drag on the desktop and a long press on the iPhone, and each move is `act("rows", {table: "trip_tasks", where: {id}, set: {state}})`, which the person's other devices see at once. An agent that writes the table moves the cards too.
+Each card has a button for each other column, and a press is the view's `rows` action, `{table: "trip_tasks", where: {id}, set: {state}}`, which the person's other devices see at once. An agent that writes the table moves the cards too. Moving them with a drag on the desktop and a long press on the iPhone waits for components with logic.
 
 ### 8. dashboard: live sales with filters
 
@@ -694,7 +696,7 @@ The person's answer is one message, a line a field ("From: Oslo"), and the agent
 </view>
 ```
 
-A routine writes `sales` each night, and the dashboard moves with it. The filters are drawn by the instance for the app that picked them, at once on a desktop instance; `Stat`'s `sum`, `count` and `avg` add up the filtered rows.
+A routine writes `sales` each night, and the dashboard moves with it. The filters are drawn by the instance for the app that picked them, at once on a desktop instance; `Stat`'s `sum`, `count` and `avg` add up the filtered rows. The gallery's `dashboard` is this with its rows inline, so it builds without the table.
 
 ### 9. calculator: a loan's monthly payment, with logic
 

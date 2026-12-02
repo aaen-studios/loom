@@ -1176,7 +1176,10 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
         if c.on {
             // Weft's, while it's on, are direct as show_card is (PLAN.md, "Weft").
             var listed = tools.code_mode_tools(c.routine)
-            if env.variable(String("LOOM_WEFT")) == some(String("1")) { listed.extend(tools.weft_tools()) }
+            if env.variable(String("LOOM_WEFT")) == some(String("1")) {
+                listed = tools.weft_first(listed)
+                listed.extend(tools.weft_tools())
+            }
             if has_computer() { listed.extend(tools.computer_tools()) }
             reply_as(id, Obj.new().j("tools", Json.Array(listed)).done(), modern, true)
             return

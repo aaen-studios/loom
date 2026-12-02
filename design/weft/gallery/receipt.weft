@@ -1,0 +1,12 @@
+<view title="Dinner at Bryggeloftet" width="fit">
+  <Receipt title="Bryggeloftet" date="28 Nov 2026" total="1 860 kr" paid="Paid by Ingrid, Visa ending 4242" lines={[
+    {"qty": 2, "label": "Fiskesuppe", "amount": "398 kr"},
+    {"qty": 1, "label": "Reindeer fillet", "amount": "445 kr"},
+    {"qty": 1, "label": "Baked cod", "amount": "365 kr"},
+    {"qty": 3, "label": "Ringnes", "amount": "357 kr"},
+    {"qty": 1, "label": "Cloudberry cream", "amount": "145 kr"}
+  ]} extras={[
+    {"label": "Of which VAT, 25%", "amount": "342 kr"},
+    {"label": "Tip", "amount": "150 kr"}
+  ]} />
+</view>

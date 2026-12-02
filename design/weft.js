@@ -752,10 +752,12 @@
     el.style.flexDirection = "column";
     apply(el, decls(s, cx));
     const wrap = div();
-    wrap.style.cssText = "position:relative;display:flex;align-items:center";
+    wrap.style.cssText = "position:relative;display:flex;align-items:center;flex:1 1 auto;min-height:0";
     const sel = document.createElement("select");
     sel.className = "weft-field";
-    sel.style.cssText = "appearance:none;-webkit-appearance:none;height:34px;padding:0 32px 0 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);cursor:pointer;width:100%";
+    // The node's own style is the field's box (its border, padding and height), so the
+    // select inside only fills it.
+    sel.style.cssText = "appearance:none;-webkit-appearance:none;height:100%;padding:0 22px 0 0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;cursor:pointer;width:100%";
     if (n.name) sel.name = n.name;
     if (n.label) sel.setAttribute("aria-label", n.label);
     for (const o of options) {
@@ -767,7 +769,7 @@
     sel.value = now;
     sel.addEventListener("change", () => changed(sel.value, true));
     const chev = chevron("down");
-    chev.style.cssText = "position:absolute;right:10px;width:14px;height:14px;pointer-events:none;color:var(--ink-3)";
+    chev.style.cssText = "position:absolute;right:0;width:14px;height:14px;pointer-events:none;color:var(--ink-3)";
     wrap.append(sel, chev);
     el.appendChild(wrap);
     return el;

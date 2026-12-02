@@ -882,6 +882,38 @@ impl Store {
         try self.delete_meta(key)
     }
 
+    // The person's saved Weft components (docs/weft-spec.md, "Components"), kept
+    // as `weft_component/USER/NAME` with {source, previous, agent, at}: each
+    // name and what's kept of it, by name.
+    pub fn weft_components(self, user: String) -> List<(String, Json)> ! Error {
+        let prefix = "weft_component/{user}/"
+        var out = List<(String, Json)>()
+        for r in try self.db.query(String("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ? ORDER BY key"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())]) {
+            let j = match parse(text(r[1].copy())) {
+                ok(j) => j,
+                err(_) => continue,
+            }
+            out.push((text(r[0].copy())[prefix.len()..].copy(), j))
+        }
+        return out
+    }
+
+    pub fn weft_component(self, user: String, name: String) -> Json? ! Error {
+        let kept = try self.meta("weft_component/{user}/{name}") else return none
+        return match parse(kept) {
+            ok(j) => some(j),
+            err(_) => none,
+        }
+    }
+
+    pub fn set_weft_component(self, user: String, name: String, kept: Json) ! Error {
+        try self.set_meta("weft_component/{user}/{name}", "{kept}")
+    }
+
+    pub fn delete_weft_component(self, user: String, name: String) ! Error {
+        try self.delete_meta("weft_component/{user}/{name}")
+    }
+
     // The renames of `user`'s MCP servers the instance keeps for chats running
     // from before them (`mcp_renamed/USER/WAS`): each name a server had, and
     // the one it was renamed to.
@@ -3275,6 +3307,8 @@ impl Store {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])
+        let components = "weft_component/{user}/"
+        _ = try self.db.execute(String("DELETE FROM meta WHERE substr(key, 1, ?) = ?"), [Value.Int(i64.wrap(u64(components.len()))), t(components.copy())])
         _ = try self.db.execute(String("DELETE FROM users WHERE id = ?"), [t(user)])
     }
 
@@ -5095,4 +5129,22 @@ fn code_runs_and_the_tools_they_called_are_kept() {
     // They go with their person.
     _ = s.remove_user(a.id.copy())!
     assert(s.code_runs(a.id.copy(), String(), 0)!.len() == 0 and s.code_tools_used(a.id.copy(), String("a_1"), 0, 8)!.len() == 0)
+}
+
+@test
+fn saved_weft_components_are_kept_by_person_and_name() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let b = s.add_user(String("b"), String("password1"), "member")!
+    s.set_weft_component(a.id.copy(), String("Metric"), Obj.new().s("source", String("<component name=\"Metric\"></component>")).done())!
+    s.set_weft_component(a.id.copy(), String("Badge2"), Obj.new().s("source", String("x")).done())!
+    let kept = s.weft_components(a.id.copy())!
+    assert(kept.len() == 2 and kept[0].0 == "Badge2" and kept[1].0 == "Metric")
+    assert(s.weft_components(b.id.copy())!.len() == 0 and s.weft_component(b.id.copy(), String("Metric"))! == none)
+    assert(str_at(s.weft_component(a.id.copy(), String("Metric"))! ?? Json.Null, "source") != none)
+    s.delete_weft_component(a.id.copy(), String("Badge2"))!
+    assert(s.weft_components(a.id.copy())!.len() == 1)
+    // They go with their person.
+    _ = s.remove_user(a.id.copy())!
+    assert(s.weft_components(a.id.copy())!.len() == 0)
 }

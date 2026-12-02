@@ -61,6 +61,7 @@ import server.logins
 import server.pages as agent_pages
 import server.placing
 import server.views
+import server.weft_teach
 import server.view_host
 import server.mcptest
 import server.mcpcall
@@ -1740,6 +1741,8 @@ const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, su
 // What an agent with a computer is told once a session (PLAN.md, "Agent computers").
 const COMPUTER_TOLD: str = "[loom: You have a computer of your own: a Linux desktop, Debian with Xfce, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo apt-get installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
 const STEPS_TOLD: str = "[loom: While you work, your person sees each step you take as one short line, in your own words: give every call of loom's tools its doing, and a tool of your own that takes a description, as a shell command does, its description. One plain, specific line of under 10 words that says what the step does and why, such as \"Comparing the three cabins by price and distance\". The calls inside a run_code script aren't steps of their own: give run_code's.]"
+// What an agent is told of views while Weft is on (PLAN.md, "Weft"), once a session.
+const WEFT_TOLD: str = "[loom: Show anything richer than words, such as numbers, a chart, a table, a comparison, a form, a dashboard or a small tool, as a view with show_view, which your person's apps draw natively in the chat. weft_guide gives the rest of Weft: its templates (Stat, Dashboard, Report, Kanban, Calendar, Receipt and more), the components your person keeps, and examples. html_render is only for what a view can't draw.]"
 const EMOJI_TOLD: str = "In the chat, write an emoji as itself or by its name between colons, as :sob: or :thumbsup:, and it shows as the emoji."
 const TASK_RETRIED: str = "[loom: Your person asked you to try this task again. What happened the last time is above.]"
 // How much of what a webhook was sent goes to the agent.
@@ -2044,7 +2047,7 @@ fn tool_reads(name: String, args: Json) -> bool {
         let command = str_at(args, "name") ?? String()
         return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
     }
-    let reads = ["list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "list_tables", "query_rows", "list_commands", "list_secrets"]
+    let reads = ["list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "list_tables", "query_rows", "list_commands", "list_secrets"]
     for r in reads {
         if name == r { return true }
     }
@@ -8346,13 +8349,19 @@ impl Instance {
             // has its tools too (PLAN.md, "Agent computers").
             if i.has_computer(grant.user.copy(), grant.agent.copy()) {
                 var with_computer = tools.all()
-                if views.on() { with_computer.extend(tools.weft_tools()) }
+                if views.on() {
+                    with_computer = tools.weft_first(with_computer)
+                    with_computer.extend(tools.weft_tools())
+                }
                 with_computer.extend(tools.computer_tools())
                 return some(Response.new(200, String("application/json"), "{Obj.new().j("tools", Json.Array(with_computer)).done()}".to_bytes()))
             }
             if i.tools_body.len() == 0 {
                 var listed = tools.all()
-                if views.on() { listed.extend(tools.weft_tools()) }
+                if views.on() {
+                    listed = tools.weft_first(listed)
+                    listed.extend(tools.weft_tools())
+                }
                 i.tools_body = "{Obj.new().j("tools", Json.Array(listed)).done()}"
             }
             return some(Response.new(200, String("application/json"), i.tools_body.to_bytes()))
@@ -9110,7 +9119,7 @@ impl Instance {
         if name == "preview_view" and views.on() {
             let (bound, unread) = try i.with_bound(g.copy(), args.copy())
             if unread.len() > 0 { return some(tool_error(views.unbuilt(unread))) }
-            let m = views.made(bound, String("preview"), 0)
+            let m = views.made(bound, String("preview"), 0, try i.weft_saved(g.user.copy()))
             if m.problems.len() > 0 { return some(tool_error(views.unbuilt(m.problems))) }
             if views.is_logic(m.view.copy()) {
                 let call = try i.store.new_id("vw")
@@ -9119,6 +9128,18 @@ impl Instance {
                 return none
             }
             return try i.preview_drawn(req, g, args, m.view)
+        }
+        // weft_guide and save_component (server/weft_teach.calx): the rest of
+        // Weft, and components kept for every agent of the person's.
+        if name == "weft_guide" and views.on() {
+            let saved = try i.store.weft_components(g.user.copy())
+            return some(match weft_teach.guide(str_at(args, "topic") ?? String(), saved) {
+                ok(text) => tool_text(text),
+                err(e) => tool_error("{e}"),
+            })
+        }
+        if name == "save_component" and views.on() {
+            return some(try i.save_component(g, args))
         }
         if name == "draft_message" {
             return some(try i.draft_message(g, args))
@@ -13743,7 +13764,7 @@ impl Instance {
         // Its bound tables are read as the agent reads them, and it's built with their rows.
         let (bound, unread) = try i.with_bound(g.copy(), args)
         if unread.len() > 0 { return some(tool_error(views.refused(unread))) }
-        let m = views.made(bound, "view_{count + 1}", 0)
+        let m = views.made(bound, "view_{count + 1}", 0, try i.weft_saved(g.user.copy()))
         if m.problems.len() > 0 { return some(tool_error(views.refused(m.problems))) }
         if views.is_logic(m.view.copy()) {
             let call = try i.store.new_id("vw")
@@ -13817,7 +13838,7 @@ impl Instance {
             let (bound, unread) = try i.with_bound(g.copy(), merge(args.copy(), Obj.new().s("source", source).done()))
             if unread.len() > 0 { return some(tool_error(views.refused(unread))) }
             given = bound
-            let next = views.changed(had, given.copy())
+            let next = views.changed(had, given.copy(), try i.weft_saved(g.user.copy()))
             if next.problems.len() > 0 { return some(tool_error(views.refused(next.problems))) }
             if views.is_logic(next.view.copy()) {
                 let call = try i.store.new_id("vw")
@@ -13846,6 +13867,35 @@ impl Instance {
         let there = Grant { user: g.user.copy(), agent: g.agent.copy(), conversation: main_id, gate: g.gate.copy() }
         if try i.find_view(ViewWait { g: there.copy(), run: run.copy(), id: id.copy() }) == none { return here }
         return (there, "your chat with your person, \"{str_at(main, "title") ?? String("Chat")}\"")
+    }
+
+    // The person's saved Weft components, each name's source, as a view's build
+    // takes them, or null for none.
+    fn weft_saved(i: Instance, user: String) -> Json ! Error {
+        return weft_teach.sources(try i.store.weft_components(user))
+    }
+
+    // save_component (docs/weft-spec.md, "Components"): keeps a component the
+    // agent wrote for every agent of its person's, by name, once it builds;
+    // saving a name again keeps the one before, which undo puts back.
+    fn save_component(i: Instance, g: Grant, args: Json) -> Json ! Error {
+        if bool_at(args.copy(), "undo") == some(true) {
+            let name = (str_at(args.copy(), "name") ?? String()).trim().copy()
+            if name.len() == 0 { return tool_error(String("name is empty: give the saved component to put back.")) }
+            let had = try i.store.weft_component(g.user.copy(), name.copy()) else return tool_error("Your person has no saved component {name}. weft_guide with topic components lists them.")
+            let back = weft_teach.undone(had, g.agent.copy(), now()) else return tool_error("{name} has no one before it to put back.")
+            try i.store.set_weft_component(g.user.copy(), name.copy(), back.copy())
+            i.log(g.user, g.agent.copy(), "skill", "Put back the view component {name} as it was", g.agent)
+            return tool_text("Put back {name} as it was before. The one it replaced is kept: undo again puts it back.")
+        }
+        let source = str_at(args.copy(), "source") ?? String()
+        let checked = weft_teach.check(source.copy(), str_at(args, "example") ?? String(), try i.weft_saved(g.user.copy()))
+        if checked.problems.len() > 0 { return tool_error(views.problems_told("It wasn't saved. Fix these and call again:", checked.problems)) }
+        let had = try i.store.weft_component(g.user.copy(), checked.name.copy())
+        if had == none and (try i.store.weft_components(g.user.copy())).len() >= weft_teach.COMPONENTS_MOST { return tool_error("Your person keeps {weft_teach.COMPONENTS_MOST} components already, the most there can be.") }
+        try i.store.set_weft_component(g.user.copy(), checked.name.copy(), weft_teach.to_keep(source.copy(), had.copy(), g.agent.copy(), now()))
+        i.log(g.user, g.agent.copy(), "skill", "Saved the view component {checked.name}", g.agent)
+        return tool_text(weft_teach.saved_told(checked.name, source, had != none))
     }
 
     // `args` (show_view's, update_view's or preview_view's) with the rows of
@@ -13923,6 +13973,8 @@ impl Instance {
             ViewChange.Shots(_, _, _) => false,
             _ => true,
         }
+        // The person's saved components, for a change that builds it again.
+        let saved = try i.weft_saved(w.g.user.copy())
         var frame = Json.Null
         var made: views.Made? = none
         var in_message = String()
@@ -13933,7 +13985,7 @@ impl Instance {
                 if r.blocks[k].kind == "view" and str_at(r.blocks[k].card.copy(), "id") == some(w.id.copy()) {
                     let had = r.blocks[k].card.copy()
                     let m = match how {
-                        ViewChange.Args(a) => views.changed(had.copy(), a.copy()),
+                        ViewChange.Args(a) => views.changed(had.copy(), a.copy(), saved.copy()),
                         ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
                         ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
                         ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
@@ -13971,7 +14023,7 @@ impl Instance {
                 if views.is_view(blocks[j].copy(), w.id.copy()) {
                     let had = at(blocks[j].copy(), "view")
                     let c = match how {
-                        ViewChange.Args(a) => views.changed(had.copy(), a.copy()),
+                        ViewChange.Args(a) => views.changed(had.copy(), a.copy(), saved.copy()),
                         ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
                         ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
                         ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
@@ -14242,7 +14294,7 @@ impl Instance {
         i.next_view_try += 1
         let key = "try {i.next_view_try}"
         let (script, _) = views.script_of(s.view.copy())
-        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy()), false)
+        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy(), try i.weft_saved(s.g.user.copy())), false)
         i.view_starts.insert(key, s)
         try i.view_host_line(line)
     }
@@ -14400,7 +14452,7 @@ impl Instance {
             return
         }
         if kind != "tree" { return }
-        var made = views.drawn(s.view.copy(), at(m.copy(), "tree"), at(m, "state"))
+        var made = views.drawn(s.view.copy(), at(m.copy(), "tree"), at(m, "state"), try i.weft_saved(s.g.user.copy()))
         if made.problems.len() > 0 {
             i.answer_call(s.call.copy(), tool_error(if s.kind == "preview" { views.unbuilt(made.problems) } else { views.refused(made.problems) }))
             return
@@ -14482,7 +14534,7 @@ impl Instance {
     fn view_drew(i: mut Instance, key: String, m: Json) ! Error {
         let l = i.live_of(key.copy()) else return
         let had = l.view.copy()
-        let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"))
+        let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"), try i.weft_saved(l.user.copy()))
         if let x = mut i.views_live.find(key.copy()) {
             if at(m.copy(), "id") != Json.Null and x.waiting > 0 { x.waiting -= 1 }
         }
@@ -14766,7 +14818,8 @@ impl Instance {
         let watched = l.watchers.len() > 0
         if let x = mut i.views_live.find(key.copy()) { x.running = true }
         let (script, _) = views.script_of(view.copy())
-        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy()), watched))
+        let saved = try i.weft_saved(l.user.copy())
+        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy(), saved), watched))
     }
 
     // After update_view, each of `user`'s views `id` starts again from what it
@@ -15001,7 +15054,7 @@ impl Instance {
             }
         }
         if not read_any { return }
-        let m = views.with_data(view.copy(), data.done()) else return
+        let m = views.with_data(view.copy(), data.done(), try i.weft_saved(user.copy())) else return
         if m.problems.len() > 0 {
             eprintln("loom: view {id} doesn't build with {table}'s rows now, so it stays as it was: {m.problems[0]}")
             return
@@ -15151,7 +15204,7 @@ impl Instance {
                 _ => return Answer.Refused(String("bad_request"), "{what} is an object."),
             }
         }
-        let m = views.seen(view, filters, sorts)
+        let m = views.seen(view, filters, sorts, try i.weft_saved(user.copy()))
         if m.problems.len() > 0 { return Answer.Refused(String("bad_request"), "It doesn't build so: {m.problems[0]}") }
         return Answer.Value(Obj.new().j("tree", at(m.view, "tree")).done())
     }
@@ -20345,6 +20398,11 @@ impl Instance {
         if str_at(told.copy(), "attach") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { ATTACH_TOLD_PRIVATE } else { ATTACH_TOLD })).done())
             told = merge(told, Obj.new().s("attach", String("1")).done())
+        }
+        // That rich content is a view first while Weft is on (PLAN.md, "Weft"), once a session.
+        if views.on() and str_at(told.copy(), "weft") == none {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(WEFT_TOLD)).done())
+            told = merge(told, Obj.new().s("weft", String("1")).done())
         }
         // That it has a computer, and what it is (PLAN.md, "Agent computers"), once a session.
         if str_at(told.copy(), "computer") == none and i.has_computer(user.copy(), agent.copy()) {

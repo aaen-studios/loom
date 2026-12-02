@@ -1,0 +1,342 @@
+module server.weft_teach
+
+// Teaching agents Weft (docs/weft-spec.md, "Teaching agents"): what
+// weft_guide gives, from docs/weft-reference.md, loom's templates, the
+// person's saved components and the gallery; and the checks save_component
+// makes before it keeps one. The instance keeps them (server/store.calx).
+import std.json.{Json}
+import shared.obj.{Obj, str_at}
+import shared.weft.parse.{parse}
+import shared.weft.tree.{build, is_element}
+import shared.weft.templates
+import shared.weft.reference.{REFERENCE}
+import shared.weft.gallery
+
+// The most bytes a saved component's source may be.
+pub const COMPONENT_MOST: usize = 64000
+// The most components a person may keep.
+pub const COMPONENTS_MOST: usize = 200
+
+// --- weft_guide ---
+
+// A heading of the reference and what's under it, up to the next heading
+// as high as it.
+struct Part {
+    level: usize
+    title: String
+    text: String
+}
+
+fn parts() -> List<Part> {
+    let lines = String(REFERENCE).lines()
+    var heads = List<(usize, usize, String)>()
+    for (i, line) in lines.enumerate() {
+        if line.starts_with("### ") {
+            heads.push((i, 3usize, line[4..].trim().copy()))
+        } else if line.starts_with("## ") {
+            heads.push((i, 2usize, line[3..].trim().copy()))
+        }
+    }
+    var out = List<Part>()
+    for (k, (at, level, title)) in heads.enumerate() {
+        var end = lines.len()
+        for (j, l, _) in heads[k + 1..] {
+            if l <= level {
+                end = j
+                break
+            }
+        }
+        out.push(Part { level: level, title: title.copy(), text: lines[at..end].join("\n").trim().copy() })
+    }
+    return out
+}
+
+fn part(title: String) -> String {
+    for p in parts() {
+        if p.title.to_lower_root() == title.to_lower_root() { return p.text.copy() }
+    }
+    return String()
+}
+
+// What the topics are, as weft_guide's error says them.
+fn topics() -> String {
+    var names = List<String>()
+    for p in parts() {
+        if p.level == 2 and p.title != "Templates" { names.push(p.title.to_lower_root().copy()) }
+    }
+    return "{names.join(", ")}, an element (table, chart, input…), a template ({templates.NAMES.split(" ").join(", ")}), templates, a saved component, or gallery and gallery NAME"
+}
+
+// Other words for a topic.
+fn alias(topic: String) -> String {
+    for (a, b) in [("chart", "charts"), ("drawing", "drawings"), ("svg", "svg"), ("canvas", "canvas"), ("class", "classes"), ("style", "classes"), ("styles", "classes"), ("tailwind", "classes"), ("script", "logic"), ("live data", "data"), ("tables", "tables"), ("action", "actions"), ("filters", "interaction"), ("filter", "interaction"), ("component", "components"), ("view", "views"), ("element", "elements"), ("limit", "limits")] {
+        if topic == a { return String(b) }
+    }
+    return topic.copy()
+}
+
+// The part of the reference that goes with an element, beside its own line.
+fn element_part(name: String) -> str {
+    for (els, p) in [("chart", "Charts"), ("svg", "svg"), ("canvas", "canvas"), ("script", "Logic"), ("data", "Data"), ("component slot", "Components"), ("form button", "Actions")] {
+        if els.split(" ").contains(name.copy()) { return p }
+    }
+    return ""
+}
+
+// The lines of the reference's Elements that name `name`.
+fn element_lines(name: String) -> List<String> {
+    var out = List<String>()
+    let mark = "`{name}`"
+    for line in part(String("Elements")).lines() {
+        if not line.starts_with("- ") { continue }
+        let head = line[..line.find(":") ?? line.len()]
+        if head.contains(mark.copy()) or line.starts_with("- `{name} ") { out.push(line.copy()) }
+    }
+    return out
+}
+
+fn fenced(source: String) -> String {
+    return "```html\n{source.trim()}\n```"
+}
+
+// A saved component as weft_guide shows it.
+fn saved_part(name: String, kept: Json) -> String {
+    let src = str_at(kept.copy(), "source") ?? String()
+    var out = "### {name}\n\n{fenced(src)}"
+    if let prev = str_at(kept, "previous") { out.push_str("\n\nThe one before it, which save_component with name \"{name}\" and undo true puts back:\n\n{fenced(prev)}") }
+    return out
+}
+
+fn saved_list(saved: List<(String, Json)>) -> String {
+    if saved.len() == 0 { return String("None yet: save_component keeps one for every agent of your person's.") }
+    var out = List<String>()
+    for (name, kept) in saved {
+        out.push(saved_part(name.copy(), kept.copy()))
+    }
+    return out.join("\n\n")
+}
+
+fn template_sources() -> String {
+    var out = List<String>()
+    for n in templates.NAMES.split(" ") {
+        out.push("### {n}\n\n{fenced(templates.source_of(n.copy()) ?? String())}")
+    }
+    return out.join("\n\n")
+}
+
+fn gallery_names() -> String {
+    return "The gallery's examples, each given by weft_guide with topic \"gallery NAME\": {gallery.NAMES.split(" ").join(", ")}."
+}
+
+// What weft_guide gives for `topic`, with the person's saved components
+// (`saved`, by name, as the store keeps them): all of it for none, or that
+// part. An error says the topics there are.
+pub fn guide(topic: String, saved: List<(String, Json)>) -> String ! Error {
+    let t = alias(topic.trim().to_lower_root().split_whitespace().join(" "))
+    if t.len() == 0 {
+        return "{REFERENCE}\n\n## Template sources\n\n{template_sources()}\n\n## Your person's saved components\n\n{saved_list(saved)}\n\n## The gallery\n\n{gallery_names()}"
+    }
+    if t == "gallery" { return gallery_names() }
+    if t.starts_with("gallery ") {
+        let name = t[8..].trim().copy()
+        let src = gallery.source(name.copy()) else fail "The gallery has no {name}. {gallery_names()}"
+        return "The gallery's {name}:\n\n{fenced(String(src))}"
+    }
+    if t == "templates" { return "{part(String("Templates"))}\n\n## Template sources\n\n{template_sources()}" }
+    if t == "components" or t == "saved" { return "{part(String("Components"))}\n\n## Your person's saved components\n\n{saved_list(saved)}" }
+    for n in templates.NAMES.split(" ") {
+        if n.to_lower_root() == t { return "{part(n)}\n\n{fenced(templates.source_of(n.copy()) ?? String())}" }
+    }
+    for (name, kept) in saved {
+        if name.to_lower_root() == t { return "Your person's saved component:\n\n{saved_part(name.copy(), kept.copy())}" }
+    }
+    let p = part(t.copy())
+    if p.len() > 0 { return p }
+    let lines = element_lines(t.copy())
+    if lines.len() > 0 {
+        var out = lines.join("\n")
+        let more = element_part(t.copy())
+        if more.len() > 0 { out.push_str("\n\n{part(String(more))}") }
+        return out
+    }
+    fail "There's no topic \"{topic.trim()}\". Give one of: {topics()}. Or leave it out for all of Weft."
+}
+
+// --- save_component ---
+
+// What save_component would keep: the component's name, or what's wrong.
+pub struct Checked {
+    pub name: String
+    pub problems: List<String>
+}
+
+fn refused(text: String) -> Checked {
+    return Checked { name: String(), problems: [text.copy()] }
+}
+
+// Whether `name` is a component's: a capital, then letters and digits.
+fn well_named(name: String) -> bool {
+    if name.len() == 0 or name.len() > 40 { return false }
+    for (i, b) in name.to_bytes().enumerate() {
+        let upper = b >= b'A' and b <= b'Z'
+        let lower = b >= b'a' and b <= b'z'
+        let digit = b >= b'0' and b <= b'9'
+        if i == 0 and not upper { return false }
+        if not upper and not lower and not digit { return false }
+    }
+    return true
+}
+
+// A use of a component with only what it needs, each prop its own name as
+// words: what a component is built with when no example is given.
+fn bare_use(name: String, props: String) -> String {
+    var out = "<{name}"
+    for p in props.split_whitespace() {
+        if p.ends_with("?") or p.contains("=") { continue }
+        out.push_str(" {p}=\"{p}\"")
+    }
+    out.push_str(" />")
+    return out
+}
+
+// Checks `source`, one <component name="…">, as save_component keeps it: its
+// name isn't a template's or an element's, and it builds, used as `example`
+// says (a bare use when that's empty), with the person's other saved
+// components (`saved`, each name's source).
+pub fn check(source: String, example: String, saved: Json) -> Checked {
+    let src = source.trim().copy()
+    if src.len() == 0 { return refused(String("source is empty: give one <component name=\"…\" props=\"…\">, with its Weft in it.")) }
+    if src.len() > COMPONENT_MOST { return refused("source is {src.len()} bytes: {COMPONENT_MOST} at most.") }
+    let parsed = parse(src.copy())
+    if parsed.problems.len() > 0 { return Checked { name: String(), problems: parsed.problems } }
+    var found = List<Json>()
+    var others = 0
+    if let Json.Array(kids) = parsed.root.get(String("k")) ?? Json.Null {
+        for k in kids {
+            if let el = (k.get(String("el")) ?? Json.Null).as_str() {
+                if el == "component" { found.push(k.copy()) } else { others += 1 }
+            } else if ((k.get(String("text")) ?? Json.Null).as_str() ?? String()).trim().len() > 0 {
+                others += 1
+            }
+        }
+    }
+    if found.len() != 1 or others > 0 { return refused(String("source is one <component name=\"…\" props=\"…\">…</component> and nothing else: save each component by itself.")) }
+    let a = found[0].get(String("a")) ?? Json.Null
+    let name = (a.get(String("name")) ?? Json.Null).as_str() ?? String()
+    if not well_named(name.copy()) { return refused("name=\"{name}\" isn't one a component can have: a capital first, then letters and digits, as Metric or TripCard.") }
+    if templates.NAMES.split(" ").contains(name.copy()) { return refused("{name} is one of loom's templates, which every agent has already: call yours something else, as My{name} or a name for what it shows.") }
+    if is_element(name.copy()) { return refused("{name} is the name of Weft's <{name.to_lower_root()}> element: call it something that says what it shows.") }
+    let props = (a.get(String("props")) ?? Json.Null).as_str() ?? String()
+    let used = if example.trim().len() > 0 { example.trim().copy() } else { bare_use(name.copy(), props) }
+    var others_saved = Obj.new()
+    if let Json.Object(m) = saved {
+        for (k, v) in m {
+            if k != name { others_saved.m.insert(k.copy(), v.copy()) }
+        }
+    }
+    let b = build("<view>{src}\n{used}</view>", others_saved.done(), Json.Null)
+    if b.problems.len() > 0 {
+        var problems = b.problems.copy()
+        if example.trim().len() == 0 { problems.push("it was built as {used}: give example, a use of it with real props, to build it as it'll be used.") }
+        return Checked { name: name, problems: problems }
+    }
+    return Checked { name: name, problems: List<String>() }
+}
+
+// What's kept of a component: its source, the one before it (`had`'s, if it
+// had one) for one undo, who saved it and when.
+pub fn to_keep(source: String, had: Json?, agent: String, at: i64) -> Json {
+    var o = Obj.new().s("source", source.trim().copy())
+    if let h = had {
+        if let prev = str_at(h, "source") { o = o.s("previous", prev) }
+    }
+    return o.s("agent", agent).i("at", at).done()
+}
+
+// `had` with its source and the one before swapped: save_component's undo.
+pub fn undone(had: Json, agent: String, at: i64) -> Json? {
+    let prev = str_at(had.copy(), "previous") else return none
+    return some(Obj.new().s("source", prev).s("previous", str_at(had, "source") ?? String()).s("agent", agent).i("at", at).done())
+}
+
+// The person's saved components as a view's build takes them: each name's source.
+pub fn sources(saved: List<(String, Json)>) -> Json {
+    if saved.len() == 0 { return Json.Null }
+    var o = Obj.new()
+    for (name, kept) in saved {
+        if let s = str_at(kept.copy(), "source") { o.m.insert(name.copy(), Json.Str(s)) }
+    }
+    return o.done()
+}
+
+// How the agent is told to use what it saved.
+pub fn saved_told(name: String, source: String, replaced: bool) -> String {
+    var props = String()
+    if let Json.Array(kids) = parse(source).root.get(String("k")) ?? Json.Null {
+        for k in kids {
+            if let p = (k.pointer(String("/a/props")) ?? Json.Null).as_str() { props = p }
+        }
+    }
+    let shown = if props.trim().len() > 0 { " (props: {props})" } else { "" }
+    var out = "Saved {name}{shown}. Every agent of your person's can use it in a view by name, as <{name} … />, without defining it."
+    if replaced { out.push_str(" It replaced the one before, which is kept: save_component with name \"{name}\" and undo true puts it back.") }
+    return out
+}
+
+@test
+fn the_guide_gives_all_of_it_or_a_part() {
+    var saved = List<(String, Json)>()
+    saved.push((String("TripCard"), Obj.new().s("source", String(#"<component name="TripCard" props="to"><text>{to}</text></component>"#)).done()))
+    let all = guide(String(), saved.copy())!
+    assert(all.contains("## Charts") and all.contains("<component name=\"Kanban\"") and all.contains("### TripCard") and all.contains("support-dashboard"))
+    let charts = guide(String("charts"), saved.copy())!
+    assert(charts.starts_with("## Charts") and not charts.contains("## Logic"))
+    let kanban = guide(String("Kanban"), saved.copy())!
+    assert(kanban.starts_with("### Kanban") and kanban.contains("<component name=\"Kanban\"") and not kanban.contains("### FormCard"))
+    let table = guide(String("table"), saved.copy())!
+    assert(table.contains("`table data=\"name\"") and not table.contains("`button`"), table)
+    let chart = guide(String("chart"), saved.copy())!
+    assert(chart.starts_with("## Charts"), chart)
+    assert(guide(String("tripcard"), saved.copy())!.contains("\{to\}"))
+    assert(guide(String("gallery calendar"), saved.copy())!.contains("<Calendar"))
+    let unknown = match guide(String("nope"), saved) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(unknown.contains("no topic") and unknown.contains("charts"), unknown)
+}
+
+@test
+fn a_component_is_checked_before_its_kept() {
+    let good = check(String(#"<component name="TripCard" props="to when?"><col class="gap-1"><text>{to}</text><text if="when">{when}</text></col></component>"#), String(), Json.Null)
+    assert(good.problems.len() == 0 and good.name == "TripCard", "{good.problems}")
+    assert(check(String(#"<component name="Kanban"><text>x</text></component>"#), String(), Json.Null).problems[0].contains("template"))
+    assert(check(String(#"<component name="Table"><text>x</text></component>"#), String(), Json.Null).problems[0].contains("element"))
+    assert(check(String(#"<component name="lower"><text>x</text></component>"#), String(), Json.Null).problems[0].contains("capital"))
+    assert(check(String("<text>x</text>"), String(), Json.Null).problems[0].contains("one <component"))
+    let broken = check(String(#"<component name="Bad"><text class="text-huge">x</text></component>"#), String(), Json.Null)
+    assert(broken.problems.len() > 0 and broken.problems[0].contains("text-huge"), "{broken.problems}")
+    // A chart of a list prop needs a real one: an example gives it.
+    let spark = String(#"<component name="Spark" props="points"><chart type="sparkline" data={points} /></component>"#)
+    assert(check(spark.copy(), String(), Json.Null).problems.len() > 0)
+    assert(check(spark, String("<Spark points=\{[1, 3, 2]\} />"), Json.Null).problems.len() == 0)
+    // One saved can use another.
+    let saved = Obj.new().s("Pill", String(#"<component name="Pill" props="x"><badge>{x}</badge></component>"#)).done()
+    assert(check(String(#"<component name="Pills" props="a"><row><Pill x="{a}" /></row></component>"#), String(), saved).problems.len() == 0)
+}
+
+@test
+fn saving_again_keeps_the_one_before_for_one_undo() {
+    let nothing: Json? = none
+    let first = to_keep(String("<component name=\"A\">1</component>"), nothing.copy(), String("a_1"), 1)
+    assert(str_at(first.copy(), "previous") == none)
+    let second = to_keep(String("<component name=\"A\">2</component>"), some(first), String("a_1"), 2)
+    assert(str_at(second.copy(), "previous") == some(String("<component name=\"A\">1</component>")))
+    let back = undone(second, String("a_2"), 3) ?? Json.Null
+    assert(str_at(back.copy(), "source") == some(String("<component name=\"A\">1</component>")) and str_at(back.copy(), "previous") == some(String("<component name=\"A\">2</component>")))
+    assert(undone(to_keep(String("x"), nothing, String("a"), 1), String("a"), 2) == none)
+    var list = List<(String, Json)>()
+    list.push((String("A"), back))
+    assert(str_at(sources(list), "A") == some(String("<component name=\"A\">1</component>")))
+    assert(saved_told(String("A"), String("<component name=\"A\" props=\"x y?\">1</component>"), true).contains("(props: x y?)"))
+}

@@ -1,0 +1,10 @@
+<view title="Around Voss">
+  <Gallery items={[
+    {"src": "https://fastly.picsum.photos/id/1018/800/600.jpg?hmac=UrSWYWb-xMUsEnGP6bRoLL0Kwe4qRicItyPne_LmR6I", "caption": "The ridge above the cabin", "href": "https://picsum.photos/id/1018/1600/1200"},
+    {"src": "https://fastly.picsum.photos/id/1015/800/600.jpg?hmac=2EsmxyzSuZEMe9i1CD36XB4uiREBnbAGRMcVRd2iP1s", "caption": "The river walk", "href": "https://picsum.photos/id/1015/1600/1200"},
+    {"src": "https://fastly.picsum.photos/id/1036/800/600.jpg?hmac=UlkhfPDDY0vtyrlU4liFSP9GbaUs-g1OhGteuXA1fUc", "caption": "Snow on Saturday", "href": "https://picsum.photos/id/1036/1600/1200"},
+    {"src": "https://fastly.picsum.photos/id/1039/800/600.jpg?hmac=5L1DVgPSR5npGTL5FvPuR-q_fyz9yvr2Q1eHuHce0TI", "caption": "The falls at Bordalen"},
+    {"src": "https://fastly.picsum.photos/id/10/800/600.jpg?hmac=9u_ZYBasFb_VEVrBgjTZor_IfBxtpq9zl_CjKJr7-cs", "caption": "The forest trail"},
+    {"src": "https://fastly.picsum.photos/id/1043/800/600.jpg?hmac=G1C8P2iHYm53h1YzfFJAsXoIttA9VPHpMrjXASEiH_Y", "caption": "On the way home"}
+  ]} />
+</view>
