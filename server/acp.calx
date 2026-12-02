@@ -598,7 +598,7 @@ fn allowed_tools() -> List<String> {
 
 @test
 fn claude_code_hands_long_results_to_loom_hook() {
-    let meta = session_meta(hook_command(String("C:\\Program Files\\loom\\loom-mcp.exe")))
+    let meta = session_meta(hook_command(String("C:\\Program Files\\loom\\loom-mcp.exe")), true)
     let hook = at(at(at(at(at(meta, "claudeCode"), "options"), "settings"), "hooks"), "PostToolUse")
     assert("{hook}" == #"[{"matcher":"^mcp__(?!loom__)","hooks":[{"type":"command","command":"\"C:/Program Files/loom/loom-mcp.exe\" hook","timeout":30}]}]"#)
     assert(hook_command(String("loom")) == "loom hook")
