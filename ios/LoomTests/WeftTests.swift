@@ -81,14 +81,14 @@ struct WeftTreeTests {
     @Test func touchingBarsAcrossFindsTheRow() throws {
         // Two steps' bars across, the first at the top (shared/weft/chart.calx): a tip is
         // found by how far up the plot the finger is, whatever it is across.
-        let bars: JSON = ["kind": "hbar", "series": [["name": "s", "mark": "bar", "bars": [[0, 0.78, 0.57, 0.93], [0, 0.31, 0.07, 0.43]]]],
-                          "tips": [["at": 0.75, "title": "Before today", "values": ["235 s"]], ["at": 0.25, "title": "+ vanilla cache", "values": ["31 s"]]]]
+        let bars: JSON = ["kind": "hbar", "series": [["name": "s", "mark": "bar", "bars": [[0, .number(0.78), .number(0.57), .number(0.93)], [0, .number(0.31), .number(0.07), .number(0.43)]]]],
+                          "tips": [["at": .number(0.75), "title": "Before today", "values": ["235 s"]], ["at": .number(0.25), "title": "+ vanilla cache", "values": ["31 s"]]]]
         let ch = try #require(WChart(bars))
         #expect(WPlot.tip(ch, 0.1, 0.8) == 0)
         #expect(WPlot.tip(ch, 0.9, 0.8) == 0)
         #expect(WPlot.tip(ch, 0.1, 0.2) == 1)
         // A chart of columns still goes by how far across.
-        let cols = try #require(WChart(["kind": "bar", "tips": [["at": 0.25, "title": "a", "values": []], ["at": 0.75, "title": "b", "values": []]]]))
+        let cols = try #require(WChart(["kind": "bar", "tips": [["at": .number(0.25), "title": "a", "values": []], ["at": .number(0.75), "title": "b", "values": []]]]))
         #expect(WPlot.tip(cols, 0.1, 0.8) == 0)
     }
 }
