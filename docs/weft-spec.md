@@ -529,11 +529,13 @@ file = "examples/budget.weft"
 - **Shop** is a tab of Spools' page in Settings › Agents, beside Find and Installed, since Spools is where loom's add-ons already are; Weft components sit there with MCP servers and skills. Each package is a tile, opening to its live native previews, drawn by the app from its examples, its docs, what it can do, and Install or Remove.
 - **Installed libraries are the person's**, for every agent of theirs, listed with their versions under Installed.
 - **Installing**: a package with no logic, no actions and no data installs at once. One that declares any shows what it can do on a card ("Can send messages as you when you press its buttons", "Can read your tables"), and installs on Install.
+- **The instance does the work.** The apps send `shop.*` and draw what comes back; the previews are views the instance built from the package's examples, as it builds an agent's ([protocol.md](../protocol/protocol.md#the-component-shop)).
 
 ### For agents
 
-- `search_components` (words, category), `read_component` (a package's docs, its components' props and its examples' source) and `install_component` (installs at once when it's only visual, and otherwise puts the card above in the reply for the person's yes).
-- The guide tells agents the person's installed components with their props, and that the shop has more.
+- `search_components` (words, category), `read_component` (a package's docs, its components' props and its examples' source), `install_component` (installs at once when it's only visual, and otherwise puts the card above in the reply for the person's yes) and `publish_component` (some of the person's saved components as one package, named, with its version, description and categories: it puts the Publish card in the reply, and nothing is uploaded until the person presses Publish).
+- The guide (`weft_guide`) lists the person's installed components with their props, each named with its package, after their own; one they saved with the same name wins.
+- Agents can't send `shop.*` themselves: installing what does more than draw, publishing and linking are the person's.
 
 ## Limits
 
