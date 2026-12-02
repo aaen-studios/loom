@@ -50,6 +50,7 @@ jobs:
               - 'tests/**'
               - 'scripts/**'
               - 'design/**'
+              - 'site/src/weft/**'
             site:
               - 'site/**'
             install:

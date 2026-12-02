@@ -35,6 +35,10 @@ import { draft } from './draft';
 import { keysIn } from './keys';
 import { cue, listen } from './sounds';
 import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
+// Weft's web renderer, as the instance draws views with it: it sets window.weft.
+import '../../../design/weft.js';
+
+declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string }) => void };
 
 type Chat = 'juniper' | 'flat' | 'moss';
 /** How full each chat's session is, in thousands of tokens of 200k, what its card's title
@@ -1610,53 +1614,20 @@ export function play(app: HTMLElement) {
 		fitHeader();
 	}
 
-	// Agents' pages (PLAN.md, "Pages in the chat"): each as tall as it says it is, and in the
-	// light or the dark as the site is, as the app sets `data-loom-theme` on a page it shows.
-	const pages = [...app.querySelectorAll<HTMLIFrameElement>('iframe[data-agent-page]')];
-	const pageSources = pages.map((f) => f.srcdoc);
-	const pageDark = matchMedia('(prefers-color-scheme: dark)');
-	const themePages = () => {
+	// Agents' Weft views (PLAN.md, "Weft"), drawn by Weft's web renderer from the trees built
+	// at build time (scripts/site_views.calx), with the agent's colour as their accent. The
+	// renderer follows `data-loom-theme`, so it's the site's theme, or none to follow the
+	// system's, and each is drawn again when that changes.
+	const views = [...app.querySelectorAll<HTMLElement>('[data-weft]')];
+	const drawViews = () => {
 		const set = document.documentElement.dataset.theme;
-		const dark = set ? set === 'dark' : pageDark.matches;
-		pages.forEach((f, k) => {
-			const src = pageSources[k].replace('<html>', `<html data-loom-theme="${dark ? 'dark' : 'light'}">`);
-			if (f.srcdoc === src) return;
-			// Hidden until it says its size, once it's ready, so it's never seen at another
-			// (LOO-482).
-			f.style.visibility = 'hidden';
-			f.srcdoc = src;
-		});
+		if (set) document.documentElement.dataset.loomTheme = set;
+		else delete document.documentElement.dataset.loomTheme;
+		for (const el of views) weft.render(JSON.parse(el.dataset.weft!), el, { accent: el.dataset.accent });
 	};
-	// Each says its size as it changes (design/page.js): how tall it is, the width it's laid out
-	// at, and how wide what's drawn in it is. Its frame grows and shrinks with it, and a page
-	// narrower than its place keeps being laid out at all of it, its box cut to what's drawn.
-	// Its pixels are the frame's, scaled where a zoom reaches the page and not the frame.
-	const fitPage = (f: HTMLIFrameElement, [tall, laid, wide]: number[]) => {
-		const k = f.clientWidth > 0 ? f.clientWidth / laid : 1;
-		if (tall < 4000) f.style.height = `${Math.ceil(tall * k)}px`;
-		const box = f.closest<HTMLElement>('.placed-page');
-		const narrow = wide < laid - 1;
-		f.style.width = narrow ? `${f.clientWidth}px` : '';
-		if (box) box.style.width = narrow ? `${Math.ceil(wide * k) + box.offsetWidth - box.clientWidth + 4}px` : '';
-		f.style.visibility = 'visible';
-	};
-	addEventListener('message', (e) => {
-		const page = pages.find((f) => f.contentWindow === e.source);
-		const size = (e.data as { loomPage?: unknown } | null)?.loomPage;
-		if (!page || !Array.isArray(size) || size.length !== 3 || !size.every((n) => typeof n === 'number' && n > 0)) return;
-		fitPage(page, size as number[]);
-	});
-	// At another width, each is laid out again at all of its place.
-	addEventListener('resize', () =>
-		pages.forEach((f) => {
-			f.style.width = '';
-			const box = f.closest<HTMLElement>('.placed-page');
-			if (box) box.style.width = '';
-		}),
-	);
-	pageDark.addEventListener('change', themePages);
-	new MutationObserver(themePages).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-	themePages();
+	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawViews);
+	new MutationObserver(drawViews).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+	drawViews();
 
 	// Ctrl+K, the quick switcher, and Ctrl+/, the shortcut list (keys.ts). A message found opens its
 	// chat, the scenes ended first as a click would end them, and is lit as Jump in the pins lights it.

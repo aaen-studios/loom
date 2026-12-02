@@ -1,0 +1,49 @@
+module scripts.site_views
+
+// Builds the Weft views loom.rip's demo shows (site/src/weft/*.weft) into the trees
+// design/weft.js draws, beside them as .json, since the site has no instance to build
+// them. The .weft is the one to edit:
+//
+//     calx scripts/site_views.calx           write them
+//     calx scripts/site_views.calx --check   fail if one is out of date
+import std.env
+import std.fs
+import std.json.{Json}
+import std.json
+import std.process.{exit}
+import shared.weft.tree.{build}
+
+const DIR: str = "site/src/weft"
+
+fn main() ! Error {
+    let check = env.args().len() > 0 and env.args()[0] == "--check"
+    var stale = List<String>()
+    for name in try fs.list(DIR) {
+        if not name.ends_with(".weft") { continue }
+        let src = try fs.read_text("{DIR}/{name}") ?? String()
+        let b = build(src, Json.Null, Json.Null)
+        if b.problems.len() > 0 {
+            for p in b.problems {
+                eprintln("{name}: {p}")
+            }
+            fail "{DIR}/{name} doesn't build"
+        }
+        let out = "{DIR}/{name.trim_suffix(".weft")}.json"
+        let made = "{json.pretty(b.view, 1)}\n"
+        if check {
+            let have = match fs.read_text(out.copy()) { ok(t) => t ?? String(), err(_) => String() }
+            if have.replace("\r\n", "\n") != made { stale.push(out) }
+        } else {
+            try fs.write_text(out.copy(), made)
+            println("wrote {out}")
+        }
+    }
+    if stale.len() > 0 {
+        for f in stale {
+            eprintln("out of date: {f}")
+        }
+        eprintln("run: calx scripts/site_views.calx")
+        exit(1)
+    }
+    if check { println("the site's views are up to date") }
+}

@@ -11,8 +11,9 @@
 // 2. checks that every .calx file is formatted (calx fmt --check);
 // 3. checks every .calx file builds (calx check), several at once;
 // 4. runs the tests of each file that has any (calx test), two files at once;
-// 5. checks the generated design tokens, the page guide and the Weft guide are
-//    up to date, and that every view in the Weft gallery builds;
+// 5. checks the generated design tokens, the page guide, the Weft guide and the
+//    views loom.rip's demo shows are up to date, and that every view in the Weft
+//    gallery builds;
 // 6. builds the server and the fake ACP agent, then runs the protocol tests in
 //    tests/protocol/, each of which starts a real instance with the fake agent,
 //    several at once. One that fails runs again alone, and fails only if it
@@ -142,6 +143,9 @@ fn main() ! Error {
         show(gallery.copy())
         failed.push(String("Weft gallery"))
     }
+    // And the views loom.rip's demo shows, built from their Weft.
+    let site_views = try Command.new(calx()).arg(String("scripts/site_views.calx")).arg(String("--check")).status()
+    if not site_views.success() { failed.push(String("the site's views")) }
 
     // 6. Protocol tests. The server and the fake agent are built once first, so the
     // tests don't all build them at the same time; each test's own build reuses it.

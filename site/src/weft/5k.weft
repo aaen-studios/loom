@@ -1,0 +1,14 @@
+<view title="5 km since spring">
+  <col class="gap-4">
+    <grid class="grid-cols-3 gap-3">
+      <Stat label="Best now" value="26:05" delta="-3:35" tone="ok" />
+      <Stat label="In April" value="29:40" />
+      <Stat label="Runs" value="83" trend={[6, 8, 9, 11, 10, 12, 13, 14]} />
+    </grid>
+    <chart type="area" class="h-40" x="month" y="best" format="duration" curve="smooth" min={1500} max={1800} data={[
+      {"month": "Apr", "best": 1780}, {"month": "May", "best": 1745}, {"month": "Jun", "best": 1700},
+      {"month": "Jul", "best": 1670}, {"month": "Aug", "best": 1655}, {"month": "Sep", "best": 1620},
+      {"month": "Oct", "best": 1590}, {"month": "Nov", "best": 1565}
+    ]} />
+  </col>
+</view>
