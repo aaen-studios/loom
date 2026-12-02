@@ -328,11 +328,14 @@ enum WPlot {
         if ch.kind == "sparkline" { return CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2) }
         let left = ch.yLabels && !ch.y.isEmpty ? (ch.y.map { weftWidth($0.label, 11) }.max() ?? 0) + 8 : 4
         let bottom: Double = ch.xLabels && !ch.x.isEmpty ? 20 : 4
-        return CGRect(x: left, y: 6, width: max(size.width - left - 6, 1), height: max(size.height - 6 - bottom, 1))
+        // More room over bars across with a goal, whose words go at the top of its line.
+        let top: Double = ch.kind == "hbar" && ch.goal != nil ? 20 : 6
+        return CGRect(x: left, y: top, width: max(size.width - left - 6, 1), height: max(size.height - top - bottom, 1))
     }
 
-    /// Which tip is nearest `fx`, a fraction across the plot, or for a pie the slice at
-    /// the point `(fx, fy)` from its middle, in its radius.
+    /// Which tip is nearest `fx`, a fraction across the plot (for bars across, `fy`, a
+    /// fraction up it: their rows), or for a pie the slice at the point `(fx, fy)` from
+    /// its middle, in its radius.
     static func tip(_ ch: WChart, _ fx: Double, _ fy: Double) -> Int? {
         if ch.tips.isEmpty { return nil }
         if ch.round {
@@ -342,8 +345,9 @@ enum WPlot {
             if turn < 0 { turn += 1 }
             return ch.series.first?.slices.firstIndex { turn >= $0[0] && turn < $0[1] }
         }
-        if !(0...1).contains(fx) { return nil }
-        return ch.tips.enumerated().compactMap { i, t in t.at.map { (i, abs($0 - fx)) } }.min { $0.1 < $1.1 }?.0
+        let along = ch.kind == "hbar" ? fy : fx
+        if !(0...1).contains(along) { return nil }
+        return ch.tips.enumerated().compactMap { i, t in t.at.map { (i, abs($0 - along)) } }.min { $0.1 < $1.1 }?.0
     }
 
     /// Where on the chart a touch at `p` in a box `size` is, for `tip`.
@@ -367,6 +371,8 @@ struct WChartPlot: View {
         Canvas { g, size in
             let plot = WPlot.rect(ch, size)
             let (x0, y0, w, h) = (plot.minX, plot.minY, plot.width, plot.height)
+            // Bars across: the instance placed them, value along x and rows along y.
+            let across = ch.kind == "hbar"
             func fx(_ f: Double) -> Double { x0 + f * w }
             func fy(_ f: Double) -> Double { y0 + h - f * h }
             func words(_ s: String, _ x: Double, _ y: Double, _ size: Double, _ weight: Double, _ color: Color, _ anchor: Double) {
@@ -416,9 +422,12 @@ struct WChartPlot: View {
                     for q in s.bars {
                         let (l, r) = (fx(q[0]), fx(q[1]))
                         let (top, bottom) = (fy(q[3]), fy(q[2]))
-                        let radius = min((r - l) / 4, 3)
                         let rect = CGRect(x: l, y: top, width: max(r - l, 1), height: max(bottom - top, 0))
-                        g.fill(UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: radius).path(in: rect), with: .color(color))
+                        // Its end rounded: a column's top, or a bar across's right.
+                        let shape = across
+                            ? UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: min((bottom - top) / 4, 3), topTrailingRadius: min((bottom - top) / 4, 3))
+                            : UnevenRoundedRectangle(topLeadingRadius: min((r - l) / 4, 3), bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: min((r - l) / 4, 3))
+                        g.fill(shape.path(in: rect), with: .color(color))
                     }
                 case "dot":
                     for q in s.points {
@@ -467,18 +476,33 @@ struct WChartPlot: View {
                 }
             }
             if let goal = ch.goal {
-                let y = fy(goal.at)
                 var p = Path()
-                p.move(to: CGPoint(x: x0, y: y))
-                p.addLine(to: CGPoint(x: x0 + w, y: y))
-                g.stroke(p, with: .color(P.ink3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                words(goal.label, x0 + w - 2, y - 8, 11, 500, P.ink2, 1)
+                if across {
+                    // Down a chart of bars across, its words at the top, on the side with room.
+                    let x = fx(goal.at)
+                    p.move(to: CGPoint(x: x, y: y0 - 4))
+                    p.addLine(to: CGPoint(x: x, y: y0 + h))
+                    g.stroke(p, with: .color(P.ink3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    words(goal.label, goal.at > 0.7 ? x - 4 : x + 4, y0 - 8, 11, 500, P.ink2, goal.at > 0.7 ? 1 : 0)
+                } else {
+                    let y = fy(goal.at)
+                    p.move(to: CGPoint(x: x0, y: y))
+                    p.addLine(to: CGPoint(x: x0 + w, y: y))
+                    g.stroke(p, with: .color(P.ink3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    words(goal.label, x0 + w - 2, y - 8, 11, 500, P.ink2, 1)
+                }
             }
             // What's under the finger.
             guard let k = hover, k < ch.tips.count else { return }
             let tip = ch.tips[k]
             var anchorX = x0 + w / 2
-            if !ch.round, let at = tip.at {
+            var tipTop: Double = 2
+            if across, let at = tip.at {
+                // A line along its row, and the box just under it.
+                let y = fy(at)
+                g.fill(Path(CGRect(x: x0, y: y, width: w, height: 1)), with: .color(P.ink3.opacity(0.6)))
+                tipTop = y + 10
+            } else if !ch.round, let at = tip.at {
                 anchorX = fx(at)
                 g.fill(Path(CGRect(x: anchorX, y: y0, width: 1, height: h)), with: .color(P.ink3.opacity(0.6)))
                 for (i, s) in ch.series.enumerated() where s.mark == "line" || s.mark == "area" {
@@ -502,11 +526,12 @@ struct WChartPlot: View {
             var left = anchorX + 10
             if left + bw > size.width { left = anchorX - 10 - bw }
             left = max(left, 0)
-            let box = CGRect(x: left, y: 2, width: bw, height: bh)
+            let top = max(2, min(tipTop, y0 + h - bh))
+            let box = CGRect(x: left, y: top, width: bw, height: bh)
             g.fill(RoundedRectangle(cornerRadius: 8).path(in: box), with: .color(P.raised))
             g.stroke(RoundedRectangle(cornerRadius: 8).path(in: box.insetBy(dx: 0.5, dy: 0.5)), with: .color(P.line), lineWidth: 1)
             for (i, (line, c)) in lines.enumerated() {
-                let y = 2 + 6 + 9 + Double(i) * 18
+                let y = top + 6 + 9 + Double(i) * 18
                 var x = left + 10
                 if let c {
                     g.fill(RoundedRectangle(cornerRadius: 2).path(in: CGRect(x: x, y: y - 4, width: 8, height: 8)), with: .color(c))

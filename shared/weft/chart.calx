@@ -435,13 +435,17 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
     let (y0, y1, step) = if format == "duration" { nice_duration(lo, hi, want) } else { nice(lo, hi, want) }
     let span = if y1 > y0 { y1 - y0 } else { 1.0 }
 
-    // The x places.
+    // The x places: for bars across, the rows, the first at the top, as fractions
+    // up from the bottom.
+    let across = kind_ok == "hbar"
     let n = xs_words.len()
     let xmin = if n > 0 { xs_vals[0] } else { 0.0 }
     let xmax = if n > 0 { xs_vals[n - 1] } else { 1.0 }
     var xpos = List<f64>()
     for i in 0usize..n {
-        if bars {
+        if across {
+            xpos.push(1.0 - (f64.nearest(i) + 0.5) / f64.nearest(n))
+        } else if bars {
             xpos.push((f64.nearest(i) + 0.5) / f64.nearest(n))
         } else if categories or xmax == xmin {
             xpos.push(if n <= 1 { 0.5 } else { f64.nearest(i) / f64.nearest(n - 1) })
@@ -485,6 +489,11 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
                         b1 = base_neg[xi] + v
                         base_neg[xi] = b1
                     }
+                } else if across {
+                    // Each series' bar in its row, the first at the top.
+                    let w = inner / count
+                    x1 = xpos[xi] + inner / 2.0 - w * f64.nearest(si)
+                    x0 = x1 - w * 0.9
                 } else {
                     let w = inner / count
                     x0 = xpos[xi] - inner / 2.0 + w * f64.nearest(si)
@@ -492,7 +501,12 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
                 }
                 let lo_v = (((b0.min(b1)) - y0) / span)
                 let hi_v = (((b0.max(b1)) - y0) / span)
-                list.push(Json.Array([r4(x0), r4(x1), r4(lo_v), r4(hi_v)]))
+                // A bar across has its value along x and its row along y.
+                if across {
+                    list.push(Json.Array([r4(lo_v), r4(hi_v), r4(x0), r4(x1)]))
+                } else {
+                    list.push(Json.Array([r4(x0), r4(x1), r4(lo_v), r4(hi_v)]))
+                }
             }
             s = s.s("mark", String("bar")).j("bars", Json.Array(list))
         } else {
@@ -589,6 +603,43 @@ fn works_out_a_line() {
     assert(c.node.pointer(String("/series/0/points/2/0")) == some(Json.Int(1)), "{c.node}")
     assert(c.node.pointer(String("/legend")) == some(Json.Str(String("top"))))
     assert(c.node.pointer(String("/tips/0/values/0")) == some(Json.Str(String("210 ms"))))
+}
+
+// A number in a chart's tree at `path`, or -1.
+fn at_f(c: Json, path: String) -> f64 {
+    return (c.pointer(path) ?? Json.Null).as_f64() ?? -1.0
+}
+
+@test
+fn works_out_bars_across() {
+    let steps = ["Before today", "Skip unchanged builds", "+ both sides at once", "+ vanilla cache"]
+    let secs: List<i64> = [235, 93, 60, 31]
+    var list = List<Json>()
+    for (i, s) in steps.enumerate() {
+        list.push(Obj.new().s("step", String(s)).i("seconds", secs[i]).i("build", secs[i] - 20).i("test", 20).done())
+    }
+    let rows = Json.Array(list)
+    let a = Obj.new().s("type", String("hbar")).s("x", String("step")).s("y", String("seconds")).s("unit", String("s")).done()
+    let c = chart(a, rows.copy(), String("n5")).node
+    // Each step's words down the left, the first at the top, and the seconds along the bottom.
+    assert(c.pointer(String("/y/ticks/0/label")) == some(Json.Str(String("Before today"))), "{c}")
+    assert(at_f(c.copy(), String("/y/ticks/0/at")) > at_f(c.copy(), String("/y/ticks/3/at")), "{c}")
+    assert(c.pointer(String("/x/ticks/1/label")) == some(Json.Str(String("100 s"))), "{c}")
+    // One bar across for each, from 0 to its value, on its words' row.
+    for i in 0usize..4 {
+        let bar = "/series/0/bars/{i}"
+        let row = at_f(c.copy(), "/y/ticks/{i}/at")
+        assert(at_f(c.copy(), "{bar}/0") == 0.0 and at_f(c.copy(), "{bar}/2") < row and row < at_f(c.copy(), "{bar}/3"), "{c}")
+        // Hovering its row shows its tip.
+        assert(at_f(c.copy(), "/tips/{i}/at") == row, "{c}")
+    }
+    assert(at_f(c.copy(), String("/series/0/bars/0/1")) > at_f(c.copy(), String("/series/0/bars/1/1")), "{c}")
+    // Stacked, each part starts where the one before ended, on the same row.
+    let s = chart(Obj.new().s("type", String("hbar")).b("stacked", true).s("x", String("step")).s("y", String("build test")).done(), rows.copy(), String("n6")).node
+    assert(at_f(s.copy(), String("/series/1/bars/0/0")) == at_f(s.copy(), String("/series/0/bars/0/1")) and at_f(s.copy(), String("/series/1/bars/0/2")) == at_f(s.copy(), String("/series/0/bars/0/2")), "{s}")
+    // Two series side by side, the first above the second in each row.
+    let two = chart(Obj.new().s("type", String("hbar")).s("x", String("step")).s("y", String("build test")).done(), rows, String("n7")).node
+    assert(at_f(two.copy(), String("/series/0/bars/0/2")) > at_f(two.copy(), String("/series/1/bars/0/3")), "{two}")
 }
 
 @test

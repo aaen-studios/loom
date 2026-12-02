@@ -1220,7 +1220,9 @@ pub const SCRIPT: str = ###"
     const a = axes(ch);
     const left = a.yl && a.y.length ? Math.max(0, ...a.y.map((t) => textWidth(t[1], 11, family))) + 8 : 4;
     const bottom = a.xl && a.x.length ? 20 : 4;
-    return { x: left, y: 6, w: Math.max(1, W - left - 6), h: Math.max(1, H - 6 - bottom) };
+    // More room over bars across with a goal, whose words go at the top of its line.
+    const top = ch.kind === "hbar" && ch.goal && typeof ch.goal.at === "number" ? 20 : 6;
+    return { x: left, y: top, w: Math.max(1, W - left - 6), h: Math.max(1, H - top - bottom) };
   }
 
   function hit(ch, surface, e) {
@@ -1241,9 +1243,11 @@ pub const SCRIPT: str = ###"
     }
     const fx = (x - P.x) / P.w, fy = 1 - (y - P.y) / P.h;
     if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+    // Bars across are found by their rows, how far up; the rest by how far across.
+    const along = ch.kind === "hbar" ? fy : fx;
     let best = null, d = Infinity;
     tips.forEach((t, i) => {
-      if (t && typeof t.at === "number" && Math.abs(t.at - fx) < d) (d = Math.abs(t.at - fx)), (best = i);
+      if (t && typeof t.at === "number" && Math.abs(t.at - along) < d) (d = Math.abs(t.at - along)), (best = i);
     });
     return best;
   }
@@ -1334,6 +1338,12 @@ pub const SCRIPT: str = ###"
         for (const q of rows("bars")) {
           const l = fx(+q[0] || 0), r = fx(+q[1] || 0), top = fy(+q[3] || 0), bot = fy(+q[2] || 0);
           const w = Math.max(1, r - l), h = Math.max(0, bot - top);
+          if (ch.kind === "hbar") {
+            // A bar across, its right end rounded.
+            const rr = Math.max(0, Math.min(h / 4, 3, w));
+            add("path", { d: `M${l} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot - rr}Q${l + w} ${bot} ${l + w - rr} ${bot}L${l} ${bot}Z` }, `fill:${c}`);
+            continue;
+          }
           const rr = Math.max(0, Math.min((r - l) / 4, 3, h));
           add("path", { d: `M${l} ${bot}L${l} ${top + rr}Q${l} ${top} ${l + rr} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot}Z` }, `fill:${c}`);
         }
@@ -1372,16 +1382,30 @@ pub const SCRIPT: str = ###"
         }
       }
     });
+    const across = ch.kind === "hbar";
     if (ch.goal && typeof ch.goal.at === "number") {
-      const y = fy(ch.goal.at);
-      add("path", { d: `M${P.x} ${y}L${P.x + P.w} ${y}` }, "stroke:var(--ink-3);stroke-width:1;stroke-dasharray:4 3;fill:none");
-      if (ch.goal.label) words(String(ch.goal.label), P.x + P.w - 2, y - 8, "end", "var(--ink-2)", 500);
+      if (across) {
+        // Down a chart of bars across, its words at the top, on the side with room.
+        const x = fx(ch.goal.at);
+        add("path", { d: `M${x} ${P.y - 4}L${x} ${P.y + P.h}` }, "stroke:var(--ink-3);stroke-width:1;stroke-dasharray:4 3;fill:none");
+        if (ch.goal.label) words(String(ch.goal.label), ch.goal.at > 0.7 ? x - 4 : x + 4, P.y - 8, ch.goal.at > 0.7 ? "end" : "start", "var(--ink-2)", 500);
+      } else {
+        const y = fy(ch.goal.at);
+        add("path", { d: `M${P.x} ${y}L${P.x + P.w} ${y}` }, "stroke:var(--ink-3);stroke-width:1;stroke-dasharray:4 3;fill:none");
+        if (ch.goal.label) words(String(ch.goal.label), P.x + P.w - 2, y - 8, "end", "var(--ink-2)", 500);
+      }
     }
     // What's under the pointer.
     const tip = hover !== null && Array.isArray(ch.tips) ? ch.tips[hover] : null;
     if (!tip) return;
     let anchor = P.x + P.w / 2;
-    if (!round && typeof tip.at === "number") {
+    let tipTop = 2;
+    if (across && typeof tip.at === "number") {
+      // A line along its row, and the box just under it.
+      const y = fy(tip.at);
+      add("rect", { x: P.x, y, width: P.w, height: 1 }, "fill:var(--ink-3);fill-opacity:.6");
+      tipTop = y + 10;
+    } else if (!round && typeof tip.at === "number") {
       anchor = fx(tip.at);
       add("rect", { x: anchor, y: P.y, width: 1, height: P.h }, "fill:var(--ink-3);fill-opacity:.6");
       series.forEach((s, i) => {
@@ -1413,7 +1437,7 @@ pub const SCRIPT: str = ###"
     let left = anchor + 10;
     if (left + bw > W) left = anchor - 10 - bw;
     box.style.left = Math.max(0, left) + "px";
-    box.style.top = "2px";
+    box.style.top = Math.max(2, Math.min(tipTop, P.y + P.h - box.offsetHeight)) + "px";
   }
 
   // ---- Pressing and tips.

@@ -178,11 +178,11 @@ The instance works out everything but the pixels:
   "tips": [ { "at": 0, "title": "24 Nov", "values": ["210 ms", "180 ms"] }, … ] }
 ```
 
-- `kind` is the chart's type, for its look: `line`, `area`, `bar`, `hbar`, `stacked`, `scatter`, `pie`, `donut`, `heatmap` or `sparkline`.
+- `kind` is the chart's type, for its look: `line`, `area`, `bar`, `hbar`, `stacked`, `scatter`, `pie`, `donut`, `heatmap` or `sparkline`. An `hbar`'s bars go across: the instance places each with its value along x and its row along y, the first row at the top, so `x` has the values' ticks and `y` the rows' words, its `tips` are at each row's place up the plot, its `goal` is at a value along x, and an app rounds each bar's right end.
 - `x` and `y` are the axes, each with `ticks` at fractions of the plot from its start (the left, or the bottom), and `labels: false` when they're not drawn; a `sparkline` has neither.
 - Each series has `mark`: `line` and `area` have `points`, `[x, y]` from 0 to 1, `area` filled down to `base` (0 unless it's stacked, when each point is `[x, y, y0]`); `bar` has `bars`, each `[x0, x1, y0, y1]`, its place as fractions; `dot` has `points` with a radius, `[x, y, r]`. A `pie` or `donut` has one series with `mark` `slices`: its `slices`, each `[from, to]` as fractions of the turn, starting at the top and going clockwise, with their `colors` and `labels`; a donut has `hole` on the chart, a fraction of its radius. A `heatmap` has one series with `mark` `cells`: its `cells`, each `[x0, x1, y0, y1, t]`, `t` from 0 to 1 between its two `colors`.
-- `legend` is `top`, `bottom`, `right` or `none`, and `legend_items` what it lists: each `{name, color}`, a series or a slice. `goal` is a line across at a fraction, with its words.
-- `tips` are what hovering near each x shows: its title and each series' value, as words, in the series' order.
+- `legend` is `top`, `bottom`, `right` or `none`, and `legend_items` what it lists: each `{name, color}`, a series or a slice. `goal` is a line across at a fraction, with its words (down, at a fraction across, for an `hbar`).
+- `tips` are what hovering near each x shows (each row, for an `hbar`): its title and each series' value, as words, in the series' order.
 
 The app draws the plot inside its node, leaving room on the left for the y ticks' words, below for the x's, and for the legend.
 
