@@ -51,6 +51,9 @@ fn trimmed(raw: String) -> String {
     var s = raw.copy()
     loop {
         if s.len() == 0 { break }
+        // Each stop is one ASCII byte: the last byte of a longer character, as
+        // in https://… or https://a.no/æ, isn't one.
+        if s.byte_at(s.len() - 1) >= 0x80 { break }
         let last = s[s.len() - 1..].copy()
         if ".,;:!?'*_".contains(last.copy()) {
             s = s[..s.len() - 1].copy()
@@ -702,6 +705,13 @@ fn finds_the_addresses_in_a_message() {
     assert(urls[1] == "https://ai.google.dev/notes")
     assert(urls[2] == "https://x.example.org/a_(b)")
     assert(site_of(String("https://www.theverge.com/x")) == "theverge.com")
+}
+
+@test
+fn an_address_can_end_in_a_longer_character() {
+    let urls = urls_in(String("A link is <a href=\"https://…\">, as https://a.no/blåbær. or https://a.no/æ"))
+    assert(urls.len() == 3)
+    assert(urls[0] == "https://…" and urls[1] == "https://a.no/blåbær" and urls[2] == "https://a.no/æ")
 }
 
 @test
