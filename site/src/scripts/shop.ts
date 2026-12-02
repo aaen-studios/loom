@@ -9,11 +9,12 @@ type Me = {
 	handle?: string;
 	name?: string;
 	picture?: string;
+	admin?: boolean;
 };
 
-type Answer = { status: number; body: Record<string, unknown> };
+export type Answer = { status: number; body: Record<string, unknown> };
 
-async function call(path: string, body?: object): Promise<Answer> {
+export async function call(path: string, body?: object): Promise<Answer> {
 	const r = await fetch(`/shop/api${path}`, {
 		method: body ? 'POST' : 'GET',
 		headers: body ? { 'Content-Type': 'application/json' } : {},
@@ -30,7 +31,7 @@ async function call(path: string, body?: object): Promise<Answer> {
 	return { status: r.status, body: parsed };
 }
 
-function message(a: Answer): string {
+export function message(a: Answer): string {
 	const e = a.body.error as { message?: string } | undefined;
 	return e?.message ?? "The shop can't be reached. Try again in a minute.";
 }
@@ -151,5 +152,11 @@ export async function shop() {
 		return signIn(me, next);
 	}
 	if (path === '/shop/link') return link(me);
+	if (path === '/shop/admin') {
+		if (!me.signed_in) return signIn(me, '/shop/admin');
+		if (!me.admin) return say(show('gone'), "This page is the shop's admins'.");
+		const { admin } = await import('./shop-admin');
+		return admin(show('admin'), me.handle ?? '');
+	}
 	say(show('gone'), "There's no page here yet.");
 }

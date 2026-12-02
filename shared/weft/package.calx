@@ -739,7 +739,6 @@ pub fn check(p: Package, deps: Json, base: String) -> Report {
             examples.push((e.name.copy(), b.view))
         }
     }
-    if p.pictures().len() > 0 { s.flags.push("it has {p.pictures().len()} pictures, which a person looks at") }
     return Report { problems: s.problems, flags: s.flags, found: s.found, examples: examples }
 }
 

@@ -539,9 +539,29 @@ file = "examples/budget.weft"
 
 ### Moderation
 
-- **Checks on every upload**, before anyone sees it: the manifest and every component parse and pass the checks a view gets; the capabilities declared cover what the scripts actually call and bind (found by reading their code, and by running each example with every action and binding recorded); sizes (a package of 2 MB at most, pictures 1 MB each); pictures checked to be pictures and passed through an image safety check; the name not taken or too close to a verified author's.
-- **New authors are reviewed.** An author's first package, and any version that asks for more capabilities than the one before, go to Elliot's review queue; once an author has a package approved, their later versions go live as soon as the checks pass. Anything a check flags (a capability mismatch, a picture flagged, a name too close to another's) goes to the queue whoever it's from.
-- **The admin area** on loom.rip (`loom.rip/shop/admin`, Elliot's account only): the review queue (each package with its previews, its code, its diff from the version before and the checks' findings, to approve or reject with a reason the author sees), people's reports, unlisting or taking down a package or a version, banning an author (which unlists all their packages), and an audit log of every decision.
+- **Checks on every upload**, before anyone sees it (`shop/registry.calx`):
+  - The manifest and every component parse, and each example builds as a view does.
+  - The capabilities declared cover what the components call and bind, found by reading each element.
+  - Sizes: a package is 2 MB at most, and a picture 1 MB.
+  - Each picture decodes as a picture, 4096 pixels each way at most.
+  - The packages it requires are in the shop.
+  - The name isn't taken, or too close to a verified author's.
+  - What fails is refused with the problems to fix.
+  - Each example is drawn as a view once, at upload, for loom.rip and the admin area.
+- **New authors are reviewed.** These go to Elliot's review queue:
+  - an author's first package
+  - any version that asks for more capabilities than the one before
+  - anything a check flags, whoever it's from: an action that comes from a prop, a name too close to another's, or a picture that's new or changed since the version before. A person looks at each new picture, and no service is sent them.
+
+  Once an author has a package approved, their later versions go live as soon as the checks pass.
+- **The admin area** on loom.rip (`loom.rip/shop/admin`, for accounts made with `loom-shop author HANDLE --admin`), with tabs:
+  - Queue: each waiting version with why it waits, the checks, what it can do, its first example drawn, and its files against the version before. Approve, or Reject… with a reason its author sees on their account page.
+  - Reports, to take a package down or close the report.
+  - Packages, to unlist or take down.
+  - Authors, to verify or ban. A ban hides their packages from search and stops their uploads and links.
+  - Log, every decision.
+
+  `loom-shop` has the same decisions on the server ([shop/README.md](../shop/README.md)).
 - **Takedown reaches installs.** The shop lists what's been taken down, which every instance reads daily and at each install: a version taken down is turned off where it's installed, its views drawing a quiet "This component was removed" in its place, and the person is told once.
 - **Reports**: each package's page, and its menu in the app, has Report, with a reason.
 

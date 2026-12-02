@@ -13,6 +13,10 @@ module tests.protocol.shop
 // waits on it, an email's link is sent, GitHub's sign-in is sent there with
 // its state, and a loom unlinks itself with a signature.
 //
+// The admin area's API (docs/weft-spec.md, "Moderation") is used as an author
+// made an admin: the queue and a waiting version opened, a rejection with its
+// reason, an approval, a takedown, a ban, a report closed, and the log.
+//
 //     calx tests/protocol/shop.calx
 import std.bytes.{base64}
 import std.crypto.{Ed25519Key}
@@ -59,7 +63,11 @@ fn ran(data: String, args: List<str>) -> String ! Error {
 }
 
 fn archive_of(version: str) -> List<u8> ! Error {
-    let files: List<(String, List<u8>)> = [(String("weft.toml"), String(MANIFEST).replace("VERSION", version).to_bytes()), (String("components/Tile.weft"), String(#"<component name="Tile" props="to"><col class="gap-1 p-4 rounded-card bg-raised"><text class="font-semibold">{to}</text></col></component>"#).to_bytes()), (String("examples/trip.weft"), String(#"<view title="Trip"><Tile to="Voss" /></view>"#).to_bytes())]
+    return try archive_named("acme/cards", version)
+}
+
+fn archive_named(name: str, version: str) -> List<u8> ! Error {
+    let files: List<(String, List<u8>)> = [(String("weft.toml"), String(MANIFEST).replace("VERSION", version).replace("acme/cards", name).to_bytes()), (String("components/Tile.weft"), String(#"<component name="Tile" props="to"><col class="gap-1 p-4 rounded-card bg-raised"><text class="font-semibold">{to}</text></col></component>"#).to_bytes()), (String("examples/trip.weft"), String(#"<view title="Trip"><Tile to="Voss" /></view>"#).to_bytes())]
     return package.pack(try package.from_files(files))
 }
 
@@ -77,7 +85,11 @@ fn fetch(url: String) -> (u32, Json, List<u8>) ! Error {
 }
 
 fn publish(base: String, key: Ed25519Key, version: str, archive: List<u8>) -> (u32, Json) ! Error {
-    let sig = package.sign(key.copy(), String("acme/cards"), String(version), archive.copy())
+    return try publish_named(base, key, "acme/cards", version, archive)
+}
+
+fn publish_named(base: String, key: Ed25519Key, name: str, version: str, archive: List<u8>) -> (u32, Json) ! Error {
+    let sig = package.sign(key.copy(), String(name), String(version), archive.copy())
     let headers: List<Header> = [Header { name: String("X-Loom-Key"), value: package.key_text(key.public_key()) }, Header { name: String("X-Loom-Signature"), value: sig }, Header { name: String("Content-Type"), value: String("application/zstd") }]
     var req = post("{base}/api/publish", headers, archive, 30000, 65536)
     let r = try req.wait()
@@ -116,8 +128,9 @@ fn run(data: String) ! Error {
 }
 
 fn all_steps(data: String, base: String, site: String, author: Ed25519Key, shop_key: String, fake: mut Server) ! Error {
-    try steps(data, base.copy(), author, shop_key)
-    try accounts_steps(base, site, mut fake)
+    try steps(data.copy(), base.copy(), author, shop_key)
+    let session = try accounts_steps(base.copy(), site.copy(), mut fake)
+    try admin_steps(data, base, site, session)
 }
 
 // What the fake GitHub, mail service and loom.rip were asked, as "what detail".
@@ -169,7 +182,8 @@ fn last(seen: Seen, kind: str) -> String {
     return found
 }
 
-fn accounts_steps(base: String, site: String, fake: mut Server) ! Error {
+// Signing in and linking; gives the session acme-dev signed in with, through GitHub.
+fn accounts_steps(base: String, site: String, fake: mut Server) -> String ! Error {
     var seen = Seen { asked: List<String>() }
     // Signed out, the page hears how it can sign in.
     let me = json_of(try ask(mut fake, mut seen, get("{base}/shop/api/me", List<Header>(), 20000, 65536)))
@@ -237,6 +251,78 @@ fn accounts_steps(base: String, site: String, fake: mut Server) ! Error {
     let stale = base64(loom_key.sign(accounts.unlink_text(key.copy(), when - 3600000).to_bytes()))
     let old: List<Header> = [Header { name: String("X-Loom-Key"), value: key }, Header { name: String("X-Loom-Signature"), value: stale }, Header { name: String("X-Loom-At"), value: "{when - 3600000}" }]
     try check((try ask(mut fake, mut seen, post("{base}/api/unlink", old, List<u8>(), 20000, 65536))).status == 401, "an hour-old unlink is refused")
+    return github_session
+}
+
+fn answer_of(call: own http.Request) -> Response ! Error {
+    var c = call
+    return try c.wait()
+}
+
+// An admin's decision, `what`, sent from loom.rip's pages.
+fn decide(admin: String, origin: Header, cookie: Header, what: str, body: Json) -> Response ! Error {
+    return try answer_of(post("{admin}/{what}", [json_header(), origin.copy(), cookie.copy()], "{body}".to_bytes(), 20000, 65536))
+}
+
+// tally/cards at `v`, as the admin area's decisions name it.
+fn tally_cards(v: str) -> Json {
+    return Obj.new().s("name", String("tally/cards")).s("version", String(v)).done()
+}
+
+// The admin area's API, as acme-dev once `loom-shop author --admin` makes them
+// one: the queue, a waiting version opened, rejecting and approving it, a
+// takedown, a ban, a report closed, and the log of all of it.
+fn admin_steps(data: String, base: String, site: String, session: String) ! Error {
+    let cookie = Header { name: String("Cookie"), value: "loom_shop={session}" }
+    let origin = Header { name: String("Origin"), value: site.copy() }
+    let admin = "{base}/shop/api/admin"
+    try check((try answer_of(get("{admin}/queue", [cookie.copy()], 20000, 65536))).status == 403, "the admin area is only for admins")
+    _ = try ran(data.copy(), ["author", "acme-dev", "--admin"])
+    // A new author's first package waits in the queue.
+    let tally = Ed25519Key.generate()
+    _ = try ran(data.copy(), ["author", "tally"])
+    _ = try shop(data.copy(), ["add-key", "tally"]).arg(package.key_text(tally.public_key())).output()
+    let (_, waits) = try publish_named(base.copy(), tally.copy(), "tally/cards", "1.0.0", try archive_named("tally/cards", "1.0.0"))
+    let queue = json_of(try answer_of(get("{admin}/queue", [cookie.copy()], 20000, 65536)))
+    try check(str_at(waits, "state") == some(String("review")) and "{at(queue, "versions")}".contains("\"tally/cards\""), "an admin sees a new author's first package in the queue")
+    let counts = json_of(try answer_of(get("{admin}/counts", [cookie.copy()], 20000, 65536)))
+    try check((counts.get(String("queue")) ?? Json.Null).as_i64() == some(1) and (counts.get(String("reports")) ?? Json.Null).as_i64() == some(1), "and how many wait, with the open report")
+    let opened = json_of(try answer_of(get("{admin}/versions/tally/cards/1.0.0", [cookie.copy()], 20000, 65536)))
+    try check(str_at(opened.copy(), "state") == some(String("review")) and "{at(opened.copy(), "examples")}".contains("\"view\":\{") and str_at(at(opened, "author"), "handle") == some(String("tally")), "opens it, with its examples drawn and its author")
+    // Decisions come from loom.rip's pages, and a rejection says why.
+    let elsewhere = try answer_of(post("{admin}/approve", [json_header(), cookie.copy()], "{tally_cards("1.0.0")}".to_bytes(), 20000, 65536))
+    try check(elsewhere.status == 403, "approving is taken from loom.rip's pages only")
+    try check((try decide(admin.copy(), origin.copy(), cookie.copy(), "reject", tally_cards("1.0.0"))).status == 400, "a rejection without a reason is refused")
+    let rejected = try decide(admin.copy(), origin.copy(), cookie.copy(), "reject", Obj.new().s("name", String("tally/cards")).s("version", String("1.0.0")).s("reason", String("Its example is empty")).done())
+    let after_reject = json_of(try answer_of(get("{admin}/queue", [cookie.copy()], 20000, 65536)))
+    try check(rejected.status == 200 and "{at(after_reject, "versions")}" == "[]", "rejecting it with a reason takes it out of the queue")
+    // The next version waits too, and once it's approved it's live.
+    _ = try publish_named(base.copy(), tally.copy(), "tally/cards", "1.0.1", try archive_named("tally/cards", "1.0.1"))
+    let approved = try decide(admin.copy(), origin.copy(), cookie.copy(), "approve", tally_cards("1.0.1"))
+    let (_, live, _) = try fetch("{base}/api/packages/tally/cards")
+    try check(approved.status == 200 and str_at(live, "version") == some(String("1.0.1")), "approving the next one puts it in the shop")
+    // A takedown of the whole package, then a ban.
+    let down = try decide(admin.copy(), origin.copy(), cookie.copy(), "take-down", Obj.new().s("name", String("tally/cards")).s("reason", String("It copies another")).done())
+    let (gone, _, _) = try fetch("{base}/api/packages/tally/cards")
+    try check(down.status == 200 and gone == 410, "a takedown of the whole package takes it out of the shop")
+    try check((try decide(admin.copy(), origin.copy(), cookie.copy(), "ban", Obj.new().s("handle", String("acme-dev")).s("reason", String("no")).done())).status == 400, "an admin can't ban themselves")
+    let banned = try decide(admin.copy(), origin.copy(), cookie.copy(), "ban", Obj.new().s("handle", String("tally")).s("reason", String("Copies others' packages")).done())
+    let (refused, why) = try publish_named(base.copy(), tally.copy(), "tally/other", "1.0.0", try archive_named("tally/other", "1.0.0"))
+    try check(banned.status == 200 and refused == 422 and "{why}".contains("can't publish"), "a banned author can't publish")
+    // The report from before is closed with what was done.
+    let reports = json_of(try answer_of(get("{admin}/reports", [cookie.copy()], 20000, 65536)))
+    var report_id: i64 = 0
+    if let Json.Array(rs) = at(reports, "reports") {
+        for r in rs {
+            if str_at(r.copy(), "name") == some(String("acme/cards")) { report_id = (r.get(String("id")) ?? Json.Null).as_i64() ?? 0 }
+        }
+    }
+    let closed = try decide(admin.copy(), origin.copy(), cookie.copy(), "close-report", Obj.new().i("id", report_id).s("outcome", String("Not a copy")).done())
+    let open_after = json_of(try answer_of(get("{admin}/counts", [cookie.copy()], 20000, 65536)))
+    try check(report_id > 0 and closed.status == 200 and (open_after.get(String("reports")) ?? Json.Null).as_i64() == some(0), "an admin sees the report and closes it")
+    // The log keeps every decision, and who made it.
+    let log = "{at(json_of(try answer_of(get("{admin}/log", [cookie], 20000, 65536))), "log")}"
+    try check(log.contains("\"what\":\"reject\"") and log.contains("\"what\":\"approve\"") and log.contains("\"what\":\"take down\"") and log.contains("\"what\":\"ban\"") and log.contains("\"what\":\"close report\"") and log.contains("\"who\":\"acme-dev\""), "the log keeps each decision, and who made it")
 }
 
 // Whether a response sends the browser on.

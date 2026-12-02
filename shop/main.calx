@@ -36,9 +36,10 @@ import std.process.{exit}
 import std.signal
 import std.time.{Timestamp}
 import std.url
-import shared.obj.{Obj, int_at, str_at}
+import shared.obj.{Obj, bool_at, int_at, str_at}
 import shared.weft.package
 import shop.accounts
+import shop.admin
 import shop.accounts.{COOKIE, GitHub, LINK_MS, Mail, STATE_COOKIE}
 import shop.registry.{Shop, UPLOADS_AN_HOUR}
 import shop.store
@@ -541,12 +542,121 @@ impl Serving {
         return refuse(404, "not_found", String("Nothing is here."))
     }
 
+    // --- The admin area: /api/admin (docs/weft-spec.md, "Moderation") ---
+
+    fn admin_api(self, req: server.Request, parts: List<String>) -> Response ! Error {
+        let a = try self.signed_in(req.copy()) else return refuse(401, "signed_out", String("Sign in first."))
+        if not a.admin { return refuse(403, "not_admin", String("Only the shop's admins come here.")) }
+        let get = req.method == "GET" or req.method == "HEAD"
+        if not get and not self.from_site(req.copy()) { return refuse(403, "elsewhere", String("That's done on loom.rip.")) }
+        let what = if parts.len() > 1 { parts[1].copy() } else { String() }
+        let nothing = refuse(404, "not_found", String("Nothing is here."))
+        if get {
+            if what == "counts" and parts.len() == 2 { return ok_json(Obj.new().i("queue", i64.wrap((try self.shop.store.in_state(REVIEW)).len())).i("reports", i64.wrap((try self.shop.store.reports(true)).len())).done()) }
+            if what == "queue" and parts.len() == 2 {
+                var out = List<Json>()
+                for v in try self.shop.store.in_state(REVIEW) { out.push(admin.listed(v)) }
+                return ok_json(Obj.new().j("versions", Json.Array(out)).done())
+            }
+            if what == "versions" and parts.len() == 5 {
+                return match self.shop.opened("{parts[2]}/{parts[3]}", parts[4].copy()) {
+                    ok(j) => ok_json(j),
+                    err(e) => refuse(404, "not_found", "{e}"),
+                }
+            }
+            // A waiting version's pictures, which aren't served to anyone else yet.
+            if what == "files" and parts.len() >= 7 and parts[5] == "pictures" {
+                let name = "{parts[2]}/{parts[3]}"
+                let file = parts[5..].join("/")
+                let p = match self.shop.unpacked(name, parts[4].copy()) {
+                    ok(p) => p,
+                    err(_) => return nothing,
+                }
+                let bytes = p.file(file.copy()) else return nothing
+                return Response.new(200, server.content_type(file), bytes).with_header(String("Cache-Control"), String("private, no-store")).with_header(String("X-Content-Type-Options"), String("nosniff")).with_header(String("Content-Security-Policy"), String("default-src 'none'"))
+            }
+            if what == "reports" and parts.len() == 2 { return ok_json(Obj.new().j("reports", Json.Array(try self.shop.store.reports(false))).done()) }
+            if what == "packages" and parts.len() == 2 {
+                var out = List<Json>()
+                for p in try self.shop.store.all_packages() { out.push(Obj.new().s("name", p.name.copy()).s("author", p.author.copy()).s("latest", p.latest.copy()).i("installs", p.installs).b("listed", p.listed).b("removed", p.removed).i("updated", p.updated).done()) }
+                return ok_json(Obj.new().j("packages", Json.Array(out)).done())
+            }
+            if what == "authors" and parts.len() == 2 {
+                var out = List<Json>()
+                for x in try self.shop.store.authors() {
+                    let n = i64.wrap((try self.shop.store.packages_of(x.handle.copy())).len())
+                    out.push(Obj.new().s("handle", x.handle.copy()).s("name", x.name.copy()).s("picture", x.picture.copy()).s("github", x.github.copy()).s("email", x.email.copy()).b("verified", x.verified).b("banned", x.banned).b("admin", x.admin).i("packages", n).i("created", x.created).done())
+                }
+                return ok_json(Obj.new().j("authors", Json.Array(out)).done())
+            }
+            if what == "log" and parts.len() == 2 { return ok_json(Obj.new().j("log", Json.Array(try self.shop.store.audit(500))).done()) }
+            return nothing
+        }
+        if req.method != "POST" or parts.len() != 2 { return nothing }
+        let body = json_body(req)
+        let name = str_at(body.copy(), "name") ?? String()
+        let version = str_at(body.copy(), "version") ?? String()
+        let reason = (str_at(body.copy(), "reason") ?? String()).trim().copy()
+        let handle = str_at(body.copy(), "handle") ?? String()
+        let who = a.handle.copy()
+        let t = now()
+        let done = ok_json(Obj.new().b("done", true).done())
+        if what == "approve" {
+            return match self.shop.approve(name, version, who, t) {
+                ok => done,
+                err(e) => refuse(409, "not_now", "{e}"),
+            }
+        }
+        if what == "reject" {
+            if reason.len() == 0 { return refuse(400, "bad_reason", String("Say why, for its author.")) }
+            return match self.shop.reject(name, version, who, reason, t) {
+                ok => done,
+                err(e) => refuse(409, "not_now", "{e}"),
+            }
+        }
+        if what == "take-down" {
+            if reason.len() == 0 { return refuse(400, "bad_reason", String("Say why.")) }
+            return match self.shop.take_down(name, if version.len() == 0 { String("*") } else { version }, who, reason, t) {
+                ok => done,
+                err(e) => refuse(404, "not_found", "{e}"),
+            }
+        }
+        if what == "list" {
+            return match self.shop.set_listed(name, bool_at(body, "listed") ?? true, who, t) {
+                ok => done,
+                err(e) => refuse(404, "not_found", "{e}"),
+            }
+        }
+        if what == "ban" {
+            if handle == who { return refuse(400, "not_yourself", String("You can't ban yourself.")) }
+            return match self.shop.set_banned(handle, bool_at(body, "banned") ?? true, who, reason, t) {
+                ok => done,
+                err(e) => refuse(404, "not_found", "{e}"),
+            }
+        }
+        if what == "verify" {
+            return match self.shop.set_verified(handle, bool_at(body, "verified") ?? true, who, t) {
+                ok => done,
+                err(e) => refuse(404, "not_found", "{e}"),
+            }
+        }
+        if what == "close-report" {
+            let id = int_at(body.copy(), "id") ?? 0
+            let outcome = (str_at(body, "outcome") ?? String()).trim().copy()
+            if not try self.shop.store.close_report(id, outcome.copy(), t) { return refuse(404, "not_found", String("That report isn't open.")) }
+            try self.shop.store.log(who, "close report", "{id}", outcome, t)
+            return done
+        }
+        return nothing
+    }
+
     // --- The API ---
 
     fn api(mut self, req: server.Request, path: String) -> Response ! Error {
         let parts = path[5..].trim_suffix("/").split("/")
         let get = req.method == "GET" or req.method == "HEAD"
         if parts[0] == "me" { return try self.me(req, parts) }
+        if parts[0] == "admin" { return try self.admin_api(req, parts) }
         if parts.len() == 1 and parts[0] == "link" and req.method == "POST" { return try self.start_link(req) }
         if parts.len() == 2 and parts[0] == "link" and get { return try self.link_answer(req, parts[1].copy()) }
         if parts.len() == 1 and parts[0] == "unlink" and req.method == "POST" { return try self.unlink(req) }
@@ -713,12 +823,27 @@ fn run(a: Args, cmd: String) ! Error {
         try need(a.copy(), 3, "take-down NAME VERSION|* --reason WHY")
         try shop.take_down(a.words[1].copy(), a.words[2].copy(), String("cli"), a.reason.copy(), t)
         println("loom-shop: {a.words[1]} {a.words[2]} is taken down")
+    } else if cmd == "ban" or cmd == "unban" {
+        try need(a.copy(), 2, "ban HANDLE --reason WHY | unban HANDLE")
+        if cmd == "ban" and a.reason.trim().len() == 0 { fail "say why, with --reason" }
+        try shop.set_banned(a.words[1].copy(), cmd == "ban", String("cli"), a.reason.copy(), t)
+        println("loom-shop: {a.words[1]} is {if cmd == "ban" { "banned" } else { "let back" }}")
+    } else if cmd == "verify" or cmd == "unverify" {
+        try need(a.copy(), 2, "verify HANDLE | unverify HANDLE")
+        try shop.set_verified(a.words[1].copy(), cmd == "verify", String("cli"), t)
+        println("loom-shop: {a.words[1]} is {if cmd == "verify" { "verified" } else { "not verified" }}")
+    } else if cmd == "list" or cmd == "unlist" {
+        try need(a.copy(), 2, "list NAME | unlist NAME")
+        try shop.set_listed(a.words[1].copy(), cmd == "list", String("cli"), t)
+        println("loom-shop: {a.words[1]} is {if cmd == "list" { "listed" } else { "unlisted" }}")
+    } else if cmd == "reports" {
+        for r in try shop.store.reports(true) { println("{int_at(r.copy(), "id") ?? 0}  {str_at(r.copy(), "name") ?? String()} {str_at(r.copy(), "version") ?? String()}: {str_at(r, "reason") ?? String()}") }
     } else {
         fail "unknown command {cmd}"
     }
 }
 
-const USAGE: str = "usage: loom-shop serve [--data DIR] [--port N] [--host ADDR] [--api URL] [--site URL]\n       loom-shop key [--data DIR]\n       loom-shop author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]\n       loom-shop add-key HANDLE KEY [--label LABEL]\n       loom-shop queue | approve NAME VERSION | reject NAME VERSION --reason WHY\n       loom-shop take-down NAME VERSION|* --reason WHY"
+const USAGE: str = "usage: loom-shop serve [--data DIR] [--port N] [--host ADDR] [--api URL] [--site URL]\n       loom-shop key [--data DIR]\n       loom-shop author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]\n       loom-shop add-key HANDLE KEY [--label LABEL]\n       loom-shop queue | approve NAME VERSION | reject NAME VERSION --reason WHY\n       loom-shop take-down NAME VERSION|* --reason WHY | reports\n       loom-shop ban HANDLE --reason WHY | unban HANDLE | verify HANDLE | unverify HANDLE\n       loom-shop list NAME | unlist NAME"
 
 fn main() {
     let a = match read_args(env.args()) {

@@ -18,6 +18,7 @@ import std.json.{Json}
 import shared.obj.{Obj, at, str_at}
 import shared.weft.package
 import shared.weft.package.{Package, can_do, caps_json, caps_of, check, compare, countersign, digest, manifest_json, more, satisfies, sign_removed, signed_by, sources, unpack}
+import shop.admin
 import shop.store.{Author, Pkg, Store, Version, LIVE, REJECTED, REMOVED, REVIEW}
 import shop.store.{open as shop_open}
 
@@ -209,6 +210,10 @@ impl Shop {
         if problems.len() > 0 { return refused(problems) }
         var why = try self.review_why(author.copy(), p.copy())
         for f in report.flags.copy() { why.push(f.copy()) }
+        // Pictures new since the version before are looked at by a person.
+        let had = try self.had(name.copy(), version.copy())
+        let fresh = admin.new_pictures(had, p.copy())
+        if fresh.len() > 0 { why.push("New pictures to look at: {fresh.join(", ")}") }
         let live = why.len() == 0
         // Kept: its archive, then its row.
         let path = self.archive_path(name.copy(), version.copy())
@@ -216,11 +221,20 @@ impl Shop {
         let part = "{path}.part"
         try fs.write(part.copy(), archive.copy())
         try fs.rename(part, path)
+        // Each example drawn once, as loom.rip and the admin area show it.
+        let its_own = sources(p.copy(), base.copy())
+        var drawn_with = Obj.new()
+        if let Json.Object(m) = deps.copy() { drawn_with.m = m.copy() }
+        if let Json.Object(m) = its_own.copy() {
+            for (k, x) in m { drawn_with.m.insert(k.copy(), x.copy()) }
+        }
+        let all = drawn_with.done()
         var examples = List<Json>()
         for e in p.manifest.examples.copy() {
-            examples.push(Obj.new().s("name", e.name.copy()).s("file", e.file.copy()).s("source", p.text(e.file.copy()) ?? String()).done())
+            let source = p.text(e.file.copy()) ?? String()
+            examples.push(Obj.new().s("name", e.name.copy()).s("file", e.file.copy()).s("source", source.copy()).j("view", admin.view_of(all.copy(), source)).done())
         }
-        let v = Version { name: name.copy(), version: version.copy(), state: String(if live { LIVE } else { REVIEW }), manifest: manifest_json(p.manifest.copy()), readme: p.text(String("README.md")) ?? String(), sources: sources(p.copy(), base), examples: Json.Array(examples), sha: digest(archive.copy()), size: i64.wrap(archive.len()), author_key: author_key.copy(), author_sig: signature.copy(), shop_sig: if live { countersign(self.key.copy(), name.copy(), version.copy(), archive.copy(), author_key.copy()) } else { String() }, why: words(why.copy()), findings: words(report.flags.copy()), reason: String(), created: now, decided: if live { now } else { 0 } }
+        let v = Version { name: name.copy(), version: version.copy(), state: String(if live { LIVE } else { REVIEW }), manifest: manifest_json(p.manifest.copy()), readme: p.text(String("README.md")) ?? String(), sources: its_own, examples: Json.Array(examples), sha: digest(archive.copy()), size: i64.wrap(archive.len()), author_key: author_key.copy(), author_sig: signature.copy(), shop_sig: if live { countersign(self.key.copy(), name.copy(), version.copy(), archive.copy(), author_key.copy()) } else { String() }, why: words(why.copy()), findings: words(report.flags.copy()), reason: String(), created: now, decided: if live { now } else { 0 } }
         try self.store.put_version(v)
         var pkg = try self.store.package(name.copy()) ?? Pkg { name: name.copy(), author: author.copy(), latest: String(), installs: 0, listed: true, removed: false, created: now, updated: now }
         if live {
@@ -302,6 +316,37 @@ impl Shop {
         try self.store.log(who, if verified { "verify" } else { "unverify" }, handle, String(), now)
     }
 
+    // The newest version of `name` older than `version` that went live.
+    pub fn live_before(self, name: String, version: String) -> Version? ! Error {
+        var best: Version? = none
+        for v in try self.store.versions(name) {
+            if (v.state != LIVE and v.state != REMOVED) or compare(v.version.copy(), version.copy()) >= 0 { continue }
+            let newer = match best.copy() {
+                some(b) => compare(v.version.copy(), b.version.copy()) > 0,
+                none => true,
+            }
+            if newer { best = some(v.copy()) }
+        }
+        return best
+    }
+
+    // The package of the version before `version` that went live, if any.
+    fn had(self, name: String, version: String) -> Package? ! Error {
+        let b = try self.live_before(name.copy(), version) else return none
+        return some(try self.unpacked(name, b.version.copy()))
+    }
+
+    // A version as the admin area opens it (shop/admin.calx).
+    pub fn opened(self, name: String, version: String) -> Json ! Error {
+        let v = try self.store.version(name.copy(), version.copy()) else { fail "{name} {version} isn't in the shop" }
+        let p = try self.unpacked(name.copy(), version.copy())
+        let before = try self.live_before(name.copy(), version.copy())
+        let had = try self.had(name.copy(), version)
+        let handle = package.author_of(name)
+        let packages = i64.wrap((try self.store.packages_of(handle.copy())).len())
+        return admin.opened(v, p, before, had, try self.store.author(handle), packages)
+    }
+
     fn refresh(self, name: String, now: i64) ! Error {
         var pkg = try self.store.package(name.copy()) else return
         pkg.latest = try self.store.newest_live(name)
@@ -327,7 +372,7 @@ impl Shop {
         let m = v.manifest.copy()
         var preview = Json.Null
         if let Json.Array(xs) = v.examples.copy() {
-            if xs.len() > 0 { preview = Obj.new().s("name", str_at(xs[0].copy(), "name") ?? String()).s("source", str_at(xs[0].copy(), "source") ?? String()).done() }
+            if xs.len() > 0 { preview = Obj.new().s("name", str_at(xs[0].copy(), "name") ?? String()).s("source", str_at(xs[0].copy(), "source") ?? String()).j("view", at(xs[0].copy(), "view")).done() }
         }
         let caps = caps_of(at(m.copy(), "capabilities"))
         return Obj.new().s("name", pkg.name.copy()).s("author", pkg.author.copy()).b("verified", a.map(|x| x.verified) ?? false).s("version", pkg.latest.copy()).s("description", str_at(m.copy(), "description") ?? String()).j("categories", at(m.copy(), "categories")).j("capabilities", caps_json(caps.copy())).j("can_do", words(can_do(caps))).i("installs", pkg.installs).i("updated", pkg.updated).j("components", at(m, "components")).j("preview", preview).j("sources", try self.with_deps(v)).done()
@@ -374,7 +419,7 @@ impl Shop {
         }
         var examples = List<Json>()
         if let Json.Array(xs) = v.examples.copy() {
-            for x in xs { examples.push(Obj.new().s("name", str_at(x.copy(), "name") ?? String()).s("source", str_at(x, "source") ?? String()).done()) }
+            for x in xs { examples.push(Obj.new().s("name", str_at(x.copy(), "name") ?? String()).s("source", str_at(x.copy(), "source") ?? String()).j("view", at(x, "view")).done()) }
         }
         let a = try self.store.author(pkg.author.copy())
         var author = Obj.new().s("handle", pkg.author.copy())
