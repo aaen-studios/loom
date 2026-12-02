@@ -19,6 +19,8 @@ A view that binds shared tables has `bind`, each `<data>` bound to one by its na
 
 A view the person answered has `answered`: `{"node": "n12", "form": true, "at": 1796216520000, "time": "14:02", "values": {"Ship": true}}`, the node pressed or the form sent, when, and for a form its values by name ([Answers](weft-spec.md#answers)). Its `tree` is then locked by the instance, so an app only draws it: the form's fields have the values sent and `disabled`, its submit button is a `box` row with a check icon and "Sent · 14:02", the reply button pressed is marked with an accent border and a check, and every other node that replied or sent has no `press`, `disabled`, and is quieter (`opacity`).
 
+A view open from one of the person's apps ([Apps](weft-spec.md#apps)) has `app`: `{"id": "app_1", "name": "drum machine", "icon": "drum", "icon_ops": [ … ]}`, its id, name, Lucide icon, and the icon's ops as an `icon` node has them, for the apps to draw it. Its `state` is the app's.
+
 A view with logic has `"logic": true`, and its `tree` is what its script last drew, resolved as any view's is, with its handlers as `press: {"handler": …}`, a field's `on` and a form's `form: {"handler": …}` ([Pressing](#pressing)). It has `state`, its script's state, and `stopped` once its logic has stopped (words, as `"it took too long"`): it keeps its last tree, and its handlers do nothing. A handler's id (`h0`, `h1`, …) is its place in the drawing, and an app sends the one in the tree it has.
 
 ## Nodes

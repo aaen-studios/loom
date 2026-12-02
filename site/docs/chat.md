@@ -98,6 +98,16 @@ Anything bigger, such as a report or a chart, comes as a page in the chat instea
 
 An agent can show a view in its reply, such as a dashboard, a form or a small app it wrote. Right-click a view for **Copy as picture** and **Save as picture…**, above the message's own items. On the iPhone, long-press it. The picture is light or dark, as the app is.
 
+## Apps
+
+When an agent makes you something you want to keep, such as a drum machine or a packing list, ask it to save it ("save it"). It becomes one of your apps, with its name and an icon, and the reply gets a small chip with them. The app keeps where you left it: the pattern you tapped in, the ticks on your list.
+
+An app is the same wherever it's open. Click its chip to open it beside the chat, or press Ctrl+K (⌘K on a Mac) and type its name: your apps are under **Apps**. The chat stays as it was beside it, and the app stays open while you go to another chat. Its head has the agent that made it, then a small window, which puts it at the chat's corner, full screen, and close. What you do in it shows in the chat it came from, and on your other devices, at once.
+
+Any of your agents can open one in its reply too ("open Biscuit's drum machine"), and an agent can rename one or remove it; it asks you first before it removes one, and the chats it was open in keep it as it was. You keep up to 200 apps.
+
+On the iPhone, search on the agents list finds your apps first, and a tap opens one in a sheet over the chat or the list. A tap on its chip opens the same sheet.
+
 ## Pictures
 
 Two or more pictures in one message, yours or an agent's, are one fan: the first in front, and up to four more tilted behind it, which spread out when you point at them. Its corner says how many there are, all of them ("7"). Click it to open the viewer at the first, and step through them with the arrows. A single picture shows as it is.

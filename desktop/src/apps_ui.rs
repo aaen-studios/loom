@@ -409,7 +409,10 @@ impl Loom {
             .occlude()
             .child(self.app_head(AppAt::Small, cx))
             .child(
+                // A view wider than the window scrolls across in it.
                 div()
+                    .id("app-small-body")
+                    .overflow_x_scroll()
                     .px(px(space::S))
                     .pb(px(space::S))
                     .child(self.app_body(SMALL_W - 2.0 * space::S, cx)),

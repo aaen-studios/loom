@@ -2948,6 +2948,19 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.sw-list :global(.sw-mark svg) {
 		max-width: 20px;
 	}
+	.sw-list :global(.sw-app) {
+		width: 20px;
+		height: 20px;
+		display: grid;
+		place-items: center;
+		border-radius: 5px;
+		background: color-mix(in srgb, var(--c) 16%, transparent);
+		color: var(--c);
+	}
+	.sw-list :global(.sw-app svg) {
+		width: 12px;
+		height: 12px;
+	}
 	.sw-list :global(.sw-thread) {
 		width: 16px;
 		height: 2px;
