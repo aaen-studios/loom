@@ -22,6 +22,7 @@ module server.mcp
 // asks for, or 2025-11-25.
 import std.bytes
 import std.env
+import std.fs
 import std.http.{Header, Request, get, post}
 import std.io
 import std.json.{Json, parse}
@@ -1520,7 +1521,7 @@ fn opened(link: Link, name: String) -> Code ! Error {
 
 // Code Mode's client for one script, with nothing started yet.
 fn script_code() -> Code {
-    return Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
+    return Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, cache: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
 }
 
 // The spaces of the servers `code` calls: "mcp.acta" for mcp.acta.list_tasks.
@@ -1550,7 +1551,7 @@ fn script_gate(link: Link, words: List<String>) -> String ! Error {
     let limit: u64 = if given_ms > 4000 { u64.wrap(given_ms - 2000) } else { u64.wrap(given_ms) }
     var c = script_code()
     let deno = try c.deno_path(link)
-    try c.make_folder()
+    try c.find_cache()
     let wanted = spaces_called(code.copy())
     let given = try link.fetch("/api/mcp/servers", 30000)
     c.known_icons = at(given.copy(), "icons")
@@ -1579,7 +1580,7 @@ fn script_gate(link: Link, words: List<String>) -> String ! Error {
         c.stop()
         fail "It wasn't run. {wrong.join(" ")}"
     }
-    var child = match codemode.wait(deno, c.folder.copy()) {
+    var child = match codemode.wait(deno, c.cache.copy()) {
         ok(ch) => ch,
         err(e) => {
             c.stop()
