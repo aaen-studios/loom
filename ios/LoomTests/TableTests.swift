@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import Loom
 
@@ -80,8 +81,17 @@ import Testing
     }
 
     @Test func footnotesShowAsTheDesktopShowsThem() {
-        #expect(MarkdownView.footnotes("Prices[^1] and `code[^2]`") == "Prices*[1]* and `code[^2]`")
-        #expect(MarkdownView.parse("[^1]: Per person.") == [.paragraph("*[1]:* Per person.")])
-        #expect(String(MarkdownView.inline("~~old~~ new").characters) == "old new")
+        // `[1]` in italics, straight after a word too, and code left as it is.
+        let s = MarkdownView.inline("Prices[^1] and `code[^2]`")
+        #expect(String(s.characters) == "Prices[1] and code[^2]")
+        let mark = s.runs.first { String(s[$0.range].characters) == "[1]" }
+        #expect(mark?.inlinePresentationIntent?.contains(.emphasized) == true)
+        // A footnote's own line is its own paragraph.
+        #expect(MarkdownView.parse("Text\n[^1]: Per person.") == [.paragraph("Text"), .paragraph("[^1]: Per person.")])
+        #expect(String(MarkdownView.inline("[^1]: Per person.").characters) == "[1]: Per person.")
+        // Strikethrough is drawn struck through.
+        let struck = MarkdownView.inline("~~old~~ new")
+        #expect(String(struck.characters) == "old new")
+        #expect(struck.runs.first?.strikethroughStyle == .single)
     }
 }

@@ -125,6 +125,7 @@ struct MarkdownView: View {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         let marked = footnotes(s)
         var out = (try? AttributedString(markdown: marked, options: options)) ?? AttributedString(marked)
+        if marked != s { italicFootnotes(&out) }
         for run in out.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
                 out[run.range].font = Fonts.code
@@ -145,14 +146,29 @@ struct MarkdownView: View {
         return out
     }
 
-    /// A footnote's mark, `[^1]`, as the desktop shows it: `[1]` in italics. Code is left
-    /// as it is.
+    /// A footnote's mark, `[^1]`, between two characters of the private use area, which
+    /// `inline` makes `[1]` in italics, as the desktop shows it: Markdown's own `*` can't
+    /// make it italic straight after a word. Code is left as it is.
     static func footnotes(_ s: String) -> String {
         guard s.contains("[^") else { return s }
         // Outside code: the even pieces between backticks.
         return s.components(separatedBy: "`").enumerated().map { i, piece in
-            i % 2 == 1 ? piece : piece.replacingOccurrences(of: #"\[\^([^\]\s]+)\]"#, with: "*[$1]*", options: .regularExpression)
+            i % 2 == 1 ? piece : piece.replacingOccurrences(of: #"\[\^([^\]\s]+)\]"#, with: "\(footOpen)$1\(footClose)", options: .regularExpression)
         }.joined(separator: "`")
+    }
+
+    static let footOpen: Character = "\u{E000}"
+    static let footClose: Character = "\u{E001}"
+
+    /// Each footnote's mark that `footnotes` made, as `[1]` in italics.
+    private static func italicFootnotes(_ out: inout AttributedString) {
+        while let open = out.characters.firstIndex(of: footOpen),
+              let close = out.characters[open...].firstIndex(of: footClose) {
+            let inner = AttributedString(out[out.characters.index(after: open)..<close])
+            var mark = AttributedString("[") + inner + AttributedString("]")
+            mark.inlinePresentationIntent = (out[open..<close].inlinePresentationIntent ?? []).union(.emphasized)
+            out.replaceSubrange(open...close, with: mark)
+        }
     }
 
     /// Inline Markdown with its links and mentions as the chat shows them (PLAN.md,
@@ -408,9 +424,10 @@ extension MarkdownView {
             if trimmed.isEmpty {
                 flush()
             } else if let (id, rest) = footnote(trimmed) {
-                // A footnote, as the desktop shows it: `[1]:` in italics, then its words.
+                // A footnote, as the desktop shows it: its own line, `[1]` in italics,
+                // then its words.
                 flush()
-                parts.append(.paragraph("*[\(id)]:* \(rest)"))
+                parts.append(.paragraph("[^\(id)]: \(rest)"))
             } else if let level = heading(trimmed) {
                 flush()
                 parts.append(.heading(level, String(trimmed.dropFirst(level + 1))))

@@ -179,6 +179,9 @@ struct TableView: View {
             ViewThatFits(in: .horizontal) {
                 cells(scrolls: false)
                 ScrollView(.horizontal, showsIndicators: false) { cells(scrolls: true) }
+                    .noEdgeEffect()
+                    // `-tableEnd` at launch starts each one scrolled to its end, for screenshots.
+                    .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-tableEnd") ? .trailing : .leading)
             }
             .background(P.bg)
             .clipShape(shape)
@@ -262,6 +265,19 @@ struct TableView: View {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
+        }
+    }
+}
+
+private extension View {
+    /// Without the soft edge iOS 26 draws where a scroll view meets its end, which would
+    /// cut into the table's last column inside its frame.
+    @ViewBuilder
+    func noEdgeEffect() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .horizontal)
+        } else {
+            self
         }
     }
 }

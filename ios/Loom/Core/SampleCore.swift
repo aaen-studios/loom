@@ -82,7 +82,18 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
         // `-tables` adds turns of the Builder's with tables, a task list, strikethrough and a
         // footnote, the first long enough to be cut, for screenshots of them (LOO-583).
-        if args.contains("-tables") { messages["c_1", default: []] += Sample.tableTurns }
+        // `-tables live` has the wide one come a moment after the chat opens, as a reply
+        // does, so it shows whole.
+        if let i = args.firstIndex(of: "-tables") {
+            if i + 1 < args.count, args[i + 1] == "live" {
+                messages["c_1", default: []] += Sample.tableTurns.dropLast()
+                later(1.5) { [self] in
+                    event("message.created", ["conversation": "c_1", "message": Sample.tableTurns[Sample.tableTurns.count - 1]])
+                }
+            } else {
+                messages["c_1", default: []] += Sample.tableTurns
+            }
+        }
         // `-weft name` adds a turn of the Builder's that shows the gallery's view `name`, and
         // `-weft` alone a turn for each of its views, for screenshots of views.
         if let i = args.firstIndex(of: "-weft") {
