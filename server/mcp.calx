@@ -31,6 +31,7 @@ import std.thread.{Task}
 import std.time.{Instant}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
 import shared.tools
+import server.systems
 import server.codemode
 import server.codemode.{Tool}
 import server.gates
@@ -1239,7 +1240,7 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
                 listed = tools.weft_first(listed)
                 listed.extend(tools.weft_tools())
             }
-            if has_computer() { listed.extend(tools.computer_tools()) }
+            if let s = computer_on() { listed.extend(systems.tools_on(s)) }
             reply_as(id, Obj.new().j("tools", Json.Array(listed)).done(), modern, true)
             return
         }
@@ -1590,10 +1591,18 @@ fn answers_as_the_modern_era_does() {
     assert("{modern_list(discovered())}" == #"{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"loom","version":"1"}}}"#)
 }
 
-// Whether this session's agent has a computer (PLAN.md, "Agent computers"),
-// whose tools it has directly in Code Mode too.
+// The system of this session's agent's computer, whose id LOOM_COMPUTER is, or
+// none where it has no computer (PLAN.md, "Agent computers"). Its tools it has
+// directly in Code Mode too.
+fn computer_on() -> systems.System? {
+    let id = env.variable(String("LOOM_COMPUTER")) else return none
+    if id.len() == 0 { return none }
+    return some(systems.system(some(id)))
+}
+
+// Whether this session's agent has a computer.
 fn has_computer() -> bool {
-    return env.variable(String("LOOM_COMPUTER")) == some(String("1"))
+    return computer_on() != none
 }
 
 // The names of loom's tools this session has directly in Code Mode.

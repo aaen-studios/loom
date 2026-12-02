@@ -6,6 +6,7 @@ module server.systems
 // check an id.
 import std.json.{Json}
 import shared.obj.{Obj}
+import shared.tools
 
 // Each system's logo, one colour in currentColor (computer/README.md says where
 // each came from).
@@ -19,16 +20,29 @@ pub struct System {
     pub name: String
     pub driver: String    // x11
     pub desktop: String    // its desktop, as the agent is told it
+    pub packages: String    // the package manager that installs what the agent needs, under sudo
     pub about: String    // what's on it and how big it is, for the person
 }
 
 // The systems a computer can have, the default first.
 pub fn systems() -> List<System> {
     return [
-        System { id: String("debian"), name: String("Debian"), driver: String("x11"), desktop: String("Debian with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 2.4 GB.") },
-        System { id: String("ubuntu"), name: String("Ubuntu"), driver: String("x11"), desktop: String("Ubuntu 24.04 with Xfce"), about: String("Xfce with Ubuntu's look, Firefox, LibreOffice, a terminal and a file manager. About 2.7 GB.") },
-        System { id: String("fedora"), name: String("Fedora"), driver: String("x11"), desktop: String("Fedora 42 with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 3.1 GB.") },
+        System { id: String("debian"), name: String("Debian"), driver: String("x11"), desktop: String("Debian with Xfce"), packages: String("apt-get"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 2.4 GB.") },
+        System { id: String("ubuntu"), name: String("Ubuntu"), driver: String("x11"), desktop: String("Ubuntu 24.04 with Xfce"), packages: String("apt-get"), about: String("Xfce with Ubuntu's look, Firefox, LibreOffice, a terminal and a file manager. About 2.7 GB.") },
+        System { id: String("fedora"), name: String("Fedora"), driver: String("x11"), desktop: String("Fedora 42 with Xfce"), packages: String("dnf"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 3.1 GB.") },
     ]
+}
+
+// What an agent whose computer is on `s` is told once a session (PLAN.md, "Agent
+// computers"): its system and the package manager there among the rest.
+pub fn told(s: System) -> String {
+    return "[loom: You have a computer of your own: a Linux desktop, {s.desktop}, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo {s.packages} installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
+}
+
+// The computer's tools for an agent whose computer is on `s`, their
+// descriptions naming it (shared/tools.calx).
+pub fn tools_on(s: System) -> List<Json> {
+    return tools.computer_tools(s.desktop.copy(), s.packages.copy())
 }
 
 // The system `id` names, or the default where it names none loom has.
@@ -74,4 +88,45 @@ fn each_system_has_its_logo() {
     }
     assert(system(some(String("fedora"))).desktop.contains("Fedora") and system(some(String("nope"))).id == "debian" and system(none).id == "debian")
     assert(known_system(String("ubuntu")) and not known_system(String("windows")))
+}
+
+// What an agent whose computer is on `id` is told of it: the session's line, and
+// its screenshot and run tools as JSON.
+fn told_of(id: str) -> (String, String, String) {
+    let s = system(some(String(id)))
+    var shot = String()
+    var run = String()
+    for t in tools_on(s.copy()) {
+        let text = "{t}"
+        if text.contains(#""name":"computer_screenshot""#) { shot = text.copy() }
+        if text.contains(#""name":"computer_run""#) { run = text.copy() }
+    }
+    return (told(s), shot, run)
+}
+
+@test
+fn a_debian_computer_is_told_as_debian_with_apt_get() {
+    let (said, shot, run) = told_of("debian")
+    assert(said.contains("a Linux desktop, Debian with Xfce,") and said.contains("sudo apt-get installs what you need"))
+    assert(shot.contains("(Debian with Xfce)") and run.contains("sudo apt-get installs what you need"))
+    let all = "{said}{shot}{run}"
+    assert(not all.contains("Ubuntu") and not all.contains("Fedora") and not all.contains("dnf"))
+}
+
+@test
+fn an_ubuntu_computer_is_told_as_ubuntu_with_apt_get() {
+    let (said, shot, run) = told_of("ubuntu")
+    assert(said.contains("a Linux desktop, Ubuntu 24.04 with Xfce,") and said.contains("sudo apt-get installs what you need"))
+    assert(shot.contains("(Ubuntu 24.04 with Xfce)") and run.contains("sudo apt-get installs what you need"))
+    let all = "{said}{shot}{run}"
+    assert(not all.contains("Debian") and not all.contains("Fedora") and not all.contains("dnf"))
+}
+
+@test
+fn a_fedora_computer_is_told_as_fedora_with_dnf() {
+    let (said, shot, run) = told_of("fedora")
+    assert(said.contains("a Linux desktop, Fedora 42 with Xfce,") and said.contains("sudo dnf installs what you need"))
+    assert(shot.contains("(Fedora 42 with Xfce)") and run.contains("sudo dnf installs what you need"))
+    let all = "{said}{shot}{run}"
+    assert(not all.contains("Debian") and not all.contains("Ubuntu") and not all.contains("apt-get"))
 }

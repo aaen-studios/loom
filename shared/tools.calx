@@ -39,12 +39,12 @@ fn object(properties: own Obj, required: List<str>) -> Json {
     return Obj.new().s("type", String("object")).j("properties", properties.done()).j("required", Json.Array(names)).done()
 }
 
-fn tool(name: str, description: str, input: Json) -> Json {
+fn tool(name: str, description: String, input: Json) -> Json {
     var properties = LinkedMap<String, Json>()
     if let Json.Object(p) = at(input.copy(), "properties") { properties = p.copy() }
     properties.insert("doing", text_arg(DOING))
     let schema = merge(input, Obj.new().j("properties", Json.Object(properties)).done())
-    return Obj.new().s("name", String(name)).s("description", String(description)).j("inputSchema", schema).done()
+    return Obj.new().s("name", String(name)).s("description", description.copy()).j("inputSchema", schema).done()
 }
 
 // A tool's schema without the step's line, for a script's signature: a call in
@@ -253,23 +253,26 @@ pub fn code_mode_tools(routine: bool) -> List<Json> {
 // reaching nothing outside by themselves, since they reach only its own computer,
 // and in Code
 // Mode directly too, since a script gets only text back and a picture of the
-// screen is what the agent needs from most of them. LOOM_COMPUTER=1 tells
-// `loom mcp` the agent has them.
-pub fn computer_tools() -> List<Json> {
+// screen is what the agent needs from most of them. LOOM_COMPUTER, its system's
+// id, tells `loom mcp` the agent has them. `desktop` is the computer's system as
+// the agent is told it, such as "Fedora 42 with Xfce", and `packages` the
+// package manager that installs what it needs there under sudo, such as "dnf"
+// (server/systems.calx).
+pub fn computer_tools(desktop: String, packages: String) -> List<Json> {
     let x = Obj.new().s("type", String("integer")).s("description", String("Pixels from the screen's left edge, 0 to 1279, as computer_screenshot's picture is.")).done()
     let y = Obj.new().s("type", String("integer")).s("description", String("Pixels from the screen's top edge, 0 to 799.")).done()
     let keys = Obj.new().s("type", String("array")).s("description", String("Keys held while it's done: shift, ctrl, alt or super.")).j("items", Obj.new().s("type", String("string")).done()).done()
     let look = Obj.new().s("type", String("boolean")).s("description", String("false gives no picture after. A picture of the screen comes back after every action unless it's false.")).done()
     let wait = Obj.new().s("type", String("integer")).s("description", String("Milliseconds to wait for the screen to change before the picture: 500 if left out, up to 5000. More for a program that's starting.")).done()
     return [
-        hinted(tool("computer_screenshot", "Gives a picture of your computer's screen, 1280 × 800, which you look at. Your computer is a Linux desktop of your own (Debian with Xfce): its menu is Applications at the top left, and it has Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it. Your person can watch it.", object(Obj.new(), List<str>())), true),
+        hinted(tool("computer_screenshot", "Gives a picture of your computer's screen, 1280 × 800, which you look at. Your computer is a Linux desktop of your own ({desktop}): its menu is Applications at the top left, and it has Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it. Your person can watch it.", object(Obj.new(), List<str>())), true),
         hinted(tool("computer_click", "Clicks on your computer's screen at x, y, in the screen's pixels as the picture shows them. Gives a picture after.", object(Obj.new().j("x", x.copy()).j("y", y.copy()).j("button", text_arg("left, right or middle. left if left out.")).j("count", Obj.new().s("type", String("integer")).s("description", String("2 for a double click, 3 for a triple. 1 if left out.")).done()).j("keys", keys.copy()).j("look", look.copy()).j("wait", wait.copy()), ["x", "y"])), false),
         hinted(tool("computer_move", "Moves the mouse on your computer's screen to x, y, as for a menu or a tip that opens when the mouse is over it. Gives a picture after.", object(Obj.new().j("x", x.copy()).j("y", y.copy()).j("look", look.copy()).j("wait", wait.copy()), ["x", "y"])), false),
         hinted(tool("computer_drag", "Presses the left button at x, y on your computer's screen, moves to to_x, to_y and lets go: to move a window, select text or drop a file. Gives a picture after.", object(Obj.new().j("x", x.copy()).j("y", y.copy()).j("to_x", x.copy()).j("to_y", y.copy()).j("look", look.copy()).j("wait", wait.copy()), ["x", "y", "to_x", "to_y"])), false),
         hinted(tool("computer_scroll", "Scrolls on your computer's screen where the mouse is at x, y. Gives a picture after.", object(Obj.new().j("x", x.copy()).j("y", y.copy()).j("direction", text_arg("up, down, left or right. down if left out.")).j("amount", Obj.new().s("type", String("integer")).s("description", String("How many notches of a mouse wheel, 1 to 30. 3 if left out.")).done()).j("keys", keys).j("look", look.copy()).j("wait", wait.copy()), ["x", "y"])), false),
         hinted(tool("computer_type", "Types text on your computer where the focus is, as a keyboard would. Gives a picture after. For a long text, write a file with computer_write_file instead.", object(Obj.new().j("text", text_arg("What to type, up to 20,000 bytes.")).j("look", look.copy()).j("wait", wait.copy()), ["text"])), false),
         hinted(tool("computer_key", "Presses a key or a combination on your computer, as xdotool names them: Return, Escape, Tab, BackSpace, Delete, Up, Down, Left, Right, Home, End, Page_Up, F5, ctrl+s, ctrl+shift+s, alt+Tab, alt+F4, super. Gives a picture after.", object(Obj.new().j("key", text_arg("The key or combination.")).j("repeat", Obj.new().s("type", String("integer")).s("description", String("How many times, up to 50. 1 if left out.")).done()).j("look", look.copy()).j("wait", wait), ["key"])), false),
-        hinted(tool("computer_run", "Runs a command in your computer's shell, bash, as its user agent, in its home, and gives what it printed and its exit code. On most servers you have sudo there, so apt-get installs what you need. Prefer it to the screen for what a command does well; use the screen for apps. With background, it starts and returns at once, as for an app: libreoffice --writer ~/loom/notes.odt.", object(Obj.new().j("command", text_arg("The command, in bash.")).j("timeout", Obj.new().s("type", String("integer")).s("description", String("Seconds it may run, up to 600. 60 if left out.")).done()).j("background", Obj.new().s("type", String("boolean")).s("description", String("Start it and return at once; what it prints goes to a log you can read.")).done()), ["command"])), false),
+        hinted(tool("computer_run", "Runs a command in your computer's shell, bash, as its user agent, in its home, and gives what it printed and its exit code. On most servers you have sudo there, so sudo {packages} installs what you need. Prefer it to the screen for what a command does well; use the screen for apps. With background, it starts and returns at once, as for an app: libreoffice --writer ~/loom/notes.odt.", object(Obj.new().j("command", text_arg("The command, in bash.")).j("timeout", Obj.new().s("type", String("integer")).s("description", String("Seconds it may run, up to 600. 60 if left out.")).done()).j("background", Obj.new().s("type", String("boolean")).s("description", String("Start it and return at once; what it prints goes to a log you can read.")).done()), ["command"])), false),
         hinted(tool("computer_read_file", "Reads a file in your computer, up to 8 MB: text as it is, or anything else in base64.", object(Obj.new().j("path", text_arg("The file: whole, or from your home, such as loom/report.odt.")).j("base64", Obj.new().s("type", String("boolean")).s("description", String("Give its bytes in base64, even if it's text.")).done()), ["path"])), true),
         hinted(tool("computer_write_file", "Writes a file in your computer, up to 8 MB, making the folders it's in. A file in ~/loom is in your folder outside it too.", object(Obj.new().j("path", text_arg("The file: whole, or from your home.")).j("content", text_arg("What it holds: text, or bytes in base64 with base64.")).j("base64", Obj.new().s("type", String("boolean")).s("description", String("content is base64.")).done()), ["path", "content"])), false),
         hinted(tool("computer_ask_person", "Asks your person to take over your computer for something only they should do, such as signing in, a code sent to their phone, or a CAPTCHA. They get a notification, take control, and give it back; the result comes then, with a picture of the screen.", object(Obj.new().j("why", text_arg("What you need them to do, in one sentence.")), ["why"])), false),
@@ -282,7 +285,7 @@ pub const COMPUTER_TOOLS: str = "computer_screenshot computer_click computer_mov
 @test
 fn the_computer_tools_are_named_as_they_are_listed() {
     var names = List<String>()
-    for t in computer_tools() {
+    for t in computer_tools(String("Debian with Xfce"), String("apt-get")) {
         names.push(str_at(t.copy(), "name") ?? String())
         assert("{t}".contains("\"inputSchema\":\{\"type\":\"object\""))
     }
