@@ -1,0 +1,313 @@
+module tests.protocol.shop_publish
+
+// Publishing to the component shop from an instance (server/shop.calx),
+// against a real loom-shop the test runs (shop/), whose sign-in emails go to
+// a mail service the test serves itself. The person links their loom:
+// shop.link gives a code, they sign in on loom.rip with an email's link and
+// say Link, and the loom hears whose it is. They publish a saved component
+// with shop.publish, which waits for review as an author's first package and
+// is approved with loom-shop approve. An agent's publish_component puts a card
+// in its reply that publishes nothing until the person presses Publish, and
+// then goes live. `loom shop publish FOLDER` publishes a package written by
+// hand, with the script token. Last, the loom unlinks itself.
+//
+//     calx tests/protocol/shop_publish.calx
+import std.fs
+import std.http
+import std.http.{Header, Response, get, post}
+import std.http.server.{Server}
+import std.http.server as web
+import std.json.{Json, parse}
+import std.process.{Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, end, loom, remove_scratch}
+
+const WAIT: u64 = 180000
+const LONG: u32 = 600000
+
+const BUDGET: str = #"<component name="Budget" props="month"><col class="gap-2 p-4 rounded-card bg-raised"><text class="font-semibold">{month}</text></col></component>"#
+
+const NOTES: str = #"
+name = "ada/notes"
+version = "1.0.0"
+license = "MIT"
+description = "A note card"
+categories = ["work"]
+components = ["Note"]
+
+[[examples]]
+name = "A note"
+file = "examples/note.weft"
+"#
+
+fn shop_cmd(data: String, args: List<str>) -> Command {
+    var list = List<String>()
+    for a in args { list.push(String(a)) }
+    return Command.new(calx()).arg(String("shop/main.calx")).args(list).arg(String("--data")).arg(data)
+}
+
+fn ran(data: String, args: List<str>) -> String ! Error {
+    let out = try shop_cmd(data, args).output()
+    if not out.status.success() { fail "loom-shop {args} failed: {out.error_text()}" }
+    return out.text().trim().copy()
+}
+
+fn value_of(r: Json) -> Json {
+    return at(r, "value")
+}
+
+fn code_of(r: Json) -> String {
+    return str_at(at(r, "error"), "code") ?? String()
+}
+
+fn json_of(r: Response) -> Json {
+    return match parse(String.from_utf8(r.body.copy()) ?? String()) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+fn json_header() -> Header {
+    return Header { name: String("Content-Type"), value: String("application/json") }
+}
+
+// What the mail service was sent, newest last.
+struct Mails {
+    sent: List<String>
+}
+
+// Waits for `call` to the shop, answering its calls to the mail service meanwhile.
+fn ask(fake: mut Server, mails: mut Mails, call: own http.Request) -> Response ! Error {
+    var c = call
+    c.wake_on(try fake.waker())
+    while not c.done() {
+        let Request(req) = fake.next_event(100) else continue
+        if req.path == "/mail" {
+            mails.sent.push(req.text() ?? String())
+            fake.respond(req, web.Response.json("{Obj.new().s("id", String("m1")).done()}", 200))
+        } else {
+            fake.respond(req, web.Response.text(String("a page")))
+        }
+    }
+    return try c.wait()
+}
+
+// The value of the cookie a response sets, by name.
+fn cookie_of(r: Response, name: str) -> String {
+    for h in r.headers {
+        if h.name.to_lower_root() == "set-cookie" and h.value.starts_with("{name}=") {
+            let rest = h.value[name.len() + 1..].copy()
+            return rest[..rest.find(";") ?? rest.len()].copy()
+        }
+    }
+    return String()
+}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", LONG)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: String, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// The newest message in `conversation`, as the instance keeps it now.
+fn newest(app: mut Session, conversation: String, id: str) -> Json ! Error {
+    let r = try app.cmd(id, "messages.list", Obj.new().s("conversation", conversation).i("limit", 1).done())
+    if let Json.Array(ms) = at(value_of(r), "messages") {
+        if ms.len() > 0 { return ms[ms.len() - 1].copy() }
+    }
+    return Json.Null
+}
+
+// The card of `kind` in a kept reply.
+fn card_of(message: Json, kind: str) -> Json {
+    if let Json.Array(blocks) = at(message, "blocks") {
+        for b in blocks {
+            let c = at(b, "card")
+            if str_at(c.copy(), "type") == some(String(kind)) { return c }
+        }
+    }
+    return Json.Null
+}
+
+// Whether a shop.changed came, or comes within a minute, with `key` as `want`.
+fn changed(app: mut Session, key: str, want: str) -> bool ! Error {
+    for f in app.frames {
+        if str_at(f.copy(), "kind") == some(String("shop.changed")) and str_at(f, key) == some(String(want)) { return true }
+    }
+    var n = 0
+    while n < 20 {
+        let e = try app.until("event", "shop.changed", 60000)
+        if str_at(e, key) == some(String(want)) { return true }
+        n += 1
+    }
+    return false
+}
+
+// The shop's newest live version of `name`.
+fn live_version(base: String, name: str) -> String ! Error {
+    var req = get("{base}/api/packages/{name}", List<Header>(), 20000, 1048576)
+    return str_at(json_of(try req.wait()), "version") ?? String()
+}
+
+fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut Server) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var mails = Mails { sent: List<String>() }
+    try check(str_at(value_of(try app.cmd("q_1", "shop.account", Obj.new().done())), "author") == some(String()), "a loom starts unlinked")
+
+    // --- Linking ---
+    let started = value_of(try app.cmd("q_2", "shop.link", Obj.new().done()))
+    let code = str_at(started.copy(), "code") ?? String()
+    try check(str_at(started.copy(), "state") == some(String("waiting")) and str_at(started, "url") == some("{site}/shop/link?code={code}"), "shop.link gives a code and the page on loom.rip to say yes on")
+    let origin = Header { name: String("Origin"), value: site.copy() }
+    let asked = try ask(mut fake, mut mails, post("{base}/shop/api/sign-in/email", [json_header(), origin.copy()], "{Obj.new().s("email", String("ada@example.com")).s("next", "/shop/link?code={code}").done()}".to_bytes(), 20000, 65536))
+    let mail = mails.sent[mails.sent.len() - 1].copy()
+    let at_token = mail.find("token=") ?? 0
+    let token = mail[at_token + 6..at_token + 70].copy()
+    try check(asked.status == 200 and at_token > 0, "the person asks for an email's link to sign in")
+    let opened = try ask(mut fake, mut mails, get("{base}/shop/auth/email?token={token}", List<Header>(), 20000, 65536, redirects: 0))
+    let session = cookie_of(opened.copy(), "loom_shop")
+    try check(opened.status == 302 and session.len() > 0, "its link signs them in")
+    let cookie = Header { name: String("Cookie"), value: "loom_shop={session}" }
+    let said = try ask(mut fake, mut mails, post("{base}/shop/api/me/link/{code}", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("answer", String("link")).done()}".to_bytes(), 20000, 65536))
+    try check(said.status == 200 and try changed(mut app, "author", "ada"), "they say Link, and the loom hears it's linked to ada")
+    try check(str_at(value_of(try app.cmd("q_3", "shop.account", Obj.new().done())), "author") == some(String("ada")), "shop.account says whose it is")
+
+    // --- Publishing from the app ---
+    let made = try app.cmd("q_4", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("permission", String("auto")).done())
+    let agent = str_at(at(value_of(made), "agent"), "id") ?? String()
+    let chat = str_at(value_of(try app.cmd("q_5", "conversation.create", Obj.new().s("agent", agent).done())), "conversation") ?? String()
+    let saved = reply_text(try say(mut app, chat.copy(), String("m_1"), "/mcp save_component {Obj.new().s("source", String(BUDGET)).s("example", String(#"<Budget month="December" />"#)).done()}"))
+    try check(not saved.contains("failed") and not saved.contains("refused"), "an agent saves a component")
+    let listed = "{at(value_of(try app.cmd("q_5b", "shop.components", Obj.new().done())), "components")}"
+    try check(listed.contains("\"name\":\"Budget\""), "shop.components lists it, for Publish… to pick")
+    let fields = Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("budget-cards")).s("description", String("A budget card")).j("categories", Json.Array([Json.Str(String("finance"))])).done()
+    let prepared = value_of(try app.cmd("q_6", "shop.prepare", fields.copy()))
+    try check(str_at(prepared.copy(), "name") == some(String("ada/budget-cards")) and "{at(prepared.copy(), "problems")}" == "[]" and "{at(prepared, "examples")}".contains("\"view\":\{"), "shop.prepare shows the package as it will be, its example drawn")
+    try check("{at(prepared.copy(), "examples")}".contains("month=\\\"December\\\""), "its example is the use the agent saved it with")
+    let first = value_of(try app.cmd("q_7", "shop.publish", fields.copy()))
+    try check(str_at(first, "state") == some(String("review")) and try changed(mut app, "published", "ada/budget-cards"), "shop.publish publishes it, and an author's first package waits for review")
+    _ = try ran(shop_data.copy(), ["approve", "ada/budget-cards", "1.0.0"])
+    try check(try live_version(base.copy(), "ada/budget-cards") == "1.0.0", "once it's approved it's in the shop")
+
+    // --- An agent's card ---
+    let proposed = try say(mut app, chat.copy(), String("m_2"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.1.0","description":"A budget card","categories":["finance"]}"#)
+    let card = card_of(proposed.copy(), "shop_publish")
+    try check(str_at(card.copy(), "state") == some(String("asking")) and str_at(at(card.copy(), "package"), "version") == some(String("1.1.0")), "publish_component puts a card in the reply")
+    try check(try live_version(base.copy(), "ada/budget-cards") == "1.0.0", "nothing is published before the person answers")
+    let pressed = try app.cmd("q_8", "shop.publish_answer", Obj.new().s("message", str_at(proposed, "id") ?? String()).s("card", str_at(card, "id") ?? String()).s("answer", String("publish")).done())
+    var live = false
+    var n = 0
+    while n < 60 and not live {
+        live = try live_version(base.copy(), "ada/budget-cards") == "1.1.0"
+        if not live { unsafe { sleep(1000000000) } }
+        n += 1
+    }
+    try check(at(value_of(pressed), "ok") == Json.Bool(true) and live, "Publish on the card publishes it, live at once now ada has one approved")
+
+    // --- Edit… on a card ---
+    let again = try say(mut app, chat.copy(), String("m_3"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.2.0","description":"A budget card"}"#)
+    let second = card_of(again.copy(), "shop_publish")
+    let bad = try app.cmd("q_10", "shop.publish_answer", Obj.new().s("message", str_at(again.copy(), "id") ?? String()).s("card", str_at(second.copy(), "id") ?? String()).s("answer", String("publish")).j("package", Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("Budget Cards!")).s("version", String("1.2.1")).s("description", String("A budget card")).done()).done())
+    try check(code_of(bad) == "bad_request" and str_at(card_of(try newest(mut app, chat.copy(), "q_12"), "shop_publish"), "state") == some(String("asking")), "an edit that can't be published is refused, and the card still asks")
+    let edited = try app.cmd("q_11", "shop.publish_answer", Obj.new().s("message", str_at(again.copy(), "id") ?? String()).s("card", str_at(second, "id") ?? String()).s("answer", String("publish")).j("package", Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("budget-cards")).s("version", String("1.2.1")).s("description", String("A month's budget, at a glance")).done()).done())
+    live = false
+    n = 0
+    while n < 60 and not live {
+        live = try live_version(base.copy(), "ada/budget-cards") == "1.2.1"
+        if not live { unsafe { sleep(1000000000) } }
+        n += 1
+    }
+    try check(at(value_of(edited), "ok") == Json.Bool(true) and live, "Edit… publishes the person's changes")
+    let shown = card_of(try newest(mut app, chat.copy(), "q_13"), "shop_publish")
+    try check(str_at(at(shown.copy(), "package"), "version") == some(String("1.2.1")) and str_at(at(shown, "package"), "description") == some(String("A month's budget, at a glance")), "the card shows the package as edited")
+
+    // --- loom shop publish ---
+    let tok = str_at(value_of(try app.cmd("q_9", "scripts.on", Obj.new().done())), "token") ?? String()
+    let folder = try fs.temp_dir()
+    try fs.make_dir_all("{folder}/components")
+    try fs.make_dir_all("{folder}/examples")
+    try fs.write_text("{folder}/weft.toml", String(NOTES))
+    try fs.write_text("{folder}/components/Note.weft", String(#"<component name="Note" props="text"><col class="p-4 rounded-card bg-raised"><text>{text}</text></col></component>"#))
+    try fs.write_text("{folder}/examples/note.weft", String(#"<view title="Note"><Note text="Milk" /></view>"#))
+    let out = try loom(i.data.copy(), [String("shop"), String("publish"), folder.copy(), String("--token"), tok, String("--url"), "http://{i.base}"]).output()
+    remove_scratch(folder)
+    try check(out.status.success() and out.text().contains("Published ada/notes 1.0.0.") and try live_version(base.copy(), "ada/notes") == "1.0.0", "loom shop publish FOLDER publishes a package written by hand")
+
+    // --- Unlinking ---
+    let left = try say(mut app, chat.copy(), String("m_4"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.3.0","description":"A budget card"}"#)
+    let waiting = card_of(left.copy(), "shop_publish")
+    let unlinked = value_of(try app.cmd("q_10", "shop.unlink", Obj.new().done()))
+    try check(at(unlinked, "unlinked") == Json.Bool(true) and str_at(value_of(try app.cmd("q_11", "shop.account", Obj.new().done())), "author") == some(String()), "shop.unlink unlinks the loom")
+    try check(code_of(try app.cmd("q_12", "shop.publish", fields)) == "not_linked", "and it can't publish until it's linked again")
+    let late = try app.cmd("q_15", "shop.publish_answer", Obj.new().s("message", str_at(left, "id") ?? String()).s("card", str_at(waiting, "id") ?? String()).s("answer", String("publish")).done())
+    try check(code_of(late) == "not_linked" and str_at(card_of(try newest(mut app, chat.copy(), "q_16"), "shop_publish"), "state") == some(String("asking")), "nor from a card made while it was, which still asks")
+    app.close()
+}
+
+fn run(shop_data: String) ! Error {
+    let shop_key = try ran(shop_data.copy(), ["key"])
+    // The mail service and loom.rip's pages are the test's own server.
+    var fake = try Server.listen(0, String("127.0.0.1"))
+    fake.log = false
+    let site = "http://127.0.0.1:{fake.port}"
+    try fs.write_text("{shop_data}/mail.json", "{Obj.new().s("url", "{site}/mail").s("key", String("mail-key")).s("from", String("shop@loom.rip")).done()}")
+    let server = try shop_cmd(shop_data.copy(), ["serve", "--port", "0"]).arg(String("--site")).arg(site.copy()).stdout(Stdio.Pipe).own_group().spawn()
+    let line = server.wait_for_line(String("loom-shop: serving on"), WAIT) else {
+        server.kill()
+        fake.shutdown()
+        fail "the shop didn't start"
+    }
+    let base = line.split(" ")[3].trim_suffix("/").trim_suffix(",").copy()
+    let failure: String? = match with_shop(shop_data, base, site, shop_key, mut fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    fake.shutdown()
+    _ = end(server)
+    if let f = failure { fail "{f}" }
+}
+
+fn with_shop(shop_data: String, base: String, site: String, shop_key: String, fake: mut Server) ! Error {
+    let data = try fs.temp_dir()
+    let agent_path = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent_path]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_SHOP"), base.copy()).env(String("LOOM_SHOP_KEYS"), shop_key)
+    let i = try Instance.launch(data, cmd)
+    let failure: String? = match steps(i.copy(), shop_data, base, site, mut fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    i.stop()
+    if let f = failure { fail "{f}" }
+}
+
+fn main() {
+    let data = match fs.temp_dir() {
+        ok(d) => d,
+        err(e) => {
+            eprintln("{e}")
+            exit(1)
+        },
+    }
+    match run(data.copy()) {
+        ok => {
+            remove_scratch(data)
+            println("\nshop_publish: all good")
+        },
+        err(e) => {
+            remove_scratch(data)
+            eprintln("\n{e}")
+            exit(1)
+        },
+    }
+}

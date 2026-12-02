@@ -14,6 +14,7 @@ module server.main
 //     loom status [--data DIR]
 //     loom import openbot|grokbot [PATH] [--carry-provider]   through the running instance, with a script token
 //     loom import openbot [PATH] --from-user USER [--carry-provider]   as root, staged into --data
+//     loom shop publish FOLDER                 through the running instance, with a script token
 //     loom files limit MB|off [--data DIR]
 //     loom install [--domain DOMAIN] [--port N] [--no-sandboxes] [--no-tailscale] [--https-port N|auto]
 //                  [--import openbot[:USER]] [--carry-provider]   as root, on a Linux server
@@ -39,6 +40,8 @@ import shared.client
 import shared.obj.{Obj, at, bool_at, merge, str_at}
 import shared.protocol
 import shared.release.{newer}
+import shared.weft.package as wpkg
+import shared.weft.package.{Package}
 import server.instance.{Config, EventLife, Instance, SCRIPT_GRANT_MS, account_link_code, owner_link_code}
 import server.calx_kit
 import server.fetch
@@ -109,7 +112,10 @@ usage: loom <command>
   routine run NAME          your script runs one of your routines now
   approvals                 list what waits for your yes
   approve CALL yes|no       answer one of them
-                            These four reach the running instance on this computer, at --url (or LOOM_URL,
+  shop publish FOLDER       publish the package in FOLDER (weft.toml, README.md, components/, examples/,
+                            pictures/) to the component shop as yours, with your loom's key. Link it in the
+                            app's Shop first
+                            These five reach the running instance on this computer, at --url (or LOOM_URL,
                             or 127.0.0.1 at --port), with the script token you made in the app's server
                             settings: --token, or LOOM_SCRIPTS_TOKEN
   status                    say what the instance holds, and what the agents' browser lacks here
@@ -599,6 +605,26 @@ fn script_call(a: Args, op: str, body: Json?, token: String) -> Json ! Error {
     return reply
 }
 
+// The package in `dir`, as `loom shop publish` sends it: weft.toml, README.md,
+// and what's in components/, examples/ and pictures/, read and checked as the
+// shop reads a package.
+fn folder_package(dir: String) -> Package ! Error {
+    let base = dir.trim_suffix("/").trim_suffix("\\").copy()
+    if not fs.is_file("{base}/weft.toml") { fail "{dir} has no weft.toml: a package's folder holds weft.toml, components/ and examples/" }
+    var given = List<(String, List<u8>)>()
+    for name in ["weft.toml", "README.md"] {
+        if fs.is_file("{base}/{name}") { given.push((String(name), try fs.read("{base}/{name}"))) }
+    }
+    for folder in ["components", "examples", "pictures"] {
+        if fs.is_dir("{base}/{folder}") {
+            for name in try fs.list("{base}/{folder}") {
+                if not name.starts_with(".") and fs.is_file("{base}/{folder}/{name}") { given.push(("{folder}/{name}", try fs.read("{base}/{folder}/{name}"))) }
+            }
+        }
+    }
+    return try wpkg.from_files(given)
+}
+
 // How long a script waits for an agent's answer, and how big it may be.
 const SCRIPT_WAIT: u32 = 3600000
 const SCRIPT_ANSWER_MOST: usize = 16777216
@@ -627,6 +653,20 @@ fn run(a: Args) -> Said ! Error {
     if cmd == "routine" and sub == "run" and a.words.len() == 3 {
         let v = try script(a.copy(), "routine", some(Obj.new().s("routine", a.words[2].copy()).done()))
         return said(String(if bool_at(v.copy(), "waiting") == some(true) { "It starts once its chat is free." } else { "Started." }), v)
+    }
+    if cmd == "shop" and sub == "publish" and a.words.len() == 3 {
+        let p = try folder_package(a.words[2].copy())
+        let v = try script(a.copy(), "shop_publish", some(Obj.new().s("archive", bytes.base64(wpkg.pack(p))).done()))
+        let what = "{str_at(v.copy(), "name") ?? String()} {str_at(v.copy(), "version") ?? String()}"
+        let state = str_at(v.copy(), "state") ?? String()
+        var why = List<String>()
+        if let Json.Array(list) = at(v.copy(), "why") {
+            for x in list {
+                if let Json.Str(s) = x { why.push(s.copy()) }
+            }
+        }
+        let line = if state == "live" { "Published {what}." } else if state == "review" { "{what} waits for the shop's review: {why.join(" ")}" } else { "{what}: {state}" }
+        return said(line, v)
     }
     if cmd == "approvals" and a.words.len() == 1 {
         let v = try script(a.copy(), "approvals", none)

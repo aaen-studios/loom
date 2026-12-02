@@ -60,6 +60,9 @@ import server.installer
 import server.icons
 import server.mcpclient
 import server.mcpregistry
+import server.shop
+import shared.weft.package as wpkg
+import shared.weft.package.{Package}
 import server.pools
 import server.logins
 import server.pages as agent_pages
@@ -359,6 +362,30 @@ struct RegistryAsk {
     user: String
     device: String
     args: Json
+}
+
+// A call to the component shop (server/shop.calx) and who waits on its
+// answer: a device's command, or an agent's held call (a Waiter with no
+// socket), whose answer is text. `step` is what it asked: search, package,
+// info and then archive (an install), publish, link, link_state, unlink,
+// report, removed or latest (the daily check).
+struct ShopAsk {
+    step: String
+    waiter: Waiter?
+    user: String
+    args: Json
+    held: Json    // what an earlier step got: the version's info, for its archive
+}
+
+// A code a person's loom waits on to link it to their shop account, asked
+// about every few seconds until it's answered or runs out.
+struct ShopLink {
+    code: String
+    shown: String    // as the person reads it: KQ4M-7TXD
+    url: String    // the page on loom.rip where they say yes
+    until: i64
+    next: i64
+    asking: bool
 }
 
 // How long starting Acta's MCP server, and a call to it, may each take.
@@ -911,6 +938,13 @@ pub struct Instance {
     mcp_registry_done: Receiver<mcpregistry.Done>
     mcp_registry_kept: Map<String, RegistryAnswer>    // what it answered lately, by what was asked
     mcp_registry_asks: Map<String, List<RegistryAsk>>    // what waits on an answer, by what was asked
+    shop_at: String    // the component shop's address: LOOM_SHOP, or shop.loom.rip
+    shop_keys: List<String>    // the shop keys an install must be countersigned by
+    shop_to: Sender<shop.Job>    // the thread that asks the shop
+    shop_done: Receiver<shop.Done>
+    shop_asks: Map<String, ShopAsk>    // what waits on its answers, by job
+    shop_links: Map<String, ShopLink>    // a link code each person waits on
+    next_shop_check: i64    // when the takedown list and updates are read next
     emojis: emoji.Table    // the built-in emoji, for an agent's `:name:` (PLAN.md, "Emoji")
     sealer: XChaCha20Poly1305    // seals and opens secrets, with secret.key, which only the instance reads
     next_sweep: i64
@@ -2203,7 +2237,7 @@ fn tool_reads(name: String, args: Json) -> bool {
         let command = str_at(args, "name") ?? String()
         return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
     }
-    let reads = ["list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "list_tables", "query_rows", "list_commands", "list_secrets"]
+    let reads = ["search_components", "read_component", "list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "list_tables", "query_rows", "list_commands", "list_secrets"]
     for r in reads {
         if name == r { return true }
     }
@@ -3521,6 +3555,7 @@ impl Instance {
         let (call_to, call_done) = mcpcall.start()
         let (oauth_to, oauth_done) = oauth.start()
         let (mcp_registry_to, mcp_registry_done) = mcpregistry.start()
+        let (shop_to, shop_done) = shop.start()
         let (pool_to, pool_done) = pools.start()
         let (push_to, push_gone) = push.start(config.apns.copy())
         let (move_to, move_done) = move.start()
@@ -3537,7 +3572,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4924,6 +4959,13 @@ impl Instance {
                     err(e) => eprintln("loom: a usage pool's answer: {e}"),
                 }
             }
+            while let d = i.shop_done.next() {
+                match i.shop_answered(d) {
+                    ok => {},
+                    err(e) => eprintln("loom: the component shop's answer: {e}"),
+                }
+            }
+            i.shop_tick()
             while let d = i.mcp_registry_done.next() {
                 match i.registry_answered(d) {
                     ok => {},
@@ -8998,6 +9040,7 @@ impl Instance {
             err(_) => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
         }
         if op == "ask" { return try i.script_ask(req.copy(), user, body) }
+        if op == "shop_publish" { return try i.script_shop_publish(req.copy(), user, body) }
         // loom import openbot|grokbot [PATH]: import.run, as the person's script.
         if op == "import" {
             return some(match try i.command(user, String("script"), String("import.run"), body) {
@@ -9101,6 +9144,26 @@ impl Instance {
         i.log(user.copy(), agent_id, "message", "Your script asked: {cut_short(text.copy(), 120)}", String("script"))
         let context = "the person's own script, on the instance's computer, with the script token they made: it speaks for them"
         try i.start_run(user, conversation, run_id, message_id, text, List<Json>(), context, String(), "script")
+        return none
+    }
+
+    // POST /api/scripts/shop_publish: `loom shop publish FOLDER`, its package
+    // packed in `archive` (base64), published with the person's key, answered
+    // with the shop's answer once it comes.
+    fn script_shop_publish(i: mut Instance, req: own Request, user: String, body: Json) -> Response? ! Error {
+        let author = try i.store.shop_author(user.copy()) ?? String()
+        if author.len() == 0 { return some(http_error(409, "not_linked", String("Link this loom to your shop account first, in the app's Shop."))) }
+        let archive = bytes.from_base64(str_at(body, "archive") ?? String()) else return some(http_error(400, "bad_request", String("archive is the package, packed, in base64.")))
+        let p = match wpkg.unpack(archive) {
+            ok(p) => p,
+            err(e) => return some(http_error(400, "bad_request", "{e}")),
+        }
+        if wpkg.author_of(p.manifest.name.copy()) != author { return some(http_error(400, "bad_request", "{p.manifest.name} isn't yours to publish: yours are named {author}/NAME.")) }
+        let problems = try i.shop_problems(user.copy(), p.copy())
+        if problems.len() > 0 { return some(http_error(400, "bad_request", problems.join(" "))) }
+        let key = try i.store.new_id("script")
+        i.script_calls.insert(key.copy(), req)
+        try i.shop_publish(ShopAsk { step: String(), waiter: none, user: user.copy(), args: Obj.new().s("script", key).done(), held: Json.Null }, p)
         return none
     }
 
@@ -9864,6 +9927,7 @@ impl Instance {
         if name == "add_mcp_server" {
             return try i.propose_mcp(req, g, args)
         }
+        if name == "search_components" or name == "read_component" or name == "install_component" or name == "publish_component" { return try i.shop_tool(req, g, name, args) }
         if name == "spool_connect" {
             // The entry by its id or name, and its fields by key or label
             // (`t3-code`, `Address`), or why not, with those it takes.
@@ -9981,7 +10045,20 @@ impl Instance {
         // weft_guide and save_component (server/weft_teach.calx): the rest of
         // Weft, and components kept for every agent of the person's.
         if name == "weft_guide" and views.on() {
-            let saved = try i.store.weft_components(g.user.copy())
+            var saved = try i.store.weft_components(g.user.copy())
+            // The installed packages' components too, but where one of theirs has the name.
+            for e in try i.store.shop_installed(g.user.copy()) {
+                if (at(e.copy(), "removed")).as_bool() ?? false { continue }
+                if let Json.Object(m) = at(e, "sources") {
+                    for (k, v) in m {
+                        var theirs = false
+                        for (n, _) in saved {
+                            if n == k { theirs = true }
+                        }
+                        if not theirs { saved.push((k.copy(), v.copy())) }
+                    }
+                }
+            }
             return some(match weft_teach.guide(str_at(args, "topic") ?? String(), saved) {
                 ok(text) => tool_text(text),
                 err(e) => tool_error("{e}"),
@@ -15596,10 +15673,11 @@ impl Instance {
         return (there, "your chat with your person, \"{str_at(main, "title") ?? String("Chat")}\"")
     }
 
-    // The person's saved Weft components, each name's source, as a view's build
-    // takes them, or null for none.
+    // The person's saved Weft components and those of the packages they installed
+    // from the shop (server/shop.calx), each name's source, as a view's build takes
+    // them, or null for none. A saved component of theirs is theirs over a package's.
     fn weft_saved(i: Instance, user: String) -> Json ! Error {
-        return weft_teach.sources(try i.store.weft_components(user))
+        return shop.sources_of(try i.store.shop_installed(user.copy()), weft_teach.sources(try i.store.weft_components(user)))
     }
 
     // save_component (docs/weft-spec.md, "Components"): keeps a component the
@@ -15616,11 +15694,12 @@ impl Instance {
             return tool_text("Put back {name} as it was before. The one it replaced is kept: undo again puts it back.")
         }
         let source = str_at(args.copy(), "source") ?? String()
-        let checked = weft_teach.check(source.copy(), str_at(args, "example") ?? String(), try i.weft_saved(g.user.copy()))
+        let example = str_at(args, "example") ?? String()
+        let checked = weft_teach.check(source.copy(), example.copy(), try i.weft_saved(g.user.copy()))
         if checked.problems.len() > 0 { return tool_error(views.problems_told("It wasn't saved. Fix these and call again:", checked.problems)) }
         let had = try i.store.weft_component(g.user.copy(), checked.name.copy())
         if had == none and (try i.store.weft_components(g.user.copy())).len() >= weft_teach.COMPONENTS_MOST { return tool_error("Your person keeps {weft_teach.COMPONENTS_MOST} components already, the most there can be.") }
-        try i.store.set_weft_component(g.user.copy(), checked.name.copy(), weft_teach.to_keep(source.copy(), had.copy(), g.agent.copy(), now()))
+        try i.store.set_weft_component(g.user.copy(), checked.name.copy(), weft_teach.to_keep(source.copy(), example, had.copy(), g.agent.copy(), now()))
         i.log(g.user, g.agent.copy(), "skill", "Saved the view component {checked.name}", g.agent)
         return tool_text(weft_teach.saved_told(checked.name, source, had != none))
     }
@@ -18825,6 +18904,638 @@ impl Instance {
         return Answer.Value(Obj.new().j("connect", c.json()).done())
     }
 
+    // --- The component shop (server/shop.calx; docs/weft-spec.md, "The component shop") ---
+
+    // Asks the shop `job` for `ask`, whose answer comes to shop_answered.
+    fn ask_shop(i: mut Instance, ask: own ShopAsk, job: own shop.Job) ! Error {
+        let key = try i.store.new_id("shop")
+        var j = job
+        j.key = key.copy()
+        i.shop_asks.insert(key, ask)
+        i.shop_to.send(j)
+    }
+
+    // Gives `ask`'s waiter its answer: a device the value or the refusal, an
+    // agent's held call `text` or the refusal's words, a script's held
+    // request the value or the refusal as JSON.
+    fn shop_reply(i: mut Instance, ask: ShopAsk, answer: Answer, text: String) {
+        if let key = str_at(ask.args.copy(), "script") {
+            let req = i.script_calls.remove(key) else return
+            i.server.respond(req, match answer {
+                Answer.Value(v) => json_response(200, v),
+                Answer.Refused(code, why) => json_response(if code == "shop_unavailable" { 502 } else { 400 }, Obj.new().j("error", Obj.new().s("code", code).s("message", why).done()).done()),
+            })
+            return
+        }
+        let w = ask.waiter.copy() else return
+        match w.socket {
+            some(_) => i.answer_cmd(w, answer),
+            none => {
+                let result = match answer {
+                    Answer.Value(_) => tool_text(text),
+                    Answer.Refused(_, why) => tool_error(why),
+                }
+                i.answer_call(w.id.copy(), result)
+            },
+        }
+    }
+
+    // The person's key for publishing, made the first time it's needed.
+    fn shop_key(i: Instance, user: String) -> Ed25519Key ! Error {
+        if let seed = try i.store.shop_seed(user.copy()) {
+            if let k = Ed25519Key.from_seed(seed) { return k }
+        }
+        let k = Ed25519Key.generate()
+        try i.store.set_shop_seed(user, k.seed())
+        return k
+    }
+
+    // The person's installed packages: name -> version, "" for one taken down.
+    fn shop_versions(i: Instance, user: String) -> Map<String, String> ! Error {
+        var out = Map<String, String>()
+        for e in try i.store.shop_installed(user) {
+            let removed = (at(e.copy(), "removed")).as_bool() ?? false
+            out.insert(str_at(e.copy(), "name") ?? String(), if removed { String() } else { str_at(e, "version") ?? String() })
+        }
+        return out
+    }
+
+    // shop.* from one of the person's devices: search, package, install,
+    // remove, installed, report, account, link, unlink, prepare, publish, and
+    // the answers on install_component's and publish_component's cards.
+    fn shop_cmd(i: mut Instance, w: own Waiter, user: own String, device: own String, name: String, args: own Json) ! Error {
+        let ask = ShopAsk { step: String(), waiter: some(w.copy()), user: user.copy(), args: args.copy(), held: Json.Null }
+        if name == "shop.search" {
+            var a = ask
+            a.step = String("search")
+            let address = shop.search_url(i.shop_at.copy(), str_at(args.copy(), "query") ?? String(), str_at(args.copy(), "category") ?? String(), str_at(args.copy(), "sort") == some(String("new")), int_at(args.copy(), "offset") ?? 0)
+            try i.ask_shop(a, shop.get_job(String(), address))
+            return
+        }
+        let pkg_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
+        if name == "shop.package" or name == "shop.install" or name == "shop.report" {
+            if not wpkg.name_ok(pkg_name.copy()) {
+                i.answer_cmd(w, Answer.Refused(String("bad_request"), String("name is a package's, author/name.")))
+                return
+            }
+        }
+        if name == "shop.package" {
+            var a = ask
+            a.step = String("package")
+            let job = shop.get_job(String(), shop.package_url(i.shop_at.copy(), pkg_name))
+            try i.ask_shop(a, job)
+            return
+        }
+        if name == "shop.install" {
+            try i.shop_install(ask, pkg_name, (str_at(args, "version") ?? String()).trim().copy())
+            // The takedown list is read at each install too (docs/weft-spec.md, "Moderation").
+            let removed_job = shop.get_job(String(), "{i.shop_at}/api/removed")
+            try i.ask_shop(ShopAsk { step: String("removed"), waiter: none, user: user.copy(), args: Json.Null, held: Json.Null }, removed_job)
+            return
+        }
+        if name == "shop.remove" {
+            let had = try i.store.shop_package(user.copy(), pkg_name.copy())
+            if had == none {
+                i.answer_cmd(w, Answer.Refused(String("not_found"), "{pkg_name} isn't installed."))
+                return
+            }
+            try i.store.delete_shop_package(user.copy(), pkg_name.copy())
+            i.log(user.copy(), String(), "shop", "Removed {pkg_name}", device)
+            try i.event(user, "shop.changed", Obj.new().s("removed", pkg_name).done())
+            i.answer_cmd(w, Answer.Value(Obj.new().b("removed", true).done()))
+            return
+        }
+        if name == "shop.installed" {
+            var out = List<Json>()
+            for e in try i.store.shop_installed(user) { out.push(without(e, "sources")) }
+            i.answer_cmd(w, Answer.Value(Obj.new().j("packages", Json.Array(out)).done()))
+            return
+        }
+        // The person's saved components, for Publish… to pick from.
+        if name == "shop.components" {
+            var out = List<Json>()
+            for (n, kept) in try i.store.weft_components(user) {
+                out.push(Obj.new().s("name", n).s("agent", str_at(kept.copy(), "agent") ?? String()).i("at", int_at(kept, "at") ?? 0).done())
+            }
+            i.answer_cmd(w, Answer.Value(Obj.new().j("components", Json.Array(out)).done()))
+            return
+        }
+        if name == "shop.report" {
+            let reason = (str_at(args.copy(), "reason") ?? String()).trim().copy()
+            if reason.len() == 0 {
+                i.answer_cmd(w, Answer.Refused(String("bad_request"), String("Say what's wrong with it.")))
+                return
+            }
+            var a = ask
+            a.step = String("report")
+            let job = shop.post_job(String(), "{i.shop_at}/api/report", Obj.new().s("name", pkg_name).s("version", str_at(args, "version") ?? String()).s("reason", reason).done())
+            try i.ask_shop(a, job)
+            return
+        }
+        if name == "shop.account" {
+            let author = try i.store.shop_author(user.copy()) ?? String()
+            var o = Obj.new().s("author", author).s("shop", i.shop_at.copy())
+            if let l = i.shop_links.find(user.copy()) { o = o.j("linking", Obj.new().s("code", l.code.copy()).s("shown", l.shown.copy()).s("url", l.url.copy()).done()) }
+            i.answer_cmd(w, Answer.Value(o.done()))
+            return
+        }
+        if name == "shop.link" {
+            let k = try i.shop_key(user.copy())
+            var label = try i.store.meta(String("instance")) ?? String()
+            if label.len() == 0 { label = String("loom") }
+            var a = ask
+            a.step = String("link")
+            let job = shop.link_job(String(), i.shop_at.copy(), k, label)
+            try i.ask_shop(a, job)
+            return
+        }
+        if name == "shop.unlink" {
+            let k = try i.shop_key(user.copy())
+            _ = i.shop_links.remove(user.copy())
+            var a = ask
+            a.step = String("unlink")
+            let job = shop.unlink_job(String(), i.shop_at.copy(), k, now())
+            try i.ask_shop(a, job)
+            return
+        }
+        if name == "shop.prepare" or name == "shop.publish" {
+            let author = try i.store.shop_author(user.copy()) ?? String()
+            let p = match shop.made(if author.len() > 0 { author.copy() } else { String("you") }, try i.store.weft_components(user.copy()), shop.words(at(args.copy(), "components")), shop.fields_of(args.copy())) {
+                ok(p) => p,
+                err(e) => {
+                    i.answer_cmd(w, Answer.Refused(String("bad_request"), "{e}"))
+                    return
+                },
+            }
+            let problems = try i.shop_problems(user.copy(), p.copy())
+            if name == "shop.prepare" {
+                let prepared = try i.shop_prepared(user, p, problems)
+                i.answer_cmd(w, Answer.Value(prepared))
+                return
+            }
+            if author.len() == 0 {
+                i.answer_cmd(w, Answer.Refused(String("not_linked"), String("Link this loom to your shop account first: shop.link.")))
+                return
+            }
+            if problems.len() > 0 {
+                i.answer_cmd(w, Answer.Refused(String("bad_request"), problems.join(" ")))
+                return
+            }
+            try i.shop_publish(ask, p)
+            return
+        }
+        if name == "shop.install_answer" or name == "shop.publish_answer" {
+            try i.shop_card_answer(ask, device, name)
+            return
+        }
+        i.answer_cmd(w, Answer.Refused(String("unknown"), "There's no {name}."))
+    }
+
+    // What's wrong with a package to publish, as the shop's checks would say it.
+    fn shop_problems(i: Instance, user: String, p: Package) -> List<String> ! Error {
+        let deps = shop.sources_of(try i.store.shop_installed(user), Json.Null)
+        return wpkg.check(p, deps, String()).problems
+    }
+
+    // A package to publish as the Publish… popup and the card show it: what
+    // it is, its examples drawn, and what's wrong with it, if anything.
+    fn shop_prepared(i: Instance, user: String, p: Package, problems: List<String>) -> Json ! Error {
+        let theirs = shop.sources_of(try i.store.shop_installed(user.copy()), weft_teach.sources(try i.store.weft_components(user)))
+        var sum = shop.summary(p.copy(), problems)
+        var drawn = List<Json>()
+        for e in catalog.list(at(sum.copy(), "examples")) {
+            drawn.push(merge(e.copy(), Obj.new().j("view", shop.view_of(theirs.copy(), str_at(e, "source") ?? String())).done()))
+        }
+        sum = merge(sum, Obj.new().j("examples", Json.Array(drawn)).done())
+        return sum
+    }
+
+    // Installs `name` at `version`, its latest when that's "", for `ask`.
+    fn shop_install(i: mut Instance, ask: own ShopAsk, name: String, version: String) ! Error {
+        var a = ask
+        if version.len() == 0 {
+            a.step = String("latest_install")
+            let job = shop.get_job(String(), shop.package_url(i.shop_at.copy(), name))
+            try i.ask_shop(a, job)
+            return
+        }
+        a.step = String("info")
+        a.args = merge(a.args.copy(), Obj.new().s("name", name.copy()).s("version", version.copy()).done())
+        let job = shop.get_job(String(), shop.version_url(i.shop_at.copy(), name, version))
+        try i.ask_shop(a, job)
+    }
+
+    // Publishes `p` with the person's key, for `ask`.
+    fn shop_publish(i: mut Instance, ask: own ShopAsk, p: Package) ! Error {
+        let k = try i.shop_key(ask.user.copy())
+        var a = ask
+        a.step = String("publish")
+        a.held = Obj.new().s("name", p.manifest.name.copy()).s("version", p.manifest.version.copy()).done()
+        let job = shop.publish_job(String(), i.shop_at.copy(), k, p.manifest.name.copy(), p.manifest.version.copy(), wpkg.pack(p.copy()))
+        try i.ask_shop(a, job)
+    }
+
+    // What the shop answered, given to what waits on it.
+    fn shop_answered(i: mut Instance, d: shop.Done) ! Error {
+        let ask = i.shop_asks.remove(d.key.copy()) else return
+        let failed = d.failed()
+        let step = ask.step.copy()
+        if step == "search" {
+            if failed.len() > 0 {
+                i.shop_reply(ask, Answer.Refused(String("shop_unavailable"), failed), String())
+                return
+            }
+            let installed = try i.shop_versions(ask.user.copy())
+            var found = List<Json>()
+            var told = List<String>()
+            for p in catalog.list(at(d.json(), "packages")) {
+                told.push(shop.line(p.copy(), installed.copy()))
+                found.push(shop.listed(p, installed.copy()))
+            }
+            let more = int_at(d.json(), "next")
+            var cats = List<Json>()
+            for c in wpkg.CATEGORIES.split(" ") { cats.push(Json.Str(c.copy())) }
+            var o = Obj.new().j("packages", Json.Array(found)).j("categories", Json.Array(cats))
+            if let n = more { o = o.i("next", n) }
+            let text = if told.len() == 0 { String("The shop has no components that match.") } else { "{told.join("\n")}\n\nread_component gives one's docs, components and examples; install_component installs one for your person." }
+            i.shop_reply(ask, Answer.Value(o.done()), text)
+            return
+        }
+        if step == "package" or step == "latest_install" or step == "tool_install" {
+            if failed.len() > 0 {
+                i.shop_reply(ask, Answer.Refused(if d.status == 404 or d.status == 410 { String("not_found") } else { String("shop_unavailable") }, failed), String())
+                return
+            }
+            let pkg = d.json()
+            if step == "latest_install" {
+                try i.shop_install(ask, str_at(pkg.copy(), "name") ?? String(), str_at(pkg, "version") ?? String())
+                return
+            }
+            if step == "tool_install" {
+                try i.shop_tool_install(ask, pkg)
+                return
+            }
+            let installed = try i.shop_versions(ask.user.copy())
+            var examples = List<Json>()
+            for e in catalog.list(at(pkg.copy(), "examples")) {
+                examples.push(merge(e.copy(), Obj.new().j("view", shop.view_of(at(pkg.copy(), "sources"), str_at(e, "source") ?? String())).done()))
+            }
+            let listed = merge(shop.listed(pkg.copy(), installed), Obj.new().j("examples", Json.Array(examples)).done())
+            i.shop_reply(ask, Answer.Value(listed), shop.read(pkg))
+            return
+        }
+        if step == "info" {
+            if failed.len() > 0 {
+                try i.shop_install_failed(ask, failed)
+                return
+            }
+            let info = d.json()
+            var a = ask
+            a.step = String("archive")
+            a.held = info.copy()
+            let job = shop.archive_job(String(), i.shop_at.copy(), str_at(info.copy(), "name") ?? String(), str_at(info, "version") ?? String())
+            try i.ask_shop(a, job)
+            return
+        }
+        if step == "archive" {
+            if failed.len() > 0 {
+                try i.shop_install_failed(ask, failed)
+                return
+            }
+            let entry = match shop.installed(ask.held.copy(), d.body.copy(), i.shop_keys.copy(), i.shop_at.copy(), now()) {
+                ok(e) => e,
+                err(e) => {
+                    try i.shop_install_failed(ask, "{e}")
+                    return
+                },
+            }
+            let name = str_at(entry.copy(), "name") ?? String()
+            let version = str_at(entry.copy(), "version") ?? String()
+            try i.store.set_shop_package(ask.user.copy(), name.copy(), entry.copy())
+            try i.event(ask.user.copy(), "shop.changed", Obj.new().s("installed", name.copy()).s("version", version.copy()).done())
+            if let card = str_at(ask.args.copy(), "card") { try i.spool_card_to(ask.user.copy(), str_at(ask.args.copy(), "message") ?? String(), card, Obj.new().s("state", String("installed")).s("said", String()).done()) }
+            let comps = shop.words(at(entry.copy(), "components"))
+            i.shop_reply(ask, Answer.Value(without(entry, "sources")), "Installed {name} {version} for your person, for every agent of theirs: {comps.join(", ")}. weft_guide gives each one's props; use them in show_view as you use any component.")
+            return
+        }
+        if step == "publish" {
+            let body = d.json()
+            let state = str_at(body.copy(), "state") ?? String()
+            let name = str_at(ask.held.copy(), "name") ?? String()
+            let version = str_at(ask.held.copy(), "version") ?? String()
+            var said = String()
+            var answer = Answer.Value(merge(body.copy(), Obj.new().s("name", name.copy()).s("version", version.copy()).done()))
+            if d.error.len() > 0 or (d.status != 200 and d.status != 422) {
+                said = failed.copy()
+                answer = Answer.Refused(String("shop_unavailable"), failed.copy())
+            } else if state == "refused" {
+                said = shop.words(at(body.copy(), "problems")).join(" ")
+                answer = Answer.Refused(String("refused"), said.copy())
+            } else if state == "review" {
+                said = "Waiting for the shop's review: {shop.words(at(body.copy(), "why")).join(" ")}"
+            }
+            if let card = str_at(ask.args.copy(), "card") {
+                let card_state = if state == "live" { "published" } else if state == "review" { "review" } else { "failed" }
+                try i.spool_card_to(ask.user.copy(), str_at(ask.args.copy(), "message") ?? String(), card, Obj.new().s("state", String(card_state)).s("said", said.copy()).done())
+            }
+            if state == "live" or state == "review" { try i.event(ask.user.copy(), "shop.changed", Obj.new().s("published", name.copy()).s("version", version.copy()).s("state", state.copy()).done()) }
+            i.shop_reply(ask, answer, "{name} {version}: {state}. {said}")
+            return
+        }
+        if step == "link" {
+            if failed.len() > 0 {
+                i.shop_reply(ask, Answer.Refused(String("shop_unavailable"), failed), String())
+                return
+            }
+            let body = d.json()
+            if str_at(body.copy(), "state") == some(String("linked")) {
+                try i.store.set_shop_author(ask.user.copy(), str_at(body.copy(), "author") ?? String())
+                i.shop_reply(ask, Answer.Value(body), String())
+                return
+            }
+            let code = str_at(body.copy(), "code") ?? String()
+            i.shop_links.insert(ask.user.copy(), ShopLink { code: code, shown: str_at(body.copy(), "shown") ?? String(), url: str_at(body.copy(), "url") ?? String(), until: now() + shop.LINK_MS, next: now() + shop.LINK_POLL_MS, asking: false })
+            i.shop_reply(ask, Answer.Value(body), String())
+            return
+        }
+        if step == "link_state" {
+            let user = ask.user.copy()
+            let state = str_at(d.json(), "state") ?? String()
+            var done = false
+            if state == "linked" {
+                try i.store.set_shop_author(user.copy(), str_at(d.json(), "author") ?? String())
+                try i.event(user.copy(), "shop.changed", Obj.new().s("author", str_at(d.json(), "author") ?? String()).done())
+                done = true
+            } else if state == "refused" or state == "expired" or d.status == 404 {
+                try i.event(user.copy(), "shop.changed", Obj.new().s("link", if state.len() > 0 { state.copy() } else { String("expired") }).done())
+                done = true
+            }
+            if done {
+                _ = i.shop_links.remove(user)
+            } else if let l = mut i.shop_links.find(user) {
+                l.asking = false
+                l.next = now() + shop.LINK_POLL_MS
+            }
+            return
+        }
+        if step == "unlink" {
+            if failed.len() > 0 {
+                i.shop_reply(ask, Answer.Refused(String("shop_unavailable"), failed), String())
+                return
+            }
+            try i.store.set_shop_author(ask.user.copy(), String())
+            try i.event(ask.user.copy(), "shop.changed", Obj.new().s("author", String()).done())
+            i.shop_reply(ask, Answer.Value(Obj.new().b("unlinked", true).done()), String())
+            return
+        }
+        if step == "report" {
+            if failed.len() > 0 {
+                i.shop_reply(ask, Answer.Refused(String("shop_unavailable"), failed), String())
+                return
+            }
+            i.shop_reply(ask, Answer.Value(Obj.new().b("reported", true).done()), String())
+            return
+        }
+        if step == "removed" {
+            if failed.len() > 0 { fail "the shop's takedown list: {failed}" }
+            try i.shop_takedowns(d.json())
+            return
+        }
+        if step == "latest" {
+            if failed.len() > 0 { return }
+            let pkg = d.json()
+            let had = try i.store.shop_package(ask.user.copy(), str_at(ask.args.copy(), "name") ?? String()) else return
+            let latest = str_at(pkg.copy(), "version") ?? String()
+            if shop.takes_by_itself(had, latest.copy(), wpkg.caps_of(at(pkg.copy(), "capabilities"))) {
+                var a = ask
+                a.waiter = none
+                try i.shop_install(a, str_at(pkg, "name") ?? String(), latest)
+            }
+            return
+        }
+    }
+
+    // An install that didn't happen: its card says why, and what waits is told.
+    fn shop_install_failed(i: mut Instance, ask: ShopAsk, why: String) ! Error {
+        if let card = str_at(ask.args.copy(), "card") { try i.spool_card_to(ask.user.copy(), str_at(ask.args.copy(), "message") ?? String(), card, Obj.new().s("state", String("failed")).s("said", why.copy()).done()) }
+        i.shop_reply(ask, Answer.Refused(String("install_failed"), why.copy()), String())
+    }
+
+    // The shop's takedown list, signed by a shop key loom trusts: each
+    // installed version on it is turned off where it's installed, and its
+    // person told once.
+    fn shop_takedowns(i: Instance, removed: Json) ! Error {
+        let text = str_at(removed.copy(), "list") ?? String()
+        if not wpkg.removed_signed(i.shop_keys.copy(), text.copy(), int_at(removed.copy(), "at") ?? 0, str_at(removed, "signature") ?? String()) { fail "the shop's takedown list isn't signed by a shop key loom trusts" }
+        let list = shop.parsed(text)
+        for (user, e) in try i.store.shop_installs() {
+            if (at(e.copy(), "removed")).as_bool() ?? false { continue }
+            let name = str_at(e.copy(), "name") ?? String()
+            if shop.taken_down(list.copy(), name.copy(), str_at(e.copy(), "version") ?? String()) {
+                try i.store.set_shop_package(user.copy(), name.copy(), shop.removed(e))
+                try i.event(user, "shop.changed", Obj.new().s("taken_down", name).done())
+            }
+        }
+    }
+
+    // Each second: asks about the link codes people wait on, and once a day
+    // reads the shop's takedown list and looks for updates to what's installed.
+    fn shop_tick(i: mut Instance) {
+        let t = now()
+        var due = List<String>()
+        var gone = List<String>()
+        for (user, l) in i.shop_links {
+            if t > l.until { gone.push(user.copy()) } else if not l.asking and t >= l.next { due.push(user.copy()) }
+        }
+        for user in gone { _ = i.shop_links.remove(user) }
+        for user in due {
+            if let err(e) = i.shop_ask_link(user) { eprintln("loom: asking the shop about a link code: {e}") }
+        }
+        if t < i.next_shop_check { return }
+        i.next_shop_check = t + shop.CHECK_MS
+        if let err(e) = i.shop_check() { eprintln("loom: the shop's daily check: {e}") }
+    }
+
+    fn shop_ask_link(i: mut Instance, user: String) ! Error {
+        var code = String()
+        if let l = mut i.shop_links.find(user.copy()) {
+            l.asking = true
+            code = l.code.copy()
+        }
+        let k = try i.shop_key(user.copy())
+        let job = shop.link_state_job(String(), i.shop_at.copy(), k, code)
+        try i.ask_shop(ShopAsk { step: String("link_state"), waiter: none, user: user.copy(), args: Json.Null, held: Json.Null }, job)
+    }
+
+    fn shop_check(i: mut Instance) ! Error {
+        let installs = try i.store.shop_installs()
+        if installs.len() == 0 { return }
+        let job = shop.get_job(String(), "{i.shop_at}/api/removed")
+        try i.ask_shop(ShopAsk { step: String("removed"), waiter: none, user: String(), args: Json.Null, held: Json.Null }, job)
+        for (user, e) in installs {
+            if (at(e.copy(), "removed")).as_bool() ?? false { continue }
+            let name = str_at(e, "name") ?? String()
+            let latest_job = shop.get_job(String(), shop.package_url(i.shop_at.copy(), name.copy()))
+            try i.ask_shop(ShopAsk { step: String("latest"), waiter: none, user: user.copy(), args: Obj.new().s("name", name.copy()).done(), held: Json.Null }, latest_job)
+        }
+    }
+
+    // --- The agent's tools: search_components, read_component, install_component, publish_component ---
+
+    fn shop_tool(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
+        let call = try i.store.new_id("sh")
+        let ask = ShopAsk { step: String(), waiter: some(Waiter { socket: none, id: call.copy() }), user: g.user.copy(), args: args.copy(), held: Json.Null }
+        let pkg_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
+        if name == "search_components" {
+            var a = ask
+            a.step = String("search")
+            i.hold_call(call, req)
+            let job = shop.get_job(String(), shop.search_url(i.shop_at.copy(), str_at(args.copy(), "query") ?? String(), str_at(args, "category") ?? String(), false, 0))
+            try i.ask_shop(a, job)
+            return none
+        }
+        if name == "read_component" or name == "install_component" {
+            if not wpkg.name_ok(pkg_name.copy()) { return some(tool_error(String("name is a package's, author/name, as search_components gives it."))) }
+            var a = ask
+            a.step = if name == "read_component" { String("package") } else { String("tool_install") }
+            if name == "install_component" {
+                let run_id = i.calling_run(g.copy())
+                a.held = Obj.new().s("run", run_id).s("agent", g.agent.copy()).done()
+            }
+            i.hold_call(call, req)
+            let job = shop.get_job(String(), shop.package_url(i.shop_at.copy(), pkg_name))
+            try i.ask_shop(a, job)
+            return none
+        }
+        if name == "publish_component" { return some(try i.propose_publish(g, args)) }
+        return some(tool_error("There's no {name}."))
+    }
+
+    // install_component, once the shop said what the package is: a package
+    // that only draws is installed at once; one that does more goes on a card
+    // in the agent's reply, and installs when the person presses Install.
+    fn shop_tool_install(i: mut Instance, ask: own ShopAsk, pkg: Json) ! Error {
+        let name = str_at(pkg.copy(), "name") ?? String()
+        let caps = wpkg.caps_of(at(pkg.copy(), "capabilities"))
+        if not wpkg.needs_yes(caps) {
+            try i.shop_install(ask, name, str_at(pkg, "version") ?? String())
+            return
+        }
+        let run_id = str_at(ask.held.copy(), "run") ?? String()
+        if run_id.len() == 0 {
+            i.shop_reply(ask, Answer.Refused(String("needs-a-chat"), "{name} does more than draw, so it needs your person's yes, which they can only give during a chat with you."), String())
+            return
+        }
+        let preview = at(pkg.copy(), "preview")
+        let view = shop.view_of(at(pkg.copy(), "sources"), str_at(preview, "source") ?? String())
+        let call = try i.store.new_id("si")
+        let card = shop.install_card(call, pkg.copy(), view, "asking", String())
+        if not i.put_own_card(run_id, card) {
+            i.shop_reply(ask, Answer.Refused(String("needs-a-chat"), String("The reply ended before the card could go in it.")), String())
+            return
+        }
+        i.shop_reply(ask, Answer.Value(Json.Null), "Your person has a card in your reply to install {name}, with what it can do: {shop.words(at(pkg, "can_do")).join("; ")}. It installs when they press Install, for every agent of theirs; their next message tells you if they did.")
+    }
+
+    // publish_component: the package made from the person's saved components,
+    // on a card in the agent's reply, which uploads it when they press Publish.
+    fn propose_publish(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let author = try i.store.shop_author(g.user.copy()) ?? String()
+        if author.len() == 0 { return tool_error(String("Your person's loom isn't linked to the shop yet. Ask them to press Publish… in Spools' Shop tab, which links it, then try again.")) }
+        let run_id = i.calling_run(g.copy())
+        if run_id.len() == 0 { return rule_refusal("needs-a-chat", String("Publishing needs your person's yes, and they can only give it during a chat with you.")) }
+        let p = match shop.made(author, try i.store.weft_components(g.user.copy()), shop.words(at(args.copy(), "components")), shop.fields_of(args)) {
+            ok(p) => p,
+            err(e) => return tool_error("{e}"),
+        }
+        let problems = try i.shop_problems(g.user.copy(), p.copy())
+        if problems.len() > 0 { return tool_error("The shop would refuse it: {problems.join(" ")}") }
+        let sum = try i.shop_prepared(g.user.copy(), p.copy(), problems)
+        var previews = List<Json>()
+        for e in catalog.list(at(sum.copy(), "examples")) {
+            if previews.len() < 2 { previews.push(e.copy()) }
+        }
+        let call = try i.store.new_id("sp")
+        let card = shop.publish_card(call, sum, previews, "asking", String())
+        if not i.put_own_card(run_id, card) { return tool_error(String("The reply ended before the card could go in it.")) }
+        return tool_text("Your person has a card in your reply with {p.manifest.name} {p.manifest.version} as it will be in the shop. It's uploaded only when they press Publish; Edit… lets them change it first. Never publish any other way.")
+    }
+
+    // shop.install_answer and shop.publish_answer: the person's Install or Not
+    // now, Publish or Not now, on the card `card` in the reply `message`. What
+    // installs or publishes is what the card holds, never what the device sends.
+    fn shop_card_answer(i: mut Instance, ask: own ShopAsk, device: String, name: String) ! Error {
+        let user = ask.user.copy()
+        let message = str_at(ask.args.copy(), "message") ?? String()
+        let card_id = str_at(ask.args.copy(), "card") ?? String()
+        let answer = str_at(ask.args.copy(), "answer") ?? String()
+        let (card, _) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
+        let want = if name == "shop.install_answer" { "shop_install" } else { "shop_publish" }
+        if str_at(card.copy(), "type") != some(String(want)) {
+            i.shop_reply(ask, Answer.Refused(String("not_found"), String("There's no such card.")), String())
+            return
+        }
+        if str_at(card.copy(), "state") != some(String("asking")) {
+            i.shop_reply(ask, Answer.Refused(String("not_now"), String("That card's been answered.")), String())
+            return
+        }
+        if answer != "install" and answer != "publish" {
+            try i.spool_card_to(user, message, card_id, Obj.new().s("state", String("declined")).done())
+            i.shop_reply(ask, Answer.Value(Obj.new().s("state", String("declined")).done()), String())
+            return
+        }
+        // A loom unlinked since the card was made publishes as no one: it asks to be
+        // linked again first, and the card still asks.
+        if want == "shop_publish" and (try i.store.shop_author(user.copy()) ?? String()).len() == 0 {
+            i.shop_reply(ask, Answer.Refused(String("not_linked"), String("Link this loom to your shop account first: shop.link.")), String())
+            return
+        }
+        // Edit… on the card: the person's own changes, as shop.prepare takes them.
+        var edited = false
+        if let Json.Object(_) = at(ask.args.copy(), "package") { edited = true }
+        var a = ask
+        let w = a.waiter.copy()
+        // The device hears at once; the card follows what happens.
+        a.waiter = none
+        if want == "shop_install" {
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("installing")).done())
+            i.log(user.copy(), String(), "approval", "Installed {str_at(card.copy(), "name") ?? String()} from the shop", device)
+            try i.shop_install(a, str_at(card.copy(), "name") ?? String(), str_at(card, "version") ?? String())
+        } else {
+            let author = try i.store.shop_author(user.copy()) ?? String()
+            // The card's package, or the person's edits, read as shop.prepare reads
+            // its fields: what's left out is as there.
+            let pkg = if edited { at(a.args.copy(), "package") } else { at(card, "package") }
+            let p = match shop.made(author, try i.store.weft_components(user.copy()), shop.words(at(pkg.copy(), "components")), shop.fields_of(pkg)) {
+                ok(p) => p,
+                err(e) => {
+                    // An edit that can't be published leaves the card asking.
+                    if not edited { try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("failed")).s("said", "{e}").done()) }
+                    if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), "{e}")) }
+                    return
+                },
+            }
+            var publishing = Obj.new().s("state", String("publishing")).done()
+            if edited {
+                let problems = try i.shop_problems(user.copy(), p.copy())
+                if problems.len() > 0 {
+                    if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), problems.join(" "))) }
+                    return
+                }
+                // The card shows what's published, as edited.
+                let sum = try i.shop_prepared(user.copy(), p.copy(), problems)
+                var previews = List<Json>()
+                for e in catalog.list(at(sum.copy(), "examples")) {
+                    if previews.len() < 2 { previews.push(e.copy()) }
+                }
+                publishing = merge(publishing, Obj.new().j("package", sum).j("previews", Json.Array(previews)).done())
+            }
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), publishing)
+            i.log(user.copy(), String(), "approval", "Published {p.manifest.name} {p.manifest.version} to the shop", device)
+            try i.shop_publish(a, p)
+        }
+        if let x = w { i.answer_cmd(x, Answer.Value(Obj.new().b("ok", true).done())) }
+    }
     // --- Spools' search, through the MCP Registry (server/mcpregistry.calx) ---
 
     // catalog.search: the registry's servers whose names have `query` in
@@ -27100,6 +27811,12 @@ impl Instance {
             }
             let answer = if name == "catalog.list" { try i.catalog_list(user) } else if name == "catalog.connect" { try i.catalog_connect(user, device, args) } else { try i.give_server(user, device, args) }
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        // The component shop (server/shop.calx): only from one of the person's
+        // devices, as what's installed, linked and published is theirs.
+        if name.starts_with("shop.") {
+            try i.shop_cmd(Waiter { socket: some(s), id: id }, user.copy(), device.copy(), name, args)
             return
         }
         // T3 Code's threads (PLAN.md, "T3 threads"): only from a device.

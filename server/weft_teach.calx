@@ -102,17 +102,21 @@ fn fenced(source: String) -> String {
 // A saved component as weft_guide shows it.
 fn saved_part(name: String, kept: Json) -> String {
     let src = str_at(kept.copy(), "source") ?? String()
-    var out = "### {name}\n\n{fenced(src)}"
+    // An installed package's component says which package it's from.
+    let from = str_at(kept.copy(), "package") ?? String()
+    var out = if from.len() > 0 { "### {name}, from {from} in the shop\n\n{fenced(src)}" } else { "### {name}\n\n{fenced(src)}" }
     if let prev = str_at(kept, "previous") { out.push_str("\n\nThe one before it, which save_component with name \"{name}\" and undo true puts back:\n\n{fenced(prev)}") }
     return out
 }
 
 fn saved_list(saved: List<(String, Json)>) -> String {
-    if saved.len() == 0 { return String("None yet: save_component keeps one for every agent of your person's.") }
+    let shop = "The component shop has more, made by other people: search_components finds them, and install_component installs one for your person."
+    if saved.len() == 0 { return "None yet: save_component keeps one for every agent of your person's. {shop}" }
     var out = List<String>()
     for (name, kept) in saved {
         out.push(saved_part(name.copy(), kept.copy()))
     }
+    out.push(String(shop))
     return out.join("\n\n")
 }
 
@@ -243,20 +247,27 @@ pub fn check(source: String, example: String, saved: Json) -> Checked {
     return Checked { name: name, problems: List<String>() }
 }
 
-// What's kept of a component: its source, the one before it (`had`'s, if it
-// had one) for one undo, who saved it and when.
-pub fn to_keep(source: String, had: Json?, agent: String, at: i64) -> Json {
+// What's kept of a component: its source and the use of it the agent gave as
+// `example`, if any, the ones before them (`had`'s, if it had one) for one undo,
+// who saved it and when.
+pub fn to_keep(source: String, example: String, had: Json?, agent: String, at: i64) -> Json {
     var o = Obj.new().s("source", source.trim().copy())
+    if example.trim().len() > 0 { o = o.s("example", example.trim().copy()) }
     if let h = had {
-        if let prev = str_at(h, "source") { o = o.s("previous", prev) }
+        if let prev = str_at(h.copy(), "source") { o = o.s("previous", prev) }
+        if let prev_example = str_at(h, "example") { o = o.s("previous_example", prev_example) }
     }
     return o.s("agent", agent).i("at", at).done()
 }
 
-// `had` with its source and the one before swapped: save_component's undo.
+// `had` with its source and example and the ones before swapped: save_component's
+// undo.
 pub fn undone(had: Json, agent: String, at: i64) -> Json? {
     let prev = str_at(had.copy(), "previous") else return none
-    return some(Obj.new().s("source", prev).s("previous", str_at(had, "source") ?? String()).s("agent", agent).i("at", at).done())
+    var o = Obj.new().s("source", prev).s("previous", str_at(had.copy(), "source") ?? String())
+    if let e = str_at(had.copy(), "previous_example") { o = o.s("example", e) }
+    if let e = str_at(had, "example") { o = o.s("previous_example", e) }
+    return some(o.s("agent", agent).i("at", at).done())
 }
 
 // The person's saved components as a view's build takes them: each name's source.
@@ -328,13 +339,14 @@ fn a_component_is_checked_before_its_kept() {
 @test
 fn saving_again_keeps_the_one_before_for_one_undo() {
     let nothing: Json? = none
-    let first = to_keep(String("<component name=\"A\">1</component>"), nothing.copy(), String("a_1"), 1)
-    assert(str_at(first.copy(), "previous") == none)
-    let second = to_keep(String("<component name=\"A\">2</component>"), some(first), String("a_1"), 2)
-    assert(str_at(second.copy(), "previous") == some(String("<component name=\"A\">1</component>")))
+    let first = to_keep(String("<component name=\"A\">1</component>"), String("<A />"), nothing.copy(), String("a_1"), 1)
+    assert(str_at(first.copy(), "previous") == none and str_at(first.copy(), "example") == some(String("<A />")))
+    let second = to_keep(String("<component name=\"A\">2</component>"), String(), some(first), String("a_1"), 2)
+    assert(str_at(second.copy(), "previous") == some(String("<component name=\"A\">1</component>")) and str_at(second.copy(), "example") == none and str_at(second.copy(), "previous_example") == some(String("<A />")))
     let back = undone(second, String("a_2"), 3) ?? Json.Null
     assert(str_at(back.copy(), "source") == some(String("<component name=\"A\">1</component>")) and str_at(back.copy(), "previous") == some(String("<component name=\"A\">2</component>")))
-    assert(undone(to_keep(String("x"), nothing, String("a"), 1), String("a"), 2) == none)
+    assert(str_at(back.copy(), "example") == some(String("<A />")) and str_at(back.copy(), "previous_example") == none)
+    assert(undone(to_keep(String("x"), String(), nothing, String("a"), 1), String("a"), 2) == none)
     var list = List<(String, Json)>()
     list.push((String("A"), back))
     assert(str_at(sources(list), "A") == some(String("<component name=\"A\">1</component>")))
