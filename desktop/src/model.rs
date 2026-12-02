@@ -141,9 +141,13 @@ pub struct Agent {
     pub drawing: Vec<(f32, f32)>,
     /// Its own permission mode, or "" when it follows the person's default.
     pub permission: String,
-    /// Its own answer to a message while it's busy (queue or steer), or "" when it
-    /// follows the person's default.
+    /// Its own answer to a message while it's busy (queue, steer or background), or
+    /// "" when it follows the person's default.
     pub busy: String,
+    /// Its own workers at once and workers' tokens a day, or None where it follows
+    /// the person's default.
+    pub workers: Option<i64>,
+    pub worker_budget: Option<i64>,
     /// Its own answer to whether its program suggests the person's next message, or
     /// None when it follows the person's default.
     pub suggest: Option<bool>,
@@ -338,6 +342,11 @@ pub struct Offer {
     pub username: String,
 }
 
+/// How many workers an agent runs at once, and its workers' tokens a day, where
+/// nothing says (server/defaults.calx).
+pub const WORKERS: i64 = 3;
+pub const WORKER_BUDGET: i64 = 1_000_000;
+
 /// The person's agent defaults: what every agent of theirs follows where it has
 /// nothing of its own.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -351,8 +360,12 @@ pub struct Defaults {
     pub config: Vec<(String, Vec<(String, String)>)>,
     pub permission: String,
     pub instructions: String,
-    /// "queue" or "steer".
+    /// "queue", "steer" or "background".
     pub busy: String,
+    /// In Background mode, how many workers an agent runs at once, and how many
+    /// tokens its workers may use a day.
+    pub workers: i64,
+    pub worker_budget: i64,
     /// Whether agents' programs suggest the person's next message, off until they
     /// turn it on (PLAN.md, "A suggested next message").
     pub suggest: bool,
@@ -394,6 +407,11 @@ impl Defaults {
             permission: or(s(d, "permission"), "auto"),
             instructions: s(d, "instructions"),
             busy: or(s(d, "busy"), "steer"),
+            workers: d.get("workers").and_then(Value::as_i64).unwrap_or(WORKERS),
+            worker_budget: d
+                .get("worker_budget")
+                .and_then(Value::as_i64)
+                .unwrap_or(WORKER_BUDGET),
             suggest: d.get("suggest").and_then(Value::as_bool).unwrap_or(false),
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
@@ -6793,6 +6811,8 @@ pub struct Approval {
     /// them, as a new topic's Fresh session and Keep here.
     pub yes: Option<String>,
     pub no: Option<String>,
+    /// For a worker's call, its job and its lead's chat, where the question shows.
+    pub worker: Option<(String, String)>,
 }
 
 /// What an approval's card shows of the call: what kind of call it is, its arguments as
@@ -7005,6 +7025,77 @@ pub struct QueueItem {
     pub steered: bool,
 }
 
+/// A worker an agent in Background mode started (protocol.md, "Background mode").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Worker {
+    pub id: String,
+    pub agent: String,
+    pub job: String,
+    /// `running`, `waiting`, `done`, `failed` or `stopped`.
+    pub state: String,
+    /// How long it had run when the instance said, and when that was here (ms).
+    pub ms: i64,
+    pub seen: i64,
+    pub at: i64,
+    /// `folder`, `worktree` or `computer`.
+    pub place: String,
+    pub lead: String,
+    /// What it asked its lead, while it waits.
+    pub asked: String,
+}
+
+impl Worker {
+    fn of(w: &Value, now: i64) -> Worker {
+        Worker {
+            id: s(w, "id"),
+            agent: s(w, "agent"),
+            job: s(w, "job"),
+            state: s(w, "state"),
+            ms: w.get("ms").and_then(Value::as_i64).unwrap_or(0),
+            seen: now,
+            at: w.get("at").and_then(Value::as_i64).unwrap_or(0),
+            place: w
+                .pointer("/place/kind")
+                .and_then(Value::as_str)
+                .unwrap_or("folder")
+                .to_string(),
+            lead: s(w, "lead"),
+            asked: s(w, "asked"),
+        }
+    }
+
+    /// Whether it's still at work: running, or waiting on its lead.
+    pub fn open(&self) -> bool {
+        self.state == "running" || self.state == "waiting"
+    }
+
+    /// How long it's run by `now`, in ms.
+    pub fn ran(&self, now: i64) -> i64 {
+        if self.state == "running" {
+            self.ms + (now - self.seen).max(0)
+        } else {
+            self.ms
+        }
+    }
+}
+
+/// An agent's workers' limits, as `worker.list` says: how many at once, and the
+/// day's tokens used and allowed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WorkerRoom {
+    pub most: i64,
+    pub tokens_today: i64,
+    pub budget: i64,
+}
+
+/// A worker's newest steps and what it's said, as `worker.peek` gives them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Peek {
+    pub worker: String,
+    pub steps: Vec<String>,
+    pub words: String,
+}
+
 /// An agent's browser, as `browser.state` says it.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Browser {
@@ -7182,6 +7273,14 @@ pub struct Model {
     /// Each conversation's queue, by conversation id.
     pub queues: HashMap<String, Vec<QueueItem>>,
     queue_stale: bool,
+    /// The workers this device knows of, every agent's, and each agent's limits.
+    pub workers: Vec<Worker>,
+    pub worker_rooms: HashMap<String, WorkerRoom>,
+    /// The agents whose workers to ask for again.
+    workers_stale: HashSet<String>,
+    /// The worker whose steps show, and asking for them again.
+    pub peek: Option<Peek>,
+    peek_stale: bool,
     pub conn: Option<Conn>,
     /// The instance's address, as the core says it.
     pub server: Option<String>,
@@ -7847,6 +7946,14 @@ impl Model {
                 out.push(json!({"t": "cmd", "id": format!("app.queue:{conversation}"), "name": "queue.list", "args": {"conversation": conversation}}));
             }
         }
+        for agent in std::mem::take(&mut self.workers_stale) {
+            out.push(json!({"t": "cmd", "id": format!("app.workers:{agent}"), "name": "worker.list", "args": {"agent": agent}}));
+        }
+        if std::mem::take(&mut self.peek_stale) {
+            if let Some(p) = &self.peek {
+                out.push(json!({"t": "cmd", "id": "app.peek", "name": "worker.peek", "args": {"worker": p.worker}}));
+            }
+        }
         // After a reconnect the instance has forgotten what this device watched.
         if std::mem::take(&mut self.rewatch) {
             if let Some(agent) = self.watching.clone() {
@@ -8123,6 +8230,7 @@ impl Model {
             self.first_page();
             self.dirty.insert(List::Messages);
             self.queue_stale = true;
+            self.stale_workers();
             self.forget_pins();
             self.pins_stale = true;
         }
@@ -8152,6 +8260,7 @@ impl Model {
             self.first_page();
             self.dirty.insert(List::Messages);
             self.queue_stale = true;
+            self.stale_workers();
             self.forget_pins();
             self.pins_stale = true;
         }
@@ -8479,8 +8588,74 @@ impl Model {
             self.replying = None;
             self.dirty.insert(List::Messages);
             self.queue_stale = true;
+            self.stale_workers();
             self.forget_pins();
             self.pins_stale = true;
+        }
+    }
+
+    /// Asks for the open agent's workers again, and the one peeked at.
+    fn stale_workers(&mut self) {
+        if let Some(agent) = self.selected.clone() {
+            self.workers_stale.insert(agent);
+        }
+        self.peek = None;
+    }
+
+    /// The workers at work for the open chat, oldest first.
+    pub fn workers_here(&self) -> Vec<Worker> {
+        let Some(conversation) = self.conversation() else {
+            return Vec::new();
+        };
+        let mut out: Vec<Worker> = self
+            .workers
+            .iter()
+            .filter(|w| w.open() && w.lead == conversation)
+            .cloned()
+            .collect();
+        out.sort_by_key(|w| w.at);
+        out
+    }
+
+    /// Shows worker `id`'s steps, or with the same one again, stops showing them.
+    pub fn toggle_peek(&mut self, id: &str) {
+        if self.peek.as_ref().is_some_and(|p| p.worker == id) {
+            self.peek = None;
+            return;
+        }
+        self.peek = Some(Peek {
+            worker: id.to_string(),
+            ..Default::default()
+        });
+        self.peek_stale = true;
+    }
+
+    /// Stops worker `id`.
+    pub fn stop_worker(&mut self, id: &str) -> Value {
+        let cmd = self.id("app.worker_cmd");
+        json!({"t": "cmd", "id": cmd, "name": "worker.stop", "args": {"worker": id}})
+    }
+
+    /// Stops all of `agent`'s workers.
+    pub fn stop_workers(&mut self, agent: &str) -> Value {
+        let cmd = self.id("app.worker_cmd");
+        json!({"t": "cmd", "id": cmd, "name": "worker.stop_all", "args": {"agent": agent}})
+    }
+
+    fn take_worker(&mut self, w: Worker) {
+        if self.peek.as_ref().is_some_and(|p| p.worker == w.id) {
+            if w.open() {
+                self.peek_stale = true;
+            } else {
+                self.peek = None;
+            }
+        }
+        if !w.open() {
+            self.workers_stale.insert(w.agent.clone());
+        }
+        match self.workers.iter_mut().find(|o| o.id == w.id) {
+            Some(o) => *o = w,
+            None => self.workers.push(w),
         }
     }
 
@@ -8786,6 +8961,7 @@ impl Model {
                 self.browsers_asked.clear();
                 self.computers_synced();
                 self.queue_stale = true;
+                self.stale_workers();
                 self.tasks_stale = true;
                 self.updates_stale = true;
                 // The programs, for the limits of the person's plans in the context card.
@@ -9224,6 +9400,14 @@ impl Model {
             }
             "tool" => {
                 self.dirty.insert(List::Tools);
+                // A step of the worker peeked at shows as it starts.
+                if kind == "tool.started" && self.peek.is_some() {
+                    self.peek_stale = true;
+                }
+            }
+            "worker" => {
+                let w = Worker::of(f.get("worker").unwrap_or(&Value::Null), now_ms());
+                self.take_worker(w);
             }
             "approval" => {
                 self.dirty.insert(List::Approvals);
@@ -9847,6 +10031,52 @@ impl Model {
                 }
             }
             self.mcp_stale = true;
+            return;
+        }
+        if let Some(agent) = id.strip_prefix("app.workers:") {
+            if let Some(v) = f.get("value") {
+                let now = now_ms();
+                let listed: Vec<Worker> = v
+                    .get("workers")
+                    .and_then(Value::as_array)
+                    .map(|ws| ws.iter().map(|w| Worker::of(w, now)).collect())
+                    .unwrap_or_default();
+                self.workers.retain(|w| w.agent != agent);
+                self.workers.extend(listed);
+                let n = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
+                self.worker_rooms.insert(
+                    agent.to_string(),
+                    WorkerRoom {
+                        most: n("most"),
+                        tokens_today: n("tokens_today"),
+                        budget: n("budget"),
+                    },
+                );
+            }
+            return;
+        }
+        if id == "app.peek" {
+            if let (Some(v), Some(p)) = (f.get("value"), self.peek.as_mut()) {
+                if s(&v["worker"], "id") == p.worker {
+                    p.steps = v
+                        .get("steps")
+                        .and_then(Value::as_array)
+                        .map(|l| {
+                            l.iter()
+                                .filter_map(Value::as_str)
+                                .map(String::from)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    p.words = s(v, "words");
+                }
+            }
+            return;
+        }
+        if id.starts_with("app.worker_cmd") {
+            if let Some(e) = f.get("error") {
+                self.notices.push(s(e, "message"));
+            }
             return;
         }
         if let Some(conversation) = id.strip_prefix("app.queue:") {
@@ -10814,6 +11044,8 @@ impl Model {
                         drawing: drawing_of(a),
                         permission: s(a, "permission"),
                         busy: s(a, "busy"),
+                        workers: a.get("workers").and_then(Value::as_i64),
+                        worker_budget: a.get("worker_budget").and_then(Value::as_i64),
                         suggest: a.get("suggest").and_then(Value::as_bool),
                         program: s(a, "acp_agent"),
                         backup: s(a, "backup"),
@@ -10927,8 +11159,10 @@ impl Model {
                         conversation: s(r, "conversation"),
                         agent: s(r, "agent"),
                         message: s(r, "message"),
-                        // A routine's run, or an agent looking back over its chat.
+                        // A routine's run, an agent looking back over its chat, or a
+                        // worker's turn, which "Working on N things" shows instead.
                         quiet: !s(r, "routine").is_empty()
+                            || !s(r, "worker").is_empty()
                             || r.get("quiet").and_then(Value::as_bool).unwrap_or(false),
                     })
                     .collect();
@@ -10986,6 +11220,10 @@ impl Model {
                         secret: vault::FirstUse::of(a),
                         yes: a.get("yes").and_then(Value::as_str).map(String::from),
                         no: a.get("no").and_then(Value::as_str).map(String::from),
+                        worker: a
+                            .get("worker")
+                            .filter(|w| w.is_object())
+                            .map(|w| (s(w, "job"), s(w, "lead"))),
                     })
                     .collect();
                 // An answer given here is for a question that's still open.
@@ -11336,6 +11574,10 @@ impl Model {
         self.approvals
             .iter()
             .filter(|a| {
+                // A worker's question shows in its lead's chat.
+                if let Some((_, lead)) = &a.worker {
+                    return Some(lead) == conversation.as_ref();
+                }
                 self.runs
                     .iter()
                     .any(|r| r.id == a.run && Some(&r.conversation) == conversation.as_ref())
@@ -12429,6 +12671,8 @@ impl Model {
             self.programs(),
             // What its routines cost, as their page has it.
             self.load_routines(),
+            // What its workers used today, by Workers' tokens a day.
+            json!({"t": "cmd", "id": format!("app.workers:{agent}"), "name": "worker.list", "args": {"agent": agent}}),
         ]
     }
 
@@ -13652,6 +13896,35 @@ impl Model {
         let id = self.id("app.busy");
         Some(
             json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "busy": busy}}),
+        )
+    }
+
+    /// Sets how many workers an agent runs at once, "1" to "5", or with None, has it
+    /// follow the default.
+    pub fn set_workers(&mut self, agent: &str, n: Option<&str>) -> Option<Value> {
+        let n = n.and_then(|v| v.parse::<i64>().ok());
+        let a = Rc::make_mut(&mut self.agents)
+            .iter_mut()
+            .find(|a| a.id == agent)?;
+        a.workers = n;
+        self.workers_stale.insert(agent.to_string());
+        let id = self.id("app.busy");
+        Some(
+            json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "workers": n}}),
+        )
+    }
+
+    /// Sets the tokens an agent's workers may use a day, or with None, has it follow
+    /// the default.
+    pub fn set_worker_budget(&mut self, agent: &str, tokens: Option<i64>) -> Option<Value> {
+        let a = Rc::make_mut(&mut self.agents)
+            .iter_mut()
+            .find(|a| a.id == agent)?;
+        a.worker_budget = tokens;
+        self.workers_stale.insert(agent.to_string());
+        let id = self.id("app.busy");
+        Some(
+            json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "worker_budget": tokens}}),
         )
     }
 
@@ -19874,6 +20147,98 @@ mod tests {
     }
 
     #[test]
+    fn a_leads_workers_show_in_its_chat_with_peek_and_stop() {
+        let mut m = Model::new();
+        m.conversations = vec![Conversation {
+            id: "c_1".into(),
+            agent: "a_1".into(),
+            task: None,
+            side: false,
+            branch_of: None,
+            branch_at: None,
+            routine: None,
+            program: None,
+            asked_by: None,
+            main: false,
+            made_by: None,
+            model_now: None,
+            title: String::new(),
+        }];
+        m.select(Some("a_1".into()));
+        // Opening the chat asks for its agent's workers.
+        let asked = m.fetches();
+        assert!(asked
+            .iter()
+            .any(|f| f["name"] == "worker.list" && f["args"]["agent"] == "a_1"));
+        m.take(&json!({"t": "result", "id": "app.workers:a_1", "value": {"workers": [
+            {"id": "w_1", "agent": "a_1", "job": "Compare the quotes", "state": "running", "ms": 1000, "at": 10, "place": {"kind": "folder", "path": "workers/w_1"}, "conversation": "c_2", "lead": "c_1"},
+            {"id": "w_0", "agent": "a_1", "job": "Done before", "state": "done", "ms": 5000, "at": 5, "place": {"kind": "folder"}, "conversation": "c_3", "lead": "c_1"},
+        ], "most": 3, "tokens_today": 41000, "budget": 1000000}}));
+        let here = m.workers_here();
+        assert_eq!(here.len(), 1, "only those at work show");
+        assert_eq!(here[0].job, "Compare the quotes");
+        assert_eq!(m.worker_rooms["a_1"].tokens_today, 41000);
+        // One more starts, on the computer; another chat's worker isn't this one's.
+        m.take(&json!({"t": "event", "kind": "worker.updated", "worker": {"id": "w_2", "agent": "a_1", "job": "Check the invoice", "state": "running", "ms": 0, "at": 20, "place": {"kind": "computer"}, "conversation": "c_4", "lead": "c_1"}}));
+        m.take(&json!({"t": "event", "kind": "worker.updated", "worker": {"id": "w_9", "agent": "a_1", "job": "Elsewhere", "state": "running", "ms": 0, "at": 30, "place": {"kind": "folder"}, "conversation": "c_5", "lead": "c_8"}}));
+        let here = m.workers_here();
+        assert_eq!(
+            here.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            ["w_1", "w_2"]
+        );
+        assert_eq!(here[1].place, "computer");
+        // Peek asks for its steps, and shows them.
+        m.toggle_peek("w_1");
+        let asked = m.fetches();
+        assert!(asked
+            .iter()
+            .any(|f| f["name"] == "worker.peek" && f["args"]["worker"] == "w_1"));
+        m.take(&json!({"t": "result", "id": "app.peek", "value": {"worker": {"id": "w_1"}, "steps": ["Read quote-acme.pdf", "Writing comparison.ods"], "words": ""}}));
+        assert_eq!(m.peek.as_ref().unwrap().steps.len(), 2);
+        // A step it starts shows too.
+        m.take(&json!({"t": "event", "kind": "tool.started", "run": "run_9", "call": "tc_1"}));
+        assert!(m.fetches().iter().any(|f| f["name"] == "worker.peek"));
+        // Stop and Stop everything.
+        assert_eq!(m.stop_worker("w_1")["args"], json!({"worker": "w_1"}));
+        assert_eq!(m.stop_workers("a_1")["args"], json!({"agent": "a_1"}));
+        // Once it's stopped it goes, with its Peek, and its agent's tokens are asked again.
+        m.take(&json!({"t": "event", "kind": "worker.updated", "worker": {"id": "w_1", "agent": "a_1", "job": "Compare the quotes", "state": "stopped", "ms": 3000, "at": 10, "place": {"kind": "folder"}, "conversation": "c_2", "lead": "c_1"}}));
+        assert_eq!(m.workers_here().len(), 1);
+        assert!(m.peek.is_none());
+        assert!(m.fetches().iter().any(|f| f["name"] == "worker.list"));
+        // A worker's question shows in its lead's chat, naming its job.
+        m.take(&json!({"t": "result", "id": "app.list:approvals", "value": []}));
+        m.approvals = vec![Approval {
+            call: "tc_7".into(),
+            run: "run_7".into(),
+            kind: "execute".into(),
+            title: "Run rm".into(),
+            shown: Shown::default(),
+            can_always: false,
+            risky: false,
+            answered: None,
+            secret: None,
+            yes: None,
+            no: None,
+            worker: Some(("Check the invoice".into(), "c_1".into())),
+        }];
+        assert_eq!(m.shown_approvals().len(), 1);
+    }
+
+    #[test]
+    fn background_is_a_third_choice_with_its_limits() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {"busy": "background", "workers": 5, "worker_budget": 200000}}));
+        assert_eq!(m.defaults.busy, "background");
+        assert_eq!((m.defaults.workers, m.defaults.worker_budget), (5, 200000));
+        m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {}}));
+        assert_eq!(
+            (m.defaults.workers, m.defaults.worker_budget),
+            (WORKERS, WORKER_BUDGET)
+        );
+    }
+
+    #[test]
     fn phones_are_asked_turned_on_and_off() {
         let mut m = Model::new();
         let ask = m.set_phones(None);
@@ -20179,10 +20544,11 @@ mod tests {
         let mut m = Model::new();
         m.select(Some("a_1".into()));
         let asked = m.edit_agent();
-        assert_eq!(asked.len(), 4);
+        assert_eq!(asked.len(), 5);
         assert_eq!(asked[1]["name"], "agent.summary");
         assert_eq!(asked[2]["name"], "acp.list");
         assert_eq!(asked[3]["name"], "routine.list");
+        assert_eq!(asked[4]["name"], "worker.list");
         assert_eq!(m.summary, None);
         m.result(
             &json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": {
