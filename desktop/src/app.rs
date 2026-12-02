@@ -52,6 +52,8 @@ mod t3_view;
 #[path = "emoji_ui.rs"]
 mod emoji_ui;
 use emoji_ui::{Greeting, RowKey};
+#[path = "computer_ui.rs"]
+mod computer_ui;
 #[path = "draft_view.rs"]
 mod draft_view;
 #[path = "form_drafts.rs"]
@@ -1025,6 +1027,11 @@ pub struct Loom {
     search_peek: bool,
     /// The browser panel's focus, so keys go to the page while the person has it.
     browser_keys: FocusHandle,
+    /// The computer's screen's focus, so keys go to it while the person has control.
+    computer_keys: FocusHandle,
+    /// The agent's computer on screen: its panel, small window and full screen, and the
+    /// person's mouse on it (computer_ui.rs).
+    cv: computer_ui::ComputerView,
     /// The page beside the sidebar (its screen and agent), and when it last changed.
     page: ((Screen, Option<String>), Instant),
     /// What the window shows, and since when, so each new view eases in.
@@ -1751,14 +1758,17 @@ ACTA_KEY=secret:ACTA_KEY",
                             loom.link_server(offer, cx);
                         }
                     }
-                    // The newest picture of the watched browser, as the instance sent it,
-                    // decoded off this thread and drawn once it is.
-                    if let Some(page) = loom.core.newest_page() {
-                        loom.model.take_page(&page.head, page.jpeg);
+                    // The newest picture of the watched browser and computer, as the
+                    // instance sent them, decoded off this thread and drawn once they are.
+                    for page in loom.core.newest_pages() {
+                        loom.model.take_picture(&page.head, page.jpeg);
                     }
                     if got.is_empty() {
                         if std::mem::take(&mut loom.model.page_moved) {
                             loom.decode_frame(cx);
+                        }
+                        if std::mem::take(&mut loom.model.computers.moved) {
+                            loom.decode_screen(cx);
                         }
                         return;
                     }
@@ -1825,6 +1835,9 @@ ACTA_KEY=secret:ACTA_KEY",
                     // A frame is decoded off this thread, and drawn once it is.
                     if std::mem::take(&mut loom.model.page_moved) {
                         loom.decode_frame(cx);
+                    }
+                    if std::mem::take(&mut loom.model.computers.moved) {
+                        loom.decode_screen(cx);
                     }
                     if changed {
                         loom.rows_dirty = true;
@@ -2135,6 +2148,8 @@ ACTA_KEY=secret:ACTA_KEY",
             bar: crate::rail::Sidebar::load(&data_dir()),
             search_peek: false,
             browser_keys: cx.focus_handle(),
+            computer_keys: cx.focus_handle(),
+            cv: computer_ui::ComputerView::default(),
             page: ((Screen::Chat, None), Instant::now()),
             scene: ("", Instant::now()),
             closing: None,
@@ -2232,6 +2247,10 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model.viewing = None;
         } else if self.browser_big {
             self.browser_big = false;
+        } else if self.cv.big {
+            self.cv.big = false;
+        } else if self.cv.menu {
+            self.cv.menu = false;
         } else if self.pins.is_some() {
             self.close_pins(cx);
         } else if self.context_card.is_some() {
@@ -2751,8 +2770,9 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// Opens `screen` in the panel beside the chat, in place of the browser if it showed.
     fn show_side(&mut self, screen: Screen, cx: &mut Context<Self>) {
-        // The browser goes back to its small window.
+        // The browser goes back to its small window, and the computer too.
         self.browser_docked = false;
+        self.cv.docked = false;
         self.screen = Screen::Chat;
         self.popup = None;
         self.side = Some(screen);
@@ -2862,8 +2882,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
                 changed |= a.model.take(&v);
             }
-            if let Some(page) = a.core.newest_page() {
-                a.model.take_page(&page.head, page.jpeg);
+            for page in a.core.newest_pages() {
+                a.model.take_picture(&page.head, page.jpeg);
             }
             for f in a.model.fetches() {
                 a.core.send(&f.to_string());
@@ -5682,6 +5702,9 @@ ACTA_KEY=secret:ACTA_KEY",
         self.browser_docked = agent.is_some();
         if agent.is_some() {
             self.browser_shut = None;
+            // Beside an open computer, its tab: the browser goes in front.
+            self.cv.front = false;
+            self.browser_big |= std::mem::take(&mut self.cv.big);
         } else {
             self.browser_big = false;
         }
@@ -6047,6 +6070,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .filter(|a| {
                 self.screen == Screen::Chat
                     && self.browser_docked
+                    && !self.computer_shows()
                     && self.model.watching.as_deref() == Some(a.id.as_str())
             })
             .cloned();
@@ -6349,6 +6373,15 @@ ACTA_KEY=secret:ACTA_KEY",
                 .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
                 .child(Icon::new(icon).small())
         };
+        // Where the agent has a computer too, the Browser and Computer tabs.
+        let lead = if self.has_computer(agent) {
+            self.panel_tabs(agent, false, cx).into_any_element()
+        } else {
+            Icon::new(Ico::Globe)
+                .small()
+                .text_color(tint)
+                .into_any_element()
+        };
         let header = div()
             .h(px(BROWSER_HEAD))
             .flex()
@@ -6363,7 +6396,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .gap(px(space::S))
                     .text_size(px(size::SMALL))
                     .text_color(p.ink_2)
-                    .child(Icon::new(Ico::Globe).small().text_color(tint))
+                    .child(lead)
                     .child(div().truncate().child(format!("{}'s browser", agent.name))),
             )
             .child(
@@ -12106,6 +12139,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.side_w,
             ),
             // The agent's browser beside the chat, unless it's full screen.
+            // Or its computer, the same, which shows over the browser while its tab is.
+            None if self.computer_shows() => {
+                if self.cv.big {
+                    0.0
+                } else {
+                    side_width(true, w, self.bar_width(w), self.side_w)
+                }
+            }
             None if self.browser_docked && self.model.watching.is_some() && !self.browser_big => {
                 side_width(true, w, self.bar_width(w), self.side_w)
             }
@@ -12138,6 +12179,7 @@ ACTA_KEY=secret:ACTA_KEY",
             || self.menu.is_some()
             || self.pins.is_some()
             || self.browser_big
+            || self.cv.big
             || self.model.selected.is_none()
             // Another agent's thread has no composer to type in.
             || self.model.branch_open().is_some_and(|c| c.asked_by.is_some())
@@ -12177,23 +12219,59 @@ ACTA_KEY=secret:ACTA_KEY",
             self.watch(None, cx);
         }
         self.follow_browser(agent.as_ref());
-        // Beside the chat: the agent's browser, or an agent's page or a plugin's panel.
+        // Its computer, as the browser: beside its own agent's chat only.
+        if self
+            .model
+            .computers
+            .watching
+            .as_ref()
+            .is_some_and(|w| Some(w) != self.model.selected.as_ref())
+        {
+            self.close_computer(cx);
+        }
+        self.follow_computer(agent.as_ref());
+        // Beside the chat: the agent's browser or computer, or an agent's page or a
+        // plugin's panel.
         let watched = agent
             .clone()
             .filter(|a| self.model.watching.as_deref() == Some(a.id.as_str()));
         let docked = watched.clone().filter(|_| self.browser_docked);
+        let computer = agent.clone().filter(|_| self.computer_shows());
         // While it browses and the panel shows something else, or nothing: the small window.
         let mini = watched
             .filter(|a| !self.browser_docked && self.model.browser(&a.id).open)
             .map(|a| self.browser_mini(&a, window, cx));
-        let panel = match (docked, self.side) {
+        let panel = match (computer, docked, self.side) {
+            // Full screen, it's drawn over the window instead (`computer_full`).
+            (Some(_), _, _) if self.cv.big => None,
+            (Some(a), _, _) => Some(self.computer_panel(&a, window, cx)),
             // Full screen, it's drawn over the window instead (`browser_full`).
-            (Some(_), _) if self.browser_big => None,
-            (Some(a), _) => Some(self.browser_panel(&a, window, cx)),
-            (None, Some(side)) => Some(self.side_panel(side, window, cx)),
-            (None, None) => None,
+            (None, Some(_), _) if self.browser_big => None,
+            (None, Some(a), _) => Some(self.browser_panel(&a, window, cx)),
+            (None, None, Some(side)) => Some(self.side_panel(side, window, cx)),
+            (None, None, None) => None,
         };
-        let ask = agent.as_ref().and_then(|a| self.browser_ask(a, cx));
+        // While the agent uses its computer and nothing's beside the chat: its small
+        // window, over the browser's when both show.
+        let browser_mini_h = mini.is_some().then(|| {
+            let (fw, fh) = self
+                .model
+                .frame
+                .as_ref()
+                .map_or((1280.0, 800.0), |f| (f.width.max(1.0), f.height.max(1.0)));
+            control::CHIP + mini_page_height(fw, fh)
+        });
+        let computer_mini = agent
+            .clone()
+            .filter(|a| {
+                panel.is_none() && !self.browser_big && !self.cv.big && self.computer_follows(a)
+            })
+            .map(|a| self.computer_mini(&a, browser_mini_h, window, cx));
+        let ask = agent
+            .as_ref()
+            .and_then(|a| self.browser_ask(a, cx))
+            .or_else(|| agent.as_ref().and_then(|a| self.computer_ask(a, cx)))
+            .or_else(|| agent.as_ref().and_then(|a| self.computers_hint(a, cx)));
         let queue = agent.as_ref().and_then(|a| self.queue_view(a, cx));
         // Named "Branch" until the list of conversations has it.
         let branch_title = self.model.open_branch.as_ref().map(|_| {
@@ -12345,15 +12423,18 @@ ACTA_KEY=secret:ACTA_KEY",
             self.hold_keys = Rc::new(keys);
         }
         let hold_keys = self.hold_keys.clone();
-        // Clear of the small browser window, while it shows.
-        let pad = mini.is_some().then(|| {
-            let (fw, fh) = self
-                .model
-                .frame
-                .as_ref()
-                .map_or((1280.0, 800.0), |f| (f.width.max(1.0), f.height.max(1.0)));
-            28.0 + mini_page_height(fw, fh) + space::L
-        });
+        // Clear of the small browser and computer windows, while they show.
+        let pad = match (browser_mini_h, computer_mini.is_some()) {
+            (None, false) => None,
+            (b, c) => Some(
+                b.map_or(0.0, |h| h + space::L)
+                    + if c {
+                        computer_ui::MINI_TOTAL_H + space::L
+                    } else {
+                        0.0
+                    },
+            ),
+        };
         let inputs = ChatInputs {
             rows,
             flow,
@@ -12781,7 +12862,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             .into_any_element()
                     })
                     .when_some(find_box, |d, b| d.child(b))
-                    .when_some(mini, |d, m| d.child(m)),
+                    .when_some(mini, |d, m| d.child(m))
+                    .when_some(computer_mini, |d, m| d.child(m)),
             )
             .when_some(ask, |d, a| d.child(a))
             .when_some(queue, |d, q| d.child(q))
@@ -14870,6 +14952,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     },
                 )))
             });
+        let computer_row = self.computer_row(cx);
         let listing = match &network {
             None => false,
             Some(hosts) => self.listing_hosts || !hosts.is_empty(),
@@ -15192,6 +15275,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .child(group("Runs"))
                     .child(div().mx(px(-space::L)).child(private_row))
                     .child(div().mx(px(-space::L)).child(isolate))
+                    .child(div().mx(px(-space::L)).child(computer_row))
                     .when(isolated, |d| {
                         d.child(self.field("Network", reach))
                             .when(listing, |d| d.child(hosts_list))
@@ -16346,6 +16430,7 @@ ACTA_KEY=secret:ACTA_KEY",
         self.popup.is_some()
             || self.model.viewing.is_some()
             || self.browser_big
+            || self.cv.big
             || self.switcher.is_some()
             || self.keys_open
     }
@@ -17566,8 +17651,12 @@ ACTA_KEY=secret:ACTA_KEY",
                             this.auto.stop();
                             cx.notify();
                         }
-                        // The picture viewer zooms by the notches, easing on its own.
-                        if this.model.viewing.is_some() || !this.smooth.catch(e, line) {
+                        // The picture viewer zooms by the notches, easing on its own, and
+                        // a computer the person has control of takes them as notches.
+                        if this.model.viewing.is_some()
+                            || this.wheel_on_computer(e.position)
+                            || !this.smooth.catch(e, line)
+                        {
                             return;
                         }
                         cx.stop_propagation();
@@ -30332,6 +30421,7 @@ impl Render for Loom {
         let whatsnew = self.whatsnew_view(window, cx);
         let ask = self.ask_view(cx);
         let browser_full = self.browser_full(window, cx);
+        let computer_full = self.computer_full(window, cx);
         let viewer = self.viewer(window, cx);
         let toast = self.toast(window, cx);
         let out = root
@@ -30367,6 +30457,7 @@ impl Render for Loom {
             .when_some(whatsnew, |d, w| d.child(w))
             .when_some(ask, |d, a| d.child(a))
             .when_some(browser_full, |d, b| d.child(b))
+            .when_some(computer_full, |d, b| d.child(b))
             .when_some(viewer, |d, v| d.child(v))
             .when_some(toast, |d, t| d.child(t))
             .when_some(menu_scrim, |d, s| d.child(s))

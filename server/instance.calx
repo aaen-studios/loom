@@ -3809,7 +3809,12 @@ impl Instance {
         let was_private = bool_at(old.copy(), "private") == some(true)
         try i.store.put_agent(user.copy(), agent.copy(), device.copy())
         // A computer turned off, or one whose folder moved, stops; its disk stays.
-        if i.computer_why(agent.copy()) != none or old_place != new_place { i.stop_computer("{user}/{id}") }
+        if i.computer_why(agent.copy()) != none or old_place != new_place {
+            i.stop_computer("{user}/{id}")
+        } else if at(agent.copy(), "computer") != at(old.copy(), "computer") {
+            // Turned back on: the apps hear it's there again.
+            i.computer_state("{user}/{id}")
+        }
         if old_place != new_place {
             i.moved_agent(user.copy(), id.copy(), old_place)
         } else if new_place != none and at(agent.copy(), "network") != at(old.copy(), "network") {
@@ -4455,6 +4460,7 @@ impl Instance {
                 some(Message(s, Binary(_))) => i.server.close_socket(s, protocol.CLOSE_PROTOCOL, String("binary frames aren't used")),
                 some(Closed(s, _, _)) => {
                     i.unwatch(s.id())
+                    i.unwatch_computer(s.id())
                     if let gone = i.sessions.remove(s.id()) {
                         match i.device_gone(gone.user, gone.device) {
                             ok => {},
@@ -4985,6 +4991,7 @@ impl Instance {
                 m.asks.push(call)
                 m.asked = if why.len() > 0 { why.copy() } else { String("It needs you for a moment.") }
             }
+            i.computer_state(key.copy())
             let title = "{i.agent_name(g.user.copy(), g.agent.copy())} needs you on its computer"
             i.log(g.user.copy(), g.agent.copy(), "computer", "Asked you to take over: {cut_short(why.copy(), 200)}", g.agent.copy())
             try i.event(g.user.copy(), "notify", Obj.new().s("agent", g.agent.copy()).s("title", title).s("body", if why.len() > 0 { why } else { String("Take control of its computer, then give it back.") }).s("about", String("waiting")).done())
@@ -5053,16 +5060,20 @@ impl Instance {
         let n = i.computers.next
         let (to, thread) = computer.start(n, key.copy(), rt, spec, computer.BackTo { to: i.computers.to.copy(), waker: i.waker })
         i.computers.ending.insert(n, thread)
-        i.computers.machines.insert(key, computer.Machine { to: to, n: n, busy: 0, used: now(), state: String(), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<computer.Op>() })
+        i.computers.machines.insert(key.copy(), computer.Machine { to: to, n: n, busy: 0, used: now(), state: String(), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<computer.Op>() })
+        // Those watching or following it see it from the start.
+        try i.computer_watch_changed(key.copy())
+        i.computer_state(key)
         return none
     }
 
     // Stops `key`'s computer, keeping its disk; its thread ends once it has.
     fn stop_computer(i: mut Instance, key: String) {
-        if let m = i.computers.machines.remove(key) {
+        if let m = i.computers.machines.remove(key.copy()) {
             var gone = m
             gone.to.send(computer.In.Stop)
         }
+        i.computer_state(key)
     }
 
     // Removes `user`'s computers, or only `agent`'s, with their disks: the agent
@@ -5109,11 +5120,15 @@ impl Instance {
                 let result = i.with_shot_as(key, "computer", done)
                 i.answer_call(call, result)
             },
+            computer.Back.Frame(key, jpeg) => i.computer_frame(key, jpeg),
             computer.Back.State(key, state) => {
                 if let m = mut i.computers.machines.find(key.copy()) {
                     m.state = state.copy()
                     if state == "paused" { m.paused_at = now() }
+                    // Put to sleep or stopped, it's no one's to hold.
+                    if state != "running" { m.person = false }
                 }
+                i.computer_state(key.copy())
                 if state == "running" or state == "paused" or state == "stopped" {
                     if let (user, agent) = key.split_once("/") {
                         let what = if state == "running" { "Its computer woke" } else if state == "paused" { "Its computer went to sleep" } else { "Its computer stopped" }
@@ -5169,7 +5184,12 @@ impl Instance {
             }
             let scaled = m.used + (t - m.used) * 60000 / i.minute_ms.max(1)
             let paused_scaled = if m.paused_at > 0 { m.paused_at + (t - m.paused_at) * 60000 / i.minute_ms.max(1) } else { scaled }
-            let due = computer.sleep_due(m.copy(), if m.state == "paused" { paused_scaled } else { scaled }, turn, false)
+            // Open on one of the person's screens, not only followed, it stays awake.
+            var watched = false
+            for (_, w) in i.computers.watchers {
+                if w.key == k and not w.follow { watched = true }
+            }
+            let due = computer.sleep_due(m.copy(), if m.state == "paused" { paused_scaled } else { scaled }, turn, watched)
             if due == "pause" { pauses.push(k.copy()) }
             if due == "stop" or (m.state == "stopped" and m.busy <= 0 and not m.person) { stops.push(k.copy()) }
         }
@@ -5227,6 +5247,160 @@ impl Instance {
             i.computers.ending.insert(n, computer.set_up_on_thread(n, what.copy(), data, computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
         }
         return Answer.Value(Obj.new().s("setup", what).b("started", true).done())
+    }
+
+    // --- Watching a computer, and taking it over (protocol.md, "Agent computers") ---
+
+    // How `key`'s computer is, for the person's apps: `state` is `running`,
+    // `waking` (being made or woken), `asleep` (paused), or `off` (stopped, or
+    // not made yet); `person`, whether they have it; `asked`, what
+    // computer_ask_person said while it waits; and `why` it has none, or "".
+    fn computer_status(i: Instance, key: String) -> Obj {
+        let (user, agent) = key.split_once("/") ?? (String(), String())
+        let a = i.agent_or_id(user.copy(), agent.copy())
+        let why = i.computer_why(a) ?? String()
+        var state = String("off")
+        var person = false
+        var asked = String()
+        if let m = i.computers.machines.find(key.copy()) {
+            state = String(if m.state == "running" { "running" } else if m.state == "paused" or m.state == "pausing" { "asleep" } else if m.state == "stopped" { "off" } else { "waking" })
+            person = m.person
+            if m.asks.len() > 0 { asked = m.asked.copy() }
+        }
+        return Obj.new().s("agent", agent).b("available", why.len() == 0).s("why", why).s("state", state).b("person", person).s("asked", asked)
+    }
+
+    // computer.state, to each of the person's devices, as it changes.
+    fn computer_state(i: Instance, key: String) {
+        i.browser_send(key.copy(), "{i.computer_status(key).s("t", String("computer.state")).done()}")
+    }
+
+    // Tells `key`'s computer who watches it now: the biggest view, and whether
+    // anyone has it open, which makes or wakes it; following only shows it while
+    // the agent uses it.
+    fn computer_watch_changed(i: mut Instance, key: String) ! Error {
+        var width: i64 = 0
+        var height: i64 = 0
+        var opened = false
+        var any = false
+        for (_, w) in i.computers.watchers {
+            if w.key != key { continue }
+            any = true
+            if not w.follow { opened = true }
+            let (cw, ch) = computer.cast_size(w.width, w.height)
+            width = width.max(cw)
+            height = height.max(ch)
+        }
+        if opened and not i.computers.machines.contains(key.copy()) {
+            let (user, agent) = key.split_once("/") ?? (String(), String())
+            let a = i.agent_or_id(user.copy(), agent.copy())
+            if i.computer_why(a.copy()) != none { return }
+            if let why = try i.start_computer(user.copy(), agent.copy(), a) {
+                eprintln("loom: opening {key}'s computer: {why}")
+                return
+            }
+        }
+        if let m = mut i.computers.machines.find(key.copy()) {
+            if opened { m.used = now() }
+            m.to.send(computer.In.Watch(if any { width } else { 0 }, if any { height } else { 0 }, opened))
+        }
+    }
+
+    // A session that's gone watches no computer.
+    fn unwatch_computer(i: mut Instance, session: u32) {
+        let w = i.computers.watchers.remove(session) else return
+        match i.computer_watch_changed(w.key.copy()) {
+            ok => {},
+            err(e) => eprintln("loom: {e}"),
+        }
+    }
+
+    // A picture of `key`'s screen, to the devices watching it: a binary message
+    // to an app of protocol version 2 on, and JSON text to one of version 1.
+    fn computer_frame(i: Instance, key: String, jpeg: List<u8>) {
+        let (user, agent) = key.split_once("/") ?? (String(), String())
+        let head = "{Obj.new().s("t", String("computer.frame")).s("agent", agent.copy()).i("width", computer.WIDTH).i("height", computer.HEIGHT).done()}"
+        var binary = List<u8>()
+        var text = String()
+        for (id, s) in i.sessions {
+            if not s.live or s.user != user { continue }
+            let w = i.computers.watchers.find(id) else continue
+            if w.key != key { continue }
+            if s.version >= protocol.BINARY_FRAMES {
+                if binary.len() == 0 { binary = protocol.binary(head.copy(), jpeg.copy()) }
+                _ = i.server.send_binary(s.socket, binary.copy())
+            } else {
+                if text.len() == 0 { text = "{Obj.new().s("t", String("computer.frame")).s("agent", agent.copy()).i("width", computer.WIDTH).i("height", computer.HEIGHT).s("data", bytes.base64(jpeg.copy())).done()}" }
+                _ = i.server.send_text(s.socket, text.copy())
+            }
+        }
+    }
+
+    // computer.watch, computer.take, computer.give and computer.input.
+    fn computer_cmd(i: mut Instance, s: ServerSocket, user: String, name: String, args: Json) -> Answer ! Error {
+        let agent = str_at(args.copy(), "agent") ?? String()
+        if try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), "There's no agent {agent}.") }
+        let key = "{user}/{agent}"
+        if name == "computer.watch" {
+            if bool_at(args.copy(), "on") ?? true {
+                if let old = i.computers.watchers.remove(s.id()) {
+                    if old.key != key { try i.computer_watch_changed(old.key.copy()) }
+                }
+                let w = computer.Watcher { key: key.copy(), follow: bool_at(args.copy(), "follow") ?? false, width: int_at(args.copy(), "width") ?? 0, height: int_at(args, "height") ?? 0 }
+                i.computers.watchers.insert(s.id(), w)
+                try i.computer_watch_changed(key.copy())
+            } else {
+                let watching = if let w = i.computers.watchers.find(s.id()) { w.key == key } else { false }
+                if watching { i.unwatch_computer(s.id()) }
+            }
+            return Answer.Value(i.computer_status(key).done())
+        }
+        if name != "computer.take" and name != "computer.give" and name != "computer.input" { return Answer.Refused(String("unknown_command"), "There's no command {name}.") }
+        var line = String()
+        if name == "computer.input" {
+            line = computer.input_line(args.copy()) ?? String()
+            if line.len() == 0 { return Answer.Refused(String("bad_request"), String("That isn't a click, a key or text on the screen.")) }
+        }
+        var refused = (String("not_open"), String("Its computer isn't on."))
+        var asks = List<String>()
+        if let m = mut i.computers.machines.find(key.copy()) {
+            refused = (String(), String())
+            if name == "computer.take" {
+                if m.state == "running" {
+                    m.person = true
+                    m.used = now()
+                } else {
+                    refused = (String("not_open"), String("Its computer isn't awake."))
+                }
+            } else if name == "computer.give" {
+                if m.person {
+                    m.person = false
+                    m.used = now()
+                    // Its asks are answered, and the calls that waited go on, in order.
+                    asks = m.asks.copy()
+                    m.busy -= i64.wrap(asks.len())
+                    for o in m.held.copy() { m.to.send(computer.In.Do(o.copy())) }
+                    m.asks = List<String>()
+                    m.held = List<computer.Op>()
+                    m.asked = String()
+                }
+            } else if m.person {
+                m.used = now()
+                m.to.send(computer.In.Input(line.copy()))
+            } else {
+                refused = (String("not_yours"), String("Take control of the computer first."))
+            }
+        }
+        let (code, why) = refused
+        if code.len() > 0 { return Answer.Refused(code, why) }
+        if name == "computer.input" { return Answer.Value(Obj.new().done()) }
+        for call in asks {
+            i.answer_call(call, Obj.new().j("content", Json.Array([Obj.new().s("type", String("text")).s("text", String("Your person gave your computer back. Take a screenshot to see what they did.")).done()])).done())
+        }
+        let (_, a) = key.split_once("/") ?? (String(), String())
+        i.log(user, a, "computer", String(if name == "computer.take" { "You took control of its computer" } else { "You gave its computer back" }), String())
+        i.computer_state(key.copy())
+        return Answer.Value(i.computer_status(key).done())
     }
 
     // Has `g`'s agent's browser take a picture of `html`, an agent's page as it's kept,
@@ -22444,6 +22618,11 @@ impl Instance {
         }
         if name == "computer.setup" {
             let answer = i.set_up_computers(user)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        if name.starts_with("computer.") {
+            let answer = try i.computer_cmd(s, user, name, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }

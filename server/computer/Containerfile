@@ -34,6 +34,14 @@ RUN useradd -m -u 1000 -s /bin/bash agent \
     && chmod 0440 /etc/sudoers.d/agent \
     && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 
+# LibreOffice's profile, made now and marked as run before: on its first start it
+# shows the first-run bar and tip, and the first words typed into it were lost
+# (LOO-515). A computer's disk starts from the image's /home/agent.
+RUN su - agent -c 'soffice --headless --terminate_after_init' \
+    && v=$(soffice --version | awk '{print $2}' | cut -d. -f1,2) \
+    && sed -i "s#</oor:items>#<item oor:path=\"/org.openoffice.Setup/Product\"><prop oor:name=\"ooSetupLastVersion\" oor:op=\"fuse\"><value>$v</value></prop></item><item oor:path=\"/org.openoffice.Office.Common/Misc\"><prop oor:name=\"FirstRun\" oor:op=\"fuse\"><value>false</value></prop></item><item oor:path=\"/org.openoffice.Office.Common/Misc\"><prop oor:name=\"ShowTipOfTheDay\" oor:op=\"fuse\"><value>false</value></prop></item></oor:items>#" /home/agent/.config/libreoffice/4/user/registrymodifications.xcu \
+    && grep -q ooSetupLastVersion /home/agent/.config/libreoffice/4/user/registrymodifications.xcu
+
 LABEL org.opencontainers.image.title="loom computer" \
       org.opencontainers.image.description="An agent's computer in loom: Xfce on a virtual screen"
 

@@ -12,7 +12,7 @@ import std.fs
 import std.image.{Color, Image, Kind}
 import std.io
 import std.process.{exit}
-import std.thread
+import std.thread.{sleep}
 
 fn main() ! Error {
     let args = env.args()
@@ -29,7 +29,7 @@ fn main() ! Error {
             err(e) => {
                 tries += 1
                 if tries >= 50 { fail e }
-                unsafe { thread.sleep(20000000) }
+                unsafe { sleep(20000000) }
             },
         }
     }
@@ -79,6 +79,16 @@ fn main() ! Error {
     }
     if verb == "volume" or verb == "ps" or verb == "logs" { return }
     if verb == "exec" {
+        if line.contains("ffmpeg") and line.contains("-framerate") {
+            // A watched screen's cast: two pictures, then a still screen, until it's ended.
+            for shade in [180u8, 220] {
+                io.write(Image.new(64, 40, Kind.Rgb, Color.gray(shade)).encode_jpeg(75))
+                io.flush()
+                unsafe { sleep(200000000) }
+            }
+            unsafe { sleep(60000000000) }
+            return
+        }
         if line.contains("ffmpeg") {
             let im = Image.new(64, 40, Kind.Rgb, Color.gray(200))
             io.write(im.encode_jpeg(75))
@@ -86,10 +96,11 @@ fn main() ! Error {
             return
         }
         if line.contains("while read -r op") {
-            // The helper: each line it's given is done.
+            // The helper: each line it's given is done, and kept in the log.
             var lines = io.Lines()
             loop {
                 let got = lines.next() else return
+                try fs.append_text(log.copy(), "helper: {got}\n")
                 if got.starts_with("clipget") { println("") }
                 println("done 0")
                 io.flush()

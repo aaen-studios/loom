@@ -33,7 +33,7 @@ pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
 
 // What the instance builds the image from where it can't be fetched: a build from
 // source, a release before the image was pushed, or a registry that's down.
-const CONTAINERFILE: [u8; 2345] = embed("computer/Containerfile")
+const CONTAINERFILE: [u8; 3322] = embed("computer/Containerfile")
 
 // The screen, in its own pixels, which every tool's coordinates are in.
 pub const WIDTH: i64 = 1280
@@ -401,8 +401,8 @@ while read -r op a b c d e; do
   case "$op" in
     move) xdotool mousemove -- "$a" "$b" ;;
     click) m=$(mods "$e"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" click --repeat "$d" --delay 90 "$c"; r=$?; [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
-    down) xdotool mousemove -- "$a" "$b" mousedown "$c" ;;
-    up) xdotool mousemove -- "$a" "$b" mouseup "$c" ;;
+    down) m=$(mods "${d:--}"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" mousedown "$c" ;;
+    up) xdotool mousemove -- "$a" "$b" mouseup "$c"; r=$?; m=$(mods "${d:--}"); [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
     scroll) m=$(mods "$e"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" click --repeat "$d" --delay 25 "$c"; r=$?; [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
     key) xdotool key --repeat "$b" --delay 60 -- "$a" ;;
     keydown) xdotool keydown -- "$a" ;;
@@ -544,6 +544,8 @@ pub struct Op {
 
 pub enum In {
     Do(Op)
+    Watch(i64, i64, bool)    // the biggest any watcher shows its screen at, 0 by 0 for no one; whether to wake it for them
+    Input(String)    // a line for the helper from what the person does, checked by input_line
     Pause     // freeze it, keeping its windows
     Stop      // stop it, keeping its disk, and end the thread
     Remove    // stop it, remove it and its disk, and end the thread
@@ -552,11 +554,102 @@ pub enum In {
 // What a computer's thread tells the loop. Each names the agent by its key.
 pub enum Back {
     Done(String, String, Json)    // a call, and its MCP result
-    State(String, String)    // how it is now: running, paused, stopped or removed
+    State(String, String)    // how it is now: making, running, paused, stopped or removed
     Note(String, String)    // something for the person's activity: it was made, or the image built
     Used(String, i64)    // the bytes its disk holds, its home and its own layer, measured as it's paused
     SetUp(String)    // what runs computers here was set up, or why it couldn't be
+    Frame(String, List<u8>)    // a picture of its screen for those watching, a JPEG, when it changed
     Ended(u64)    // the thread numbered so is ending, for the loop to join
+}
+
+// How many pictures a second a watched screen sends, at most.
+const CAST_FPS: i64 = 8
+
+// The size a watched screen's pictures are made at, for the biggest view `w` by
+// `h`: the screen's shape, never bigger than it, in even pixels.
+pub fn cast_size(w: i64, h: i64) -> (i64, i64) {
+    var cw = if w <= 0 or w > WIDTH { WIDTH } else { w }
+    if h > 0 and cw * HEIGHT > h * WIDTH { cw = h * WIDTH / HEIGHT }
+    if cw < 160 { cw = 160 }
+    cw = cw - cw % 2
+    var ch = cw * HEIGHT / WIDTH
+    ch = ch - ch % 2
+    return (cw, ch)
+}
+
+@test
+fn a_screen_is_cast_no_bigger_than_its_view() {
+    assert(cast_size(0, 0) == (1280, 800) and cast_size(5000, 5000) == (1280, 800))
+    assert(cast_size(640, 1000) == (640, 400) and cast_size(1000, 400) == (640, 400))
+    assert(cast_size(301, 0) == (300, 186))
+}
+
+// What the person does on the screen, as `computer.input` gives it, made into a
+// line for the helper, or none when it isn't one: a click, a move, a button
+// pressed or let go, a scroll, a key or text (protocol.md, "Agent computers").
+pub fn input_line(args: Json) -> String? {
+    let kind = str_at(args.copy(), "kind") ?? String()
+    if kind == "text" {
+        let text = str_at(args, "text") ?? String()
+        if text.len() == 0 or text.len() > TYPE_MOST { return none }
+        return some("type {bytes.base64(text.to_bytes())}")
+    }
+    if kind == "key" {
+        let key = xdo_key(str_at(args.copy(), "key") ?? String()) else return none
+        let held = mods_of(at(args, "modifiers")) else return none
+        let combo = if held == "-" { key } else { "{held.replace(",", "+")}+{key}" }
+        if not key_ok(combo.copy()) { return none }
+        return some("key {combo} 1")
+    }
+    let (x, y) = point(args.copy(), "x", "y") else return none
+    if kind == "move" { return some("move {x} {y}") }
+    let button = button_of(str_at(args.copy(), "button") ?? String("left")) else return none
+    let held = mods_of(at(args.copy(), "modifiers")) else return none
+    // Keys held through a drag go down with the button and up after it.
+    if kind == "down" { return some("down {x} {y} {button} {held}") }
+    if kind == "up" { return some("up {x} {y} {button} {held}") }
+    if kind == "click" {
+        let count = int_at(args, "count") ?? 1
+        if count < 1 or count > 3 { return none }
+        return some("click {x} {y} {button} {count} {held}")
+    }
+    if kind == "wheel" {
+        // A wheel's notch is about 100 pixels in a browser, and a scroll step of
+        // xdotool's one notch.
+        let dy = int_at(args.copy(), "dy") ?? 0
+        let dx = int_at(args, "dx") ?? 0
+        let (wheel, by) = if dy.abs() >= dx.abs() { (if dy < 0 { 4 } else { 5 }, dy.abs()) } else { (if dx < 0 { 6 } else { 7 }, dx.abs()) }
+        if by == 0 { return none }
+        let steps = (by + 99) / 100
+        return some("scroll {x} {y} {wheel} {steps.min(30)} {held}")
+    }
+    return none
+}
+
+// A key as a browser names it (`Enter`, `ArrowLeft`, `a`), as xdotool does, or
+// none for one it doesn't know.
+fn xdo_key(key: String) -> String? {
+    let names: List<(str, str)> = [("Enter", "Return"), ("ArrowLeft", "Left"), ("ArrowRight", "Right"), ("ArrowUp", "Up"), ("ArrowDown", "Down"), ("Backspace", "BackSpace"), ("PageUp", "Prior"), ("PageDown", "Next"), (" ", "space"), ("Space", "space"), ("Esc", "Escape"), ("Meta", "Super_L"), ("Control", "Control_L"), ("Shift", "Shift_L"), ("Alt", "Alt_L")]
+    for (from, to) in names {
+        if key == from { return some(String(to)) }
+    }
+    if key_ok(key.copy()) and not key.contains("+") { return some(key.copy()) }
+    return none
+}
+
+@test
+fn what_the_person_does_is_checked_too() {
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).done()) == some(String("click 10 20 1 1 -")))
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).s("button", String("right")).i("count", 2).j("modifiers", Json.Array([Json.Str(String("ctrl"))])).done()) == some(String("click 10 20 3 2 ctrl")))
+    assert(input_line(Obj.new().s("kind", String("wheel")).i("x", 1).i("y", 2).i("dy", -250).done()) == some(String("scroll 1 2 4 3 -")))
+    assert(input_line(Obj.new().s("kind", String("down")).i("x", 5).i("y", 6).done()) == some(String("down 5 6 1 -")))
+    assert(input_line(Obj.new().s("kind", String("up")).i("x", 7).i("y", 8).j("modifiers", Json.Array([Json.Str(String("shift"))])).done()) == some(String("up 7 8 1 shift")))
+    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("Enter")).done()) == some(String("key Return 1")))
+    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("s")).j("modifiers", Json.Array([Json.Str(String("ctrl")), Json.Str(String("shift"))])).done()) == some(String("key ctrl+shift+s 1")))
+    assert(input_line(Obj.new().s("kind", String("text")).s("text", String("hi")).done()) == some(String("type aGk=")))
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 1280).i("y", 0).done()) == none)
+    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("$(reboot)")).done()) == none)
+    assert(input_line(Obj.new().s("kind", String("move")).s("x", String("1; reboot")).i("y", 0).done()) == none)
 }
 
 // Where a computer's thread sends what happens: each send wakes the loop.
@@ -603,15 +696,23 @@ struct Worker {
     helper: Child?
     runs: List<Running>
     next_log: i64
+    cast: Child?    // the ffmpeg sending its screen while anyone watches
+    cast_size: (i64, i64)    // the biggest any watcher shows it at, 0 by 0 for no one
+    cast_buf: List<u8>
+    last_frame: List<u8>
+    next_cast: i64    // when to start the cast again after it ended
+    said_running: bool    // whether this thread has said it's running since it last said otherwise
 }
 
 impl Task for Worker {
     fn run(own self) {
         var w = self
         loop {
-            let wait: u64 = if w.runs.len() > 0 { 50000000 } else { 1000000000 }
+            let wait: u64 = if w.cast != none { 1000000000 / u64.wrap(CAST_FPS * 2) } else if w.runs.len() > 0 { 50000000 } else { 1000000000 }
             match unsafe { w.inbox.wait_for(wait) } {
                 some(In.Do(op)) => w.op(op),
+                some(In.Watch(width, height, wake)) => w.watch(width, height, wake),
+                some(In.Input(line)) => w.input(line),
                 some(In.Pause) => w.pause(),
                 some(In.Stop) => {
                     w.stop()
@@ -626,6 +727,7 @@ impl Task for Worker {
                 none => {},
             }
             w.poll_runs()
+            w.poll_cast()
         }
     }
 }
@@ -636,7 +738,7 @@ pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, back: BackTo) -> (Sen
     let inbox = Receiver<In>()
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0 }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false }) }
     return (to, t)
 }
 
@@ -669,6 +771,12 @@ impl Worker {
         let was = self.state()
         if was == "running" {
             try self.ensure_helper()
+            // Running already, as when an instance stopped without stopping it: said
+            // once, so the instance doesn't think it's still waking.
+            if not self.said_running {
+                self.back.send(Back.State(self.key.copy(), String("running")))
+                self.said_running = true
+            }
             return String()
         }
         var told = String()
@@ -697,6 +805,9 @@ impl Worker {
         }
         try self.ensure_helper()
         self.back.send(Back.State(self.key.copy(), String("running")))
+        self.said_running = true
+        // Watched while it slept, or followed: its screen goes out again.
+        self.next_cast = 0
         return told
     }
 
@@ -712,6 +823,86 @@ impl Worker {
         let (mounted, _, why) = wsl.output([String("sh"), String("-c"), String(script), String("loom"), at_path.copy(), folder.replace(String("/"), String("\\"))])
         if not mounted { fail "your folder couldn't be put in your computer: {why}" }
         return at_path
+    }
+
+    // --- Watching ---
+
+    // Who watches it now: the biggest view, or no one. `wake` makes or wakes it
+    // for them, as opening its screen does; otherwise only a running one is cast.
+    fn watch(self: mut Worker, width: i64, height: i64, wake: bool) {
+        let size = if width > 0 or height > 0 { cast_size(width, height) } else { (0, 0) }
+        if size != self.cast_size { self.close_cast() }
+        self.cast_size = size
+        if size == (0, 0) { return }
+        if wake {
+            match self.awake() {
+                ok(told) => {
+                    if told.len() > 0 { self.back.send(Back.Note(self.key.copy(), String("Woke for the person to watch"))) }
+                },
+                err(e) => {
+                    eprintln("loom: {self.box} for the person to watch: {e}")
+                    self.back.send(Back.State(self.key.copy(), String("stopped")))
+                },
+            }
+        }
+        self.next_cast = 0
+        // The newest picture at once, for a view that opens on a still screen.
+        self.last_frame = List<u8>()
+        self.poll_cast()
+    }
+
+    fn close_cast(self: mut Worker) {
+        if let c = self.cast.take() {
+            var child = c
+            child.kill()
+            _ = child.wait()
+        }
+        self.cast_buf = List<u8>()
+    }
+
+    // Starts its screen's cast where someone watches and it runs, and sends each
+    // new picture: only the newest that came, and only when it changed.
+    fn poll_cast(self: mut Worker) {
+        if self.cast_size == (0, 0) { return }
+        if self.cast == none {
+            if now() < self.next_cast { return }
+            self.next_cast = now() + 2000
+            if self.state() != "running" { return }
+            let (w, h) = self.cast_size
+            let args: List<String> = [String("exec"), String("--user"), String("agent"), self.box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-framerate"), "{CAST_FPS}", String("-video_size"), "{WIDTH}x{HEIGHT}", String("-i"), String(":0"), String("-vf"), "scale={w}:{h}", String("-q:v"), String("5"), String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]
+            match self.rt.command().args(args).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn() {
+                ok(c) => self.cast = some(c),
+                err(e) => {
+                    eprintln("loom: casting {self.box}: {e}")
+                    return
+                },
+            }
+        }
+        var c = self.cast.take() else return
+        let got = c.read(0)
+        if got.len() > 0 { self.cast_buf.extend(got) }
+        let newest = newest_jpeg(mut self.cast_buf)
+        if c.try_wait() != none {
+            _ = c.wait()
+            self.cast_buf = List<u8>()
+        } else {
+            self.cast = some(c)
+        }
+        let frame = newest else return
+        if frame == self.last_frame { return }
+        self.last_frame = frame.copy()
+        self.back.send(Back.Frame(self.key.copy(), frame))
+    }
+
+    // The person's click, key or text, while they have it.
+    fn input(self: mut Worker, line: String) {
+        if self.state() != "running" { return }
+        match self.act(line) {
+            ok((done, _)) => {
+                if not done { eprintln("loom: {self.box}: the person's input didn't go in") }
+            },
+            err(e) => eprintln("loom: {self.box}: the person's input: {e}"),
+        }
     }
 
     // The image to make it from: one the runtime has, or fetched, or built here.
@@ -1030,10 +1221,12 @@ impl Worker {
 
     fn pause(self: mut Worker) {
         if self.runs.len() > 0 { return }
+        self.close_cast()
         self.measure()
         self.close_helper()
         let (paused, _, why) = self.rt.output([String("pause"), self.box.copy()])
         if paused {
+            self.said_running = false
             self.back.send(Back.State(self.key.copy(), String("paused")))
             return
         }
@@ -1062,6 +1255,7 @@ impl Worker {
             _ = run.child.wait()
             self.back.send(Back.Done(self.key.copy(), run.call.copy(), failed(String("Your computer was stopped before it finished."))))
         }
+        self.close_cast()
         self.close_helper()
         let was = self.state()
         if was == "paused" { _ = self.rt.output([String("unpause"), self.box.copy()]) }
@@ -1069,6 +1263,7 @@ impl Worker {
             let (stopped, _, why) = self.rt.output([String("stop"), String("-t"), String("5"), self.box.copy()])
             if not stopped { eprintln("loom: stopping {self.box}: {why}") }
         }
+        self.said_running = false
         if was != "missing" { self.back.send(Back.State(self.key.copy(), String("stopped"))) }
     }
 
@@ -1081,6 +1276,45 @@ impl Worker {
 }
 
 // The button xdotool numbers `name` as.
+// The newest whole JPEG in `buf`, a stream of them as ffmpeg's image2pipe writes
+// them, taking it and those before it out; what's left is the from of the next.
+// A JPEG starts FF D8 and ends FF D9, which can't come inside it.
+fn newest_jpeg(buf: mut List<u8>) -> List<u8>? {
+    var newest: List<u8>? = none
+    var at_byte: usize = 0
+    var used: usize = 0
+    loop {
+        var from = at_byte
+        while from + 1 < buf.len() and not (buf[from] == 0xFF and buf[from + 1] == 0xD8) { from += 1 }
+        if from + 1 >= buf.len() { break }
+        var end = from + 2
+        while end + 1 < buf.len() and not (buf[end] == 0xFF and buf[end + 1] == 0xD9) { end += 1 }
+        if end + 1 >= buf.len() {
+            used = from
+            break
+        }
+        newest = some(buf[from..end + 2].copy())
+        at_byte = end + 2
+        used = at_byte
+    }
+    if used > 0 {
+        let rest = buf[used..].copy()
+        buf.clear()
+        buf.extend(rest)
+    }
+    return newest
+}
+
+@test
+fn the_newest_whole_picture_is_taken() {
+    var buf: List<u8> = [1u8, 0xFF, 0xD8, 7, 0xFF, 0xD9, 0xFF, 0xD8, 8, 0xFF, 0xD9, 0xFF, 0xD8, 9]
+    assert(newest_jpeg(mut buf) == some([0xFFu8, 0xD8, 8, 0xFF, 0xD9]))
+    assert(buf == [0xFFu8, 0xD8, 9])
+    assert(newest_jpeg(mut buf) == none)
+    buf.extend([0xFFu8, 0xD9])
+    assert(newest_jpeg(mut buf) == some([0xFFu8, 0xD8, 9, 0xFF, 0xD9]) and buf.len() == 0)
+}
+
 fn button_of(which_one: String) -> i64? {
     if which_one == "left" { return some(1) }
     if which_one == "middle" { return some(2) }
@@ -1192,6 +1426,16 @@ pub struct Fleet {
     pub leftovers: Thread?
     pub keep: Child?    // in loom's WSL distro, a wsl.exe kept running while it has computers, so WSL doesn't stop it
     pub setting_up: bool
+    pub watchers: Map<u32, Watcher>    // a session -> the computer it watches
+}
+
+// A session watching a computer: its key, whether it only follows the agent
+// using it, as the small window does, and the size it shows the screen at.
+pub struct Watcher {
+    pub key: String
+    pub follow: bool
+    pub width: i64
+    pub height: i64
 }
 
 // A computer whose thread is running.
@@ -1211,7 +1455,7 @@ pub struct Machine {
 pub fn fleet(version: String) -> Fleet {
     let done = Receiver<Back>()
     let to = done.sender()
-    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String(), setup: String() }, images: images_for(version), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, next_sweep: 0, disk: Map<String, i64>(), leftovers: none, keep: none, setting_up: false }
+    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String(), setup: String() }, images: images_for(version), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, next_sweep: 0, disk: Map<String, i64>(), leftovers: none, keep: none, setting_up: false, watchers: Map<u32, Watcher>() }
 }
 
 // What the loop does with an idle computer now, if anything: "pause", "stop" or "".
