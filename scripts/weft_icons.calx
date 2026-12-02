@@ -1,7 +1,7 @@
 module scripts.weft_icons
 
 // Weft's icons (docs/weft-spec.md, "Media and small pieces"): Lucide's, kept in
-// design/weft/lucide.txt as one line an icon, `name|shape;shape;…`, each shape
+// shared/weft/lucide.txt as one line an icon, `name|shape;shape;…`, each shape
 // its SVG element's letter and its attributes in order: `p d`, `c cx cy r`,
 // `e cx cy rx ry`, `r x y w h rx`, `l x1 y1 x2 y2`, `pl points`, `pg points`.
 // The instance draws them (shared/weft/icons.calx).
@@ -57,6 +57,6 @@ fn main() ! Error {
         out.push_str("{name}|{parts.join(";")}\n")
         n += 1
     }
-    try fs.write_text("design/weft/lucide.txt", out)
+    try fs.write_text("shared/weft/lucide.txt", out)
     println("{n} icons, {out.len()} bytes")
 }

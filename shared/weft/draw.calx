@@ -11,7 +11,7 @@ import shared.weft.colors.{class_color, css_color}
 import shared.weft.classes.{num, css_px}
 
 const MOST_OPS: usize = 5000
-const LUCIDE: [u8; 197422] = embed("../../design/weft/lucide.txt")
+const LUCIDE: [u8; 197422] = embed("lucide.txt")
 
 pub struct Drawn {
     pub ops: List<Json>
