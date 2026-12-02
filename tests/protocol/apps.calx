@@ -223,6 +223,14 @@ fn run(i: Instance) ! Error {
     let in_biscuits = view_in(try updated(mut desk, drums_msg.copy()))
     try see(int_at(at(in_biscuits.copy(), "state"), "bpm") == some(90) and "{at(in_biscuits, "tree")}".contains("90 bpm"), "and Biscuit's reply shows it", String())
 
+    // --- Biscuit renames it, and its chip says so ---
+    let saved_msg = str_at(saved.copy(), "id") ?? String()
+    let renamed = reply_text(try call(mut desk, chat_b.copy(), "m_8", "save_view", Obj.new().s("id", String("drums")).s("name", String("beat box")).s("icon", String("drum")).done()))
+    try see(renamed.contains("It's called beat box now"), "save_view of an app's view renames the app", renamed)
+    let rechip = at(block_in(try kept(mut desk, "k_3", chat_b.copy(), saved_msg.copy()), "app"), "app")
+    try see(str_at(rechip.copy(), "name") == some(String("beat box")), "and the chip in the reply that saved it has its new name", "{rechip}")
+    _ = try call(mut desk, chat_b.copy(), "m_9", "save_view", Obj.new().s("id", String("drums")).s("name", String("drum machine")).s("icon", String("drum")).done())
+
     // --- Removing it asks the person ---
     try desk.send(Obj.new().s("t", String("send")).s("cid", String("m_7")).s("conversation", chat_j.copy()).s("text", "/mcp remove_app {Obj.new().s("app", String("drum machine")).done()}").done())
     let asked = try desk.until("event", "approval.needed")

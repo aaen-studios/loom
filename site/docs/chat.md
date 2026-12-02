@@ -108,8 +108,6 @@ On the iPhone, tap the chip, or pull down the agents list to search and type its
 
 Any of your agents can open one in its reply too ("open Biscuit's drum machine"), and an agent can rename one or remove it; it asks you first before it removes one, and the chats it was open in keep it as it was. You keep up to 200 apps.
 
-On the iPhone, search on the agents list finds your apps first, and a tap opens one in a sheet over the chat or the list. A tap on its chip opens the same sheet.
-
 ## Pictures
 
 Two or more pictures in one message, yours or an agent's, are one fan: the first in front, and up to four more tilted behind it, which spread out when you point at them. Its corner says how many there are, all of them ("7"). Click it to open the viewer at the first, and step through them with the arrows. A single picture shows as it is.

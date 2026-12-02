@@ -70,6 +70,8 @@ struct WeftApps: Sendable {
     var view: WeftView?
     /// The app asked for, by its id or name, until it's answered.
     var asked: String?
+    /// The `app.open` sent last, whose answer is the one taken.
+    var openCmd: String?
     /// Whether the instance was told of the app open here since it connected.
     var told = false
     /// Why the last `app.open` was refused, for the sheet to say.
@@ -95,7 +97,9 @@ extension Model {
         apps.refused = nil
         apps.told = true
         apps.shown = true
-        return ["t": "cmd", "id": JSON(id("app.app_open")), "name": "app.open", "args": ["app": JSON(app)]]
+        let cmd = id("app.app_open")
+        apps.openCmd = cmd
+        return ["t": "cmd", "id": JSON(cmd), "name": "app.open", "args": ["app": JSON(app)]]
     }
 
     /// Closes the app open on its own, telling the instance, or none when none is.
@@ -106,6 +110,7 @@ extension Model {
         apps.open = nil
         apps.view = nil
         apps.asked = nil
+        apps.openCmd = nil
         let told = apps.told
         apps.told = false
         guard told, synced else { return nil }
@@ -146,11 +151,16 @@ extension Model {
         }
         if id.hasPrefix("app.app_close") { return true }
         guard id.hasPrefix("app.app_open") else { return false }
-        // Closed since it was asked for.
-        guard let asked = apps.asked else { return true }
+        // An answer to an app asked for before the one asked for now, or closed since,
+        // is left.
+        guard apps.openCmd == id, let asked = apps.asked else { return true }
+        apps.openCmd = nil
         apps.asked = nil
         if !f["error"].isNull {
+            // It's closed here, so it isn't asked for again on its own.
             apps.refused = f["error"]["message"].string ?? f["error"]["code"].text
+            apps.open = nil
+            apps.view = nil
             apps.told = false
             return true
         }
@@ -227,8 +237,9 @@ extension Model {
 }
 
 extension Session {
-    /// Opens the app `id` in its sheet.
+    /// Opens the app `id` in its sheet, closing another open there first.
     func showApp(_ id: String) {
+        if let other = model.apps.id, other != id { send(model.closeApp()) }
         send(model.openApp(id))
     }
 

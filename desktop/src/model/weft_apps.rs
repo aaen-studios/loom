@@ -59,6 +59,8 @@ pub struct Apps {
     /// The app open on its own: its id, asked for until it's answered.
     pub open: Option<Open>,
     asked: Option<String>,
+    /// The `app.open` sent last, whose answer is the one taken.
+    open_cmd: Option<String>,
     /// Whether the instance was told of the app open here since it connected.
     told: bool,
     /// Why the last `app.open` was refused, for the panel to say.
@@ -93,6 +95,7 @@ impl Model {
         self.apps.refused = None;
         self.apps.told = true;
         let id = self.id(OPEN);
+        self.apps.open_cmd = Some(id.clone());
         json!({"t": "cmd", "id": id, "name": "app.open", "args": {"app": app}})
     }
 
@@ -101,6 +104,7 @@ impl Model {
         let app = self.apps.id()?;
         self.apps.open = None;
         self.apps.asked = None;
+        self.apps.open_cmd = None;
         let told = std::mem::take(&mut self.apps.told);
         if !told || self.conn != Some(Conn::Live) {
             return None;
@@ -154,11 +158,18 @@ impl Model {
         if !id.starts_with(OPEN) {
             return false;
         }
+        // An answer to an app asked for before the one asked for now is left.
+        if self.apps.open_cmd.as_deref() != Some(id) {
+            return true;
+        }
+        self.apps.open_cmd = None;
         let Some(asked) = self.apps.asked.take() else {
             return true;
         };
         if let Some(e) = f.get("error") {
+            // It's closed here, so it isn't asked for again on its own.
             self.apps.refused = Some(s(e, "message"));
+            self.apps.open = None;
             self.apps.told = false;
             return true;
         }
@@ -380,5 +391,29 @@ mod tests {
         m.take(&json!({"t": "result", "id": open["id"], "error": {"code": "not_found", "message": "There's no app nothing."}}));
         assert!(m.apps.open.is_none());
         assert_eq!(m.apps.refused.as_deref(), Some("There's no app nothing."));
+    }
+
+    #[test]
+    fn only_the_app_asked_for_last_opens() {
+        let mut m = Model::new();
+        m.conn = Some(Conn::Live);
+        let answer = |id: &Value, app: &str| {
+            json!({"t": "result", "id": id, "value": {
+                "app": {"id": app, "name": app, "icon": "drum"}, "view": app_view("drums", 1, app)}})
+        };
+        let first = m.open_app("app_1");
+        let second = m.open_app("app_2");
+        // The first's answer, come late, is left.
+        m.take(&answer(&first["id"], "app_1"));
+        assert_eq!(m.apps.id().as_deref(), Some("app_2"));
+        assert!(m.apps.open.is_none());
+        m.take(&answer(&second["id"], "app_2"));
+        assert_eq!(m.apps.open.as_ref().unwrap().app.id, "app_2");
+        // Refused when it's opened again after a reconnect, it isn't asked for again.
+        m.apps.lost();
+        let again = m.reopen_app().unwrap();
+        m.take(&json!({"t": "result", "id": again["id"], "error": {"code": "bad_request", "message": "Views aren't on."}}));
+        assert!(m.apps.open.is_none() && m.reopen_app().is_none());
+        assert_eq!(m.apps.refused.as_deref(), Some("Views aren't on."));
     }
 }

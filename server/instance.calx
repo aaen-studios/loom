@@ -15871,6 +15871,7 @@ impl Instance {
             if let app = try i.store.weft_app(g.user.copy(), already.copy()) {
                 let renamed = merge(app, Obj.new().s("name", name.copy()).s("icon", icon.copy()).done())
                 let view = merge(i.app_view_now(g.user.copy(), renamed.copy()), Obj.new().j("app", saved_apps.badge(renamed.copy())).done())
+                try i.app_chip_now(g.user.copy(), renamed.copy())
                 try i.app_keep(g.user.copy(), merge(renamed, Obj.new().j("view", view).done()), true)
                 i.log(g.user, g.agent.copy(), "skill", "Renamed the app {already} {name}", g.agent)
                 return tool_text("{id} is your person's app {already} already. It's called {name} now, with the icon {icon}, wherever it's open.")
@@ -15893,6 +15894,40 @@ impl Instance {
         i.log(g.user.copy(), g.agent.copy(), "skill", "Saved the view {id} as the app {name}", g.agent)
         let chip = if mark.len() > 0 { " Its chip, which opens it, goes {placing.where_of(wanted)}. {placing.marker_told(mark)}" } else { String() }
         return tool_text("Saved as your person's app {name} ({app_id}). The view {id} is that app now: one state wherever it's open, so what anyone does in it shows everywhere.{chip} Any agent of your person's opens it in its reply with show_view and app \"{name}\"; list_apps lists them.")
+    }
+
+    // The chip of the app `app` in the reply it was saved in, with its name and
+    // icon as they are now: in the run while it's written, or kept and sent as
+    // message.updated.
+    fn app_chip_now(i: mut Instance, user: String, app: Json) ! Error {
+        let id = str_at(app.copy(), "id") ?? String()
+        let saved_in = str_at(app.copy(), "message") ?? String()
+        if saved_in.len() == 0 { return }
+        let chip = saved_apps.chip(app)
+        if let run_id = i.run_of_message(user.copy(), saved_in.copy()) {
+            if let r = mut i.runs.find(run_id) {
+                for b in mut r.blocks {
+                    if b.kind == "app" and str_at(b.card.copy(), "id") == some(id.copy()) { b.card = chip.copy() }
+                }
+            }
+            return
+        }
+        let msg = try i.store.message(user.copy(), saved_in) else return
+        var blocks = views.blocks_of(msg.copy())
+        var touched = false
+        var j: usize = 0
+        while j < blocks.len() {
+            let b = blocks[j].copy()
+            if str_at(b.copy(), "kind") == some(String("app")) and str_at(at(b.copy(), "app"), "id") == some(id.copy()) {
+                blocks[j] = merge(b, Obj.new().j("app", chip.copy()).done())
+                touched = true
+            }
+            j += 1
+        }
+        if not touched { return }
+        let changed = merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done())
+        try i.store.put_message(user.copy(), changed.copy())
+        try i.event(user, "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done())
     }
 
     // Puts the app block `chip` in the run `run_id`'s reply, where `wanted` says,
@@ -17842,12 +17877,20 @@ impl Instance {
             let app_id = str_at(app.copy(), "id") ?? String()
             let k = try i.app_live(user.copy(), app_id) else return Answer.Refused(String("not_found"), "The app {app_asked} has no logic.")
             key = k
-            // From its own window it acts as from the reply it was saved in.
+            // From its own window it acts as from the reply it was saved in, or,
+            // once that's no longer one it's kept in, the newest that is.
+            let saved_in = str_at(app.copy(), "message") ?? String()
             var saved_as = String()
+            var newest = (String(), String())
             for (m, v) in saved_apps.places(app.copy()) {
-                if m == (str_at(app.copy(), "message") ?? String()) { saved_as = v.copy() }
+                if m == saved_in { saved_as = v.copy() }
+                newest = (m.copy(), v.copy())
             }
-            place = (str_at(app.copy(), "message") ?? String(), saved_as, str_at(app.copy(), "agent") ?? String(), str_at(app, "conversation") ?? String())
+            if saved_as.len() > 0 {
+                place = (saved_in, saved_as, str_at(app.copy(), "agent") ?? String(), str_at(app, "conversation") ?? String())
+            } else if let v = i.app_views.find(view_host.key_of(user.copy(), newest.0.copy(), newest.1.copy())) {
+                place = (newest.0.copy(), newest.1.copy(), v.1.copy(), v.2.copy())
+            }
         } else {
             let k = try i.view_live(user.copy(), message.copy(), id.copy()) else return Answer.Refused(String("not_found"), "There's no view {id} with logic in that message.")
             key = k
@@ -18011,14 +18054,17 @@ impl Instance {
                 }
             }
         }
+        // An app open in many replies is read once.
+        var apps_done = List<String>()
         for (message, id) in found {
-            try i.read_bound_view(user.copy(), message, id, table.copy())
+            try i.read_bound_view(user.copy(), message, id, table.copy(), mut apps_done)
         }
     }
 
     // The view `id` in `user`'s message `message`, with its bindings of
-    // `table` read again: drawn again and sent when they changed.
-    fn read_bound_view(i: mut Instance, user: String, message: String, id: String, table: String) ! Error {
+    // `table` read again: drawn again and sent when they changed. One open
+    // from an app in `apps_done` was read already.
+    fn read_bound_view(i: mut Instance, user: String, message: String, id: String, table: String, apps_done: mut List<String>) ! Error {
         var view = Json.Null
         var agent = String()
         var conversation = String()
@@ -18043,7 +18089,9 @@ impl Instance {
         // One open from an app is the app's, read once however many replies it's in.
         let app_id = saved_apps.of_view(view.copy())
         if app_id.len() > 0 {
-            if let app = try i.store.weft_app(user.copy(), app_id) {
+            if apps_done.contains(app_id.copy()) { return }
+            if let app = try i.store.weft_app(user.copy(), app_id.copy()) {
+                apps_done.push(app_id)
                 try i.app_data(user, app, table)
                 return
             }

@@ -114,4 +114,28 @@ struct AppTests {
         m.take(["t": "event", "kind": "app.removed", "seq": 2, "app": "app_1"])
         #expect(m.apps.view == nil && m.apps.refused == "This app was removed.")
     }
+
+    @Test func onlyTheAppAskedForLastOpens() {
+        let m = opened()
+        func answer(_ id: JSON, _ app: String) -> JSON {
+            ["t": "result", "id": id, "value": ["app": ["id": JSON(app), "name": JSON(app), "icon": "drum"], "view": appView("drums", rev: 1, app)]]
+        }
+        let first = m.openApp("app_1")
+        let second = m.openApp("app_2")
+        // The first's answer, come late, is left.
+        m.take(answer(first["id"], "app_1"))
+        #expect(m.apps.id == "app_2" && m.apps.open == nil)
+        m.take(answer(second["id"], "app_2"))
+        #expect(m.apps.open?.id == "app_2")
+        // Refused when it's opened again after a reconnect, it isn't asked for again.
+        m.take(["t": "core.conn", "state": "offline", "retry_ms": 1000])
+        m.take(["t": "core.conn", "state": "live"])
+        m.take(["t": "synced", "seq": 9])
+        guard let again = m.pending.last(where: { $0["name"] == "app.open" }) else {
+            Issue.record("not opened again")
+            return
+        }
+        m.take(["t": "result", "id": again["id"], "error": ["code": "bad_request", "message": "Views aren't on."]])
+        #expect(m.apps.open == nil && m.reopenApp() == nil && m.apps.refused == "Views aren't on.")
+    }
 }
