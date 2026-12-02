@@ -62,6 +62,8 @@ extension Room {
 struct RoomForm: Equatable, Sendable {
     var members: [String] = []
     var color = ""
+    /// The sidebar folder whose menu it was made from, which it's made in (#428).
+    var group: String?
 }
 
 /// What New group chat still needs before Make turns on, the first in the form's order.
@@ -169,9 +171,10 @@ extension Model {
     /// on again, in seconds.
     static let makeWait: TimeInterval = 15
 
-    /// Starts New group chat's form: no one in it and no colour.
-    func startRoomForm() {
-        roomForm = RoomForm()
+    /// Starts New group chat's form: no one in it and no colour, in the folder `group`
+    /// when a folder's menu started it.
+    func startRoomForm(in group: String? = nil) {
+        roomForm = RoomForm(group: group)
     }
 
     /// What New group chat shows, with `name` what its name field holds.
@@ -219,7 +222,9 @@ extension Model {
         guard newRoom(name: name).canMake else { return nil }
         let cid = id("app.room_create")
         makingRoom = MakingRoom(id: cid, since: now)
-        return ["t": "cmd", "id": JSON(cid), "name": "room.create", "args": ["name": JSON(name.trimmingCharacters(in: .whitespacesAndNewlines)), "members": JSON(roomForm.members), "color": JSON(roomForm.color)]]
+        var args: [String: JSON] = ["name": JSON(name.trimmingCharacters(in: .whitespacesAndNewlines)), "members": JSON(roomForm.members), "color": JSON(roomForm.color)]
+        if let g = roomForm.group, !g.isEmpty { args["group"] = JSON(g) }
+        return ["t": "cmd", "id": JSON(cid), "name": "room.create", "args": .object(args)]
     }
 
     /// room.create's answer: the group chat made, or why it wasn't. An answer to one sent

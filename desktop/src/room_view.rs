@@ -125,10 +125,16 @@ impl Loom {
     }
 
     /// Opens the panel that makes a group chat: no one in it yet, or the agent whose
-    /// chat is open.
-    pub(super) fn new_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// chat is open. From a folder's menu, it's made in that folder (#428).
+    pub(super) fn new_room(
+        &mut self,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ctx = None;
         self.model.start_room_form();
+        self.model.room_form.group = folder;
         // The open group chat's name, if it was still to go in, isn't the new one's.
         self.room_name_fill = None;
         self.room_name_in

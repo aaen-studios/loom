@@ -693,10 +693,14 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if name.isEmpty { return refuse("bad_request", "A group chat needs a name.") }
         if let stranger = members.first(where: { !known.contains($0) }) { return refuse("not_found", "There's no agent \(stranger).") }
         if members.count < 2 { return refuse("bad_request", "A group chat has two members or more.") }
+        // Made from a folder's menu, it's made in that folder (#428).
+        let group = args["group"].text
+        if !group.isEmpty && !groups.contains(where: { $0["id"].text == group }) { return refuse("not_found", "There's no folder \(group).") }
         next += 1
         let id = "c_s\(next)"
-        let c: JSON = ["id": JSON(id), "agent": "", "title": JSON(name), "at": JSON(Sample.now()),
-                       "room": ["name": JSON(name), "members": JSON(members), "color": JSON(args["color"].text.trimmingCharacters(in: .whitespaces)), "default": "", "corrections": []]]
+        var room: [String: JSON] = ["name": JSON(name), "members": JSON(members), "color": JSON(args["color"].text.trimmingCharacters(in: .whitespaces)), "default": "", "corrections": []]
+        if !group.isEmpty { room["group"] = JSON(group) }
+        let c: JSON = ["id": JSON(id), "agent": "", "title": JSON(name), "at": JSON(Sample.now()), "room": .object(room)]
         conversations.insert(c, at: 0)
         messages[id] = []
         event("conversation.created", ["conversation": c])

@@ -66,6 +66,19 @@ import Testing
         #expect(m.makeWaiting)
     }
 
+    /// New group chat from a folder's menu makes it in that folder (#428), and the next
+    /// one, from the toolbar, in none.
+    @Test func aFolderMadeOneIsMadeInIt() throws {
+        let m = caughtUp(agents: ["a_1", "a_2", "a_3"])
+        m.startRoomForm(in: "g_1")
+        m.toggleFormMember("a_1")
+        m.toggleFormMember("a_2")
+        let f = try #require(m.makeFormRoom(name: "Money"))
+        #expect(f["args"]["group"] == "g_1")
+        m.startRoomForm()
+        #expect(m.roomForm.group == nil)
+    }
+
     @Test func makeIsOffUntilTheFormIsReady() {
         let m = form()
         m.toggleFormMember("a_1")

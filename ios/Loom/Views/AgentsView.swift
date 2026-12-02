@@ -130,7 +130,7 @@ struct AgentsView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        newItems
+                        newItems()
                     } label: {
                         Label("New", systemImage: "square.and.pencil")
                     }
@@ -289,7 +289,7 @@ struct AgentsView: View {
             FolderCard(name: name, items: model.sideSections.first { $0.part.folder == id }?.items ?? [])
         }
         .contextMenu {
-            newItems
+            newItems(in: id)
             Divider()
             Button("Rename", systemImage: "pencil") {
                 naming = Naming(folder: id, agent: nil, name: name)
@@ -300,10 +300,12 @@ struct AgentsView: View {
         }
     }
 
+    /// New group chat and New folder; from a folder's menu, the group chat is made in
+    /// that folder (#428).
     @ViewBuilder
-    private var newItems: some View {
+    private func newItems(in folder: String? = nil) -> some View {
         Button("New group chat", systemImage: "person.2") {
-            session.model.startRoomForm()
+            session.model.startRoomForm(in: folder)
             newRoom = true
         }
             .disabled(session.model.agents.count < 2)

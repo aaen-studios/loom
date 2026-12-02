@@ -11846,6 +11846,8 @@ impl Model {
         json!({"t": "cmd", "id": id, "name": "acp.list"})
     }
 
+    /// Makes an agent, in the sidebar folder `group` when it was made from that folder's
+    /// menu (#428).
     pub fn new_agent(
         &mut self,
         name: &str,
@@ -11853,6 +11855,7 @@ impl Model {
         instructions: &str,
         color: &str,
         private: bool,
+        group: Option<&str>,
     ) -> Value {
         let id = self.id("app.new_agent");
         let mut args =
@@ -11862,6 +11865,9 @@ impl Model {
         }
         if private {
             args["private"] = json!(true);
+        }
+        if let Some(g) = group.filter(|g| !g.is_empty()) {
+            args["group"] = json!(g);
         }
         json!({"t": "cmd", "id": id, "name": "agent.create", "args": args})
     }
@@ -19623,10 +19629,26 @@ mod tests {
             Some("Two is in Shop.")
         );
         assert!(m.dirty.contains(&List::Agents));
-        let made = m.new_agent("Three", "fake", "", "", true);
+        let made = m.new_agent("Three", "fake", "", "", true, None);
         assert_eq!(made["args"]["private"], true);
-        assert!(m.new_agent("Four", "fake", "", "", false)["args"]
+        assert!(m.new_agent("Four", "fake", "", "", false, None)["args"]
             .get("private")
+            .is_none());
+    }
+
+    /// New agent from a folder's menu makes it in that folder (#428); from anywhere else,
+    /// in none.
+    #[test]
+    fn an_agent_made_from_a_folder_is_made_in_it() {
+        let mut m = Model::new();
+        let f = m.new_agent("Nook", "fake", "", "", false, Some("g_1"));
+        assert_eq!(f["name"], "agent.create");
+        assert_eq!(f["args"]["group"], "g_1");
+        assert!(m.new_agent("Den", "fake", "", "", false, None)["args"]
+            .get("group")
+            .is_none());
+        assert!(m.new_agent("Den", "fake", "", "", false, Some(""))["args"]
+            .get("group")
             .is_none());
     }
 
