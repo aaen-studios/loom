@@ -48,6 +48,28 @@ import Base from '../../layouts/Base.astro';
 		<section class="center" data-view="gone" hidden>
 			<p class="said" data-said></p>
 		</section>
+
+		<section class="admin" data-view="admin" hidden>
+			<div class="bar">
+				<h1>Shop admin</h1>
+				<nav class="tabs" data-tabs>
+					<button type="button" data-tab="queue" class="on">Queue <span class="n" data-count="queue" hidden></span></button>
+					<button type="button" data-tab="reports">Reports <span class="n" data-count="reports" hidden></span></button>
+					<button type="button" data-tab="packages">Packages</button>
+					<button type="button" data-tab="authors">Authors</button>
+					<button type="button" data-tab="log">Log</button>
+				</nav>
+			</div>
+			<div class="split" data-pane="queue">
+				<div class="list" data-list></div>
+				<div class="open" data-open></div>
+			</div>
+			<div class="rows" data-pane="reports" hidden></div>
+			<div class="rows" data-pane="packages" hidden></div>
+			<div class="rows" data-pane="authors" hidden></div>
+			<div class="rows" data-pane="log" hidden></div>
+			<p class="said" data-said hidden></p>
+		</section>
 	</div>
 </Base>
 
@@ -128,6 +150,372 @@ import Base from '../../layouts/Base.astro';
 	}
 	.said.bad {
 		color: var(--bad);
+	}
+</style>
+
+<style is:global>
+	/* The admin area (src/scripts/shop-admin.ts), whose rows the script makes. */
+	.wrap.shop.wide {
+		padding-top: 32px;
+	}
+	.admin {
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		overflow: hidden;
+		background: var(--bg);
+		font-size: 14px;
+		line-height: 1.5;
+	}
+	.admin[hidden],
+	.admin [hidden] {
+		display: none !important;
+	}
+	.admin .bar {
+		min-height: 52px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 0 18px;
+		border-bottom: 1px solid var(--line);
+	}
+	.admin h1 {
+		font-size: 15px;
+		margin: 0;
+	}
+	.admin .tabs {
+		display: flex;
+		gap: 2px;
+		overflow-x: auto;
+	}
+	.admin .tabs button {
+		height: 28px;
+		padding: 0 11px;
+		border: 0;
+		border-radius: 7px;
+		background: none;
+		color: var(--ink-2);
+		font: inherit;
+		font-size: 13px;
+		font-weight: var(--weight-medium);
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		cursor: pointer;
+	}
+	.admin .tabs button:hover {
+		background: var(--hover);
+	}
+	.admin .tabs button.on {
+		background: var(--active);
+		color: var(--ink);
+	}
+	.admin .n {
+		min-width: 18px;
+		height: 18px;
+		padding: 0 5px;
+		border-radius: 9px;
+		background: var(--button);
+		color: var(--button-ink);
+		font-size: 11px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.admin .split {
+		display: flex;
+		min-height: 560px;
+	}
+	.admin .list {
+		width: 240px;
+		flex: none;
+		padding: 6px;
+		border-right: 1px solid var(--line);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.admin .item {
+		display: flex;
+		flex-direction: column;
+		padding: 8px 10px;
+		border: 0;
+		border-radius: 7px;
+		background: none;
+		color: var(--ink);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		min-width: 0;
+	}
+	.admin .item:hover {
+		background: var(--hover);
+	}
+	.admin .item.on {
+		background: var(--active);
+	}
+	.admin .item b {
+		font-weight: var(--weight-medium);
+	}
+	.admin .item span {
+		font-size: 12.5px;
+		white-space: nowrap;
+		color: var(--ink-3);
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.admin .item span.warn {
+		color: var(--warn);
+	}
+	.admin .open {
+		flex: 1;
+		min-width: 0;
+		padding: 16px 18px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.admin .head {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.admin .mark {
+		width: 32px;
+		height: 32px;
+		flex: none;
+		border-radius: 8px;
+		background: var(--button);
+		color: var(--button-ink);
+		font-size: 12px;
+		font-weight: var(--weight-semibold);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.admin .who {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.admin .who b {
+		font-size: 16px;
+		font-weight: var(--weight-semibold);
+	}
+	.admin .who span,
+	.admin .file,
+	.admin .quiet {
+		font-size: 12.5px;
+		color: var(--ink-3);
+	}
+	.admin .actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.admin .btn.small {
+		height: 32px;
+		padding: 0 13px;
+		border-radius: 8px;
+		font-size: 13px;
+	}
+	.admin .bad-text {
+		color: var(--bad);
+	}
+	.admin input {
+		height: 32px;
+		width: 240px;
+		max-width: 100%;
+		padding: 0 11px;
+		border-radius: 8px;
+		border: 1px solid var(--line-strong);
+		background: var(--bg);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+	}
+	.admin .checks-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+	}
+	.admin .checks {
+		flex: 1;
+		min-width: 0;
+	}
+	.admin .chk {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 3px 0;
+		font-size: 13px;
+		white-space: normal;
+	}
+	.admin .chk svg {
+		width: 16px;
+		height: 16px;
+		flex: none;
+		margin-top: 2px;
+	}
+	.admin .chk.ok svg {
+		color: var(--ok);
+	}
+	.admin .chk.warn svg {
+		color: var(--warn);
+	}
+	.admin .preview {
+		width: 260px;
+		flex: none;
+		padding: 10px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		overflow: hidden;
+	}
+	.admin .tools {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.admin .seg {
+		display: inline-flex;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 8px;
+		background: var(--raised);
+	}
+	.admin .seg button {
+		height: 24px;
+		padding: 0 9px;
+		border: 0;
+		border-radius: 6px;
+		background: none;
+		color: var(--ink-2);
+		font: inherit;
+		font-size: 12px;
+		font-weight: var(--weight-medium);
+		cursor: pointer;
+	}
+	.admin .seg button.on {
+		background: var(--picked);
+		color: var(--ink);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	}
+	.admin .files {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.admin .code {
+		padding: 8px 0;
+		border-radius: 8px;
+		background: var(--raised);
+		font: 12px/1.6 var(--mono);
+		overflow-x: auto;
+	}
+	.admin .code div {
+		padding: 0 10px;
+		white-space: pre;
+		min-height: 1.6em;
+	}
+	.admin .code .add {
+		background: color-mix(in srgb, var(--ok) 13%, transparent);
+	}
+	.admin .code .del {
+		background: color-mix(in srgb, var(--bad) 12%, transparent);
+	}
+	.admin .code .gap {
+		color: var(--ink-3);
+	}
+	.admin .picture {
+		max-width: 240px;
+		max-height: 240px;
+		border-radius: 8px;
+		border: 1px solid var(--line);
+		align-self: flex-start;
+	}
+	.admin .row-item {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 10px 18px;
+		border-bottom: 1px solid var(--line);
+	}
+	.admin .row-item .main {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.admin .row-item b {
+		font-weight: var(--weight-medium);
+	}
+	.admin .row-item .main span {
+		font-size: 12.5px;
+		color: var(--ink-3);
+		white-space: normal;
+	}
+	.admin .tag {
+		padding: 1px 7px;
+		border-radius: 6px;
+		background: var(--raised);
+		color: var(--ink-2);
+		font-size: 11.5px;
+	}
+	.admin .empty {
+		padding: 48px 18px;
+		color: var(--ink-3);
+		text-align: center;
+	}
+	.admin > .said {
+		padding: 10px 18px;
+		margin: 0;
+		border-top: 1px solid var(--line);
+	}
+	.admin .said.bad {
+		color: var(--bad);
+	}
+	@media (max-width: 720px) {
+		.admin .bar {
+			flex-direction: column;
+			align-items: flex-start;
+			padding: 10px 14px;
+		}
+		.admin .tabs {
+			max-width: 100%;
+		}
+		.admin .split {
+			flex-direction: column;
+		}
+		.admin .list {
+			width: auto;
+			flex-direction: row;
+			overflow-x: auto;
+			border-right: 0;
+			border-bottom: 1px solid var(--line);
+		}
+		.admin .item {
+			flex: none;
+			max-width: 220px;
+		}
+		.admin .open {
+			padding: 14px;
+		}
+		.admin .head {
+			flex-wrap: wrap;
+		}
+		.admin .checks-row {
+			flex-direction: column;
+		}
+		.admin .preview {
+			width: 100%;
+		}
+		.admin .row-item {
+			flex-wrap: wrap;
+			padding: 10px 14px;
+		}
 	}
 </style>
 
