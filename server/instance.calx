@@ -19095,8 +19095,12 @@ impl Instance {
             }
         }
         if name == "room.create" {
-            let (room, why) = rooms.room_made(args, all, color_ok)
+            // The sidebar folder it's made in, as a folder's New group chat asks (#428).
+            let group = str_at(args.copy(), "group") ?? String()
+            let (made_room, why) = rooms.room_made(args, all, color_ok)
             if why.len() > 0 { return refusal(why) }
+            if group.len() > 0 and try i.store.group(user.copy(), group.copy()) == none { return Answer.Refused(String("not_found"), "There's no folder {group}.") }
+            let room = if group.len() > 0 { merge(made_room, Obj.new().s("group", group).done()) } else { made_room }
             let made = try i.store.add_conversation(user.copy(), String(), str_at(room.copy(), "name") ?? String())
             let id = str_at(made, "id") ?? String()
             try i.store.put_room(user.copy(), id.copy(), try i.at_the_end(user.copy(), room))
@@ -25048,6 +25052,9 @@ impl Instance {
             }
             let (new_shape, drawing, shape_why) = shape_arg(args.copy(), Json.Null)
             if shape_why.len() > 0 { return Answer.Refused(String("bad_request"), shape_why) }
+            // The sidebar folder it's made in, as a folder's New agent asks (#428).
+            let group = str_at(args.copy(), "group") ?? String()
+            if group.len() > 0 and try i.store.group(user.copy(), group.copy()) == none { return Answer.Refused(String("not_found"), "There's no folder {group}.") }
             let id = try i.store.new_id("a")
             // Each new agent takes the next of the eight thread colours, unless it names one.
             let count = (try i.store.agents(user.copy())).len()
@@ -25058,6 +25065,7 @@ impl Instance {
             let servers = if at(args.copy(), "mcp") != Json.Null { names_of(at(args.copy(), "mcp")) } else if private { Json.Array(List<Json>()) } else { try i.servers_for_new(user.copy()) }
             var agent = Obj.new().s("id", id).s("name", str_at(args.copy(), "name") ?? String("Agent")).s("color", color).s("for", for_line).s("acp_agent", program).s("instructions", str_at(args.copy(), "instructions") ?? String()).maybe("folder", str_at(args.copy(), "folder")).j("mcp", servers).maybe("permission", permission).maybe("busy", busy).maybe("backup", backup).b("code_mode", bool_at(args.copy(), "code_mode") ?? true).b("isolated", isolated).b("private", private).j("network", network).i("revision", 1).i("at", now()).done()
             if network == Json.Null { agent = without(agent, "network") }
+            if group.len() > 0 { agent = merge(agent, Obj.new().s("group", group).done()) }
             agent = with_shape(agent, new_shape, drawing)
             // Its computer is on unless it's made with it off (PLAN.md, "Agent computers").
             if bool_at(args.copy(), "computer") == some(false) { agent = merge(agent, Obj.new().b("computer", false).done()) }

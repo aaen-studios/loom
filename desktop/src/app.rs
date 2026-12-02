@@ -11220,18 +11220,23 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// What the sidebar's + New, and a right-click on its empty space or on a folder,
-    /// offer: New group chat, New agent and New folder.
-    fn new_menu(&self, panel: Div, cx: &mut Context<Self>) -> Div {
+    /// offer: New group chat, New agent and New folder. From a folder, the group chat or
+    /// agent is made in it (#428).
+    fn new_menu(&self, panel: Div, folder: Option<String>, cx: &mut Context<Self>) -> Div {
+        let in_room = folder.clone();
         panel
             .child(
                 self.menu_item("ctx-new-room", Ico::Users, "New group chat", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.new_room(window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.new_room(in_room.clone(), window, cx)
+                    })),
             )
             .child(
                 self.menu_item("ctx-new-agent", Ico::Bot, "New agent", false)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.ctx = None;
                         this.open(Screen::NewAgent, cx);
+                        this.make.group = folder.clone();
                         cx.notify();
                     })),
             )
@@ -11469,13 +11474,13 @@ ACTA_KEY=secret:ACTA_KEY",
                         })),
                 );
             }
-            Ctx::Agents => panel = self.new_menu(panel, cx),
+            Ctx::Agents => panel = self.new_menu(panel, None, cx),
             Ctx::Room(room) => panel = self.room_menu(panel, room, cx),
             Ctx::Resend(message, agent) => panel = self.resend_menu(panel, message, agent, cx),
             Ctx::Folder(folder) => {
                 let rename = folder.clone();
                 panel = self
-                    .new_menu(panel, cx)
+                    .new_menu(panel, Some(folder.clone()), cx)
                     .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line))
                     .child(
                         self.menu_item("ctx-rename-folder", Ico::Pencil, "Rename", false)
@@ -13656,9 +13661,14 @@ ACTA_KEY=secret:ACTA_KEY",
         } else {
             typed
         };
-        let f = self
-            .model
-            .new_agent(&name, &program, "", self.make.color(), self.make.private);
+        let f = self.model.new_agent(
+            &name,
+            &program,
+            "",
+            self.make.color(),
+            self.make.private,
+            self.make.group.as_deref(),
+        );
         self.send(f);
         self.make.step = Step::Weaving;
         self.make.started = Some(Instant::now());
@@ -31034,6 +31044,8 @@ struct Making {
     signs_in: bool,
     /// Whether it's made secluded (PLAN.md, "Secluded agents").
     private: bool,
+    /// The sidebar folder whose menu it was made from, which it's made in (#428).
+    group: Option<String>,
 }
 
 impl Making {

@@ -92,6 +92,8 @@ pub struct RoomForm {
     pub making: bool,
     pub members: Vec<String>,
     pub color: String,
+    /// The sidebar folder whose menu it was made from, which it's made in (#428).
+    pub group: Option<String>,
 }
 
 /// What the panel for group chats shows: the form while one is made, never the open
@@ -320,6 +322,7 @@ impl Model {
             making: true,
             members: from.into_iter().collect(),
             color: String::new(),
+            group: None,
         };
     }
 
@@ -432,13 +435,17 @@ impl Model {
 
     /// Makes the group chat in the form, named `name`, once Make is on: never twice for
     /// one click and the next while the first waits. The form stays until it's made, so
-    /// a refusal shows under it.
+    /// a refusal shows under it. Made from a folder's menu, it's made in that folder.
     pub fn make_form_room(&mut self, name: &str) -> Option<Value> {
         if !self.room_panel(name).can_make() {
             return None;
         }
         let (members, color) = (self.room_form.members.clone(), self.room_form.color.clone());
-        Some(self.make_room(name, &members, &color))
+        let mut f = self.make_room(name, &members, &color);
+        if let Some(g) = self.room_form.group.clone().filter(|g| !g.is_empty()) {
+            f["args"]["group"] = json!(g);
+        }
+        Some(f)
     }
 
     /// Makes a group chat. The chat shows it once it's made.
@@ -849,6 +856,25 @@ mod tests {
         assert_eq!(m.open_room.as_deref(), Some("c_12"));
         let p = m.room_panel("Code");
         assert_eq!(p.room.map(|r| r.id), Some("c_12".to_string()));
+        // Made from no folder, it goes in none.
+        assert!(f["args"].get("group").is_none());
+    }
+
+    /// New group chat from a folder's menu makes it in that folder (#428), and the next
+    /// one, from anywhere else, in none.
+    #[test]
+    fn a_group_chat_made_from_a_folder_is_made_in_it() {
+        let mut m = Model::new();
+        with_rooms(&mut m);
+        m.show_room("c_0");
+        m.start_room_form();
+        m.room_form.group = Some("g_1".into());
+        m.toggle_room_member("a_1");
+        m.toggle_room_member("a_3");
+        let f = m.make_form_room("Code").unwrap();
+        assert_eq!(f["args"]["group"], "g_1");
+        m.start_room_form();
+        assert_eq!(m.room_form.group, None);
     }
 
     // LOO-355: the new group chat's settings had no Usage row until they were opened

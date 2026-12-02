@@ -421,7 +421,7 @@ impl Loom {
         let theme = |t: crate::prefs::Theme| move |p: &mut Prefs| p.theme = t;
         match act {
             Act::NewAgent => self.open(Screen::NewAgent, cx),
-            Act::NewRoom => self.new_room(window, cx),
+            Act::NewRoom => self.new_room(None, window, cx),
             Act::WriteMessage => self.write_message(window, cx),
             Act::StopReply => {
                 for f in self.model.cancel() {
