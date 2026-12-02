@@ -85,13 +85,13 @@ struct CameraReview: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.card + 6, style: .continuous))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .accessibilityLabel(taken.isVideo ? "The video taken" : "The photo taken")
                 Toggle("Save to Photos", isOn: $save)
                     .font(Fonts.ui(Tokens.PhoneSize.body))
                     .padding(.horizontal, Tokens.Space.l)
                     .frame(minHeight: 52)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .accessibilityIdentifier("saveToPhotos")
             }
             .padding(.horizontal, Tokens.Space.l)
