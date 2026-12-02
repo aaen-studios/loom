@@ -6,7 +6,9 @@ module server.views
 // `view` block; a view it can't build never reaches an app, and the agent is
 // told why. What's here makes a view's block from show_view's or update_view's
 // arguments; the instance places it, as it places a card.
+import std.bytes
 import std.env.{variable}
+import std.hash.{sha256}
 import std.json.{Json, parse}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
 import shared.weft.tree.{build, build_drawn, build_seen, BOUND_MOST, bindings as weft_bindings}
@@ -268,29 +270,38 @@ pub fn seen(view: Json, filters: Json, sorts: Json, saved: Json) -> Made {
 pub const PICTURES_MOST: usize = 24
 
 // The addresses of the pictures in `view` the instance hasn't fetched yet: each
-// `img` with a `url` and no `file` (docs/weft-ir.md), once each, at most
-// PICTURES_MOST.
+// `img` with an https `url` and no `file` (docs/weft-ir.md), once each, at most
+// PICTURES_MOST. A `data:` one isn't fetched (`data_urls`).
 pub fn picture_urls(view: Json) -> List<String> {
     var out = List<String>()
-    gather_urls(at(view, "tree"), mut out)
+    gather_urls(at(view, "tree"), false, mut out)
     return out
 }
 
-fn gather_urls(j: Json, out: mut List<String>) {
+// The pictures in `view` given as `data:` addresses and not kept yet as the
+// person's files, once each: the instance keeps each as it keeps one it
+// fetched, so every app draws it.
+pub fn data_urls(view: Json) -> List<String> {
+    var out = List<String>()
+    gather_urls(at(view, "tree"), true, mut out)
+    return out
+}
+
+fn gather_urls(j: Json, data: bool, out: mut List<String>) {
     match j {
         Json.Object(m) => {
             if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
                 if let u = str_at(j.copy(), "url") {
-                    if not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
+                    if u.starts_with("data:") == data and not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
                 }
             }
             for (_, v) in m {
-                gather_urls(v.copy(), mut out)
+                gather_urls(v.copy(), data, mut out)
             }
         },
         Json.Array(list) => {
             for v in list {
-                gather_urls(v.copy(), mut out)
+                gather_urls(v.copy(), data, mut out)
             }
         },
         _ => {},
@@ -307,12 +318,28 @@ pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
     return Made { view: merge(view.copy(), Obj.new().j("tree", tree).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }
 }
 
+// `view`, before any app has it, with the pictures `kept` has in place of their
+// addresses, as `pictured` puts them, its rev as it is.
+pub fn with_pictures(view: Json, kept: Map<String, Json>) -> Json {
+    var swapped = false
+    let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
+    if not swapped { return view.copy() }
+    return merge(view.copy(), Obj.new().j("tree", tree).done())
+}
+
+// What a picture by `url` is kept by: its address, or a `data:` one's SHA-256,
+// which is far shorter.
+pub fn picture_key(url: String) -> String {
+    if url.starts_with("data:") { return "data:{bytes.hex(sha256(url.to_bytes()))}" }
+    return url.copy()
+}
+
 fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
     match j {
         Json.Object(m) => {
             if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
                 if let u = str_at(j.copy(), "url") {
-                    if let k = kept.find(u) {
+                    if let k = kept.find(picture_key(u)) {
                         swapped = true
                         return merge(without(j.copy(), "url"), k.copy())
                     }
@@ -631,6 +658,20 @@ fn fetched_pictures_take_their_addresses_place() {
     assert(picture_urls(p.view.copy()).len() == 1)
     // Nothing kept for it: the view as it was.
     assert(int_at(pictured(m.view, Map<String, Json>()).view, "rev") == some(0))
+}
+
+@test
+fn a_data_picture_is_kept_not_fetched() {
+    let data = "data:image/png;base64,iVBORw0KGgo="
+    let m = made(Obj.new().s("source", "<view><img src=\"{data}\" /><img src=\"https://example.org/a.jpg\" /></view>").done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(picture_urls(m.view.copy()) == [String("https://example.org/a.jpg")] and data_urls(m.view.copy()) == [String(data)])
+    var kept = Map<String, Json>()
+    assert(picture_key(String(data)).len() == 69 and picture_key(String("https://example.org/a.jpg")) == "https://example.org/a.jpg")
+    kept.insert(picture_key(String(data)), Obj.new().s("file", String("abc")).i("iw", 8).i("ih", 8).done())
+    // Put in before an app has it, its rev stays.
+    let v = with_pictures(m.view.copy(), kept)
+    assert(int_at(v.copy(), "rev") == some(0) and "{v}".contains("\"file\":\"abc\"") and data_urls(v.copy()).len() == 0 and picture_urls(v).len() == 1)
 }
 
 @test

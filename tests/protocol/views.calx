@@ -8,6 +8,7 @@ module tests.protocol.views
 // there's a browser.
 //
 //     calx tests/protocol/views.calx
+import std.bytes
 import std.fs
 import std.image.{Color, Image, Kind}
 import std.json.{Json}
@@ -38,6 +39,27 @@ fn views_in(m: Json) -> List<Json> {
         }
     }
     return out
+}
+
+// The first img node in a tree, or null.
+fn img_in(j: Json) -> Json {
+    match j {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") == some(String("img")) { return j.copy() }
+            for (_, v) in m {
+                let found = img_in(v.copy())
+                if found != Json.Null { return found }
+            }
+        },
+        Json.Array(xs) => {
+            for x in xs {
+                let found = img_in(x.copy())
+                if found != Json.Null { return found }
+            }
+        },
+        _ => {},
+    }
+    return Json.Null
 }
 
 fn see(passed: bool, what: str, said: String) ! Error {
@@ -138,6 +160,16 @@ fn run(i: Instance) ! Error {
         let mid = shot.get(400, 200)
         try see(got == 200 and shot.width() >= 800 and mid.r > 180 and mid.g < 100 and mid.b < 100, "the view's picture has its picture in it", "{picture}: {shot.width()} × {shot.height()}, rgb({mid.r}, {mid.g}, {mid.b}) in its middle")
     }
+
+    // A picture given as a data: address goes out as the person's file, which
+    // every app draws, and is kept as theirs.
+    let blue = Image.new(40, 20, Kind.Rgb, Color.rgb(30, 60, 230)).encode_png()
+    let inline = "<view id=\"inline\" title=\"Inline\"><img src=\"data:image/png;base64,{bytes.base64(blue.copy())}\" alt=\"Blue\" /></view>"
+    let with_data = views_in(try say(mut app, chat.copy(), "m_10", "/mcp show_view {Obj.new().s("source", inline).done()}"))
+    let img = if with_data.len() == 1 { img_in(at(with_data[0].copy(), "tree")) } else { Json.Null }
+    let file = str_at(img.copy(), "file") ?? String()
+    let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
+    try see(file.len() == 64 and str_at(img.copy(), "url") == none and int_at(img.copy(), "iw") == some(40) and got == 200 and body == blue, "a data: picture goes out as the person's file", "{img}")
 
     let broken = reply_text(try say(mut app, chat.copy(), "m_4", "/mcp show_view {Obj.new().s("source", String("<view><text class=\"text-huge\">Hi</text></view>")).done()}"))
     try see(broken.starts_with("show_view failed: The view wasn't shown.") and broken.contains("text-huge"), "a view that doesn't build is refused, saying what's wrong", broken)
