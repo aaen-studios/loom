@@ -63,10 +63,14 @@ struct B {
     sorts: LinkedMap<String, String>
     // How many tables are built so far, which names each: t0, t1, …
     tables: i64
+    // The installed packages' components, each by its name: the package it's from.
+    owners: LinkedMap<String, String>
+    // What each of those packages can do: {actions, data}, as its weft.toml says.
+    packages: LinkedMap<String, Json>
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0 }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>() }
 }
 
 impl B {
@@ -77,7 +81,22 @@ impl B {
         self.problems.push(if at > 0 { "line {at}: {text}" } else { text.copy() })
     }
 
-    fn uses(mut self, action: String) {
+    // `el` calls `action`. An element of an installed package's component can
+    // only call what its package says it can (docs/weft-spec.md, "Packages").
+    fn uses(mut self, el: Json, action: String) {
+        if let pkg = (el.get(String("_pkg")) ?? Json.Null).as_str() {
+            let caps = found(self.packages.copy(), pkg.copy()) ?? Json.Null
+            var can = false
+            if let Json.Array(xs) = caps.get(String("actions")) ?? Json.Null {
+                for x in xs {
+                    if x.as_str() == some(action.copy()) { can = true }
+                }
+            }
+            if not can {
+                self.problem(el, "{action}: the package {pkg} doesn't say its components can call it, so they can't")
+                return
+            }
+        }
         if not self.actions.contains(action.copy()) { self.actions.push(action.copy()) }
     }
 }
@@ -317,7 +336,7 @@ fn run_style(b: mut B, el: Json, base: Json) -> Json {
         let href = a_str(el.copy(), "href") ?? String()
         if href.starts_with("https://") or href.starts_with("http://") {
             o = set_field(o, "href", Json.Str(href))
-            b.uses(String("open"))
+            b.uses(el.copy(), String("open"))
         } else if href.len() > 0 {
             b.problem(el.copy(), "href=\"{href}\" isn't a web address: a link goes to an https address")
         }
@@ -558,6 +577,16 @@ fn take_data(b: mut B, el: Json) {
         return
     }
     if has(el.copy(), "table") {
+        // An installed package's component binds a table only when its
+        // package says it reads them, and writes one only when it says so.
+        if let pkg = (el.get(String("_pkg")) ?? Json.Null).as_str() {
+            let data = ((found(b.packages.copy(), pkg.copy()) ?? Json.Null).get(String("data")) ?? Json.Null).as_str() ?? String("none")
+            let writes = flag(el.copy(), "write")
+            if data == "none" or (writes and data != "write") {
+                b.problem(el, "<data table>: the package {pkg} doesn't say its components {if writes { "write" } else { "read" }} your person's tables, so they can't")
+                return
+            }
+        }
         // Bound to a shared table: the instance reads it as the view's agent
         // before building, and again as its rows change.
         take_bind(mut b, el, name.copy())
@@ -866,7 +895,7 @@ fn press_of(b: mut B, el: Json) -> Json? {
             return none
         }
     }
-    b.uses(action.copy())
+    b.uses(el.copy(), action.copy())
     var press = Obj.new().s("action", action).j("value", value)
     if let c = a_str(el, "confirm") { press = press.s("confirm", c) }
     return some(press.done())
@@ -1091,7 +1120,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             if form == Json.Null {
                 let action = a_str(el.copy(), "action") ?? String("reply")
                 if action != "reply" and action != "agent" { b.problem(el.copy(), "a form's action is reply or agent, not \"{action}\"") }
-                b.uses(action.copy())
+                b.uses(el.copy(), action.copy())
                 form = Obj.new().s("action", action).done()
             }
             built = node("box", s2).j("form", form).j("c", Json.Array(kids2)).done()
@@ -1395,7 +1424,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     }
     if name == "a" and has(el.copy(), "href") and built.get(String("press")) == none and boxy(el.copy()) {
         let href = a_str(el.copy(), "href") ?? String()
-        b.uses(String("open"))
+        b.uses(el.copy(), String("open"))
         built = set_field(built, "press", Obj.new().s("action", String("open")).s("value", href).done())
     }
     if let tip = a_str(el.copy(), "title") {
@@ -2060,7 +2089,11 @@ fn interpolate(text: String, env: Json) -> String {
 
 // A component's body with `env`'s props put in: `{…}` in text and attributes,
 // `if`, `each` and `slot`.
-fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
+// A component's element with its props put in. `mark` is the installed
+// package the component is from, or that the use of it is in, which each of
+// its elements carries as `_pkg` for `uses` and `take_data` to hold it to; what
+// a slot is given keeps its own.
+fn substitute(node_: Json, env: Json, slots: Json, mark: String) -> List<Json> {
     if let t = (node_.get(String("text")) ?? Json.Null).as_str() {
         return [set_field(node_.copy(), "text", Json.Str(interpolate(t, env)))]
     }
@@ -2068,7 +2101,9 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
     if name == "slot" {
         let slot_name = a_str(node_.copy(), "name") ?? String()
         if let Json.Array(given) = slots.get(slot_name) ?? Json.Null { return given }
-        return kids_of(node_)
+        var fallback = List<Json>()
+        for k in kids_of(node_) { fallback.push(marked_by(k, mark.copy())) }
+        return fallback
     }
     let a = attrs(node_.copy())
     if let each = (a.get(String("each")) ?? Json.Null).as_str() {
@@ -2102,7 +2137,7 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
             e.insert(named.copy(), it)
             if place.len() > 0 { e.insert(place.copy(), Json.Int(i64.saturate(f64.nearest(i)))) }
             let one = set_field(node_.copy(), "a", without_key(without_key(a.copy(), "each"), "as"))
-            for n in substitute(one, Json.Object(e), slots.copy()) {
+            for n in substitute(one, Json.Object(e), slots.copy(), mark.copy()) {
                 out.push(n.copy())
             }
         }
@@ -2126,11 +2161,21 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
     }
     var kids = List<Json>()
     for k in kids_of(node_.copy()) {
-        for n in substitute(k, env.copy(), slots.copy()) {
+        for n in substitute(k, env.copy(), slots.copy(), mark.copy()) {
             kids.push(n.copy())
         }
     }
-    return [set_field(set_field(node_, "a", Json.Object(new_attrs)), "k", Json.Array(kids))]
+    let done = set_field(set_field(node_, "a", Json.Object(new_attrs)), "k", Json.Array(kids))
+    if mark.len() > 0 { return [set_field(done, "_pkg", Json.Str(mark.copy()))] }
+    return [done]
+}
+
+// An element and everything in it marked as from the installed package `mark`.
+fn marked_by(el: Json, mark: String) -> Json {
+    if mark.len() == 0 or el.get(String("el")) == none { return el.copy() }
+    var kids = List<Json>()
+    for k in kids_of(el.copy()) { kids.push(marked_by(k, mark.copy())) }
+    return set_field(set_field(el.copy(), "k", Json.Array(kids)), "_pkg", Json.Str(mark.copy()))
 }
 
 // JSON in a component's attribute with its props put in: `{…}` in its words
@@ -2322,9 +2367,13 @@ fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     for (k, v) in named {
         slots.insert(k.copy(), Json.Array(v.copy()))
     }
+    // An installed package's component, or one used inside one, is held to
+    // that package's capabilities.
+    var mark = if let owner = b.owners.find(name.copy()) { owner.copy() } else { String() }
+    if mark.len() == 0 { mark = (el.get(String("_pkg")) ?? Json.Null).as_str() ?? String() }
     var body = List<Json>()
     for k in kids_of(def.copy()) {
-        for n in substitute(k, Json.Object(env.copy()), Json.Object(slots.copy())) {
+        for n in substitute(k, Json.Object(env.copy()), Json.Object(slots.copy()), mark.copy()) {
             body.push(n.copy())
         }
     }
@@ -2353,6 +2402,25 @@ fn gather_components(b: mut B, el: Json) {
                 continue
             }
             b.components.insert(name, k.copy())
+        }
+    }
+}
+
+// The person's saved components and installed packages', each name's source,
+// or {source, package, actions, data} for one from an installed package
+// (shared/weft/package.calx, `sources`), which records what that package can do.
+fn gather_saved(b: mut B, saved: Json) {
+    let Json.Object(m) = saved else return
+    for (name, entry) in m {
+        if let s = entry.as_str() {
+            gather_components(mut b, parse(s).root)
+            continue
+        }
+        let src = (entry.get(String("source")) ?? Json.Null).as_str() else continue
+        gather_components(mut b, parse(src).root)
+        if let pkg = (entry.get(String("package")) ?? Json.Null).as_str() {
+            b.owners.insert(name.copy(), pkg.copy())
+            b.packages.insert(pkg, Obj.new().j("actions", entry.get(String("actions")) ?? Json.Array(List<Json>())).j("data", entry.get(String("data")) ?? Json.Str(String("none"))).done())
         }
     }
 }
@@ -2526,17 +2594,19 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     var b = fresh(problems, logic)
     // Templates first, then the person's saved components, then the view's own.
     gather_components(mut b, parse(String(templates.SOURCE)).root)
-    if let Json.Object(m) = saved {
-        for (_, src) in m {
-            if let s = src.as_str() { gather_components(mut b, parse(s).root) }
-        }
-    }
+    gather_saved(mut b, saved)
     if let Json.Object(m) = data {
         for (k, v) in m {
             b.data.insert(k.copy(), v.copy())
         }
     }
     gather_components(mut b, root_el.copy())
+    // A component the view defines is its own, whatever an installed package has.
+    for k in kids_of(root_el.copy()) {
+        if name_of(k.copy()) == "component" {
+            if let n = a_str(k, "name") { _ = b.owners.remove(n) }
+        }
+    }
     // The data as its filters leave it, before anything shows it. What logic
     // draws is filtered by its own script.
     if not logic {
@@ -2867,4 +2937,30 @@ fn a_label_with_something_after_its_field_is_a_row() {
 
 fn at_path(tree: Json, p: str) -> Json {
     return tree.pointer(String(p)) ?? Json.Null
+}
+
+@test
+fn an_installed_packages_components_do_only_what_it_says() {
+    // Pill, from a package that can only draw; Ask, from one that can reply.
+    let pill = Obj.new().s("source", String(#"<component name="Pill" props="x"><button action="reply" value="{x}">{x}</button></component>"#)).s("package", String("acme/pills")).j("actions", Json.Array(List<Json>())).s("data", String("none")).done()
+    let ask = Obj.new().s("source", String(#"<component name="Ask" props="x"><col><button action="reply" value="{x}">{x}</button><slot /></col></component>"#)).s("package", String("acme/ask")).j("actions", Json.Array([Json.Str(String("reply"))])).s("data", String("none")).done()
+    let bind = Obj.new().s("source", String(#"<component name="Feed"><data name="t" table="tasks" /><text>x</text></component>"#)).s("package", String("acme/feed")).j("actions", Json.Array(List<Json>())).s("data", String("none")).done()
+    let saved = Obj.new().j("Pill", pill).j("Ask", ask).j("Feed", bind).done()
+    let barred = build(String(#"<view actions="reply"><Pill x="Yes" /></view>"#), saved.copy(), Json.Null)
+    assert(barred.problems.any(|p| p.contains("acme/pills doesn't say")), "{barred.problems}")
+    let fine = build(String(#"<view actions="reply"><Ask x="Yes" /></view>"#), saved.copy(), Json.Null)
+    assert(fine.problems.len() == 0, "{fine.problems}")
+    // What a view puts in a slot is the view's own, held to its actions alone.
+    let slotted = build(String(#"<view actions="reply agent"><Ask x="Yes"><button action="agent" value="go">Go</button></Ask></view>"#), saved.copy(), Json.Null)
+    assert(slotted.problems.len() == 0, "{slotted.problems}")
+    // A template used in a package's component is held to the package too.
+    let tmpl = Obj.new().s("source", String(#"<component name="Send"><FormCard title="t" fields={[]} action="agent" /></component>"#)).s("package", String("acme/send")).j("actions", Json.Array(List<Json>())).s("data", String("none")).done()
+    let via = build(String(#"<view actions="agent"><Send /></view>"#), Obj.new().j("Send", tmpl).done(), Json.Null)
+    assert(via.problems.any(|p| p.contains("acme/send")), "{via.problems}")
+    // Binding a table needs data read.
+    let feed = build(String(#"<view><Feed /></view>"#), saved.copy(), Json.Null)
+    assert(feed.problems.any(|p| p.contains("acme/feed")), "{feed.problems}")
+    // A component the view defines itself wins, and is the view's.
+    let mine = build(String(#"<view actions="reply"><component name="Pill" props="x"><button action="reply" value="{x}">{x}</button></component><Pill x="Yes" /></view>"#), saved, Json.Null)
+    assert(mine.problems.len() == 0, "{mine.problems}")
 }
