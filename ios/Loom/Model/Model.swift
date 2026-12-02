@@ -3820,8 +3820,10 @@ final class Model {
         ["t": "cmd", "id": JSON(id("app.hide_agent")), "name": "agent.hide", "args": ["agent": JSON(agent), "hidden": JSON(hidden)]]
     }
 
-    /// What an agent made secluded loses, as Make secluded says before it does (LOO-462).
-    static let privateLoses = "It starts fresh, in a sandbox of its own: only its own folder and the internet. It loses your profile, skills, devices and connections, the shared notes, folder and tables, and messages with your other agents."
+    /// How an agent made secluded starts, under Make secluded in the long press (LOO-494),
+    /// and what it loses, as Make secluded says before it does (LOO-462).
+    static let privateStarts = "It starts fresh, in a sandbox of its own: only its own folder and the internet."
+    static let privateLoses = privateStarts + " It loses your profile, skills, devices and connections, the shared notes, folder and tables, and messages with your other agents."
 
     /// Why an agent can't be made secluded on this instance (LOO-462).
     static let privateNotHere = "This computer can't keep an agent to its own folder yet."

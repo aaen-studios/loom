@@ -321,13 +321,17 @@ struct AgentsView: View {
     private func agentMenu(_ agent: Agent) -> some View {
         let model = session.model
         folderMenu(agent.id)
-        if agent.isPrivate || model.canPrivate {
-            Button(agent.isPrivate ? "Make normal" : "Make secluded", systemImage: agent.isPrivate ? "lock.open" : "lock") {
-                if agent.isPrivate {
-                    session.send(model.makePrivate(agent.id, false))
-                } else {
-                    makingPrivate = agent
-                }
+        if agent.isPrivate {
+            Button("Make normal", systemImage: "lock.open") {
+                session.send(model.makePrivate(agent.id, false))
+            }
+        } else if model.canPrivate {
+            // How it starts, under its name, so it reads as the whole agent's (LOO-494).
+            Button {
+                makingPrivate = agent
+            } label: {
+                Label("Make secluded", systemImage: "lock")
+                Text(Model.privateStarts)
             }
         } else {
             Button {} label: {
