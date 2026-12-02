@@ -7,8 +7,9 @@ module tests.protocol.views_export
 // picture or words to the device that pressed with act("copy") (view.copy),
 // and opens an address there with act("open") (view.open), each only from a
 // press. What's drawn needs the instance's browser, and a script Deno: without
-// one, that part is skipped, and it says so. A drawing of pixels alone, made
-// exactly without the browser, is checked byte for byte in server/exports.calx.
+// one, that part is skipped, and it says so. A drawing of pixels alone is made
+// exactly without the browser, so it's checked here always, and byte for byte
+// in server/exports.calx.
 //
 //     calx tests/protocol/views_export.calx
 import std.fs
@@ -24,6 +25,9 @@ const LONG: u32 = 600000
 
 // Two squares, red and blue, 200 × 100 on the page.
 const MOSAIC: str = ##"<view id="mosaic" title="Mosaic" width="fit"><col class="gap-2 p-4"><text class="text-lg font-semibold">Mosaic</text><svg id="art" viewBox="0 0 40 20" class="w-[200px] h-[100px]"><rect x="0" y="0" width="20" height="20" fill="#e11d48" /><rect x="20" y="0" width="20" height="20" fill="#0ea5e9" /></svg></col></view>"##
+
+// Pixel art: three cells by two, red, blue and clear.
+const GRID: str = ##"<view id="grid" title="Grid"><canvas id="cells" viewBox="0 0 30 20" draw={[{"op": "pixels", "x": 0, "y": 0, "w": 30, "h": 20, "cols": 3, "rows": 2, "palette": ["#ff0000", "#0000ff"], "cells": "01.10."}]} /></view>"##
 
 const PAINTER: str = ##"
 <view id="painter" title="Painter" actions="export copy open"><script>
@@ -166,6 +170,17 @@ fn run(i: Instance) ! Error {
     try see(str_at(at(html_node.copy(), "error"), "code") == some(String("bad_request")), "an html export is of the whole view", "{html_node}")
     let gone = try app.cmd("q_5", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("other")).done())
     try see(str_at(at(gone.copy(), "error"), "code") == some(String("not_found")), "view.export of a view that isn't in the message is not_found", "{gone}")
+
+    // --- Pixels exactly, made here without the browser ---
+    let shown_grid = try say(mut app, chat.copy(), "m_g", "/mcp show_view {Obj.new().s("source", String(GRID)).done()}")
+    let grid_message = str_at(shown_grid, "id") ?? String()
+    let grid = try app.cmd("q_g", "view.export", Obj.new().s("message", grid_message).s("view", String("grid")).s("node", String("cells")).i("scale", 4).done())
+    let cells = at(grid.copy(), "value")
+    let drawn = try Image.decode(try file_of(i.copy(), str_at(cells.copy(), "file") ?? String()))
+    let red = drawn.get(1, 1)
+    let blue = drawn.get(5, 1)
+    let clear = drawn.get(9, 1)
+    try see(int_at(cells.copy(), "width") == some(12) and int_at(cells, "height") == some(8) and drawn.width() == 12 and drawn.height() == 8 and red.r == 255 and red.b == 0 and red.a == 255 and blue.b == 255 and blue.r == 0 and clear.a == 0, "a drawing of pixels alone is made exactly, each cell scale pixels square, a clear cell clear", "{grid}")
 
     // --- export_view: the whole view as a PNG, in the reply ---
     let exported = try say(mut app, chat.copy(), "m_5", "/mcp export_view {Obj.new().s("id", String("mosaic")).done()}")
