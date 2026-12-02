@@ -157,15 +157,15 @@ final class ChatUITests: XCTestCase {
 
     // MARK: A chat opened the first time (LOO-551)
 
-    /// Opens `agent`'s chat from the list, as one the core hasn't fetched yet
-    /// (`-uncached`): its messages come a moment after it slid in, and show at once, at
-    /// their end, with no scroll.
+    /// Opens `agent`'s chat from the list, as a long one the core hasn't fetched yet
+    /// (`-uncached`, `-longChats`): its messages come a moment after it slid in, and show
+    /// at once, at their end, with no scroll.
     private func openUncached(_ agent: String, last: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sample", "-uncached"]
+        app.launchArguments = ["-sample", "-uncached", "-longChats"]
         app.launch()
-        let row = app.buttons[agent].firstMatch
+        let row = app.staticTexts[agent].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20), "the agents list")
         row.tap()
         XCTAssertTrue(smiley(app).waitForExistence(timeout: 10), "the chat's composer")

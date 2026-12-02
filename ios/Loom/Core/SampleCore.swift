@@ -94,6 +94,21 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             runs = []
             approvals = []
         }
+        // `-longChats` puts 150 older messages before each chat's own, as a page the core
+        // gives of a long chat.
+        if args.contains("-longChats") {
+            for c in conversations {
+                let id = c["id"].text, agent = c["agent"].text
+                guard !agent.isEmpty, let first = messages[id]?.first?["at"].int else { continue }
+                messages[id] = (0..<150).map { n -> JSON in
+                    let at = JSON(first - (150 - n) * 60_000)
+                    let text = JSON(n % 2 == 0 ? "Older question \(n / 2 + 1) about the plan for this week, and what's left of it?" : "An older answer, number \(n / 2 + 1). It runs over a few lines on a phone, as most replies do, so the chat is tall before its newest messages.")
+                    return n % 2 == 0
+                        ? ["id": JSON("msg_old_\(id)_\(n)"), "conversation": JSON(id), "role": "person", "from": "d_4", "at": at, "blocks": [["kind": "text", "text": text]]]
+                        : ["id": JSON("msg_old_\(id)_\(n)"), "conversation": JSON(id), "role": "agent", "agent": JSON(agent), "at": at, "blocks": [["kind": "text", "text": text]]]
+                } + (messages[id] ?? [])
+            }
+        }
         queue.async { [self] in
             if self.signedIn {
                 connect()
