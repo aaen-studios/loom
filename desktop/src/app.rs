@@ -14700,7 +14700,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 picks.push(self.field(&o.name, row));
             }
             let default_mode = match self.model.defaults.permission.as_str() {
-                "" => "ask".to_string(),
+                "" => "auto".to_string(),
                 m => m.to_string(),
             };
             let agent_id = a.id.clone();

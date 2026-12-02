@@ -373,7 +373,7 @@ impl Defaults {
             brain: s(d, "brain"),
             backup: s(d, "backup"),
             config,
-            permission: or(s(d, "permission"), "ask"),
+            permission: or(s(d, "permission"), "auto"),
             instructions: s(d, "instructions"),
             busy: or(s(d, "busy"), "steer"),
             router_brain: s(d, "router_brain"),
@@ -465,8 +465,8 @@ impl WhatIf {
 pub fn mode_name(mode: &str) -> &'static str {
     match mode {
         "allow" => "Doesn't ask",
-        "auto" => "Asks when it's risky",
-        "ask" | "" => "Asks first",
+        "auto" | "" => "Asks when it's risky",
+        "ask" => "Asks first",
         _ => "Allows some kinds",
     }
 }
@@ -17716,7 +17716,7 @@ mod tests {
         m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {"config": {"claude": {"model": "haiku"}}}}));
         m.take(&agents);
         assert_eq!(m.agent("a_1").unwrap().followed("model"), "opus");
-        assert_eq!(m.agent("a_1").unwrap().mode(), "ask");
+        assert_eq!(m.agent("a_1").unwrap().mode(), "auto");
         // Null sends a field back to following the default.
         let f = m.set_permission("a_2", None).unwrap();
         assert!(f["args"]["permission"].is_null());

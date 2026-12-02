@@ -9,7 +9,8 @@ module server.defaults
 //   usage or doesn't start, for an agent with no `backup` of its own;
 // - `config`: per program, the options its agents start each session on, such
 //   as `{"claude": {"model": "opus", "effort": "high"}}`;
-// - `permission`: the permission mode of an agent with none of its own;
+// - `permission`: the permission mode of an agent with none of its own, `auto`
+//   (asks when it's risky) until the person picks another;
 // - `instructions`: what every agent is told, beside the person's profile;
 // - `busy`: what a message to an agent that's still answering does, `queue`
 //   (it waits its turn) or `steer` (the turn stops for it).
@@ -29,7 +30,7 @@ const FIELDS: str = "brain backup config permission instructions busy router_bra
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("ask")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -108,7 +109,7 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
     }
     if has(args.copy(), "permission") {
         let v = at(args.copy(), "permission")
-        let mode = text_or(v, "ask") else fail "permission is ask, auto, allow, or a list of kinds."
+        let mode = text_or(v, "auto") else fail "permission is ask, auto, allow, or a list of kinds."
         if not is_mode(mode.copy()) { fail "permission is ask, auto, allow, or a list of kinds such as read,search,edit, not {mode}." }
         o.m.insert(String("permission"), Json.Str(mode))
     }
@@ -177,7 +178,7 @@ pub fn mode_of(agent: Json, defaults: Json) -> String {
         if mode.len() > 0 { return mode }
     }
     let d = str_at(defaults, "permission") ?? String()
-    return if d.len() > 0 { d } else { String("ask") }
+    return if d.len() > 0 { d } else { String("auto") }
 }
 
 // What a message to the agent does while it's answering: its own `busy`, or the default's.
@@ -212,13 +213,13 @@ pub fn told(defaults: Json) -> String {
 }
 
 @test
-fn blank_defaults_ask_and_steer() {
+fn blank_defaults_ask_when_risky_and_steer() {
     let b = blank()
-    assert(str_at(b.copy(), "permission") == some(String("ask")))
+    assert(str_at(b.copy(), "permission") == some(String("auto")))
     assert(str_at(b.copy(), "busy") == some(String("steer")))
     let f = filled(Obj.new().s("busy", String("queue")).i("permission", 3).done())
     assert(str_at(f.copy(), "busy") == some(String("queue")))
-    assert(str_at(f.copy(), "permission") == some(String("ask")))
+    assert(str_at(f.copy(), "permission") == some(String("auto")))
     assert(str_at(f, "instructions") == some(String()))
 }
 
@@ -245,7 +246,7 @@ fn putting_changes_only_what_it_names() {
     assert(str_at(apply(backed, Obj.new().j("backup", Json.Null).done())!, "backup") == some(String()))
     let third = apply(second, Obj.new().j("config", Obj.new().j("claude", Obj.new().s("model", String()).done()).done()).j("permission", Json.Null).done())!
     assert("{at(third.copy(), "config")}" == "\{\}")
-    assert(str_at(third, "permission") == some(String("ask")))
+    assert(str_at(third, "permission") == some(String("auto")))
     assert(refused(Obj.new().s("permission", String("sometimes")).done()))
     assert(refused(Obj.new().s("busy", String("drop")).done()))
     var long = String()
@@ -267,7 +268,7 @@ fn an_agent_follows_what_it_hasnt_set() {
     let codex = Obj.new().s("acp_agent", String("codex")).done()
     assert("{config_of(codex.copy(), d.copy())}" == "\{\}")
     assert(busy_of(Obj.new().done(), blank()) == "steer")
-    assert(mode_of(codex, blank()) == "ask")
+    assert(mode_of(codex, blank()) == "auto")
 }
 
 @test

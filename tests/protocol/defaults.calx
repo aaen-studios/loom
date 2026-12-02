@@ -90,7 +90,7 @@ fn run(i: Instance) ! Error {
 
     // --- Before any are put ---
     let blank = at(at(try app.cmd("q_1", "defaults.get", Obj.new().done()), "value"), "defaults")
-    try check(str_at(blank.copy(), "permission") == some(String("ask")) and str_at(blank.copy(), "busy") == some(String("steer")) and str_at(blank, "brain") == some(String()), "the defaults start asking and steering, with no brain")
+    try check(str_at(blank.copy(), "permission") == some(String("auto")) and str_at(blank.copy(), "busy") == some(String("steer")) and str_at(blank, "brain") == some(String()), "the defaults start asking when it's risky and steering, with no brain")
     let nameless = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Nowhere")).s("instructions", String("Hi.")).done())
     try check(str_at(at(nameless, "error"), "code") == some(String("bad_request")), "an agent with no program and no default brain is refused")
 

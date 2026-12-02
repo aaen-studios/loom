@@ -625,7 +625,7 @@ The person's defaults are what every agent of theirs follows, live, unless it se
 - `brain`: the program `agent.create` uses when it names none. An agent that's made keeps its program.
 - `backup`: the program an agent's turns move to when its own runs out of usage or doesn't start, for an agent with no `backup` of its own ([A backup brain](#a-backup-brain)). `""` is none.
 - `config`: per program, the options its agents' sessions are set to, by id. An agent's own `config` wins, option by option. A default its program doesn't offer is passed over, so the session stays on what the program starts on.
-- `permission`: the mode of an agent with no `permission` of its own. Loom's own risky tools ask whatever it is.
+- `permission`: the mode of an agent with no `permission` of its own, `auto` until the person picks another (`null` is `auto`). Loom's own risky tools ask whatever it is.
 - `instructions`: told to every agent, beside the person's profile ([How ACP maps onto loom](#how-acp-maps-onto-loom)).
 - `busy`: what a `send` to an agent that's answering does, `steer`, the default, or `queue` (it waits, [The queue](#the-queue)). An agent's own `busy` wins.
 - `router_brain` and `router_model`: the program and the model the group chats' router runs on ([Group chats](#group-chats)). `""` for the program is the one loom picks, and for the model `haiku`.
