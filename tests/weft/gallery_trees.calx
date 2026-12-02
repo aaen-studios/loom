@@ -2,8 +2,8 @@ module tests.weft.gallery_trees
 
 // Shows every view in the gallery on an instance with Weft on, as an agent's
 // show_view does, and writes the views as the instance sent them, each its
-// resolved tree, logic views drawn by their Worker and the live one with its
-// table's rows, to one JSON list. The iPhone app's sample core draws them
+// resolved tree, logic views drawn by their Worker and the live ones with
+// their tables' rows, to one JSON list. The iPhone app's sample core draws them
 // (ios/Loom/Core/SampleViews.json), for previews, screenshots and UI tests.
 //
 //     calx tests/weft/gallery_trees.calx ios/Loom/Core/SampleViews.json
@@ -20,6 +20,10 @@ const GALLERY: str = "design/weft/gallery"
 // The first view with logic waits while the instance fetches Deno.
 const LONG: u32 = 600000
 
+// The rows of the tables the gallery's live views bind: live's orders,
+// dashboard's sales and kanban's trip_tasks.
+const TASKS: str = #"{"table":"trip_tasks","rows":[{"task":"Book the cabin","who":"Elliot","state":"done"},{"task":"Rent a car","who":"Ola","state":"doing"},{"task":"Buy firewood","who":"Ola","state":"todo"},{"task":"Plan the hike","who":"Kari","state":"todo"}]}"#
+const SALES: str = #"{"table":"sales","rows":[{"day":"2026-11-23","region":"EU","channel":"Web","total":41200,"refund":0},{"day":"2026-11-23","region":"US","channel":"Shop","total":28800,"refund":1200},{"day":"2026-11-24","region":"EU","channel":"Web","total":43900,"refund":0},{"day":"2026-11-24","region":"US","channel":"Web","total":30100,"refund":900},{"day":"2026-11-25","region":"EU","channel":"Shop","total":29800,"refund":0},{"day":"2026-11-25","region":"US","channel":"Web","total":23500,"refund":2800},{"day":"2026-11-26","region":"EU","channel":"Web","total":47100,"refund":0},{"day":"2026-11-26","region":"US","channel":"Shop","total":31900,"refund":0},{"day":"2026-11-27","region":"EU","channel":"Web","total":45600,"refund":600},{"day":"2026-11-27","region":"US","channel":"Web","total":36200,"refund":0}]}"#
 const ROWS: str = #"{"table":"orders","rows":[{"day":"2026-11-24","customer":"Fjellro","region":"EU","total":420,"status":"packed"},{"day":"2026-11-25","customer":"Acme","region":"US","total":990,"status":"packed"},{"day":"2026-11-26","customer":"Nord","region":"EU","total":120,"status":"new"},{"day":"2026-11-27","customer":"Brisk","region":"US","total":640,"status":"shipped"},{"day":"2026-11-28","customer":"Halden","region":"EU","total":310,"status":"new"},{"day":"2026-11-29","customer":"Vega","region":"US","total":780,"status":"shipped"}]}"#
 
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
@@ -52,6 +56,10 @@ fn run(i: Instance, out: String) ! Error {
     let chat = str_at(at(c, "value"), "conversation") ?? String()
     _ = try say(mut app, chat.copy(), String("t_1"), String(#"/mcp create_table {"table":"orders","description":"Orders: day, customer, region, total, status."}"#))
     _ = try say(mut app, chat.copy(), String("t_2"), "/mcp write_rows {ROWS}")
+    _ = try say(mut app, chat.copy(), String("t_3"), String(#"/mcp create_table {"table":"sales","description":"Sales: day, region, channel, total, refund."}"#))
+    _ = try say(mut app, chat.copy(), String("t_4"), "/mcp write_rows {SALES}")
+    _ = try say(mut app, chat.copy(), String("t_5"), String(#"/mcp create_table {"table":"trip_tasks","description":"A trip's tasks: task, who, state."}"#))
+    _ = try say(mut app, chat.copy(), String("t_6"), "/mcp write_rows {TASKS}")
     var names = List<String>()
     for name in try fs.list(GALLERY) {
         if name.ends_with(".weft") { names.push(name.copy()) }

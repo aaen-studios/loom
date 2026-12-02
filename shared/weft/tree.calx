@@ -1973,7 +1973,10 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
             for w in words.split_whitespace() { ws.push(Json.Str(w.copy())) }
             list = Json.Array(ws)
         }
-        let named = (a.get(String("as")) ?? Json.Null).as_str() ?? String("item")
+        // `as="option"` names the item, and `as="option i"` its place too, from 0.
+        let as_words = ((a.get(String("as")) ?? Json.Null).as_str() ?? String()).split_whitespace()
+        let named = if as_words.len() > 0 { as_words[0].copy() } else { String("item") }
+        let place = if as_words.len() > 1 { as_words[1].copy() } else { String() }
         var out = List<Json>()
         let Json.Array(items) = list else return out
         let count = items.len()
@@ -1991,6 +1994,7 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
                 it = set_field(it, "last", Json.Bool(i + 1 == count))
             }
             e.insert(named.copy(), it)
+            if place.len() > 0 { e.insert(place.copy(), Json.Int(i64.saturate(f64.nearest(i)))) }
             let one = set_field(node_.copy(), "a", without_key(without_key(a.copy(), "each"), "as"))
             for n in substitute(one, Json.Object(e), slots.copy()) {
                 out.push(n.copy())
@@ -2675,4 +2679,45 @@ fn a_components_expressions_reach_far() {
     let src = String(#"<view><component name="Tags" props="words"><row><badge each="words" as="w">{w}</badge></row></component><Tags words="one two three" /></view>"#)
     let b = build(src, Json.Null, Json.Null)
     assert(b.problems.len() == 0 and "{b.view}".contains("three"), "{b.problems}")
+    // `as` with a second name gives the item's place, from 0.
+    let placed = build(String(#"<view><component name="Nth" props="words"><row><text each="words" as="w i">{i}:{w}</text></row></component><Nth words="a b" /></view>"#), Json.Null, Json.Null)
+    assert(placed.problems.len() == 0 and "{placed.view}".contains("0:a") and "{placed.view}".contains("1:b"), "{placed.view}")
+}
+
+@test
+fn a_compare_marks_each_rows_best() {
+    // Each row's best by name, from `best` or the row's own; a row with none has none.
+    let src = String(#"<view><Compare options={["Fjellro", "Myrkdalen", "Bordalen"]} best={["Myrkdalen", ""]} rows={[{"label": "Price", "values": ["8 400 kr", "6 900 kr", "9 750 kr"]}, {"label": "Sauna", "values": ["Yes", "No", "Yes"]}, {"label": "Sleeps", "values": [6, 4, 8], "best": "Bordalen"}]} /></view>"#)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    var marked = List<String>()
+    var cells = List<Json>()
+    gather_cells(b.view.get(String("tree")) ?? Json.Null, mut cells)
+    for c in cells {
+        if c.pointer(String("/s/fg")) == some(Json.Str(String("@ok"))) { marked.push(words_of(c.pointer(String("/c/0/runs/0/text")) ?? Json.Null)) }
+    }
+    assert(marked == [String("6 900 kr"), String("8")], "{marked}")
+}
+
+// The table cells under `j`, in order.
+fn gather_cells(j: Json, out: mut List<Json>) {
+    match j {
+        Json.Object(m) => {
+            if let Json.Array(cs) = j.get(String("cells")) ?? Json.Null {
+                for c in cs {
+                    out.push(c.copy())
+                }
+                return
+            }
+            for (_, v) in m {
+                gather_cells(v.copy(), mut out)
+            }
+        },
+        Json.Array(xs) => {
+            for x in xs {
+                gather_cells(x.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
 }

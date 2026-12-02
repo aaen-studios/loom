@@ -1,16 +1,5 @@
 <view title="Sales" actions="agent">
-  <data name="sales" rows={[
-    {"day": "2026-11-23", "region": "EU", "channel": "Web", "total": 41200, "refund": 0},
-    {"day": "2026-11-23", "region": "US", "channel": "Shop", "total": 28800, "refund": 1200},
-    {"day": "2026-11-24", "region": "EU", "channel": "Web", "total": 43900, "refund": 0},
-    {"day": "2026-11-24", "region": "US", "channel": "Web", "total": 30100, "refund": 900},
-    {"day": "2026-11-25", "region": "EU", "channel": "Shop", "total": 29800, "refund": 0},
-    {"day": "2026-11-25", "region": "US", "channel": "Web", "total": 23500, "refund": 2800},
-    {"day": "2026-11-26", "region": "EU", "channel": "Web", "total": 47100, "refund": 0},
-    {"day": "2026-11-26", "region": "US", "channel": "Shop", "total": 31900, "refund": 0},
-    {"day": "2026-11-27", "region": "EU", "channel": "Web", "total": 45600, "refund": 600},
-    {"day": "2026-11-27", "region": "US", "channel": "Web", "total": 36200, "refund": 0}
-  ]} />
+  <data name="sales" table="sales" order="day" limit="2000" />
   <col class="gap-4">
     <row class="items-center gap-3 flex-wrap">
       <h2>Sales</h2><spacer />
@@ -27,7 +16,7 @@
       <chart class="md:col-span-2 h-56" type="area" data="sales" x="day" y="total" series="region" stacked format="compact" />
       <chart class="h-56" type="donut" data="sales" label="channel" value="total" />
     </grid>
-    <table data="sales" columns="day region channel total" limit="5" class="text-sm" />
+    <table data="sales" columns="day region channel total" order="-day" limit="5" class="text-sm" />
     <button action="agent" value={{"ask": "explain the dip on the 25th"}} variant="ghost" class="self-start">Ask why the 25th dipped</button>
   </col>
 </view>

@@ -71,10 +71,10 @@ pub const SOURCE: str = #"
 <component name="Compare" props="options rows best?">
   <table class="w-full text-sm">
     <thead>
-      <tr><th></th><th each="options">{item}</th></tr>
+      <tr><th></th><th each="options" as="option">{option}</th></tr>
     </thead>
     <tbody>
-      <tr each="rows"><th>{item.label}</th><td each="item.values">{item}</td></tr>
+      <tr each="rows" as="row r"><th>{row.label}</th><td each="row.values" as="value i" class="{row.best == options[i] || best[r] == options[i] ? 'text-ok font-medium' : ''}">{value}</td></tr>
     </tbody>
   </table>
 </component>
