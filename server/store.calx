@@ -4904,7 +4904,7 @@ fn agent_defaults_are_kept_per_person() {
     let a = s.add_user(String("ann"), String("pw"), "owner")!
     let b = s.add_user(String("bob"), String("pw"), "member")!
     let blank_now = s.defaults(a.id.copy())!
-    assert(int_at(blank_now.copy(), "revision") == some(0) and "{blank_now}".contains(#""permission":"ask""#))
+    assert(int_at(blank_now.copy(), "revision") == some(0) and "{blank_now}".contains(#""permission":"auto""#))
     _ = s.put_defaults(a.id.copy(), Obj.new().s("permission", String("auto")).s("busy", String("steer")).done(), String("d_1"))!
     let kept = s.put_defaults(a.id.copy(), merge(s.defaults(a.id.copy())!, Obj.new().s("instructions", String("Be brief.")).done()), String("a_1"))!
     assert(int_at(kept.copy(), "revision") == some(2))

@@ -45,7 +45,8 @@ fn last(app: Session, kind: str) -> Json {
 }
 
 fn agent(app: mut Session, id: str, name: str) -> String ! Error {
-    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    // These agents ask first, so what they may loosen is checked against that.
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("permission", String("ask")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
     return str_at(at(at(made, "value"), "agent"), "id") ?? String()
 }
 

@@ -37,7 +37,8 @@ fn say(app: mut Session, conversation: String, cid: str, text: String) -> String
 }
 
 fn agent(app: mut Session, id: str, name: str) -> String ! Error {
-    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).b("code_mode", false).done())
+    // These agents ask first, so what they may loosen is checked against that.
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("permission", String("ask")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).b("code_mode", false).done())
     return str_at(at(at(made, "value"), "agent"), "id") ?? String()
 }
 
@@ -85,7 +86,7 @@ fn run(i: Instance) ! Error {
 
     _ = try say(mut app, conversation.copy(), "m_7", String(#"/mcp update_agent {"agent":"Helper","name":"Helper 2","permission":"allow"}"#))
     let changed = at(last(app, "agent.updated"), "agent")
-    try check(str_at(changed.copy(), "name") == some(String("Helper 2")) and str_at(changed, "permission") == none, "update_agent renames an agent, but leaves its permission mode: still the default")
+    try check(str_at(changed.copy(), "name") == some(String("Helper 2")) and str_at(changed, "permission") == some(String("ask")), "update_agent renames an agent, but leaves its permission mode as it was")
 
     _ = try say(mut app, conversation.copy(), "m_8", String(#"/mcp create_agent {"name":"Third","acp_agent":"fake","instructions":"Hi.","permission":"allow"}"#))
     let third = at(last(app, "agent.created"), "agent")

@@ -9808,7 +9808,7 @@ impl Instance {
         // The default permission mode is every following agent's, so an
         // agent proposes no more than its own, and the person says yes.
         if name == "defaults.put" and defaults.has(a.copy(), "permission") {
-            let m = str_at(a.copy(), "permission") ?? String("ask")
+            let m = str_at(a.copy(), "permission") ?? String("auto")
             if m != "ask" and m != "auto" and m != "allow" { return some(tool_error(String("permission is ask, auto or allow."))) }
             if let why = try i.more_than_it_has(g.copy(), m) { return some(rule_refusal("no-more-than-its-own", why)) }
         }
