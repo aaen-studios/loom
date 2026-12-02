@@ -451,6 +451,22 @@ fn span_at(u: f32, tight: f32, taut: bool, since: f32, room: f32, t: f32) -> f32
     sag + drift + twang
 }
 
+/// The agent's thread between two things, `w` by `h`, as What's new draws it. Slack and
+/// drifting while `taut` is false, then pulled straight with one twang once it's true.
+/// It's the one line bending, as every thread is; nothing is added to it.
+pub fn span(
+    key: impl Into<SharedString>,
+    taut: bool,
+    tint: Hsla,
+    w: f32,
+    h: f32,
+) -> impl IntoElement {
+    span_drawn(key.into(), taut, tint, false)
+        .w(px(w))
+        .h(px(h))
+        .flex_none()
+}
+
 /// The thread between loom's knot and an integration's logo on Spools' wide cards,
 /// across what room it has, `h` high: slack, curved and dashed until the integration is
 /// connected, then pulled straight and whole, its dashes closing as it tightens, with
