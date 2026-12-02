@@ -8,7 +8,7 @@ module server.drafts
 // rows a draft shows and the arguments an edit gives; the card; and what the
 // agent is told once the person has answered it. The instance keeps the card
 // in the reply and does the sending.
-import std.json.{Json}
+import std.json.{Json, parse}
 import shared.obj.{Obj, at, int_at, merge, str_at}
 import shared.badge
 import server.catalog
@@ -393,12 +393,27 @@ pub fn card_of(id: String, kind: String, s: Outgoing, thread: String, answers: S
 pub fn shown(card: Json) -> Json {
     let (s, kind) = send_in(card.copy())
     let (rows, body_arg) = rows_of(kind, s.args.copy(), s.server.copy())
+    // With the accounts it can go from known, From is the one it goes from.
+    let account = account_in(card.copy())
+    var from_who = String()
+    var several = false
+    if let Json.Array(xs) = at(card.copy(), "accounts") {
+        several = xs.len() > 1
+        for x in xs {
+            if str_at(x.copy(), "id") == some(account.copy()) or xs.len() == 1 {
+                let who = str_at(x.copy(), "who") ?? String()
+                from_who = if who.len() > 0 { who } else { str_at(x, "id") ?? String() }
+            }
+        }
+    }
+    if from_who.len() == 0 and several { from_who = String("Pick an account") }
     var list = List<Json>()
     for r in rows {
-        list.push(Obj.new().s("key", r.key).s("label", r.label).s("value", r.value).b("edit", r.edit).done())
+        let value = if r.key == "from" and r.arg.len() == 0 and from_who.len() > 0 { from_who.copy() } else { r.value.copy() }
+        list.push(Obj.new().s("key", r.key).s("label", r.label).s("value", value).b("edit", r.edit).done())
     }
     let body = if body_arg.len() > 0 { cut(words_of(member(s.args.copy(), body_arg.copy())), BODY_MOST) } else { String() }
-    return merge(card, Obj.new().j("rows", Json.Array(list)).s("body", body).done())
+    return merge(card, Obj.new().j("rows", Json.Array(list)).s("body", body).s("account", account).done())
 }
 
 // The call a card keeps, and its kind.
@@ -493,7 +508,7 @@ pub fn outcome(card: Json) -> String {
         return "Your person rejected your {what}{named} ({card_id}). It wasn't sent. Their note: {note}"
     }
     if state == "failed" {
-        let why = (str_at(card.copy(), "why") ?? String()).trim().copy()
+        let why = (str_at(card.copy(), "why") ?? String()).trim().trim_prefix("Couldn't send: ").copy()
         let stop = if why.ends_with(".") or why.ends_with("!") or why.ends_with("?") { "" } else { "." }
         return "Your {what}{named} to {to} ({card_id}) couldn't be sent: {why}{stop} Your person can try again from its card; don't send it yourself."
     }
@@ -521,7 +536,7 @@ pub fn in_state(card: Json, state: str, at_ms: i64, until: i64, why: own String,
     var m = LinkedMap<String, Json>()
     if let Json.Object(o) = card {
         for (k, v) in o {
-            if k != "at" and k != "until" and k != "why" and k != "note" and k != "state" { m.insert(k.copy(), v.copy()) }
+            if k != "at" and k != "until" and k != "why" and k != "note" and k != "state" and k != "details" and k != "fix" { m.insert(k.copy(), v.copy()) }
         }
     }
     m.insert(String("state"), Json.Str(String(state)))
@@ -534,6 +549,8 @@ pub fn in_state(card: Json, state: str, at_ms: i64, until: i64, why: own String,
 
 // Why `answer` can't be given to a card in `state`, or "".
 pub fn refusal(state: String, answer: String) -> String {
+    // One that couldn't go can be rejected too, from its card, which stays open.
+    if answer == "reject" and state == "failed" { return String() }
     if answer == "send" or answer == "reject" or answer == "later" {
         if state == "draft" { return String() }
         return String("That draft has been answered already.")
@@ -546,7 +563,11 @@ pub fn refusal(state: String, answer: String) -> String {
         if state == "failed" { return String() }
         return String("Only a draft that couldn't be sent is tried again.")
     }
-    return "answer is \"{answer}\": it's send, later, reject, undo or retry."
+    if answer == "account" {
+        if state == "draft" or state == "failed" { return String() }
+        return String("That draft has been answered already.")
+    }
+    return "answer is \"{answer}\": it's send, later, reject, undo, retry or account."
 }
 
 // The text of a send tool's failure, from its MCP result, or "" when it sent.
@@ -555,15 +576,18 @@ pub fn failure_of(result: Json) -> String {
         // Composio says a step failed in its result's text, as JSON.
         let text = text_of(result.copy())
         if text.contains("\"successful\":false") or text.contains("\"successful\": false") {
-            return cut(if text.len() > 0 { text } else { String("It failed.") }, 300)
+            return cut(if text.len() > 0 { text } else { String("It failed.") }, DETAILS_MOST)
         }
         return String()
     }
     let text = text_of(result)
-    return cut(if text.len() > 0 { text } else { String("The tool said it failed.") }, 300)
+    return cut(if text.len() > 0 { text } else { String("The tool said it failed.") }, DETAILS_MOST)
 }
 
-fn text_of(result: Json) -> String {
+// The most of a tool's answer a failed card keeps as its details.
+const DETAILS_MOST: usize = 4000
+
+pub fn text_of(result: Json) -> String {
     var out = List<String>()
     if let Json.Array(xs) = at(result, "content") {
         for x in xs {
@@ -571,6 +595,200 @@ fn text_of(result: Json) -> String {
         }
     }
     return out.join("\n").trim().copy()
+}
+
+// --- Which account it goes from (PLAN.md, "Drafts", LOO-529) ---
+
+// The app a Composio step sends through, by its slug's first word, as
+// Composio names its toolkits: GMAIL_SEND_EMAIL is gmail. "" for a call that
+// isn't a Composio step.
+pub fn toolkit_of(s: Outgoing) -> String {
+    if s.slug.len() == 0 { return String() }
+    let first = s.slug.split("_")[0].copy()
+    return lower(first)
+}
+
+// An app's name, as a person says it.
+pub fn app_name(toolkit: String) -> String {
+    if toolkit == "gmail" { return String("Gmail") }
+    if toolkit == "outlook" { return String("Outlook") }
+    if toolkit == "slack" { return String("Slack") }
+    if toolkit == "discord" { return String("Discord") }
+    if toolkit == "github" { return String("GitHub") }
+    if toolkit.len() == 0 { return String() }
+    return "{toolkit[..1].to_upper_root()}{toolkit[1..]}"
+}
+
+// The tool that says who an account of `toolkit` is, and what it's given:
+// its profile, whose address names the account. None for an app loom knows
+// no such tool of, whose accounts go by their ids.
+pub fn profile_of(toolkit: String) -> (String, Json)? {
+    if toolkit == "gmail" { return some((String("GMAIL_GET_PROFILE"), Obj.new().s("user_id", String("me")).done())) }
+    if toolkit == "outlook" { return some((String("OUTLOOK_GET_PROFILE"), Obj.new().s("user_id", String("me")).done())) }
+    return none
+}
+
+// The accounts Composio names when a call didn't say which: each id in its
+// `- "gmail_work"` lines, in order.
+pub fn accounts_in(text: String) -> List<String> {
+    var out = List<String>()
+    // Its answer's text is JSON, so the lines can come with their quotes escaped.
+    let plain = text.replace("\\n", "\n").replace("\\\"", "\"")
+    for line in plain.split("\n") {
+        let t = line.trim()
+        if not t.starts_with("- \"") { continue }
+        let rest = t[3..].copy()
+        let end = rest.find("\"") else continue
+        let id = rest[..end].copy()
+        if id.len() > 0 and id.len() <= 80 and not out.contains(id.copy()) { out.push(id) }
+    }
+    return out
+}
+
+// Whether a failure is Composio's for a call that didn't say which account.
+pub fn wants_account(text: String) -> bool {
+    return text.contains("accounts connected")
+}
+
+// Who an account is, from what its profile tool answered: the first address
+// in it, else a workspace's or a person's name. "" when it says none.
+pub fn who_in(v: Json) -> String {
+    var names = List<String>()
+    let found = address_found(v, mut names, 0)
+    if found.len() > 0 { return found }
+    return if names.len() > 0 { names[0].copy() } else { String() }
+}
+
+fn address_found(v: Json, names: mut List<String>, depth: usize) -> String {
+    if depth > 6 { return String() }
+    match v {
+        Json.Str(s) => {
+            let t = s.trim()
+            let parts = t.split("@")
+            if parts.len() == 2 and not t.contains(" ") and t.len() <= 200 and parts[0].len() > 0 and parts[1].contains(".") { return t.copy() }
+        },
+        Json.Array(xs) => {
+            for x in xs {
+                let a = address_found(x.copy(), mut names, depth + 1)
+                if a.len() > 0 { return a }
+            }
+        },
+        Json.Object(o) => {
+            for (k, x) in o {
+                if k == "team" or k == "workspace" or k == "name" or k == "displayName" {
+                    if let n = x.as_str() { names.push(n) }
+                }
+                let a = address_found(x.copy(), mut names, depth + 1)
+                if a.len() > 0 { return a }
+            }
+        },
+        _ => {},
+    }
+    return String()
+}
+
+// The account a draft's Composio step goes from, or "".
+pub fn account_in(card: Json) -> String {
+    let outer = at(at(card, "call"), "arguments")
+    return str_at(at(outer, "tools").at(0) ?? Json.Null, "account") ?? String()
+}
+
+// The card with its step going from `account` ("" for none), shown again.
+pub fn with_account(card: Json, account: String) -> Json {
+    let call = at(card.copy(), "call")
+    let outer = at(call.copy(), "arguments")
+    var steps = List<Json>()
+    if let Json.Array(xs) = at(outer.copy(), "tools") {
+        for x in xs {
+            if steps.len() > 0 {
+                steps.push(x.copy())
+                continue
+            }
+            var m = LinkedMap<String, Json>()
+            if let Json.Object(o) = x {
+                for (k, v) in o {
+                    if k != "account" { m.insert(k.copy(), v.copy()) }
+                }
+            }
+            if account.len() > 0 { m.insert(String("account"), Json.Str(account.copy())) }
+            steps.push(Json.Object(m))
+        }
+    }
+    if steps.is_empty() { return card.copy() }
+    let now_call = with(call, String("arguments"), with(outer, String("tools"), Json.Array(steps)))
+    return shown(with(card, String("call"), now_call))
+}
+
+// The card going from `account`, which the person picked: what a failure
+// asked them to fix is fixed.
+pub fn picked(card: Json, account: String) -> Json {
+    let now_card = with_account(card, account)
+    var m = LinkedMap<String, Json>()
+    if let Json.Object(o) = now_card {
+        for (k, v) in o {
+            if k != "fix" { m.insert(k.copy(), v.copy()) }
+        }
+    }
+    return Json.Object(m)
+}
+
+// The card's accounts, each {id, who}.
+pub fn accounts_of(card: Json) -> List<Json> {
+    var out = List<Json>()
+    if let Json.Array(xs) = at(card, "accounts") {
+        for x in xs { out.push(x.copy()) }
+    }
+    return out
+}
+
+// What an agent is told of the accounts its draft can go from: the one it
+// goes from, and who each is, by the id it names in its step's `account`.
+pub fn accounts_words(card: Json) -> String {
+    let all = accounts_of(card.copy())
+    if all.len() < 2 { return String() }
+    let (s, _) = send_in(card.copy())
+    let app = app_name(toolkit_of(s))
+    var each = List<String>()
+    var from = String()
+    let account = account_in(card)
+    for a in all {
+        let id = str_at(a.copy(), "id") ?? String()
+        let who = str_at(a, "who") ?? String()
+        each.push(if who.len() > 0 { "{id} is {who}" } else { id.copy() })
+        if id == account { from = if who.len() > 0 { who } else { id.copy() } }
+    }
+    let goes = if from.len() > 0 { "It goes from {from}, which your person can change on the card." } else { String("Your person picks which account it goes from on the card.") }
+    return " {goes} Their {app} accounts through Composio: {each.join(", ")}. To pick one yourself, give the step its account: \{ tool_slug, arguments, account \}."
+}
+
+// Whether `account` is one of the card's.
+pub fn has_account(card: Json, account: String) -> bool {
+    if let Json.Array(xs) = at(card, "accounts") {
+        for x in xs {
+            if str_at(x, "id") == some(account.copy()) { return true }
+        }
+    }
+    return false
+}
+
+// A send's failure in one plain line, and what fixes it on the card: "account"
+// when it didn't say which account, or "". `raw` is what the tool answered,
+// kept apart as the card's details.
+pub fn plain_failure(raw: String, toolkit: String) -> (String, String) {
+    if wants_account(raw.copy()) {
+        let app = app_name(toolkit)
+        let which = if app.len() > 0 { "{app} account" } else { String("account") }
+        return ("Couldn't send: pick which {which} to send from", String("account"))
+    }
+    // Composio's own words for the step, else the tool's, to their first line.
+    var said = raw.copy()
+    if let ok(j) = parse(raw.copy()) {
+        let step = at(at(j.copy(), "data"), "results").at(0) ?? Json.Null
+        said = str_at(step, "error") ?? str_at(j, "error") ?? raw.copy()
+    }
+    let first = said.trim().split("\n")[0].trim().copy()
+    if first.len() == 0 { return (String("Couldn't send"), String()) }
+    return ("Couldn't send: {cut(first, 160)}", String())
 }
 
 // Member `key`, or null.
@@ -698,4 +916,31 @@ fn says_what_came_of_it() {
     assert(refusal(String("failed"), String("retry")) == "" and refusal(String("draft"), String("nope")).contains("send, later"))
     let failed = Obj.new().b("isError", true).j("content", Json.Array([Obj.new().s("type", String("text")).s("text", String("Bad address")).done()])).done()
     assert(failure_of(failed) == "Bad address" and failure_of(Obj.new().j("content", Json.Array(List<Json>())).done()) == "")
+}
+
+@test
+fn goes_from_the_account_picked() {
+    // Composio's answer to a send that didn't say which Gmail account, as it came.
+    let raw = String(#"{"successful":false,"data":{"results":[{"error":"Multiple gmail accounts connected. Specify which to use via the 'account' field:\n- \"gmail_surd-church\"\n- \"gmail_rosin-ethan\"","tool_slug":"GMAIL_SEND_EMAIL","index":0}],"total_count":1,"success_count":0,"error_count":1},"error":"1 out of 1 tools failed"}"#)
+    assert("{accounts_in(raw.copy())}" == "[gmail_surd-church, gmail_rosin-ethan]")
+    let (line, fix) = plain_failure(raw, String("gmail"))
+    assert(line == "Couldn't send: pick which Gmail account to send from" and fix == "account")
+    let (other, none_fix) = plain_failure(String(#"{"successful":false,"data":{"results":[{"error":"Recipient address rejected\nmore","index":0}]}}"#), String("gmail"))
+    assert(other == "Couldn't send: Recipient address rejected" and none_fix == "")
+    // A profile's address names its account.
+    assert(who_in(parse(#"{"data":{"results":[{"response":{"data":{"emailAddress":"elliot@aaenz.no","messagesTotal":3}}}]}}"#)!) == "elliot@aaenz.no")
+    assert(who_in(parse(#"{"team":"Aaen Studios","id":"T1"}"#)!) == "Aaen Studios")
+    // A Composio send: From is the account it goes from, which a pick changes in its step.
+    let (s, kind, _) = send_of(String("composio"), String(), String("GMAIL_SEND_EMAIL"), gmail_send(), List<String>(), String())
+    assert(toolkit_of(s.copy()) == "gmail")
+    var card = card_of(String("draft_1"), kind, s, String(), String(), String(), String())
+    let accounts = Json.Array([Obj.new().s("id", String("gmail_surd-church")).s("who", String("elliot@aaenz.no")).done(), Obj.new().s("id", String("gmail_rosin-ethan")).s("who", String("elliotsaaen@gmail.com")).done()])
+    card = shown(merge(card, Obj.new().j("accounts", accounts).done()))
+    assert(str_at(at(card.copy(), "rows").at(0) ?? Json.Null, "value") == some(String("Pick an account")))
+    card = with_account(card, String("gmail_rosin-ethan"))
+    assert(account_in(card.copy()) == "gmail_rosin-ethan" and str_at(card.copy(), "account") == some(String("gmail_rosin-ethan")))
+    assert(str_at(at(card.copy(), "rows").at(0) ?? Json.Null, "value") == some(String("elliotsaaen@gmail.com")))
+    let (again, _) = send_in(card.copy())
+    assert("{arguments_of(again)}".contains(#""tool_slug":"GMAIL_SEND_EMAIL","arguments":"#) and "{at(at(card.copy(), "call"), "arguments")}".contains(#""account":"gmail_rosin-ethan""#))
+    assert(has_account(card.copy(), String("gmail_surd-church")) and not has_account(card, String("gmail_other")))
 }

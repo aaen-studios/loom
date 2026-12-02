@@ -4,7 +4,9 @@
 //! beside each value; the body; then a foot with "The message it answers", folded, and
 //! Reject, Edit and Send, with Send later under the arrow. Edit makes the rows and the
 //! body editable in place. Once it's sent, one line: the mark, the subject and where it
-//! went, "Sent 14:02 ✓", and Undo with its seconds left while it can be taken back.
+//! went, "Sent 14:02 ✓", and Undo with its seconds left while it can be taken back. One
+//! that couldn't go stays open: why in one line, Details, and Try again; and with more
+//! than one account it can go from, From is a pick.
 
 use super::*;
 use crate::model::draft_card::{self, Draft, Shown, Toggle};
@@ -144,23 +146,6 @@ pub(super) fn card(
                 .text_color(p.ink_2)
                 .child(format!("Sends {}", later_words(at)));
             wrap(line(p, card, d, &what, &to, when, Some(undo), scale))
-        }
-        Shown::Failed { what, to, why } => {
-            let again = answer_button(
-                p,
-                card_button(p, format!("draft-retry-{key}"), "Try again", false),
-                d,
-                &card.id,
-                "retry",
-                this,
-            );
-            let said = div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(size::CAPTION))
-                .text_color(p.bad)
-                .child(format!("Not sent: {why}"));
-            wrap(line(p, card, d, &what, &to, said, Some(again), scale))
         }
         Shown::Rejected { what } => wrap(card_done(
             p,
@@ -357,6 +342,7 @@ fn open(
         .child(open_rows(&parts))
         .child(open_body(&parts))
         .children(open_answers(&parts))
+        .children(open_failed(&parts))
         .child(open_foot(&parts))
         .children(open_later(&parts))
         .children(open_error(&parts))
@@ -415,12 +401,14 @@ fn open_row(x: &Parts, r: &draft_card::DraftRow) -> AnyElement {
         .flatten()
         .and_then(|i| i.rows.iter().find(|(k, _)| *k == r.key))
         .map(|(_, input)| input.clone());
+    let picks = r.key == "from" && x.d.picks_account() && x.d.state != "rejected";
     let value: AnyElement = match boxed {
         Some(input) => div()
             .flex_1()
             .min_w_0()
             .child(Input::new(&input).small())
             .into_any_element(),
+        None if picks => from_pick(x, &r.value),
         None => {
             let named = (r.key == "from")
                 .then(|| service_name(&x.d.service))
@@ -448,13 +436,15 @@ fn open_row(x: &Parts, r: &draft_card::DraftRow) -> AnyElement {
     };
     div()
         .flex()
-        .items_center()
+        .when(!picks, |r| r.items_center())
+        .when(picks, |r| r.items_start().py(px(3.0)))
         .min_h(px(30.0))
         .text_size(x.text())
         .child(
             div()
                 .w(px(LABEL_W))
                 .flex_none()
+                .when(picks, |l| l.pt(px(3.0)))
                 .truncate()
                 .text_color(p.ink_3)
                 .child(r.label.clone()),
@@ -571,6 +561,20 @@ fn open_foot(x: &Parts) -> AnyElement {
                 .on_click(x.toggle(Toggle::Edit, true)),
         )
     };
+    // One that couldn't go has Try again in Send's place, and no Send later.
+    if d.state == "failed" {
+        let again = x.answers(
+            card_button(
+                p,
+                format!("draft-retry-{key}"),
+                if d.sending { "Sending…" } else { "Try again" },
+                true,
+            ),
+            "retry",
+            None,
+        );
+        return foot.child(again).into_any_element();
+    }
     foot.child(send).child(arrow).into_any_element()
 }
 
@@ -644,6 +648,162 @@ fn open_error(x: &Parts) -> Option<AnyElement> {
             .child(x.d.error.clone())
             .into_any_element()
     })
+}
+
+/// Why a send failed, in one line above the buttons, with Details, which folds out what
+/// the tool itself answered (LOO-529, design 1).
+#[inline(never)]
+fn open_failed(x: &Parts) -> Option<AnyElement> {
+    let (p, d, key) = (x.p, x.d, x.key);
+    if d.state != "failed" {
+        return None;
+    }
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(px(space::S))
+        .min_w_0()
+        .text_size(px(size::CAPTION * x.scale))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(p.bad)
+                .child(d.why.clone()),
+        )
+        .when(!d.details.is_empty(), |l| {
+            l.child(
+                div()
+                    .id(SharedString::from(format!("draft-details-{key}")))
+                    .role(Role::Button)
+                    .flex_none()
+                    .cursor_pointer()
+                    .soft_ink(p.ink_3, p.ink)
+                    .child(if d.details_open {
+                        "Details ‹"
+                    } else {
+                        "Details ›"
+                    })
+                    .on_click(x.toggle(Toggle::Details, !d.details_open)),
+            )
+        });
+    let details = (d.details_open && !d.details.is_empty()).then(|| {
+        div()
+            .mt(px(space::XS))
+            .p(px(space::S))
+            .rounded(px(radius::INPUT))
+            .bg(p.raised)
+            .font_family(crate::prefs::mono_font())
+            .text_size(px(size::CAPTION * x.scale))
+            .text_color(p.ink_2)
+            .child(d.details.clone())
+    });
+    Some(
+        div()
+            .px(px(14.0))
+            .pb(px(10.0))
+            .flex()
+            .flex_col()
+            .child(line)
+            .children(details)
+            .into_any_element(),
+    )
+}
+
+/// From's value when there's more than one account it can go from: the account as a
+/// pick, ringed when it's what a failed send wants, with the accounts under it while
+/// it's open (LOO-529, design A).
+#[inline(never)]
+fn from_pick(x: &Parts, value: &str) -> AnyElement {
+    let (p, d, key) = (x.p, x.d, x.key);
+    let wanted = d.account_wanted() && d.state == "failed";
+    let pick = div()
+        .id(SharedString::from(format!("draft-from-{key}")))
+        .role(Role::Button)
+        .aria_label("From")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(space::XS + 2.0))
+        .max_w_full()
+        .px(px(space::S))
+        .py(px(2.0))
+        .rounded(px(radius::INPUT))
+        .border_1()
+        .border_color(if wanted { p.bad } else { p.line })
+        .cursor_pointer()
+        .soft_hover(transparent_black(), p.hover, None)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(if d.account.is_empty() { p.ink_3 } else { p.ink })
+                .child(value.to_string()),
+        )
+        .child(
+            div()
+                .text_color(p.ink_3)
+                .child(Icon::new(Ico::ChevronDown).xsmall()),
+        )
+        .on_click(x.toggle(Toggle::From, !d.from_open));
+    let mut out = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(div().flex().child(pick));
+    if d.from_open {
+        let mut list = div()
+            .mt(px(space::XS))
+            .max_w(px(320.0))
+            .flex()
+            .flex_col()
+            .rounded(px(radius::INPUT))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.raised)
+            .shadow_md();
+        for (n, (id, who)) in d.accounts.iter().enumerate() {
+            let this = x.this.clone();
+            let (message, card_id, account) = (d.message.clone(), x.card.id.clone(), id.clone());
+            let chosen = *id == d.account;
+            list =
+                list.child(
+                    div()
+                        .id(SharedString::from(format!("draft-account-{key}-{n}")))
+                        .role(Role::Button)
+                        .flex()
+                        .items_center()
+                        .gap(px(space::S))
+                        .px(px(space::S + 2.0))
+                        .py(px(space::XS + 2.0))
+                        .when(n > 0, |r| r.border_t_1().border_color(p.line))
+                        .cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .child(
+                            div()
+                                .w(px(12.0))
+                                .flex_none()
+                                .text_color(p.ink_2)
+                                .children(chosen.then(|| Icon::new(Ico::Check).xsmall())),
+                        )
+                        .child(div().min_w_0().truncate().text_color(p.ink).child(
+                            if who.is_empty() {
+                                id.clone()
+                            } else {
+                                who.clone()
+                            },
+                        ))
+                        .on_click(move |_, _, cx| {
+                            let _ = this.update(cx, |loom, cx| {
+                                loom.pick_draft_account(&message, &card_id, &account, cx)
+                            });
+                        }),
+                );
+        }
+        out = out.child(list);
+    }
+    out.into_any_element()
 }
 
 impl Loom {
@@ -724,6 +884,20 @@ impl Loom {
 
     /// The person's answer on a draft: Send (with what Edit changed), Send later at
     /// `at`, Reject (with its note), Undo or Try again.
+    /// An account picked from a draft's From: it goes from that one.
+    pub(super) fn pick_draft_account(
+        &mut self,
+        message: &str,
+        card: &str,
+        account: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let f = self.model.pick_draft_account(message, card, account);
+        self.send(f);
+        self.rows_dirty = true;
+        cx.notify();
+    }
+
     pub(super) fn answer_draft(
         &mut self,
         message: &str,
@@ -737,7 +911,7 @@ impl Loom {
         let mut edits = None;
         let mut note = String::new();
         if let Some(i) = &inputs {
-            if (answer == "send" || answer == "later") && i.body.is_some() {
+            if (answer == "send" || answer == "later" || answer == "retry") && i.body.is_some() {
                 let mut e = serde_json::Map::new();
                 for (k, input) in &i.rows {
                     e.insert(k.clone(), input.read(cx).value().to_string().into());

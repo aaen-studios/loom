@@ -16,6 +16,12 @@ struct DraftRow: Equatable, Sendable {
     var edit: Bool
 }
 
+/// An account a draft can go from: its id, as Composio names it, and who it is.
+struct DraftAccount: Equatable, Sendable {
+    var id: String
+    var who: String
+}
+
 /// A draft as the instance keeps it on its card.
 struct Draft: Equatable, Sendable {
     var kind: String
@@ -29,6 +35,12 @@ struct Draft: Equatable, Sendable {
     var until: Int
     var why: String
     var edited: Bool
+    /// The accounts it can go from, each (id, who), and the one it goes from (LOO-529).
+    var accounts: [DraftAccount]
+    var account: String
+    /// What the tool itself answered to a send that failed, and what fixes it on the card.
+    var details: String
+    var fix: String
 
     init(_ c: JSON) {
         kind = c["kind"].text
@@ -42,7 +54,17 @@ struct Draft: Equatable, Sendable {
         until = c["until"].int ?? 0
         why = c["why"].text
         edited = c["edited"].bool ?? false
+        accounts = c["accounts"].array.map { DraftAccount(id: $0["id"].text, who: $0["who"].text) }
+        account = c["account"].text
+        details = c["details"].text
+        fix = c["fix"].text
     }
+
+    /// Whether From is a pick: there's more than one account it can go from.
+    var picksAccount: Bool { accounts.count > 1 }
+
+    /// Whether From is what a failed send wants fixed.
+    var accountWanted: Bool { picksAccount && state == "failed" && (fix == "account" || account.isEmpty) }
 
     /// The mark the app has for its service (`mark-gmail`, from server/catalog), or none.
     var mark: String? { ["gmail", "discord", "github"].contains(service) ? service : nil }
@@ -82,7 +104,6 @@ struct Draft: Equatable, Sendable {
         case "sending": return .sending(what: what, to: to)
         case "sent": return .sent(what: what, to: to, at: at)
         case "later": return .later(what: what, to: to, at: at)
-        case "failed": return .failed(what: what, to: to, why: why)
         case "rejected": return .rejected(what: what)
         default: return .open
         }
@@ -96,7 +117,6 @@ enum DraftShown: Equatable {
     case sending(what: String, to: String)
     case sent(what: String, to: String, at: Int)
     case later(what: String, to: String, at: Int)
-    case failed(what: String, to: String, why: String)
     case rejected(what: String)
 }
 
@@ -125,6 +145,15 @@ extension Model {
         if answer == "reject" && !n.isEmpty { args["note"] = JSON(n) }
         if answer == "later" { args["at"] = JSON(at) }
         return ["t": "cmd", "id": JSON("\(draftAnswer)\(answer):\(key)"), "name": "draft.answer", "args": .object(args)]
+    }
+
+    /// An account picked from a draft's From: it goes from that one, with no new draft.
+    func pickDraftAccount(message: String, card: String, account: String) -> JSON {
+        let key = "(message)/(card)"
+        draftErrors[key] = nil
+        draftSending.insert(key)
+        return ["t": "cmd", "id": JSON("(draftAnswer)account:(key)"), "name": "draft.answer",
+                "args": ["message": JSON(message), "card": JSON(card), "answer": "account", "account": JSON(account)]]
     }
 
     /// A draft's answer came back: a refusal shows on the card, which stays as it was;

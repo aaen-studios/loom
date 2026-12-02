@@ -791,6 +791,8 @@ pub struct Instance {
     setups: Map<String, Setup>    // tc_ id -> loom going onto one of the person's hosts
     mcp_adds: LinkedMap<String, McpAdd>    // tc_ id -> an MCP server an agent proposed, while its turn goes on
     drafts_due: List<DraftDue>    // drafts the person sent, or set to send later, waiting for their time (PLAN.md, "Drafts")
+    accounts_asks: Map<String, AccountsAsk>    // "USER/SERVER/TOOLKIT" -> a look at which accounts a draft can go from (LOO-529)
+    draft_said: String    // what the last draft put_draft made tells its agent of the accounts it can go from
     connects: LinkedMap<String, Connect>    // user/server -> a server being connected from the catalog
     spool_asks: Map<String, SpoolAsk>    // user/server -> the spool_connect card a connect under way follows
     signed_waits: Map<String, SignedWait>    // user/server -> the mcp.signed_in waiting on its test
@@ -1184,6 +1186,17 @@ struct DraftDue {
     at: i64
 }
 
+// A look at which accounts of one app a person's Composio server can send a
+// draft from, and who each is (LOO-529): the ids Composio named, once it has,
+// and the drafts waiting to show them, each (reply, card).
+struct AccountsAsk {
+    user: String
+    server: String
+    toolkit: String
+    ids: List<String>
+    waiters: List<(String, String)>
+}
+
 // An agent a watch woke, until its chat is free.
 struct Wake {
     user: String
@@ -1220,6 +1233,8 @@ const DRAFT_FROM: str = "loom, saying what your person did with a draft you made
 const DRAFT_NOTE: str = "[loom: Your person sees your answer in this chat, under the draft's card. Say what matters about it in a few words, or do what it calls for. Don't send the draft again.]"
 // How long sending a draft through the person's MCP server may take.
 const DRAFT_MS: u64 = 60000
+// How long the accounts a draft can go from are used before they're looked for again (LOO-529).
+const ACCOUNTS_AGAIN_MS: i64 = 86400000
 
 // How much of the chat a wake in a session of its own is given: its newest
 // messages, each cut to WAKE_CHAT_EACH bytes, and all of them to WAKE_CHAT_MOST.
@@ -3151,7 +3166,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -7650,7 +7665,7 @@ impl Instance {
                     let (id, why) = try i.put_draft(g.user.copy(), run_id, server.copy(), tool.copy(), args.copy(), props, says, String(), String())
                     if why.len() == 0 {
                         i.log(g.user.copy(), g.agent.copy(), "tool", "Put {server}: {tool} on a draft card, {id}", g.agent.copy())
-                        return some(json_response(200, tool_error("Not sent: loom put it on a draft card, {id}, at the end of your reply, for your person to send, edit or reject; loom sends it as them if they do, and you're woken with what they did. Don't send it again, this way or another.")))
+                        return some(json_response(200, tool_error("Not sent: loom put it on a draft card, {id}, at the end of your reply, for your person to send, edit or reject; loom sends it as them if they do, and you're woken with what they did. Don't send it again, this way or another.{i.draft_said}")))
                     }
                 }
             }
@@ -9062,6 +9077,8 @@ impl Instance {
             try i.t3_called(c, d)
         } else if c.kind == "draft" {
             try i.draft_sent(c, d)
+        } else if c.kind == "accounts" {
+            try i.accounts_came(c, d)
         } else if c.kind.starts_with("panel.") {
             try i.acta_panel_came(c, d)
         }
@@ -12909,14 +12926,176 @@ impl Instance {
         if why.len() > 0 { return (String(), why) }
         let (icon, dark) = i.icon_of(user, name)
         let id = try i.store.new_id("draft")
-        let card = drafts.card_of(id.copy(), kind, send, thread, answers, icon, dark)
+        var card = drafts.card_of(id.copy(), kind, send, thread, answers, icon, dark)
+        // Which account it goes from, where the app has several (LOO-529):
+        // those known put on it at once, else looked for, and put on it once found.
+        var agent = String()
+        var message = String()
+        if let r = i.runs.find(run_id.copy()) {
+            agent = r.agent.copy()
+            message = r.message.copy()
+        }
+        let (going, _) = drafts.send_in(card.copy())
+        let toolkit = drafts.toolkit_of(going)
+        if toolkit.len() > 0 {
+            let (known, fresh) = try i.accounts_known(user.copy(), name.copy(), toolkit.copy())
+            if known != Json.Null { card = try i.draft_from(user.copy(), agent, merge(card, Obj.new().j("accounts", known).done())) }
+            if not fresh { try i.ask_accounts(user.copy(), name, toolkit, List<String>(), some((message, id.copy()))) }
+        }
+        let words = drafts.accounts_words(card.copy())
         if let r = mut i.runs.find(run_id) {
             var b = new_block("card")
             b.card = card
             r.ending.push(b)
+            i.draft_said = words
             return (id, String())
         }
         return (String(), String("The reply ended before the draft could go in it."))
+    }
+
+    // The accounts of `toolkit` the person's server `server` sends from, each
+    // {id, who}, as last found, and whether that was within a day; null when
+    // they were never found.
+    fn accounts_known(i: Instance, user: String, server: String, toolkit: String) -> (Json, bool) ! Error {
+        let text = try i.store.meta("draft_accounts/{user}/{server}/{toolkit}") else return (Json.Null, false)
+        let j = match parse(text) {
+            ok(x) => x,
+            err(_) => return (Json.Null, false),
+        }
+        let fresh = now() - (int_at(j.copy(), "at") ?? 0) < ACCOUNTS_AGAIN_MS
+        return (at(j, "accounts"), fresh)
+    }
+
+    // The draft `card` going from the account its person likely means: the
+    // one its agent named, else the one last used by that agent for the same
+    // recipient, else for the app, else the only one.
+    fn draft_from(i: Instance, user: String, agent: String, card: Json) -> Json ! Error {
+        let all = drafts.accounts_of(card.copy())
+        if all.is_empty() { return drafts.shown(card) }
+        let chosen = drafts.account_in(card.copy())
+        if chosen.len() > 0 and drafts.has_account(card.copy(), chosen.copy()) { return drafts.shown(card) }
+        let (s, _) = drafts.send_in(card.copy())
+        let toolkit = drafts.toolkit_of(s)
+        let (_, to) = drafts.line_of(card.copy())
+        for key in ["draft_account/{user}/{agent}/{toolkit}/{to}", "draft_account/{user}/{agent}/{toolkit}"] {
+            if let id = try i.store.meta(key) {
+                if drafts.has_account(card.copy(), id.copy()) { return drafts.with_account(card, id) }
+            }
+        }
+        if all.len() == 1 {
+            let id = str_at(all[0].copy(), "id") ?? String()
+            if id.len() > 0 { return drafts.with_account(card, id) }
+        }
+        return drafts.shown(card)
+    }
+
+    // Looks for who each account of `toolkit` is on the person's Composio
+    // server `server`, off the loop: with no `ids`, by its profile tool with
+    // none named, which Composio answers with the ids when there are several;
+    // with them, by that tool for each. `waiting` is a draft to show them on.
+    fn ask_accounts(i: mut Instance, user: String, server: String, toolkit: String, ids: List<String>, waiting: (String, String)?) ! Error {
+        let key = "{user}/{server}/{toolkit}"
+        if let a = mut i.accounts_asks.find(key.copy()) {
+            if let w = waiting { a.waiters.push(w.copy()) }
+            return
+        }
+        var waiters = List<(String, String)>()
+        if let w = waiting { waiters.push(w.copy()) }
+        let (slug, args) = drafts.profile_of(toolkit.copy()) else {
+            // An app loom knows no profile tool of: its accounts go by their ids.
+            if ids.len() > 0 { try i.accounts_found(user, server, toolkit, ids, List<String>(), waiters) }
+            return
+        }
+        let (spec, grant, keyed) = i.callable_server(user.copy(), server.copy()) else return
+        var steps = List<Json>()
+        if ids.is_empty() {
+            steps.push(Obj.new().s("tool_slug", slug.copy()).j("arguments", args.copy()).done())
+        } else {
+            for id in ids.copy() { steps.push(Obj.new().s("tool_slug", slug.copy()).j("arguments", args.copy()).s("account", id.copy()).done()) }
+        }
+        i.accounts_asks.insert(key.copy(), AccountsAsk { user: user.copy(), server: server.copy(), toolkit: toolkit.copy(), ids: ids.copy(), waiters: waiters })
+        i.next_job += 1
+        i.calls_out.insert(i.next_job, OutCall { user: user.copy(), server: server.copy(), own_auth: keyed, kind: String("accounts"), id: key, board: String() })
+        i.call_to.send(mcpcall.Job { id: i.next_job, key: "{user}/{server}", spec: spec, grant: grant, tool: String(drafts.COMPOSIO_RUN), arguments: Obj.new().j("tools", Json.Array(steps)).b("sync_response_to_workbench", false).done(), ms: DRAFT_MS, fresh_ms: 0 })
+    }
+
+    // What the profile tool answered: the ids Composio named, which are looked
+    // up each in turn; or who the one account is; or who each named one is.
+    fn accounts_came(i: mut Instance, c: OutCall, d: mcpcall.Done) ! Error {
+        let a = i.accounts_asks.remove(c.id) else return
+        if d.error.len() > 0 { return }
+        let text = drafts.text_of(d.result.copy())
+        let answer = match parse(text.copy()) {
+            ok(x) => x,
+            err(_) => Json.Null,
+        }
+        let results = catalog.list(at(at(answer.copy(), "data"), "results"))
+        if a.ids.is_empty() {
+            if drafts.wants_account(text.copy()) {
+                let ids = drafts.accounts_in(text)
+                if ids.is_empty() { return }
+                try i.ask_accounts(a.user.copy(), a.server.copy(), a.toolkit.copy(), ids, none)
+                if let again = mut i.accounts_asks.find(c.id.copy()) {
+                    for w in a.waiters { again.waiters.push(w.copy()) }
+                }
+                return
+            }
+            if drafts.failure_of(d.result.copy()).len() > 0 { return }
+            var one = List<String>()
+            one.push(String())
+            var who = List<String>()
+            who.push(drafts.who_in(answer))
+            try i.accounts_found(a.user, a.server, a.toolkit, one, who, a.waiters)
+            return
+        }
+        var who = List<String>()
+        for _ in a.ids.copy() { who.push(String()) }
+        for r in results {
+            let k = usize.try_from(int_at(r.copy(), "index") ?? -1) ?? who.len()
+            if k < who.len() and str_at(r.copy(), "error") == none { who[k] = drafts.who_in(r) }
+        }
+        try i.accounts_found(a.user, a.server, a.toolkit, a.ids, who, a.waiters)
+    }
+
+    // The accounts found, kept, and put on each draft waiting on them.
+    fn accounts_found(i: mut Instance, user: String, server: String, toolkit: String, ids: List<String>, who: List<String>, waiters: List<(String, String)>) ! Error {
+        var list = List<Json>()
+        for (k, id) in ids.enumerate() {
+            list.push(Obj.new().s("id", id.copy()).s("who", if k < who.len() { who[k].copy() } else { String() }).done())
+        }
+        let accounts = Json.Array(list)
+        try i.store.set_meta("draft_accounts/{user}/{server}/{toolkit}", "{Obj.new().i("at", now()).j("accounts", accounts.copy()).done()}")
+        for (message, card) in waiters { try i.draft_accounts_on(user.copy(), message.copy(), card.copy(), accounts.copy()) }
+    }
+
+    // The draft `card_id` of `message` with the accounts it can go from: in its
+    // reply while that's written, or kept, while it's a draft or failed.
+    fn draft_accounts_on(i: mut Instance, user: String, message: String, card_id: String, accounts: Json) ! Error {
+        var run_id = String()
+        var agent = String()
+        var was = Json.Null
+        for (id, r) in i.runs {
+            if r.user != user or r.message != message { continue }
+            run_id = id.copy()
+            agent = r.agent.copy()
+            for b in r.ending {
+                if str_at(b.card.copy(), "id") == some(card_id.copy()) { was = b.card.copy() }
+            }
+        }
+        if was != Json.Null {
+            let next = try i.draft_from(user, agent, merge(was, Obj.new().j("accounts", accounts).done()))
+            if let r = mut i.runs.find(run_id) {
+                for k in 0..r.ending.len() {
+                    if str_at(r.ending[k].card.copy(), "id") == some(card_id.copy()) { r.ending[k].card = next.copy() }
+                }
+            }
+            return
+        }
+        let (m, card) = try i.draft_card(user.copy(), message, card_id) else return
+        let state = str_at(card.copy(), "state") ?? String()
+        if state != "draft" and state != "failed" { return }
+        let next = try i.draft_from(user.copy(), str_at(m.copy(), "agent") ?? String(), merge(card, Obj.new().j("accounts", accounts).done()))
+        try i.put_draft_card(user, m, next)
     }
 
     // draft_message: the email or the message the agent proposes goes at the
@@ -12933,7 +13112,7 @@ impl Instance {
         if let Json.Object(_) = given {} else { return tool_error(String("arguments is the send tool's arguments, as an object, exactly as they'd go out.")) }
         let (id, why) = try i.put_draft(g.user.copy(), run_id, server, tool, given, List<String>(), String(), str_at(args.copy(), "thread") ?? String(), str_at(args, "answers") ?? String())
         if why.len() > 0 { return tool_error(why) }
-        return tool_text("It's a draft card, {id}, at the end of your reply, and nothing has gone out. Your person sends it, edits it or rejects it there, and loom sends it as them; you're woken with what they did. Don't send it yourself, and don't ask them whether to send it.")
+        return tool_text("It's a draft card, {id}, at the end of your reply, and nothing has gone out. Your person sends it, edits it or rejects it there, and loom sends it as them; you're woken with what they did. Don't send it yourself, and don't ask them whether to send it.{i.draft_said}")
     }
 
     // A draft's card and the reply it's in, by the reply's id and the card's.
@@ -13008,8 +13187,20 @@ impl Instance {
         if answer == "undo" and str_at(card.copy(), "state") == some(String("sending")) and drafts.ms_at(card.copy(), "until") <= t {
             return Answer.Refused(String("not_now"), String("That draft can't be taken back now."))
         }
+        // The account it goes from, picked on the card (LOO-529): with an answer
+        // of its own, or with Send, Send later or Try again.
+        if let pick = str_at(args.copy(), "account") {
+            if not drafts.has_account(card.copy(), pick.copy()) { return Answer.Refused(String("bad_request"), String("account is one of the draft's accounts, by its id.")) }
+            card = drafts.picked(card, pick)
+        }
+        if answer == "send" or answer == "later" or answer == "retry" {
+            if drafts.accounts_of(card.copy()).len() > 1 and drafts.account_in(card.copy()).len() == 0 { return Answer.Refused(String("not_now"), String("Pick which account it goes from.")) }
+        }
         var next = Json.Null
-        if answer == "send" or answer == "later" {
+        if answer == "account" {
+            if str_at(args.copy(), "account") == none { return Answer.Refused(String("bad_request"), String("account is one of the draft's accounts, by its id.")) }
+            next = card.copy()
+        } else if answer == "send" or answer == "later" {
             let (changed, _, bad) = drafts.edited(card.copy(), at(args.copy(), "edits"))
             if bad.len() > 0 { return Answer.Refused(String("bad_request"), bad) }
             if answer == "send" {
@@ -13025,7 +13216,10 @@ impl Instance {
             i.draft_not_due(user.copy(), message_id.copy(), card_id.copy())
             next = drafts.in_state(card.copy(), "draft", 0, 0, String(), String())
         } else if answer == "retry" {
-            next = drafts.in_state(card.copy(), "sending", t, 0, String(), String())
+            // With the person's edits, made on the card that stayed open.
+            let (changed, _, bad) = drafts.edited(card.copy(), at(args.copy(), "edits"))
+            if bad.len() > 0 { return Answer.Refused(String("bad_request"), bad) }
+            next = drafts.in_state(changed, "sending", t, 0, String(), String())
         } else {
             next = drafts.in_state(card.copy(), "rejected", 0, 0, String(), (str_at(args.copy(), "note") ?? String()).trim().copy())
         }
@@ -13093,9 +13287,40 @@ impl Instance {
         var why = d.error.copy()
         if d.sign_in and not c.own_auth { why = "{c.server} needs you to sign in again." }
         if why.len() == 0 { why = drafts.failure_of(d.result.copy()) }
-        let done = if why.len() > 0 { drafts.in_state(card.copy(), "failed", 0, 0, why, String()) } else { drafts.in_state(card.copy(), "sent", drafts.ms_at(card.copy(), "at"), 0, String(), String()) }
-        try i.put_draft_card(c.user.copy(), m.copy(), done.copy())
-        try i.wake_for_draft(c.user, m, done)
+        let (s, _) = drafts.send_in(card.copy())
+        let toolkit = drafts.toolkit_of(s)
+        let agent = str_at(m.copy(), "agent") ?? String()
+        if why.len() == 0 {
+            // The account it went from is the one that agent's next draft goes from too.
+            let account = drafts.account_in(card.copy())
+            if account.len() > 0 and toolkit.len() > 0 {
+                let (_, to) = drafts.line_of(card.copy())
+                try i.store.set_meta("draft_account/{c.user}/{agent}/{toolkit}/{to}", account.copy())
+                try i.store.set_meta("draft_account/{c.user}/{agent}/{toolkit}", account)
+            }
+            let done = drafts.in_state(card.copy(), "sent", drafts.ms_at(card.copy(), "at"), 0, String(), String())
+            try i.put_draft_card(c.user.copy(), m.copy(), done.copy())
+            try i.wake_for_draft(c.user, m, done)
+            return
+        }
+        // Why, in one line, with the tool's own answer as its details, and the
+        // fix on the card: for a send that didn't say which account, the accounts
+        // Composio named, to pick from (LOO-529).
+        let (line, fix) = drafts.plain_failure(why.copy(), toolkit.copy())
+        var failed = drafts.in_state(card.copy(), "failed", 0, 0, line.copy(), String())
+        var more = Obj.new()
+        if why != line { more = more.s("details", why.copy()) }
+        if fix.len() > 0 { more = more.s("fix", fix.copy()) }
+        let ids = drafts.accounts_in(why.copy())
+        if fix == "account" and ids.len() > 0 {
+            var known = List<Json>()
+            for id in ids.copy() { known.push(Obj.new().s("id", id).s("who", String()).done()) }
+            if drafts.accounts_of(card.copy()).len() < 2 { more = more.j("accounts", Json.Array(known)) }
+        }
+        failed = drafts.shown(merge(failed, more.done()))
+        try i.put_draft_card(c.user.copy(), m.copy(), failed.copy())
+        if fix == "account" and ids.len() > 0 { try i.ask_accounts(c.user.copy(), c.server.copy(), toolkit, ids, some((c.id.copy(), c.board.copy()))) }
+        try i.wake_for_draft(c.user, m, failed)
     }
 
     // The agent that made the draft in `m` hears what came of it, with a turn

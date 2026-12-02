@@ -5,7 +5,8 @@
 //! folded, and Reject, Edit and Send, with Send later under the arrow. Edit makes the
 //! rows and the body editable in place. Once sent it's one line, the subject and where
 //! it went, Sent and its time, and Undo with its seconds left while it can still be
-//! taken back. One that couldn't go says why, with Try again. `draft.answer` does each.
+//! taken back. One that couldn't go stays open, with why in one line, Details and Try
+//! again. With several accounts it can go from, From is a pick. `draft.answer` does each.
 
 use std::collections::{HashMap, HashSet};
 
@@ -47,6 +48,16 @@ pub struct Draft {
     pub later_open: bool,
     pub sending: bool,
     pub error: String,
+    /// The accounts it can go from, each (id, who), and the one it goes from (LOO-529).
+    pub accounts: Vec<(String, String)>,
+    pub account: String,
+    /// The tool's own answer to a send that failed, under Details, and what fixes it
+    /// on the card: "account" when it didn't say which account.
+    pub details: String,
+    pub fix: String,
+    /// Whether From's list of accounts, and a failure's details, are open.
+    pub from_open: bool,
+    pub details_open: bool,
 }
 
 /// What a draft card says now.
@@ -65,12 +76,6 @@ pub enum Shown {
     Sent { what: String, to: String, at: i64 },
     /// To go at `at`.
     Later { what: String, to: String, at: i64 },
-    /// It couldn't go, and why.
-    Failed {
-        what: String,
-        to: String,
-        why: String,
-    },
     /// Rejected.
     Rejected { what: String },
 }
@@ -107,6 +112,14 @@ pub(super) fn body_of(v: &Value) -> CardBody {
         until: ms("until"),
         why: s(v, "why"),
         edited: v.get("edited") == Some(&Value::Bool(true)),
+        accounts: v
+            .get("accounts")
+            .and_then(Value::as_array)
+            .map(|xs| xs.iter().map(|x| (s(x, "id"), s(x, "who"))).collect())
+            .unwrap_or_default(),
+        account: s(v, "account"),
+        details: s(v, "details"),
+        fix: s(v, "fix"),
         ..Draft::default()
     }))
 }
@@ -153,14 +166,21 @@ impl Draft {
                 to,
                 at: self.at,
             },
-            "failed" => Shown::Failed {
-                what,
-                to,
-                why: self.why.clone(),
-            },
             "rejected" => Shown::Rejected { what },
+            // One that couldn't go stays open, with why and the fix in place.
             _ => Shown::Open,
         }
+    }
+
+    /// Whether From is a pick: there's more than one account it can go from.
+    pub fn picks_account(&self) -> bool {
+        self.accounts.len() > 1
+    }
+
+    /// Whether From is what the person has to fix: a send that didn't say which
+    /// account, or several and none picked.
+    pub fn account_wanted(&self) -> bool {
+        self.picks_account() && (self.fix == "account" || self.account.is_empty())
     }
 
     /// The rows the card shows: From, To and Subject always, Cc and the rest where
@@ -214,6 +234,8 @@ pub struct DraftUi {
     rejecting: HashSet<String>,
     open: HashSet<String>,
     later: HashSet<String>,
+    from: HashSet<String>,
+    details: HashSet<String>,
     sending: HashSet<String>,
     errors: HashMap<String, String>,
 }
@@ -230,6 +252,8 @@ pub enum Toggle {
     Reject,
     Answers,
     Later,
+    From,
+    Details,
 }
 
 impl Model {
@@ -261,6 +285,16 @@ impl Model {
         json!({"t": "cmd", "id": format!("{ANSWER}{answer}:{k}"), "name": "draft.answer", "args": args})
     }
 
+    /// An account picked from From's list: the draft goes from it, with no new draft.
+    pub fn pick_draft_account(&mut self, message: &str, card: &str, account: &str) -> Value {
+        let k = key(message, card);
+        self.draft_ui.from.remove(&k);
+        self.draft_ui.errors.remove(&k);
+        self.draft_ui.sending.insert(k.clone());
+        json!({"t": "cmd", "id": format!("{ANSWER}account:{k}"), "name": "draft.answer",
+            "args": {"message": message, "card": card, "answer": "account", "account": account}})
+    }
+
     /// Edit, Reject's note, the message it answers, or Send later's times, on or off.
     pub fn toggle_draft(&mut self, message: &str, card: &str, what: Toggle, on: bool) {
         let k = key(message, card);
@@ -269,6 +303,8 @@ impl Model {
             Toggle::Reject => &mut self.draft_ui.rejecting,
             Toggle::Answers => &mut self.draft_ui.open,
             Toggle::Later => &mut self.draft_ui.later,
+            Toggle::From => &mut self.draft_ui.from,
+            Toggle::Details => &mut self.draft_ui.details,
         };
         if on {
             set.insert(k);
@@ -307,11 +343,13 @@ impl Model {
                 let k = key(&reply, &card.id);
                 if let CardBody::Draft(d) = &mut card.body {
                     d.message = reply.clone();
-                    let open = d.state == "draft";
+                    let open = d.state == "draft" || d.state == "failed";
                     d.editing = open && self.draft_ui.editing.contains(&k);
                     d.rejecting = open && self.draft_ui.rejecting.contains(&k);
                     d.answers_open = self.draft_ui.open.contains(&k);
-                    d.later_open = open && self.draft_ui.later.contains(&k);
+                    d.later_open = d.state == "draft" && self.draft_ui.later.contains(&k);
+                    d.from_open = open && d.picks_account() && self.draft_ui.from.contains(&k);
+                    d.details_open = self.draft_ui.details.contains(&k);
                     d.sending = self.draft_ui.sending.contains(&k);
                     d.error = self.draft_ui.errors.get(&k).cloned().unwrap_or_default();
                 }
@@ -380,8 +418,22 @@ mod tests {
             }
         );
         assert!(matches!(going.shown(6_000), Shown::Sent { at: 1_000, .. }));
-        let failed = draft_of(card("failed", json!({"why": "Bad address"})));
-        assert!(matches!(failed.shown(0), Shown::Failed { why, .. } if why == "Bad address"));
+        // One that couldn't go stays open, with why and the fix in place.
+        let failed = draft_of(card(
+            "failed",
+            json!({"why": "Couldn't send: pick which Gmail account to send from", "details": "{\"successful\":false}", "fix": "account",
+                "accounts": [{"id": "gmail_work", "who": "work@example.com"}, {"id": "gmail_home", "who": "home@example.com"}], "account": ""}),
+        ));
+        assert_eq!(failed.shown(0), Shown::Open);
+        assert!(failed.picks_account() && failed.account_wanted());
+        assert_eq!(
+            failed.accounts[1],
+            ("gmail_home".to_string(), "home@example.com".to_string())
+        );
+        assert_eq!(
+            (failed.fix.as_str(), failed.details.as_str()),
+            ("account", "{\"successful\":false}")
+        );
         assert!(matches!(
             draft_of(card("rejected", json!({}))).shown(0),
             Shown::Rejected { .. }
@@ -394,6 +446,20 @@ mod tests {
         let mut slack = draft_of(card("sent", json!({})));
         slack.rows.retain(|r| r.key != "subject");
         assert_eq!(slack.line().0, "Hi Mira, Thursday works.");
+    }
+
+    #[test]
+    fn picking_an_account_answers_with_it() {
+        let mut m = Model::new();
+        m.toggle_draft("m_1", "draft_1", Toggle::From, true);
+        let f = m.pick_draft_account("m_1", "draft_1", "gmail_home");
+        assert_eq!(f["name"], "draft.answer");
+        assert_eq!(
+            f["args"],
+            json!({"message": "m_1", "card": "draft_1", "answer": "account", "account": "gmail_home"})
+        );
+        // The list closes once one is picked.
+        assert!(!m.draft_ui.from.contains(&key("m_1", "draft_1")));
     }
 
     #[test]
