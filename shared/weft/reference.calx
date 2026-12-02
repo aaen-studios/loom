@@ -178,7 +178,7 @@ Declared on `<view actions="reply agent">` (worked out from plain `action` attri
 - `props` names its props: `?` after one that may be left out, `=` before what it is otherwise.
 - `{expr}` puts a value in text or an attribute. JSON attributes get it in their words and keys, and a string that's only `{expr}` is the value itself, so a number stays a number: `value={{"where": {"id": "{item.id}"}}}`.
 - An expression is a prop, `item.field`, `item[key]` (a field named by another value), `'words'`, a number, `a + b` (joins words), `a == b`, `a != b`, `!a`, `a && b`, `a || b`, `cond ? a : b`, or a helper: `calendar('2026-12')` (the weeks of a month, Monday first, each day `{date, day, out, weekend}`; a date gives its one week) and `month_name('2026-12')`.
-- `if="expr"` keeps an element only when it's true. `each="expr"` repeats an element for each item of a list, or each word of words, as `item`, or the name `as="…"` gives; an object item has `index`, `first` and `last`.
+- `if="expr"` keeps an element only when it's true. `each="expr"` repeats an element for each item of a list, or each word of words, as `item`, or the name `as="…"` gives; an object item has `index`, `first` and `last`. `as="value i"` names the item's place too, from 0, as in `{options[i]}`.
 - `slot` is where its children go; `<slot name="footer" />` and `<x slot="footer">` for more than one.
 - A `data` prop given a `<data>`'s name is its rows, after filters; a `table` prop left out is the table that data is bound to.
 - A component with a `value` prop, and `sum`, `avg`, `count` or `field` props, works out its value when it isn't given: `sum="sales.total"`, `avg="sales.total"`, `count="sales"`, `field="sales.total"` (the first row's), or, with its own `data="sales"`, `sum="total"` and a bare `count`. The rows are the ones the view's filters leave, and `format` and `unit` say how it's written.
@@ -206,7 +206,7 @@ A title, a summary, sections with headings, and sources. `title`, `date`, `summa
 
 ### Compare
 
-Options side by side by the same rows. `options` (the names), `rows` (each `{label, values}`, a value per option).
+Options side by side by the same rows, each row's best in green. `options` (the names), `rows` (each `{label, values, best}`: a value per option, and the name of the row's best option), `best` (each row's best option by name, in the rows' order, `""` for none, for rows that don't say their own).
 
 ### Timeline
 
