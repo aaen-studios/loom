@@ -80,6 +80,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         }
         // `-failed` adds a turn of the Builder's that failed, for screenshots of its card.
         if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
+        // `-tables` adds turns of the Builder's with tables, a task list, strikethrough and a
+        // footnote, the first long enough to be cut, for screenshots of them (LOO-583).
+        if args.contains("-tables") { messages["c_1", default: []] += Sample.tableTurns }
         // `-weft name` adds a turn of the Builder's that shows the gallery's view `name`, and
         // `-weft` alone a turn for each of its views, for screenshots of views.
         if let i = args.firstIndex(of: "-weft") {
@@ -1455,6 +1458,48 @@ enum Sample {
                                               "kind": "auth", "details": "API Error: 401 authentication_error: OAuth token has expired. Please run /login.",
                                               "program": "claude", "program_name": "Claude Code", "actions": ["retry", "sign_in", "switch"],
                                               "answering": "msg_failed_ask", "state": "failed"]]]],
+    ]
+
+    /// `-tables`' turns: a long reply with a table, task boxes, strikethrough and a
+    /// footnote, cut with Show more, then a wide table that scrolls sideways.
+    static let tableTurns: [JSON] = [
+        ["id": "msg_tables_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187300000,
+         "blocks": [["kind": "text", "text": "Where are we with the trip?"]]],
+        ["id": "msg_tables_plan", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1795187305000,
+         "blocks": [["kind": "text", "text": """
+         Here's the trip so far[^1]:
+
+         | Day | Where | Train | Cost |
+         |:---|:---|:---:|---:|
+         | Fri | Oslo → Bergen | 08:25 | 1,249 kr |
+         | Sat | Flåm | 10:40 | 690 kr |
+         | Sun | Bergen | — | 0 kr |
+         | Mon | Bergen → Oslo | 15:58 | 1,249 kr |
+
+         - [x] Book the trains
+         - [x] ~~Hostel~~ Hotel by the harbour
+         - [ ] Fjord cruise on Saturday
+         - [ ] Pack the rain jacket
+
+         [^1]: Prices are per person, with the `Minipris` fare.
+         """]]],
+        ["id": "msg_tables_food_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187310000,
+         "blocks": [["kind": "text", "text": "What have I eaten today?"]]],
+        ["id": "msg_tables_food", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1795187315000,
+         "blocks": [["kind": "text", "text": """
+         Here's today so far:
+
+         | Item | kcal | Protein | Carbs | Fat | Fibre |
+         |---|--:|--:|--:|--:|--:|
+         | 4 slices wholegrain toast | 355 | 13 g | 62 g | 5 g | 8 g |
+         | 2 eggs, scrambled in butter | 210 | 13 g | 1 g | 17 g | 0 g |
+         | Greek yoghurt with **honey** | 190 | 17 g | 22 g | 4 g | 0 g |
+         | `protein bar` | 200 | 20 g | 18 g | 7 g | 5 g |
+         | Chicken salad wrap | 285 | 24 g | 30 g | 9 g | 4 g |
+         | **Total** | **1,240** | **87 g** | **133 g** | **42 g** | **17 g** |
+
+         That's 1,240 kcal and 87 g protein, so you're on track for the day.
+         """]]],
     ]
 
     static func stepsTurn(working: Bool) -> [JSON] {
