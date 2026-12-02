@@ -17,20 +17,23 @@ module server.defaults
 // - `router_brain` and `router_model`: the program and the model the group chats'
 //   router runs on (PLAN.md, "Group chats"); "" for the program is the one loom
 //   picks, and the model is `haiku` until the person picks another.
+// - `computer_system`: the system a computer of an agent with none of its own is
+//   made on (server/computer.calx, `systems`), "" for loom's, Debian.
 //
 // The instance does the rest, with the store. What's here only reads and
 // checks JSON.
 import std.json.{Json}
 import shared.obj.{Obj, at, str_at}
+import server.systems
 
 // How long the instructions every agent follows may be: they go into every session.
 pub const INSTRUCTIONS_MOST: usize = 8000
 
-const FIELDS: str = "brain backup config permission instructions busy router_brain router_model"
+const FIELDS: str = "brain backup config permission instructions busy router_brain router_model computer_system"
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -135,6 +138,12 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
         let model = text_or(v, "haiku") else fail "router_model is a model's id, or null."
         o.m.insert(String("router_model"), Json.Str(if model.trim().len() == 0 { String("haiku") } else { model.trim().copy() }))
     }
+    if has(args.copy(), "computer_system") {
+        let v = at(args.copy(), "computer_system")
+        let id = text_or(v, "") else fail "computer_system is a system's id, or null."
+        if id.len() > 0 and not systems.known_system(id.copy()) { fail "There's no system {id} for computers: {system_ids()}." }
+        o.m.insert(String("computer_system"), Json.Str(id))
+    }
     if has(args.copy(), "config") {
         let changes = at(args.copy(), "config")
         var config = LinkedMap<String, Json>()
@@ -187,6 +196,22 @@ pub fn busy_of(agent: Json, defaults: Json) -> String {
         if busy.len() > 0 { return busy }
     }
     return if str_at(defaults, "busy") == some(String("queue")) { String("queue") } else { String("steer") }
+}
+
+// The system an agent's computer is made on: its own `computer_system`, or the
+// default's, or loom's.
+pub fn system_of(agent: Json, defaults: Json) -> String {
+    if let id = str_at(agent, "computer_system") {
+        if systems.known_system(id.copy()) { return id }
+    }
+    return systems.system(str_at(defaults, "computer_system")).id
+}
+
+// The systems' ids, as a refusal lists them.
+pub fn system_ids() -> String {
+    var ids = List<String>()
+    for s in systems.systems() { ids.push(s.id.copy()) }
+    return ids.join(", ")
 }
 
 // The options an agent's sessions are set to, by id: the default's for its

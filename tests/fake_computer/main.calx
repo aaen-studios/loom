@@ -45,6 +45,13 @@ fn main() ! Error {
             println("0")
             return
         }
+        // The image it was made from, as its label says.
+        if line.contains("loom.computer.image") {
+            let made = "{dir}/{last}.image"
+            if not fs.exists(made.copy()) { exit(1) }
+            println("{(try fs.read_text(made)) ?? String()}")
+            return
+        }
         let state = "{dir}/{last}"
         if not fs.exists(state.copy()) { exit(1) }
         println("{(try fs.read_text(state)) ?? String()}")
@@ -53,12 +60,15 @@ fn main() ! Error {
     if verb == "image" { return }
     if verb == "run" {
         var name = String()
+        var image = String()
         var n: usize = 0
         while n + 1 < args.len() {
             if args[n] == "--name" { name = args[n + 1].copy() }
+            if args[n] == "--entrypoint" and n + 2 < args.len() { image = args[n + 2].copy() }
             n += 1
         }
         try fs.write_text("{dir}/{name}", String("running"))
+        try fs.write_text("{dir}/{name}.image", image)
         return
     }
     if verb == "start" or verb == "unpause" {
@@ -75,6 +85,7 @@ fn main() ! Error {
     }
     if verb == "rm" {
         if fs.exists("{dir}/{last}") { try fs.remove_file("{dir}/{last}") }
+        if fs.exists("{dir}/{last}.image") { try fs.remove_file("{dir}/{last}.image") }
         return
     }
     if verb == "volume" or verb == "ps" or verb == "logs" { return }

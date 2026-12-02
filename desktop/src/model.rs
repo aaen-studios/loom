@@ -185,6 +185,8 @@ pub struct Agent {
     /// Whether its computer is on, as it is unless the person turned it off
     /// (PLAN.md, "Agent computers").
     pub computer: bool,
+    /// The system its computer is made on, "" for the default's.
+    pub computer_system: String,
 }
 
 /// One of the things an agent's program lets the person pick, such as its model.
@@ -350,6 +352,8 @@ pub struct Defaults {
     /// The program group chats' router runs on, "" for the one loom picks, and its model.
     pub router_brain: String,
     pub router_model: String,
+    /// The system new agents' computers are made on, "" for loom's (Debian).
+    pub computer_system: String,
     pub revision: i64,
 }
 
@@ -382,6 +386,7 @@ impl Defaults {
             busy: or(s(d, "busy"), "steer"),
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
+            computer_system: s(d, "computer_system"),
             revision: d.get("revision").and_then(Value::as_i64).unwrap_or(0),
         }
     }
@@ -10509,6 +10514,7 @@ impl Model {
                                 .collect()
                         }),
                         computer: a.get("computer").and_then(Value::as_bool) != Some(false),
+                        computer_system: s(a, "computer_system"),
                     })
                     .collect::<Vec<_>>()
                     .into();

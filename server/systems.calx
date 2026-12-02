@@ -1,0 +1,77 @@
+module server.systems
+
+// The systems an agent's computer can have (PLAN.md, "Agent computers", "Its
+// system"): what each is called, what's on it and its logo. Its image and how
+// it's driven are server/computer.calx's; this is apart so the defaults can
+// check an id.
+import std.json.{Json}
+import shared.obj.{Obj}
+
+// Each system's logo, one colour in currentColor (computer/README.md says where
+// each came from).
+const DEBIAN_LOGO: [u8; 2790] = embed("computer/debian.svg")
+const UBUNTU_LOGO: [u8; 936] = embed("computer/ubuntu.svg")
+const FEDORA_LOGO: [u8; 884] = embed("computer/fedora.svg")
+
+// A computer's system: its image and how it's driven (PLAN.md, "Its system").
+pub struct System {
+    pub id: String
+    pub name: String
+    pub driver: String    // x11
+    pub desktop: String    // its desktop, as the agent is told it
+    pub about: String    // what's on it and how big it is, for the person
+}
+
+// The systems a computer can have, the default first.
+pub fn systems() -> List<System> {
+    return [
+        System { id: String("debian"), name: String("Debian"), driver: String("x11"), desktop: String("Debian with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 2.4 GB.") },
+        System { id: String("ubuntu"), name: String("Ubuntu"), driver: String("x11"), desktop: String("Ubuntu 24.04 with Xfce"), about: String("Xfce with Ubuntu's look, Firefox, LibreOffice, a terminal and a file manager. About 2.7 GB.") },
+        System { id: String("fedora"), name: String("Fedora"), driver: String("x11"), desktop: String("Fedora 42 with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 3.1 GB.") },
+    ]
+}
+
+// The system `id` names, or the default where it names none loom has.
+pub fn system(id: String?) -> System {
+    let all = systems()
+    if let want = id {
+        for s in all.copy() {
+            if s.id == want { return s.copy() }
+        }
+    }
+    return all[0].copy()
+}
+
+// Whether `id` is a system loom has.
+pub fn known_system(id: String) -> bool {
+    for s in systems() {
+        if s.id == id { return true }
+    }
+    return false
+}
+
+// `id`'s logo, as an SVG.
+pub fn logo(id: String) -> String {
+    let text = if id == "ubuntu" { String.from_utf8(UBUNTU_LOGO[..]) } else if id == "fedora" { String.from_utf8(FEDORA_LOGO[..]) } else { String.from_utf8(DEBIAN_LOGO[..]) }
+    return text ?? String()
+}
+
+// The systems as acp.list gives them to the apps: each one's `id`, `name`,
+// `about` and `icon_svg`, the default first.
+pub fn listed() -> Json {
+    var out = List<Json>()
+    for s in systems() {
+        out.push(Obj.new().s("id", s.id.copy()).s("name", s.name.copy()).s("about", s.about.copy()).s("icon_svg", logo(s.id.copy())).done())
+    }
+    return Json.Array(out)
+}
+
+@test
+fn each_system_has_its_logo() {
+    for s in systems() {
+        let svg = logo(s.id.copy())
+        assert(svg.starts_with("<svg") and svg.contains("currentColor"))
+    }
+    assert(system(some(String("fedora"))).desktop.contains("Fedora") and system(some(String("nope"))).id == "debian" and system(none).id == "debian")
+    assert(known_system(String("ubuntu")) and not known_system(String("windows")))
+}

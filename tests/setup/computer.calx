@@ -20,6 +20,7 @@ import std.net.{Net}
 
 import shared.obj.{Obj, at, str_at}
 import server.computer
+import server.systems
 import server.store.{now}
 import server.computer.{Back, BackTo, In, Op, Spec}
 import tests.kit.{check}
@@ -125,10 +126,10 @@ fn main() ! Error {
     let folder = "{data}/agents/a_test"
     try fs.make_dir_all(folder.copy())
     let user = "t{computer_now() % 100000}"
-    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test")), uid: String("1000"), data: data.copy() }
+    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: String("1000"), data: data.copy() }
     let net = try Net.new()
     let back = Receiver<Back>()
-    let (to, thread) = computer.start(1, "{user}/a_test", rt.copy(), spec, BackTo { to: back.sender(), waker: try net.waker() })
+    let (to, thread) = computer.start(1, "{user}/a_test", rt.copy(), spec, List<Thread>(), BackTo { to: back.sender(), waker: try net.waker() })
     var rig = Rig { to: to, back: back, out: out, shots: 0, next: 0 }
     let shot = try rig.call("screenshot", Obj.new().done(), FIRST_MS)
     try check(not failed(shot.copy()) and "{shot}".contains("\"type\":\"image\""), "the first call makes the computer and pictures its screen")
@@ -188,8 +189,8 @@ fn main() ! Error {
     try rig.until_state("stopped")
     thread.join()
     let back2 = Receiver<Back>()
-    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test")), uid: String("1000"), data: data.copy() }
-    let (to2, thread2) = computer.start(2, "{user}/a_test", rt.copy(), spec2, BackTo { to: back2.sender(), waker: try net.waker() })
+    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: String("1000"), data: data.copy() }
+    let (to2, thread2) = computer.start(2, "{user}/a_test", rt.copy(), spec2, List<Thread>(), BackTo { to: back2.sender(), waker: try net.waker() })
     var rig2 = Rig { to: to2, back: back2, out: rig.out.copy(), shots: rig.shots, next: 100 }
     let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)
     try check(text_in(again.copy()).contains("had stopped") and text_in(again.copy()).contains("hi") and text_in(again.copy()).contains("agent-note.odt"), "a stopped computer starts again with its disk as it was")

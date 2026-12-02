@@ -85,6 +85,7 @@ import server.flows
 import server.steps as plain_words
 import server.spoken
 import server.computer
+import server.systems
 import server.defaults
 import server.rules
 import server.rooms
@@ -3844,6 +3845,10 @@ impl Instance {
             // Turned back on: the apps hear it's there again.
             i.computer_state("{user}/{id}")
         }
+        // Another system: the computer is made again from its image on its next use,
+        // with its home as it was.
+        let kept_defaults = try i.store.defaults(user.copy())
+        try i.system_changed(user.copy(), id.copy(), defaults.system_of(old.copy(), kept_defaults.copy()), defaults.system_of(agent.copy(), kept_defaults), device.copy())
         if old_place != new_place {
             i.moved_agent(user.copy(), id.copy(), old_place)
         } else if new_place != none and at(agent.copy(), "network") != at(old.copy(), "network") {
@@ -5112,7 +5117,8 @@ impl Instance {
             some(u) => if u > 0 { "{u}" } else { String("1000") },
             none => String("1000"),
         }
-        let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: i.computers.images.copy(), uid: uid, data: try fs.absolute(i.data.copy()) }
+        let sys = systems.system(some(defaults.system_of(agent.copy(), try i.store.defaults(user.copy()))))
+        let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: computer.images_for(i.computers.version.copy(), sys.id.copy()), system: sys, uid: uid, data: try fs.absolute(i.data.copy()) }
         // Loom's WSL distro stays running while it has a computer.
         if rt.host == "wsl" {
             let kept = if let c = i.computers.keep.take() { some(c) } else { computer.keep_distro(computer.distro()) }
@@ -5120,7 +5126,14 @@ impl Instance {
         }
         i.computers.next += 1
         let n = i.computers.next
-        let (to, thread) = computer.start(n, key.copy(), rt, spec, computer.BackTo { to: i.computers.to.copy(), waker: i.waker })
+        // Its threads still stopping or removing it: the new one waits for them.
+        var before = List<Thread>()
+        if let ns = i.computers.closing.remove(key.copy()) {
+            for m in ns {
+                if let t = i.computers.ending.remove(m) { before.push(t) }
+            }
+        }
+        let (to, thread) = computer.start(n, key.copy(), rt, spec, before, computer.BackTo { to: i.computers.to.copy(), waker: i.waker })
         i.computers.ending.insert(n, thread)
         i.computers.machines.insert(key.copy(), computer.Machine { to: to, n: n, busy: 0, used: now(), state: String(), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<computer.Op>() })
         // Those watching or following it see it from the start.
@@ -5134,8 +5147,25 @@ impl Instance {
         if let m = i.computers.machines.remove(key.copy()) {
             var gone = m
             gone.to.send(computer.In.Stop)
+            i.computer_closing(key.copy(), gone.n)
         }
         i.computer_state(key)
+    }
+
+    // `key`'s computer thread `n` is ending: one started for it before it has waits.
+    fn computer_closing(i: mut Instance, key: String, n: u64) {
+        var ns = i.computers.closing.remove(key.copy()) ?? List<u64>()
+        ns.push(n)
+        i.computers.closing.insert(key.copy(), ns)
+    }
+
+    // `user`'s agent `id`'s computer moved from system `was` to `now_on`: it stops,
+    // and it's made again from the new image when it next wakes (computer.calx,
+    // `awake`), its disk kept.
+    fn system_changed(i: mut Instance, user: String, id: String, was: String, now_on: String, device: String) ! Error {
+        if was == now_on { return }
+        i.stop_computer("{user}/{id}")
+        i.log(user, id, "computer", "Its computer is on {systems.system(some(now_on.copy())).name} now: made again from that image on its next use, with its files", device)
     }
 
     // Removes `user`'s computers, or only `agent`'s, with their disks: the agent
@@ -5152,14 +5182,16 @@ impl Instance {
             if mine { gone.push(k.copy()) }
         }
         for k in gone {
-            if let m = i.computers.machines.remove(k) {
+            if let m = i.computers.machines.remove(k.copy()) {
                 var removed = m
                 removed.to.send(if disk { computer.In.Remove } else { computer.In.Reset })
+                i.computer_closing(k, removed.n)
             }
         }
         i.computers.next += 1
         let n = i.computers.next
         i.computers.ending.insert(n, computer.remove_on_thread(n, rt, user.copy(), agent.copy() ?? String(), disk, computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        if let a = agent.copy() { i.computer_closing("{user}/{a}", n) }
         if not disk { return }
         var disks = List<String>()
         for (k, _) in i.computers.disk {
@@ -5227,6 +5259,14 @@ impl Instance {
                     if m.n == n { gone.push(k.copy()) }
                 }
                 for k in gone { _ = i.computers.machines.remove(k) }
+                // Ended, nothing need wait for it.
+                var keys = List<String>()
+                for (k, _) in i.computers.closing { keys.push(k.copy()) }
+                for k in keys {
+                    var ns = i.computers.closing.remove(k.copy()) ?? List<u64>()
+                    ns.retain(|m| m != n)
+                    if ns.len() > 0 { i.computers.closing.insert(k.copy(), ns) }
+                }
             },
         }
     }
@@ -24454,6 +24494,13 @@ impl Instance {
             if let on = bool_at(args.copy(), "code_mode") { o.m.insert(String("code_mode"), Json.Bool(on)) }
             // Its computer, on unless turned off (PLAN.md, "Agent computers").
             if let on = bool_at(args.copy(), "computer") { o.m.insert(String("computer"), Json.Bool(on)) }
+            // Its system (PLAN.md, "Its system"); null (or "") follows the default's.
+            if defaults.follows(args.copy(), "computer_system") {
+                _ = o.m.remove(String("computer_system"))
+            } else if let sys = str_at(args.copy(), "computer_system") {
+                if not systems.known_system(sys.copy()) { return Answer.Refused(String("bad_request"), "There's no system {sys} for computers: {defaults.system_ids()}.") }
+                o.m.insert(String("computer_system"), Json.Str(sys))
+            }
             // Private or not (PLAN.md, "Secluded agents"). Agents in a group chat read
             // each other, so one in any is taken out of them first. Its next
             // message goes to a fresh session, which has its new tools.
@@ -24920,6 +24967,11 @@ impl Instance {
             }
             let rerouted = str_at(next.copy(), "router_brain") != str_at(old.copy(), "router_brain") or str_at(next.copy(), "router_model") != str_at(old.copy(), "router_model")
             let kept = try i.store.put_defaults(user.copy(), next, device.copy())
+            // Agents that follow the default's system move with it.
+            for a in try i.store.agents(user.copy()) {
+                let id = str_at(a.copy(), "id") ?? String()
+                try i.system_changed(user.copy(), id, defaults.system_of(a.copy(), old.copy()), defaults.system_of(a, kept.copy()), device.copy())
+            }
             i.log(user.copy(), String(), "agent", "Changed the agent defaults: revision {int_at(kept.copy(), "revision") ?? 0}", device.copy())
             try i.event(user.copy(), "defaults.updated", Obj.new().j("defaults", kept.copy()).s("by", device).done())
             // The router on its new program or model, ready for the next pick.
@@ -25432,7 +25484,7 @@ impl Instance {
                 programs.push(program)
             }
             // Whether they're the owner, who gives programs and their settings to people.
-            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).s("computer_setup", if i.computers.on and not i.sandboxed(user.copy()) { i.computers.found.setup.copy() } else { String() }).b("computer_setting_up", i.computers.setting_up).done())
+            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).s("computer_setup", if i.computers.on and not i.sandboxed(user.copy()) { i.computers.found.setup.copy() } else { String() }).b("computer_setting_up", i.computers.setting_up).j("computer_systems", systems.listed()).done())
         }
         if name == "acp.login" or name == "acp.sign_in" or name == "acp.sign_in_code" or name == "acp.sign_in_stop" or name == "acp.check" or name == "acp.api_key" {
             // Signing a brain in on the instance's computer (server/logins.calx).

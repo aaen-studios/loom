@@ -27,13 +27,18 @@ import std.text.utf8
 import std.thread.{Task, sleep}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import server.store.{now}
+import server.systems.{System}
 
-// The image a release's computers run, tagged with its version.
+// The image a release's computers run, tagged with its version, and for a system
+// other than Debian, its id after it (`0.6.0-ubuntu`).
 pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
 
-// What the instance builds the image from where it can't be fetched: a build from
-// source, a release before the image was pushed, or a registry that's down.
-const CONTAINERFILE: [u8; 3322] = embed("computer/Containerfile")
+// What the instance builds each system's image from where it can't be fetched: a
+// build from source, a release before the image was pushed, or a registry that's
+// down.
+const DEBIAN_FILE: [u8; 3322] = embed("computer/Containerfile")
+const UBUNTU_FILE: [u8; 3774] = embed("computer/ubuntu.Containerfile")
+const FEDORA_FILE: [u8; 2466] = embed("computer/fedora.Containerfile")
 
 // The screen, in its own pixels, which every tool's coordinates are in.
 pub const WIDTH: i64 = 1280
@@ -327,41 +332,45 @@ fn stronger(rt: Runtime) -> String {
 
 // --- What a computer is ---
 
-// A computer's system: its image and how it's driven (PLAN.md, "Its system").
-pub struct System {
-    pub id: String
-    pub name: String
-    pub driver: String    // x11
+// What `id`'s image is built from.
+fn containerfile(id: String) -> List<u8> {
+    var file = List<u8>()
+    if id == "ubuntu" {
+        for b in UBUNTU_FILE { file.push(b) }
+    } else if id == "fedora" {
+        for b in FEDORA_FILE { file.push(b) }
+    } else {
+        for b in DEBIAN_FILE { file.push(b) }
+    }
+    return file
 }
 
-// The default, and for now the only one.
-pub fn debian() -> System {
-    return System { id: String("debian"), name: String("Debian with Xfce"), driver: String("x11") }
-}
-
-// The images to try for a release `version`'s computers, in order: its own, from
-// loom's registry, then the one built here from CONTAINERFILE, which is last.
-pub fn images_for(version: String) -> List<String> {
+// The images to try for a release `version`'s computers on system `id`, in order:
+// its own, from loom's registry, then the one built here from its Containerfile,
+// which is last.
+pub fn images_for(version: String, id: String) -> List<String> {
     var out = List<String>()
-    if not (version.len() == 0 or version.starts_with("0.0.0") or version.contains("-dev")) { out.push("{IMAGE}:{version}") }
-    out.push(built_tag())
+    let tag = if id == "debian" { version.copy() } else { "{version}-{id}" }
+    if not (version.len() == 0 or version.starts_with("0.0.0") or version.contains("-dev")) { out.push("{IMAGE}:{tag}") }
+    out.push(built_tag(id))
     return out
 }
 
-// The tag of the image built here, from the Containerfile this loom carries, so
-// a change to it builds again.
-pub fn built_tag() -> String {
-    var file = List<u8>()
-    for b in CONTAINERFILE { file.push(b) }
-    return "localhost/loom-computer:{bytes.hex(sha256(file))[..12]}"
+// The tag of `id`'s image built here, from the Containerfile this loom carries, so
+// a change to it builds again. Debian's keeps the name it had before there were others.
+pub fn built_tag(id: String) -> String {
+    let name = if id == "debian" { String("loom-computer") } else { "loom-computer-{id}" }
+    return "localhost/{name}:{bytes.hex(sha256(containerfile(id)))[..12]}"
 }
 
 @test
 fn a_release_fetches_its_own_image_and_builds_the_rest() {
-    let release = images_for(String("0.6.0"))
+    let release = images_for(String("0.6.0"), String("debian"))
     assert(release.len() == 2 and release[0] == "ghcr.io/aaen-studios/loom-computer:0.6.0" and release[1].starts_with("localhost/loom-computer:"))
-    assert(images_for(String("0.2.0-dev")).len() == 1)
-    assert(built_tag().len() == "localhost/loom-computer:".len() + 12)
+    assert(images_for(String("0.2.0-dev"), String("debian")).len() == 1)
+    assert(built_tag(String("debian")).len() == "localhost/loom-computer:".len() + 12)
+    let ubuntu = images_for(String("0.6.0"), String("ubuntu"))
+    assert(ubuntu[0] == "ghcr.io/aaen-studios/loom-computer:0.6.0-ubuntu" and ubuntu[1].starts_with("localhost/loom-computer-ubuntu:"))
 }
 
 // A computer's container and its volume, by its agent.
@@ -673,7 +682,8 @@ pub struct Spec {
     pub user: String
     pub agent: String
     pub folder: String    // the agent's folder, at ~/loom, or "" for none
-    pub images: List<String>    // to use, the first there or fetched; the last is built from CONTAINERFILE
+    pub images: List<String>    // to use, the first there or fetched; the last is built from its system's Containerfile
+    pub system: System
     pub uid: String    // the instance's own user's id, for Docker
     pub data: String    // the instance's data, where the build's empty context goes
 }
@@ -705,11 +715,15 @@ struct Worker {
     last_frame: List<u8>
     next_cast: i64    // when to start the cast again after it ended
     said_running: bool    // whether this thread has said it's running since it last said otherwise
+    before: List<Thread>    // this agent's computer threads still ending, waited for before anything
 }
 
 impl Task for Worker {
     fn run(own self) {
         var w = self
+        // The agent's computer before this, while it still stops or is removed, holds
+        // its container: this one waits for it, so it doesn't use what's going.
+        while let t = w.before.pop() { t.join() }
         loop {
             let wait: u64 = if w.cast != none { 1000000000 / u64.wrap(CAST_FPS * 2) } else if w.runs.len() > 0 { 50000000 } else { 1000000000 }
             match unsafe { w.inbox.wait_for(wait) } {
@@ -741,12 +755,13 @@ impl Task for Worker {
 }
 
 // Starts the thread for `spec`'s computer on `rt`, numbered `n`, telling `back`
-// what happens. It does nothing until it's sent something.
-pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, back: BackTo) -> (Sender<In>, Thread) {
+// what happens. It waits for `before`, the agent's computer threads still ending,
+// first, then does nothing until it's sent something.
+pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, before: own List<Thread>, back: BackTo) -> (Sender<In>, Thread) {
     let inbox = Receiver<In>()
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false, before: before }) }
     return (to, t)
 }
 
@@ -773,10 +788,22 @@ impl Worker {
         return String("stopped")
     }
 
+    // The image it was made from, as its label says, or "" where it says none.
+    fn made_from(self) -> String {
+        let (found, said, _) = self.rt.output([String("container"), String("inspect"), String("--format"), String(#"{{index .Config.Labels "loom.computer.image"}}"#), self.box.copy()])
+        return if found { said.trim().copy() } else { String() }
+    }
+
     // Makes sure it's running, made the first time, and its helper with it. Gives
     // what the agent's told of it, or "" when it was running already.
     fn awake(self: mut Worker) -> String ! Error {
-        let was = self.state()
+        var was = self.state()
+        // Stopped, and made from another system's image or an older release's: made
+        // again from its own, its disk kept, as Reset computer does.
+        if was == "stopped" and not self.spec.images.contains(self.made_from()) {
+            _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
+            was = String("missing")
+        }
         if was == "running" {
             try self.ensure_helper()
             // Running already, as when an instance stopped without stopping it: said
@@ -809,7 +836,7 @@ impl Worker {
             }
             try self.wait_ready()
             self.back.send(Back.Note(self.key.copy(), String("Made its computer")))
-            told = String("[loom: Your computer was made just now: Debian with Xfce, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it.]")
+            told = "[loom: Your computer was made just now: {self.spec.system.desktop}, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it.]"
         }
         try self.ensure_helper()
         self.back.send(Back.State(self.key.copy(), String("running")))
@@ -926,17 +953,16 @@ impl Worker {
             if pulled { return img.copy() }
         }
         let tag = images[images.len() - 1].copy()
-        self.back.send(Back.Note(self.key.copy(), String("Building the image for computers, once")))
+        self.back.send(Back.Note(self.key.copy(), "Building the {self.spec.system.name} image for computers, once"))
         // An empty folder the runtime sees: in loom's WSL distro, one of its own.
         var context = "{self.spec.data}/computers/.build"
-        var file = List<u8>()
-        for b in CONTAINERFILE { file.push(b) }
+        let file = containerfile(self.spec.system.id.copy())
         var from = String("-")
         if self.rt.host == "wsl" {
             // Through wsl.exe, Podman can't open /dev/stdin; the Containerfile is
             // written into the distro first, by tee, which reads its input as is.
             context = String("/home/loom/.computer-build")
-            from = "{context}/Containerfile"
+            from = "{context}/{self.spec.system.id}.Containerfile"
             let wsl = Runtime { program: String("wsl.exe"), before: [String("-d"), distro(), String("-u"), String("loom"), String("-e")], kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
             let (made, _, why) = wsl.output([String("mkdir"), String("-p"), context.copy()])
             if not made { fail "the image for computers couldn't be built: {why}" }
@@ -1429,11 +1455,12 @@ pub struct Fleet {
     pub on: bool    // whether this build gives agents computers at all (ready_in)
     pub looked: bool    // whether it has looked for a runtime yet
     pub found: Found
-    pub images: List<String>
+    pub version: String    // the release its images are, for images_for
     pub machines: LinkedMap<String, Machine>    // "user/agent" -> its computer's thread, while it has one
     pub done: Receiver<Back>
     pub to: Sender<Back>
     pub ending: Map<u64, Thread>    // threads told to end, joined once they say so
+    pub closing: Map<String, List<u64>>    // "user/agent" -> its threads still ending, which a new one for it waits for
     pub next: u64
     pub next_sweep: i64
     pub disk: Map<String, i64>    // "user/agent" -> the bytes its computer's disk held when last measured
@@ -1469,7 +1496,7 @@ pub struct Machine {
 pub fn fleet(version: String) -> Fleet {
     let done = Receiver<Back>()
     let to = done.sender()
-    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String(), setup: String() }, images: images_for(version), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, next_sweep: 0, disk: Map<String, i64>(), leftovers: none, keep: none, setting_up: false, watchers: Map<u32, Watcher>() }
+    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String(), setup: String() }, version: version.copy(), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, closing: Map<String, List<u64>>(), next_sweep: 0, disk: Map<String, i64>(), leftovers: none, keep: none, setting_up: false, watchers: Map<u32, Watcher>() }
 }
 
 // What the loop does with an idle computer now, if anything: "pause", "stop" or "".

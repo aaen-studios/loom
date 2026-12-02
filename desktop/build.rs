@@ -6,6 +6,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    // Windows gives a program's main thread 1 MB of stack, where macOS gives 8. GPUI
+    // builds the window's elements on that thread, and an unoptimised build's frames are
+    // big: an agent's settings, with its computer's system tiles, ran out at 1 MB. 8 MB,
+    // as on a Mac.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
     let lib = if cfg!(windows) {
