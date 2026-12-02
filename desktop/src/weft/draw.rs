@@ -1268,7 +1268,11 @@ impl Draw {
     fn asking_row(&self, n: &Node, words: String) -> Div {
         let p = self.t.p;
         let label = words_in(n);
-        let label = if label.trim().is_empty() { "Yes".to_string() } else { label };
+        let label = if label.trim().is_empty() {
+            "Yes".to_string()
+        } else {
+            label
+        };
         let act = match &n.press {
             Some(Press::Action { action, value, .. }) => Some(Act {
                 action: action.clone(),
