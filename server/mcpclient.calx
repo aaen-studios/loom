@@ -228,7 +228,7 @@ fn spawn(name: String, spec: Json) -> Child ! Error {
     }
     // Its own settings on top of this program's environment, as the agent
     // program would start it, but without loom's token.
-    var c = Command.new(command).args(args).env_remove(String("LOOM_MCP_TOKEN")).env_remove(String("LOOM_URL")).env_remove(String("LOOM_CODE_MODE"))
+    var c = Command.new(command).args(args).env_remove(String("LOOM_MCP_TOKEN")).env_remove(String("LOOM_URL")).env_remove(String("LOOM_CODE_MODE")).env_remove(String("LOOM_COMPUTER"))
     for (k, v) in pairs(at(spec, "env")) {
         c = c.env(k.copy(), v.copy())
     }

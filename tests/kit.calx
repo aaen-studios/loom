@@ -20,8 +20,10 @@ pub fn calx() -> String {
     return env.variable(String("CALX")) ?? String("calx")
 }
 
+// Agents' computers are off, so a test that isn't about them never starts one
+// where Podman or Docker is; tests/protocol/computer.calx turns them on.
 pub fn loom(data: String, args: List<String>) -> Command {
-    return Command.new(calx()).arg(String("server/main.calx")).args(args).arg(String("--data")).arg(data).arg(String("--test-fast-hashes"))
+    return Command.new(calx()).arg(String("server/main.calx")).args(args).arg(String("--data")).arg(data).arg(String("--test-fast-hashes")).env(String("LOOM_COMPUTERS"), String("0"))
 }
 
 pub fn check(passed: bool, what: str) ! Error {

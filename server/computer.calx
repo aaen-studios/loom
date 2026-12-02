@@ -1,0 +1,1074 @@
+module server.computer
+
+// Agents' computers (PLAN.md, "Agent computers"): a Linux desktop of its own for
+// each agent that uses one, in a container, which it drives with pictures of the
+// screen, the mouse and the keys, and a shell. Each computer has a thread of its
+// own here, which makes it, wakes it, does each call in turn and answers the
+// instance's loop with the call's MCP result, so the loop never waits on the
+// runtime. The loop pauses a computer nothing needs, stops one that's been paused
+// a while, and ends its thread then; the next call starts a thread again.
+//
+// The container sees nothing of the instance's: its own disk, a volume at
+// /home/agent, and the agent's folder at ~/loom. The instance reaches in only with
+// the runtime's `exec`: a picture is one ffmpeg frame, the mouse and keys go
+// through a small shell (HELPER) that runs xdotool with each line it's given,
+// which the instance makes from what it checked, and a command runs with bash.
+//
+// How a computer looks and is driven are two things (System): its image, and its
+// driver, X11 for now (xdotool, x11grab, xclip).
+import std.bytes
+import std.env
+import std.fs
+import std.hash.{sha256}
+import std.json.{Json}
+import std.net.{Waker as LoopWaker}
+import std.process.{Child, Command, Stdio, which}
+import std.text.utf8
+import std.thread.{Task, sleep}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import server.store.{now}
+
+// The image a release's computers run, tagged with its version.
+pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
+
+// What the instance builds the image from where it can't be fetched: a build from
+// source, a release before the image was pushed, or a registry that's down.
+const CONTAINERFILE: [u8; 2345] = embed("computer/Containerfile")
+
+// The screen, in its own pixels, which every tool's coordinates are in.
+pub const WIDTH: i64 = 1280
+pub const HEIGHT: i64 = 800
+// The picture an action gives back, smaller, to spare the agent's context.
+pub const LOOK_WIDTH: i64 = 1024
+pub const LOOK_HEIGHT: i64 = 640
+
+// What each computer may use, at most.
+const MEMORY: str = "3g"
+const CPUS: str = "2"
+const PIDS: str = "1024"
+const SHM: str = "512m"
+// The capabilities the start and sudo need in it, and nothing else.
+const CAPS: str = "CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,AUDIT_WRITE"
+
+// How long a computer runs with nothing needing it before it's paused, and how
+// long it's paused before it's stopped (PLAN.md, "Limits, sleep and waking").
+pub const PAUSE_AFTER_TURN_MS: i64 = 60000
+pub const PAUSE_IDLE_MS: i64 = 300000
+pub const STOP_PAUSED_MS: i64 = 900000
+// How many of a person's computers may be awake at once, running or paused.
+pub const OWNER_AWAKE: usize = 4
+pub const MEMBER_AWAKE: usize = 2
+
+// How long a computer may take to show its desktop after it starts.
+const READY_MS: i64 = 60000
+// How long a command may run, unless the call says, and at most.
+const RUN_MS: i64 = 60000
+const RUN_MOST_MS: i64 = 600000
+// How much of what a command prints goes back to the agent.
+const OUTPUT_MOST: usize = 30000
+// The biggest file read or written, and the most text typed at once.
+const FILE_MOST: usize = 8388608
+const TYPE_MOST: usize = 20000
+// How long an action waits for the screen to change before its picture, unless
+// the call says, and at most.
+const LOOK_WAIT_MS: i64 = 500
+const LOOK_WAIT_MOST_MS: i64 = 5000
+
+// Whether this build gives agents computers (PLAN.md, "After updating to 0.6.0"):
+// from 0.6.0, and in a build from source, unless LOOM_COMPUTERS says otherwise. A
+// 0.5.x release made from the same code gives none.
+pub fn ready_in(version: String) -> bool {
+    if let set = env.variable(String("LOOM_COMPUTERS")) {
+        if set.trim() == "1" { return true }
+        if set.trim() == "0" { return false }
+    }
+    return from_version(version)
+}
+
+fn from_version(version: String) -> bool {
+    if version.len() == 0 or version.starts_with("0.0.0") or version.contains("-dev") { return true }
+    let parts = version.split(".")
+    if parts.len() < 2 { return false }
+    let major = i64.parse(parts[0].copy()) ?? 0
+    let minor = i64.parse(parts[1].copy()) ?? 0
+    return major > 0 or minor >= 6
+}
+
+@test
+fn computers_come_with_0_6_0() {
+    assert(from_version(String("0.6.0")) and from_version(String("0.6.1-beta.2")) and from_version(String("1.0.0")))
+    assert(not from_version(String("0.5.9")) and not from_version(String("0.5.10-beta.1")))
+    assert(from_version(String("0.2.0-dev")) and from_version(String("0.0.0-docker")) and from_version(String("0.0.0-ci")))
+}
+
+// --- Where computers run ---
+
+// What runs containers here: a program, and the words before its own, as
+// `wsl.exe -d loom -- podman` would be.
+pub struct Runtime {
+    pub program: String
+    pub before: List<String>
+    pub kind: String    // podman or docker: how their options differ
+    pub oci: String     // a stronger OCI runtime to run computers with, kata or runsc, or ""
+    pub tmp: String     // where rootless Podman keeps its temporary files, as sandboxes have it (LOO-468), or ""
+}
+
+impl Runtime {
+    pub fn command(self) -> Command {
+        var c = Command.new(self.program.copy()).args(self.before.copy())
+        if self.tmp.len() > 0 {
+            match fs.make_dir_all(self.tmp.copy()) {
+                ok => {},
+                err(e) => eprintln("loom: making {self.tmp}: {e}"),
+            }
+            c = c.env(String("TMPDIR"), self.tmp.copy())
+        }
+        return c
+    }
+
+    fn output(self, args: List<String>) -> (bool, String, String) {
+        return match self.command().args(args).output() {
+            ok(o) => (o.status.success(), o.text().trim().copy(), o.error_text().trim().copy()),
+            err(e) => (false, String(), "{e}"),
+        }
+    }
+}
+
+// Where an instance runs computers, or why it can't: what it found, or what the
+// person can do about it, in one plain line each.
+pub struct Found {
+    pub runtime: Runtime?
+    pub why: String
+}
+
+// Looks for a runtime for computers. `sandboxes` is the instance's own
+// (`--sandboxes`), which computers share with its Podman temporary files in
+// `tmp`; otherwise Podman or Docker on the PATH, on Linux. LOOM_COMPUTER_RUNTIME
+// names another program, as the tests' fake one, of the kind LOOM_COMPUTER_KIND
+// says (podman if left out).
+pub fn find(sandboxes: String, tmp: String) -> Found {
+    if let set = env.variable(String("LOOM_COMPUTER_RUNTIME")) {
+        if set.trim().len() > 0 {
+            let kind = env.variable(String("LOOM_COMPUTER_KIND")) ?? String("podman")
+            return Found { runtime: some(Runtime { program: set.trim().copy(), before: List<String>(), kind: kind.trim().copy(), oci: String(), tmp: String() }), why: String() }
+        }
+    }
+    let os = env.os()
+    if os == "windows" { return Found { runtime: none, why: String("Computers need WSL, Docker Desktop or Podman Desktop on this PC, which loom doesn't use yet. An agent on your server can have one.") } }
+    if os == "macos" { return Found { runtime: none, why: String("Computers need Apple's container tool, Docker or OrbStack on this Mac, which loom doesn't use yet. An agent on your server can have one.") } }
+    if env.variable(String("LOOM_SERVICE")) == some(String("docker")) { return Found { runtime: none, why: String("Loom's Docker image can't run computers inside it. Loom installed with its install script can.") } }
+    var kinds = List<String>()
+    if sandboxes.len() > 0 { kinds.push(sandboxes.copy()) }
+    for k in ["podman", "docker"] {
+        if not kinds.contains(String(k)) { kinds.push(String(k)) }
+    }
+    for kind in kinds {
+        if which(kind.copy()) == none { continue }
+        let rt = Runtime { program: kind.copy(), before: List<String>(), kind: kind.copy(), oci: String(), tmp: if kind == "podman" { tmp.copy() } else { String() } }
+        let (works, _, _) = rt.output([String("info"), String("--format"), String(#"{{.Host.Arch}}"#)])
+        let (docker_works, _, _) = if works or kind != "docker" { (works, String(), String()) } else { rt.output([String("info"), String("--format"), String(#"{{.Architecture}}"#)]) }
+        if not works and not docker_works { continue }
+        return Found { runtime: some(Runtime { program: rt.program.copy(), before: rt.before.copy(), kind: rt.kind.copy(), oci: stronger(rt.copy()), tmp: rt.tmp.copy() }), why: String() }
+    }
+    return Found { runtime: none, why: String("Computers need Podman or Docker on this server: sudo loom install sets up Podman.") }
+}
+
+// The strongest OCI runtime `rt` has for computers past a plain container: Kata,
+// a small VM for each, or gVisor, a kernel of its own in user space.
+fn stronger(rt: Runtime) -> String {
+    if rt.kind == "docker" {
+        let (ok_said, said, _) = rt.output([String("info"), String("--format"), String(#"{{json .Runtimes}}"#)])
+        if ok_said {
+            if said.contains("\"kata\"") { return String("kata") }
+            if said.contains("\"runsc\"") { return String("runsc") }
+        }
+        return String()
+    }
+    if which(String("kata-runtime")) != none { return String("kata") }
+    if which(String("runsc")) != none { return String("runsc") }
+    return String()
+}
+
+// --- What a computer is ---
+
+// A computer's system: its image and how it's driven (PLAN.md, "Its system").
+pub struct System {
+    pub id: String
+    pub name: String
+    pub driver: String    // x11
+}
+
+// The default, and for now the only one.
+pub fn debian() -> System {
+    return System { id: String("debian"), name: String("Debian with Xfce"), driver: String("x11") }
+}
+
+// The images to try for a release `version`'s computers, in order: its own, from
+// loom's registry, then the one built here from CONTAINERFILE, which is last.
+pub fn images_for(version: String) -> List<String> {
+    var out = List<String>()
+    if not (version.len() == 0 or version.starts_with("0.0.0") or version.contains("-dev")) { out.push("{IMAGE}:{version}") }
+    out.push(built_tag())
+    return out
+}
+
+// The tag of the image built here, from the Containerfile this loom carries, so
+// a change to it builds again.
+pub fn built_tag() -> String {
+    var file = List<u8>()
+    for b in CONTAINERFILE { file.push(b) }
+    return "localhost/loom-computer:{bytes.hex(sha256(file))[..12]}"
+}
+
+@test
+fn a_release_fetches_its_own_image_and_builds_the_rest() {
+    let release = images_for(String("0.6.0"))
+    assert(release.len() == 2 and release[0] == "ghcr.io/aaen-studios/loom-computer:0.6.0" and release[1].starts_with("localhost/loom-computer:"))
+    assert(images_for(String("0.2.0-dev")).len() == 1)
+    assert(built_tag().len() == "localhost/loom-computer:".len() + 12)
+}
+
+// A computer's container and its volume, by its agent.
+pub fn box_name(user: String, agent: String) -> String {
+    return "loom-computer-{user}-{agent}"
+}
+
+// What starts a computer, as the container's root: the agent's user made the
+// instance's own where the runtime says (Docker's, LOOM_UID), sudo taken away
+// where it should be, the screen started, and the desktop handed to `agent`.
+pub const START: str = #"
+set -u
+uid="${LOOM_UID:-1000}"
+case "$uid" in ''|0|*[!0-9]*) uid=1000 ;; esac
+if [ "$(id -u agent)" != "$uid" ]; then
+  usermod -o -u "$uid" agent && groupmod -o -g "$uid" agent
+  chown agent:agent /home/agent
+  find /home/agent -mindepth 1 -maxdepth 1 ! -name loom -exec chown -R agent:agent {} +
+fi
+[ "${LOOM_SUDO:-1}" = 1 ] || rm -f /etc/sudoers.d/agent
+mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+runuser -u agent -- Xvfb :0 -screen 0 1280x800x24 -nolisten tcp -dpi 96 >/tmp/xvfb.log 2>&1 &
+n=0
+until runuser -u agent -- xdpyinfo -display :0 >/dev/null 2>&1; do
+  n=$((n+1)); [ "$n" -gt 200 ] && { cat /tmp/xvfb.log; exit 1; }
+  sleep 0.1
+done
+runuser -u agent -- xset -display :0 s off -dpms >/dev/null 2>&1
+runuser -u agent -- sh -c 'mkdir -p "$HOME/.config/gtk-3.0" && b="$HOME/.config/gtk-3.0/bookmarks" && { grep -q "file:///home/agent/loom" "$b" 2>/dev/null || echo "file:///home/agent/loom loom" >> "$b"; }'
+exec runuser -u agent -- env HOME=/home/agent USER=agent DISPLAY=:0 dbus-launch --exit-with-session startxfce4
+"#
+
+// The shell the mouse and keys go through, as `agent`: one line for each action,
+// each word checked by the instance before it's written, then `done` and how it went.
+pub const HELPER: str = #"
+mods() { [ "$1" = - ] || printf '%s' "$1" | tr , ' '; }
+while read -r op a b c d e; do
+  case "$op" in
+    move) xdotool mousemove -- "$a" "$b" ;;
+    click) m=$(mods "$e"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" click --repeat "$d" --delay 90 "$c"; r=$?; [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
+    down) xdotool mousemove -- "$a" "$b" mousedown "$c" ;;
+    up) xdotool mousemove -- "$a" "$b" mouseup "$c" ;;
+    scroll) m=$(mods "$e"); [ -n "$m" ] && xdotool keydown $m; xdotool mousemove -- "$a" "$b" click --repeat "$d" --delay 25 "$c"; r=$?; [ -n "$m" ] && xdotool keyup $m; (exit $r) ;;
+    key) xdotool key --repeat "$b" --delay 60 -- "$a" ;;
+    keydown) xdotool keydown -- "$a" ;;
+    keyup) xdotool keyup -- "$a" ;;
+    type) t=$(printf '%s' "$a" | base64 -d) && xdotool type --delay 8 -- "$t" ;;
+    clipget) xclip -selection clipboard -o 2>/dev/null | base64 -w 0; echo ;;
+    clipset) printf '%s' "$a" | base64 -d | xclip -selection clipboard -i ;;
+    *) false ;;
+  esac
+  echo "done $?"
+done
+"#
+
+// What `run` takes to make `name`'s container: from `image`, as `kind` (podman or
+// docker) runs one, with `oci` as its OCI runtime unless that's "", its home on its
+// own volume and the agent's `folder` at ~/loom unless that's "". `uid` is the
+// instance's own user's, which Docker's `agent` takes. `user` and `agent` label it.
+pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String) -> List<String> {
+    var out: List<String> = [String("run"), String("-d"), String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}", String("--init")]
+    if oci.len() > 0 {
+        out.push(String("--runtime"))
+        out.push(oci.copy())
+    }
+    out.extend([String("--memory"), String(MEMORY), String("--cpus"), String(CPUS), String("--pids-limit"), String(PIDS), String("--shm-size"), String(SHM)])
+    out.extend([String("--cap-drop"), String("ALL")])
+    // One each: Docker takes no list.
+    for cap in CAPS.split(",") {
+        out.push(String("--cap-add"))
+        out.push(cap.copy())
+    }
+    if kind == "docker" {
+        // Docker's root is the server's: the agent has no sudo, takes the instance's
+        // own user, and nothing gains a privilege after the start.
+        out.extend([String("--security-opt"), String("no-new-privileges"), String("-e"), "LOOM_UID={uid}", String("-e"), String("LOOM_SUDO=0")])
+    } else {
+        // In rootless Podman, `agent` is the instance's own user outside, so what it
+        // saves in ~/loom is the instance's, and its root is a subordinate id. Pasta
+        // gives it the internet, and nothing of the server's loopback. keep-id
+        // starts it as `agent`, so the start, which needs root to bring up the
+        // screen, says root: the user namespace's, a subordinate id outside.
+        out.extend([String("--userns"), String("keep-id:uid=1000,gid=1000"), String("--user"), String("0:0"), String("--network"), String("pasta")])
+    }
+    out.extend([String("-v"), "{name}:/home/agent"])
+    if folder.len() > 0 {
+        out.push(String("-v"))
+        out.push("{folder}:/home/agent/loom:z")
+    }
+    out.extend([String("--entrypoint"), String("sh"), image.copy(), String("-c"), String(START)])
+    return out
+}
+
+@test
+fn a_computer_is_kept_to_its_own() {
+    let podman = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"))
+    let line = podman.join(" ")
+    assert(line.starts_with("run -d --name loom-computer-u_1-a_2 "))
+    assert(line.contains("--memory 3g --cpus 2 --pids-limit 1024 --shm-size 512m"))
+    assert(line.contains("--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE "))
+    assert(line.contains("--userns keep-id:uid=1000,gid=1000 --user 0:0 --network pasta"))
+    assert(line.contains("-v loom-computer-u_1-a_2:/home/agent -v /srv/loom/agents/a_2:/home/agent/loom:z"))
+    assert(not line.contains("--privileged") and not line.contains("sock") and not line.contains("--runtime"))
+    // Never the label sandboxes are pruned by.
+    assert(not line.contains("loom.user="))
+    assert(podman[podman.len() - 1] == START and podman[podman.len() - 3] == "localhost/loom-computer:abc")
+    let docker = run_args(String("docker"), String("runsc"), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("img"), String(), String("993")).join(" ")
+    assert(docker.contains("--runtime runsc") and docker.contains("no-new-privileges") and docker.contains("LOOM_UID=993") and docker.contains("LOOM_SUDO=0"))
+    assert(not docker.contains("--userns") and not docker.contains(":/home/agent/loom"))
+}
+
+// --- Checking what an agent asks for ---
+
+// A key or a combination, as xdotool names them: `Return`, `ctrl+s`, `alt+Tab`.
+pub fn key_ok(key: String) -> bool {
+    if key.len() == 0 or key.len() > 64 or key.starts_with("+") or key.ends_with("+") or key.contains("++") { return false }
+    for b in key.to_bytes() {
+        let word = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+        if not word and b != 43 { return false }
+    }
+    return true
+}
+
+// Keys held with a click or a scroll: shift, ctrl, alt and super, as xdotool
+// names them, joined with commas, or "-" for none. none if one isn't a key held.
+pub fn mods_of(keys: Json) -> String? {
+    var out = List<String>()
+    if let Json.Array(list) = keys {
+        for k in list {
+            let name = (str_at(Obj.new().j("k", k.copy()).done(), "k") ?? String()).to_lower_root().copy()
+            let held = if name == "shift" { "shift" } else if name == "ctrl" or name == "control" { "ctrl" } else if name == "alt" or name == "option" { "alt" } else if name == "super" or name == "meta" or name == "cmd" or name == "win" { "super" } else { "" }
+            if held.len() == 0 { return none }
+            if not out.contains(String(held)) { out.push(String(held)) }
+        }
+    } else if keys != Json.Null {
+        return none
+    }
+    if out.len() == 0 { return some(String("-")) }
+    return some(out.join(","))
+}
+
+@test
+fn only_checked_words_reach_the_helper() {
+    assert(key_ok(String("Return")) and key_ok(String("ctrl+s")) and key_ok(String("ctrl+shift+Escape")) and key_ok(String("KP_Enter")))
+    assert(not key_ok(String("ctrl+")) and not key_ok(String("a b")) and not key_ok(String("$(reboot)")) and not key_ok(String("x;y")) and not key_ok(String("")))
+    assert(mods_of(Json.Null) == some(String("-")))
+    assert(mods_of(Json.Array([Json.Str(String("Ctrl")), Json.Str(String("shift")), Json.Str(String("ctrl"))])) == some(String("ctrl,shift")))
+    assert(mods_of(Json.Array([Json.Str(String("rm -rf"))])) == none)
+}
+
+// A point on the screen, in its own pixels, or none when it's off it.
+fn point(args: Json, x: str, y: str) -> (i64, i64)? {
+    let px = int_at(args.copy(), x) else return none
+    let py = int_at(args, y) else return none
+    if px < 0 or py < 0 or px >= WIDTH or py >= HEIGHT { return none }
+    return some((px, py))
+}
+
+// --- A computer's thread ---
+
+// A tool call for the computer: computer_click's name is "click", and so on.
+pub struct Op {
+    pub call: String
+    pub name: String
+    pub args: Json
+}
+
+pub enum In {
+    Do(Op)
+    Pause     // freeze it, keeping its windows
+    Stop      // stop it, keeping its disk, and end the thread
+    Remove    // stop it, remove it and its disk, and end the thread
+}
+
+// What a computer's thread tells the loop. Each names the agent by its key.
+pub enum Back {
+    Done(String, String, Json)    // a call, and its MCP result
+    State(String, String)    // how it is now: running, paused, stopped or removed
+    Note(String, String)    // something for the person's activity: it was made, or the image built
+    Used(String, i64)    // the bytes its disk holds, its home and its own layer, measured as it's paused
+    Ended(u64)    // the thread numbered so is ending, for the loop to join
+}
+
+// Where a computer's thread sends what happens: each send wakes the loop.
+pub struct BackTo {
+    pub to: Sender<Back>
+    pub waker: LoopWaker
+}
+
+impl BackTo {
+    pub fn send(self: mut BackTo, b: own Back) {
+        self.to.send(b)
+        self.waker.wake()
+    }
+}
+
+// What a computer is made from.
+pub struct Spec {
+    pub user: String
+    pub agent: String
+    pub folder: String    // the agent's folder, at ~/loom, or "" for none
+    pub images: List<String>    // to use, the first there or fetched; the last is built from CONTAINERFILE
+    pub uid: String    // the instance's own user's id, for Docker
+    pub data: String    // the instance's data, where the build's empty context goes
+}
+
+// A command the agent runs, while it runs.
+struct Running {
+    call: String
+    child: Child
+    out: List<u8>
+    cut: bool
+    ends: i64    // when it's past its time and is ended
+    woke: String    // what the agent's told of its computer waking for it, or ""
+}
+
+struct Worker {
+    n: u64
+    key: String
+    rt: Runtime
+    spec: Spec
+    box: String
+    inbox: Receiver<In>
+    back: BackTo
+    helper: Child?
+    runs: List<Running>
+    next_log: i64
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        loop {
+            let wait: u64 = if w.runs.len() > 0 { 50000000 } else { 1000000000 }
+            match unsafe { w.inbox.wait_for(wait) } {
+                some(In.Do(op)) => w.op(op),
+                some(In.Pause) => w.pause(),
+                some(In.Stop) => {
+                    w.stop()
+                    w.back.send(Back.Ended(w.n))
+                    return
+                },
+                some(In.Remove) => {
+                    w.remove()
+                    w.back.send(Back.Ended(w.n))
+                    return
+                },
+                none => {},
+            }
+            w.poll_runs()
+        }
+    }
+}
+
+// Starts the thread for `spec`'s computer on `rt`, numbered `n`, telling `back`
+// what happens. It does nothing until it's sent something.
+pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, back: BackTo) -> (Sender<In>, Thread) {
+    let inbox = Receiver<In>()
+    let to = inbox.sender()
+    let box = box_name(spec.user.copy(), spec.agent.copy())
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0 }) }
+    return (to, t)
+}
+
+fn text_of(text: String) -> Json {
+    return Obj.new().s("type", String("text")).s("text", text).done()
+}
+
+fn content_of(content: List<Json>) -> Json {
+    return Obj.new().j("content", Json.Array(content.copy())).done()
+}
+
+fn failed(text: String) -> Json {
+    return Obj.new().j("content", Json.Array([text_of(text)])).b("isError", true).done()
+}
+
+impl Worker {
+    // --- Its container ---
+
+    // How its container is: running, paused, stopped, or missing when there's none.
+    fn state(self) -> String {
+        let (found, said, _) = self.rt.output([String("container"), String("inspect"), String("--format"), String(#"{{.State.Status}}"#), self.box.copy()])
+        if not found { return String("missing") }
+        if said == "running" or said == "paused" { return said.copy() }
+        return String("stopped")
+    }
+
+    // Makes sure it's running, made the first time, and its helper with it. Gives
+    // what the agent's told of it, or "" when it was running already.
+    fn awake(self: mut Worker) -> String ! Error {
+        let was = self.state()
+        if was == "running" {
+            try self.ensure_helper()
+            return String()
+        }
+        var told = String()
+        if was == "paused" {
+            let (ok_un, _, why) = self.rt.output([String("unpause"), self.box.copy()])
+            if not ok_un { fail "your computer didn't wake: {why}" }
+        } else if was == "stopped" {
+            self.close_helper()
+            let (ok_start, _, why) = self.rt.output([String("start"), self.box.copy()])
+            if not ok_start { fail "your computer didn't start: {why}" }
+            try self.wait_ready()
+            told = String("[loom: Your computer had stopped since you last used it, so it started again: its files and apps are as they were, but the windows it had open are gone.]")
+        } else {
+            let image = try self.image()
+            let args = run_args(self.rt.kind.copy(), self.rt.oci.copy(), self.box.copy(), self.spec.user.copy(), self.spec.agent.copy(), image.copy(), self.spec.folder.copy(), self.spec.uid.copy())
+            let (made, _, why) = self.rt.output(args)
+            if not made {
+                _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
+                fail "your computer couldn't be made: {why}"
+            }
+            try self.wait_ready()
+            self.back.send(Back.Note(self.key.copy(), String("Made its computer")))
+            told = String("[loom: Your computer was made just now: Debian with Xfce, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it.]")
+        }
+        try self.ensure_helper()
+        self.back.send(Back.State(self.key.copy(), String("running")))
+        return told
+    }
+
+    // The image to make it from: one the runtime has, or fetched, or built here.
+    fn image(self: mut Worker) -> String ! Error {
+        let images = self.spec.images.copy()
+        for img in images.copy() {
+            let (has, _, _) = self.rt.output([String("image"), String("inspect"), String("--format"), String(#"{{.Id}}"#), img.copy()])
+            if has { return img.copy() }
+        }
+        for img in images.copy() {
+            if img.starts_with("localhost/") { continue }
+            let (pulled, _, _) = self.rt.output([String("pull"), String("-q"), img.copy()])
+            if pulled { return img.copy() }
+        }
+        let tag = images[images.len() - 1].copy()
+        self.back.send(Back.Note(self.key.copy(), String("Building the image for computers, once")))
+        let context = "{self.spec.data}/computers/.build"
+        try fs.make_dir_all(context.copy())
+        var file = List<u8>()
+        for b in CONTAINERFILE { file.push(b) }
+        let built = try self.rt.command().args([String("build"), String("-q"), String("-t"), tag.copy(), String("-f"), String("-"), context]).input(file).output()
+        if not built.status.success() { fail "the image for computers couldn't be built: {cut(built.error_text(), 2000)}" }
+        return tag
+    }
+
+    // Waits for its desktop to come up: the screen, and Xfce's window manager.
+    fn wait_ready(self) ! Error {
+        let until = now() + READY_MS
+        loop {
+            let (up, _, _) = self.rt.output([String("exec"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String("xdpyinfo -display :0 >/dev/null 2>&1 && pgrep -x xfwm4 >/dev/null && pgrep -x xfce4-panel >/dev/null")])
+            if up {
+                unsafe { sleep(800000000) }
+                return
+            }
+            if now() > until {
+                let (_, logs, _) = self.rt.output([String("logs"), String("--tail"), String("20"), self.box.copy()])
+                fail "your computer's desktop didn't come up in {READY_MS / 1000} s: {cut(logs, 1500)}"
+            }
+            unsafe { sleep(300000000) }
+        }
+    }
+
+    fn ensure_helper(self: mut Worker) ! Error {
+        if let h = self.helper.take() {
+            var c = h
+            if c.try_wait() == none {
+                self.helper = some(c)
+                return
+            }
+            _ = c.wait()
+        }
+        let child = try self.rt.command().args([String("exec"), String("-i"), String("--user"), String("agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("sh"), String("-c"), String(HELPER)]).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn()
+        self.helper = some(child)
+    }
+
+    fn close_helper(self: mut Worker) {
+        if let h = self.helper.take() {
+            var c = h
+            c.close_input()
+            if c.wait_timeout(2000) == none { c.kill() }
+            _ = c.wait()
+        }
+    }
+
+    // Has the helper do `line`, and gives what it printed before it was done, and
+    // whether it went well.
+    fn act(self: mut Worker, line: String) -> (bool, String) ! Error {
+        try self.ensure_helper()
+        var h = self.helper.take() else fail "the computer's helper didn't start"
+        match h.write_text("{line}\n") {
+            ok => {},
+            err(e) => fail "the computer's helper stopped: {e}",
+        }
+        var said = List<String>()
+        let until = now() + 60000
+        loop {
+            let got = h.read_line(1000)
+            if let l = got {
+                if l.starts_with("done ") {
+                    self.helper = some(h)
+                    return (l == "done 0", said.join("\n"))
+                }
+                said.push(l)
+            } else if h.ended() or now() > until {
+                h.kill()
+                _ = h.wait()
+                fail "the computer's helper stopped answering"
+            }
+        }
+    }
+
+    // A JPEG of the screen, `width` × `height`.
+    fn grab(self, width: i64, height: i64) -> List<u8> ! Error {
+        let scale = if width == WIDTH and height == HEIGHT { String("null") } else { "scale={width}:{height}" }
+        let out = try self.rt.command().args([String("exec"), String("--user"), String("agent"), self.box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-video_size"), "{WIDTH}x{HEIGHT}", String("-i"), String(":0"), String("-frames:v"), String("1"), String("-vf"), scale, String("-q:v"), String("4"), String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]).output()
+        if not out.status.success() or out.stdout.len() < 4 or out.stdout[0] != 255 or out.stdout[1] != 216 { fail "the screen couldn't be pictured: {cut(out.error_text(), 500)}" }
+        return out.stdout
+    }
+
+    // What an action gives back: `told`, and unless `look` is false, after a moment
+    // for the screen to change, a picture of it.
+    fn after(self, told: String, args: Json) -> Json ! Error {
+        var content = List<Json>()
+        if bool_at(args.copy(), "look") != some(false) {
+            let wait = (int_at(args.copy(), "wait") ?? LOOK_WAIT_MS).max(0).min(LOOK_WAIT_MOST_MS)
+            if wait > 0 { unsafe { sleep(u64.wrap(wait) * 1000000) } }
+            let jpeg = try self.grab(LOOK_WIDTH, LOOK_HEIGHT)
+            content.push(Obj.new().s("type", String("image")).s("data", bytes.base64(jpeg)).s("mimeType", String("image/jpeg")).done())
+            content.push(text_of("{told} The picture is {LOOK_WIDTH} × {LOOK_HEIGHT}; coordinates are the screen's, {WIDTH} × {HEIGHT}."))
+        } else {
+            content.push(text_of(told))
+        }
+        return content_of(content)
+    }
+
+    // --- The calls ---
+
+    fn op(self: mut Worker, op: own Op) {
+        let woke = match self.awake() {
+            ok(t) => t,
+            err(e) => {
+                self.back.send(Back.Done(self.key.copy(), op.call.copy(), failed("{e}")))
+                return
+            },
+        }
+        if op.name == "run" and not (bool_at(op.args.copy(), "background") ?? false) {
+            // Answered once it ends, while the thread goes on.
+            match self.start_run(op.call.copy(), op.args.copy(), woke.copy()) {
+                ok => {},
+                err(e) => self.back.send(Back.Done(self.key.copy(), op.call.copy(), failed("{e}"))),
+            }
+            return
+        }
+        var answer = match self.call(op.name.copy(), op.args.copy()) {
+            ok(r) => r,
+            err(e) => failed("{e}"),
+        }
+        if woke.len() > 0 { answer = told_first(answer, woke) }
+        self.back.send(Back.Done(self.key.copy(), op.call.copy(), answer))
+    }
+
+    fn call(self: mut Worker, name: String, args: Json) -> Json ! Error {
+        if name == "screenshot" {
+            let jpeg = try self.grab(WIDTH, HEIGHT)
+            return content_of([Obj.new().s("type", String("image")).s("data", bytes.base64(jpeg)).s("mimeType", String("image/jpeg")).done(), text_of("Your computer's screen, {WIDTH} × {HEIGHT}.")])
+        }
+        if name == "click" {
+            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are a point on the screen, from 0, 0 to {WIDTH - 1}, {HEIGHT - 1}.")
+            let button = button_of(str_at(args.copy(), "button") ?? String("left")) else return failed(String("button is left, right or middle."))
+            let count = (int_at(args.copy(), "count") ?? 1).max(1).min(3)
+            let held = mods_of(at(args.copy(), "keys")) else return failed(String("keys are those held with it: shift, ctrl, alt or super."))
+            let (done, said) = try self.act("click {x} {y} {button} {count} {held}")
+            if not done { return failed("The click didn't go through. {said}") }
+            let what = if count == 2 { "Double-clicked" } else if count == 3 { "Triple-clicked" } else if button == 3 { "Right-clicked" } else { "Clicked" }
+            return try self.after("{what} at {x}, {y}.", args)
+        }
+        if name == "move" {
+            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are a point on the screen, from 0, 0 to {WIDTH - 1}, {HEIGHT - 1}.")
+            let (done, said) = try self.act("move {x} {y}")
+            if not done { return failed("The mouse didn't move. {said}") }
+            return try self.after("Moved the mouse to {x}, {y}.", args)
+        }
+        if name == "drag" {
+            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are where it starts, on the screen.")
+            let (tx, ty) = point(args.copy(), "to_x", "to_y") else return failed("to_x and to_y are where it ends, on the screen.")
+            var lines: List<String> = ["down {x} {y} 1", "move {x + (tx - x) / 3} {y + (ty - y) / 3}", "move {x + (tx - x) * 2 / 3} {y + (ty - y) * 2 / 3}", "move {tx} {ty}", "up {tx} {ty} 1"]
+            for l in lines.copy() {
+                let (done, said) = try self.act(l)
+                if not done {
+                    _ = try self.act("up {tx} {ty} 1")
+                    return failed("The drag didn't go through. {said}")
+                }
+            }
+            lines.clear()
+            return try self.after("Dragged from {x}, {y} to {tx}, {ty}.", args)
+        }
+        if name == "scroll" {
+            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are where to scroll, on the screen.")
+            let direction = str_at(args.copy(), "direction") ?? String("down")
+            let button = if direction == "up" { 4 } else if direction == "down" { 5 } else if direction == "left" { 6 } else if direction == "right" { 7 } else { 0 }
+            if button == 0 { return failed(String("direction is up, down, left or right.")) }
+            let amount = (int_at(args.copy(), "amount") ?? 3).max(1).min(30)
+            let held = mods_of(at(args.copy(), "keys")) else return failed(String("keys are those held with it: shift, ctrl, alt or super."))
+            let (done, said) = try self.act("scroll {x} {y} {button} {amount} {held}")
+            if not done { return failed("It didn't scroll. {said}") }
+            return try self.after("Scrolled {direction} {amount} at {x}, {y}.", args)
+        }
+        if name == "type" {
+            let text = str_at(args.copy(), "text") ?? String()
+            if text.len() == 0 { return failed(String("text is what to type.")) }
+            if text.len() > TYPE_MOST { return failed("That's {text.len()} bytes; type at most {TYPE_MOST} at once, or write a file with computer_write_file.") }
+            let (done, said) = try self.act("type {bytes.base64(text.to_bytes())}")
+            if not done { return failed("It didn't type. {said}") }
+            var count = 0
+            for _ in text.runes() { count += 1 }
+            return try self.after("Typed {count} characters.", args)
+        }
+        if name == "key" {
+            let key = (str_at(args.copy(), "key") ?? String()).trim().copy()
+            if not key_ok(key.copy()) { return failed(String("key is a key or a combination, as xdotool names them: Return, Escape, ctrl+s, alt+Tab, super.")) }
+            let repeat = (int_at(args.copy(), "repeat") ?? 1).max(1).min(50)
+            let (done, said) = try self.act("key {key} {repeat}")
+            if not done { return failed("xdotool doesn't know {key}. {said}") }
+            return try self.after(if repeat > 1 { "Pressed {key} {repeat} times." } else { "Pressed {key}." }, args)
+        }
+        if name == "run" { return try self.background(args) }
+        if name == "read_file" { return try self.read_file(args) }
+        if name == "write_file" { return try self.write_file(args) }
+        return failed("loom has no tool computer_{name}.")
+    }
+
+    // A command that runs on its own, whose output goes to a log in the computer.
+    fn background(self: mut Worker, args: Json) -> Json ! Error {
+        let command = str_at(args.copy(), "command") ?? String()
+        if command.trim().len() == 0 { return failed(String("command is what to run, in bash.")) }
+        self.next_log += 1
+        let log = "/tmp/loom-run-{self.next_log}.log"
+        let (started, _, why) = self.rt.output([String("exec"), String("-d"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("bash"), String("-lc"), String(#"exec bash -lc "$1" > "$2" 2>&1"#), String("loom"), command, log.copy()])
+        if not started { return failed("It didn't start: {why}") }
+        return content_of([text_of("Started it. What it prints goes to {log} in your computer, which computer_read_file reads.")])
+    }
+
+    // A command the agent waits for, ended in the computer once it's past its time.
+    fn start_run(self: mut Worker, call: String, args: Json, woke: String) ! Error {
+        let command = str_at(args.copy(), "command") ?? String()
+        if command.trim().len() == 0 {
+            self.back.send(Back.Done(self.key.copy(), call.copy(), failed(String("command is what to run, in bash."))))
+            return
+        }
+        let ms = ((int_at(args.copy(), "timeout") ?? (RUN_MS / 1000)) * 1000).max(1000).min(RUN_MOST_MS)
+        let secs = ms / 1000
+        let child = try self.rt.command().args([String("exec"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("timeout"), String("--kill-after=5"), "{secs}", String("bash"), String("-lc"), command]).stdin(Stdio.Null).stdout(Stdio.Pipe).stderr(Stdio.Stdout).spawn()
+        self.runs.push(Running { call: call.copy(), child: child, out: List<u8>(), cut: false, ends: now() + ms + 15000, woke: woke.copy() })
+    }
+
+    // Takes what each running command printed since, and answers those that ended.
+    fn poll_runs(self: mut Worker) {
+        if self.runs.len() == 0 { return }
+        var still = List<Running>()
+        while self.runs.len() > 0 {
+            var run = self.runs.remove(0)
+            let got = run.child.read(0)
+            if got.len() > 0 {
+                if run.out.len() < OUTPUT_MOST * 2 { run.out.extend(got) } else { run.cut = true }
+            }
+            var status = run.child.try_wait()
+            if status == none and now() > run.ends {
+                run.child.kill()
+                status = run.child.try_wait()
+            }
+            let ended = status else {
+                still.push(run)
+                continue
+            }
+            let done = run.child.wait()
+            run.out.extend(done.stdout.copy())
+            let out_len = run.out.len()
+            var text = utf8.decode_lossy(run.out.copy(), 0, out_len)
+            var cut_note = String()
+            if text.len() > OUTPUT_MOST or run.cut {
+                text = cut(text, OUTPUT_MOST)
+                cut_note = String("\n[loom: Its output was cut. Send it to a file and read the part you need.]")
+            }
+            let code = ended.code
+            let end = if code == some(124) { String("\n[loom: It ran past its time and was ended.]") } else if let c = code { "\n[loom: exit code {c}]" } else { String("\n[loom: It was ended.]") }
+            var answer = content_of([text_of("{text}{cut_note}{end}")])
+            if run.woke.len() > 0 { answer = told_first(answer, run.woke.copy()) }
+            self.back.send(Back.Done(self.key.copy(), run.call.copy(), answer))
+        }
+        self.runs = still
+    }
+
+    fn read_file(self, args: Json) -> Json ! Error {
+        let path = str_at(args.copy(), "path") ?? String()
+        if path.trim().len() == 0 { return failed(String("path is the file's, in your computer: whole, or from your home.")) }
+        let out = try self.rt.command().args([String("exec"), String("--user"), String("agent"), String("-w"), String("/home/agent"), self.box.copy(), String("sh"), String("-c"), String(#"[ -f "$1" ] || { echo "There's no file $1." >&2; exit 1; }; head -c "$2" -- "$1""#), String("loom"), path.copy(), "{FILE_MOST + 1}"]).output()
+        if not out.status.success() { return failed(cut(out.error_text().trim().copy(), 1000)) }
+        if out.stdout.len() > FILE_MOST { return failed("{path} is bigger than {FILE_MOST / 1048576} MB. Read part of it with computer_run.") }
+        if not (bool_at(args.copy(), "base64") ?? false) {
+            if let text = String.from_utf8(out.stdout.copy()) { return content_of([text_of(text)]) }
+        }
+        return content_of([text_of(bytes.base64(out.stdout)), text_of("[loom: The file's bytes, in base64.]")])
+    }
+
+    fn write_file(self, args: Json) -> Json ! Error {
+        let path = str_at(args.copy(), "path") ?? String()
+        if path.trim().len() == 0 { return failed(String("path is the file's, in your computer: whole, or from your home.")) }
+        let content = str_at(args.copy(), "content") ?? String()
+        var data = content.to_bytes()
+        if bool_at(args.copy(), "base64") ?? false {
+            let decoded = bytes.from_base64(content.copy()) else return failed(String("content isn't base64."))
+            data = decoded
+        }
+        if data.len() > FILE_MOST { return failed("That's more than {FILE_MOST / 1048576} MB.") }
+        let size = data.len()
+        let out = try self.rt.command().args([String("exec"), String("-i"), String("--user"), String("agent"), String("-w"), String("/home/agent"), self.box.copy(), String("sh"), String("-c"), String(#"mkdir -p -- "$(dirname -- "$1")" && cat > "$1""#), String("loom"), path.copy()]).input(data).output()
+        if not out.status.success() { return failed(cut(out.error_text().trim().copy(), 1000)) }
+        return content_of([text_of("Wrote {size} bytes to {path}.")])
+    }
+
+    // --- Sleeping ---
+
+    fn pause(self: mut Worker) {
+        if self.runs.len() > 0 { return }
+        self.measure()
+        self.close_helper()
+        let (paused, _, why) = self.rt.output([String("pause"), self.box.copy()])
+        if paused {
+            self.back.send(Back.State(self.key.copy(), String("paused")))
+            return
+        }
+        // Where the system can't freeze it (no cgroup freezer for the runtime's user), it stops.
+        eprintln("loom: {self.box} couldn't be paused, so it stops: {why}")
+        self.stop()
+    }
+
+    // The bytes its disk holds: its home, but not the agent's folder, and its own layer.
+    fn measure(self: mut Worker) {
+        let (ok_du, said, _) = self.rt.output([String("exec"), self.box.copy(), String("du"), String("-sk"), String("--exclude=/home/agent/loom"), String("/home/agent")])
+        var used: i64 = 0
+        if ok_du {
+            let (k, _) = said.split_once("\t") ?? (said.copy(), String())
+            used = (i64.parse(k.trim().copy()) ?? 0) * 1024
+        }
+        let (ok_size, size, _) = self.rt.output([String("container"), String("inspect"), String("--size"), String("--format"), String(#"{{.SizeRw}}"#), self.box.copy()])
+        if ok_size { used += i64.parse(size.trim().copy()) ?? 0 }
+        if used > 0 { self.back.send(Back.Used(self.key.copy(), used)) }
+    }
+
+    fn stop(self: mut Worker) {
+        while self.runs.len() > 0 {
+            var run = self.runs.remove(0)
+            run.child.kill()
+            _ = run.child.wait()
+            self.back.send(Back.Done(self.key.copy(), run.call.copy(), failed(String("Your computer was stopped before it finished."))))
+        }
+        self.close_helper()
+        let was = self.state()
+        if was == "paused" { _ = self.rt.output([String("unpause"), self.box.copy()]) }
+        if was == "running" or was == "paused" {
+            let (stopped, _, why) = self.rt.output([String("stop"), String("-t"), String("5"), self.box.copy()])
+            if not stopped { eprintln("loom: stopping {self.box}: {why}") }
+        }
+        if was != "missing" { self.back.send(Back.State(self.key.copy(), String("stopped"))) }
+    }
+
+    fn remove(self: mut Worker) {
+        self.stop()
+        _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
+        _ = self.rt.output([String("volume"), String("rm"), String("-f"), self.box.copy()])
+        self.back.send(Back.State(self.key.copy(), String("removed")))
+    }
+}
+
+// The button xdotool numbers `name` as.
+fn button_of(which_one: String) -> i64? {
+    if which_one == "left" { return some(1) }
+    if which_one == "middle" { return some(2) }
+    if which_one == "right" { return some(3) }
+    return none
+}
+
+// `result` with `told` before what it says.
+fn told_first(said: Json, told: String) -> Json {
+    var content: List<Json> = [text_of(told)]
+    if let Json.Array(list) = at(said.copy(), "content") { content.extend(list) }
+    var o = Obj.new()
+    if let Json.Object(m) = said { o.m = m.copy() }
+    return o.j("content", Json.Array(content)).done()
+}
+
+// At most about `most` bytes of `text`, a character cut in two at its end left out.
+fn cut(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var end = most
+    let b = text.to_bytes()
+    // A UTF-8 character's later bytes are 10xxxxxx.
+    while end > 0 and (b[end] & 192) == 128 { end -= 1 }
+    return String.from_utf8(b[..end].copy()) ?? String()
+}
+
+@test
+fn a_cut_keeps_whole_characters() {
+    assert(cut(String("abc"), 10) == "abc" and cut(String("abcdef"), 3) == "abc")
+    assert(cut(String("aé"), 2) == "a")
+}
+
+// --- Computers left from before ---
+
+// Stops each computer a loom left running or paused, as the instance starts: none
+// of them runs until something needs it. On a thread of its own, since a runtime
+// takes a moment for each.
+pub fn stop_leftovers_on_thread(rt: Runtime) -> Thread {
+    return unsafe { Thread.spawn(Leftovers { rt: rt.copy() }) }
+}
+
+struct Leftovers {
+    rt: Runtime
+}
+
+impl Task for Leftovers {
+    fn run(own self) {
+        let (listed, said, _) = self.rt.output([String("ps"), String("--filter"), String("label=loom.computer=1"), String("--format"), String(#"{{.Names}} {{.State}}"#)])
+        if not listed { return }
+        for line in said.lines() {
+            let (box, state) = line.trim().split_once(" ") ?? (line.trim().copy(), String())
+            if box.len() == 0 { continue }
+            if state.to_lower_root().contains("paused") { _ = self.rt.output([String("unpause"), box.copy()]) }
+            _ = self.rt.output([String("stop"), String("-t"), String("5"), box])
+        }
+    }
+}
+
+// --- The instance's computers ---
+
+// What the instance keeps of its agents' computers, on its loop.
+pub struct Fleet {
+    pub on: bool    // whether this build gives agents computers at all (ready_in)
+    pub looked: bool    // whether it has looked for a runtime yet
+    pub found: Found
+    pub images: List<String>
+    pub machines: LinkedMap<String, Machine>    // "user/agent" -> its computer's thread, while it has one
+    pub done: Receiver<Back>
+    pub to: Sender<Back>
+    pub ending: Map<u64, Thread>    // threads told to end, joined once they say so
+    pub next: u64
+    pub next_sweep: i64
+    pub disk: Map<String, i64>    // "user/agent" -> the bytes its computer's disk held when last measured
+    pub leftovers: Thread?
+}
+
+// A computer whose thread is running.
+pub struct Machine {
+    pub to: Sender<In>
+    pub n: u64
+    pub busy: i64    // calls sent that haven't come back
+    pub used: i64    // when the last one did, or was sent
+    pub state: String    // running, paused or stopped, as it last said; "" before it has
+    pub paused_at: i64
+    pub person: bool    // whether the person has taken it over
+    pub asked: String    // what computer_ask_person said, while it waits
+    pub asks: List<String>    // computer_ask_person calls, answered when the person gives it back
+    pub held: List<Op>    // the agent's calls while the person has it
+}
+
+pub fn fleet(version: String) -> Fleet {
+    let done = Receiver<Back>()
+    let to = done.sender()
+    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String() }, images: images_for(version), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, next_sweep: 0, disk: Map<String, i64>(), leftovers: none }
+}
+
+// What the loop does with an idle computer now, if anything: "pause", "stop" or "".
+// `turn` is whether a turn of its agent's is going, and `watched` whether the
+// person watches or holds it.
+pub fn sleep_due(m: Machine, time: i64, turn: bool, watched: bool) -> str {
+    if m.busy > 0 or m.person or watched { return "" }
+    if m.state == "running" {
+        let idle = time - m.used
+        if (not turn and idle >= PAUSE_AFTER_TURN_MS) or idle >= PAUSE_IDLE_MS { return "pause" }
+        return ""
+    }
+    if m.state == "paused" and time - m.paused_at >= STOP_PAUSED_MS { return "stop" }
+    return ""
+}
+
+@test
+fn a_computer_sleeps_once_nothing_needs_it() {
+    let to = Receiver<In>().sender()
+    var m = Machine { to: to, n: 1, busy: 0, used: 1000, state: String("running"), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<Op>() }
+    // A minute after the turn, or five in a long one.
+    assert(sleep_due(m.copy(), 1000 + PAUSE_AFTER_TURN_MS - 1, false, false) == "")
+    assert(sleep_due(m.copy(), 1000 + PAUSE_AFTER_TURN_MS, false, false) == "pause")
+    assert(sleep_due(m.copy(), 1000 + PAUSE_AFTER_TURN_MS, true, false) == "")
+    assert(sleep_due(m.copy(), 1000 + PAUSE_IDLE_MS, true, false) == "pause")
+    // Never while it's busy, held or watched.
+    assert(sleep_due(m.copy(), 1000 + PAUSE_IDLE_MS, false, true) == "")
+    m.busy = 1
+    assert(sleep_due(m.copy(), 1000 + PAUSE_IDLE_MS, false, false) == "")
+    m.busy = 0
+    m.state = String("paused")
+    m.paused_at = 5000
+    assert(sleep_due(m.copy(), 5000 + STOP_PAUSED_MS - 1, false, false) == "")
+    assert(sleep_due(m.copy(), 5000 + STOP_PAUSED_MS, false, false) == "stop")
+}
+
+// Removes `user`'s computers, or only `agent`'s unless that's "", with their
+// disks, on a thread of its own: an agent is deleted or a person removed. Says
+// Ended with `n` once it's done.
+pub fn remove_on_thread(n: u64, rt: Runtime, user: String, agent: String, back: BackTo) -> Thread {
+    return unsafe { Thread.spawn(Remover { n: n, rt: rt.copy(), user: user.copy(), agent: agent.copy(), back: back.copy() }) }
+}
+
+struct Remover {
+    n: u64
+    rt: Runtime
+    user: String
+    agent: String
+    back: BackTo
+}
+
+impl Task for Remover {
+    fn run(own self) {
+        var r = self
+        var filter = "label=loom.computer.user={r.user}"
+        if r.agent.len() > 0 { filter = "label=loom.computer.agent={r.agent}" }
+        let (listed, said, _) = r.rt.output([String("ps"), String("-a"), String("--filter"), filter, String("--format"), String(#"{{.Names}} {{.Labels}}"#)])
+        var boxes = List<String>()
+        if listed {
+            for line in said.lines() {
+                let (box, _) = line.trim().split_once(" ") ?? (line.trim().copy(), String())
+                // Only the person's own, whatever the filter matched.
+                if box.starts_with("loom-computer-{r.user}-") { boxes.push(box.copy()) }
+            }
+        }
+        if r.agent.len() > 0 {
+            let only = box_name(r.user.copy(), r.agent.copy())
+            if not boxes.contains(only.copy()) { boxes.push(only) }
+        }
+        for box in boxes {
+            _ = r.rt.output([String("rm"), String("-f"), box.copy()])
+            _ = r.rt.output([String("volume"), String("rm"), String("-f"), box.copy()])
+        }
+        r.back.send(Back.Ended(r.n))
+    }
+}

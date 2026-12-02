@@ -1,0 +1,192 @@
+module tests.setup.computer
+
+// An agent's computer, for real (PLAN.md, "Agent computers"): on the runtime
+// that's here, Podman or Docker, server/computer.calx makes a computer from the
+// image (built here the first time, a few minutes), and drives it as an agent
+// would: a picture of the screen, a command, LibreOffice Writer started, words
+// typed into it and the document saved with its keys into the agent's folder,
+// which is checked from outside. Then it's paused, woken, stopped, woken again,
+// and removed with its disk.
+//
+//     calx tests/setup/computer.calx [OUT]
+//
+// OUT, a folder, keeps each picture taken, for a pull request. Where there's no
+// Podman or Docker, or not Linux, it says it was skipped.
+import std.bytes
+import std.env
+import std.fs
+import std.json.{Json}
+import std.net.{Net}
+
+import shared.obj.{Obj, at, str_at}
+import server.computer
+import server.store.{now}
+import server.computer.{Back, BackTo, In, Op, Spec}
+import tests.kit.{check}
+
+// How long a call may take: the first builds the image.
+const FIRST_MS: i64 = 1500000
+const CALL_MS: i64 = 120000
+
+struct Rig {
+    to: Sender<In>
+    back: Receiver<Back>
+    out: String
+    shots: i64
+    next: i64
+}
+
+impl Rig {
+    // Sends a call and waits for its result, keeping each picture in it.
+    fn call(self: mut Rig, name: str, args: Json, wait_ms: i64) -> Json ! Error {
+        self.next += 1
+        let id = "c{self.next}"
+        self.to.send(In.Do(Op { call: id.copy(), name: String(name), args: args.copy() }))
+        let until = computer_now() + wait_ms
+        loop {
+            match unsafe { self.back.wait_for(1000000000) } {
+                some(Back.Done(_, call, result)) => {
+                    if call != id { continue }
+                    if let Json.Array(content) = at(result.copy(), "content") {
+                        for c in content {
+                            if str_at(c.copy(), "type") == some(String("image")) and self.out.len() > 0 {
+                                self.shots += 1
+                                let data = bytes.from_base64(str_at(c, "data") ?? String()) ?? List<u8>()
+                                try fs.write("{self.out}/{self.shots}-{name}.jpg", data)
+                            }
+                        }
+                    }
+                    let said = text_in(result.copy())
+                    println("      {name}: {if said.len() > 300 { said[..300].copy() } else { said }}")
+                    return result
+                },
+                some(Back.Note(_, note)) => println("      {note}"),
+                some(Back.State(_, state)) => println("      now {state}"),
+                some(_) => {},
+                none => {},
+            }
+            if computer_now() > until { fail "{name} took longer than {wait_ms / 1000} s" }
+        }
+    }
+
+    // Waits for the computer to say it's `state`.
+    fn until_state(self: mut Rig, state: str) ! Error {
+        let until = computer_now() + CALL_MS
+        loop {
+            if let Back.State(_, s) = unsafe { self.back.wait_for(1000000000) } ?? Back.Ended(0) {
+                if s == state { return }
+            }
+            if computer_now() > until { fail "the computer never said it was {state}" }
+        }
+    }
+}
+
+fn computer_now() -> i64 {
+    return now()
+}
+
+fn text_in(result: Json) -> String {
+    var out = List<String>()
+    if let Json.Array(content) = at(result, "content") {
+        for c in content {
+            if let t = str_at(c, "text") { out.push(t) }
+        }
+    }
+    return out.join("\n")
+}
+
+fn failed(result: Json) -> bool {
+    return "{result}".contains("\"isError\":true")
+}
+
+fn main() ! Error {
+    let args = env.args()
+    let out = if args.len() > 0 { try fs.absolute(args[0].copy()) } else { String() }
+    if out.len() > 0 { try fs.make_dir_all(out.copy()) }
+    if env.os() != "linux" {
+        println("skipped: computers run on Linux here")
+        return
+    }
+    let found = computer.find(String(), "{try fs.temp_dir()}/podman-tmp")
+    let rt = found.runtime.copy() else {
+        println("skipped: {found.why}")
+        return
+    }
+    println("ok    runtime: {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}")
+    let data = try fs.temp_dir()
+    let folder = "{data}/agents/a_test"
+    try fs.make_dir_all(folder.copy())
+    let user = "t{computer_now() % 100000}"
+    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test")), uid: String("1000"), data: data.copy() }
+    let net = try Net.new()
+    let back = Receiver<Back>()
+    let (to, thread) = computer.start(1, "{user}/a_test", rt.copy(), spec, BackTo { to: back.sender(), waker: try net.waker() })
+    var rig = Rig { to: to, back: back, out: out, shots: 0, next: 0 }
+    let shot = try rig.call("screenshot", Obj.new().done(), FIRST_MS)
+    try check(not failed(shot.copy()) and "{shot}".contains("\"type\":\"image\""), "the first call makes the computer and pictures its screen")
+    try check(text_in(shot.copy()).contains("made just now"), "and says it was made")
+    let ran = try rig.call("run", Obj.new().s("command", String("echo hello from $(whoami) in $PWD; ls -d ~/loom")).done(), CALL_MS)
+    println("      {text_in(ran.copy())}")
+    try check(text_in(ran.copy()).contains("hello from agent in /home/agent") and text_in(ran.copy()).contains("exit code 0"), "a command runs as agent in its home")
+    let started = try rig.call("run", Obj.new().s("command", String("libreoffice --writer --norestore")).b("background", true).done(), CALL_MS)
+    try check(not failed(started.copy()), "LibreOffice starts in the background")
+    // Writer's window, once it's up.
+    var up = false
+    var n = 0
+    while n < 40 and not up {
+        let looked = try rig.call("run", Obj.new().s("command", String("xdotool search --onlyvisible --name 'LibreOffice Writer' | head -1")).done(), CALL_MS)
+        let said = text_in(looked)
+        // A window's id on the first line, before loom's line with the exit code.
+        up = said.len() > 0 and not said.starts_with("\n") and not said.starts_with("[loom")
+        n += 1
+    }
+    try check(up, "Writer's window comes up")
+    let clicked = try rig.call("click", Obj.new().i("x", 640).i("y", 400).i("wait", 800).done(), CALL_MS)
+    try check(not failed(clicked.copy()) and "{clicked}".contains("\"type\":\"image\""), "a click gives a picture after")
+    let typed = try rig.call("type", Obj.new().s("text", String("Written by an agent on its own computer.")).done(), CALL_MS)
+    try check(not failed(typed), "it types into the document")
+    let saving = try rig.call("key", Obj.new().s("key", String("ctrl+shift+s")).i("wait", 2000).done(), CALL_MS)
+    try check(not failed(saving), "ctrl+shift+s opens Save As")
+    let named = try rig.call("type", Obj.new().s("text", String("/home/agent/loom/agent-note.odt")).b("look", false).done(), CALL_MS)
+    try check(not failed(named), "the file's name is typed")
+    let saved = try rig.call("key", Obj.new().s("key", String("Return")).i("wait", 2500).done(), CALL_MS)
+    try check(not failed(saved), "Return saves it")
+    // LibreOffice asks whether to keep the format only for other formats; .odt is its own.
+    var there = fs.exists("{folder}/agent-note.odt")
+    var tries = 0
+    while not there and tries < 20 {
+        _ = try rig.call("key", Obj.new().s("key", String("Return")).i("wait", 1000).b("look", false).done(), CALL_MS)
+        there = fs.exists("{folder}/agent-note.odt")
+        tries += 1
+    }
+    try check(there, "the document is in the agent's folder, outside the computer")
+    let read = try rig.call("read_file", Obj.new().s("path", String("loom/agent-note.odt")).b("base64", true).done(), CALL_MS)
+    try check(text_in(read).starts_with("UEsDB"), "computer_read_file reads it back, a zip as an .odt is")
+    let wrote = try rig.call("write_file", Obj.new().s("path", String("notes/hi.txt")).s("content", String("hi")).done(), CALL_MS)
+    try check(text_in(wrote).contains("Wrote 2 bytes"), "computer_write_file writes a file in its home")
+    let bad = try rig.call("key", Obj.new().s("key", String("$(touch /tmp/x)")).done(), CALL_MS)
+    try check(failed(bad), "a key that isn't one is refused before it reaches the computer")
+    let off = try rig.call("click", Obj.new().i("x", 5000).i("y", 1).done(), CALL_MS)
+    try check(failed(off), "a click off the screen is refused")
+    rig.to.send(In.Pause)
+    try rig.until_state("paused")
+    let woke = try rig.call("screenshot", Obj.new().done(), CALL_MS)
+    try check(not failed(woke.copy()) and not text_in(woke).contains("had stopped"), "a paused computer wakes at once, as it was")
+    // A stop ends the thread; a new one wakes it, saying it had stopped.
+    rig.to.send(In.Stop)
+    try rig.until_state("stopped")
+    thread.join()
+    let back2 = Receiver<Back>()
+    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test")), uid: String("1000"), data: data.copy() }
+    let (to2, thread2) = computer.start(2, "{user}/a_test", rt.copy(), spec2, BackTo { to: back2.sender(), waker: try net.waker() })
+    var rig2 = Rig { to: to2, back: back2, out: rig.out.copy(), shots: rig.shots, next: 100 }
+    let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)
+    try check(text_in(again.copy()).contains("had stopped") and text_in(again.copy()).contains("hi") and text_in(again.copy()).contains("agent-note.odt"), "a stopped computer starts again with its disk as it was")
+    rig2.to.send(In.Remove)
+    try rig2.until_state("removed")
+    thread2.join()
+    let inspected = try rt.command().args([String("volume"), String("inspect"), computer.box_name(user.copy(), String("a_test"))]).output()
+    try check(not inspected.status.success(), "removing it removes its disk")
+    try fs.remove_dir_all(data)
+    println("all passed")
+}

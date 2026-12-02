@@ -1,0 +1,206 @@
+module tests.protocol.computer
+
+// Agents' computers (PLAN.md, "Agent computers"), with a fake runtime
+// (tests/fake_computer) in place of Podman, on any computer:
+//
+// - an instance from before computers (LOOM_COMPUTERS=0) has an agent and a chat;
+//   started again with computers, the agent's next message goes to a fresh session
+//   that has the computer's tools and is told of its computer, its chat as it was;
+// - the first computer call makes the computer, kept to its own (its limits, its
+//   volume, the agent's folder), and each tool reaches it; what isn't a key or a
+//   point on the screen never does;
+// - it pauses once the turn has ended and nothing needs it, stops after a while
+//   paused, and wakes for the next call, saying it had stopped;
+// - turned off, the agent's next session has no computer tools, and its computer
+//   stops; an agent made with it off has none; deleting an agent removes its
+//   computer and its disk;
+// - started again without computers, as a step back from 0.6.0, every agent
+//   answers as before, with its chat, and nothing of its computer is touched.
+//
+//     calx tests/protocol/computer.calx
+import std.env
+import std.fs
+
+import std.process.{Command, Stdio}
+import std.thread.{sleep}
+import shared.client.{Session, reply_text}
+import shared.obj.{Obj, at, bool_at, str_at}
+import tests.kit.{Instance, calx, check, end, loom, remove_scratch}
+
+const WAIT: u64 = 120000
+// A minute of the instance's sleep times, in ms: a turn's end pauses a computer
+// after a minute, and 15 paused stop it.
+const MINUTE_MS: i64 = 400
+
+fn reply_in(app: mut Session, conversation: String, wait_ms: u32 = 60000) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created", wait_ms)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: String, text: String) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn see(passed: bool, what: str, got: String) ! Error {
+    if not passed { fail "failed: {what}, from:\n{got}" }
+    println("ok    {what}")
+}
+
+// `loom serve` on `data`, with the fake runtime, and computers on or off.
+fn serve(data: String, fake: String, state: String, on: bool) -> Command {
+    return loom(data, [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-minute-ms"), "{MINUTE_MS}"]).env(String("LOOM_COMPUTER_RUNTIME"), fake).env(String("FAKE_COMPUTERS"), state).env(String("LOOM_COMPUTERS"), String(if on { "1" } else { "0" }))
+}
+
+// Stops `i` as a service is, and starts it again on its data, as an update does.
+fn again(i: own Instance, fake: String, state: String, on: bool) -> Instance ! Error {
+    let data = i.data.copy()
+    let token = i.token.copy()
+    if not end(i.server) { fail "the instance didn't stop when asked" }
+    let server = try serve(data.copy(), fake, state, on).own_group().stdout(Stdio.Pipe).spawn()
+    let serving = server.wait_for_line(String("loom: serving"), WAIT) else {
+        server.kill_tree()
+        fail "the instance didn't start again"
+    }
+    let address = serving[serving.find("http://") ?? 0..].trim().copy()
+    let base = if address.ends_with("/") { address[7..address.len() - 1].copy() } else { address[7..].copy() }
+    return Instance { server: server, data: data, base: base, token: token }
+}
+
+fn state_of(state: String, agent: String) -> String {
+    let path = "{state}/loom-computer-u_1-{agent}"
+    if not fs.exists(path.copy()) { return String("none") }
+    return match fs.read_text(path) {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+}
+
+// Waits up to `ms` for `agent`'s computer to be `want`.
+fn until_state(state: String, agent: String, want: str, ms: i64) -> bool {
+    var waited: i64 = 0
+    while waited < ms {
+        if state_of(state.copy(), agent.copy()) == want { return true }
+        unsafe { sleep(100000000) }
+        waited += 100
+    }
+    return false
+}
+
+fn log_of(state: String) -> String {
+    return match fs.read_text("{state}/log") {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+}
+
+// Waits up to `ms` for the fake runtime to have been given `line`.
+fn until_logged(state: String, line: String, ms: i64) -> bool {
+    var waited: i64 = 0
+    while waited < ms {
+        if log_of(state.copy()).contains(line.copy()) { return true }
+        unsafe { sleep(100000000) }
+        waited += 100
+    }
+    return false
+}
+
+fn main() ! Error {
+    let dir = try fs.absolute(try fs.temp_dir())
+    let exe = if env.os() == "windows" { ".exe" } else { "" }
+    let fake = "{dir}/fake-computer{exe}"
+    let built = try Command.new(calx()).args([String("build"), String("tests/fake_computer/main.calx"), String("-o"), fake.copy()]).output()
+    if not built.status.success() { fail "the fake runtime didn't build: {built.error_text()}" }
+    let state = "{dir}/state"
+    try fs.make_dir_all(state.copy())
+    let data = try fs.temp_dir()
+    let agent_program = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent_program]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+
+    // --- Before 0.6.0: no computers ---
+    var i = try Instance.launch(data.copy(), serve(data.copy(), fake.copy(), state.copy(), false))
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let listed = try app.cmd("q_0", "acp.list", Obj.new().done())
+    try check(bool_at(at(listed, "value"), "computers") == some(false), "a loom before computers says it has none")
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Old")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let old = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", old.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let before = try say(mut app, chat.copy(), String("m_1"), String("/session"))
+    try see(before.starts_with("session "), "an agent answers before the update", before.copy())
+    let tools_before = try say(mut app, chat.copy(), String("m_2"), String("/mcp list"))
+    try see(not tools_before.contains("computer_"), "with no computer tools", tools_before.copy())
+    app.close()
+
+    // --- The update: computers come ---
+    i = try again(i, fake.copy(), state.copy(), true)
+    app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let listed_now = try app.cmd("q_3", "acp.list", Obj.new().done())
+    try check(bool_at(at(listed_now, "value"), "computers") == some(true), "after the update, the instance runs computers")
+    let fresh = try say(mut app, chat.copy(), String("m_3"), String("/session\n/context"))
+    try see(fresh.starts_with("session ") and not fresh.starts_with(before.copy()), "the old agent's next message goes to a fresh session", fresh.copy())
+    try see(fresh.contains("You have a computer of your own"), "which is told of its computer", fresh.copy())
+    let tools_now = try say(mut app, chat.copy(), String("m_4"), String("/mcp list\n/context"))
+    try see(tools_now.contains("computer_screenshot") and tools_now.contains("computer_click") and tools_now.contains("computer_run"), "and has its tools, directly in Code Mode", tools_now.copy())
+    try see(not tools_now.contains("You have a computer of your own"), "told once a session", tools_now.copy())
+    try check(state_of(state.copy(), old.copy()) == "none", "no computer is made before it's used")
+
+    // --- Using it ---
+    let shot = try say(mut app, chat.copy(), String("m_5"), String("/mcp computer_screenshot \{\}"))
+    try see(shot.contains("made just now") and shot.contains("computer-screenshot-"), "the first call makes the computer, and its picture is kept for attach_files", shot.copy())
+    let log = log_of(state.copy())
+    try see(log.contains("run -d --name loom-computer-u_1-{old} ") and log.contains("--memory 3g --cpus 2 --pids-limit 1024") and log.contains("--cap-drop ALL") and log.contains("-v loom-computer-u_1-{old}:/home/agent") and log.contains(":/home/agent/loom:z"), "kept to its own: its limits, its own disk and the agent's folder", log.copy())
+    try see(not log.contains("--privileged") and not log.contains(".sock"), "and nothing of the server's", log.copy())
+    let clicked = try say(mut app, chat.copy(), String("m_6"), String("/mcp computer_click \{\"x\":100,\"y\":200,\"count\":2\}"))
+    try see(clicked.contains("Double-clicked at 100, 200"), "a click goes to its screen", clicked.copy())
+    let ran = try say(mut app, chat.copy(), String("m_7"), String("/mcp computer_run \{\"command\":\"echo hi\"\}"))
+    try see(ran.contains("ran: echo hi") and ran.contains("exit code 0"), "a command runs in it", ran.copy())
+    let bad_key = try say(mut app, chat.copy(), String("m_8"), String("/mcp computer_key \{\"key\":\"$(reboot)\"\}"))
+    try see(bad_key.contains("failed") and not log_of(state.copy()).contains("reboot"), "a key that isn't one never reaches it", bad_key.copy())
+    let off_screen = try say(mut app, chat.copy(), String("m_9"), String("/mcp computer_click \{\"x\":-1,\"y\":5\}"))
+    try see(off_screen.contains("failed"), "nor a point off the screen", off_screen.copy())
+
+    // --- Sleeping ---
+    try check(until_state(state.copy(), old.copy(), "paused", 20000), "once the turn's over and nothing needs it, it pauses")
+    try check(until_state(state.copy(), old.copy(), "exited", 30000), "and after a while paused, it stops")
+    let woke = try say(mut app, chat.copy(), String("m_10"), String("/mcp computer_screenshot \{\}"))
+    try see(woke.contains("had stopped"), "the next call wakes it, saying it had stopped", woke.copy())
+
+    // --- Turned off ---
+    let turned = try app.cmd("q_5", "agent.update", Obj.new().s("agent", old.copy()).b("computer", false).done())
+    try check(str_at(turned, "t") == some(String("result")), "its computer can be turned off")
+    try check(until_state(state.copy(), old.copy(), "exited", 20000), "which stops it, keeping its disk")
+    let no_tools = try say(mut app, chat.copy(), String("m_11"), String("/mcp list"))
+    try see(not no_tools.contains("computer_"), "and the agent's next session has no computer tools", no_tools.copy())
+    let refused = try say(mut app, chat.copy(), String("m_12"), String("/mcp computer_screenshot \{\}"))
+    try see(refused.contains("no computer"), "a call to one is refused", refused.copy())
+    let made_off = try app.cmd("q_6", "agent.create", Obj.new().s("name", String("Without")).s("acp_agent", String("fake")).b("computer", false).done())
+    try check(bool_at(at(at(made_off, "value"), "agent"), "computer") == some(false), "an agent can be made with its computer off")
+
+    // --- Deleted ---
+    let fresh_agent = try app.cmd("q_7", "agent.create", Obj.new().s("name", String("Short")).s("acp_agent", String("fake")).done())
+    let short = str_at(at(at(fresh_agent, "value"), "agent"), "id") ?? String()
+    let c2 = try app.cmd("q_8", "conversation.create", Obj.new().s("agent", short.copy()).done())
+    let chat2 = str_at(at(c2, "value"), "conversation") ?? String()
+    _ = try say(mut app, chat2, String("m_13"), String("/mcp computer_screenshot \{\}"))
+    try check(state_of(state.copy(), short.copy()) == "running", "another agent's computer is its own")
+    _ = try app.cmd("q_9", "agent.delete", Obj.new().s("agent", short.copy()).done())
+    try check(until_state(state.copy(), short.copy(), "none", 20000), "deleting the agent removes its computer")
+    try check(until_logged(state.copy(), "volume rm -f loom-computer-u_1-{short}", 10000), "and its disk")
+    app.close()
+
+    // --- A step back: no computers again ---
+    i = try again(i, fake.copy(), state.copy(), false)
+    app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let after = try say(mut app, chat.copy(), String("m_14"), String("/mcp list"))
+    try see(not after.contains("computer_") and after.contains("search_tools"), "a loom before computers on the same data answers as before", after.copy())
+    try check(state_of(state.copy(), old.copy()) == "exited", "and leaves the computer, and its disk, alone")
+    app.close()
+    i.stop()
+    remove_scratch(dir)
+    println("all passed")
+}

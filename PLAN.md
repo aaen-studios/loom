@@ -448,6 +448,7 @@ Each agent program runs as its own process. The instance reads each one on a thr
 | `t3_answer` | Answers what a T3 thread waits on, a question with one of its choices or an approval, as the person does on its card ([T3 threads](#t3-threads)) |
 | `list_secrets`, `ask_secret`, `run_with_secrets`, `fetch_with_secrets` | The person's secrets by name, never their values: listed, asked for on a card, and put into a command's environment or a call's header, asking the first time in each place ([Secrets](#secrets)) |
 | `list_tables`, `create_table`, `write_rows`, `query_rows`, `delete_rows`, `drop_table` | Tables every agent of the person's shares, each its owner's, with what other agents wrote marked untrusted; dropping one asks first ([Shared tables](#shared-tables)) |
+| `computer_screenshot`, `computer_click`, `computer_type`, `computer_key`, `computer_run` and the rest | The agent's own computer, a Linux desktop it drives with pictures, the mouse, the keys and a shell, which its person watches and takes over ([Agent computers](#agent-computers)) |
 
 - **Each takes `doing`** beside its own arguments: the agent's line for the step, which its person sees while it runs and in the steps after ([Steps in plain words](#steps-in-plain-words)). Every tool's description of it says to always give one, plain and specific, under ten words, saying what it's doing and why ("Comparing the three cabins by price and distance"), and each session is told so once, with its own tools' descriptions, such as a shell command's, among them. The instance takes it off before the tool sees its arguments, an approval's card leaves it out of what the call is given, and a script's signatures in Code Mode leave it out, since a call inside a script isn't a step of its own.
 - **Shell, files and web fetch** come from the agent itself.
@@ -617,6 +618,7 @@ An email or a message an agent wants to send as the person goes on a draft card 
 ### Work that waits its turn
 
 - **A message to a busy agent steers**, instead of being refused: it stops the running turn and goes now, in the same ACP session, so the agent carries on from where it was with it in mind. ACP has no way into a turn that's running, so stopping it is how a message gets in. Where the agent, or the person's default, says queue, it waits its turn instead ([Agent defaults](#agent-defaults)); which one is set only there, and Send in the composer is the same either way. The person sees the queue above the composer and can edit, reorder or drop what waits, or **steer** one: send it now. Steer is the default since 0.5.9: defaults kept before then, which said queue only because it was the default, moved to steer once.
+- **Or it's never busy.** With Background, the third choice, the agent answers at once and hands long work to hidden workers it starts itself ([Background mode](#background-mode)).
 - **Long jobs are tasks**: each one an agent working in a conversation of its own, beside its chat, so the chat stays free. The person starts one from the Tasks page, or an agent starts one itself (`start_task`) when it's asked for something long. A task survives a restart of the instance, carrying on in the same ACP session, and the person can watch it, talk to it, pause, resume, cancel or retry it.
 - **Routines say when there's nothing to say.** A run is quiet: only what its agent posts with `routine_post` reaches the chat, so a run with no news leaves no message and no notification. It can report a failure with `routine_failed`, or pause its own routine. A routine that fails five times in a row turns itself off and tells its person, and a card in its chat turns it back on in one click ([Routines](#routines)). A routine can post into its agent's chat or into a thread of its own, beside the chat, for one that would crowd it.
 - **A backup brain.** An agent can have a second program, which takes over when the first one's usage runs out, and the person can move a chat to another program with a handoff: the new one starts with a summary of what came before ([A backup brain](#a-backup-brain)). A chat the program moves to another model on its own says so, and switches back in one click ([A model fallback](#a-model-fallback)).
@@ -694,6 +696,151 @@ An email or a message an agent wants to send as the person goes on a draft card 
   - **The write-up.** Turning Record off, or handing the browser back, starts a task for the agent, beside its chat, with the steps: it writes them up as a skill with `save_skill`, which there proposes the skill rather than saving it. You read it, with what you did beside it, change it if you like, and keep or drop it.
   - **Proposals.** Agents propose skills (`propose_skill`), notes (`propose_note`) and fixes to skills that failed (`fix_skill`), after a chat ([Memory](#memory)), on their own, or when you ask one to look over its chats, with **Ask Juniper to look over its chats** under Skills' list in the settings. A new skill always waits, at the top of Skills' list, to keep or drop. A note is kept at once, in every permission mode, the agent's own and one for all agents alike: nothing asks first, and the person takes back what they don't want after. The reply it came from has a quiet line under it, "Remembered 2 things", which opens to list them, each with who it's for (Juniper, or all agents) and **Forget**, which forgets a note for all agents from every agent. A fix follows the agent's permission mode, as its everyday changes do. A mode that doesn't ask about them (`allow`, or a list of kinds with `edit`) puts it in on its own, with a quiet line under the reply, "Fixed the skill post-release-notes", which opens to its change and **Undo**. A mode that asks (`ask`, `auto`) puts a card under the reply instead, which says why the skill failed, shows its change as removed and added lines, and has **Drop**, **Change it** (the fix opened at the top of Skills' list, to change before keeping) and **Keep the fix**. A fix to a skill another person shared will ask whatever the mode, once people can share skills. Notes still waiting from before this are kept when the instance starts, as if the person had kept them, and their reply's line says so. What the person doesn't answer waits where it belongs, to keep or drop (LOO-452): a skill or a fix at the top of Skills' list, marked Proposed ("Proposed by Juniper", "Proposed fix, by Juniper") with a dashed tile, which opens beside the list as the skill's form, its change and what the person did, with Drop and Keep; a note on About you, under **Proposed notes**, a row each with who it's from and where it shows, and Drop and Keep. The reply's line for what's put off says "2 waiting in Skills", and opens Skills. Every note and fix kept, on its own or by the person, is in the activity log with **Undo** beside it, which forgets the note or puts the skill back as it was before the fix (unless it has changed since). An agent can't keep, drop or undo one itself.
   - **Site notes.** A note can be tied to a site (`remember`'s or a proposed note's `site`, kept as the host, such as `github.com`). When the agent's browser opens a page on that site, or one under it, the outline it gets ends with its notes for there, once a visit.
+
+## Agent computers
+
+Loom 0.6.0. An agent can have a computer of its own: a Linux desktop with a screen, a window manager and apps (a browser, a terminal, a file manager, an office suite, and whatever it installs), a disk that stays between runs, and the internet. It works there as a person would, from pictures of the screen, the mouse and the keys, and a shell. The person watches it live in loom and takes over when they like. It's beside the agent's browser, not in its place: the browser is quicker for the web, and the computer is for everything else, an app with no website, a document made in an office suite, a program installed and tried.
+
+- **Every agent has one, and nobody turns it on.** New agents and the agents an instance had before 0.6.0 alike, normal, secluded and in group chats. It costs nothing until it's used: the computer is made the first time the agent calls one of its computer tools, or the person opens its screen, and it sleeps when it's idle.
+- **A switch to turn it off.** **Computer** is a switch in the agent's settings, under Runs, on unless the person turns it off (`computer` on the agent, true when it's left out). Off, the agent's computer tools go with its next session, the computer is stopped and its disk is kept, so turning it on again gives back what it had. **Reset computer**, under the switch, makes it again from loom's image, keeping its home folder; **Remove computer** deletes it and its disk, and asks first. Deleting the agent, or removing its person, removes its computer.
+- **Where the instance can't run one, the agent just doesn't get the tools.** Nothing fails: the switch is greyed out with one plain line saying why and what would make it work ("Computers need Docker, Podman or WSL on this PC." with **Set up** where loom can do it, or "Give it a computer on your server" for a person who has one; [Desktop instances](#desktop-instances) below), and `agent.get` says so with `computer_why`. The same holds for an agent held to a list of hosts or to none, for now.
+- **It's the agent's own.** Each agent has its own computer, never shared with another agent, and the person reaches every one of their agents' computers.
+- **After updating to 0.6.0** nothing is changed in the database: an agent with no `computer` has one, so every agent of every person gets the tools, on every kind of instance that can run computers. An agent's sessions start with its computer's tools or without them, as they start in Code Mode or not, so each agent's next message after the update goes to a fresh session, told the newest of the chat, that has them and is told once what its computer is, as a change of Code Mode does; turning the switch off or on does the same. Its settings, notes, chats and folder stay as they were, and the person's limits hold from its first call. A loom from before 0.6.0 run on the same data again, after a failed update or a step back, ignores `computer`, leaves the computers' containers and volumes alone, and loses nothing; the agents' sessions go back to the tools they had. A build of 0.5.x from the same code gives no agent a computer, unless `LOOM_COMPUTERS=1` says it should. The app says once, after the update, "Your agents now have computers of their own", with **See how** opening an agent's computer, and 0.6.0's notes start with the same line.
+
+### What a computer is
+
+- **A container with a desktop in it.** On a server, a rootless Podman container per agent (Docker where the instance uses Docker), `loom-computer-<user>-<agent>`, from loom's computer image: Debian, an X server on a virtual screen (Xvfb, 1280 × 800), Xfce, Firefox, LibreOffice (Writer, Calc and Impress), Xfce's terminal, Thunar, Mousepad, and the tools loom drives and watches it with: `ffmpeg` for pictures of the screen, `xdotool` for the mouse and keys and `xclip` for the clipboard. The image is about 1.7 GB, and the first computer on a server waits for it. Its start is a short script the instance passes (`computer.START`), not one in the image, so an image of the person's own works too ("Its system", below).
+- **The image.** `ghcr.io/aaen-studios/loom-computer:<version>`, pushed with each release from 0.6.0, for x86-64 and arm64. Where it can't be fetched (a build from source, a release before the image was pushed, or a registry that's down), the instance builds it from the Containerfile it carries (`server/computer/Containerfile`), which copies nothing in, so it needs no files beside it, tagged `localhost/loom-computer:<the Containerfile's hash>`; that takes a few minutes once, and the agent's first call waits for it, saying so. A computer isn't made again when loom updates, so what the agent installed stays until the person resets it.
+- **Why a container, not a microVM.** A container is what loom already keeps members' agents in ([Sandboxes](#sandboxes-where-members-agents-run)), it runs on any Linux server, and a desktop at rest in one takes about 120 MB. A microVM (Firecracker, Kata, Cloud Hypervisor) keeps a computer apart with its own kernel, which is stronger, but it needs `/dev/kvm`, which most VPSes don't give, and a kernel and disk image of loom's own to keep up. So loom takes the strongest the server has: Kata (`--runtime kata`) or gVisor (`--runtime runsc`) when the runtime has one, and a plain container otherwise. `loom status` says which. What keeps a plain one apart is below.
+- **What it sees.** Nothing of the instance's: no data folder, no other folder of the person's, no secret, no loom program, no socket to the instance. Its own disk, and one folder of the agent's, at `~/loom` in it ([Its disk](#its-disk)). The instance reaches in only with the runtime's `exec`, and nothing in the computer reaches out to the instance: the agent's tools and the person's view go through the instance.
+- **As whom.** The desktop runs as `agent`, who has `sudo` in it, so the agent installs what it likes with `apt`, as a person with a computer of their own would. The start script runs as the container's root only to start the screen and hand the desktop to `agent`. In rootless Podman, `agent` is the instance's own user outside (`--userns keep-id:uid=1000,gid=1000`), so what it saves in `~/loom` is the instance's to read, and the container's root is a user of the instance's subordinate range, with no capabilities but those apt and sudo need (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `SETGID`, `SETUID`, `SETPCAP`, `AUDIT_WRITE`). With Docker, whose root is the server's, `agent` takes the instance's own user id and has no `sudo`, and the container no capabilities but those the start needs (`no-new-privileges` after it), unless the daemon remaps users. It never gets `--privileged`, a device or the runtime's socket.
+- **Its network.** The internet, but not the server's own loopback or the instance (Podman's pasta with no port of the host's, which reaches nothing on 127.0.0.1, as tried on a VPS; Docker's own bridge, not loom's network with the gate on it). Like a member's sandbox, it still reaches the server's own address on a tailnet, which LOO-504 closes for both. An agent held to a list of hosts, or to none, gets no computer in 0.6.0, since the computer has no loom in it to carry its egress (LOO-502).
+
+### Its disk
+
+- **Its home is a volume of its own**, `loom-computer-<user>-<agent>`, mounted at `/home/agent`, which stays when the computer stops, sleeps, is reset or loom updates. What it installs outside its home is in the container's own layer, which stays until the computer is reset.
+- **The agent's folder is in it, at `~/loom`.** The same folder the agent's commands run in, so a document it saves there in LibreOffice is a file the agent attaches to its reply, or its shell reads, and a file the person drops in its folder is on its computer's desktop too. Thunar's side list has it as **loom**. A secluded agent's computer gets its own folder ([Secluded agents](#secluded-agents)), and so its computer reaches nothing of the person's either. Where the folder is the instance's choice, in a sandbox's folder or the data folder, it's mounted only when no link is on its path, since the runtime would follow one: an agent of the same person's that put a link at another's folder could otherwise have that agent's computer mount the link's target. Where a computer's folder can't be told apart from a link, it gets none, and its call says so.
+- **It counts toward a member's 10 GB**, with their folder and their secluded agents' folders: its home and its own layer are measured as it's paused (`du` in it, and the runtime's `container inspect --size`). Over 10 GB, it doesn't wake, and the agent's call says so, and that the person can make room or reset it. The owner's have no limit, as the owner's folders don't.
+
+### Limits, sleep and waking
+
+- **Each computer may use at most** two CPUs, 3 GB of memory and 1,024 processes, and `/dev/shm` of 512 MB, which Firefox needs. A person's computers count toward one limit of theirs: at most two awake (running or paused) at once for a member, and four for the owner. One more that wakes stops the one used longest ago first, or, when none of theirs can be stopped because the person is watching or holding each, says so to the agent.
+- **It wakes on demand.** The agent's first computer call, or the person opening its view, starts it: a few seconds from asleep, and the image's fetch or build the first time. The call says it woke the computer.
+- **It runs only while it's needed, and sleeps in two steps.** It's **paused** a minute after the agent's turn ends, unless the person watches or holds it, or after 5 minutes with no call of the agent's in a long turn: its processes are frozen, it uses no CPU, and it wakes at once, with every window as it was. After 15 minutes paused, or sooner when another computer needs the room, it's **stopped**: its memory is freed, its disk stays, and it wakes in a few seconds to a fresh desktop, with its files and apps but none of the windows it had open. A call of the agent's that comes then says the computer had stopped and what that lost. Nothing of it runs at the instance's start, the screen's frames come only while someone watches, and the helper that takes the mouse and keys runs only while it's awake.
+- **The instance stopping** stops every computer, and its start stops any it left running or paused from before.
+
+### The agent's tools
+
+Loom's own, beside the browser's. They're given only to an agent whose computer is on, where the instance can run one, so the others' tools stay as they were. In Code Mode they're given directly, beside `search_tools` and `run_code`, as the app's tools are, since a script gets only text back and a picture of the screen is what the agent needs from most of them; scripts call them too, under `loom.`.
+
+| Tool | What it does |
+|---|---|
+| `computer_screenshot` | A picture of the screen, 1280 × 800, which the agent looks at. Its result names it for `attach_files` |
+| `computer_click` | Clicks at `x`, `y` (the screen's pixels, as the picture is): `button` left, right or middle, `count` 1 to 3 for a double or triple click, with `keys` held (`shift`, `ctrl`, `alt`, `super`) |
+| `computer_move` | Moves the mouse to `x`, `y`, for a menu or a tip that opens on hover |
+| `computer_drag` | Presses at `x`, `y`, moves to `to_x`, `to_y` and lets go |
+| `computer_scroll` | Scrolls at `x`, `y`, `direction` up, down, left or right, `amount` notches (3 if left out) |
+| `computer_type` | Types `text` where the focus is |
+| `computer_key` | Presses a key or a combination, as xdotool names them: `Return`, `ctrl+s`, `alt+Tab`, `super`; `repeat` times |
+| `computer_run` | Runs `command` in the computer's shell (bash, as `agent`, in its home) and gives what it printed and its exit code, up to 60 s or `timeout` up to 600; with `background`, starts it and returns at once, for an app such as `libreoffice --writer doc.odt` |
+| `computer_read_file`, `computer_write_file` | A file in the computer, text or (with `base64`) bytes, up to 8 MB |
+| `computer_ask_person` | Asks the person to take over, for a login, a code or a CAPTCHA, as `browser_ask_person` does |
+
+- **What they give back.** Each action waits a moment for the screen to change (`wait` in ms, 500 if left out, up to 5,000) and gives a picture of it after, at 1024 × 640, unless `look` is false, so the agent sees what its click did without a second call. Its coordinates are still the screen's, 1280 × 800, and the result says so.
+- **They don't ask**, in any permission mode, as the browser's don't: they reach only the agent's own computer, never the person's. The person's rules come first, as for any of loom's tools, so a rule can deny `loom.computer_run`.
+- **While the person has it**, the agent's computer calls wait, in order, as its browser calls do, and `computer_ask_person`'s result comes when they hand it back.
+- **What the agent's told.** An agent with Computer on is told once, with its first prompt: that it has a Linux computer of its own with a desktop, what's on it, that its folder is `~/loom` there, that its person can watch it, and to prefer its shell (`computer_run`) for what a command does well and the screen for the rest.
+- Each wake, sleep, take-over and hand-back goes in the activity log as kind `computer`.
+
+### Watching and taking over
+
+The person's view of a computer is the browser's view, made for a whole screen.
+
+- **On the desktop**, a small window at the chat's bottom right while the agent uses its computer, as the browser's, which opens into the panel beside the chat, and from there full screen. The panel's head has the agent's computer's name, whether it's awake, paused or asleep, and **Take control**, which becomes **Give back** while the person has it. A browser and a computer both open show as two tabs in the panel's head, **Browser** and **Computer**.
+- **Taking control.** Clicking into the screen or Take control gives it to the person: their mouse, scrolling and keys go to the computer, with what's held with them, the screen gets a thin ring in the person's accent, and the agent's calls wait. **Give back** hands it back. Ctrl+Alt+Del, Alt+Tab and the like reach the computer while the pointer is over its screen, except the app's own shortcuts to leave (Esc held, or Give back).
+- **Paste and copy.** The app's clipboard is typed into the computer as text on Ctrl+V (⌘V); **Copy from computer** in the panel's menu gives the computer's clipboard to the app's.
+- **On the iPhone**, a sheet from the chat's header while the agent's computer is awake, with the screen fitted to its width and pinch to zoom; Take control turns a tap into a click, a two-finger drag into scrolling and the keyboard button into typing.
+- **Frames as the browser's.** `computer.watch` and `computer.frame`, with the same size rule and limit of about twelve a second, JPEGs from `ffmpeg` in the computer at the biggest size anyone watches it at, only while someone watches.
+
+### Desktop instances
+
+The same computer, in whatever runs containers on the PC or the Mac. Loom looks for one when the switch is turned on, and the switch says what it found.
+
+| Where | What runs the computer | What the person does |
+|---|---|---|
+| A server (Linux) | Rootless Podman, as `loom install` sets up for sandboxes, or Docker | Nothing |
+| Windows, with Docker Desktop or Podman Desktop | Its engine, in its own WSL2 VM | Nothing |
+| Windows, with WSL2 and neither | Loom's own WSL distro, `loom`, with Podman in it, made by loom once (`wsl --import` of Debian's image, then `apt install podman`), with Windows' drives not mounted in it and no Windows programs run from it, which only loom uses | Turns it on; a few minutes the first time |
+| Windows without WSL2 | Nothing yet | **Set up WSL** runs `wsl --install --no-distribution`, which asks for an administrator's yes and may restart the PC |
+| Mac on macOS 26 or later, Apple silicon | Apple's `container`, which runs each container in a small VM of its own with Virtualization.framework | Installs Apple's container tool once (loom offers its installer, which asks for the Mac's password) |
+| Mac with Docker Desktop, OrbStack or Podman | Its engine | Nothing |
+| Linux desktop | Podman or Docker | Nothing |
+
+- **What isn't possible.** Windows 11 Home has no Hyper-V Manager, so a VM of loom's own there would be WSL's anyway. On an Intel Mac without Docker, OrbStack or Podman, nothing; with one, its engine. A desktop instance's computers sleep with the PC and wake with it, stopped, as after 30 minutes.
+- **Or the server's.** A person with a server instance gives an agent there a computer, and watches it from the desktop or the phone as any other: the desktop's view doesn't care where the computer runs.
+
+### How it's built
+
+- `server/computer.calx` keeps the computers, as `server/sandbox.calx` keeps sandboxes: making one (`run -d`, its volume, its limits, its runtime), waking, pausing, stopping, measuring, resetting and removing it, on a thread of its own so the instance's loop never waits on the runtime. A runtime is a command and the words before its own: `podman`, `docker`, `container` (Apple's) or `wsl.exe -d loom -- podman`.
+- **The screen** is one long `exec` per computer while anyone watches: `ffmpeg -f x11grab` at up to 12 frames a second, scaled to the biggest view, writing JPEGs one after another on its output, which the instance splits and sends as `computer.frame`s. It stops when the last view does.
+- **The mouse and keys** go through one `exec -i` per computer while it's awake, a shell reading a line for each action, which runs `xdotool` with it. The instance makes each line itself from what it checked (numbers, a key's name from xdotool's list, text in base64), so nothing a person or an agent sends is read as a command.
+- **A picture for the agent** is one `ffmpeg` frame, encoded as a JPEG.
+- **Its system.** A computer's image and how it's driven are two things the code keeps apart (`computer.System`): the image, and its driver, X11 (xdotool, x11grab, xclip) or, later, Wayland. Debian with Xfce is the default, since agents click far more reliably on a desktop with windows, a panel and menus, and Xvfb with Xfce idles at about 120 MB with no GPU. The person picks another for each agent (`computer_system`, in its settings under Computer) and a default for new computers (Agent defaults), from a list drawn as Spools' is: a tile for each system with its logo in one colour and its name, and beside the list the one picked, with what's on it, how big it is and **Use**. The list has Debian (Xfce), **Omarchy** (Arch with Hyprland, Omarchy's configs and look), Ubuntu and Fedora, and for the owner an image of their own. A change of system makes the computer again from the new image, keeping its home folder, and asks first. Omarchy itself is an installer for a whole Arch machine, so loom's Omarchy is its configs and look on Hyprland in a container, driven with a Wayland driver for wlroots compositors (grim, wlrctl, wtype, wl-clipboard). LOO-503.
+- **Protocol:** [protocol.md, "Agent computers"](protocol/protocol.md#agent-computers).
+
+### Phases
+
+| # | What | Done when |
+|---|---|---|
+| a | The server: `server/computer.calx`, the image and its Containerfile, the tools, the agent's `computer` setting (by command, on when left out), sleep and wake, limits and walls, the agents from before told once | An agent on a server, made before 0.6.0, opens LibreOffice, writes a document and saves it to `~/loom`, by itself, after the instance updates |
+| b | Watching and taking over: `computer.*` frames and input, the desktop's small window, panel and full screen, the switch in the agent's settings, the one-time note after the update | The person watches it on the desktop and takes over mid-task |
+| c | Desktop instances: Docker Desktop and Podman on Windows, loom's own WSL distro, Apple's `container`, Docker and OrbStack on a Mac | The same task on a Windows PC and a Mac with no server |
+| d | Polish and the iPhone: the iPhone's sheet, loom.rip's copy, Reset and Remove, the image pushed with the release, 0.6.0's notes | Watched and taken over from the phone |
+| e | Its system: Arch with Hyprland like Omarchy, Ubuntu, Fedora, an owner's own image, the Wayland driver (LOO-503) | An agent on Hyprland does the same task |
+
+## Background mode
+
+In loom 0.6.0, an agent can be an assistant that's never busy (LOO-512). Background is a third choice for a message that comes while the agent answers, beside Steer and Queue ([Work that waits its turn](#work-that-waits-its-turn)). Steer stays the default, since it's kinder on usage. Background is turned on for one agent or as the person's default ([Agent defaults](#agent-defaults)).
+
+### The lead and its workers
+
+- **The agent is the lead.** It answers each message right away. Anything that takes more than a few seconds goes to a **worker**, which the lead starts itself (`start_worker`), and the lead goes back to listening. A new message never waits for a long job and never interrupts one.
+- **The lead decides** what becomes a worker and what each is told. A worker runs on the lead's program and model unless the lead names another model or effort for it, from what the program offers.
+- **A worker is a hidden task**: a conversation of its own, made by the lead, in a session of its own, which survives a restart of the instance as a task does ([Tasks](protocol/protocol.md#tasks)). Its steps and output never go into the lead's session.
+- **A lead's turn stays short.** A message that comes while the lead answers waits only for that answer. A lead turn still running after 30 s is handed on by loom: the turn stops, a worker starts with what it was asked and loom's summary of what the lead had done so far (as [a backup brain](#a-backup-brain) is given one), and the lead answers the new message.
+
+### What workers tell the lead
+
+- **Only short notes.** A worker reports when it's done, stuck or needs a decision (`report`, with `done`, `stuck` or `ask` and up to 2,000 characters, and files it made). A worker that ends without one reports its last reply, cut to the same length. Nothing else it does reaches the lead, so the lead's context stays small.
+- **The notes go to the lead's inbox**, and the lead gets them as one prompt, `[loom: From your workers: …]`: at once when it's idle, or after its turn when it's answering. Notes that come within a few seconds of each other, or during one turn, go together, so several finished workers make one message to the person.
+- **The lead decides what it can**, tells the person in plain words, and asks them with a card only for a real choice. A worker's question the lead can't answer becomes that card in the chat, and the answer goes back to the worker (`tell_worker`).
+- **The lead can look and steer**: `list_workers` gives each one's job, state and time, `read_worker` its newest steps on request, `tell_worker` sends it a message, and `stop_worker` stops it.
+
+### Where workers work
+
+- **Each worker gets a place of its own**, which the lead names when it starts it: a folder under the agent's (`workers/<id>/`), a git worktree of a repository in the agent's folder, on a branch of its own, or the agent's computer ([Agent computers](#agent-computers)).
+- **The lead splits work so it doesn't overlap.** loom refuses a second worker in a folder or worktree that one is working in, and the computer's screen, mouse and keys are one worker's at a time, while `computer_run` and the files are anyone's.
+- A worktree or folder a worker made is kept after it ends, for the lead to use, merge or remove.
+
+### Limits
+
+- **At most 3 workers at once** for an agent, which the person can set from 1 to 5. A `start_worker` past it is refused, saying so, and the lead waits or stops one.
+- **A daily budget** of tokens across an agent's workers, which the person sets. Past it, no worker starts until the next day, and the lead says so. A member's workers count toward what the owner shares with them, as their turns do.
+- **Workers follow the lead's permission mode and the person's rules.** A risky action still comes to the person as a card, in the lead's chat, naming the worker.
+
+### What the person sees
+
+- **Workers stay out of sight**, except a slim "Working on N things" line above the composer while any run.
+- **It opens** to one line per worker, its job and how long it's run, with **Peek**, which shows its steps, or its computer's screen when it's on the computer, and **Stop**. **Stop everything** stops them all.
+- The desktop and the iPhone show the same line and list. Their designs come first, as every screen's does.
+
+### Phases
+
+| # | What | Done when |
+|---|---|---|
+| a | The server: `busy: background`, workers as hidden tasks, `start_worker`, `report`, `list_workers`, `read_worker`, `tell_worker` and `stop_worker`, the inbox, places, limits, the budget, a lead turn handed on after 30 s | With Background on, the person asks for a long job and then a quick question; the quick one is answered at once while the job runs, and the job's result comes as one plain message |
+| b | The desktop: the Background choice, the "Working on N things" line, Peek and Stop | The person peeks at a worker and stops it |
+| c | The iPhone: the same line and list | The same from the phone |
 
 ## Machines and devices
 
@@ -1246,6 +1393,8 @@ Not needed: a TLS server in Calx, since Caddy or Cloudflare handles TLS in front
 | 9 | iPhone extras | Widgets, Live Activities in the Dynamic Island, Action Button, Siri and Shortcuts, Control Center. The calendar, reminders, contacts, Health and Shortcuts as device tools | As they come up | Whenever you want, one by one |
 | 10 | For others | Inviting and managing people (invites, roles, budgets, member sandboxes), release builds for every platform, Docker image, docs, setting up agents and keys, a guide to Tailscale, the opt-in push relay with encrypted notifications, a guide to building the iPhone app with your own Apple account | — | Someone else runs their own instance, on a server or on their PC, and invites someone to it |
 | 11 | Agents that do things | Can come before 8–10. The agent's browser, watching it and taking over, secrets filled unseen; queued and steered messages, durable tasks, quieter routines, a backup brain; rules on what's touched, the record before each action, limits on agents messaging agents, sandboxes for anyone; the shared folder, teaching a task ([Agents that do things](#agents-that-do-things)) | — (WebSockets, processes and JSON are there) | An agent signs up for something in its browser, asks you to log in partway, you take over from your phone, and it finishes |
+| 12 | Agent computers (0.6.0) | Every agent's own Linux desktop, made when it's first used, with the tools to drive it, a view to watch it and take over on the desktop and the iPhone, on servers and desktop instances ([Agent computers](#agent-computers)) | — (processes and JSON are there) | An agent made before 0.6.0 makes a document in LibreOffice on its computer and saves it to its folder, while you watch, and you take over partway |
+| 13 | Background mode (0.6.0) | An agent that's never busy: it answers at once and hands long work to hidden workers it starts, which report short notes to its inbox, with a "Working on N things" line to peek and stop, limits and a budget ([Background mode](#background-mode)). After 12 | — | A quick question is answered at once while a long job runs, and the job's result comes as one plain message |
 
 ### How the work runs
 

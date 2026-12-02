@@ -32,6 +32,7 @@ jobs:
       install: ${{ steps.pick.outputs.install }}
       docker: ${{ steps.pick.outputs.docker }}
       desktop: ${{ steps.pick.outputs.desktop }}
+      computer: ${{ steps.pick.outputs.computer }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -68,6 +69,10 @@ jobs:
               - 'tests/setup/**'
               - 'scripts/mac.calx'
               - 'scripts/release.calx'
+            computer:
+              - 'server/computer.calx'
+              - 'server/computer/**'
+              - 'tests/setup/computer.calx'
 
       - id: pick
         env:
@@ -77,6 +82,7 @@ jobs:
           INSTALL: ${{ steps.filter.outputs.install }}
           DOCKER: ${{ steps.filter.outputs.docker }}
           DESKTOP: ${{ steps.filter.outputs.desktop }}
+          COMPUTER: ${{ steps.filter.outputs.computer }}
         run: |
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
           {
@@ -85,6 +91,7 @@ jobs:
             pick install "$INSTALL"
             pick docker "$DOCKER"
             pick desktop "$DESKTOP"
+            pick computer "$COMPUTER"
             # The Mac's Calx checks run on main, and on a change to CI or the pinned Calx:
             # macOS runners are the scarce ones.
             if [ "$ALL" = true ]; then
@@ -123,6 +130,36 @@ jobs:
       - name: The browser a server fetches for itself (Linux)
         if: runner.os == 'Linux'
         run: calx tests/setup/browser_fetch.calx
+
+  # An agent's computer, for real, in rootless Podman: its image built from
+  # server/computer/Containerfile, a document made in LibreOffice and saved, then
+  # paused, woken, stopped and removed. Its pictures are kept as an artifact.
+  computer:
+    name: computer (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.computer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+
+      - name: Podman and pasta
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y passt
+          podman --version
+
+      - name: A computer, for real
+        run: calx tests/setup/computer.calx "$RUNNER_TEMP/computer"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: computer-screens
+          path: ${{ runner.temp }}/computer
+          if-no-files-found: ignore
 
   # loom.rip's TypeScript check. The site itself is built on the VPS (site/README.md).
   site:
@@ -417,7 +454,7 @@ jobs:
   # nothing to check.
   ci:
     if: always()
-    needs: [changes, calx, site, install, docker, desktop, desktop-release, desktop-macos]
+    needs: [changes, calx, computer, site, install, docker, desktop, desktop-release, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
