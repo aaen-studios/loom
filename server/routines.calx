@@ -344,7 +344,7 @@ pub const UPCOMING: usize = 3
 // when it runs the next three times, or none while it's off.
 pub fn shown(r: Json, minute_ms: i64) -> Json {
     var times = List<Json>()
-    if let s = read(at(r.copy(), "schedule")) {
+    if let s = schedule_of(r.copy()) {
         for t in upcoming(s, str_at(r.copy(), "tz") ?? String("UTC"), int_at(r.copy(), "next") ?? 0, minute_ms, UPCOMING) {
             times.push(Json.Int(t))
         }
@@ -489,6 +489,7 @@ pub const GATE_CALX_MOST: usize = 200000
 pub struct Gate {
     pub command: String    // a shell command, or "" for one in Calx
     pub calx: String    // the Calx script it runs instead, or ""
+    pub ts: String    // a live view's TypeScript, which `loom script` runs (server/live.calx), or ""
     pub ready: Json    // a ready-made gate (server/gates.calx), with its kind, or null
     pub seconds: i64
     pub secrets: List<(String, String)>    // each variable it gets one of the person's secrets in, and that secret's name
@@ -496,18 +497,36 @@ pub struct Gate {
 
 // No gate, where one is needed to say so.
 pub fn no_gate() -> Gate {
-    return Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0, secrets: List<(String, String)>() }
+    return Gate { command: String(), calx: String(), ts: String(), ready: Json.Null, seconds: 0, secrets: List<(String, String)>() }
 }
 
 // Routine `r`'s gate, when it has one.
 pub fn gate_of(r: Json) -> Gate? {
     let g = at(r, "gate")
     let seconds = int_at(g.copy(), "timeout") ?? GATE_SECONDS
-    if str_at(g.copy(), "kind") != none { return some(Gate { command: String(), calx: String(), ready: g, seconds: seconds, secrets: List<(String, String)>() }) }
+    if str_at(g.copy(), "kind") != none { return some(Gate { command: String(), calx: String(), ts: String(), ready: g, seconds: seconds, secrets: List<(String, String)>() }) }
     let command = (str_at(g.copy(), "command") ?? String()).trim().copy()
     let calx = str_at(g.copy(), "calx") ?? String()
-    if command.len() == 0 and calx.trim().len() == 0 { return none }
-    return some(Gate { command: command, calx: calx, ready: Json.Null, seconds: seconds, secrets: secrets_of(at(g, "secrets")) })
+    let ts = str_at(g.copy(), "ts") ?? String()
+    if command.len() == 0 and calx.trim().len() == 0 and ts.trim().len() == 0 { return none }
+    return some(Gate { command: command, calx: calx, ts: ts, ready: Json.Null, seconds: seconds, secrets: secrets_of(at(g, "secrets")) })
+}
+
+// When routine `r` runs, as its schedule says: a live view's every minute
+// or more (server/live.calx), the rest every 5 minutes or more.
+pub fn schedule_of(r: Json) -> Schedule? {
+    let j = at(r.copy(), "schedule")
+    if at(r, "live") != Json.Null {
+        let m = int_at(j, "every") else return none
+        if m < 1 or m > EVERY_MOST { return none }
+        return some(Schedule.Every(m))
+    }
+    return read(j)
+}
+
+// A time of day on a 24-hour clock, "22:00", as its minute of the day.
+pub fn clock_of(t: String) -> i64? {
+    return minute_of(t)
 }
 
 // The secrets a kept gate gets: each variable, and the name of the secret in it.
@@ -548,6 +567,7 @@ pub fn with_secrets(kept: Json, secrets: Json) -> Json {
 pub fn gate_words(g: Gate) -> String {
     if g.ready != Json.Null { return gates.words(g.ready.copy()) }
     if g.calx.trim().len() > 0 { return String("its Calx script") }
+    if g.ts.trim().len() > 0 { return String("its TypeScript script") }
     return "the command `{g.command}`"
 }
 
@@ -964,7 +984,7 @@ pub const OFTEN: i64 = 12
 // `said`, the day in a line. `warn` is a routine that runs often and wakes
 // its agent each time.
 pub fn estimate(r: Json, agent: String) -> Json {
-    let schedule = read(at(r.copy(), "schedule"))
+    let schedule = schedule_of(r.copy())
     let checks = match schedule.copy() {
         some(s) => runs_a_day(s),
         none => 0,
@@ -987,7 +1007,7 @@ pub fn estimate(r: Json, agent: String) -> Json {
             detail = gates.detail(found.ready.copy())
         } else {
             gate = "Wakes {agent} only when its gate finds something"
-            detail = if found.calx.trim().len() > 0 { String("Calx script") } else { found.command.copy() }
+            detail = if found.calx.trim().len() > 0 { String("Calx script") } else if found.ts.trim().len() > 0 { String("TypeScript script") } else { found.command.copy() }
         }
         if checks > 0 {
             let then = if script_only { String("no agent wakes") } else if found.ready != Json.Null { "{agent} runs only for {gates.wakes_for(found.ready.copy())}" } else { "{agent} runs only when it finds something" }

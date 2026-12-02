@@ -1,0 +1,210 @@
+module tests.protocol.live_views
+
+// Live views (PLAN.md, "Live views"): an agent shows a view with `live`, and
+// it keeps itself up to date with no turn of the agent's. Its script runs on
+// the instance's clock (a minute is a second here), and what it returns
+// changes the view's data in its message; the apps hear of it by live.changed.
+// It ends at the person's next message, as it asked; live.renew starts it
+// again and live.stop ends it. A script that fails pauses after three
+// failures in a row, its view keeping what it had, and its agent is told. One
+// that wakes its agent costs a turn each time, counted. live_view and
+// list_live_views are the agent's; routine.list leaves them out.
+//
+// Without Deno for this computer, or a network to fetch it, the script's
+// parts are left out, saying so.
+//
+//     calx tests/protocol/live_views.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import std.time.{Instant}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn view_in(m: Json, id: str) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) and str_at(at(b.copy(), "view"), "id") == some(String(id)) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+// The `n` its view `id` in message `m` shows: data.rows' first row's.
+fn n_of(view: Json) -> i64 {
+    if let Json.Array(rows) = at(at(view, "data"), "rows") {
+        if rows.len() > 0 { return int_at(rows[0].copy(), "n") ?? -1 }
+    }
+    return -1
+}
+
+fn spent_ms(began: Instant) -> u32 {
+    return u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(600000u64))
+}
+
+// Whether event `e` is a live.changed for the live view of view `view` whose
+// `state` is `state` (or any, for "") and that has made `count` updates or more.
+fn is_live(e: Json, view: str, state: str, count: i64) -> bool {
+    if str_at(e.copy(), "kind") != some(String("live.changed")) { return false }
+    let l = at(e, "live")
+    if str_at(l.copy(), "view") != some(String(view)) { return false }
+    if state.len() > 0 and str_at(l.copy(), "state") != some(String(state)) { return false }
+    return (int_at(l, "count") ?? 0) >= count
+}
+
+// The first live.changed `is_live` takes among the frames read from `from`
+// on, or else the next within `ms`; whether an agent's message came in the
+// chat while it waited; and the newest message.updated with that view before it.
+fn live_until(app: mut Session, from: usize, view: str, state: str, count: i64, ms: u32) -> (Json, bool, Json) ! Error {
+    var shown = Json.Null
+    var k = from
+    while k < app.frames.len() {
+        let e = app.frames[k].copy()
+        k += 1
+        if str_at(e.copy(), "kind") == some(String("message.updated")) {
+            let v = view_in(at(e.copy(), "message"), view)
+            if v != Json.Null { shown = v }
+        }
+        if is_live(e.copy(), view, state, count) { return (at(e, "live"), false, shown) }
+    }
+    let began = unsafe { Instant.now() }
+    var spoke = false
+    loop {
+        let spent = spent_ms(began)
+        if spent >= ms { fail "no live.changed for {view} ({state}, {count} updates) came in {ms} ms" }
+        let e = try app.until("event", "", ms - spent)
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind == "message.created" and str_at(at(e.copy(), "message"), "role") == some(String("agent")) { spoke = true }
+        if kind == "message.updated" {
+            let v = view_in(at(e.copy(), "message"), view)
+            if v != Json.Null { shown = v }
+        }
+        if is_live(e.copy(), view, state, count) { return (at(e, "live"), spoke, shown) }
+    }
+}
+
+const COUNTER: str = #"<view id="counter" title="Counter"><table data="rows" columns="n" /></view>"#
+const BROKEN: str = #"<view id="broken" title="Broken"><table data="rows" columns="n" /></view>"#
+const ASKED: str = #"<view id="asked" title="Asked"><table data="rows" columns="n" /></view>"#
+
+fn shown_live(source: str, live: Json) -> String {
+    return "/mcp show_view {Obj.new().s("source", String(source)).j("data", Obj.new().j("rows", Json.Array([Obj.new().i("n", 0).done()])).done()).j("live", live).done()}"
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Keeper")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // What `live` asks for is checked before the view is shown.
+    let refused = reply_text(try say(mut app, chat.copy(), "m_0", shown_live(COUNTER, Obj.new().s("prompt", String("x")).i("every", 1).done())))
+    try see(refused.starts_with("show_view failed:") and refused.contains("5 to 60"), "a live view that wakes its agent every minute is refused, saying how often it may", refused)
+
+    // --- A script keeps it up to date, with no turn ---
+    let script = "return \{rows: [\{n: (live.data.rows?.[0]?.n ?? 0) + 1\}]\}"
+    let mark_1 = app.frames.len()
+    let shown = try say(mut app, chat.copy(), "m_1", shown_live(COUNTER, Obj.new().s("script", script).i("every", 1).b("reply", true).s("placement", String("follow")).done()))
+    let said = reply_text(shown.copy())
+    let first = view_in(shown.copy(), "counter")
+    let badge = at(first.copy(), "live")
+    try see(said.contains("It's live") and str_at(badge.copy(), "state") == some(String("live")) and str_at(badge.copy(), "placement") == some(String("follow")) and str_at(badge.copy(), "ends") == some(String("until your next message")), "show_view's live makes the view live: its badge is in the view, until the person's next message", "{said}\n{badge}")
+    let live_id = str_at(badge, "id") ?? String()
+    let (updated, spoke, after) = try live_until(mut app, mark_1, "counter", "", 1, 240000)
+    let error = str_at(updated.copy(), "error") ?? String()
+    if error.contains("Deno") {
+        println("  (left out: the script's parts, as this computer can't run Deno: {error})")
+        app.close()
+        return
+    }
+    try see(not spoke and (int_at(updated.copy(), "count") ?? 0) >= 1 and n_of(after.copy()) >= 1 and int_at(updated.copy(), "turns") == some(0), "its script changes the view's data in its message, with no turn of the agent's", "{updated}\n{after}")
+    let mark_twice = app.frames.len()
+    let (twice, _, again) = try live_until(mut app, mark_twice, "counter", "live", 2, 60000)
+    try see(n_of(again.copy()) >= 2 and str_at(at(again.copy(), "live"), "state") == some(String("live")) and (int_at(at(again, "live"), "count") ?? 0) >= 2, "and again a minute later, its badge counting", "{twice}")
+
+    // The apps list it, and routine.list doesn't.
+    let lives = at(at(try app.cmd("q_3", "live.list", Obj.new().done()), "value"), "lives")
+    var listed = Json.Null
+    if let Json.Array(ls) = lives.copy() {
+        for l in ls {
+            if str_at(l.copy(), "view") == some(String("counter")) { listed = l.copy() }
+        }
+    }
+    try see(str_at(listed.copy(), "kind") == some(String("script")) and str_at(listed.copy(), "agent_name") == some(String("Keeper")) and (str_at(listed.copy(), "does") ?? String()).contains("live.data.rows"), "live.list lists it, with what it runs and whose it is", "{lives}")
+    let routines = at(at(try app.cmd("q_4", "routine.list", Obj.new().done()), "value"), "routines")
+    try see(routines == Json.Array(List<Json>()), "routine.list leaves it out", "{routines}")
+    let put = try app.cmd("q_5", "routine.put", Obj.new().s("id", live_id.copy()).s("name", String("Mine")).done())
+    try see(at(put, "error") != Json.Null, "and routine.put won't change it", String())
+
+    // The person writes: it ends, and stays as it last was.
+    let mark_2 = app.frames.len()
+    _ = try say(mut app, chat.copy(), "m_2", String("Thanks"))
+    let (ended, _, _) = try live_until(mut app, mark_2, "counter", "ended", 0, 30000)
+    try see(str_at(ended.copy(), "why") == some(String("Your person wrote in the chat.")), "the person's next message ends it", "{ended}")
+
+    // Renewed, it goes on; stopped, it ends.
+    let renewed = try app.cmd("q_6", "live.renew", Obj.new().s("id", live_id.copy()).i("for", 30).done())
+    try see(str_at(at(at(renewed, "value"), "live"), "state") == some(String("live")), "live.renew starts it again", "{renewed}")
+    let stopped = try app.cmd("q_7", "live.stop", Obj.new().s("id", live_id.copy()).done())
+    try see(str_at(at(at(stopped, "value"), "live"), "state") == some(String("ended")) and str_at(at(at(stopped, "value"), "live"), "why") == some(String("Your person stopped it.")), "live.stop ends it", "{stopped}")
+
+    // --- A script that fails pauses, keeping what it had ---
+    let mark_3 = app.frames.len()
+    _ = try say(mut app, chat.copy(), "m_3", shown_live(BROKEN, Obj.new().s("script", String("throw new Error(\"the board is down\")")).i("every", 1).done()))
+    let (paused, _, _) = try live_until(mut app, mark_3, "broken", "paused", 0, 60000)
+    try see(int_at(paused.copy(), "failures") == some(3) and (str_at(paused.copy(), "error") ?? String()).contains("the board is down") and int_at(paused.copy(), "count") == some(0), "a script that fails three times in a row pauses, saying why", "{paused}")
+    let listed_words = reply_text(try say(mut app, chat.copy(), "m_4", String(#"/mcp list_live_views {}"#)))
+    try see(listed_words.contains("broken \"Broken\": paused") and listed_words.contains("counter \"Counter\": ended"), "list_live_views lists the agent's own, a line each", listed_words)
+    let resumed = reply_text(try say(mut app, chat.copy(), "m_5", String(#"/mcp live_view {"id": "broken", "do": "stop"}"#)))
+    try see(resumed.contains("broken \"Broken\": ended"), "live_view stops one by its view's id", resumed)
+
+    // --- One that wakes its agent: a turn each time, counted ---
+    let ask = #"/mcp update_view {"id": "asked", "data": {"rows": [{"n": 7}]}}"#
+    let mark_6 = app.frames.len()
+    _ = try say(mut app, chat.copy(), "m_6", shown_live(ASKED, Obj.new().s("prompt", String(ask)).i("every", 5).i("turns", 1).done()))
+    let (turned, spoke_turn, asked_view) = try live_until(mut app, mark_6, "asked", "", 1, 60000)
+    try see(not spoke_turn and int_at(turned.copy(), "turns") == some(1) and n_of(asked_view) == 7, "one that wakes its agent changes the view in a quiet turn, counted", "{turned}")
+    try see(str_at(turned.copy(), "state") == some(String("paused")) and (str_at(turned.copy(), "why") ?? String()).contains("has had its 1 turns"), "and pauses once it has had its turns", "{turned}")
+    let off = reply_text(try say(mut app, chat.copy(), "m_7", String(#"/mcp update_view {"id": "asked", "live": false}"#)))
+    try see(off.contains("isn't live any more"), "update_view with live false stops it", off)
+    app.close()
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-minute-ms"), String("1000")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nlive views: all good")
+}
