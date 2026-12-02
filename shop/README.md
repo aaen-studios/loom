@@ -11,13 +11,17 @@ loom-shop queue
 loom-shop approve NAME VERSION
 loom-shop reject NAME VERSION --reason WHY
 loom-shop take-down NAME VERSION|* --reason WHY
+loom-shop reports
+loom-shop ban HANDLE --reason WHY | unban HANDLE
+loom-shop verify HANDLE | unverify HANDLE
+loom-shop list NAME | unlist NAME
 loom-shop version
 ```
 
 - **`serve`** listens on `--host` (127.0.0.1: put Caddy in front of it). `--api` is the address instances reach it at, which its packages' pictures are served from; `--site` is loom.rip's.
 - **`key`** makes `DIR/shop.key`, the Ed25519 seed the shop countersigns with, and prints its public key. Loom installs only what a key in `shared/weft/package.calx`'s `SHOP_KEYS` countersigned (and `LOOM_SHOP_KEYS` adds), so keep the file: versions it signed can't be installed with another.
 - **`author`** makes an author or changes one; `--admin` is Elliot's account, which sees the admin area. **`add-key`** lets an Ed25519 public key (base64) publish as an author, as linking an instance does.
-- **`queue`**, **`approve`**, **`reject`** and **`take-down`** are the review queue's decisions from the command line, each kept in the audit log as `cli`.
+- **`queue`**, **`approve`**, **`reject`**, **`take-down`**, **`reports`**, **`ban`**, **`verify`** and **`unlist`** are the admin area's decisions from the command line, each kept in the audit log as `cli`.
 - `DIR` is `loom-shop-data` in the current folder unless `--data` says otherwise. It holds `shop.db` (SQLite), `archives/AUTHOR/NAME/VERSION.tar.zst` and `shop.key`, and the secrets that turn signing in on, which aren't in git:
   - `github.json`, `{"client_id", "client_secret"}`: a GitHub OAuth app whose callback is `SITE/shop/auth/github/done`. It asks for no scopes.
   - `mail.json`, `{"url", "key", "from"}`: a mail service that takes `{from, to, subject, text}` as JSON at `url` with `Authorization: Bearer KEY`, as [Resend's](https://resend.com/docs/api-reference/emails/send-email) `https://api.resend.com/emails` does. `from` is the address sign-in links come from, such as `loom <shop@loom.rip>`.
@@ -32,8 +36,8 @@ Errors are `{"error": {"code", "message"}}`.
 | Request | Answer |
 |---|---|
 | `GET /api/key` | `{"key"}`: the shop's public key, base64 |
-| `GET /api/packages?q=&category=&sort=new&offset=` | `{"packages": [...], "next"?}`: listed packages that match, 24 at a time, most installed first (`sort=new`: newest). Each is `{name, author, verified, version, description, categories, capabilities, can_do, installs, updated, components, preview: {name, source}, sources}`, where `sources` is its components and those of the packages it requires, as a view's build takes them, so an app's instance draws the preview itself |
-| `GET /api/packages/AUTHOR/NAME` | The package: the same, and `readme`, `license`, `examples` (each `{name, source}`), `versions` (each live one, `{version, created, capabilities}`) and `author_info`. 410 once it's taken down |
+| `GET /api/packages?q=&category=&sort=new&offset=` | `{"packages": [...], "next"?}`: listed packages that match, 24 at a time, most installed first (`sort=new`: newest). Each is `{name, author, verified, version, description, categories, capabilities, can_do, installs, updated, components, preview: {name, source, view}, sources}`. `view` is its first example drawn when it was uploaded, as loom.rip shows it. `sources` is its components and those of the packages it requires, as a view's build takes them, so an app's instance draws the preview itself |
+| `GET /api/packages/AUTHOR/NAME` | The package: the same, and `readme`, `license`, `examples` (each `{name, source, view}`), `versions` (each live one, `{version, created, capabilities}`) and `author_info`. 410 once it's taken down |
 | `GET /api/packages/AUTHOR/NAME/VERSION` | What an instance installs: `{name, version, sha256, size, author_key, author_sig, shop_sig, archive, manifest}`. 410 for a version that isn't live |
 | `GET /api/packages/AUTHOR/NAME/VERSION/archive` | The `.tar.zst`. `?install=1` counts an install, once a day for an address |
 | `GET /api/packages/AUTHOR/NAME/VERSION/files/pictures/FILE` | One of its pictures |
@@ -58,6 +62,26 @@ On loom.rip, the same API is at `/shop/api`, and these are for its pages. They g
 | `POST /shop/api/me/link/CODE` | `{answer: "link" \| "refuse"}`: `{state}` |
 | `POST /shop/api/me/looms/remove` | `{key}`: that loom no longer publishes as them |
 | `POST /shop/api/me/sign-out` | Signs out |
+
+The admin area, `loom.rip/shop/admin`, is for authors marked `--admin`; anyone else gets 403 with `not_admin`. Each decision is kept in the audit log under the admin's handle.
+
+| Request | Answer |
+|---|---|
+| `GET /shop/api/admin/counts` | `{queue, reports}`: how many wait |
+| `GET /shop/api/admin/queue` | `{versions}`, oldest first, each `{name, version, author, why, created}` |
+| `GET /shop/api/admin/versions/AUTHOR/NAME/VERSION` | One version as the queue opens it: `{name, version, state, why, findings, capabilities, can_do, size, pictures, components, examples, before?, before_can_do?, author, files}`. `examples` are `{name, view}`, each drawn when it was uploaded. `before` is the version that went live before it. `author` is `{handle, name, picture, verified, banned, since, packages}`. `files` has each file as `{file, state, lines, text}`: `state` is `added`, `changed`, `same` or `removed`, `lines` a line diff against `before` in hunks (`{k, t}`, `k` one of ` `, `+`, `-` or `@` for lines left out), and `text` the whole file. A picture is `{file, state}` only |
+| `GET /shop/api/admin/files/AUTHOR/NAME/VERSION/pictures/FILE` | A picture of any version, waiting ones too |
+| `GET /shop/api/admin/reports` | `{reports}`, open ones first, each `{id, name, version, reason, by, created, closed, outcome}` |
+| `GET /shop/api/admin/packages` | `{packages}`, each `{name, author, latest, installs, listed, removed, updated}` |
+| `GET /shop/api/admin/authors` | `{authors}`, each `{handle, name, picture, github, email, verified, banned, admin, packages, created}` |
+| `GET /shop/api/admin/log` | `{log}`, the newest 500 decisions, each `{at, who, what, target, why}` |
+| `POST /shop/api/admin/approve` | `{name, version}`: countersigned and live. 409 for one that isn't waiting |
+| `POST /shop/api/admin/reject` | `{name, version, reason}`: the reason is shown to its author on their account page |
+| `POST /shop/api/admin/take-down` | `{name, version?, reason}`: one version, or with no version or `*`, the whole package. Instances turn it off at their next check |
+| `POST /shop/api/admin/list` | `{name, listed}`: unlisted, a package isn't found by search, but stays installable by name |
+| `POST /shop/api/admin/ban` | `{handle, banned, reason?}`: a banned author's packages aren't listed, and they can't publish or link a loom. An admin can't ban themselves |
+| `POST /shop/api/admin/verify` | `{handle, verified}` |
+| `POST /shop/api/admin/close-report` | `{id, outcome}` |
 
 `tests/protocol/shop.calx` runs it: an author's first package waiting, approved, found, installed with both signatures checked, a later version live at once, a takedown and a report; then, against a GitHub and a mail service it serves itself, a loom asking for a link code and waiting on it, an email's link sent, GitHub's sign-in sent off with its state and refused without it, and a loom unlinking itself.
 
