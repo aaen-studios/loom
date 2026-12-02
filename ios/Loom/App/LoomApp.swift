@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
@@ -19,6 +20,23 @@ struct LoomApp: App {
                     guard let url else { return }
                     session.model.toBrowse = nil
                     UIApplication.shared.open(url)
+                }
+                // Words or a picture a view's script copied from a press here.
+                .onChange(of: session.model.toCopy) { _, copied in
+                    if !copied.isEmpty { session.copyOut() }
+                }
+                // A picture of a view saved from its menu: where it goes, in Files.
+                .background {
+                    Color.clear.fileExporter(
+                        isPresented: Binding(get: { session.model.toSave != nil }, set: { if !$0 { session.model.toSave = nil } }),
+                        document: PictureFile(path: session.model.toSave?.path ?? ""), contentType: .png,
+                        defaultFilename: session.model.toSave?.name ?? "View.png"
+                    ) { result in
+                        if case .failure(let error) = result {
+                            session.model.notice = "The picture couldn't be saved: \(error.localizedDescription)"
+                        }
+                        session.model.toSave = nil
+                    }
                 }
         }
         .onChange(of: phase) { _, phase in

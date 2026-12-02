@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 // The model's side of views (protocol.md, "Views"), as desktop/src/model.rs and
 // desktop/src/model/weft_picks.rs have it: a view shown or changed while a reply is
@@ -68,8 +69,10 @@ extension Model {
     /// A press in the view `view` of reply `message` that goes to the instance: one of
     /// its actions, which wakes its agent, runs a routine or changes rows, or what its
     /// logic heard. A reply goes as the person's answer, which the view keeps, locked
-    /// (PLAN.md, "An answer stays on its card"). Open and copy are the app's.
-    func viewAct(message: String, view: String, _ a: WAct) -> JSON? {
+    /// (PLAN.md, "An answer stays on its card"). Open and copy are the app's. What its
+    /// logic heard goes with the theme it's drawn in, `scheme`, which an export from the
+    /// press is made in.
+    func viewAct(message: String, view: String, _ a: WAct, scheme: String? = nil) -> JSON? {
         switch a.action {
         case "reply":
             var about: [String: JSON] = ["message": JSON(message), "view": JSON(view), "node": JSON(a.node)]
@@ -80,8 +83,9 @@ extension Model {
         case "filter", "sort":
             return viewPick(message: message, view: view, a.action, a.value)
         case "event":
-            let args: JSON = ["message": JSON(message), "view": JSON(view), "node": a.value["node"], "handler": a.value["handler"], "value": a.value["value"]]
-            return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.event", "args": args]
+            var args: [String: JSON] = ["message": JSON(message), "view": JSON(view), "node": a.value["node"], "handler": a.value["handler"], "value": a.value["value"]]
+            if let scheme { args["scheme"] = JSON(scheme) }
+            return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.event", "args": .object(args)]
         default:
             // The node pressed: a form sent to the agent is the view's answer, which it
             // keeps, locked.
@@ -151,12 +155,26 @@ extension Model {
         return (tree.flatMap { v.with(tree: $0) } ?? v, kept.picked, until)
     }
 
+    /// Asks the instance for a PNG of a view in `scheme`, from its menu, for `out`
+    /// (protocol.md, "Views", `view.export`).
+    func exportView(message: String, view: String, scheme: String, _ out: ViewOut) -> JSON {
+        let ask = id("app.view_export")
+        viewOuts[ask] = out
+        return ["t": "cmd", "id": JSON(ask), "name": "view.export", "args": [
+            "message": JSON(message), "view": JSON(view), "format": "png", "scheme": JSON(scheme),
+        ]]
+    }
+
     /// The answer to a command about views, if it's one: the tree for a view's picks (a
     /// refusal, as for a view with logic, shows nothing new and says nothing), or why an
     /// action didn't go.
     func weftResult(_ f: JSON) -> Bool {
         let id = f["id"].text
         if id.hasPrefix("app.view_watch") { return true }
+        if id.hasPrefix("app.view_export") {
+            viewExported(id, f)
+            return true
+        }
         if id.hasPrefix("app.view_action") {
             // `dropped` past 30 events a second, and a view whose logic stopped, which
             // says so under it, are quiet.
@@ -234,8 +252,39 @@ extension Session {
         case "copy":
             UIPasteboard.general.string = plain(a.value)
         default:
-            send(model.viewAct(message: message, view: view, a))
+            let dark = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.traitCollection.userInterfaceStyle == .dark
+            send(model.viewAct(message: message, view: view, a, scheme: dark ? "dark" : "light"))
         }
+    }
+
+    /// One of a view's own items in its menu (`ViewItem`): a picture of it, in the
+    /// screen's theme, made by the instance, onto the clipboard or offered to Files.
+    func viewItem(_ item: ViewItem, message: String, view: String, dark: Bool) {
+        let scheme = dark ? "dark" : "light"
+        switch item {
+        case .copyPicture:
+            send(model.exportView(message: message, view: view, scheme: scheme, .copy))
+        case .savePicture:
+            send(model.exportView(message: message, view: view, scheme: scheme, .save))
+        }
+    }
+
+    /// What a view's script copied from a press here (`view.copy`): words, or a picture
+    /// once its file is fetched, on the clipboard.
+    func copyOut() {
+        for c in model.toCopy {
+            switch c {
+            case .text(let words):
+                UIPasteboard.general.string = words
+            case .picture(let path):
+                if let png = FileManager.default.contents(atPath: path) {
+                    UIPasteboard.general.setData(png, forPasteboardType: UTType.png.identifier)
+                } else {
+                    model.notice = "The picture couldn't be copied."
+                }
+            }
+        }
+        model.toCopy = []
     }
 
     /// A view with logic came on screen or went: once that's held `WeftPace.settle`, the

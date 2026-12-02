@@ -15,10 +15,9 @@ Contents:
 7. [Shared state and agents that play](#shared-state-and-agents-that-play)
 8. [A view's theme](#a-views-theme)
 9. [Saved apps](#saved-apps)
-10. [Export](#export)
-11. [Limits](#limits)
-12. [The scenes](#the-scenes)
-13. [The pull requests](#the-pull-requests)
+10. [Limits](#limits)
+11. [The scenes](#the-scenes)
+12. [The pull requests](#the-pull-requests)
 
 ## How it fits
 
@@ -173,12 +172,6 @@ A view still has no network. The instance fetches for it, on its declared terms.
 - IR: a view open from an app has `app: {"id", "name", "icon"}`; its `state` is the app's.
 - Protocol: `app.list`, `app.open` (a Worker keyed by the app, not a message), `app.remove`, and `app.changed` (an event) for its state, as `view.changed` is for a view's.
 
-## Export
-
-- **`act("export", {node?, name?, format?})`** from a press, in a view that declares `export`, draws the node (a canvas, say) or the whole view as a PNG (`format` `png`, the default, or `pdf`), keeps it as the person's file named `name`, and resolves with `{file, name, width, height}`, so the view can show it, and the person finds it in their files. A drawing of pixels alone is made exactly, a pixel a cell times `scale` (8); anything else is drawn by Weft's web renderer in the instance's browser, as a view's pictures are.
-- **`act("copy", {node?})`** from a press puts that picture on the clipboard of the device that pressed it (`view.copy` to that session with the file), as `copy` puts words.
-- **The person** has **Copy as picture** and **Save as picture…** in each view's menu, and **Save as app…** (renders first), and an agent has `export_view` (LOO-535): PNG, PDF or HTML, in light or dark.
-
 ## Limits
 
 | | |
@@ -189,7 +182,6 @@ A view still has no network. The instance fetches for it, on its declared terms.
 | Weather | every 10 minutes at least |
 | An address | every minute at least, 1 MB, 5 s |
 | Apps | 200 a person |
-| An export | 4,096 px a side |
 
 ## The scenes
 

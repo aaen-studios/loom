@@ -269,6 +269,55 @@ struct WeftModelTests {
         #expect(said["agent"] == "a_1")
         #expect(said["text"] == "From: Oslo")
         #expect(m.viewAct(message: "m_1", view: "view_1", WAct(action: "open", value: "https://loom.rip")) == nil)
+        // What a handler heard goes with the theme it's drawn in, for an export.
+        let dark = try #require(m.viewAct(message: "m_1", view: "view_1", .event("n4", "h2", 3), scheme: "dark"))
+        #expect(dark["args"]["scheme"] == "dark")
+    }
+
+    @Test func aScriptsCopyAndOpenComeHere() {
+        let m = opened()
+        // Words go on the clipboard at once.
+        m.take(["t": "view.copy", "message": "m_1", "view": "v", "text": "#e11d48"])
+        #expect(m.toCopy == [.text("#e11d48")])
+        // A picture once its file is fetched.
+        m.pending = []
+        m.take(["t": "view.copy", "message": "m_1", "view": "v", "file": "aa", "name": "art.png", "mime": "image/png"])
+        let get = m.pending.last
+        #expect(get?["t"] == "file.get")
+        #expect(get?["file"] == "aa")
+        #expect(m.toCopy.count == 1)
+        m.take(["t": "core.file", "id": get?["id"] ?? .null, "path": "/tmp/art.png"])
+        #expect(m.toCopy == [.text("#e11d48"), .picture("/tmp/art.png")])
+        // An address opens in the browser; anything else doesn't.
+        m.take(["t": "view.open", "message": "m_1", "view": "v", "url": "file:///tmp/x"])
+        #expect(m.toBrowse == nil)
+        m.take(["t": "view.open", "message": "m_1", "view": "v", "url": "https://example.com/art"])
+        #expect(m.toBrowse == URL(string: "https://example.com/art"))
+    }
+
+    @Test func aViewsMenuCopiesAndSavesItsPicture() {
+        let m = opened()
+        #expect(ViewItem.items(WeftView(["id": "v", "title": "Art", "tree": ["t": "box", "id": "n0"]])!) == [.copyPicture, .savePicture])
+        // Copy as picture: view.export, then the file, then the clipboard.
+        let copy = m.exportView(message: "m_1", view: "v", scheme: "dark", .copy)
+        #expect(copy["name"] == "view.export")
+        #expect(copy["args"] == ["message": "m_1", "view": "v", "format": "png", "scheme": "dark"])
+        m.pending = []
+        m.take(["t": "result", "id": copy["id"], "ok": true, "value": ["file": "bb", "name": "Art.png", "width": 800, "height": 400]])
+        let get = m.pending.last
+        #expect(get?["file"] == "bb")
+        m.take(["t": "core.file", "id": get?["id"] ?? .null, "path": "/tmp/Art.png"])
+        #expect(m.toCopy == [.picture("/tmp/Art.png")])
+        // Save as picture…: offered to Files once it's here, by its name.
+        let save = m.exportView(message: "m_1", view: "v", scheme: "light", .save)
+        m.pending = []
+        m.take(["t": "result", "id": save["id"], "ok": true, "value": ["file": "bb", "name": "Art.png"]])
+        #expect(m.pending.isEmpty)
+        #expect(m.toSave == SavedPicture(path: "/tmp/Art.png", name: "Art.png"))
+        // Refused: why.
+        let refused = m.exportView(message: "m_1", view: "v", scheme: "light", .copy)
+        m.take(["t": "result", "id": refused["id"], "ok": false, "error": ["code": "export", "message": "the browser didn't start"]])
+        #expect(m.notice == "The picture couldn't be made: the browser didn't start")
     }
 
     @Test func aSortCyclesAndAFilterClears() {

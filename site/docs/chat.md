@@ -94,6 +94,10 @@ Loom puts its own card in the reply, too, when an agent wants to add an MCP serv
 
 Anything bigger, such as a report or a chart, comes as a page in the chat instead, which opens beside it.
 
+## Views in replies
+
+An agent can show a view in its reply, such as a dashboard, a form or a small app it wrote. Right-click a view for **Copy as picture** and **Save as picture…**, above the message's own items. On the iPhone, long-press it. The picture is light or dark, as the app is.
+
 ## Pictures
 
 Two or more pictures in one message, yours or an agent's, are one fan: the first in front, and up to four more tilted behind it, which spread out when you point at them. Its corner says how many there are, all of them ("7"). Click it to open the viewer at the first, and step through them with the arrows. A single picture shows as it is.

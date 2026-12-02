@@ -23,7 +23,7 @@ A view with logic has `"logic": true`, and its `tree` is what its script last dr
 
 ## Nodes
 
-Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `label`, what a screen reader says; and `disabled`, true for one locked ([Pressing](#pressing)).
+Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); and `ref`, the `id` its element was given, which an export names it by.
 
 | `t` | Its own fields | Children |
 |---|---|---|

@@ -6,7 +6,8 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 - A view is one `<view>` element with Weft in it: markup like HTML or JSX, with Tailwind's classes and loom's tokens. Lowercase names are elements; a name starting with a capital is a component.
 - `<view>` takes `title` (its name in the steps, exports and to a screen reader; its first heading otherwise), `id` (your name for it, which update_view changes it by), `width` (`fill`, the default; `fit`, as wide as what's in it; or pixels), `actions` (what it may call; worked out from its `action` attributes when left out), `keyframes`.
-- Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS.
+- Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS. `id="art"` on an element names it for an export.
+- export_view keeps a view you showed as your person's file, in your reply: a png, a pdf, or an html page that opens anywhere, in the light or the dark, or one element of it by its `id`.
 - Text collapses its spaces as HTML does, except in `pre` and `code`. Entities (`&amp;`, `&#…;`) and `<!-- comments -->` work.
 - Every mistake comes back with its line and what to write instead. Unknown elements, attributes and classes are mistakes, never dropped.
 - A view is as tall as what's in it and never scrolls as a whole; a `scroll` in it does. Its place is about 708 px wide on the desktop, 670 inside your words, 320 beside them, and about 350 on a phone.
@@ -162,8 +163,10 @@ Declared on `<view actions="reply agent">` (worked out from plain `action` attri
 - `reply`: sends words as the person's answer. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each, "Size: Large"), `act("reply", text)`. You get the words as their message, with a line saying it's their answer from that view.
 - `agent`: wakes you with the value as JSON, without a message: `<button action="agent" value={{"approve": "pr-418"}}>`.
 - A view without logic answers once: after a `reply` press, or a form sent with `reply` or `agent`, it shows the answer in place, locked. The button pressed stays marked with a check, the others that reply or send go quiet, a form's fields keep what was sent, and its Send becomes "Sent · 14:02". There's no message of your person's in the chat for it, so don't repeat their answer back as if it were one. To ask again, show a new view or change this one with update_view. With logic, `reply` locks nothing: your script shows what it likes.
-- `open`: opens an https address in the person's browser, on their click.
-- `copy`: puts text on the clipboard, on their click.
+- `open`: opens an https address in the person's browser, on their click: `<a href>`, or `act("open", url)` from a click's handler.
+- `copy`: puts words on the clipboard of the device they pressed on: `<button action="copy" value="#e11d48">`, or `act("copy", text)`. `act("copy", {node: "art"})` copies a picture of an element (by the `id="…"` on it) or of the whole view, as `export` makes it.
+- `export`: keeps a picture of an element, or of the whole view, as your person's file, from a script on their press: `const saved = await act("export", {node: "art", name: "my art", format: "png"})` gives `{file, name, width, height}`, so the view can say it's saved. `format` is `png` (twice its size) or `pdf`; `name` is the view's title when left out. A canvas drawn only in `pixels` comes out exactly, each cell `scale` pixels square (8; 4,096 pixels a side at most). It's drawn in the view's theme, or the one it was pressed in.
+- `open`, `copy` and `export` work only from the person's press, never a timer.
 - `rows`: adds, changes or deletes rows of a table the view binds with `write`: `{table, set, where}` changes, `{table, set}` adds, `{table, where, delete: true}` deletes, `{table, rows}` adds several.
 - `routine`: runs one of your routines now: `value="Morning brief"`.
 - `reply` and `agent` wake you once, at most once a second.
@@ -290,4 +293,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; a bound table 10,000 rows; 12 views in a reply.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; a bound table 10,000 rows; 12 views in a reply; an export 4,096 pixels a side.

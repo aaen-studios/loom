@@ -572,8 +572,10 @@ export function play(app: HTMLElement) {
 	});
 	// A message's ⋯ by its corner opens its menu: Reply, Copy, Pin or Unpin, Branch from here,
 	// Make a card… and, after a line, Delete, which goes at once and leaves a quiet mark where it
-	// was (PLAN.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). Branch from here and
-	// Make a card… only close it here.
+	// was (PLAN.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view
+	// in it opens the same menu with the view's own items first, Copy as picture and Save as
+	// picture…, then a line (view_menu.rs). Branch from here, Make a card… and the view's items
+	// only close it here.
 	let menu: HTMLElement | null = null;
 	const unmenu = () => {
 		menu?.remove();
@@ -587,35 +589,41 @@ export function play(app: HTMLElement) {
 		// Deleting a message takes its pin.
 		if (pinned.delete(row)) drawPins();
 	};
-	const moreOf = (b: HTMLElement) =>
-		b.addEventListener('click', (e) => {
-			unmenu();
-			const row = b.closest<HTMLElement>('.row')!;
-			menu = tpl('demo-more');
-			const at = app.getBoundingClientRect();
-			menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
-			menu.style.top = `${e.clientY - at.top + 6}px`;
-			// Pin, or Unpin with its crossed-out pin while it's pinned.
-			if (pinned.has(row)) {
-				const item = menu.querySelector('[data-act="pin"]')!;
-				item.querySelector('span')!.textContent = 'Unpin';
-				item.querySelector('svg')!.innerHTML = UNPIN_ICON;
-			}
-			for (const item of menu.querySelectorAll<HTMLButtonElement>('[data-act]')) {
-				item.addEventListener('click', () => {
-					if (item.dataset.act === 'reply') replyTo(row);
-					else if (item.dataset.act === 'copy') navigator.clipboard?.writeText(wordsOf(row)).catch(() => {});
-					else if (item.dataset.act === 'pin') pin(row, !pinned.has(row));
-					else if (item.dataset.act === 'delete') remove(row);
-					unmenu();
-				});
-			}
-			app.append(menu);
-			// Kept inside the window, as the app's menus are.
-			const low = at.height - menu.offsetHeight - 8;
-			if (e.clientY - at.top + 6 > low) menu.style.top = `${Math.max(8, low)}px`;
-		});
+	const msgMenu = (row: HTMLElement, e: MouseEvent, onView: boolean) => {
+		unmenu();
+		menu = tpl('demo-more');
+		if (onView) menu.prepend(...tpl('demo-view-items').children);
+		const at = app.getBoundingClientRect();
+		menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
+		menu.style.top = `${e.clientY - at.top + 6}px`;
+		// Pin, or Unpin with its crossed-out pin while it's pinned.
+		if (pinned.has(row)) {
+			const item = menu.querySelector('[data-act="pin"]')!;
+			item.querySelector('span')!.textContent = 'Unpin';
+			item.querySelector('svg')!.innerHTML = UNPIN_ICON;
+		}
+		for (const item of menu.querySelectorAll<HTMLButtonElement>('[data-act]')) {
+			item.addEventListener('click', () => {
+				if (item.dataset.act === 'reply') replyTo(row);
+				else if (item.dataset.act === 'copy') navigator.clipboard?.writeText(wordsOf(row)).catch(() => {});
+				else if (item.dataset.act === 'pin') pin(row, !pinned.has(row));
+				else if (item.dataset.act === 'delete') remove(row);
+				unmenu();
+			});
+		}
+		app.append(menu);
+		// Kept inside the window, as the app's menus are.
+		const low = at.height - menu.offsetHeight - 8;
+		if (e.clientY - at.top + 6 > low) menu.style.top = `${Math.max(8, low)}px`;
+	};
+	const moreOf = (b: HTMLElement) => b.addEventListener('click', (e) => msgMenu(b.closest<HTMLElement>('.row')!, e, false));
 	app.querySelectorAll<HTMLElement>('.msgs .more-btn').forEach(moreOf);
+	app.querySelectorAll<HTMLElement>('.msgs .placed-view').forEach((v) =>
+		v.addEventListener('contextmenu', (e) => {
+			e.preventDefault();
+			msgMenu(v.closest<HTMLElement>('.row')!, e, true);
+		}),
+	);
 	document.addEventListener('pointerdown', (e) => {
 		const on = e.target as Element;
 		if (menu && !menu.contains(on) && !on.closest?.('.more-btn')) unmenu();

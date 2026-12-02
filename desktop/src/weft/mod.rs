@@ -31,6 +31,8 @@ const MOST_SIDE: u32 = 256;
 #[derive(Debug)]
 pub struct View {
     pub id: String,
+    /// Its title, which a picture of it is named by.
+    pub title: String,
     pub width: Width,
     pub tree: Node,
     /// Its own keyframes, by name, for `anim`.
@@ -105,6 +107,7 @@ impl View {
         Some(View {
             raw: Arc::new(raw.clone()),
             id: text(v, "id"),
+            title: text(v, "title"),
             width: match v.get("width") {
                 Some(Value::String(s)) if s == "fit" => Width::Fit,
                 Some(Value::Number(n)) => Width::Px(n.as_f64().unwrap_or(0.0) as f32),
@@ -156,6 +159,7 @@ impl View {
         Some(View {
             raw: raw.unwrap_or_else(|| self.raw.clone()),
             id: self.id.clone(),
+            title: self.title.clone(),
             width: self.width,
             tree,
             keyframes: match f.get("keyframes") {
@@ -184,6 +188,7 @@ impl View {
         Some(View {
             raw: Arc::new(tree.clone()),
             id: self.id.clone(),
+            title: self.title.clone(),
             width: self.width,
             tree: node,
             keyframes: self.keyframes.clone(),

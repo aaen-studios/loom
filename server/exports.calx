@@ -1,0 +1,504 @@
+module server.exports
+
+// Exports of views (docs/weft-spec.md, "Export"): a view, or one node of it,
+// as a PNG, a PDF or an HTML file, kept as the person's file. The instance's
+// browser draws most of them with Weft's web renderer, as it draws a view's
+// pictures (server/browser.calx, `preview` with `loom_export`). A drawing of
+// pixels alone is made here, exactly: each cell `scale` pixels square, in the
+// colours its palette names, in the view's theme.
+import std.bytes
+import std.image.png
+import std.json.{Json}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.files.{safe_name}
+import shared.weft.colors
+import shared.weft.tree.{build}
+import shared.weft.web
+import server.page_theme
+
+// The most pixels an export has on a side.
+pub const SIDE_MOST: i64 = 4096
+// A cell's pixels in a picture of pixels, unless the export says.
+pub const SCALE: i64 = 8
+// The most cells a pixels op has on a side (docs/weft-spec.md, "Limits"); a bigger
+// grid is drawn by the browser, as anything else is.
+pub const CELLS_MOST: i64 = 256
+// What a view exports as.
+pub const FORMATS: str = "png pdf html"
+
+// The colours Weft's web renderer gives the thread's tokens (design/weft.js,
+// THREAD), in the light and then the dark; a test checks they're the same.
+const THREAD: str = #"
+periwinkle 5763e0 9ea8ff
+mint 18a06a 74d6a6
+apricot e07a3d f2a77a
+pink cf4f9d e893c9
+sky 1f8fc7 7cc8f0
+gold b8961a e8d27a
+lavender 7d5fd6 b49cff
+grey 6b7078 9aa0a6
+coral d9534a f29286
+moss 6b8f23 b3d47a
+teal 11998e 6fd4c8
+plum 9b4fb5 d39ae8
+"#
+
+// The chart's colours, `chart-1` to `chart-8`, by the thread's names.
+const CHART: str = "periwinkle mint apricot pink sky gold lavender coral"
+
+// A picture made here: the PNG's bytes and its size in pixels.
+pub struct Picture {
+    pub png: List<u8>
+    pub width: i64
+    pub height: i64
+}
+
+pub fn is_format(format: String) -> bool {
+    return FORMATS.split(" ").contains(format)
+}
+
+pub fn mime_of(format: String) -> String {
+    if format == "pdf" { return String("application/pdf") }
+    if format == "html" { return String("text/html") }
+    return String("image/png")
+}
+
+// What an export is called: the name it was given, or the view's title, made
+// safe, ending in the format's own ending.
+pub fn file_name(given: String, title: String, format: String) -> String {
+    var base = given.trim().copy()
+    if base.len() == 0 { base = title.trim().copy() }
+    if base.len() == 0 { base = String("View") }
+    let ending = ".{format}"
+    if base.to_lower_root().ends_with(ending.copy()) { base = base[..base.len() - ending.len()].copy() }
+    return "{safe_name(base)}{ending}"
+}
+
+// The node `wanted` names in `tree`: by the element's own `id` (its `ref`), or
+// by the tree's id for it (`n12`).
+pub fn node_in(tree: Json, wanted: String) -> Json? {
+    if wanted.len() == 0 { return none }
+    if let found = find(tree.copy(), wanted.copy(), "ref") { return some(found) }
+    return find(tree, wanted, "id")
+}
+
+fn find(j: Json, wanted: String, key: str) -> Json? {
+    match j {
+        Json.Object(m) => {
+            // A drawing's ops aren't nodes.
+            if str_at(j.copy(), "op") != none { return none }
+            if str_at(j.copy(), "t") != none and str_at(j.copy(), key) == some(wanted.copy()) { return some(j.copy()) }
+            for (k, v) in m {
+                if k == "ops" { continue }
+                if let f = find(v.copy(), wanted.copy(), key) { return some(f) }
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                if let f = find(v.copy(), wanted.copy(), key) { return some(f) }
+            }
+        },
+        _ => {},
+    }
+    return none
+}
+
+// Whether `node` is a drawing of pixels alone: every op of it a sharp `pixels`
+// op with no effects, all of one grid, so a picture of it is made here, exactly.
+// One with an effect or `smooth` is drawn by the browser, as the chat draws it.
+pub fn pixels_alone(node: Json) -> bool {
+    if str_at(node.copy(), "t") != some(String("draw")) { return false }
+    let Json.Array(ops) = at(node, "ops") else return false
+    if ops.len() == 0 { return false }
+    let cols = int_at(ops[0].copy(), "cols") ?? 0
+    let rows = int_at(ops[0].copy(), "rows") ?? 0
+    if cols <= 0 or rows <= 0 or cols > CELLS_MOST or rows > CELLS_MOST { return false }
+    for op in ops {
+        if str_at(op.copy(), "op") != some(String("pixels")) { return false }
+        if int_at(op.copy(), "cols") != some(cols) or int_at(op.copy(), "rows") != some(rows) { return false }
+        for effect in ["alpha", "blend", "blur", "shadow", "smooth"] {
+            if op.get(String(effect)) != none { return false }
+        }
+    }
+    return true
+}
+
+// The scale a picture of `cols` × `rows` cells is made at: `asked`, or SCALE,
+// made smaller to keep it within SIDE_MOST on a side, and 1 at least.
+pub fn scale_for(cols: i64, rows: i64, asked: i64) -> i64 {
+    var s = if asked > 0 { asked.min(SIDE_MOST) } else { SCALE }
+    let side = cols.max(rows).max(1).min(CELLS_MOST)
+    if s * side > SIDE_MOST { s = SIDE_MOST / side }
+    return s.max(1).min(SIDE_MOST)
+}
+
+// A drawing of pixels alone as a PNG, each cell `scale` pixels square, its
+// colours in `scheme` (`light` or `dark`), `@accent` as the thread colour
+// `accent`. A cell that's `.` is clear. One op with a palette is written with
+// the palette; several, or one in RGBA, are laid over each other in order.
+pub fn pixels_png(node: Json, scheme: String, accent: String, asked: i64) -> Picture ! Error {
+    if not pixels_alone(node.copy()) { fail "That isn't a drawing of pixels alone." }
+    let Json.Array(ops) = at(node, "ops") else fail "That drawing has no ops."
+    let cols = int_at(ops[0].copy(), "cols") ?? 0
+    let rows = int_at(ops[0].copy(), "rows") ?? 0
+    let scale = scale_for(cols, rows, asked)
+    let width = cols * scale
+    let height = rows * scale
+    let w = usize.wrap(width)
+    let h = usize.wrap(height)
+    let cw = usize.wrap(cols)
+    let ch = usize.wrap(rows)
+    let s = usize.wrap(scale)
+    if ops.len() == 1 and str_at(ops[0].copy(), "cells") != none {
+        // One grid with a palette: the PNG's palette is its colours, then clear.
+        let (palette, colours) = try palette_of(ops[0].copy(), scheme.copy(), accent.copy())
+        let clear = u8.wrap(colours)
+        let cells = try cells_of(ops[0].copy(), cw * ch, colours, clear)
+        var indexes = List<u8>()
+        for y in 0usize..h {
+            let row = (y / s) * cw
+            for x in 0usize..w {
+                indexes.push(cells[row + x / s])
+            }
+        }
+        return Picture { png: png.encode_indexed(w, h, indexes, palette), width: width, height: height }
+    }
+    var grid = List<u8>()
+    for _ in 0usize..cw * ch * 4 { grid.push(0) }
+    for op in ops {
+        let layer = try rgba_of(op.copy(), cw * ch, scheme.copy(), accent.copy())
+        for k in 0usize..cw * ch {
+            over(mut grid, k * 4, layer[k * 4], layer[k * 4 + 1], layer[k * 4 + 2], layer[k * 4 + 3])
+        }
+    }
+    var pixels = List<u8>()
+    for y in 0usize..h {
+        let row = (y / s) * cw
+        for x in 0usize..w {
+            let k = (row + x / s) * 4
+            pixels.push(grid[k])
+            pixels.push(grid[k + 1])
+            pixels.push(grid[k + 2])
+            pixels.push(grid[k + 3])
+        }
+    }
+    return Picture { png: png.encode(w, h, 4, pixels), width: width, height: height }
+}
+
+// A cell's colour laid over what's at `k` in `cells`, as a picture's layers are.
+fn over(cells: mut List<u8>, k: usize, r: u8, g: u8, b: u8, a: u8) {
+    if a == 0 { return }
+    if a == 255 {
+        cells[k] = r
+        cells[k + 1] = g
+        cells[k + 2] = b
+        cells[k + 3] = 255
+        return
+    }
+    let sa = u32(a)
+    let da = u32(cells[k + 3])
+    let out_a = sa + da * (255 - sa) / 255
+    if out_a == 0 { return }
+    cells[k] = mixed(r, cells[k], sa, da, out_a)
+    cells[k + 1] = mixed(g, cells[k + 1], sa, da, out_a)
+    cells[k + 2] = mixed(b, cells[k + 2], sa, da, out_a)
+    cells[k + 3] = u8.wrap(out_a)
+}
+
+fn mixed(s: u8, d: u8, sa: u32, da: u32, out_a: u32) -> u8 {
+    return u8.wrap((u32(s) * sa + u32(d) * da * (255 - sa) / 255) / out_a)
+}
+
+// An op's palette as a PNG's (each colour's red, green, blue and alpha, then
+// clear), and how many colours it has.
+fn palette_of(op: Json, scheme: String, accent: String) -> (List<u8>, usize) ! Error {
+    let Json.Array(list) = at(op, "palette") else fail "A pixels op needs its palette."
+    if list.len() == 0 or list.len() > 64 { fail "A pixels op's palette has 1 to 64 colours, not {list.len()}." }
+    var out = List<u8>()
+    for c in list {
+        let given = match c {
+            Json.Str(s) => s.copy(),
+            _ => String(),
+        }
+        let got = rgba(given.copy(), scheme.copy(), accent.copy()) else fail "{given} isn't a colour a picture can be made in."
+        for b in got { out.push(b) }
+    }
+    for b in [0u8, 0, 0, 0] { out.push(b) }
+    return (out, list.len())
+}
+
+// An op's `cells`, each a palette's index, `clear` for `.`.
+fn cells_of(op: Json, n: usize, colours: usize, clear: u8) -> List<u8> ! Error {
+    let text = str_at(op, "cells") ?? String()
+    let raw = text.to_bytes()
+    if raw.len() != n { fail "A pixels op's cells are {raw.len()} characters, and its grid has {n}." }
+    var out = List<u8>()
+    for c in raw {
+        if c == b'.' {
+            out.push(clear)
+            continue
+        }
+        let k = cell_index(c) else fail "\"{text}\" has a cell that isn't one: they're 0–9, a–z, A–Z, - and _, or . for clear."
+        if usize(k) >= colours { fail "A cell names colour {k}, and the palette has {colours}." }
+        out.push(k)
+    }
+    return out
+}
+
+// A cell's character as its palette's index: 0–9, a–z, A–Z, - and _.
+pub fn cell_index(c: u8) -> u8? {
+    if c >= b'0' and c <= b'9' { return some(c - b'0') }
+    if c >= b'a' and c <= b'z' { return some(c - b'a' + 10) }
+    if c >= b'A' and c <= b'Z' { return some(c - b'A' + 36) }
+    if c == b'-' { return some(62) }
+    if c == b'_' { return some(63) }
+    return none
+}
+
+// An op's cells as RGBA, from its palette or its `rgba`.
+fn rgba_of(op: Json, n: usize, scheme: String, accent: String) -> List<u8> ! Error {
+    if let given = str_at(op.copy(), "rgba") {
+        let raw = bytes.from_base64(given) else fail "A pixels op's rgba isn't base64."
+        if raw.len() != n * 4 { fail "A pixels op's rgba is {raw.len()} bytes, and its grid needs {n * 4}." }
+        return raw
+    }
+    let (palette, colours) = try palette_of(op.copy(), scheme, accent)
+    let cells = try cells_of(op, n, colours, u8.wrap(colours))
+    var out = List<u8>()
+    for k in cells {
+        let place = usize(k) * 4
+        out.push(palette[place])
+        out.push(palette[place + 1])
+        out.push(palette[place + 2])
+        out.push(palette[place + 3])
+    }
+    return out
+}
+
+// A colour as the tree has it (`@ink`, `@accent/0.2`, `#rrggbb`, `#rrggbbaa`,
+// `transparent`), or as CSS writes it, as red, green, blue and alpha in
+// `scheme`: none for one that isn't a colour, or follows the text (`current`).
+pub fn rgba(given: String, scheme: String, accent: String) -> List<u8>? {
+    var c = given.trim().copy()
+    if not c.starts_with("@") and not c.starts_with("#") { c = colors.css_color(c) ?? String() }
+    if c == "transparent" { return some([0u8, 0, 0, 0]) }
+    if c.starts_with("#") { return hex_rgba(c) }
+    if not c.starts_with("@") { return none }
+    var name = c[1..].copy()
+    var alpha = 1.0
+    if let (n, a) = name.copy().split_once("/") {
+        name = n
+        alpha = (f64.parse(a) ?? 1.0).max(0.0).min(1.0)
+    }
+    let hex = token_hex(name, scheme, accent) else return none
+    let solid = hex_rgba(hex) else return none
+    var out = solid
+    out[3] = u8.wrap(i64.round(f64(out[3]) * alpha))
+    return some(out)
+}
+
+fn hex_rgba(given: String) -> List<u8>? {
+    let h = colors.hex(given) else return none
+    let digits = h[1..].to_bytes()
+    var out = List<u8>()
+    var k = 0usize
+    while k + 1 < digits.len() {
+        let hi = nibble(digits[k]) else return none
+        let lo = nibble(digits[k + 1]) else return none
+        out.push(hi * 16 + lo)
+        k += 2
+    }
+    if out.len() == 3 { out.push(255) }
+    if out.len() != 4 { return none }
+    return some(out)
+}
+
+fn nibble(c: u8) -> u8? {
+    if c >= b'0' and c <= b'9' { return some(c - b'0') }
+    if c >= b'a' and c <= b'f' { return some(c - b'a' + 10) }
+    if c >= b'A' and c <= b'F' { return some(c - b'A' + 10) }
+    return none
+}
+
+// A token's colour in `scheme`, as "#rrggbb": the thread's from Weft's web
+// renderer, the rest from loom's theme (design/tokens.toml), as a page has them.
+pub fn token_hex(name: String, scheme: String, accent: String) -> String? {
+    let dark = scheme == "dark"
+    var wanted = name.copy()
+    if wanted == "accent" { wanted = if THREAD.contains("\n{accent} ") { accent.copy() } else { String("periwinkle") } }
+    if wanted.starts_with("chart-") {
+        let n = i64.parse(wanted[6..]) ?? 1
+        let names = CHART.split(" ")
+        wanted = names[usize.wrap(n.max(1).min(8) - 1)].copy()
+    }
+    for line in THREAD.lines() {
+        let parts = line.split(" ")
+        if parts.len() == 3 and parts[0] == wanted { return some("#{if dark { parts[2].copy() } else { parts[1].copy() }}") }
+    }
+    // loom's theme: the light block first, then the one a page marked dark has.
+    let theme = String(page_theme.THEME)
+    let mark = ":where(:root[data-loom-theme=\"dark\"])"
+    let block = if dark {
+        if let k = theme.find(mark) { theme[k..].copy() } else { return none }
+    } else {
+        if let k = theme.find("@media") { theme[..k].copy() } else { theme.copy() }
+    }
+    let key = "--{wanted}:"
+    for line in block.lines() {
+        let t = line.trim()
+        if t.starts_with(key.copy()) {
+            let v = t[key.len()..].trim().trim_suffix(";").trim().copy()
+            if v.starts_with("#") { return some(v) }
+        }
+    }
+    return none
+}
+
+// What an export resolves with, as a view's script and an app get it.
+pub fn made(file: Json, width: i64, height: i64) -> Json {
+    return Obj.new().s("file", str_at(file.copy(), "file") ?? String()).s("name", str_at(file.copy(), "name") ?? String()).s("mime", str_at(file.copy(), "mime") ?? String()).i("size", int_at(file, "size") ?? 0).i("width", width).i("height", height).done()
+}
+
+@test
+fn exports_are_named_by_what_they_re_given_or_the_view() {
+    assert(file_name(String("my art"), String("Pixel art"), String("png")) == "my art.png")
+    assert(file_name(String("my art.PNG"), String("Pixel art"), String("png")) == "my art.png")
+    assert(file_name(String(""), String("Pixel art"), String("pdf")) == "Pixel art.pdf")
+    assert(file_name(String(""), String(""), String("html")) == "View.html")
+    assert(file_name(String("../a:b"), String(""), String("png")) == "a_b.png")
+    assert(mime_of(String("pdf")) == "application/pdf" and is_format(String("html")) and not is_format(String("jpg")))
+}
+
+@test
+fn colours_follow_the_theme() {
+    assert(rgba(String("#ff000080"), String("light"), String("mint")) == some([255u8, 0, 0, 128]))
+    assert(rgba(String("@pink"), String("light"), String("mint")) == some([0xcfu8, 0x4f, 0x9d, 255]))
+    assert(rgba(String("@pink"), String("dark"), String("mint")) == some([0xe8u8, 0x93, 0xc9, 255]))
+    assert(rgba(String("@accent"), String("light"), String("mint")) == some([0x18u8, 0xa0, 0x6a, 255]))
+    assert(rgba(String("@ink"), String("light"), String("mint")) == some([0x11u8, 0x11, 0x13, 255]))
+    assert(rgba(String("@ink"), String("dark"), String("mint")) == some([0xedu8, 0xed, 0xee, 255]))
+    assert(rgba(String("@bg/0.5"), String("light"), String("mint")) == some([255u8, 255, 255, 128]))
+    assert(rgba(String("@chart-2"), String("light"), String("")) == some([0x18u8, 0xa0, 0x6a, 255]))
+    assert(rgba(String("white"), String("dark"), String("")) == some([255u8, 255, 255, 255]))
+    assert(rgba(String("transparent"), String("dark"), String("")) == some([0u8, 0, 0, 0]))
+    assert(rgba(String("current"), String("dark"), String("")) == none)
+}
+
+@test
+fn the_thread_s_colours_are_the_web_renderer_s() {
+    let script = String(web.SCRIPT)
+    for line in THREAD.lines() {
+        let parts = line.split(" ")
+        if parts.len() != 3 { continue }
+        assert(script.contains("{parts[0]}: \"#{parts[1]}\""), "{parts[0]} in the light")
+        assert(script.contains("{parts[0]}: \"#{parts[2]}\""), "{parts[0]} in the dark")
+    }
+}
+
+fn drawing_of(cells: str) -> Json {
+    let palette = Json.Array([Json.Str(String("#000000")), Json.Str(String("@pink")), Json.Str(String("#ffffff80"))])
+    let op = Obj.new().s("op", String("pixels")).i("x", 0).i("y", 0).i("w", 30).i("h", 20).i("cols", 3).i("rows", 2).j("palette", palette).s("cells", String(cells)).done()
+    return Obj.new().s("t", String("draw")).s("id", String("n3")).s("ref", String("art")).j("ops", Json.Array([op])).done()
+}
+
+@test
+fn a_canvas_of_pixels_as_weft_builds_it_is_made_here_unless_it_has_effects() {
+    let source = String(##"<view title="Art"><canvas id="art" viewBox="0 0 30 20" draw={[{"op": "pixels", "x": 0, "y": 0, "w": 30, "h": 20, "cols": 3, "rows": 2, "palette": ["ink", "#00ff00"], "cells": "01.10."}]} /><canvas id="soft" viewBox="0 0 30 20" draw={[{"op": "pixels", "x": 0, "y": 0, "w": 30, "h": 20, "cols": 3, "rows": 2, "palette": ["ink"], "cells": "0.0.0.", "smooth": true}]} /><canvas id="glow" viewBox="0 0 30 20" draw={[{"op": "pixels", "x": 0, "y": 0, "w": 30, "h": 20, "cols": 3, "rows": 2, "palette": ["ink"], "cells": "0.0.0.", "blur": 2}]} /></view>"##)
+    let b = build(source, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = b.view.get(String("tree")) ?? Json.Null
+    let art = node_in(t.copy(), String("art")) ?? Json.Null
+    assert(pixels_alone(art.copy()), "{art}")
+    let p = match pixels_png(art, String("light"), String(""), 2) {
+        ok(pic) => pic,
+        err(e) => panic("{e}"),
+    }
+    assert(p.width == 6 and p.height == 4, "{p.width} × {p.height}")
+    assert(not pixels_alone(node_in(t.copy(), String("soft")) ?? Json.Null), "a smooth one is the browser's")
+    assert(not pixels_alone(node_in(t, String("glow")) ?? Json.Null), "one with an effect is the browser's")
+}
+
+// The RGBA of pixel `k` of a decoded picture.
+fn pixel(d: png.Decoded, k: usize) -> List<u8> {
+    return [d.pixels[k * 4], d.pixels[k * 4 + 1], d.pixels[k * 4 + 2], d.pixels[k * 4 + 3]]
+}
+
+@test
+fn pixels_are_made_exactly() {
+    let node = drawing_of("01.2-0")
+    assert(pixels_alone(node.copy()))
+    // A cell past the palette is refused.
+    match pixels_png(node, String("light"), String(""), 2) {
+        ok(_) => panic("a cell past the palette made a picture"),
+        err(e) => assert("{e}".contains("colour 62"), "{e}"),
+    }
+    let p = match pixels_png(drawing_of("01.210"), String("light"), String(""), 2) {
+        ok(pic) => pic,
+        err(e) => panic("{e}"),
+    }
+    assert(p.width == 6 and p.height == 4)
+    // Byte for byte as the PNG of those cells, each 2 × 2, with the palette and then clear.
+    let cells: List<u8> = [0, 1, 3, 2, 1, 0]
+    var indexes = List<u8>()
+    for y in 0usize..4 {
+        for x in 0usize..6 { indexes.push(cells[(y / 2) * 3 + x / 2]) }
+    }
+    let palette: List<u8> = [0, 0, 0, 255, 0xcf, 0x4f, 0x9d, 255, 255, 255, 255, 128, 0, 0, 0, 0]
+    assert(p.png == png.encode_indexed(6, 4, indexes, palette))
+    let d = match png.decode(p.png.copy()) {
+        ok(read) => read,
+        err(e) => panic(e),
+    }
+    assert(d.width == 6 and d.height == 4 and d.channels == 4)
+    // The top left is black, the third cell clear, and the second row's first cell half white.
+    assert(pixel(d.copy(), 0) == [0u8, 0, 0, 255] and pixel(d.copy(), 4) == [0u8, 0, 0, 0] and pixel(d, 12) == [255u8, 255, 255, 128])
+    // In the dark, pink is the dark's.
+    let dark = match pixels_png(drawing_of("01.210"), String("dark"), String(""), 1) {
+        ok(pic) => pic,
+        err(e) => panic("{e}"),
+    }
+    let dd = match png.decode(dark.png) {
+        ok(read) => read,
+        err(e) => panic(e),
+    }
+    assert(dd.width == 3 and pixel(dd, 1) == [0xe8u8, 0x93, 0xc9, 255])
+}
+
+@test
+fn layers_and_rgba_are_laid_over_each_other() {
+    let under = Obj.new().s("op", String("pixels")).i("cols", 2).i("rows", 1).j("palette", Json.Array([Json.Str(String("#0000ff"))])).s("cells", String("00")).done()
+    let top = Obj.new().s("op", String("pixels")).i("cols", 2).i("rows", 1).s("rgba", bytes.base64([255u8, 0, 0, 255, 0, 0, 0, 0])).done()
+    let node = Obj.new().s("t", String("draw")).j("ops", Json.Array([under, top])).done()
+    assert(pixels_alone(node.copy()))
+    let p = match pixels_png(node, String("light"), String(""), 1) {
+        ok(pic) => pic,
+        err(e) => panic("{e}"),
+    }
+    assert(p.png == png.encode(2, 1, 4, [255u8, 0, 0, 255, 0, 0, 255, 255]))
+}
+
+@test
+fn only_pixels_of_one_grid_are_made_here() {
+    let path = Obj.new().s("op", String("path")).done()
+    let px = Obj.new().s("op", String("pixels")).i("cols", 2).i("rows", 2).done()
+    assert(not pixels_alone(Obj.new().s("t", String("draw")).j("ops", Json.Array([px.copy(), path])).done()))
+    assert(not pixels_alone(Obj.new().s("t", String("box")).done()))
+    assert(pixels_alone(Obj.new().s("t", String("draw")).j("ops", Json.Array([px])).done()))
+}
+
+@test
+fn a_big_grid_is_made_smaller_to_fit() {
+    assert(scale_for(32, 32, 0) == 8 and scale_for(256, 256, 0) == 8 and scale_for(256, 256, 32) == 16 and scale_for(256, 128, 32) == 16)
+    assert(scale_for(16, 16, 4) == 4 and scale_for(16, 16, i64.MAX) == 256)
+    // A grid past 256 cells a side is the browser's, not made here.
+    let big = Obj.new().s("t", String("draw")).s("id", String("n1")).j("ops", Json.Array([Obj.new().s("op", String("pixels")).i("cols", 5000).i("rows", 1).s("cells", String("0")).done()])).done()
+    assert(not pixels_alone(big))
+}
+
+@test
+fn nodes_are_found_by_their_own_id_or_the_tree_s() {
+    let tree = Obj.new().s("t", String("box")).s("id", String("n0")).j("c", Json.Array([drawing_of("01.210")])).done()
+    assert(str_at(node_in(tree.copy(), String("art")) ?? Json.Null, "id") == some(String("n3")))
+    assert(str_at(node_in(tree.copy(), String("n3")) ?? Json.Null, "ref") == some(String("art")))
+    assert(node_in(tree.copy(), String("nope")) == none and node_in(tree, String("")) == none)
+}

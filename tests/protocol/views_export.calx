@@ -1,0 +1,265 @@
+module tests.protocol.views_export
+
+// Exports of views (docs/weft-spec.md, "Export"): export_view keeps an agent's
+// view as the person's file, a PNG, a PDF or an HTML file, or one node of it,
+// and puts it in the reply; view.export does it for the person's app, and
+// answers with the file; a view's script exports with act("export"), copies a
+// picture or words to the device that pressed with act("copy") (view.copy),
+// and opens an address there with act("open") (view.open), each only from a
+// press. What's drawn needs the instance's browser, and a script Deno: without
+// one, that part is skipped, and it says so. A drawing of pixels alone, made
+// exactly without the browser, is checked byte for byte in server/exports.calx.
+//
+//     calx tests/protocol/views_export.calx
+import std.fs
+import std.image.{Image}
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, fetch, loom}
+
+// The first view with logic waits while the instance fetches Deno.
+const LONG: u32 = 600000
+
+// Two squares, red and blue, 200 × 100 on the page.
+const MOSAIC: str = ##"<view id="mosaic" title="Mosaic" width="fit"><col class="gap-2 p-4"><text class="text-lg font-semibold">Mosaic</text><svg id="art" viewBox="0 0 40 20" class="w-[200px] h-[100px]"><rect x="0" y="0" width="20" height="20" fill="#e11d48" /><rect x="20" y="0" width="20" height="20" fill="#0ea5e9" /></svg></col></view>"##
+
+const PAINTER: str = ##"
+<view id="painter" title="Painter" actions="export copy open"><script>
+export const state = { saved: null, copied: null, said: "" }
+const tell = (e: unknown) => { state.said = String((e as Error).message) }
+export default function View() {
+  return <col class="gap-2 p-4">
+    <svg id="art" viewBox="0 0 40 20" class="w-[200px] h-[100px]"><rect x="0" y="0" width="20" height="20" fill="#e11d48" /><rect x="20" y="0" width="20" height="20" fill="#0ea5e9" /></svg>
+    <button onClick={async () => { try { state.saved = await act("export", { node: "art", name: "my art" }) } catch (e) { tell(e) } }}>Export</button>
+    <button onClick={async () => { try { state.copied = await act("copy", { node: "art" }) } catch (e) { tell(e) } }}>Copy picture</button>
+    <button onClick={async () => { try { await act("copy", "#e11d48"); state.said = "copied" } catch (e) { tell(e) } }}>Copy hex</button>
+    <button onClick={async () => { try { await act("open", "https://example.com/art"); state.said = "opened" } catch (e) { tell(e) } }}>Open</button>
+    <button onClick={async () => { try { await act("export", { node: "nope" }) } catch (e) { tell(e) } }}>Nothing</button>
+    <button onClick={() => { setTimeout(async () => { try { await act("copy", "late") } catch (e) { tell(e) } }, 60) }}>Later</button>
+  </col>
+}
+</script></view>
+"##
+
+fn reply_in(app: mut Session, conversation: String, wait: u32) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", wait)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation, LONG)
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+fn view_in(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn file_in(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("file")) { return b.copy() }
+        }
+    }
+    return Json.Null
+}
+
+// The press handlers in `tree`, in order.
+fn presses(tree: Json, out: mut List<String>) {
+    match tree {
+        Json.Object(m) => {
+            if let h = str_at(at(tree.copy(), "press"), "handler") { out.push(h) }
+            for (_, v) in m { presses(v.copy(), mut out) }
+        },
+        Json.Array(list) => {
+            for v in list { presses(v.copy(), mut out) }
+        },
+        _ => {},
+    }
+}
+
+// The person's file `sha`'s bytes.
+fn file_of(i: Instance, sha: String) -> List<u8> ! Error {
+    let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{sha}")
+    if got != 200 { fail "the file {sha} came back {got}" }
+    return body
+}
+
+// Whether a picture's left is the mosaic's red and its right its blue.
+fn red_then_blue(shot: Image) -> bool {
+    let w = shot.width()
+    let h = shot.height()
+    let left = shot.get(w / 4, h / 2)
+    let right = shot.get(w * 3 / 4, h / 2)
+    return left.r > 180 and left.b < 120 and right.b > 180 and right.r < 80
+}
+
+// The first frame from `from` on of `t` (and `kind`, for events) that `wanted`
+// takes, read already or still to come, each within `ms`.
+fn seek(app: mut Session, from: usize, t: str, kind: str, wanted: Fn(Json) -> bool, ms: u32) -> Json ! Error {
+    var k = from
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "t") == some(String(t)) and (kind.len() == 0 or str_at(f.copy(), "kind") == some(String(kind))) and wanted(f.copy()) { return f }
+        }
+        _ = try app.until(t, kind, ms)
+    }
+}
+
+// The painter's state once a view.changed from `from` on has `key`, with
+// `part` in it when it's words.
+fn painted(app: mut Session, from: usize, key: str, part: str) -> Json ! Error {
+    let e = try seek(mut app, from, "event", "view.changed", |f| str_at(f.copy(), "view") == some(String("painter")) and at(at(f.copy(), "state"), key) != Json.Null and (str_at(at(f.copy(), "state"), key) ?? String(part)).contains(part), 60000)
+    return at(e, "state")
+}
+
+// Presses `handler` in the painter, drawn in `scheme`: where its frames start.
+fn press(app: mut Session, n: mut i64, message: String, handler: String, scheme: str) -> usize ! Error {
+    n += 1
+    let from = app.frames.len()
+    let args = Obj.new().s("message", message).s("view", String("painter")).s("handler", handler).j("value", Json.Null).s("scheme", String(scheme)).done()
+    try app.send(Obj.new().s("t", String("cmd")).s("id", "p_{n}").s("name", String("view.event")).j("args", args).done())
+    let id = "p_{n}"
+    let r = try seek(mut app, from, "result", "", |f| str_at(f, "id") == some(id.copy()), 30000)
+    if at(r.copy(), "error") != Json.Null { fail "view.event was refused: {r}" }
+    return from
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    let listed = reply_text(try say(mut app, chat.copy(), "m_1", String("/mcp list")))
+    try see(listed.contains("export_view"), "with Weft on, the agent has export_view", listed)
+    let shown = try say(mut app, chat.copy(), "m_2", "/mcp show_view {Obj.new().s("source", String(MOSAIC)).done()}")
+    let mosaic_message = str_at(shown.copy(), "id") ?? String()
+    try see("{at(view_in(shown), "tree")}".contains(#""ref":"art""#), "an element's own id is in the tree, as ref", String())
+
+    // --- What's refused, before anything's drawn ---
+    let no_view = reply_text(try say(mut app, chat.copy(), "m_3", "/mcp export_view {Obj.new().s("id", String("nope")).done()}"))
+    try see(no_view.starts_with("export_view failed:") and no_view.contains("There's no view nope"), "export_view of a view that isn't there is refused", no_view)
+    let no_format = reply_text(try say(mut app, chat.copy(), "m_4", "/mcp export_view {Obj.new().s("id", String("mosaic")).s("format", String("jpg")).done()}"))
+    try see(no_format.contains("format is png, pdf or html"), "and one in a format there isn't", no_format)
+    let no_node = try app.cmd("q_3", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("mosaic")).s("node", String("nope")).done())
+    try see(str_at(at(no_node.copy(), "error"), "code") == some(String("bad_request")) and "{no_node}".contains("no node nope"), "view.export of a node that isn't there is refused", "{no_node}")
+    let html_node = try app.cmd("q_4", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("mosaic")).s("node", String("art")).s("format", String("html")).done())
+    try see(str_at(at(html_node.copy(), "error"), "code") == some(String("bad_request")), "an html export is of the whole view", "{html_node}")
+    let gone = try app.cmd("q_5", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("other")).done())
+    try see(str_at(at(gone.copy(), "error"), "code") == some(String("not_found")), "view.export of a view that isn't in the message is not_found", "{gone}")
+
+    // --- export_view: the whole view as a PNG, in the reply ---
+    let exported = try say(mut app, chat.copy(), "m_5", "/mcp export_view {Obj.new().s("id", String("mosaic")).done()}")
+    let told = reply_text(exported.copy())
+    if told.contains("There's no browser") {
+        println("  views_export: what's drawn in the browser skipped, no browser here: {told}")
+        app.close()
+        return
+    }
+    let block = file_in(exported)
+    try see(told.starts_with("export_view: Exported Mosaic as Mosaic.png") and str_at(block.copy(), "name") == some(String("Mosaic.png")) and str_at(block.copy(), "mime") == some(String("image/png")), "export_view keeps the view as a PNG of the person's, in the reply", "{told} {block}")
+    let whole = try Image.decode(try file_of(i.copy(), str_at(block, "file") ?? String()))
+    try see(whole.width() > 400 and whole.width() < 600 and whole.height() > 200, "a PNG at twice its size, cut to what it draws", "{whole.width()} × {whole.height()}")
+
+    // --- view.export: a node as a PNG, a PDF and the page as HTML ---
+    let node = try app.cmd("q_6", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("mosaic")).s("node", String("art")).s("name", String("squares")).done())
+    let png = at(node.copy(), "value")
+    let art = try Image.decode(try file_of(i.copy(), str_at(png.copy(), "file") ?? String()))
+    try see(str_at(png.copy(), "name") == some(String("squares.png")) and int_at(png.copy(), "width") == some(400) and int_at(png.copy(), "height") == some(200) and art.width() == 400 and art.height() == 200 and red_then_blue(art), "view.export cuts a PNG to the node, at twice its size", "{node}")
+    let pdf = try app.cmd("q_7", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("mosaic")).s("format", String("pdf")).s("scheme", String("dark")).done())
+    let pdf_bytes = try file_of(i.copy(), str_at(at(pdf.copy(), "value"), "file") ?? String())
+    let pdf_head = String.from_utf8(pdf_bytes[0..4usize.min(pdf_bytes.len())].copy()) ?? String()
+    try see(str_at(at(pdf.copy(), "value"), "mime") == some(String("application/pdf")) and pdf_head == "%PDF", "a PDF of the view", "{pdf}")
+    let html = try app.cmd("q_8", "view.export", Obj.new().s("message", mosaic_message.copy()).s("view", String("mosaic")).s("format", String("html")).s("scheme", String("dark")).done())
+    let page = String.from_utf8(try file_of(i.copy(), str_at(at(html.copy(), "value"), "file") ?? String())) ?? String()
+    try see(page.starts_with("<!doctype html>") and page.contains("Mosaic") and page.contains("data-loom-theme=\"dark\"") and not page.contains("<script"), "the page as HTML, its styles in it, no script, in the theme asked", cut(page))
+
+    // --- A view's script: act("export"), act("copy"), act("open") ---
+    let shown_painter = try say(mut app, chat.copy(), "m_6", "/mcp show_view {Obj.new().s("source", String(PAINTER)).done()}")
+    let said = reply_text(shown_painter.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("  views_export: a view's script skipped: {said}")
+        app.close()
+        return
+    }
+    let painter = view_in(shown_painter.copy())
+    let message = str_at(shown_painter, "id") ?? String()
+    var buttons = List<String>()
+    presses(at(painter, "tree"), mut buttons)
+    try see(buttons.len() == 6, "the painter has its six buttons", "{buttons}")
+    _ = try app.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message.copy()).s("view", String("painter")).done()])).done())
+    var n = 0i64
+
+    var from = try press(mut app, mut n, message.copy(), buttons[0].copy(), "light")
+    let saved = at(try painted(mut app, from, "saved", ""), "saved")
+    let saved_art = try Image.decode(try file_of(i.copy(), str_at(saved.copy(), "file") ?? String()))
+    try see(str_at(saved.copy(), "name") == some(String("my art.png")) and int_at(saved.copy(), "width") == some(400) and saved_art.width() == 400 and red_then_blue(saved_art), "act(\"export\") resolves with the person's file, cut to the node", "{saved}")
+
+    from = try press(mut app, mut n, message.copy(), buttons[1].copy(), "dark")
+    let copied = try seek(mut app, from, "view.copy", "", |f| str_at(f, "file") != none, 60000)
+    try see(str_at(copied.copy(), "message") == some(message.copy()) and str_at(copied.copy(), "view") == some(String("painter")) and str_at(copied.copy(), "mime") == some(String("image/png")) and int_at(copied.copy(), "width") == some(400), "act(\"copy\") of a picture sends it to the device that pressed, as view.copy", "{copied}")
+    let copied_state = at(try painted(mut app, from, "copied", ""), "copied")
+    try see(str_at(copied_state, "file") == str_at(copied, "file"), "and resolves with the file", String())
+
+    from = try press(mut app, mut n, message.copy(), buttons[2].copy(), "light")
+    let words = try seek(mut app, from, "view.copy", "", |f| str_at(f, "text") != none, 30000)
+    try see(str_at(words.copy(), "text") == some(String("#e11d48")) and str_at(words, "file") == none, "act(\"copy\") of words sends them as view.copy's text", String())
+    _ = try painted(mut app, from, "said", "copied")
+
+    from = try press(mut app, mut n, message.copy(), buttons[3].copy(), "light")
+    let opened = try seek(mut app, from, "view.open", "", |f| str_at(f, "url") != none, 30000)
+    try see(str_at(opened.copy(), "url") == some(String("https://example.com/art")) and str_at(opened, "view") == some(String("painter")), "act(\"open\") sends the address to the device that pressed, as view.open", String())
+    _ = try painted(mut app, from, "said", "opened")
+
+    from = try press(mut app, mut n, message.copy(), buttons[4].copy(), "light")
+    let nothing = str_at(try painted(mut app, from, "said", "no node"), "said") ?? String()
+    try see(nothing.contains("no node nope"), "an export of a node that isn't there is refused, saying why", nothing)
+
+    from = try press(mut app, mut n, message.copy(), buttons[5].copy(), "light")
+    let late = str_at(try painted(mut app, from, "said", "press"), "said") ?? String()
+    try see(late.contains("only from your person's press"), "a copy from a timer is refused", late)
+    app.close()
+}
+
+fn cut(text: String) -> String {
+    if text.len() <= 400 { return text.copy() }
+    return text[..400].copy()
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nviews' exports: all good")
+}

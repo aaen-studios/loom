@@ -346,11 +346,12 @@ What a view can make happen outside itself is a short list, each declared on the
 | `reply` | Sends words as the person's answer, as a choice card's tile does: the view keeps it, locked ([Answers](#answers)), and the agent gets the words | `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, one a line, "Size: Large"), or `act("reply", text)` |
 | `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON. A form sent with it is the view's answer too | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)` |
 | `open` | Opens an `https` address in the person's browser, on their click only | `<a href>`, or `act("open", url)` from a click's handler |
-| `copy` | Puts text on the clipboard, on the person's click | `<button action="copy" value="…">` |
+| `copy` | Puts words on the clipboard of the device pressed on, or a picture of an element or the whole view ([Export](#export)) | `<button action="copy" value="…">`, `act("copy", text)`, or `act("copy", {node: "art"})` |
+| `export` | Keeps a picture or a PDF of an element or the whole view as the person's file ([Export](#export)) | `act("export", {node: "art", name: "my art"})` from a click's handler |
 | `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
 | `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
 
-- An action from a press is the person's: `open`, `copy` and `reply` work only from their click or key, never from a timer.
+- An action from a press is the person's: `open`, `copy`, `export` and `reply` work only from their click or key, never from a timer.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
@@ -434,7 +435,16 @@ A whole reply's page (`html_render`) is still there, and pages already in chats 
 
 ## Export
 
-A view exports as a PNG, a PDF or an HTML file, from its menu in the apps (Copy as picture, Save as…) or by an agent (`export_view`). The instance draws it with Weft's web renderer in its browser ([The tree the apps draw](#the-tree-the-apps-draw)), in light or dark, at its width or one given: a PNG at twice its size, a PDF of one page as tall as it is, or an HTML file with its styles inlined and no script, which opens anywhere. A view with logic exports as it is at that moment. An export is the person's file, as any other.
+A view, or one element of it, exports as a PNG, a PDF or an HTML file, kept as the person's file, as any other: by an agent (`export_view`), from a press in the view (`act("export")`), and from the view's menu in the apps (`view.export`).
+
+- **The view's menu** is its message's menu with the view's own items first, then a line: a right click on the view on the desktop, and a long press on the iPhone, which lifts it as the system does. Copy as picture puts a PNG of it on the clipboard and Save as picture… saves one where the person picks, each in the theme the app shows. Each part of Weft that gives a view an item adds it to the list (`desktop/src/view_menu.rs`, `ViewItem` in `ios/Loom/Weft/WeftDraw.swift`). A right click in a text field in a view is the field's.
+
+- **How it's drawn.** The instance draws it with Weft's web renderer in its browser ([The tree the apps draw](#the-tree-the-apps-draw)), as a view's pictures are, laid out at the chat's width (708 px) or one given: a PNG at twice its size, cut to what's drawn, or to the element; a PDF of one page as big as it is, laid out as on screen; or an HTML file of the view's page with its styles in it, its drawings as pictures and no script, which opens anywhere. A view with logic exports as it is at that moment.
+- **Its theme** is the view's own when it has one, else the one asked (`scheme`), else, from a press, the one the device draws it in.
+- **An element** is named by the `id` on it (`<canvas id="art">`), which the tree keeps as its `ref` ([docs/weft-ir.md](weft-ir.md#nodes)), or by its id in the tree. HTML is of the whole view.
+- **Pixels exactly.** A drawing of `pixels` alone, one grid, sharp and without effects, is made by the instance itself, without the browser: each cell `scale` pixels square (8 unless it says, smaller to keep within 4,096 pixels a side), in its palette's colours in the view's theme, a clear cell clear. That's how pixel art saves as the picture the person drew.
+- **From a script.** `act("export", {node?, name?, format?, scale?})` resolves with `{file, name, width, height}` (and `mime`, `size`), so the view can say it's saved; `name` is the view's title when left out. `act("copy", {node?})` makes the same picture as a PNG and sends it to the device that pressed, which puts it on its clipboard: the desktop's, the iPhone's (`UIPasteboard`), and a browser's where it lets a page (`weft.copy`). `act("copy", text)` sends words, and `act("open", url)` an address to open. Each needs the action declared, and the person's press.
+- **Limits.** 4,096 pixels a side; a width from 240 to 1,600.
 
 ## Security
 
@@ -456,7 +466,8 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 ```
 
 - **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
-- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and logic run only for what someone sees, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`).
+- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and logic run only for what someone sees, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file.
+- **To the app that pressed.** `view.copy` (`message`, `view`, and `text`, or the picture's `file`, `name`, `mime`, `width` and `height`) and `view.open` (`message`, `view`, `url`), from a script's `copy` and `open`.
 - **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 1`). An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
 
@@ -598,6 +609,7 @@ file = "examples/budget.weft"
 | Frames from logic | 60 a second to the same machine, 30 to others; one kept `view.changed` a second |
 | Views in a reply | 12 |
 | Updates | 10 a second for a view, coalesced to the display's rate in the apps |
+| An export | 4,096 px a side, laid out 240 to 1,600 px wide |
 
 ## Examples
 

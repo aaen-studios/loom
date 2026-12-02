@@ -35,6 +35,7 @@ mod thread;
 #[path = "../../design/generated/tokens.rs"]
 #[allow(dead_code)]
 mod tokens;
+mod view_menu;
 mod voice;
 mod wake;
 mod weft;
@@ -477,7 +478,9 @@ gpui_kit::assets::icon_assets!(
         Brush,
         MousePointerClick,
         Table,
-        Store
+        Store,
+        // A view's menu (view_menu.rs).
+        ImageDown
     ]
 );
 

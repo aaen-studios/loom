@@ -100,55 +100,11 @@ struct ChatView: View {
                         // Lit for a moment, once a quote went to it.
                         .background(lit == m.id ? P.thread(agent?.color ?? "").opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous))
                         .modifier(SwipeToReply(enabled: thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil) { model.reply(to: m.id) })
-                        .contextMenu {
-                            // One menu a message rather than selectable text in each
-                            // paragraph, which made each row many times dearer to build.
-                            let text = m.text
-                            if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
-                                Button {
-                                    model.reply(to: m.id)
-                                } label: {
-                                    Label("Reply", systemImage: "arrowshape.turn.up.left")
-                                }
-                            }
-                            if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
-                                Button {
-                                    session.send(model.pin(m.id, !m.pinned))
-                                } label: {
-                                    Label(m.pinned ? "Unpin" : "Pin", systemImage: m.pinned ? "pin.slash" : "pin")
-                                }
-                            }
-                            if !m.live && !text.isEmpty {
-                                Button {
-                                    UIPasteboard.general.string = Emoji.asNames(text)
-                                } label: {
-                                    Label("Copy", systemImage: "doc.on.doc")
-                                }
-                                Button {
-                                    reading = Reading(text: text, message: thread == nil && !m.queued ? m.id : nil, agent: !m.isPerson)
-                                } label: {
-                                    Label("Select text", systemImage: "selection.pin.in.out")
-                                }
-                            }
-                            // A card on one of the person's Acta boards, made from its words
-                            // (PLAN.md, "Acta beside the chat").
-                            if model.hasActa && thread == nil && !m.live && !m.queued && !m.deleted && !isStartLine(m) && m.routineOff == nil && m.modelFallback == nil && m.memberBackup == nil && m.watchLine == nil {
-                                Button {
-                                    session.send(model.startCard(message: m.id, text: text))
-                                } label: {
-                                    Label("Make a card…", systemImage: "square.3.layers.3d")
-                                }
-                            }
-                            // At once, leaving a mark where it was (PLAN.md, "Deleting a message").
-                            if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
-                                Divider()
-                                Button(role: .destructive) {
-                                    session.send(model.deleteMessage(m.id))
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
+                        // One menu a message rather than selectable text in each
+                        // paragraph, which made each row many times dearer to build.
+                        .contextMenu { messageMenu(m) }
+                        // A view in a kept message has its own items, then these.
+                        .environment(\.messageMenu, !m.live && !m.queued && !m.deleted ? MessageMenu { AnyView(messageMenu(m)) } : nil)
                     }
                     ForEach(approvals) { a in
                         ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "")
@@ -477,6 +433,58 @@ struct ChatView: View {
         .onDisappear {
             guard !warming else { return }
             session.left(front)
+        }
+    }
+
+    /// What a long press on message `m` offers, and what a view in it offers after its
+    /// own items.
+    @ViewBuilder
+    private func messageMenu(_ m: Message) -> some View {
+        let model = session.model
+        let text = m.text
+        if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
+            Button {
+                model.reply(to: m.id)
+            } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left")
+            }
+        }
+        if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
+            Button {
+                session.send(model.pin(m.id, !m.pinned))
+            } label: {
+                Label(m.pinned ? "Unpin" : "Pin", systemImage: m.pinned ? "pin.slash" : "pin")
+            }
+        }
+        if !m.live && !text.isEmpty {
+            Button {
+                UIPasteboard.general.string = Emoji.asNames(text)
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            Button {
+                reading = Reading(text: text, message: thread == nil && !m.queued ? m.id : nil, agent: !m.isPerson)
+            } label: {
+                Label("Select text", systemImage: "selection.pin.in.out")
+            }
+        }
+        // A card on one of the person's Acta boards, made from its words
+        // (PLAN.md, "Acta beside the chat").
+        if model.hasActa && thread == nil && !m.live && !m.queued && !m.deleted && !isStartLine(m) && m.routineOff == nil && m.modelFallback == nil && m.memberBackup == nil && m.watchLine == nil {
+            Button {
+                session.send(model.startCard(message: m.id, text: text))
+            } label: {
+                Label("Make a card…", systemImage: "square.3.layers.3d")
+            }
+        }
+        // At once, leaving a mark where it was (PLAN.md, "Deleting a message").
+        if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
+            Divider()
+            Button(role: .destructive) {
+                session.send(model.deleteMessage(m.id))
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
         }
     }
 

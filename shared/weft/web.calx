@@ -16,6 +16,9 @@ pub const SCRIPT: str = ###"
 //     opts.files  where a person's file is drawn from, by its SHA, for a page that can't
 //       fetch /files/ (the instance's pictures of a view): {sha: "data:image/png;base64,…"}.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
+//   weft.copy(frame, files)  a view.copy (protocol.md, "Views") on the clipboard, where the
+//     browser lets it: its words, or its picture, fetched from files(sha), an address
+//     (/files/<sha> otherwise). Resolves with whether it went.
 (() => {
   "use strict";
   const SVG = "http://www.w3.org/2000/svg";
@@ -2237,6 +2240,25 @@ pub const SCRIPT: str = ###"
     }
   }
 
-  window.weft = { render, lint };
+  // ---- What a view's script copied, from a press here.
+
+  async function copy(frame, files) {
+    if (!frame || typeof navigator === "undefined" || !navigator.clipboard) return false;
+    try {
+      if (typeof frame.text === "string") {
+        await navigator.clipboard.writeText(frame.text);
+        return true;
+      }
+      if (typeof frame.file !== "string" || typeof ClipboardItem !== "function") return false;
+      const at = typeof files === "function" ? files(frame.file) : "/files/" + frame.file;
+      const blob = await (await fetch(at)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  window.weft = { render, lint, copy };
 })();
 "###

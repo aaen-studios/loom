@@ -68,6 +68,7 @@ import server.logins
 import server.pages as agent_pages
 import server.placing
 import server.views
+import server.exports
 import server.answers as card_answers
 import server.weft_teach
 import server.view_host
@@ -873,6 +874,7 @@ pub struct Instance {
     view_inlining: List<String>    // the ones the picture thread is making, by "sha side"
     page_waits: List<PageWait>    // pictures and previews of views waiting for them
     view_shots: Map<String, ViewShot>    // views' pictures being taken, by the browser call that takes each
+    view_exports: Map<String, Export>    // exports of views being drawn, by the browser call that draws each
     views_host: Child?    // the Deno that runs views' logic (server/view_host.calx), once one needs it
     views_live: LinkedMap<String, view_host.Live>    // the views with logic in use, by view_host.key_of
     view_watching: Map<u32, List<String>>    // the views with logic each session has on screen, by key
@@ -1172,6 +1174,61 @@ struct ViewShot {
     light: Json
 }
 
+// An export of a view (docs/weft-spec.md, "Export"; server/exports.calx): the
+// view as it is, its agent's grant, the node (the tree's id for it, or "" for
+// all of it), what it's made as and in, the width it's laid out at, a cell's
+// pixels for a drawing of pixels alone (0 for the default), what it's called
+// ("" for the view's title), and who hears what came of it.
+struct Export {
+    g: Grant
+    view: Json
+    node: String
+    format: String    // png, pdf or html
+    scheme: String    // light or dark
+    width: i64
+    scale: i64
+    name: String
+    to: ExportTo
+}
+
+// Who hears of an export: export_view's held call, a device's view.export, or
+// a view's script (its key and act's id), which for a copy also sends the
+// picture to the session that pressed (`view.copy`).
+enum ExportTo {
+    Call(String)
+    Cmd(Waiter)
+    Act(String, i64)
+    Copy(String, i64, u32)
+}
+
+// The least and most width an export is laid out at; PAGE_WIDTH unless it says.
+const EXPORT_WIDTH_LEAST: i64 = 240
+const EXPORT_WIDTH_MOST: i64 = 1600
+
+// What an export's arguments ask of `view` (export_view's, view.export's or
+// act's): its format, theme, width, node, scale and name, or why it can't be.
+// `scheme` is the theme when they don't say; the view's own wins over it.
+fn export_asked(g: own Grant, view: own Json, args: Json, scheme: String, to: own ExportTo) -> Export ! Error {
+    let format = (str_at(args.copy(), "format") ?? String("png")).trim().to_lower_root().copy()
+    if not exports.is_format(format.copy()) { fail "format is png, pdf or html, not {format}." }
+    var theme = scheme.copy()
+    if let given = str_at(args.copy(), "scheme") {
+        theme = given.trim().to_lower_root().copy()
+    } else if let drawn = str_at(view.copy(), "scheme") {
+        theme = drawn
+    }
+    if theme != "dark" { theme = String("light") }
+    let width = (int_at(args.copy(), "width") ?? PAGE_WIDTH).max(EXPORT_WIDTH_LEAST).min(EXPORT_WIDTH_MOST)
+    var node = String()
+    let wanted = (str_at(args.copy(), "node") ?? String()).trim().copy()
+    if wanted.len() > 0 {
+        if format == "html" { fail "A node exports as a png or a pdf; html is the whole view." }
+        let n = exports.node_in(at(view.copy(), "tree"), wanted.copy()) else fail "There's no node {wanted} in the view: name one by the id=\"…\" on its element."
+        node = str_at(n, "id") ?? String()
+    }
+    return Export { g: g, view: view, node: node, format: format, scheme: theme, width: width, scale: int_at(args.copy(), "scale") ?? 0, name: (str_at(args, "name") ?? String()).trim().copy(), to: to }
+}
+
 // The most pictures fetched for views the instance remembers, for all its people.
 const VIEW_PICTURES_KEPT: usize = 2000
 // The most bytes a picture a view shows from its agent's folder may be.
@@ -1200,6 +1257,7 @@ const VIEW_INLINED_KEPT: usize = 48
 enum PageWait {
     Shot(ViewShot, String)
     Preview(String, Grant, Json, Json)
+    Export(Export)
 }
 
 // A browser_fill_secret call, until its secret is in: what it fills, for the
@@ -3574,7 +3632,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -5054,6 +5112,11 @@ impl Instance {
                         // A picture of a view, for apps too old to draw it.
                         if let vs = i.view_shots.remove(call.copy()) {
                             if let err(e) = i.view_shot_taken(vs, answer.copy()) { eprintln("loom: a picture of a view: {e}") }
+                            continue
+                        }
+                        // An export of a view, drawn.
+                        if let ex = i.view_exports.remove(call.copy()) {
+                            if let err(e) = i.export_drawn(ex.copy(), answer.copy()) { i.export_failed(ex, "{e}") }
                             continue
                         }
                         let given = without(without(without(answer, "loom_width"), "loom_height"), "loom_laid")
@@ -10043,6 +10106,10 @@ impl Instance {
                 return none
             }
             return try i.preview_drawn(req, g, args, m.view)
+        }
+        // export_view: a view of the agent's as the person's file (server/exports.calx).
+        if name == "export_view" and views.on() {
+            return try i.export_view(req, g, args)
         }
         // weft_guide and save_component (server/weft_teach.calx): the rest of
         // Weft, and components kept for every agent of the person's.
@@ -16098,6 +16165,201 @@ impl Instance {
         _ = try i.change_view(shot.w.copy(), ViewChange.Shots(rev, shot.light.copy(), picture))
     }
 
+    // --- Exports of views (docs/weft-spec.md, "Export"; server/exports.calx) ---
+
+    // Makes an export, and when something goes wrong on the way, tells who asked
+    // why, so no export goes unanswered.
+    fn export_start(i: mut Instance, e: own Export) {
+        if let err(x) = i.export_try(e.copy()) { i.export_failed(e, "{x}") }
+    }
+
+    // An export made: a drawing of pixels alone here, exactly, and the rest in
+    // the view's agent's browser, drawn by Weft's web renderer as the view's
+    // pictures are, once the person's files it draws are made small for it. An
+    // error comes only before anyone's been answered.
+    fn export_try(i: mut Instance, e: own Export) ! Error {
+        if e.format == "png" and e.node.len() > 0 {
+            let node = exports.node_in(at(e.view.copy(), "tree"), e.node.copy()) ?? Json.Null
+            if exports.pixels_alone(node.copy()) {
+                let accent = str_at(i.agent_or_id(e.g.user.copy(), e.g.agent.copy()), "color") ?? String()
+                match exports.pixels_png(node, e.scheme.copy(), accent, e.scale) {
+                    ok(p) => try i.export_made(e, p.png, String("image/png"), p.width, p.height),
+                    err(why) => i.export_failed(e, "{why}"),
+                }
+                return
+            }
+        }
+        let agent = i.agent_or_id(e.g.user.copy(), e.g.agent.copy())
+        if let why = try i.start_browser(e.g.copy(), agent.copy(), hosts_of(agent) != none) {
+            i.export_failed(e, "There's no browser to draw it in: {why}")
+            return
+        }
+        let page = try i.view_page(e.g.user.copy(), e.g.agent.copy(), e.view.copy(), e.width * 2) else {
+            i.page_waits.push(PageWait.Export(e))
+            return
+        }
+        let key = "{e.g.user}/{e.g.agent}"
+        let call = try i.store.new_id("bc")
+        let args = Obj.new().s("html", page).i("width", e.width).i("height", 40).b("full_page", true).s("scheme", e.scheme.copy()).i("scale", 2).b("loom_fit", e.node.len() == 0).s("loom_export", e.format.copy()).s("loom_node", e.node.copy()).done()
+        let b = mut i.browsers.find(key) else {
+            i.export_failed(e, String("There's no browser to draw it in."))
+            return
+        }
+        b.busy += 1
+        b.used = now()
+        let o = browser.Op { call: call.copy(), name: String("preview"), args: args }
+        if b.person { b.held.push(o) } else { b.to.send(browser.In.Do(o)) }
+        i.view_exports.insert(call, e)
+    }
+
+    // An export the browser drew: its bytes, or why there are none.
+    fn export_drawn(i: mut Instance, e: own Export, said: Json) ! Error {
+        let data = bytes.from_base64(str_at(said.copy(), "loom_data") ?? String()) ?? List<u8>()
+        if data.len() == 0 {
+            var why = String("The browser couldn't draw it.")
+            if let Json.Array(content) = at(said.copy(), "content") {
+                for c in content {
+                    if let t = str_at(c, "text") { why = t }
+                }
+            }
+            i.export_failed(e, why)
+            return
+        }
+        let mime = str_at(said.copy(), "loom_mime") ?? exports.mime_of(e.format.copy())
+        try i.export_made(e, data, mime, int_at(said.copy(), "loom_width") ?? 0, int_at(said, "loom_height") ?? 0)
+    }
+
+    // An export made: kept as the person's file, and what came of it told. An
+    // error comes only before anyone's been answered; one in telling the view's
+    // script is said in the instance's log.
+    fn export_made(i: mut Instance, e: own Export, data: own List<u8>, mime: own String, width: i64, height: i64) ! Error {
+        let size = i64.wrap(u64(data.len()))
+        if let room = try i.space_left(e.g.user.copy()) {
+            if size > room {
+                i.export_failed(e, String("It would take your person past the space they have for files."))
+                return
+            }
+        }
+        let title = str_at(e.view.copy(), "title") ?? String("View")
+        let name = exports.file_name(e.name.copy(), title.copy(), e.format.copy())
+        let file = try i.agent_file(e.g.user.copy(), name.copy(), mime, data)
+        let made = exports.made(file.copy(), width, height)
+        i.log(e.g.user.copy(), e.g.agent.copy(), "file", "Exported the view {title} as {name}", e.g.agent.copy())
+        match e.to {
+            ExportTo.Call(call) => {
+                let unit = if e.format == "png" { String(" pixels") } else { String(" CSS pixels") }
+                var said = "Exported {title} as {name}, {width} × {height}{unit}, kept as your person's file."
+                // In the reply, after what the turn has said so far, as attach_files puts a file.
+                let run_id = i.calling_run(e.g.copy())
+                if run_id.len() > 0 and not i.quiet_turns.contains(run_id.copy()) {
+                    if let r = mut i.runs.find(run_id) {
+                        let mark = placing.unique(placing.name_of(name.copy()), placed_names(r.blocks.copy()))
+                        r.blocks.push(placed_block("file", file, String("here"), String("across"), mark.copy()))
+                        said = "{said} It's in your reply, after what you've said so far. To put it between your paragraphs instead, write [[{mark}]] on a line of its own where it goes."
+                    }
+                }
+                i.answer_call(call, tool_text(said))
+            },
+            ExportTo.Cmd(w) => i.answer_cmd(w, Answer.Value(made)),
+            ExportTo.Act(key, id) => i.acted(view_host.acted_line(key, id, made, String())),
+            ExportTo.Copy(key, id, session) => {
+                let message = if let l = i.live_of(key.copy()) { l.message.copy() } else { String() }
+                let frame = merge(Obj.new().s("t", String("view.copy")).s("message", message).s("view", str_at(e.view.copy(), "id") ?? String()).done(), made.copy())
+                if i.to_session(session, frame) {
+                    i.acted(view_host.acted_line(key, id, made, String()))
+                } else {
+                    i.acted(view_host.acted_line(key, id, Json.Null, String("The device that pressed it isn't connected now.")))
+                }
+            },
+        }
+    }
+
+    // What an act came to, to the view's script, which can't be answered again: a
+    // line that doesn't go is said in the instance's log.
+    fn acted(i: mut Instance, line: String) {
+        if let err(x) = i.view_host_line(line) { eprintln("loom: an act's answer to its view: {x}") }
+    }
+
+    // An export that couldn't be made, and why, told to who asked.
+    fn export_failed(i: mut Instance, e: own Export, why: own String) {
+        match e.to {
+            ExportTo.Call(call) => i.answer_call(call, tool_error("The view wasn't exported: {why}")),
+            ExportTo.Cmd(w) => i.answer_cmd(w, Answer.Refused(String("export"), why)),
+            ExportTo.Act(key, id) => i.acted(view_host.acted_line(key, id, Json.Null, why)),
+            ExportTo.Copy(key, id, _) => i.acted(view_host.acted_line(key, id, Json.Null, why)),
+        }
+    }
+
+    // A frame to one session, while it's connected: whether it went.
+    fn to_session(i: Instance, session: u32, frame: Json) -> bool {
+        let s = i.sessions.find(session) else return false
+        if not s.live { return false }
+        _ = i.server.send_text(s.socket, "{frame}")
+        return true
+    }
+
+    // `view` as it is this moment: one with logic in use as its Worker last drew it.
+    fn view_now(i: Instance, user: String, conversation: String, view: own Json) -> Json {
+        let id = str_at(view.copy(), "id") ?? String()
+        for (_, l) in i.views_live {
+            if l.user == user and l.id == id and (conversation.len() == 0 or l.conversation == conversation) { return l.view.copy() }
+        }
+        return view
+    }
+
+    // export_view (an agent tool): one of the agent's views in this chat as
+    // the person's file, put in its reply.
+    fn export_view(i: mut Instance, req: Request, g: Grant, args: Json) -> Json? ! Error {
+        let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
+        if id.len() == 0 { return some(tool_error(String("id is empty: give the id of the view to export."))) }
+        let run = i.calling_run(g.copy())
+        let (at_g, _) = try i.view_chat(g.copy(), run.copy(), id.copy())
+        let found = try i.find_view(ViewWait { g: at_g.copy(), run: run, id: id.copy() }) else return some(tool_error("There's no view {id} of yours in this chat: show_view shows one."))
+        let view = i.view_now(at_g.user.copy(), at_g.conversation.copy(), found)
+        let call = try i.store.new_id("vx")
+        let e = match export_asked(at_g, view, args, String("light"), ExportTo.Call(call.copy())) {
+            ok(e) => e,
+            err(why) => return some(tool_error("{why}")),
+        }
+        i.hold_call(call, req)
+        i.export_start(e)
+        return none
+    }
+
+    // view.export (protocol.md, "Views"): a view in one of the person's
+    // messages as their file, answered with it once it's made.
+    fn view_export_cmd(i: mut Instance, w: Waiter, user: String, args: Json) ! Error {
+        let message = str_at(args.copy(), "message") ?? String()
+        let id = str_at(args.copy(), "view") ?? String()
+        var view = Json.Null
+        var agent = String()
+        var conversation = String()
+        if let run_id = i.run_of_message(user.copy(), message.copy()) {
+            if let r = i.runs.find(run_id) {
+                agent = r.agent.copy()
+                conversation = r.conversation.copy()
+                for b in r.blocks {
+                    if b.kind == "view" and str_at(b.card.copy(), "id") == some(id.copy()) { view = b.card.copy() }
+                }
+            }
+        } else if let m = try i.store.message(user.copy(), message.copy()) {
+            agent = str_at(m.copy(), "agent") ?? String()
+            conversation = str_at(m.copy(), "conversation") ?? String()
+            view = views.find(m, id.copy()) ?? Json.Null
+        }
+        if view == Json.Null {
+            i.answer_cmd(w, Answer.Refused(String("not_found"), "There's no view {id} in that message."))
+            return
+        }
+        // A view with logic exports as it is this moment.
+        if let l = i.live_of(view_host.key_of(user.copy(), message, id)) { view = l.view.copy() }
+        let g = Grant { user: user.copy(), agent: agent.copy(), conversation: conversation.copy(), gate: String() }
+        match export_asked(g, view, args, String("light"), ExportTo.Cmd(w.copy())) {
+            ok(e) => i.export_start(e),
+            err(why) => i.answer_cmd(w, Answer.Refused(String("bad_request"), "{why}")),
+        }
+    }
+
     // --- Views' logic (PLAN.md, "Weft"; server/view_host.calx) ---
 
     // preview_view of a view that's built (and drawn, for one with logic). The
@@ -16261,6 +16523,7 @@ impl Instance {
                         i.server.respond(req, res)
                     }
                 },
+                PageWait.Export(e) => i.export_start(e.copy()),
             }
         }
     }
@@ -16859,11 +17122,48 @@ impl Instance {
             refused = "A view sends {action} once a second at most."
         } else if action == "reply" and not press {
             refused = String("reply sends words as your person's, so only from their press, not a timer.")
-        } else if action != "agent" and action != "reply" and action != "routine" and action != "rows" {
+        } else if (action == "open" or action == "copy" or action == "export") and not press {
+            refused = "{action} is done only from your person's press, not a timer."
+        } else if action != "agent" and action != "reply" and action != "routine" and action != "rows" and action != "open" and action != "copy" and action != "export" {
             refused = "act(\"{action}\") isn't something a view's logic can do yet: use a button with action=\"{action}\"."
         }
         if refused.len() > 0 {
             try i.view_host_line(view_host.acted_line(key, id, Json.Null, refused))
+            return
+        }
+        // open and copy go to the device that pressed, which opens the address or
+        // puts the words or the picture on its clipboard (view.open, view.copy).
+        if action == "open" or (action == "copy" and value.as_str() != none) {
+            let words = (value.as_str() ?? String()).trim().copy()
+            var frame = Obj.new().s("t", "view.{action}").s("message", message.copy()).s("view", view_id.copy())
+            if action == "open" {
+                if not words.starts_with("https://") and not words.starts_with("http://") {
+                    try i.view_host_line(view_host.acted_line(key, id, Json.Null, String("open takes an address, https://…")))
+                    return
+                }
+                frame = frame.s("url", words)
+            } else {
+                frame = frame.s("text", value.as_str() ?? String())
+            }
+            let went = i.to_session(l.session, frame.done())
+            try i.view_host_line(view_host.acted_line(key, id, Json.Bool(went), if went { String() } else { String("The device that pressed it isn't connected now.") }))
+            return
+        }
+        // export, and copy of a picture: the node or the whole view, made as an
+        // export is, in the view's theme or the one it was pressed in.
+        if action == "export" or action == "copy" {
+            let asked = match value {
+                Json.Object(_) => value.copy(),
+                _ => Json.Null,
+            }
+            // A copy is a picture.
+            let args = if action == "copy" { merge(asked, Obj.new().s("format", String("png")).done()) } else { asked }
+            let to = if action == "copy" { ExportTo.Copy(key.copy(), id, l.session) } else { ExportTo.Act(key.copy(), id) }
+            let g = Grant { user: user, agent: agent, conversation: conversation, gate: String() }
+            match export_asked(g, view, args, if l.scheme.len() > 0 { l.scheme.copy() } else { String("light") }, to) {
+                ok(e) => i.export_start(e),
+                err(why) => try i.view_host_line(view_host.acted_line(key, id, Json.Null, "{why}")),
+            }
             return
         }
         if action == "agent" or action == "reply" {
@@ -17025,6 +17325,10 @@ impl Instance {
             // Past its rate, an event is dropped.
             if not l.takes_event(t) { return Answer.Value(Obj.new().b("dropped", true).done()) }
             l.device = device.copy()
+            // Where a press's copy and open go, and the theme its export is made in.
+            l.session = session
+            let drawn_in = str_at(args.copy(), "scheme") ?? String()
+            if drawn_in == "light" or drawn_in == "dark" { l.scheme = drawn_in }
             l.waiting += 1
         }
         try i.view_running(key.copy())
@@ -27950,6 +28254,15 @@ impl Instance {
         if name == "view.event" or name == "view.watch" or name == "view.filter" {
             let answer = try i.view_cmd(s.id(), user, device, name, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        // A view as the person's file, answered once it's made.
+        if name == "view.export" {
+            if not views.on() {
+                i.answer_cmd(Waiter { socket: some(s), id: id }, Answer.Refused(String("bad_request"), String("Views aren't on.")))
+                return
+            }
+            try i.view_export_cmd(Waiter { socket: some(s), id: id }, user, args)
             return
         }
         if name.starts_with("browser.") {
