@@ -95,9 +95,9 @@ pub const SOURCE: str = #"
   </col>
 </component>
 
-<component name="Steps" props="items">
+<component name="Steps" props="items? data?">
   <col class="gap-0.5">
-    <row each="items" class="gap-3 py-1.5 items-center">
+    <row each="data || items" class="gap-3 py-1.5 items-center">
       <box class="size-5 rounded-full shrink-0 flex items-center justify-center {item.state == 'done' ? 'bg-ok/15 text-ok' : item.state == 'going' ? 'bg-accent/15 text-accent' : item.state == 'failed' ? 'bg-bad/15 text-bad' : 'border border-line-strong text-ink-3'}">
         <icon if="item.state == 'done'" name="check" size="12" />
         <icon if="item.state == 'going'" name="loader-circle" size="12" class="animate-spin" />

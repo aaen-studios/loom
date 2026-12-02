@@ -341,24 +341,25 @@ pub fn said(printed: String) -> Said {
         s.why = "Its script returned {short(first)}: a live view's script returns an object, its new data by name (\{\"tasks\": [...]\}) or \{\"data\", \"state\", \"add\", \"done\", \"notify\"\}, or null for no change."
         return s
     }
+    // An object of none of them is its data, by name; one with some of them
+    // has the rest as its data too, beside data's own, which win.
     var known = 0
-    var unknown = List<String>()
-    for (k, _) in m {
-        if " {RESULT_KEYS} ".contains(" {k} ") { known += 1 } else { unknown.push(k.copy()) }
+    var named = Obj.new()
+    for (k, v) in m {
+        if " {RESULT_KEYS} ".contains(" {k} ") { known += 1 } else { named.m.insert(k.copy(), v.copy()) }
     }
-    // An object of none of them is its data, by name.
     if known == 0 {
         s.change = Obj.new().j("data", j).done()
         return s
     }
-    if unknown.len() > 0 {
-        s.why = "Its script returned {unknown.join(", ")} beside {RESULT_KEYS.replace(" ", ", ")}: put the view's data under data."
-        return s
-    }
+    let extra = named.done()
     var change = Obj.new()
     var changes = false
     for key in ["data", "state", "source"] {
-        let v = at(j.copy(), key)
+        var v = at(j.copy(), key)
+        if key == "data" and extra != Obj.new().done() {
+            if let Json.Object(_) = v.copy() { v = merge(extra.copy(), v) } else if v == Json.Null { v = extra.copy() }
+        }
         if v == Json.Null { continue }
         if key == "source" and v.as_str() == none {
             s.why = String("Its script's source is text, the view's whole new Weft.")
@@ -552,7 +553,8 @@ fn a_script_says_what_changes() {
     assert(full.why == "" and full.done == "Phase done" and full.notify == "CI is red" and full.summary == "7/12" and full.add != Json.Null)
     assert(said(String("null")).change == Json.Null)
     assert(said(String("[1]")).why.contains("returns an object"))
-    assert(said(String(#"{"data":{},"tasks":[]}"#)).why.contains("put the view's data under data"))
+    let mixed = said(String(#"{"tasks":[1],"summary":"1 open","data":{"stats":[2]}}"#))
+    assert(mixed.why == "" and "{mixed.change}" == #"{"data":{"tasks":[1],"stats":[2]}}"# and mixed.summary == "1 open")
 }
 
 @test

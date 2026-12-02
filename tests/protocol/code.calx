@@ -29,7 +29,7 @@ import tests.kit.{Instance, calx, check}
 const LONG: u32 = 600000
 
 // What loom mcp lists in Code Mode, Weft's tools last, as Weft is on.
-const DIRECT: str = "tools: search_tools, run_code, search_messages, propose_note, skill_failed, fix_skill, list_devices, use_device, new_topic, say, show_card, draft_message, add_server, install_server, add_mcp_server, show_view, update_view, preview_view, weft_guide, save_component"
+const DIRECT: str = "tools: search_tools, run_code, search_messages, propose_note, skill_failed, fix_skill, list_devices, use_device, new_topic, say, show_card, draft_message, add_server, install_server, add_mcp_server, show_view, update_view, live_view, list_live_views, preview_view, weft_guide, save_component"
 
 fn reply_in(app: mut Session, conversation: String) -> String ! Error {
     loop {

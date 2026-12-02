@@ -1,0 +1,252 @@
+module tests.protocol.live_status
+
+// A live status dashboard (PLAN.md, "Live views"; LOO-615's acceptance test):
+// Casper shows Calcite's Phase 6 as a view with four stats, two step lists and
+// two bar charts, live, whose script reads the phase's cards from Acta and
+// its thread from T3 every 5 minutes until the person's next message. Cards
+// move and the thread's run ends, and the view follows them with no turn of
+// Casper's. Acta and T3 are the fake ones (tests/fake_acta), and a minute is a
+// second here.
+//
+// Without Deno for this computer, or a network to fetch it, it says so and
+// stops there.
+//
+//     calx tests/protocol/live_status.calx
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.time.{Instant}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check}
+
+fn fetch_json(address: String) -> Json ! Error {
+    var req = get(address, List<Header>(), 30000, 1048576)
+    let r = try req.wait()
+    return try parse(String.from_utf8(r.body) ?? String())
+}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+fn view_in(m: Json, id: str) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) and str_at(at(b.copy(), "view"), "id") == some(String(id)) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn spent_ms(began: Instant) -> u32 {
+    return u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(600000u64))
+}
+
+// The first live.changed of the view `view` with `count` updates or more, or
+// in `state`, among the frames from `from` on or within `ms`; the newest
+// message.updated with the view before it; and how many turns started on the
+// way, from `from` on.
+fn live_until(app: mut Session, from: usize, view: str, state: str, count: i64, ms: u32) -> (Json, Json, i64) ! Error {
+    let began = unsafe { Instant.now() }
+    var shown = Json.Null
+    var turns: i64 = 0
+    var k = from
+    loop {
+        var e = Json.Null
+        if k < app.frames.len() {
+            e = app.frames[k].copy()
+            k += 1
+        } else {
+            let spent = spent_ms(began)
+            if spent >= ms { fail "no live.changed for {view} ({state}, {count} updates) came in {ms} ms" }
+            e = try app.until("event", "", ms - spent)
+            k = app.frames.len()
+        }
+        let kind = str_at(e.copy(), "kind") ?? String()
+        // Every turn but a chat's look back after the person's message (quiet), which isn't the live view's.
+        if kind == "run.started" and bool_at(e.copy(), "quiet") != some(true) { turns += 1 }
+        if kind == "message.updated" {
+            let v = view_in(at(e.copy(), "message"), view)
+            if v != Json.Null { shown = v }
+        }
+        if kind != "live.changed" { continue }
+        let l = at(e, "live")
+        if str_at(l.copy(), "view") != some(String(view)) { continue }
+        if state.len() > 0 and str_at(l.copy(), "state") != some(String(state)) { continue }
+        if (int_at(l.copy(), "count") ?? 0) < count { continue }
+        return (l, shown, turns)
+    }
+}
+
+// The first row of `name` in the view's data.
+fn first_of(view: Json, name: str) -> Json {
+    if let Json.Array(rows) = at(at(view, "data"), name) {
+        if rows.len() > 0 { return rows[0].copy() }
+    }
+    return Json.Null
+}
+
+fn rows_of(view: Json, name: str) -> usize {
+    if let Json.Array(rows) = at(at(view, "data"), name) { return rows.len() }
+    return 0
+}
+
+const CARDS: str = #"
+await mcp.acta.create_tasks({ board: "aaen-studios/calcite", tasks: [
+  { title: "Phase 6: Streamed chunk meshes", labels: ["engine"] },
+  { title: "Phase 6: Mesh cache on disk", labels: ["engine", "perf"] },
+  { title: "Phase 6: Frame pacing", labels: ["perf"] },
+  { title: "Phase 6: LOD seams", labels: ["engine"] },
+  { title: "Phase 6: Bench on the Deck", labels: ["perf"] },
+] })
+return "made"
+"#
+
+const DASHBOARD: str = #"
+<view id="phase6" title="Calcite · Phase 6">
+  <col class="gap-4">
+    <data name="stats" rows={[{"done": 0, "going": 0, "waiting": 0, "runs": 0}]} />
+    <data name="cards" rows={[]} />
+    <data name="runs" rows={[]} />
+    <data name="by_status" rows={[]} />
+    <data name="by_label" rows={[]} />
+    <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+      <Stat label="Done" sum="stats.done" />
+      <Stat label="In progress" sum="stats.going" />
+      <Stat label="To do" sum="stats.waiting" />
+      <Stat label="Thread runs" sum="stats.runs" />
+    </grid>
+    <row class="gap-4 flex-wrap items-start">
+      <col class="flex-1 min-w-60 gap-2"><h3>Cards</h3><Steps data="cards" /></col>
+      <col class="flex-1 min-w-60 gap-2"><h3>Thread</h3><Steps data="runs" /></col>
+    </row>
+    <row class="gap-4 flex-wrap">
+      <chart type="bar" class="flex-1 min-w-60 h-40" data="by_status" x="status" y="cards" />
+      <chart type="bar" class="flex-1 min-w-60 h-40" data="by_label" x="label" y="cards" />
+    </row>
+  </col>
+</view>
+"#
+
+const SCRIPT: str = #"
+const { tasks } = await mcp.acta.list_tasks({ board: "aaen-studios/calcite", query: "Phase 6", status: ["todo", "in_progress", "review", "done"] })
+const t = await mcp.t3_vps.t3_thread_read({ threadId: "th_p6" })
+const n = (s) => tasks.filter((c) => c.status === s).length
+const step = (s) => s === "done" || s === "completed" ? "done" : s === "todo" ? "waiting" : s === "failed" ? "failed" : "going"
+return {
+  stats: [{ done: n("done"), going: n("in_progress") + n("review"), waiting: n("todo"), runs: t.recentRuns.length }],
+  cards: tasks.map((c) => ({ title: c.title, state: step(c.status), meta: c.id })),
+  runs: t.recentRuns.map((r) => ({ title: t.thread.title, state: step(r.status), meta: r.status })),
+  by_status: ["todo", "in_progress", "review", "done"].map((s) => ({ status: s, cards: n(s) })),
+  by_label: ["engine", "perf"].map((l) => ({ label: l, cards: tasks.filter((c) => (c.labels ?? []).includes(l)).length })),
+  summary: `${n("done")} of ${tasks.length} done`,
+}
+"#
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try app.cmd("q_1", "mcp.put", Obj.new().s("name", String("acta")).s("url", "{fake}/api/mcp").j("headers", Obj.new().s("Authorization", String("Bearer acta-key")).done()).done())
+    _ = try app.cmd("q_2", "mcp.put", Obj.new().s("name", String("t3-vps")).s("url", "{fake}/t3/mcp").j("headers", Obj.new().s("Authorization", String("Bearer t3-key")).done()).done())
+    let made = try app.cmd("q_3", "agent.create", Obj.new().s("name", String("Casper")).s("acp_agent", String("fake")).s("instructions", String("Test.")).j("mcp", Json.Array([Json.Str(String("acta")), Json.Str(String("t3-vps"))])).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    _ = try app.cmd("q_4", "agent.update", Obj.new().s("agent", agent.copy()).s("permission", String("allow")).done())
+    let c = try app.cmd("q_5", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // Phase 6: five cards, one done and one going, and its thread running.
+    _ = try fetch_json("{fake}/test/t3/start?thread=th_p6&title=Calcite%20Phase%206")
+    let carded = reply_text(try say(mut app, chat.copy(), "m_1", "/mcp run_code {Obj.new().s("code", String(CARDS)).done()}"))
+    if carded.contains("Deno") and not carded.contains("made") {
+        println("  (left out: this computer can't run Deno: {carded})")
+        app.close()
+        return
+    }
+    try see(carded.contains("made"), "the phase's cards are made on the fake Acta", carded)
+    _ = try fetch_json("{fake}/test/status?task=CAL-400&status=done&by=Elliot")
+    _ = try fetch_json("{fake}/test/status?task=CAL-401&status=in_progress&by=Elliot")
+
+    // Shown live: every 5 minutes, until the person's next message, following the chat.
+    let mark = app.frames.len()
+    let live = Obj.new().s("script", String(SCRIPT)).i("every", 5).b("reply", true).s("placement", String("follow")).done()
+    let shown = try say(mut app, chat.copy(), "m_2", "/mcp show_view {Obj.new().s("source", String(DASHBOARD)).j("live", live).done()}")
+    let said = reply_text(shown.copy())
+    try see(said.contains("It's live") and str_at(at(view_in(shown, "phase6"), "live"), "state") == some(String("live")), "Casper shows the Phase 6 dashboard live", said)
+    let (first, first_view, _) = try live_until(mut app, mark, "phase6", "", 1, 120000)
+    let failed = str_at(first.copy(), "error") ?? String()
+    if failed.contains("Deno") {
+        println("  (left out: this computer can't run Deno: {failed})")
+        app.close()
+        return
+    }
+    let stats = first_of(first_view.copy(), "stats")
+    try see(int_at(stats.copy(), "done") == some(1) and int_at(stats.copy(), "going") == some(1) and int_at(stats.copy(), "waiting") == some(3) and int_at(stats.copy(), "runs") == some(1) and rows_of(first_view.copy(), "cards") == 5 and rows_of(first_view.copy(), "by_label") == 2, "its first update fills the four stats, the cards, the thread and the charts from Acta and T3", "{first}\n{at(first_view.copy(), "data")}")
+    let tree = "{at(first_view.copy(), "tree")}"
+    try see(tree.contains("Phase 6: Frame pacing") and tree.contains("Calcite Phase 6") and tree.contains("chart"), "and its step lists and bar charts draw them", tree)
+
+    // Cards move and the thread's run ends: the next update follows, with no turn.
+    let moved = app.frames.len()
+    _ = try fetch_json("{fake}/test/status?task=CAL-401&status=done&by=Elliot")
+    _ = try fetch_json("{fake}/test/status?task=CAL-402&status=review&by=Elliot")
+    _ = try fetch_json("{fake}/test/t3/finish?thread=th_p6&status=completed&text=Phase%206%20is%20done.")
+    let wanted = (int_at(first.copy(), "count") ?? 1) + 2
+    let (later, later_view, turns) = try live_until(mut app, moved, "phase6", "live", wanted, 60000)
+    let now_stats = first_of(later_view.copy(), "stats")
+    try see(int_at(now_stats.copy(), "done") == some(2) and int_at(now_stats.copy(), "going") == some(1) and int_at(now_stats.copy(), "waiting") == some(2) and "{at(at(later_view.copy(), "data"), "runs")}".contains("\"done\""), "five minutes later the view shows the cards moved and the thread's run done", "{at(later_view.copy(), "data")}")
+    try see(turns == 0 and int_at(later.copy(), "turns") == some(0) and (str_at(later.copy(), "summary") ?? String()) == "2 of 5 done", "with no model turn for any update", "{turns} turns started; {later}")
+
+    // The person writes: it ends, and stays as it last was.
+    let wrote = app.frames.len()
+    _ = try say(mut app, chat.copy(), "m_3", String("Thanks, that's what I needed."))
+    let (ended, _, _) = try live_until(mut app, wrote, "phase6", "ended", 0, 30000)
+    try see(str_at(ended.copy(), "why") == some(String("Your person wrote in the chat.")) and str_at(ended, "ends") == some(String("ended")), "the person's next message ends it", String())
+    app.close()
+}
+
+fn start_fake() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_acta/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let said = child.wait_for_line(String("fake acta: "), 120000) else {
+        child.kill()
+        fail "the fake Acta didn't start"
+    }
+    return (child, said[said.find("http://") ?? 0..].trim().copy())
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try start_fake()
+    var fake_server = fake_child
+    let inst = match Instance.start_with([String("--test-acta"), "{fake}/api/mcp", String("--test-minute-ms"), String("1000")]) {
+        ok(x) => x,
+        err(e) => {
+            fake_server.kill()
+            _ = fake_server.wait()
+            fail "{e}"
+        },
+    }
+    var failure: String? = none
+    if let err(e) = run(inst.copy(), fake.copy()) { failure = some("{e}") }
+    inst.stop()
+    fake_server.kill()
+    _ = fake_server.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nlive status dashboard: all good")
+}
