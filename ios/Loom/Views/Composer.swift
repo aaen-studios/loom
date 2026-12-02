@@ -20,6 +20,13 @@ struct Composer: View {
     /// Whether the + sheet is up, and whether it opened with its search, from a /.
     @State private var plusOpen = false
     @State private var plusSearch = false
+    /// The camera (LOO-584): whether it's up, what it just took, on its way to the review
+    /// sheet once the camera has gone, what the review sheet shows, and whether the
+    /// camera's permission is off.
+    @State private var shooting = false
+    @State private var justTaken: Taken?
+    @State private var taken: Taken?
+    @State private var cameraOff = false
     /// How tall the keyboard was when it last came up, for the emoji picker in its place,
     /// and before it has, as tall as an iPhone's with its suggestions.
     @MainActor private static var keyboard: CGFloat = 336
@@ -158,6 +165,13 @@ struct Composer: View {
             args.indices.filter { args[$0] == flag && $0 + 1 < args.count }.map { args[$0 + 1] }
         }
         for name in values("-skill") { take(.skill(name)) }
+        // `-camera <path>` opens the camera's review sheet with that picture as if it had
+        // just been taken, as the simulator has no camera, and `-cameraOff` says the
+        // camera's permission is off.
+        if let path = values("-camera").first, let data = FileManager.default.contents(atPath: path), let image = UIImage(data: data) {
+            taken = Taken(kind: .photo(data, image))
+        }
+        if args.contains("-cameraOff") { cameraOff = true }
         // A recent file, once the + menu's lists have come.
         let recent = values("-recent")
         if !recent.isEmpty {
@@ -341,6 +355,29 @@ struct Composer: View {
         .sheet(isPresented: $plusOpen) {
             PlusSheet(take: take, searchFirst: plusSearch)
         }
+        // The camera, then what it took in its review sheet, once the camera has gone.
+        .fullScreenCover(isPresented: $shooting, onDismiss: {
+            if let t = justTaken {
+                justTaken = nil
+                taken = t
+            }
+        }) {
+            CameraPicker(took: { justTaken = $0; shooting = false }, cancel: { shooting = false })
+                .ignoresSafeArea()
+        }
+        .sheet(item: $taken) { t in
+            CameraReview(taken: t, retake: {
+                taken = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openCamera() }
+            }, attach: { save in
+                taken = nil
+                Task { await attachTaken(t, save: save) }
+            })
+        }
+        .alert("Camera access is off for loom", isPresented: $cameraOff) {
+            Button("Open Settings") { Camera.openSettings() }
+            Button("Cancel", role: .cancel) {}
+        }
         // `-plus` at launch opens the sheet, for screenshots (ios/README.md).
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("-plus") { plusOpen = true }
@@ -479,6 +516,50 @@ struct Composer: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 session.send(session.model.openT3Form())
             }
+        case .camera:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openCamera() }
+        }
+    }
+
+    // MARK: The camera
+
+    /// Opens the camera, asking for it the first time, or says it's off with a way to
+    /// Settings.
+    private func openCamera() {
+        Task {
+            switch await Camera.access() {
+            case .allowed: shooting = true
+            case .refused: cameraOff = true
+            case .none: session.model.notice = "This iPhone has no camera."
+            }
+        }
+    }
+
+    /// Attaches what the camera took: a photo as a JPEG, as a picked one goes, or a video
+    /// made smaller. Saved to Photos too when the person said so.
+    private func attachTaken(_ t: Taken, save: Bool) async {
+        if save, !(await Camera.save(t)) {
+            session.model.notice = "That couldn't be saved to Photos."
+        }
+        switch t.kind {
+        case .photo(let data, _):
+            await attachPhoto(data: data)
+        case .video(let url):
+            let name = "Video \(Composer.stamp()).mov"
+            let folder = Composer.outbox().appendingPathComponent(UUID().uuidString, isDirectory: true)
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+                session.model.notice = "That video couldn't be kept to send."
+                return
+            }
+            let out = folder.appendingPathComponent(name)
+            let made = await Camera.smaller(url, to: out)
+            if made != out {
+                guard (try? FileManager.default.copyItem(at: made, to: out)) != nil else {
+                    session.model.notice = "That video couldn't be kept to send."
+                    return
+                }
+            }
+            await attach(path: out.path, name: name)
         }
     }
 
@@ -617,8 +698,7 @@ struct Composer: View {
     /// A photo's bytes, from the picker or the + sheet's row of newest photos.
     private func attachPhoto(data: Data) async {
         // The core names the file by its path, so each photo gets a folder of its own.
-        let stamp = Date.now.formatted(.verbatim("\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)", timeZone: .current, calendar: .current))
-        let name = "Photo \(stamp).jpg"
+        let name = "Photo \(Composer.stamp()).jpg"
         let folder = Composer.outbox().appendingPathComponent(UUID().uuidString, isDirectory: true)
         let url = folder.appendingPathComponent(name)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
@@ -649,6 +729,11 @@ struct Composer: View {
         } catch {
             session.model.notice = "\(url.lastPathComponent) couldn't be read."
         }
+    }
+
+    /// Now, as a photo's or a video's name has it: `20261202-184501`.
+    static func stamp() -> String {
+        Date.now.formatted(.verbatim("\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)", timeZone: .current, calendar: .current))
     }
 
     /// Where files wait to go up.

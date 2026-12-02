@@ -22,9 +22,10 @@ struct PlusSheet: View {
         NavigationStack(path: $path) {
             List {
                 if query.isEmpty {
-                    // The newest photos, tight under the search, from the list's edge.
+                    // The camera, then the newest photos, tight under the search, from the
+                    // list's edge.
                     Section {
-                        RecentPhotos { take(.photo($0)) } more: { take(.photos) }
+                        RecentPhotos { take(.photo($0)) } more: { take(.photos) } camera: { take(.camera) }
                             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                             .listRowBackground(Color.clear)
                     }
@@ -205,14 +206,17 @@ enum PlusTake {
     case boards
     /// The sheet that starts a T3 thread.
     case startT3
+    /// The camera, for a photo or a video (LOO-584).
+    case camera
 }
 
-/// The newest photos on the phone, a row of them to tap, after a tile that opens the
-/// system's photo picker. Only once the person lets loom see their photos; before, the
-/// picker's tile alone.
+/// The newest photos on the phone, a row of them to tap, after a tile for the camera and
+/// one that opens the system's photo picker. Only once the person lets loom see their
+/// photos; before, the two tiles alone.
 private struct RecentPhotos: View {
     var pick: (PHAsset) -> Void
     var more: () -> Void
+    var camera: () -> Void
     @State private var assets: [PHAsset] = []
     @State private var thumbs: [String: UIImage] = [:]
     private static let side: CGFloat = 76
@@ -220,16 +224,8 @@ private struct RecentPhotos: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                Button(action: more) {
-                    VStack(spacing: 4) {
-                        Image(systemName: "photo.on.rectangle").font(.system(size: 20))
-                        Text("Photos").font(Fonts.caption)
-                    }
-                    .foregroundStyle(P.ink)
-                    .frame(width: Self.side, height: Self.side)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
+                tile("Camera", icon: "camera", action: camera)
+                tile("Photos", icon: "photo.on.rectangle", action: more)
                 ForEach(assets, id: \.localIdentifier) { a in
                     Button {
                         pick(a)
@@ -252,6 +248,19 @@ private struct RecentPhotos: View {
         // From the list's edge, as its rows are, and past it as it scrolls.
         .scrollClipDisabled()
         .task { await load() }
+    }
+
+    private func tile(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 20))
+                Text(title).font(Fonts.caption)
+            }
+            .foregroundStyle(P.ink)
+            .frame(width: Self.side, height: Self.side)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func load() async {
