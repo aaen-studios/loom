@@ -153,8 +153,9 @@ private struct ShopTile: View {
 }
 
 /// A view drawn small: laid out `drawn` points wide, as a chat would draw it, and scaled
-/// down to the width it's given, `height` tall (or as tall as it comes out). It's live,
-/// but its presses do nothing.
+/// down to the width it's given, `height` tall (or as tall as it comes out). One taller
+/// than `height` is made a little smaller still, centred, before the rest is cut. It's
+/// live, but its presses do nothing.
 struct WeftMiniature: View {
     @Environment(Session.self) private var session
     var view: WeftView
@@ -163,8 +164,17 @@ struct WeftMiniature: View {
     @State private var natural: CGFloat = 0
     @State private var width: CGFloat = 0
 
+    /// Its scale: the width it's given over the width it's drawn at, and for one too tall,
+    /// down to 70% of that to fit.
+    private var k: CGFloat {
+        guard width > 0 else { return 0 }
+        let across = width / drawn
+        guard let height, natural > 0, natural * across > height else { return across }
+        return max(height / natural, across * 0.7)
+    }
+
     var body: some View {
-        let k = width > 0 ? width / drawn : 0
+        let k = self.k
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: height ?? natural * k)
@@ -175,6 +185,7 @@ struct WeftMiniature: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
                     .scaleEffect(k, anchor: .topLeading)
+                    .offset(x: max(width - drawn * k, 0) / 2)
             }
             .clipped()
             .allowsHitTesting(false)

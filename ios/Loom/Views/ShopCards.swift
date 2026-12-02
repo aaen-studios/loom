@@ -87,7 +87,7 @@ struct ShopInstallCardView: View {
                     }
                     Text(s.line).font(Fonts.caption).foregroundStyle(P.ink3).lineLimit(2)
                 }
-                if let v = s.preview { ShopCardPreview(view: v) }
+                if let v = s.preview { ShopCardPreview(view: v, drawn: 520) }
                 if !s.canDo.isEmpty { ShopCanDo(lines: s.canDo) }
                 foot(s)
                 if !card.error.isEmpty {
@@ -107,7 +107,7 @@ struct ShopInstallCardView: View {
         switch card.state {
         case "asking":
             HStack(spacing: Tokens.Space.s) {
-                Text("For every agent of yours").font(Fonts.small).foregroundStyle(P.ink3).lineLimit(1)
+                Text("For every agent of yours").font(Fonts.small).foregroundStyle(P.ink3).lineLimit(2)
                 Spacer(minLength: 0)
                 Button("Not now") { answer(false) }.buttonStyle(CardButtonStyle())
                 Button("Install") { answer(true) }.buttonStyle(CardButtonStyle(primary: true))
@@ -163,7 +163,7 @@ struct ShopPublishCardView: View {
                 if !shown.isEmpty {
                     HStack(alignment: .top, spacing: Tokens.Space.s) {
                         ForEach(Array(shown.prefix(2).enumerated()), id: \.offset) { _, v in
-                            ShopCardPreview(view: v, drawn: shown.count > 1 ? 300 : 360)
+                            ShopCardPreview(view: v, drawn: shown.count > 1 ? 380 : 520)
                         }
                     }
                 }
