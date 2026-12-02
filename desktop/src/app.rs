@@ -81,6 +81,10 @@ mod routine_off_view;
 mod routines;
 #[path = "run_failed_view.rs"]
 mod run_failed_view;
+#[path = "shop_card_view.rs"]
+mod shop_card_view;
+#[path = "shop_ui.rs"]
+mod shop_ui;
 #[path = "spools.rs"]
 mod spools;
 #[path = "switcher_ui.rs"]
@@ -417,9 +421,11 @@ enum Screen {
     Appearance,
     ChatPrefs,
     AppPrefs,
-    /// Spools, the integrations catalog: its Find tab, and its Installed tab, which
-    /// has the person's MCP servers and adds one by hand.
+    /// Spools, the integrations catalog: its Find tab, its Shop tab, the component shop
+    /// (shop_ui.rs), and its Installed tab, which has the person's MCP servers and adds
+    /// one by hand.
     Spools,
+    Shop,
     Installed,
     /// Settings › Voice: dictation and speech.
     Voice,
@@ -691,6 +697,8 @@ pub struct Loom {
     list_ui: list_page::ListUi,
     /// Spools' search and the boxes of the form in its pane (spools.rs).
     spools_ui: spools::SpoolsUi,
+    /// The Shop tab's search, Report…'s reason and Publish…'s fields (shop_ui.rs).
+    shop_ui: shop_ui::ShopUi,
     vault_ui: vault_ui::VaultUi,
     /// The update icon's popup: the pointer is on the icon, or on the popup, and when it
     /// last left both, so the popup stays a moment for the pointer to cross the gap.
@@ -1554,6 +1562,7 @@ impl Loom {
         let t3_ui = t3_view::T3Ui::new(window, cx);
         let list_ui = list_page::ListUi::new(window, cx);
         let spools_ui = spools::SpoolsUi::new(window, cx);
+        let shop_ui = shop_ui::ShopUi::new(window, cx);
         let vault_ui = vault_ui::VaultUi::new(window, cx);
         let task_prompt_in = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -2055,6 +2064,7 @@ ACTA_KEY=secret:ACTA_KEY",
             settings_last: Screen::Profile,
             list_ui,
             spools_ui,
+            shop_ui,
             vault_ui,
             update_over: (false, false),
             update_left: None,
@@ -2295,6 +2305,11 @@ ACTA_KEY=secret:ACTA_KEY",
             self.close_find(window, cx);
         } else if self.popup.is_none() && (self.search_peek || !self.model.query.is_empty()) {
             self.end_search(window, cx);
+        } else if self.popup == Some(Screen::Shop) && self.shop_ui.licences {
+            self.shop_ui.licences = false;
+        } else if self.popup == Some(Screen::Shop) && self.model.shop.publish.is_some() {
+            // Publish… closes first, then Settings.
+            self.model.publish_close();
         } else if self.popup.is_some() {
             self.popup = None;
         } else if self.side == Some(Screen::Acta) && self.model.shut_acta_menu() {
@@ -2724,6 +2739,11 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
                 self.model.spools.picked = None;
                 self.mcp_open = None;
+            }
+            Screen::Shop => {
+                for f in self.model.open_shop() {
+                    self.send(f);
+                }
             }
             Screen::ThisDevice => {
                 let f = self.model.device_get();
@@ -3174,6 +3194,11 @@ ACTA_KEY=secret:ACTA_KEY",
         let Some(link) = crate::single::take_link(std::path::Path::new(&data_dir())) else {
             return;
         };
+        // A package's page on loom.rip opens it in Spools' Shop tab.
+        if let Some(name) = crate::single::shop_link(&link) {
+            self.open_shop_package(&name, cx);
+            return;
+        }
         let signed_out = self.here.is_empty()
             && matches!(self.model.conn, None | Some(Conn::SignedOut))
             && !self.local();
@@ -4434,6 +4459,9 @@ ACTA_KEY=secret:ACTA_KEY",
         if settings::page_kind(open) == crate::model::popup::Kind::List {
             self.ready_list_page(open, window, cx);
         }
+        if open == Screen::Shop {
+            self.ready_shop(w - layout::NAV, window, cx);
+        }
         if open == Screen::Spools {
             self.ready_spools(window, cx);
         }
@@ -4523,8 +4551,10 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             let (skills_waiting, notes_waiting) = self.model.waiting();
             for (id, icon, label, screen) in pages {
-                // Spools is lit on either of its tabs.
-                let lit = screen == open || (screen == Screen::Spools && open == Screen::Installed);
+                // Spools is lit on each of its tabs.
+                let lit = screen == open
+                    || (screen == Screen::Spools
+                        && matches!(open, Screen::Shop | Screen::Installed));
                 // What agents propose waits on Skills and About you: how much, beside
                 // their names.
                 let waiting = match screen {
@@ -4626,6 +4656,7 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::ChatPrefs => self.chat_prefs_page(cx),
             Screen::AppPrefs => self.app_prefs_page(cx),
             Screen::Spools => self.spools_page(cx),
+            Screen::Shop => self.shop_page(cx),
             Screen::Installed => self.installed_page(cx),
             Screen::Voice => self.voice_page(cx),
             Screen::AddServer => self.add_server_page(cx),
@@ -25060,6 +25091,12 @@ fn card_view(
         CardBody::SecretAsk { .. } => secret_ask_card(p, card, key, tint, scale, secrets, this),
         CardBody::SecretNew(_) => vault_ui::ask_card(p, card, key, tint, scale, secrets, this),
         CardBody::SpoolConnect { .. } => spool_connect_card(p, card, key, scale, secrets, this),
+        CardBody::ShopInstall(c) => {
+            shop_card_view::install_card(p, c, &card.id, key, tint, scale, this)
+        }
+        CardBody::ShopPublish(c) => {
+            shop_card_view::publish_card(p, c, &card.id, key, tint, scale, this)
+        }
         CardBody::Form { .. } => form_card(p, card, key, tint, show, secrets, this),
         CardBody::Draft(_) => draft_view::card(p, card, key, scale, this),
         CardBody::VoiceSetup(c) => voice_ui::setup_card(p, c, key, tint, scale, secrets, this),
@@ -26951,6 +26988,8 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::VoiceSetup(_)
         | CardBody::RunFailed(_)
         | CardBody::Routine(_)
+        | CardBody::ShopInstall(_)
+        | CardBody::ShopPublish(_)
         | CardBody::Form { .. } => {}
     }
     // A table has columns to fit, and takes the reply's room.
