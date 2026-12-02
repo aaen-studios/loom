@@ -38,9 +38,7 @@ final class Mic: @unchecked Sendable {
         guard format.sampleRate > 0, format.channelCount > 0 else { return false }
         rate = Int(format.sampleRate.rounded())
         channels = Int(format.channelCount)
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-            self?.heard(buffer)
-        }
+        input.installTap(onBus: 0, bufferSize: 2048, format: format, block: tap())
         engine.prepare()
         do {
             try engine.start()
@@ -51,10 +49,24 @@ final class Mic: @unchecked Sendable {
         Mic.on = true
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
-        t.setEventHandler { [weak self] in self?.flush() }
+        t.setEventHandler(handler: tick())
         t.resume()
         timer = t
         return true
+    }
+
+    // A block made in `start()` would be the main actor's, and Swift 6 traps when the
+    // audio engine's realtime thread or the timer's queue runs it: these are made here,
+    // outside the main actor, for those threads.
+
+    /// What the mic's tap runs, on the audio engine's realtime thread, for each buffer.
+    nonisolated func tap() -> AVAudioNodeTapBlock {
+        { @Sendable [weak self] buffer, _ in self?.heard(buffer) }
+    }
+
+    /// What the timer runs, on the mic's queue, every 100 ms.
+    nonisolated func tick() -> @Sendable () -> Void {
+        { @Sendable [weak self] in self?.flush() }
     }
 
     /// Stops recording, once what it heard last has gone to the core. With `keep`, the
@@ -65,7 +77,7 @@ final class Mic: @unchecked Sendable {
         timer = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        queue.sync { flush() }
+        queue.sync(execute: tick())
         if !keep { Mic.release() }
     }
 
