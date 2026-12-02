@@ -102,6 +102,19 @@ impl Scene {
             return;
         }
 
+        // loom: a projected primitive covers the box around its corners as they show, inside
+        // the clip it was projected in, so that's what's culled and ordered against.
+        let clipped_bounds = match primitive.projection() {
+            Some(projection) if projection.is_projected() => {
+                projection.screen_bounds(clipped_bounds)
+            }
+            _ => clipped_bounds,
+        };
+
+        if clipped_bounds.is_empty() {
+            return;
+        }
+
         let order = self
             .layer_stack
             .last()
@@ -263,6 +276,20 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
+        }
+    }
+
+    /// loom: how it's projected onto the window, for the primitives that can be. A path is
+    /// moved on the CPU before it's inserted, and a surface isn't moved.
+    pub fn projection(&self) -> Option<&Projection> {
+        match self {
+            Primitive::Shadow(shadow) => Some(&shadow.projection),
+            Primitive::Quad(quad) => Some(&quad.projection),
+            Primitive::Underline(underline) => Some(&underline.projection),
+            Primitive::MonochromeSprite(sprite) => Some(&sprite.projection),
+            Primitive::SubpixelSprite(sprite) => Some(&sprite.projection),
+            Primitive::PolychromeSprite(sprite) => Some(&sprite.projection),
+            Primitive::Path(_) | Primitive::Surface(_) => None,
         }
     }
 }
@@ -549,6 +576,9 @@ pub struct Quad {
     pub border_color: Hsla,
     pub corner_radii: Corners<ScaledPixels>,
     pub border_widths: Edges<ScaledPixels>,
+    /// loom: how it's projected onto the window. Kept last, as on every primitive, so the
+    /// shaders' structs only gain a field at the end.
+    pub projection: Projection,
 }
 
 impl From<Quad> for Primitive {
@@ -568,6 +598,8 @@ pub struct Underline {
     pub color: Hsla,
     pub thickness: ScaledPixels,
     pub wavy: PaddedBool32,
+    /// loom: how it's projected onto the window.
+    pub projection: Projection,
 }
 
 impl From<Underline> for Primitive {
@@ -591,6 +623,8 @@ pub struct Shadow {
     /// 0 = drop shadow (rendered outside the element), 1 = inset shadow (rendered inside).
     pub inset: u32,
     pub pad: u32, // align to 8 bytes
+    /// loom: how it's projected onto the window.
+    pub projection: Projection,
 }
 
 impl From<Shadow> for Primitive {
@@ -751,6 +785,259 @@ impl Default for TransformationMatrix {
     }
 }
 
+/// loom: a projective transform of the plane, a 3 × 3 matrix stored row by row. It takes
+/// the point (x, y) to `((m0 x + m1 y + m2) / w, (m3 x + m4 y + m5) / w)`, where
+/// `w = m6 x + m7 y + m8`, so besides turning, scaling, skewing and moving what's drawn it
+/// can show it in perspective, turned about an axis in the screen's plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct ProjectiveTransform {
+    /// The matrix, row by row.
+    pub m: [f32; 9],
+}
+
+/// loom: below this a point's `w` is taken to be at or behind the eye, where it has no place
+/// on the screen.
+const MIN_W: f32 = 1e-6;
+
+impl ProjectiveTransform {
+    /// The transform that leaves every point where it is.
+    pub fn identity() -> Self {
+        Self {
+            m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    /// A move by `x` and `y`.
+    pub fn translation(x: f32, y: f32) -> Self {
+        Self {
+            m: [1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0],
+        }
+    }
+
+    /// A scale by `x` and `y` about the origin.
+    pub fn scale(x: f32, y: f32) -> Self {
+        Self {
+            m: [x, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    /// A turn by `angle` about the origin, clockwise on the screen, as CSS's `rotate`.
+    pub fn rotation(angle: Radians) -> Self {
+        let (sin, cos) = angle.0.sin_cos();
+        Self {
+            m: [cos, -sin, 0.0, sin, cos, 0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    /// The plane's part of a 3D transform, a 4 × 4 matrix row by row acting on column
+    /// vectors, as CSS's `matrix3d` (transposed): what it does to points with `z = 0`, seen
+    /// along the z axis. Its perspective, if any, is in its last row.
+    pub fn from_3d(m: [[f32; 4]; 4]) -> Self {
+        Self {
+            m: [
+                m[0][0], m[0][1], m[0][3], m[1][0], m[1][1], m[1][3], m[3][0], m[3][1], m[3][3],
+            ],
+        }
+    }
+
+    /// The same transform for a window drawn at `scale_factor` device pixels to the point.
+    pub fn scaled(&self, scale_factor: f32) -> Self {
+        let m = self.m;
+        Self {
+            m: [
+                m[0],
+                m[1],
+                m[2] * scale_factor,
+                m[3],
+                m[4],
+                m[5] * scale_factor,
+                m[6] / scale_factor,
+                m[7] / scale_factor,
+                m[8],
+            ],
+        }
+    }
+
+    /// Whether it leaves every point where it is.
+    pub fn is_identity(&self) -> bool {
+        *self == Self::identity()
+    }
+
+    /// Whether it only moves points, keeping their size and the way they face.
+    pub fn is_translation(&self) -> bool {
+        let m = self.m;
+        m[0] == 1.0
+            && m[1] == 0.0
+            && m[3] == 0.0
+            && m[4] == 1.0
+            && m[6] == 0.0
+            && m[7] == 0.0
+            && m[8] == 1.0
+    }
+
+    /// The transform that applies `other` and then this one.
+    pub fn compose(&self, other: &Self) -> Self {
+        let (a, b) = (&self.m, &other.m);
+        let mut m = [0.0; 9];
+        for row in 0..3 {
+            for col in 0..3 {
+                m[row * 3 + col] =
+                    a[row * 3] * b[col] + a[row * 3 + 1] * b[3 + col] + a[row * 3 + 2] * b[6 + col];
+            }
+        }
+        Self { m }
+    }
+
+    /// The transform that undoes this one, or none when it flattens the plane to a line.
+    pub fn inverse(&self) -> Option<Self> {
+        let m = self.m;
+        let c0 = m[4] * m[8] - m[5] * m[7];
+        let c1 = m[5] * m[6] - m[3] * m[8];
+        let c2 = m[3] * m[7] - m[4] * m[6];
+        let det = m[0] * c0 + m[1] * c1 + m[2] * c2;
+        if !det.is_finite() || det.abs() <= f32::EPSILON * f32::EPSILON {
+            return None;
+        }
+        let k = 1.0 / det;
+        Some(Self {
+            m: [
+                c0 * k,
+                (m[2] * m[7] - m[1] * m[8]) * k,
+                (m[1] * m[5] - m[2] * m[4]) * k,
+                c1 * k,
+                (m[0] * m[8] - m[2] * m[6]) * k,
+                (m[2] * m[3] - m[0] * m[5]) * k,
+                c2 * k,
+                (m[1] * m[6] - m[0] * m[7]) * k,
+                (m[0] * m[4] - m[1] * m[3]) * k,
+            ],
+        })
+    }
+
+    /// Where it takes the point (`x`, `y`), or none for a point it puts at or behind the eye.
+    pub fn apply_xy(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let m = self.m;
+        let w = m[6] * x + m[7] * y + m[8];
+        if w <= MIN_W {
+            return None;
+        }
+        Some((
+            (m[0] * x + m[1] * y + m[2]) / w,
+            (m[3] * x + m[4] * y + m[5]) / w,
+        ))
+    }
+
+    /// Where it takes `point`, or none for a point it puts at or behind the eye.
+    pub fn apply(&self, point: Point<Pixels>) -> Option<Point<Pixels>> {
+        let (x, y) = self.apply_xy(point.x.0, point.y.0)?;
+        Some(Point::new(Pixels(x), Pixels(y)))
+    }
+
+    /// The smallest rectangle holding the rectangle from (`x0`, `y0`) to (`x1`, `y1`) once
+    /// transformed, as its two corners, or none when part of it goes at or behind the eye.
+    fn transform_corners(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<[f32; 4]> {
+        let mut out = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+            let (x, y) = self.apply_xy(x, y)?;
+            out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+        }
+        Some(out)
+    }
+
+    /// The smallest rectangle holding `bounds` once transformed, or none when part of it goes
+    /// at or behind the eye.
+    pub fn transform_bounds(&self, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let (o, s) = (bounds.origin, bounds.size);
+        let [x0, y0, x1, y1] =
+            self.transform_corners(o.x.0, o.y.0, o.x.0 + s.width.0, o.y.0 + s.height.0)?;
+        Some(Bounds::from_corners(
+            Point::new(Pixels(x0), Pixels(y0)),
+            Point::new(Pixels(x1), Pixels(y1)),
+        ))
+    }
+
+    /// [`Self::transform_bounds`] in scaled pixels.
+    pub fn transform_scaled_bounds(
+        &self,
+        bounds: Bounds<ScaledPixels>,
+    ) -> Option<Bounds<ScaledPixels>> {
+        let (o, s) = (bounds.origin, bounds.size);
+        let [x0, y0, x1, y1] =
+            self.transform_corners(o.x.0, o.y.0, o.x.0 + s.width.0, o.y.0 + s.height.0)?;
+        Some(Bounds::from_corners(
+            Point::new(ScaledPixels(x0), ScaledPixels(y0)),
+            Point::new(ScaledPixels(x1), ScaledPixels(y1)),
+        ))
+    }
+}
+
+impl Default for ProjectiveTransform {
+    fn default() -> Self {
+        Self::identity()
+    }
+}
+
+/// loom: how a primitive is projected onto the window. Its own bounds, content mask and
+/// corners are in its own plane; `transform` takes that plane to the window, in scaled
+/// pixels, and `clip` is what clips it there, as the content mask did where the transform
+/// was pushed. A primitive that isn't projected (`projected` is 0) is drawn as GPUI draws it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct Projection {
+    /// From the primitive's plane to the window, in scaled pixels.
+    pub transform: ProjectiveTransform,
+    /// 1 when it's projected, 0 when it's drawn as GPUI draws it.
+    pub projected: u32,
+    /// Aligns `clip` to 8 bytes.
+    pub pad: [u32; 2],
+    /// What clips it on the window, in scaled pixels.
+    pub clip: Bounds<ScaledPixels>,
+}
+
+impl Default for Projection {
+    fn default() -> Self {
+        Self {
+            transform: ProjectiveTransform::identity(),
+            projected: 0,
+            pad: [0; 2],
+            clip: Bounds::default(),
+        }
+    }
+}
+
+impl Projection {
+    /// A primitive projected by `transform` and clipped to `clip` on the window.
+    pub fn new(transform: ProjectiveTransform, clip: Bounds<ScaledPixels>) -> Self {
+        Self {
+            transform,
+            projected: 1,
+            pad: [0; 2],
+            clip,
+        }
+    }
+
+    /// Whether it's projected at all.
+    pub fn is_projected(&self) -> bool {
+        self.projected != 0
+    }
+
+    /// Where `bounds`, in the primitive's own plane, show on the window: the box around
+    /// its corners, a pixel larger each way for the edges' smoothing, inside `clip`. Bounds
+    /// part of which goes behind the eye may show anywhere in `clip`.
+    pub fn screen_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        match self.transform.transform_scaled_bounds(bounds) {
+            Some(shown) => shown.dilate(ScaledPixels(1.0)).intersect(&self.clip),
+            None => self.clip,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug)]
 #[repr(C)]
 #[expect(missing_docs)]
@@ -762,6 +1049,8 @@ pub struct MonochromeSprite {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+    /// loom: how it's projected onto the window, after `transformation` moves it.
+    pub projection: Projection,
 }
 
 impl From<MonochromeSprite> for Primitive {
@@ -781,6 +1070,8 @@ pub struct SubpixelSprite {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+    /// loom: how it's projected onto the window, after `transformation` moves it.
+    pub projection: Projection,
 }
 
 impl From<SubpixelSprite> for Primitive {
@@ -805,6 +1096,8 @@ pub struct PolychromeSprite {
     /// and `corner_radii` are the image's own rectangle before it's moved. Kept last so the
     /// shaders' structs only gain a field at the end.
     pub transformation: TransformationMatrix,
+    /// loom: how it's projected onto the window, after `transformation` moves it.
+    pub projection: Projection,
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -969,6 +1262,37 @@ where
     #[expect(missing_docs)]
     pub fn clipped_bounds(&self) -> Bounds<T> {
         self.bounds.intersect(&self.content_mask.bounds)
+    }
+}
+
+impl Path<ScaledPixels> {
+    /// loom: the path moved by `projection` on the CPU, before it's rasterised. Its content
+    /// mask becomes the box the mask shows as, inside the projection's clip. False when part
+    /// of it goes at or behind the eye, and then it isn't drawn.
+    pub fn project(&mut self, projection: &Projection) -> bool {
+        let transform = &projection.transform;
+        let mut min = (f32::INFINITY, f32::INFINITY);
+        let mut max = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for vertex in &mut self.vertices {
+            let at = vertex.xy_position;
+            let Some((x, y)) = transform.apply_xy(at.x.0, at.y.0) else {
+                return false;
+            };
+            vertex.xy_position = point(ScaledPixels(x), ScaledPixels(y));
+            min = (min.0.min(x), min.1.min(y));
+            max = (max.0.max(x), max.1.max(y));
+        }
+        if !self.vertices.is_empty() {
+            self.bounds = Bounds::from_corners(
+                point(ScaledPixels(min.0), ScaledPixels(min.1)),
+                point(ScaledPixels(max.0), ScaledPixels(max.1)),
+            );
+        }
+        let mask = transform
+            .transform_scaled_bounds(self.content_mask.bounds)
+            .map_or(projection.clip, |shown| shown.intersect(&projection.clip));
+        self.content_mask = ContentMask { bounds: mask };
+        true
     }
 }
 

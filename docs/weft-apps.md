@@ -63,9 +63,8 @@ Contents:
 ### 3D
 
 - `rotate-x-N`, `rotate-y-N` (and negative, and `[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px), `backface-hidden`. A `perspective-…` on a box applies to its children that turn in 3D, as CSS's does. IR: `tf` gains `rx`, `ry` (degrees), `tz` (pixels) and `persp` (pixels, 0 for none), and `backface: false`.
-- **Boxes** turn in 3D on all three apps: the web by CSS, the iPhone with `rotation3DEffect`, the desktop through a transform its renderer applies to everything a box paints (below).
+- **Boxes** turn in 3D on all three apps: the web by CSS, the iPhone with `rotation3DEffect`, the desktop through a transform its renderer applies to everything a box paints.
 - **Inside a drawing** groups nest in 3D (as `transform-style: preserve-3d`): each `push` composes a 4 × 4 matrix and the apps project every point with the drawing's perspective, culling a path that faces away when `backface-hidden`. That's how a cube turns.
-- **The desktop.** GPUI turns, scales and skews only what a view paints itself today. The vendored GPUI gains a transform on every primitive (quads, shadows, paths, text and images), a 3 × 3 projective matrix, pushed for what a box paints and its children, as the loom patch already does for images ([desktop/vendor/README.md](../desktop/vendor/README.md)). Presses land where the box was before it turned.
 
 ### Reduced motion and off screen
 

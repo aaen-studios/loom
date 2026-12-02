@@ -180,6 +180,8 @@ pub struct Ui {
     started: HashMap<String, Instant>,
     /// Whether the pointer is on each node whose hover moves or eases, and since when.
     hovered: HashMap<String, (bool, Instant)>,
+    /// Whether each node whose press moves it is held down, and since when.
+    pressed: HashMap<String, (bool, Instant)>,
     /// What each field's tree said last, as words, so a change from the instance shows.
     seen: HashMap<String, String>,
     /// What each field sent its logic last, and when, so an older value coming back
@@ -250,7 +252,7 @@ impl WeftView {
 }
 
 /// What the nodes inside one take from it: the text's colour and size, the form
-/// they're in and the group whose hover they follow.
+/// they're in, the group whose hover they follow and the perspective they turn in.
 #[derive(Clone)]
 struct Ctx {
     fg: Hsla,
@@ -259,6 +261,25 @@ struct Ctx {
     size: f32,
     form: Option<Arc<Form>>,
     group: Option<SharedString>,
+    /// The perspective of the box it's in, for a node that turns in 3D, as CSS's
+    /// `perspective` gives a box's children and not those further in.
+    persp: Option<Persp>,
+}
+
+/// The perspective a box gives what turns inside it: how far the eye is, in pixels,
+/// and where the box is, noted as it's drawn, the eye being over its middle.
+#[derive(Clone)]
+struct Persp {
+    d: f32,
+    at: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// What of a node's pointer states is followed here rather than by GPUI's own, for a
+/// transition or a transform GPUI's styles can't take.
+#[derive(Clone, Copy, Default)]
+struct Follows {
+    hover: bool,
+    press: bool,
 }
 
 /// How a node looks now: its style, what waits on the pointer, and what it and the
@@ -268,8 +289,7 @@ struct Look {
     states: Vec<(&'static str, Style)>,
     outer: Ctx,
     inner: Ctx,
-    /// Whether its hover is followed here, for a transition or a move, not by GPUI's.
-    follow: bool,
+    follow: Follows,
 }
 
 /// What drawing one view needs.
@@ -330,6 +350,7 @@ impl RenderOnce for WeftView {
             size: 14.0 * self.scale,
             form: None,
             group: None,
+            persp: None,
         };
         let root = d.node(&self.view.tree, &ctx, window, cx);
         if d.moving.get() {
@@ -761,6 +782,10 @@ impl Draw {
             size,
             form: ctx.form.clone(),
             group: ctx.group.clone(),
+            persp: base.tf.filter(|t| t.persp > 0.0).map(|t| Persp {
+                d: t.persp,
+                at: Rc::new(Cell::new(None)),
+            }),
         };
         if base.group == Some(true) {
             inner.group = Some(format!("weft-g-{}-{}", self.key, n.id).into());
@@ -778,8 +803,9 @@ impl Draw {
     }
 
     /// What moves a node now, worked into its style as it shows this frame: its
-    /// entrance, its animation, and its hover when that eases (`tr`) or moves it. Says
-    /// whether its hover is followed here, which takes it out of `states`.
+    /// entrance, its animation, its hover when that eases (`tr`) or moves it, and its
+    /// press when that moves it. Says which of those are followed here, which takes
+    /// them out of `states`.
     #[inline(never)]
     fn motion(
         &self,
@@ -788,17 +814,35 @@ impl Draw {
         states: &mut Vec<(&'static str, Style)>,
         fg: Hsla,
         cx: &mut App,
-    ) -> bool {
-        let hover = states.iter().position(|(s, _)| *s == "hover");
-        let follow = hover.is_some_and(|i| base.tr.is_some() || states[i].1.tf.is_some());
-        if base.anim.is_none() && base.enter.is_none() && !follow {
-            return false;
+    ) -> Follows {
+        let state = |states: &[(&'static str, Style)], name: &str| {
+            states.iter().position(|(s, _)| *s == name)
+        };
+        // GPUI's pressed style can't move a node, so one that does is followed here,
+        // and its hover with it, so the press is put over the hover as GPUI would.
+        let press = state(states, "pressed").is_some_and(|i| states[i].1.tf.is_some());
+        let follow = Follows {
+            hover: state(states, "hover")
+                .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
+            press,
+        };
+        if base.anim.is_none() && base.enter.is_none() && !follow.hover && !follow.press {
+            return follow;
         }
         let now = Instant::now();
         let still = cx.reduce_motion();
-        if let Some(i) = hover.filter(|_| follow) {
+        for (name, on) in [("hover", follow.hover), ("pressed", follow.press)] {
+            let Some(i) = state(states, name).filter(|_| on) else {
+                continue;
+            };
             let (_, st) = states.remove(i);
-            let (on, since) = match self.ui.read(cx).hovered.get(&n.id) {
+            let ui = self.ui.read(cx);
+            let seen = if name == "hover" {
+                ui.hovered.get(&n.id)
+            } else {
+                ui.pressed.get(&n.id)
+            };
+            let (on, since) = match seen {
                 Some((on, t)) => (*on, Some(*t)),
                 None => (false, None),
             };
@@ -1001,10 +1045,11 @@ impl Draw {
             base,
             states,
             outer,
+            inner,
             follow,
-            ..
         } = *l;
-        self.finish(d, n, &base, states, &outer, follow)
+        let el = self.finish(d, n, &base, states, &outer, follow);
+        self.moved(el, &base, outer.persp, inner.persp)
     }
 
     /// Nodes, drawn, in order.
@@ -1223,7 +1268,6 @@ impl Draw {
             return div().into_any_element();
         };
         let (ops, vb, fill, t, fg) = (ops.clone(), *vb, *fill, self.t, l.inner.fg);
-        let tf = l.base.tf;
         // Where a canvas's pictures are, each of the person's files that's here.
         let paths: HashMap<String, String> = ops
             .iter()
@@ -1232,11 +1276,11 @@ impl Draw {
                 _ => None,
             })
             .collect();
+        // Its transform turns it with the node it's in (`Moved`).
         let picture = canvas(
             |_, _, _| (),
             move |b, _, window, cx| {
-                let m = tf.and_then(|tf| turned(&tf, b));
-                paint::drawing(&ops, vb, fill, m, b, t, fg, &paths, window, cx)
+                paint::drawing(&ops, vb, fill, None, b, t, fg, &paths, window, cx)
             },
         )
         .size_full();
@@ -1353,6 +1397,8 @@ impl Draw {
         let ctx = Ctx {
             fg,
             size: cell.s.size.map(|s| s * self.scale).unwrap_or(inner.size),
+            // A table's perspective is its cells', not what's inside them.
+            persp: None,
             ..inner.clone()
         };
         let kids = self.children(&cell.c, &ctx, window, cx);
@@ -1519,7 +1565,6 @@ impl Draw {
             .unwrap_or(self.t.tint);
         let (value, width, track) = (*value, *width * self.scale, self.t.p.raised_2);
         let s = ring_size * self.scale;
-        let tf = l.base.tf;
         let middle = div()
             .absolute()
             .inset_0()
@@ -1535,12 +1580,10 @@ impl Draw {
             .w(px(s))
             .h(px(s))
             .child(
+                // Its transform turns it with the node it's in (`Moved`).
                 canvas(
                     |_, _, _| (),
-                    move |b, _, window, _| {
-                        let m = tf.and_then(|tf| turned(&tf, b));
-                        paint::ring(b, value, width, track, c, m, window)
-                    },
+                    move |b, _, window, _| paint::ring(b, value, width, track, c, None, window),
                 )
                 .size_full(),
             )
@@ -2675,7 +2718,7 @@ impl Draw {
         base: &Style,
         states: Vec<(&'static str, Style)>,
         ctx: &Ctx,
-        follow: bool,
+        follow: Follows,
     ) -> AnyElement {
         let (t, scale, fg) = (self.t, self.scale, ctx.fg);
         let mut d = d;
@@ -2707,12 +2750,17 @@ impl Draw {
             .as_deref()
             .filter(|o| o.starts_with("scroll"))
             .map(str::to_string);
-        if n.press.is_none() && n.tip.is_none() && pressed.is_none() && scroll.is_none() && !follow
+        if n.press.is_none()
+            && n.tip.is_none()
+            && pressed.is_none()
+            && scroll.is_none()
+            && !follow.hover
+            && !follow.press
         {
-            return self.moved(d.into_any_element(), base);
+            return d.into_any_element();
         }
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
-        if follow {
+        if follow.hover {
             let (ui, id) = (self.ui.clone(), n.id.clone());
             s = s.on_hover(move |inside: &bool, _, cx| {
                 let (on, id) = (*inside, id.clone());
@@ -2721,6 +2769,39 @@ impl Draw {
                     cx.notify();
                 });
             });
+        }
+        if follow.press {
+            // Held from a press on it until the button comes up, on it or anywhere else,
+            // or, should that be missed (the window left mid-press), until the pointer
+            // moves over it with the button up.
+            let let_go = |ui: Entity<Ui>, id: String| {
+                move |cx: &mut App| {
+                    ui.update(cx, |u, cx| {
+                        if u.pressed.get(&id).is_some_and(|(was, _)| *was) {
+                            u.pressed.insert(id.clone(), (false, Instant::now()));
+                            cx.notify();
+                        }
+                    });
+                }
+            };
+            let up = let_go(self.ui.clone(), n.id.clone());
+            let up_out = let_go(self.ui.clone(), n.id.clone());
+            let moved = let_go(self.ui.clone(), n.id.clone());
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            s = s
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    ui.update(cx, |u, cx| {
+                        u.pressed.insert(id.clone(), (true, Instant::now()));
+                        cx.notify();
+                    });
+                })
+                .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
+                .on_mouse_move(move |e, _, cx| {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        moved(cx);
+                    }
+                });
         }
         if let Some(st) = pressed {
             s = s.active(move |mut r| {
@@ -2782,20 +2863,31 @@ impl Draw {
                 }
             });
         }
-        self.moved(s.into_any_element(), base)
+        s.into_any_element()
     }
 
-    /// The node moved by its transform's `tx` and `ty`, where it has any.
-    fn moved(&self, el: AnyElement, base: &Style) -> AnyElement {
-        match base.tf {
-            Some(tf) if tf.tx != [0.0, 0.0] || tf.ty != [0.0, 0.0] => Moved {
-                child: el,
-                tf,
-                scale: self.scale,
-            }
-            .into_any_element(),
-            _ => el,
+    /// The node where its transform puts it, in the perspective of the box it's in
+    /// (`seen`), noting where it is when it gives a perspective of its own (`gives`).
+    fn moved(
+        &self,
+        el: AnyElement,
+        base: &Style,
+        seen: Option<Persp>,
+        gives: Option<Persp>,
+    ) -> AnyElement {
+        let tf = base.tf.unwrap_or_default();
+        let moves = tf.tx != [0.0, 0.0] || tf.ty != [0.0, 0.0] || !tf.moves_only();
+        if !moves && gives.is_none() {
+            return el;
         }
+        Moved {
+            child: el,
+            tf,
+            scale: self.scale,
+            seen,
+            gives,
+        }
+        .into_any_element()
     }
 }
 
@@ -2828,23 +2920,49 @@ fn solid(h: Hsla) -> Color {
     Color::Rgba(byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a))
 }
 
-/// A transform's turn, scale and skew in `b`, as a matrix, for what a view paints.
-fn turned(tf: &Tf, b: Bounds<Pixels>) -> Option<[f32; 6]> {
-    tf.matrix(
-        b.origin.x.f(),
-        b.origin.y.f(),
-        b.size.width.f(),
-        b.size.height.f(),
-    )
-}
-
-/// A node painted where its transform moves it and laid out where it was, as CSS's
-/// `translate` does: what's around it doesn't move, and the pointer finds it where it
-/// shows.
+/// A node drawn where its transform puts it and laid out where it was, as CSS's
+/// `transform` does: what's around it doesn't move, and the pointer finds it where it
+/// shows. It's moved by `tx` and `ty` as an element offset, and turned, scaled, skewed
+/// and turned in 3D on the GPU, everything it draws with it (GPUI's `with_transform`).
 struct Moved {
     child: AnyElement,
     tf: Tf,
     scale: f32,
+    /// The perspective of the box it's in.
+    seen: Option<Persp>,
+    /// The perspective it gives what's inside it, where it notes its box.
+    gives: Option<Persp>,
+}
+
+/// How a node is turned this frame.
+enum Turn {
+    Flat,
+    By(ProjectiveTransform),
+    /// Facing away with its back hidden: not drawn.
+    Away,
+}
+
+impl Moved {
+    /// How it turns in `b`, its box once moved.
+    fn turn(&self, b: Bounds<Pixels>) -> Turn {
+        let persp = self.seen.as_ref().and_then(|p| {
+            let c = p.at.get()?.center();
+            Some((p.d, [c.x.f(), c.y.f()]))
+        });
+        let at = [
+            b.origin.x.f(),
+            b.origin.y.f(),
+            b.size.width.f(),
+            b.size.height.f(),
+        ];
+        match self.tf.matrix3d(at, self.scale, persp) {
+            None => Turn::Flat,
+            Some(m) if !self.tf.backface && self.tf.faces_away(&m) => Turn::Away,
+            Some(m) => Turn::By(ProjectiveTransform {
+                m: super::plane_of(&m),
+            }),
+        }
+    }
 }
 
 impl IntoElement for Moved {
@@ -2857,7 +2975,7 @@ impl IntoElement for Moved {
 
 impl Element for Moved {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Turn;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -2885,13 +3003,23 @@ impl Element for Moved {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Turn {
         let (x, y) = self
             .tf
             .offset(bounds.size.width.f(), bounds.size.height.f(), self.scale);
-        window.with_element_offset(point(px(x), px(y)), |window| {
-            self.child.prepaint(window, cx)
+        let moved = point(px(x), px(y));
+        if let Some(gives) = &self.gives {
+            gives.at.set(Some(bounds + moved));
+        }
+        let turn = self.turn(bounds + moved);
+        if matches!(turn, Turn::Away) {
+            return turn;
+        }
+        window.with_element_offset(moved, |window| match &turn {
+            Turn::By(m) => window.with_transform(*m, |window| self.child.prepaint(window, cx)),
+            _ => self.child.prepaint(window, cx),
         });
+        turn
     }
 
     fn paint(
@@ -2900,11 +3028,15 @@ impl Element for Moved {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        turn: &mut Turn,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.paint(window, cx);
+        match turn {
+            Turn::Away => {}
+            Turn::By(m) => window.with_transform(*m, |window| self.child.paint(window, cx)),
+            Turn::Flat => self.child.paint(window, cx),
+        }
     }
 }
 

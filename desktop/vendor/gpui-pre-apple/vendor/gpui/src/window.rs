@@ -26,6 +26,8 @@ use crate::{
     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
+// loom: how primitives drawn inside a transform are projected.
+use crate::{Projection, ProjectiveTransform};
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
@@ -886,6 +888,39 @@ impl Hitbox {
     }
 }
 
+/// loom: how far the content mask reaches each way from the window's origin when a transform
+/// is pushed, in logical pixels: everything, in practice.
+const UNBOUNDED_MASK: f32 = 1.0e6;
+
+/// loom: a transform being drawn inside, from [`Window::with_transform`].
+#[derive(Copy, Clone, Debug)]
+struct ActiveTransform {
+    /// From the window's logical pixels as elements inside lay out and paint to where
+    /// they show, every transform outside it included.
+    matrix: ProjectiveTransform,
+    /// What clips them where they show, in logical pixels: the content mask where the
+    /// outermost transform was pushed, and those between.
+    clip: Bounds<Pixels>,
+}
+
+/// loom: how a pointer finds a hitbox inserted inside a transform: taken back through
+/// `inverse` to where the hitbox was laid out, once it's inside `clip` on the window.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct HitboxTransform {
+    inverse: ProjectiveTransform,
+    clip: Bounds<Pixels>,
+}
+
+impl HitboxTransform {
+    /// Where `position` on the window is in the hitbox's own plane, if it's inside the clip.
+    fn local(&self, position: Point<Pixels>) -> Option<Point<Pixels>> {
+        if !self.clip.contains(&position) {
+            return None;
+        }
+        self.inverse.apply(position)
+    }
+}
+
 /// How the hitbox affects mouse behavior.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum HitboxBehavior {
@@ -1047,6 +1082,8 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
+    /// loom: how the pointer finds each hitbox inserted inside a transform.
+    pub(crate) hitbox_transforms: FxHashMap<HitboxId, HitboxTransform>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
@@ -1103,6 +1140,7 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
+            hitbox_transforms: FxHashMap::default(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
@@ -1133,6 +1171,7 @@ impl Frame {
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.hitboxes.clear();
+        self.hitbox_transforms.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
@@ -1171,6 +1210,15 @@ impl Frame {
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            // loom: a hitbox inserted inside a transform is found where it shows, by taking
+            // the pointer back to where it was laid out.
+            let position = match self.hitbox_transforms.get(&hitbox.id) {
+                None => position,
+                Some(transform) => match transform.local(position) {
+                    Some(local) => local,
+                    None => continue,
+                },
+            };
             if bounds.contains(&position) {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
@@ -1244,6 +1292,8 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// loom: the transforms what's drawn now is inside, innermost last.
+    transform_stack: Vec<ActiveTransform>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2372,6 +2422,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            transform_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -3521,6 +3572,7 @@ impl Window {
                 .opacity(self.element_opacity()),
             thickness: self.snap_stroke(style.thickness),
             wavy: style.wavy.into(),
+            projection: self.projection(),
         }
     }
 
@@ -4245,11 +4297,19 @@ impl Window {
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-        self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .cloned(),
-        );
+        let reused =
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
+        // loom: with how the pointer finds those inserted inside a transform.
+        if !self.rendered_frame.hitbox_transforms.is_empty() {
+            for hitbox in reused {
+                if let Some(transform) = self.rendered_frame.hitbox_transforms.get(&hitbox.id) {
+                    self.next_frame
+                        .hitbox_transforms
+                        .insert(hitbox.id, *transform);
+                }
+            }
+        }
+        self.next_frame.hitboxes.extend(reused.iter().cloned());
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -4442,6 +4502,87 @@ impl Window {
             result
         } else {
             f(self)
+        }
+    }
+
+    /// loom: draws what `f` draws moved by `transform`, a projective transform of the window's
+    /// logical pixels, after any transform this is inside. Push it in prepaint and in paint, as
+    /// a content mask is: hitboxes inserted inside are found by the pointer where they show,
+    /// and mouse events reach listeners added inside with their position taken back to where
+    /// the elements were laid out. Layout and element offsets aren't changed by it, as CSS's
+    /// `transform` doesn't change layout.
+    ///
+    /// Inside, the content mask starts out unbounded and works in the elements' own plane, and
+    /// the mask outside clips what's drawn where it shows. Text drawn turned, scaled or in
+    /// perspective is smoothed in grey rather than by subpixel. Deferred draws and surfaces
+    /// inside aren't moved.
+    pub fn with_transform<R>(
+        &mut self,
+        transform: ProjectiveTransform,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        if transform.is_identity() {
+            return f(self);
+        }
+        let mask = self.content_mask().bounds;
+        let (outer, clip) = match self.transform_stack.last() {
+            Some(active) => (
+                active.matrix,
+                // The mask between this transform and the one outside, as the box it shows
+                // as: exact where the outer one doesn't turn it.
+                active
+                    .matrix
+                    .transform_bounds(mask)
+                    .map_or(active.clip, |shown| shown.intersect(&active.clip)),
+            ),
+            None => (ProjectiveTransform::identity(), mask),
+        };
+        self.transform_stack.push(ActiveTransform {
+            matrix: outer.compose(&transform),
+            clip,
+        });
+        self.content_mask_stack.push(ContentMask {
+            bounds: Bounds::from_corners(
+                point(px(-UNBOUNDED_MASK), px(-UNBOUNDED_MASK)),
+                point(px(UNBOUNDED_MASK), px(UNBOUNDED_MASK)),
+            ),
+        });
+        let result = f(self);
+        self.content_mask_stack.pop();
+        self.transform_stack.pop();
+        result
+    }
+
+    /// loom: the transform what's drawn now is inside, from the window's logical pixels as
+    /// laid out to where they show, if any.
+    pub fn transform(&self) -> Option<ProjectiveTransform> {
+        self.transform_stack.last().map(|active| active.matrix)
+    }
+
+    /// loom: how a primitive drawn now is projected onto the window.
+    fn projection(&self) -> Projection {
+        match self.transform_stack.last() {
+            None => Projection::default(),
+            Some(active) => {
+                let scale_factor = self.scale_factor();
+                Projection::new(
+                    active.matrix.scaled(scale_factor),
+                    self.cover_bounds(active.clip),
+                )
+            }
+        }
+    }
+
+    /// loom: where `bounds`, laid out inside the transforms drawn in now, show on the window,
+    /// as the box around them inside the transforms' clip.
+    fn shown_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        match self.transform_stack.last() {
+            None => bounds,
+            Some(active) => active
+                .matrix
+                .transform_bounds(bounds)
+                .map_or(active.clip, |shown| shown.intersect(&active.clip)),
         }
     }
 
@@ -4804,6 +4945,12 @@ impl Window {
 
         let content_mask = self.content_mask();
         let clipped_bounds = bounds.intersect(&content_mask.bounds);
+        // loom: where it shows, inside a transform.
+        let clipped_bounds = if clipped_bounds.is_empty() {
+            clipped_bounds
+        } else {
+            self.shown_bounds(clipped_bounds)
+        };
         if !clipped_bounds.is_empty() {
             self.next_frame
                 .scene
@@ -4853,6 +5000,7 @@ impl Window {
                 element_corner_radii,
                 inset: 0,
                 pad: 0,
+                projection: self.projection(),
             });
         }
     }
@@ -4898,6 +5046,7 @@ impl Window {
                 element_corner_radii,
                 inset: 1,
                 pad: 0,
+                projection: self.projection(),
             });
         }
     }
@@ -4965,9 +5114,12 @@ impl Window {
             corner_radii: quad.corner_radii.scale(self.scale_factor()),
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
+            projection: self.projection(),
         };
 
-        if !quad.background.is_transparent() {
+        // loom: a projected quad isn't split, since its strips' masks would cut off the
+        // smoothing outside its edges.
+        if !quad.background.is_transparent() || quad.projection.is_projected() {
             self.next_frame.scene.insert_primitive(quad);
             return;
         }
@@ -5030,9 +5182,13 @@ impl Window {
         path.content_mask = content_mask;
         let color: Background = color.into();
         path.color = color.opacity(opacity);
-        self.next_frame
-            .scene
-            .insert_primitive(path.scale(scale_factor));
+        let mut path = path.scale(scale_factor);
+        // loom: inside a transform its points are moved before it's rasterised.
+        let projection = self.projection();
+        if projection.is_projected() && !path.project(&projection) {
+            return;
+        }
+        self.next_frame.scene.insert_primitive(path);
     }
 
     /// Paint an underline into the scene for the next frame at the current z-index.
@@ -5076,6 +5232,7 @@ impl Window {
             thickness: self.snap_stroke(style.thickness),
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
+            projection: self.projection(),
         });
     }
 
@@ -5112,7 +5269,10 @@ impl Window {
             (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
         );
         let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
-        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        // loom: text turned, scaled or seen in perspective is smoothed in grey, since its
+        // pixels' red, green and blue stripes no longer lie across it.
+        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size)
+            && self.transform().is_none_or(|t| t.is_translation());
         let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
             font_id,
@@ -5149,6 +5309,7 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: TransformationMatrix::unit(),
+                    projection: self.projection(),
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -5159,6 +5320,7 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: TransformationMatrix::unit(),
+                    projection: self.projection(),
                 });
             }
         }
@@ -5243,6 +5405,7 @@ impl Window {
                 opacity,
                 // loom: drawn where it is.
                 transformation: TransformationMatrix::unit(),
+                projection: self.projection(),
             });
         }
         Ok(())
@@ -5308,6 +5471,7 @@ impl Window {
             color: color.opacity(element_opacity),
             tile,
             transformation,
+            projection: self.projection(),
         });
 
         Ok(())
@@ -5446,6 +5610,7 @@ impl Window {
             opacity,
             // loom: where it's moved to.
             transformation,
+            projection: self.projection(),
         });
         Ok(())
     }
@@ -5606,6 +5771,21 @@ impl Window {
             content_mask,
             behavior,
         };
+        // loom: inside a transform, the pointer finds it where it shows. One turned edge on,
+        // with nothing to undo, can't be found.
+        if let Some(active) = self.transform_stack.last() {
+            let transform = match active.matrix.inverse() {
+                Some(inverse) => HitboxTransform {
+                    inverse,
+                    clip: active.clip,
+                },
+                None => HitboxTransform {
+                    inverse: ProjectiveTransform::identity(),
+                    clip: Bounds::default(),
+                },
+            };
+            self.next_frame.hitbox_transforms.insert(id, transform);
+        }
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
     }
@@ -5759,10 +5939,16 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        // loom: added inside a transform, it hears the pointer where the elements it's for
+        // were laid out.
+        let inverse = self.transform().and_then(|t| t.inverse());
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
-                if let Some(event) = event.downcast_ref() {
-                    listener(event, phase, window, cx)
+                if let Some(event) = event.downcast_ref::<Event>() {
+                    let local = inverse.and_then(|inverse| {
+                        event.with_position(&|p| inverse.apply(p).unwrap_or(p))
+                    });
+                    listener(local.as_ref().unwrap_or(event), phase, window, cx)
                 }
             },
         )));

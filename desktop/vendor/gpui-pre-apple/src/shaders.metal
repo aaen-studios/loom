@@ -36,6 +36,17 @@ float4 over(float4 below, float4 above);
 float radians(float degrees);
 float4 fill_color(Background background, float2 position, Bounds_ScaledPixels bounds,
   float4 solid_color, float4 color0, float4 color1);
+// loom: for primitives projected onto the window (`Projection` in GPUI's scene.rs).
+float3 project_point(Projection projection, float2 position);
+float4 to_device_position_projected(float3 shown,
+                                    constant Size_DevicePixels *input_viewport_size);
+float4 distance_from_clip_rect_local(float2 position, Bounds_ScaledPixels clip_bounds);
+float4 distance_from_clip_rect_projected(float3 shown, Bounds_ScaledPixels clip_bounds);
+float projected_margin(Projection projection, float2 corner);
+float2 projected_corner(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                        Projection projection);
+float projected_scale(float2 position);
+float2 transform_point(TransformationMatrix transformation, float2 position);
 
 struct GradientColor {
   float4 solid;
@@ -44,6 +55,8 @@ struct GradientColor {
 };
 GradientColor prepare_fill_color(uint tag, uint color_space, Hsla solid, Hsla color0, Hsla color1);
 
+// loom: with where it is in its own plane, and how far it is inside the clip on the window
+// when it's projected (the last four distances).
 struct QuadVertexOutput {
   uint quad_id [[flat]];
   float4 position [[position]];
@@ -51,7 +64,8 @@ struct QuadVertexOutput {
   float4 background_solid [[flat]];
   float4 background_color0 [[flat]];
   float4 background_color1 [[flat]];
-  float clip_distance [[clip_distance]][4];
+  float2 local_position;
+  float clip_distance [[clip_distance]][8];
 };
 
 struct QuadFragmentInput {
@@ -61,6 +75,7 @@ struct QuadFragmentInput {
   float4 background_solid [[flat]];
   float4 background_color0 [[flat]];
   float4 background_color1 [[flat]];
+  float2 local_position;
 };
 
 vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
@@ -73,10 +88,27 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
                                     [[buffer(QuadInputIndex_ViewportSize)]]) {
   float2 unit_vertex = unit_vertices[unit_vertex_id];
   Quad quad = quads[quad_id];
-  float4 device_position =
-      to_device_position(unit_vertex, quad.bounds, viewport_size);
-  float4 clip_distance = distance_from_clip_rect(unit_vertex, quad.bounds,
-                                                 quad.content_mask.bounds);
+  float4 device_position;
+  float4 clip_distance;
+  float4 projected_clip_distance = float4(1.);
+  float2 local_position;
+  if (quad.projection.projected != 0u) {
+    // loom: corners placed past its bounds by the projection, the content mask in its own
+    // plane and the projection's clip on the window.
+    local_position = projected_corner(unit_vertex, quad.bounds, quad.projection);
+    float3 shown = project_point(quad.projection, local_position);
+    device_position = to_device_position_projected(shown, viewport_size);
+    clip_distance =
+        distance_from_clip_rect_local(local_position, quad.content_mask.bounds);
+    projected_clip_distance =
+        distance_from_clip_rect_projected(shown, quad.projection.clip);
+  } else {
+    device_position = to_device_position(unit_vertex, quad.bounds, viewport_size);
+    clip_distance = distance_from_clip_rect(unit_vertex, quad.bounds,
+                                            quad.content_mask.bounds);
+    local_position = unit_vertex * float2(quad.bounds.size.width, quad.bounds.size.height) +
+                     float2(quad.bounds.origin.x, quad.bounds.origin.y);
+  }
   float4 border_color = hsla_to_rgba(quad.border_color);
 
   GradientColor gradient = prepare_fill_color(
@@ -87,21 +119,33 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
     quad.background.colors[1].color
   );
 
-  return QuadVertexOutput{
-      quad_id,
-      device_position,
-      border_color,
-      gradient.solid,
-      gradient.color0,
-      gradient.color1,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+  QuadVertexOutput output;
+  output.quad_id = quad_id;
+  output.position = device_position;
+  output.border_color = border_color;
+  output.background_solid = gradient.solid;
+  output.background_color0 = gradient.color0;
+  output.background_color1 = gradient.color1;
+  output.local_position = local_position;
+  for (int i = 0; i < 4; i++) {
+    output.clip_distance[i] = clip_distance[i];
+    output.clip_distance[i + 4] = projected_clip_distance[i];
+  }
+  return output;
 }
 
 fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
                               constant Quad *quads
                               [[buffer(QuadInputIndex_Quads)]]) {
   Quad quad = quads[input.quad_id];
-  float4 background_color = fill_color(quad.background, input.position.xy, quad.bounds,
+  // loom: a projected quad is drawn in its own plane, its edges smoothed over a window's
+  // pixel by measuring how many of those one of its own covers. One that isn't is drawn
+  // on the window's pixels, scale 1, exactly as before.
+  float measured_scale = projected_scale(input.local_position);
+  bool projected = quad.projection.projected != 0u;
+  float2 position = projected ? input.local_position : input.position.xy;
+  float aa_scale = projected ? measured_scale : 1.0;
+  float4 background_color = fill_color(quad.background, position, quad.bounds,
     input.background_solid, input.background_color0, input.background_color1);
 
   bool unrounded = quad.corner_radii.top_left == 0.0 &&
@@ -110,7 +154,9 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
     quad.corner_radii.bottom_right == 0.0;
 
   // Fast path when the quad is not rounded and doesn't have any border
-  if (quad.border_widths.top == 0.0 &&
+  // loom: not for a projected quad, whose edges are smoothed below.
+  if (!projected &&
+      quad.border_widths.top == 0.0 &&
       quad.border_widths.left == 0.0 &&
       quad.border_widths.right == 0.0 &&
       quad.border_widths.bottom == 0.0 &&
@@ -120,12 +166,13 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
 
   float2 size = float2(quad.bounds.size.width, quad.bounds.size.height);
   float2 half_size = size / 2.0;
-  float2 point = input.position.xy - float2(quad.bounds.origin.x, quad.bounds.origin.y);
+  float2 point = position - float2(quad.bounds.origin.x, quad.bounds.origin.y);
   float2 center_to_point = point - half_size;
 
   // Signed distance field threshold for inclusion of pixels. 0.5 is the
   // minimum distance between the center of the pixel and the edge.
-  const float antialias_threshold = 0.5;
+  // loom: in the quad's own pixels.
+  float antialias_threshold = 0.5 / aa_scale;
 
   // Radius of the nearest corner
   float corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
@@ -390,10 +437,10 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
     // between the two as we slide inside the background.
     float4 blended_border = over(background_color, border_color);
     color = mix(background_color, blended_border,
-                saturate(antialias_threshold - inner_sdf));
+                saturate((antialias_threshold - inner_sdf) * aa_scale));
   }
 
-  return color * float4(1.0, 1.0, 1.0, saturate(antialias_threshold - outer_sdf));
+  return color * float4(1.0, 1.0, 1.0, saturate((antialias_threshold - outer_sdf) * aa_scale));
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -446,17 +493,21 @@ float quarter_ellipse_sdf(float2 point, float2 radii) {
   return unit_circle_sdf * (radii.x + radii.y) * -0.5;
 }
 
+// loom: with where it is in its own plane, and how far it is inside the clip on the window
+// when it's projected (the last four distances).
 struct ShadowVertexOutput {
   float4 position [[position]];
   float4 color [[flat]];
   uint shadow_id [[flat]];
-  float clip_distance [[clip_distance]][4];
+  float2 local_position;
+  float clip_distance [[clip_distance]][8];
 };
 
 struct ShadowFragmentInput {
   float4 position [[position]];
   float4 color [[flat]];
   uint shadow_id [[flat]];
+  float2 local_position;
 };
 
 vertex ShadowVertexOutput shadow_vertex(
@@ -481,29 +532,55 @@ vertex ShadowVertexOutput shadow_vertex(
     bounds.size.height += 2. * margin;
   }
 
-  float4 device_position =
-      to_device_position(unit_vertex, bounds, viewport_size);
-  float4 clip_distance =
-      distance_from_clip_rect(unit_vertex, bounds, shadow.content_mask.bounds);
+  float4 device_position;
+  float4 clip_distance;
+  float4 projected_clip_distance = float4(1.);
+  float2 local_position;
+  if (shadow.projection.projected != 0u) {
+    // loom: placed as a projected quad is.
+    local_position = projected_corner(unit_vertex, bounds, shadow.projection);
+    float3 shown = project_point(shadow.projection, local_position);
+    device_position = to_device_position_projected(shown, viewport_size);
+    clip_distance =
+        distance_from_clip_rect_local(local_position, shadow.content_mask.bounds);
+    projected_clip_distance =
+        distance_from_clip_rect_projected(shown, shadow.projection.clip);
+  } else {
+    device_position = to_device_position(unit_vertex, bounds, viewport_size);
+    clip_distance =
+        distance_from_clip_rect(unit_vertex, bounds, shadow.content_mask.bounds);
+    local_position = unit_vertex * float2(bounds.size.width, bounds.size.height) +
+                     float2(bounds.origin.x, bounds.origin.y);
+  }
   float4 color = hsla_to_rgba(shadow.color);
 
-  return ShadowVertexOutput{
-      device_position,
-      color,
-      shadow_id,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+  ShadowVertexOutput output;
+  output.position = device_position;
+  output.color = color;
+  output.shadow_id = shadow_id;
+  output.local_position = local_position;
+  for (int i = 0; i < 4; i++) {
+    output.clip_distance[i] = clip_distance[i];
+    output.clip_distance[i + 4] = projected_clip_distance[i];
+  }
+  return output;
 }
 
 fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
                                 constant Shadow *shadows
                                 [[buffer(ShadowInputIndex_Shadows)]]) {
   Shadow shadow = shadows[input.shadow_id];
+  // loom: a projected shadow is drawn in its own plane, as a projected quad is.
+  float measured_scale = projected_scale(input.local_position);
+  bool projected = shadow.projection.projected != 0u;
+  float2 position = projected ? input.local_position : input.position.xy;
+  float aa_scale = projected ? measured_scale : 1.0;
 
   float2 origin = float2(shadow.bounds.origin.x, shadow.bounds.origin.y);
   float2 size = float2(shadow.bounds.size.width, shadow.bounds.size.height);
   float2 half_size = size / 2.;
   float2 center = origin + half_size;
-  float2 point = input.position.xy - center;
+  float2 point = position - center;
   float corner_radius;
   if (point.x < 0.) {
     if (point.y < 0.) {
@@ -521,8 +598,8 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
 
   float alpha;
   if (shadow.blur_radius == 0.) {
-    float distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
-    alpha = saturate(0.5 - distance);
+    float distance = quad_sdf(position, shadow.bounds, shadow.corner_radii);
+    alpha = saturate(0.5 - distance * aa_scale);
   } else {
     // The signal is only non-zero in a limited range, so don't waste samples
     float low = point.y - half_size.y;
@@ -546,25 +623,29 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
     // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
     // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
     alpha = 1. - alpha;
-    float element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
+    float element_distance = quad_sdf(position, shadow.element_bounds,
                                       shadow.element_corner_radii);
-    alpha *= saturate(0.5 - element_distance);
+    alpha *= saturate(0.5 - element_distance * aa_scale);
   }
 
   return input.color * float4(1., 1., 1., alpha);
 }
 
+// loom: with where it is in its own plane, and how far it is inside the clip on the window
+// when it's projected (the last four distances).
 struct UnderlineVertexOutput {
   float4 position [[position]];
   float4 color [[flat]];
   uint underline_id [[flat]];
-  float clip_distance [[clip_distance]][4];
+  float2 local_position;
+  float clip_distance [[clip_distance]][8];
 };
 
 struct UnderlineFragmentInput {
   float4 position [[position]];
   float4 color [[flat]];
   uint underline_id [[flat]];
+  float2 local_position;
 };
 
 vertex UnderlineVertexOutput underline_vertex(
@@ -575,16 +656,38 @@ vertex UnderlineVertexOutput underline_vertex(
     [[buffer(ShadowInputIndex_ViewportSize)]]) {
   float2 unit_vertex = unit_vertices[unit_vertex_id];
   Underline underline = underlines[underline_id];
-  float4 device_position =
-      to_device_position(unit_vertex, underline.bounds, viewport_size);
-  float4 clip_distance = distance_from_clip_rect(unit_vertex, underline.bounds,
-                                                 underline.content_mask.bounds);
+  float4 device_position;
+  float4 clip_distance;
+  float4 projected_clip_distance = float4(1.);
+  float2 local_position;
+  if (underline.projection.projected != 0u) {
+    // loom: placed as a projected quad is.
+    local_position = projected_corner(unit_vertex, underline.bounds, underline.projection);
+    float3 shown = project_point(underline.projection, local_position);
+    device_position = to_device_position_projected(shown, viewport_size);
+    clip_distance =
+        distance_from_clip_rect_local(local_position, underline.content_mask.bounds);
+    projected_clip_distance =
+        distance_from_clip_rect_projected(shown, underline.projection.clip);
+  } else {
+    device_position = to_device_position(unit_vertex, underline.bounds, viewport_size);
+    clip_distance = distance_from_clip_rect(unit_vertex, underline.bounds,
+                                            underline.content_mask.bounds);
+    local_position =
+        unit_vertex * float2(underline.bounds.size.width, underline.bounds.size.height) +
+        float2(underline.bounds.origin.x, underline.bounds.origin.y);
+  }
   float4 color = hsla_to_rgba(underline.color);
-  return UnderlineVertexOutput{
-      device_position,
-      color,
-      underline_id,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+  UnderlineVertexOutput output;
+  output.position = device_position;
+  output.color = color;
+  output.underline_id = underline_id;
+  output.local_position = local_position;
+  for (int i = 0; i < 4; i++) {
+    output.clip_distance[i] = clip_distance[i];
+    output.clip_distance[i + 4] = projected_clip_distance[i];
+  }
+  return output;
 }
 
 fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
@@ -594,12 +697,17 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
   const float WAVE_HEIGHT_RATIO = 0.8;
 
   Underline underline = underlines[input.underline_id];
+  // loom: a projected underline is drawn in its own plane, as a projected quad is.
+  float measured_scale = projected_scale(input.local_position);
+  bool projected = underline.projection.projected != 0u;
+  float2 position = projected ? input.local_position : input.position.xy;
+  float aa_scale = projected ? measured_scale : 1.0;
   if (underline.wavy) {
     float half_thickness = underline.thickness * 0.5;
     float2 origin =
         float2(underline.bounds.origin.x, underline.bounds.origin.y);
 
-    float2 st = ((input.position.xy - origin) / underline.bounds.size.height) -
+    float2 st = ((position - origin) / underline.bounds.size.height) -
                 float2(0., 0.5);
     float frequency = (M_PI_F * WAVE_FREQUENCY * underline.thickness) / underline.bounds.size.height;
     float amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.height;
@@ -611,18 +719,29 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
     float distance_from_top_border = distance_in_pixels - half_thickness;
     float distance_from_bottom_border = distance_in_pixels + half_thickness;
     float alpha = saturate(
-        0.5 - max(-distance_from_bottom_border, distance_from_top_border));
+        0.5 - max(-distance_from_bottom_border, distance_from_top_border) * aa_scale);
     return input.color * float4(1., 1., 1., alpha);
+  } else if (projected) {
+    // loom: a straight one projected has its edges smoothed, as a quad's are.
+    Corners_ScaledPixels square = {0., 0., 0., 0.};
+    float distance = quad_sdf(position, underline.bounds, square);
+    return input.color * float4(1., 1., 1., saturate(0.5 - distance * aa_scale));
   } else {
     return input.color;
   }
 }
 
+// loom: with how far it is inside the clip on the window when it's projected, and for a
+// projected one where it is in its own plane and the texels its tile may be sampled from.
 struct MonochromeSpriteVertexOutput {
   float4 position [[position]];
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  float4 projected_clip_distance;
+  uint sprite_id [[flat]];
+  float2 local_position;
+  float4 tile_clamp [[flat]];
 };
 
 struct MonochromeSpriteFragmentInput {
@@ -630,6 +749,10 @@ struct MonochromeSpriteFragmentInput {
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  float4 projected_clip_distance;
+  uint sprite_id [[flat]];
+  float2 local_position;
+  float4 tile_clamp [[flat]];
 };
 
 vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
@@ -642,45 +765,93 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
     [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
   float2 unit_vertex = unit_vertices[unit_vertex_id];
   MonochromeSprite sprite = sprites[sprite_id];
-  float4 device_position =
-      to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
-  float4 clip_distance = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds,
-                                                 sprite.content_mask.bounds, sprite.transformation);
+  float2 bounds_origin = float2(sprite.bounds.origin.x, sprite.bounds.origin.y);
+  float2 bounds_size = float2(sprite.bounds.size.width, sprite.bounds.size.height);
+  float4 device_position;
+  float4 clip_distance;
+  float4 projected_clip_distance = float4(1.);
+  float4 tile_clamp = float4(0., 0., 1., 1.);
+  if (sprite.projection.projected != 0u) {
+    // loom: moved by its transformation, then projected. A glyph's tile ends at its
+    // outermost inked pixels, so its quad reaches a window's pixel past them, as a
+    // projected image's does, and those pixels sample the tile's edge.
+    float2 corner = transform_point(sprite.transformation,
+                                    unit_vertex * bounds_size + bounds_origin);
+    float margin = projected_margin(sprite.projection, corner);
+    unit_vertex = (unit_vertex * (bounds_size + 2. * margin) - margin) / bounds_size;
+    float2 transformed = transform_point(sprite.transformation,
+                                         unit_vertex * bounds_size + bounds_origin);
+    float3 shown = project_point(sprite.projection, transformed);
+    device_position = to_device_position_projected(shown, viewport_size);
+    clip_distance = distance_from_clip_rect_local(transformed, sprite.content_mask.bounds);
+    projected_clip_distance =
+        distance_from_clip_rect_projected(shown, sprite.projection.clip);
+    float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
+    float2 tile_origin =
+        float2(sprite.tile.bounds.origin.x, sprite.tile.bounds.origin.y);
+    float2 tile_size = max(
+        float2(sprite.tile.bounds.size.width, sprite.tile.bounds.size.height),
+        float2(1., 1.));
+    tile_clamp = float4(tile_origin + 0.5, tile_origin + tile_size - 0.5) /
+                 atlas.xyxy;
+  } else {
+    device_position = to_device_position_transformed(
+        unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
+    clip_distance = distance_from_clip_rect_transformed(
+        unit_vertex, sprite.bounds, sprite.content_mask.bounds, sprite.transformation);
+  }
   float2 tile_position = to_tile_position(unit_vertex, sprite.tile, atlas_size);
   float4 color = hsla_to_rgba(sprite.color);
   return MonochromeSpriteVertexOutput{
       device_position,
       tile_position,
       color,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+      clip_distance,
+      projected_clip_distance,
+      sprite_id,
+      unit_vertex * bounds_size + bounds_origin,
+      tile_clamp};
 }
 
 fragment float4 monochrome_sprite_fragment(
     MonochromeSpriteFragmentInput input [[stage_in]],
     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
-  if (any(input.clip_distance < float4(0.0))) {
+  // loom: measured before anything returns early, as derivatives need.
+  float aa_scale = projected_scale(input.local_position);
+  if (any(input.clip_distance < float4(0.0)) ||
+      any(input.projected_clip_distance < float4(0.0))) {
     return float4(0.0);
   }
 
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
-  float4 sample =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+  float4 sample = atlas_texture.sample(
+      atlas_texture_sampler,
+      clamp(input.tile_position, input.tile_clamp.xy, input.tile_clamp.zw));
   float4 color = input.color;
   color.a *= sample.a;
+  MonochromeSprite sprite = sprites[input.sprite_id];
+  if (sprite.projection.projected != 0u) {
+    // loom: a projected glyph shows inside its bounds, its edges smoothed over a window's
+    // pixel. One that isn't is drawn exactly as before.
+    Corners_ScaledPixels square = {0., 0., 0., 0.};
+    float distance = quad_sdf(input.local_position, sprite.bounds, square);
+    color.a *= saturate(0.5 - distance * aa_scale);
+  }
   return color;
 }
 
 // loom: the image's own position (before it's moved) for the rounded corners, and the
-// texels its tile may be sampled from.
+// texels its tile may be sampled from. And how far it is inside the clip on the window when
+// it's projected (the last four distances).
 struct PolychromeSpriteVertexOutput {
   float4 position [[position]];
   float2 tile_position;
   uint sprite_id [[flat]];
   float2 local_position;
   float4 tile_clamp [[flat]];
-  float clip_distance [[clip_distance]][4];
+  float clip_distance [[clip_distance]][8];
 };
 
 struct PolychromeSpriteFragmentInput {
@@ -714,12 +885,20 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
   PolychromeSprite sprite = sprites[sprite_id];
   float2 bounds_origin = float2(sprite.bounds.origin.x, sprite.bounds.origin.y);
   float2 bounds_size = float2(sprite.bounds.size.width, sprite.bounds.size.height);
+  bool projected = sprite.projection.projected != 0u;
   // loom: sampling stays inside the tile, which with no transformation it always is.
   float4 tile_clamp = float4(0., 0., 1., 1.);
-  if (is_transformed(sprite.transformation)) {
+  if (is_transformed(sprite.transformation) || projected) {
     // loom: a moved image's quad is a pixel larger each way in its own space, so its
     // edges are smoothed outside as well as inside. Those pixels sample the tile's edge.
-    unit_vertex = (unit_vertex * (bounds_size + 2.) - 1.) / bounds_size;
+    // A projected one's reaches a window's pixel past them, as a projected quad's does.
+    float margin = 1.;
+    if (projected) {
+      float2 corner = transform_point(sprite.transformation,
+                                      unit_vertex * bounds_size + bounds_origin);
+      margin = projected_margin(sprite.projection, corner);
+    }
+    unit_vertex = (unit_vertex * (bounds_size + 2. * margin) - margin) / bounds_size;
     float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
     float2 tile_origin =
         float2(sprite.tile.bounds.origin.x, sprite.tile.bounds.origin.y);
@@ -729,20 +908,38 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
     tile_clamp = float4(tile_origin + 0.5, tile_origin + tile_size - 0.5) /
                  atlas.xyxy;
   }
-  // loom: positioned with the transformation, as a monochrome sprite is.
-  float4 device_position = to_device_position_transformed(
-      unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
-  float4 clip_distance = distance_from_clip_rect_transformed(
-      unit_vertex, sprite.bounds, sprite.content_mask.bounds,
-      sprite.transformation);
+  float4 device_position;
+  float4 clip_distance;
+  float4 projected_clip_distance = float4(1.);
+  if (projected) {
+    // loom: moved by its transformation, then projected.
+    float2 transformed = transform_point(sprite.transformation,
+                                         unit_vertex * bounds_size + bounds_origin);
+    float3 shown = project_point(sprite.projection, transformed);
+    device_position = to_device_position_projected(shown, viewport_size);
+    clip_distance = distance_from_clip_rect_local(transformed, sprite.content_mask.bounds);
+    projected_clip_distance =
+        distance_from_clip_rect_projected(shown, sprite.projection.clip);
+  } else {
+    // loom: positioned with the transformation, as a monochrome sprite is.
+    device_position = to_device_position_transformed(
+        unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
+    clip_distance = distance_from_clip_rect_transformed(
+        unit_vertex, sprite.bounds, sprite.content_mask.bounds,
+        sprite.transformation);
+  }
   float2 tile_position = to_tile_position(unit_vertex, sprite.tile, atlas_size);
-  return PolychromeSpriteVertexOutput{
-      device_position,
-      tile_position,
-      sprite_id,
-      unit_vertex * bounds_size + bounds_origin,
-      tile_clamp,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+  PolychromeSpriteVertexOutput output;
+  output.position = device_position;
+  output.tile_position = tile_position;
+  output.sprite_id = sprite_id;
+  output.local_position = unit_vertex * bounds_size + bounds_origin;
+  output.tile_clamp = tile_clamp;
+  for (int i = 0; i < 4; i++) {
+    output.clip_distance[i] = clip_distance[i];
+    output.clip_distance[i + 4] = projected_clip_distance[i];
+  }
+  return output;
 }
 
 fragment float4 polychrome_sprite_fragment(
@@ -750,6 +947,11 @@ fragment float4 polychrome_sprite_fragment(
     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
   PolychromeSprite sprite = sprites[input.sprite_id];
+  // loom: a projected image's edges are smoothed over a window's pixel, as a projected
+  // quad's are.
+  float measured_scale = projected_scale(input.local_position);
+  bool projected = sprite.projection.projected != 0u;
+  float aa_scale = projected ? measured_scale : 1.0;
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
   float4 sample = atlas_texture.sample(
@@ -757,7 +959,7 @@ fragment float4 polychrome_sprite_fragment(
       clamp(input.tile_position, input.tile_clamp.xy, input.tile_clamp.zw));
   // loom: rounded in the image's own space, so the corners turn with it. An image that
   // isn't moved keeps the screen position, so it's drawn to the bit as before.
-  float2 sdf_position = is_transformed(sprite.transformation)
+  float2 sdf_position = is_transformed(sprite.transformation) || projected
                             ? input.local_position
                             : input.position.xy;
   float distance =
@@ -770,7 +972,7 @@ fragment float4 polychrome_sprite_fragment(
     color.g = grayscale;
     color.b = grayscale;
   }
-  color.a *= sprite.opacity * saturate(0.5 - distance);
+  color.a *= sprite.opacity * saturate(0.5 - distance * aa_scale);
   return color;
 }
 
@@ -1182,6 +1384,95 @@ float4 distance_from_clip_rect_transformed(float2 unit_vertex, Bounds_ScaledPixe
                 clip_bounds.origin.x + clip_bounds.size.width - transformed_position.x,
                 transformed_position.y - clip_bounds.origin.y,
                 clip_bounds.origin.y + clip_bounds.size.height - transformed_position.y);
+}
+
+// loom: `position` moved by `transformation`, as `to_device_position_transformed` moves it.
+float2 transform_point(TransformationMatrix transformation, float2 position) {
+  return float2(position[0] * transformation.rotation_scale[0][0] +
+                    position[1] * transformation.rotation_scale[0][1] +
+                    transformation.translation[0],
+                position[0] * transformation.rotation_scale[1][0] +
+                    position[1] * transformation.rotation_scale[1][1] +
+                    transformation.translation[1]);
+}
+
+// loom: a point of a primitive's plane as it shows on the window, as (x, y, w) before
+// dividing by w. The projection's matrix is stored row by row.
+float3 project_point(Projection projection, float2 position) {
+  float3 p = float3(position, 1.);
+  float3 r0 = float3(projection.transform.m[0], projection.transform.m[1],
+                     projection.transform.m[2]);
+  float3 r1 = float3(projection.transform.m[3], projection.transform.m[4],
+                     projection.transform.m[5]);
+  float3 r2 = float3(projection.transform.m[6], projection.transform.m[7],
+                     projection.transform.m[8]);
+  return float3(dot(r0, p), dot(r1, p), dot(r2, p));
+}
+
+// loom: a projected point in clip space. Its w is kept, so what's drawn between the corners
+// is interpolated in the primitive's own plane, as perspective needs.
+float4 to_device_position_projected(float3 shown,
+                                    constant Size_DevicePixels *input_viewport_size) {
+  float2 viewport_size = float2((float)input_viewport_size->width,
+                                (float)input_viewport_size->height);
+  return float4(shown.xy / viewport_size * float2(2., -2.) + float2(-1., 1.) * shown.z, 0.,
+                shown.z);
+}
+
+// loom: how far a point of a primitive's own plane is inside `clip_bounds`, each way.
+float4 distance_from_clip_rect_local(float2 position, Bounds_ScaledPixels clip_bounds) {
+  return float4(position.x - clip_bounds.origin.x,
+                clip_bounds.origin.x + clip_bounds.size.width - position.x,
+                position.y - clip_bounds.origin.y,
+                clip_bounds.origin.y + clip_bounds.size.height - position.y);
+}
+
+// loom: how far a projected point is inside `clip_bounds` on the window, each way, times its
+// w, which keeps the sign and interpolates in clip space as the rasteriser needs.
+float4 distance_from_clip_rect_projected(float3 shown, Bounds_ScaledPixels clip_bounds) {
+  float2 origin = float2(clip_bounds.origin.x, clip_bounds.origin.y);
+  float2 far = origin + float2(clip_bounds.size.width, clip_bounds.size.height);
+  float2 tl = shown.xy - origin * shown.z;
+  float2 br = far * shown.z - shown.xy;
+  return float4(tl.x, br.x, tl.y, br.y);
+}
+
+// loom: how many of the window's pixels one of the plane's covers across at `position`.
+float projected_scale_at(Projection projection, float2 position) {
+  float3 shown = project_point(projection, position);
+  if (shown.z <= 0.) {
+    return 1.;
+  }
+  float2 screen = shown.xy / shown.z;
+  ProjectiveTransform t = projection.transform;
+  float2 dx = (float2(t.m[0], t.m[3]) - screen * t.m[6]) / shown.z;
+  float2 dy = (float2(t.m[1], t.m[4]) - screen * t.m[7]) / shown.z;
+  return sqrt(abs(dx.x * dy.y - dx.y * dy.x));
+}
+
+// loom: how far a projected primitive's quad reaches past its bounds at a corner, in its own
+// pixels, so the smoothing outside its edges shows: a window's pixel, and at least one of
+// its own.
+float projected_margin(Projection projection, float2 corner) {
+  return clamp(1. / max(projected_scale_at(projection, corner), 0.001), 1., 32.);
+}
+
+// loom: a corner of a projected primitive's quad, in its own plane.
+float2 projected_corner(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                        Projection projection) {
+  float2 corner = unit_vertex * float2(bounds.size.width, bounds.size.height) +
+                  float2(bounds.origin.x, bounds.origin.y);
+  return corner + (unit_vertex * 2. - 1.) * projected_margin(projection, corner);
+}
+
+// loom: how many of the window's pixels one of the plane's covers across where `position`, a
+// point of the plane interpolated across the primitive, is drawn. Distances measured in the
+// plane are multiplied by it to smooth edges over a window's pixel.
+float projected_scale(float2 position) {
+  float2 dx = dfdx(position);
+  float2 dy = dfdy(position);
+  float area = abs(dx.x * dy.y - dx.y * dy.x);
+  return area > 0. ? rsqrt(area) : 1.;
 }
 
 float4 over(float4 below, float4 above) {

@@ -73,12 +73,12 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
 
-# GPUI's Windows platform, as 0.3.12 with four changes (marked "loom:"): its vsync thread
+# GPUI's Windows platform, as 0.3.12 with five changes (marked "loom:"): its vsync thread
 # doesn't tell a hidden or minimised window to paint at every vblank, and looks five times
 # a second while no window is on screen; it tells a window on screen to paint only when it
-# has something new to draw; its shader draws an image moved by a transformation; and it
-# shows the system's pan cursors, the last two as gpui-pre below asks. vendor/README.md
-# says more.
+# has something new to draw; its shader draws an image moved by a transformation; it
+# shows the system's pan cursors; and its shaders draw what's inside a transform, the last
+# three as gpui-pre below asks. vendor/README.md says more.
 [patch.crates-io]
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 # GPUI Base, as 0.10.0 with five changes (marked "loom:"): an inline <span> in Markdown can
@@ -95,11 +95,13 @@ gpui-base = { path = "vendor/gpui-base" }
 # every other, with Window::hovered_cursor_style saying what's under the pointer; and text
 # wrapped at one width doesn't answer for its size at another, so a reply's bubble takes
 # the chat's width. Its Metal and wgpu renderers below draw the rotated image on the Mac
-# and on Linux.
+# and on Linux. And everything painted inside Window::with_transform is drawn through its
+# 3 × 3 matrix, turned, scaled, skewed or in perspective, with presses mapped back through
+# it, for Weft's transforms.
 gpui-pre = { path = "vendor/gpui-pre" }
-# GPUI's Metal renderer, as 0.3.12 with the same change (marked "loom:") in its shaders.
+# GPUI's Metal renderer, as 0.3.12 with the same changes (marked "loom:") in its shaders.
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
-# GPUI's wgpu renderer, as 0.3.12 with the same change (marked "loom:") in its shaders.
+# GPUI's wgpu renderer, as 0.3.12 with the same changes (marked "loom:") in its shaders.
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 # GPUI's macOS platform, as 0.3.12 with one change (marked "loom:"): it draws the cursors
 # of a browser's middle-button scrolling, which macOS hasn't got, for GPUI's PanCursor.

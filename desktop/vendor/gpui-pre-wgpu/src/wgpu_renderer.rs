@@ -2651,6 +2651,8 @@ mod tests {
     };
     #[cfg(target_os = "linux")]
     use gpui::{DevicePixels, PlatformHeadlessRenderer, Scene};
+    // loom: how primitives drawn inside a transform are projected.
+    use gpui::{Projection, ProjectiveTransform};
 
     #[cfg(target_os = "linux")]
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
@@ -2681,6 +2683,7 @@ mod tests {
             border_color: color,
             corner_radii: Corners::default(),
             border_widths: Edges::default(),
+            projection: Projection::default(),
         }
     }
 
@@ -2830,19 +2833,27 @@ mod tests {
 
     #[test]
     fn webgl_record_sizes_match_shader_word_strides() {
-        assert_eq!(std::mem::size_of::<Quad>(), 40 * 4);
-        assert_eq!(std::mem::size_of::<Shadow>(), 28 * 4);
+        // loom: each with its projection last, 16 words more.
+        assert_eq!(std::mem::size_of::<Projection>(), 16 * 4);
+        assert_eq!(std::mem::size_of::<Quad>(), 56 * 4);
+        assert_eq!(std::mem::size_of::<Shadow>(), 44 * 4);
         assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 26 * 4);
         assert_eq!(std::mem::size_of::<PathSprite>(), 4 * 4);
-        assert_eq!(std::mem::size_of::<Underline>(), 16 * 4);
-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 28 * 4);
+        assert_eq!(std::mem::size_of::<Underline>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 44 * 4);
+        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 44 * 4);
         // loom: with its transformation, six words more.
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 30 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 46 * 4);
         assert_eq!(
             std::mem::offset_of!(PolychromeSprite, transformation),
             24 * 4
         );
+        assert_eq!(std::mem::offset_of!(Quad, projection), 40 * 4);
+        assert_eq!(std::mem::offset_of!(Shadow, projection), 28 * 4);
+        assert_eq!(std::mem::offset_of!(Underline, projection), 16 * 4);
+        assert_eq!(std::mem::offset_of!(MonochromeSprite, projection), 28 * 4);
+        assert_eq!(std::mem::offset_of!(SubpixelSprite, projection), 28 * 4);
+        assert_eq!(std::mem::offset_of!(PolychromeSprite, projection), 30 * 4);
     }
 
     #[test]
@@ -2912,6 +2923,23 @@ mod tests {
                 bottom: 32.0.into(),
                 left: 33.0.into(),
             },
+            projection: Projection {
+                transform: ProjectiveTransform {
+                    m: [34.0, 35.0, 36.0, 37.0, 38.0, 39.0, 40.0, 41.0, 42.0],
+                },
+                projected: 43,
+                pad: [44, 45],
+                clip: Bounds {
+                    origin: Point {
+                        x: 46.0.into(),
+                        y: 47.0.into(),
+                    },
+                    size: Size {
+                        width: 48.0.into(),
+                        height: 49.0.into(),
+                    },
+                },
+            },
         };
 
         let bytes = unsafe { WgpuRendererCore::instance_bytes(std::slice::from_ref(&quad)) };
@@ -2959,6 +2987,22 @@ mod tests {
                 31.0_f32.to_bits(),
                 32.0_f32.to_bits(),
                 33.0_f32.to_bits(),
+                34.0_f32.to_bits(),
+                35.0_f32.to_bits(),
+                36.0_f32.to_bits(),
+                37.0_f32.to_bits(),
+                38.0_f32.to_bits(),
+                39.0_f32.to_bits(),
+                40.0_f32.to_bits(),
+                41.0_f32.to_bits(),
+                42.0_f32.to_bits(),
+                43,
+                44,
+                45,
+                46.0_f32.to_bits(),
+                47.0_f32.to_bits(),
+                48.0_f32.to_bits(),
+                49.0_f32.to_bits(),
             ]
         );
     }

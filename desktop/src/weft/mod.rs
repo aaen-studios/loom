@@ -529,7 +529,10 @@ fn pair_or_one(v: Option<&Value>) -> Option<[f32; 2]> {
 }
 
 /// A transform: moved by `tx` and `ty`, turned `rotate` degrees, scaled and skewed
-/// (degrees), all about `origin`, fractions of its box.
+/// (degrees), all about `origin`, fractions of its box. In 3D, turned `rx` and `ry`
+/// degrees about the x and y axes and moved `tz` pixels toward the eye; `persp` is the
+/// perspective, in pixels, its box gives what turns inside it (0 for none), and with
+/// `backface` false it isn't drawn while it faces away (docs/weft-spec.md, "3D").
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tf {
     pub tx: [f32; 2],
@@ -538,6 +541,11 @@ pub struct Tf {
     pub scale: [f32; 2],
     pub skew: [f32; 2],
     pub origin: [f32; 2],
+    pub rx: f32,
+    pub ry: f32,
+    pub tz: f32,
+    pub persp: f32,
+    pub backface: bool,
 }
 
 impl Default for Tf {
@@ -549,8 +557,60 @@ impl Default for Tf {
             scale: [1.0, 1.0],
             skew: [0.0, 0.0],
             origin: [0.5, 0.5],
+            rx: 0.0,
+            ry: 0.0,
+            tz: 0.0,
+            persp: 0.0,
+            backface: true,
         }
     }
+}
+
+/// A 4 × 4 matrix, row by row, acting on columns (x, y, z, 1), as CSS's 3D transforms.
+type M4 = [[f32; 4]; 4];
+
+const M4_IDENTITY: M4 = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// `a` after `b`: what applying `b` and then `a` does.
+fn m4_mul(a: &M4, b: &M4) -> M4 {
+    let mut out = [[0.0; 4]; 4];
+    for (r, row) in out.iter_mut().enumerate() {
+        for (c, cell) in row.iter_mut().enumerate() {
+            *cell = (0..4).map(|k| a[r][k] * b[k][c]).sum();
+        }
+    }
+    out
+}
+
+fn m4_translate(x: f32, y: f32, z: f32) -> M4 {
+    let mut m = M4_IDENTITY;
+    m[0][3] = x;
+    m[1][3] = y;
+    m[2][3] = z;
+    m
+}
+
+/// A turn of `degrees` about the axis `axis` (0 for x, 1 for y, 2 for z), as CSS's
+/// `rotateX`, `rotateY` and `rotate`: with y down and z toward the eye, `rotateX` takes
+/// the top away and `rotateY` the right side.
+fn m4_rotate(axis: usize, degrees: f32) -> M4 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (a, b) = match axis {
+        0 => (1, 2),
+        1 => (2, 0),
+        _ => (0, 1),
+    };
+    let mut m = M4_IDENTITY;
+    m[a][a] = cos;
+    m[a][b] = -sin;
+    m[b][a] = sin;
+    m[b][b] = cos;
+    m
 }
 
 impl Tf {
@@ -562,6 +622,12 @@ impl Tf {
         t.read(v);
         if let Some(o) = pair_or_one(v.get("origin")) {
             t.origin = o;
+        }
+        if let Some(p) = num(v, "persp") {
+            t.persp = p.max(0.0);
+        }
+        if let Some(b) = v.get("backface").and_then(Value::as_bool) {
+            t.backface = b;
         }
         Some(t)
     }
@@ -583,11 +649,25 @@ impl Tf {
         if let Some(s) = pair_or_one(v.get("skew")) {
             self.skew = s;
         }
+        if let Some(r) = num(v, "rx") {
+            self.rx = r;
+        }
+        if let Some(r) = num(v, "ry") {
+            self.ry = r;
+        }
+        if let Some(z) = num(v, "tz") {
+            self.tz = z;
+        }
     }
 
-    /// Whether it only moves the node, which any node can do.
+    /// Whether it only moves the node in its plane, which any node can do.
     pub fn moves_only(&self) -> bool {
-        self.rotate == 0.0 && self.scale == [1.0, 1.0] && self.skew == [0.0, 0.0]
+        self.rotate == 0.0
+            && self.scale == [1.0, 1.0]
+            && self.skew == [0.0, 0.0]
+            && self.rx == 0.0
+            && self.ry == 0.0
+            && self.tz == 0.0
     }
 
     /// How far it moves a node `w` by `h`, with `scale` for its pixels.
@@ -598,26 +678,69 @@ impl Tf {
         )
     }
 
-    /// Its turn, scale and skew about its origin in the box at (x, y), `w` by `h`, as
-    /// a matrix as SVG's, or none when it has none.
-    pub fn matrix(&self, x: f32, y: f32, w: f32, h: f32) -> Option<[f32; 6]> {
+    /// Its turns, scale and skew about its origin in the box at (`x`, `y`), `w` by `h`,
+    /// as a 4 × 4 matrix, with `scale` for its pixels, or none when it only moves. In
+    /// CSS's order: moved toward the eye, turned about x, then y, then in the plane,
+    /// scaled, then skewed. Seen in `persp`, the perspective of the box it's in, a
+    /// distance in pixels about the point `eye`, the middle of that box.
+    pub fn matrix3d(
+        &self,
+        [x, y, w, h]: [f32; 4],
+        scale: f32,
+        persp: Option<(f32, [f32; 2])>,
+    ) -> Option<M4> {
         if self.moves_only() {
             return None;
         }
         let (ox, oy) = (x + self.origin[0] * w, y + self.origin[1] * h);
-        let (sin, cos) = self.rotate.to_radians().sin_cos();
-        let [sx, sy] = self.scale;
         let (kx, ky) = (
             self.skew[0].to_radians().tan(),
             self.skew[1].to_radians().tan(),
         );
-        // rotate · scale · skew, as CSS's transform list says them.
-        let rs = [cos * sx, sin * sx, -sin * sy, cos * sy];
-        let a = rs[0] + rs[2] * ky;
-        let b = rs[1] + rs[3] * ky;
-        let c = rs[0] * kx + rs[2];
-        let d = rs[1] * kx + rs[3];
-        Some([a, b, c, d, ox - (a * ox + c * oy), oy - (b * ox + d * oy)])
+        let mut skew = M4_IDENTITY;
+        skew[0][1] = kx;
+        skew[1][0] = ky;
+        let mut scaled = M4_IDENTITY;
+        scaled[0][0] = self.scale[0];
+        scaled[1][1] = self.scale[1];
+        let parts = [
+            m4_translate(ox, oy, self.tz * scale),
+            m4_rotate(0, self.rx),
+            m4_rotate(1, self.ry),
+            m4_rotate(2, self.rotate),
+            scaled,
+            skew,
+            m4_translate(-ox, -oy, 0.0),
+        ];
+        let mut m = parts
+            .iter()
+            .fold(M4_IDENTITY, |done, part| m4_mul(&done, part));
+        if let Some((d, [ex, ey])) = persp.filter(|(d, _)| *d > 0.0) {
+            let mut seen = M4_IDENTITY;
+            seen[3][2] = -1.0 / (d * scale);
+            let around = [m4_translate(ex, ey, 0.0), seen, m4_translate(-ex, -ey, 0.0)];
+            m = around
+                .iter()
+                .rev()
+                .fold(m, |done, part| m4_mul(part, &done));
+        }
+        Some(m)
+    }
+
+    /// Whether, turned as `m` says, it faces away, which CSS tells by the third entry
+    /// down the diagonal of the matrix's inverse being negative: the sign of the
+    /// determinant of the matrix without its third row and column, times that of the
+    /// whole, which only scale and skew change from 1.
+    pub fn faces_away(&self, m: &M4) -> bool {
+        let minor = m[0][0] * (m[1][1] * m[3][3] - m[1][3] * m[3][1])
+            - m[0][1] * (m[1][0] * m[3][3] - m[1][3] * m[3][0])
+            + m[0][3] * (m[1][0] * m[3][1] - m[1][1] * m[3][0]);
+        let (kx, ky) = (
+            self.skew[0].to_radians().tan(),
+            self.skew[1].to_radians().tan(),
+        );
+        let whole = self.scale[0] * self.scale[1] * (1.0 - kx * ky);
+        minor * whole < 0.0
     }
 
     /// This one `k` of the way to `b`.
@@ -629,8 +752,31 @@ impl Tf {
             scale: lerp2(self.scale, b.scale, k),
             skew: lerp2(self.skew, b.skew, k),
             origin: b.origin,
+            rx: lerp(self.rx, b.rx, k),
+            ry: lerp(self.ry, b.ry, k),
+            tz: lerp(self.tz, b.tz, k),
+            // Eased in 1 / distance, as CSS's matrices ease it, none being 0, so going
+            // to or from no perspective doesn't pass an eye up close.
+            persp: {
+                let near = |d: f32| if d > 0.0 { 1.0 / d } else { 0.0 };
+                let n = lerp(near(self.persp), near(b.persp), k);
+                if n > 0.0 {
+                    1.0 / n
+                } else {
+                    0.0
+                }
+            },
+            backface: b.backface,
         }
     }
+}
+
+/// The plane's part of a 4 × 4 matrix, as a 3 × 3 projective one row by row: what it
+/// does to points with z = 0, seen along z.
+pub fn plane_of(m: &M4) -> [f32; 9] {
+    [
+        m[0][0], m[0][1], m[0][3], m[1][0], m[1][1], m[1][3], m[3][0], m[3][1], m[3][3],
+    ]
 }
 
 /// A transition: what eases between a node's styles, how long it takes and after what.
@@ -1083,6 +1229,17 @@ impl Style {
             basis, cols, rows, col, row, abs, inset, w, h, minw, minh, maxw, maxh, aspect, p, m,
             overflow, bg, fg, bw, bc, bs, r, ring, shadow, opacity, size, weight, mono, italic,
             lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter);
+        // `b`'s transform leaves the perspective this one gives and whether its back
+        // shows, unless it sets them, as CSS's `perspective` and `backface-visibility`
+        // stay under a state that changes `transform`.
+        if let (Some(t), Some(own)) = (a.tf.as_mut(), self.tf.filter(|_| b.tf.is_some())) {
+            if t.persp == 0.0 {
+                t.persp = own.persp;
+            }
+            if t.backface {
+                t.backface = own.backface;
+            }
+        }
         a
     }
 }
@@ -1788,6 +1945,7 @@ pub fn reply_lines(fields: &[(String, Value)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::ProjectiveTransform;
     use serde_json::json;
 
     #[test]
@@ -2062,14 +2220,251 @@ mod tests {
             rotate: 90.0,
             ..Tf::default()
         };
-        let m = tf.matrix(0.0, 0.0, 10.0, 10.0).unwrap();
+        let m = plane(&tf, [0.0, 0.0, 10.0, 10.0], None);
         // The middle stays; the top left corner goes to the top right.
-        let at = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
-        let (mx, my) = at(5.0, 5.0);
-        assert!((mx - 5.0).abs() < 1e-4 && (my - 5.0).abs() < 1e-4);
-        let (cx, cy) = at(0.0, 0.0);
-        assert!((cx - 10.0).abs() < 1e-4 && cy.abs() < 1e-4);
-        assert!(Tf::default().matrix(0.0, 0.0, 10.0, 10.0).is_none());
+        near(m.apply_xy(5.0, 5.0), (5.0, 5.0));
+        near(m.apply_xy(0.0, 0.0), (10.0, 0.0));
+        assert!(Tf::default()
+            .matrix3d([0.0, 0.0, 10.0, 10.0], 1.0, None)
+            .is_none());
+        // About its top left corner instead, the bottom right goes down and left.
+        let corner = Tf {
+            origin: [0.0, 0.0],
+            ..tf
+        };
+        near(
+            plane(&corner, [0.0, 0.0, 10.0, 10.0], None).apply_xy(10.0, 10.0),
+            (-10.0, 10.0),
+        );
+    }
+
+    /// The plane's part of a node's transform in the box `b`, as GPUI draws it.
+    fn plane(tf: &Tf, b: [f32; 4], persp: Option<(f32, [f32; 2])>) -> ProjectiveTransform {
+        ProjectiveTransform {
+            m: plane_of(&tf.matrix3d(b, 1.0, persp).unwrap()),
+        }
+    }
+
+    fn near(got: Option<(f32, f32)>, want: (f32, f32)) {
+        let got = got.expect("a point in front of the eye");
+        assert!(
+            (got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3,
+            "{got:?} is not {want:?}"
+        );
+    }
+
+    #[test]
+    fn transforms_compose_in_order_and_undo() {
+        let (move_by, double) = (
+            ProjectiveTransform::translation(10.0, 0.0),
+            ProjectiveTransform::scale(2.0, 2.0),
+        );
+        // Scaled, then moved; and moved, then scaled.
+        near(move_by.compose(&double).apply_xy(1.0, 1.0), (12.0, 2.0));
+        near(double.compose(&move_by).apply_xy(1.0, 1.0), (22.0, 2.0));
+        let turned = ProjectiveTransform::rotation(gpui::Radians(std::f32::consts::FRAC_PI_2));
+        near(turned.apply_xy(1.0, 0.0), (0.0, 1.0));
+        // In perspective too, the inverse takes each point back, and composed with it
+        // the transform leaves every point where it is.
+        let card = Tf {
+            ry: 35.0,
+            rx: -20.0,
+            rotate: 10.0,
+            scale: [1.2, 0.9],
+            skew: [8.0, 0.0],
+            ..Tf::default()
+        };
+        let m = plane(
+            &card,
+            [40.0, 30.0, 200.0, 120.0],
+            Some((500.0, [140.0, 90.0])),
+        );
+        let back = m.inverse().expect("a card turned less than a quarter turn");
+        for (x, y) in [(40.0, 30.0), (240.0, 30.0), (140.0, 90.0), (90.0, 140.0)] {
+            let (sx, sy) = m.apply_xy(x, y).unwrap();
+            near(back.apply_xy(sx, sy), (x, y));
+            near(m.compose(&back).apply_xy(x, y), (x, y));
+        }
+        assert!(ProjectiveTransform::identity()
+            .inverse()
+            .unwrap()
+            .is_identity());
+    }
+
+    #[test]
+    fn a_turn_in_perspective_brings_one_side_near() {
+        let card = Tf {
+            ry: 30.0,
+            ..Tf::default()
+        };
+        let b = [0.0, 0.0, 200.0, 100.0];
+        let m = plane(&card, b, Some((400.0, [100.0, 50.0])));
+        // rotateY takes the right side away and brings the left near: the left edge
+        // shows taller than the right.
+        let height = |x: f32| m.apply_xy(x, 100.0).unwrap().1 - m.apply_xy(x, 0.0).unwrap().1;
+        assert!(height(0.0) > 100.0 && height(200.0) < 100.0);
+        // The middle stays where it was.
+        near(m.apply_xy(100.0, 50.0), (100.0, 50.0));
+        // Without perspective it only narrows, by the cosine.
+        let flat = plane(&card, b, None);
+        near(
+            flat.apply_xy(200.0, 50.0),
+            (100.0 + 100.0 * 30f32.to_radians().cos(), 50.0),
+        );
+        // Turned edge on, it's a line; scaled to nothing, there's nothing to undo.
+        let edge = Tf {
+            ry: 90.0,
+            ..Tf::default()
+        };
+        let line = plane(&edge, b, None)
+            .transform_bounds(gpui::Bounds::new(
+                gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                gpui::size(gpui::px(200.0), gpui::px(100.0)),
+            ))
+            .unwrap();
+        assert!(f32::from(line.size.width) < 1e-3);
+        let gone = Tf {
+            scale: [0.0, 0.0],
+            ..Tf::default()
+        };
+        assert!(plane(&gone, b, None).inverse().is_none());
+        // Moved toward the eye, it shows larger.
+        let near_eye = Tf {
+            tz: 100.0,
+            ..Tf::default()
+        };
+        let m = plane(&near_eye, b, Some((400.0, [100.0, 50.0])));
+        let (x, _) = m.apply_xy(200.0, 50.0).unwrap();
+        assert!(x > 200.0);
+    }
+
+    #[test]
+    fn a_turned_card_faces_away_past_a_quarter_turn() {
+        let b = [0.0, 0.0, 100.0, 100.0];
+        let away =
+            |tf: Tf| tf.faces_away(&tf.matrix3d(b, 1.0, Some((300.0, [50.0, 50.0]))).unwrap());
+        let turned = |ry: f32| Tf {
+            ry,
+            ..Tf::default()
+        };
+        assert!(!away(turned(60.0)));
+        assert!(away(turned(120.0)));
+        assert!(away(Tf {
+            rx: 180.0,
+            ..Tf::default()
+        }));
+        // A flip in the plane isn't facing away.
+        assert!(!away(Tf {
+            scale: [-1.0, 1.0],
+            ..Tf::default()
+        }));
+        assert!(away(Tf {
+            scale: [-1.0, 1.0],
+            ..turned(180.0)
+        }));
+    }
+
+    #[test]
+    fn a_projective_transform_is_the_same_at_any_scale() {
+        let card = Tf {
+            ry: 25.0,
+            ..Tf::default()
+        };
+        let m = plane(
+            &card,
+            [10.0, 10.0, 100.0, 60.0],
+            Some((300.0, [60.0, 40.0])),
+        );
+        let doubled = m.scaled(2.0);
+        let (x, y) = m.apply_xy(30.0, 20.0).unwrap();
+        near(doubled.apply_xy(60.0, 40.0), (x * 2.0, y * 2.0));
+        // Its box on the window holds every corner, and is none once part of it goes
+        // behind the eye.
+        let shown = m
+            .transform_bounds(gpui::Bounds::new(
+                gpui::point(gpui::px(10.0), gpui::px(10.0)),
+                gpui::size(gpui::px(100.0), gpui::px(60.0)),
+            ))
+            .unwrap();
+        let (o, e) = (shown.origin, shown.bottom_right());
+        let inside = |v: f32, lo: gpui::Pixels, hi: gpui::Pixels| {
+            v >= f32::from(lo) - 1e-3 && v <= f32::from(hi) + 1e-3
+        };
+        for (x, y) in [(10.0, 10.0), (110.0, 10.0), (10.0, 70.0), (110.0, 70.0)] {
+            let (sx, sy) = m.apply_xy(x, y).unwrap();
+            assert!(inside(sx, o.x, e.x) && inside(sy, o.y, e.y));
+        }
+        let past = Tf {
+            ry: 80.0,
+            ..Tf::default()
+        };
+        let m = plane(
+            &past,
+            [0.0, 0.0, 1000.0, 100.0],
+            Some((100.0, [500.0, 50.0])),
+        );
+        assert!(m
+            .transform_bounds(gpui::Bounds::new(
+                gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                gpui::size(gpui::px(1000.0), gpui::px(100.0)),
+            ))
+            .is_none());
+    }
+
+    #[test]
+    fn reads_a_3d_transform() {
+        let tf = Tf::of(&json!({"rx": 12, "ry": -30, "tz": 8, "persp": 500, "backface": false}))
+            .unwrap();
+        assert_eq!(
+            (tf.rx, tf.ry, tf.tz, tf.persp, tf.backface),
+            (12.0, -30.0, 8.0, 500.0, false)
+        );
+        assert!(!tf.moves_only());
+        let half = Tf::default().mix(&tf, 0.5);
+        assert_eq!((half.rx, half.ry), (6.0, -15.0));
+        // A perspective alone doesn't move the box it's on.
+        assert!(Tf::of(&json!({"persp": 300})).unwrap().moves_only());
+    }
+
+    #[test]
+    fn a_perspective_eases_without_bringing_the_eye_close() {
+        let near = Tf {
+            persp: 500.0,
+            ..Tf::default()
+        };
+        let none = Tf::default();
+        // Most of the way to none, the eye is far off, not 5 px away.
+        assert!(near.mix(&none, 0.99).persp > 10_000.0);
+        assert_eq!(near.mix(&none, 1.0).persp, 0.0);
+        assert!(none.mix(&near, 0.01).persp > 10_000.0);
+        assert!((near.mix(&near, 0.5).persp - 500.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_state_keeps_the_perspective_and_back_it_doesnt_set() {
+        let own = Style::of(&json!({"tf": {"rotate": 12, "persp": 300, "backface": false}}));
+        let hover = Style::of(&json!({"tf": {"scale": 1.1}}));
+        let tf = own.with(&hover).tf.unwrap();
+        assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
+        assert_eq!((tf.persp, tf.backface), (300.0, false));
+        let flat = Style::of(&json!({"tf": {"persp": 800, "backface": true}}));
+        let tf = own.with(&flat).tf.unwrap();
+        // `backface: true` is also what's left unsaid, so it can't turn the back on.
+        assert_eq!((tf.persp, tf.backface), (800.0, false));
+    }
+
+    /// GPUI's primitives are read by the shaders as these sizes: a change to them is a
+    /// change to every renderer's structs.
+    #[test]
+    fn primitives_keep_the_shaders_sizes() {
+        use std::mem::size_of;
+        assert_eq!(size_of::<gpui::Projection>(), 64);
+        assert_eq!(size_of::<gpui::Quad>(), 224);
+        assert_eq!(size_of::<gpui::Shadow>(), 176);
+        assert_eq!(size_of::<gpui::Underline>(), 128);
+        assert_eq!(size_of::<gpui::MonochromeSprite>(), 176);
+        assert_eq!(size_of::<gpui::SubpixelSprite>(), 176);
+        assert_eq!(size_of::<gpui::PolychromeSprite>(), 184);
     }
 
     #[test]
