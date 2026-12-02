@@ -241,6 +241,8 @@ fn run(i: Instance) ! Error {
     try see(removed.starts_with("remove_app: ") and str_at(gone, "app") == some(String("app_1")), "once they say yes, it's gone, with app.removed", removed)
     let left = view_in(try updated(mut desk, drums_msg.copy()))
     try see(at(left.copy(), "app") == Json.Null and int_at(at(left, "state"), "bpm") == some(90), "and Biscuit's reply keeps the view as it was, no longer the app", String())
+    let gone_chip = at(block_in(try kept(mut desk, "k_4", chat_b.copy(), saved_msg.copy()), "app"), "app")
+    try see(at(gone_chip.copy(), "gone") == Json.Bool(true), "and its chip is marked gone", "{gone_chip}")
     let none_left = try desk.cmd("a_5", "app.list", Obj.new().done())
     try see("{at(at(none_left, "value"), "apps")}" == "[]", "app.list has none", String())
     phone.close()

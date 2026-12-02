@@ -15890,7 +15890,16 @@ impl Instance {
         try i.view_to_app(old_key, g.user.copy(), app.copy())
         // The app's block in the reply, which the apps draw as a chip that opens it.
         var mark = String()
-        if run.len() > 0 { mark = i.place_app_block(run, saved_apps.chip(app.copy()), wanted.copy(), placing.name_of(name.copy())) }
+        if run.len() > 0 {
+            mark = i.place_app_block(run.copy(), saved_apps.chip(app.copy()), wanted.copy(), placing.name_of(name.copy()))
+            // The app keeps the reply its chip is in, to rename it and mark it gone.
+            let chip_in = if let r = i.runs.find(run) { r.message.copy() } else { String() }
+            if chip_in.len() > 0 {
+                if let kept = try i.store.weft_app(g.user.copy(), app_id.copy()) {
+                    try i.store.set_weft_app(g.user.copy(), app_id.copy(), merge(kept, Obj.new().s("chip_in", chip_in).done()))
+                }
+            }
+        }
         i.log(g.user.copy(), g.agent.copy(), "skill", "Saved the view {id} as the app {name}", g.agent)
         let chip = if mark.len() > 0 { " Its chip, which opens it, goes {placing.where_of(wanted)}. {placing.marker_told(mark)}" } else { String() }
         return tool_text("Saved as your person's app {name} ({app_id}). The view {id} is that app now: one state wherever it's open, so what anyone does in it shows everywhere.{chip} Any agent of your person's opens it in its reply with show_view and app \"{name}\"; list_apps lists them.")
@@ -15901,7 +15910,7 @@ impl Instance {
     // message.updated.
     fn app_chip_now(i: mut Instance, user: String, app: Json) ! Error {
         let id = str_at(app.copy(), "id") ?? String()
-        let saved_in = str_at(app.copy(), "message") ?? String()
+        let saved_in = str_at(app.copy(), "chip_in") ?? String()
         if saved_in.len() == 0 { return }
         let chip = saved_apps.chip(app)
         if let run_id = i.run_of_message(user.copy(), saved_in.copy()) {
@@ -16230,6 +16239,8 @@ impl Instance {
         }
         let saved_in = str_at(app.copy(), "message") ?? String()
         if saved_in.len() > 0 and not messages.contains(saved_in.copy()) { messages.push(saved_in) }
+        let chip_in = str_at(app.copy(), "chip_in") ?? String()
+        if chip_in.len() > 0 and not messages.contains(chip_in.copy()) { messages.push(chip_in) }
         for message in messages {
             if i.run_of_message(user.copy(), message.copy()) != none { continue }
             let msg = try i.store.message(user.copy(), message) else continue
