@@ -36,6 +36,7 @@ pub mod watch;
 pub mod weft_picks;
 pub mod whatsnew;
 pub use popover::pop_under;
+pub mod shop;
 pub mod spools;
 use rooms::Making;
 pub use rooms::{MembersCount, Room, RoomForm, RoomUsage, Routed, AT_ONCE_MOST, MAKE_WAIT};
@@ -2926,6 +2927,10 @@ pub enum CardBody {
     RunFailed(Box<run_failed::Failed>),
     /// A routine an agent made or changed (loom's own card; `model/routine_card.rs`).
     Routine(Box<routine_card::Card>),
+    /// A package an agent's install_component asks the person to install, and one its
+    /// publish_component asks them to publish (loom's own cards; `model/shop.rs`).
+    ShopInstall(Box<shop::InstallCard>),
+    ShopPublish(Box<shop::PublishCard>),
 }
 
 /// A sign-in that didn't get to the person's browser: why, and the page, to open again
@@ -3135,6 +3140,8 @@ impl Card {
             "member_backup" => member_backup::body_of(v),
             "draft" => draft_card::body_of(v),
             "spool_connect" => spool_card::body_of(v),
+            "shop_install" => shop::install_of(v),
+            "shop_publish" => shop::publish_of(v),
             "voice_setup" => CardBody::VoiceSetup(Box::new(voice::card_of(v, ""))),
             "secret_new" => vault::body_of(v),
             "secret_ask" => CardBody::SecretAsk {
@@ -4091,6 +4098,12 @@ impl Message {
                     }
                     Some(CardBody::SignIn { signed, passed, .. }) => signed.is_none() && !passed,
                     Some(CardBody::VoiceSetup(c)) => c.asking,
+                    Some(CardBody::ShopInstall(c)) => {
+                        matches!(c.state.as_str(), "asking" | "installing")
+                    }
+                    Some(CardBody::ShopPublish(c)) => {
+                        matches!(c.state.as_str(), "asking" | "publishing")
+                    }
                     Some(CardBody::McpAdd { state, .. })
                     | Some(CardBody::SpoolConnect { state, .. }) => {
                         matches!(
@@ -7690,6 +7703,8 @@ pub struct Model {
     mcp_stale: bool,
     /// Spools, the integrations catalog, and connecting from it.
     pub spools: spools::Spools,
+    /// The component shop: Spools' Shop tab, Publish…, and its cards' answers.
+    pub shop: shop::Shop,
     /// Voice: the settings and tiles, the page's state, and dictation on screen.
     pub voice: voice::Voice,
     /// Live mode, while it runs: what the core says, for the view in the chat's place.
@@ -7883,6 +7898,7 @@ impl Model {
         if std::mem::take(&mut self.revisions_stale) && self.editing.is_some() {
             out.push(self.revisions_cmd());
         }
+        out.extend(self.shop_fetches());
         if std::mem::take(&mut self.mcp_stale) {
             out.extend(self.load_mcp());
         }
@@ -9210,6 +9226,7 @@ impl Model {
                 }
                 "agent" if self.editing.is_some() => self.revisions_stale = true,
                 "proposal" => self.proposals_stale = true,
+                "shop" => self.shop.stale = true,
                 "watch" => self.watches_changed(),
                 "plugin" if kind != "plugin.data" => self.plugins_stale = true,
                 "user" | "people" if self.people_open => self.people_stale = true,
@@ -9265,6 +9282,7 @@ impl Model {
             }
             "whatsnew" => self.whatsnew_hidden(f),
             "view" if kind == "view.changed" => self.view_changed(f),
+            "shop" => self.shop_changed(f),
             "account" => {
                 if let Some(has) = f.get("has_password").and_then(Value::as_bool) {
                     self.has_password = Some(has);
@@ -9770,6 +9788,9 @@ impl Model {
         // A list page's Save: saved, its draft goes; refused, it stays, and the branch
         // for its command says why.
         self.drafts.answered(&id, f.get("error").is_none());
+        if self.shop_result(&id, f) {
+            return;
+        }
         if id.starts_with("app.spools_") {
             self.spools_result(&id, f);
             return;
@@ -11482,6 +11503,9 @@ impl Model {
                                 c.tile.have = t.have;
                             }
                         }
+                    }
+                    Some(body @ (CardBody::ShopInstall(_) | CardBody::ShopPublish(_))) => {
+                        self.shop_card_seen(&reply, &card_id, body);
                     }
                     // A spool card's Sign in goes with the reply it's in.
                     Some(CardBody::SpoolConnect {
