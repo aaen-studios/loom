@@ -59,8 +59,16 @@ const MEMORY: str = "3g"
 const CPUS: str = "2"
 const PIDS: str = "1024"
 const SHM: str = "512m"
-// The capabilities the start and sudo need in it, and nothing else.
-const CAPS: str = "CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,AUDIT_WRITE"
+// The capabilities the start and sudo need in it, and SYS_CHROOT, which Firefox's
+// own sandbox needs, and Chromium's: each of their child processes chroots into
+// an empty folder, in a user namespace of its own, and Podman's and Docker's
+// seccomp profiles let `chroot` through only to a container that has SYS_CHROOT.
+// Without it every sandboxed child died (`Sandbox: chroot: EPERM`, then signal
+// 11), and every tab showed "Gah. Your tab just crashed." (LOO-577). Don't take it
+// out: tests/setup/computer.calx fails without it. It gives the container's root
+// nothing outside the container: a chroot is to its own files, which its root
+// reaches anyway, and Docker gives it to every container by default.
+const CAPS: str = "CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,AUDIT_WRITE,SYS_CHROOT"
 
 // How long a computer runs with nothing needing it before it's paused, and how
 // long it's paused before it's stopped (PLAN.md, "Limits, sleep and waking").
@@ -376,7 +384,19 @@ pub fn box_name(user: String, agent: String) -> String {
 // once it runs (LOOM_NET=wait), nothing until the instance says it is, by making
 // NET_DONE in a tmpfs that's empty at each start; then the agent's user made the
 // instance's own where the runtime says (Docker's, LOOM_UID), sudo taken away
-// where it should be, the screen started, and the desktop handed to `agent`.
+// where it should be, Firefox's sandbox looked at (below), the crash reports left
+// from before cleared, the screen started, and the desktop handed to `agent`.
+//
+// Firefox's sandbox (LOO-577): with SYS_CHROOT (CAPS), its processes chroot in
+// user namespaces of their own. Where they can make the namespace but still
+// can't chroot in it, as on a runtime whose seccomp profile won't let them,
+// Firefox would crash as before; so it's told it can't make one
+// (MOZ_ASSUME_USER_NS=0), and keeps the rest of its sandbox, its seccomp filter,
+// the container itself keeping it apart. The desktop gets that, and every login
+// shell, computer_run's among them, from /etc/profile.d/loom-browser.sh. So does a
+// computer whose crash watch turned it on (/etc/loom/browser-sandbox-fallback,
+// Worker.watch_crashes). Where it can't make the namespace at all, as on Docker,
+// Firefox sees that itself, and never chroots.
 pub const START: str = #"
 set -u
 if [ "${LOOM_NET:-}" = wait ]; then
@@ -394,6 +414,15 @@ if [ "$(id -u agent)" != "$uid" ]; then
   find /home/agent -mindepth 1 -maxdepth 1 ! -name loom -exec chown -R agent:agent {} +
 fi
 [ "${LOOM_SUDO:-1}" = 1 ] || rm -f /etc/sudoers.d/agent
+fallback=
+[ -e /etc/loom/browser-sandbox-fallback ] && fallback=1
+if [ -z "$fallback" ] && command -v unshare >/dev/null 2>&1 && runuser -u agent -- unshare -rpf true >/dev/null 2>&1 && ! runuser -u agent -- unshare -rpf chroot / true >/dev/null 2>&1; then
+  fallback=1
+  echo "loom: Firefox's sandbox can't chroot here, so Firefox runs without its user namespaces"
+fi
+mkdir -p /etc/profile.d
+if [ -n "$fallback" ]; then echo 'export MOZ_ASSUME_USER_NS=0' > /etc/profile.d/loom-browser.sh; else rm -f /etc/profile.d/loom-browser.sh; fi
+runuser -u agent -- rm -rf "/home/agent/.mozilla/firefox/Crash Reports/pending" "/home/agent/.config/mozilla/firefox/Crash Reports/pending" "/home/agent/.config/chromium/Crash Reports/pending" 2>/dev/null
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
 runuser -u agent -- Xvfb :0 -screen 0 1280x800x24 -nolisten tcp -dpi 96 >/tmp/xvfb.log 2>&1 &
@@ -404,7 +433,7 @@ until runuser -u agent -- xdpyinfo -display :0 >/dev/null 2>&1; do
 done
 runuser -u agent -- xset -display :0 s off -dpms >/dev/null 2>&1
 runuser -u agent -- sh -c 'mkdir -p "$HOME/.config/gtk-3.0" && b="$HOME/.config/gtk-3.0/bookmarks" && { grep -q "file:///home/agent/loom" "$b" 2>/dev/null || echo "file:///home/agent/loom loom" >> "$b"; }'
-exec runuser -u agent -- env HOME=/home/agent USER=agent DISPLAY=:0 dbus-launch --exit-with-session startxfce4
+exec runuser -u agent -- env HOME=/home/agent USER=agent DISPLAY=:0 ${fallback:+MOZ_ASSUME_USER_NS=0} dbus-launch --exit-with-session startxfce4
 "#
 
 // The shell the mouse and keys go through, as `agent`: one line for each action,
@@ -440,11 +469,29 @@ const NET_DONE: str = "/run/loom/net"
 // where the runtime runs (Runtime's): an engine in a VM of its own takes the
 // folder as this computer names it, and no SELinux label. Podman here or in WSL
 // only makes it (`create`), so its network is fenced before it starts; the rest
-// start it (`run -d`), and its start waits for the fence.
+// start it (`run -d`), and its start waits for the fence. Its label
+// loom.computer.options says which options it was made with (options_tag).
 pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String) -> List<String> {
+    return args_of(kind.copy(), oci.copy(), name, user, agent, image, folder, uid, host.copy(), options_tag(kind, oci, host))
+}
+
+// Which options computers on `kind`, with `oci`, where the runtime runs `host`,
+// are made with: the first 12 hex digits of the SHA-256 of run_args for one made
+// with nothing of its own, its start (START) among them. A container's options
+// are kept from when it was made, so one made with others, by an older loom, is
+// made again from its image when it next wakes, its home kept (Worker.awake), as
+// SYS_CHROOT reached every computer (LOO-577).
+pub fn options_tag(kind: String, oci: String, host: String) -> String {
+    let args = args_of(kind, oci, String("loom-computer"), String("user"), String("agent"), String("image"), String(), String("1000"), host, String())
+    return "{bytes.hex(sha256(args.join("\n").to_bytes()))[..12]}"
+}
+
+fn args_of(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String, options: String) -> List<String> {
     let before = fence.before_start(kind.copy(), host.copy())
     var out: List<String> = if before { [String("create")] } else { [String("run"), String("-d")] }
-    out.extend([String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}", String("--init")])
+    out.extend([String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}"])
+    if options.len() > 0 { out.extend([String("--label"), "loom.computer.options={options}"]) }
+    out.push(String("--init"))
     if not before { out.extend([String("-e"), String("LOOM_NET=wait"), String("--tmpfs"), String("/run/loom:mode=755")]) }
     if oci.len() > 0 {
         out.push(String("--runtime"))
@@ -493,6 +540,12 @@ fn a_computer_is_kept_to_its_own() {
     assert(line.starts_with("create --name loom-computer-u_1-a_2 ") and not line.contains("LOOM_NET=wait") and not line.contains("--tmpfs"))
     assert(line.contains("--memory 3g --cpus 2 --pids-limit 1024 --shm-size 512m"))
     assert(line.contains("--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE "))
+    // Firefox's and Chromium's sandboxes chroot in their own user namespaces (LOO-577).
+    assert(line.contains("--cap-add SYS_CHROOT ") and not line.contains("SYS_ADMIN") and not line.contains("NET_ADMIN"))
+    // Which options it was made with, so one made with others is made again.
+    let tag = options_tag(String("podman"), String(), String())
+    assert(tag.len() == 12 and line.contains("--label loom.computer.options={tag} --init"))
+    assert(tag != options_tag(String("docker"), String(), String()) and tag == options_tag(String("podman"), String(), String()))
     assert(line.contains("--userns keep-id:uid=1000,gid=1000 --user 0:0 --network pasta"))
     assert(line.contains("-v loom-computer-u_1-a_2:/home/agent -v /srv/loom/agents/a_2:/home/agent/loom:z"))
     assert(not line.contains("--privileged") and not line.contains("sock") and not line.contains("--runtime"))
@@ -736,6 +789,10 @@ struct Worker {
     said_running: bool    // whether this thread has said it's running since it last said otherwise
     fenced: bool    // whether this thread has fenced its network since it last started (server/fence.calx)
     before: List<Thread>    // this agent's computer threads still ending, waited for before anything
+    seen: Crashes?    // what the crash watch saw last, none before it has since the computer started
+    next_watch: i64    // when the crash watch looks again
+    log_since: i64    // the second from which the crash watch reads the computer's own output
+    firefox_crashes: i64    // how often Firefox has crashed since the computer started
 }
 
 impl Task for Worker {
@@ -781,7 +838,7 @@ pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, before: own List<Thre
     let inbox = Receiver<In>()
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false, fenced: false, before: before }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false, fenced: false, before: before, seen: none, next_watch: 0, log_since: 0, firefox_crashes: 0 }) }
     return (to, t)
 }
 
@@ -810,8 +867,20 @@ impl Worker {
 
     // The image it was made from, as its label says, or "" where it says none.
     fn made_from(self) -> String {
-        let (found, said, _) = self.rt.output([String("container"), String("inspect"), String("--format"), String(#"{{index .Config.Labels "loom.computer.image"}}"#), self.box.copy()])
-        return if found { said.trim().copy() } else { String() }
+        return self.label("loom.computer.image")
+    }
+
+    // Its label `name`, or "" where it has none.
+    fn label(self, name: str) -> String {
+        let (found, said, _) = self.rt.output([String("container"), String("inspect"), String("--format"), #"{{index .Config.Labels "#{name}"}}"#, self.box.copy()])
+        if not found or said.trim() == "<no value>" { return String() }
+        return said.trim().copy()
+    }
+
+    // Whether it was made from another system's image, an older release's, or with
+    // options an older loom made it with (options_tag).
+    fn stale(self) -> bool {
+        return made_stale(self.spec.images.copy(), self.made_from(), self.label("loom.computer.options"), options_tag(self.rt.kind.copy(), self.rt.oci.copy(), self.rt.host.copy()))
     }
 
     // Makes sure it's running, made the first time, and its helper with it, with its
@@ -835,11 +904,22 @@ impl Worker {
                 was = String("stopped")
             }
         }
-        // Stopped, and made from another system's image or an older release's: made
-        // again from its own, its disk kept, as Reset computer does.
-        if was == "stopped" and not self.spec.images.contains(self.made_from()) {
+        // Stopped, and made from another system's image or an older release's, or
+        // with the options of an older loom: made again from its own, its disk kept,
+        // as Reset computer does. The instance stops every computer as it starts, so
+        // an update reaches each when it next wakes.
+        var remade = false
+        if was == "stopped" and self.stale() {
             _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
             was = String("missing")
+            remade = true
+        }
+        // Started now: its start clears the crash reports, and the crash watch
+        // counts from there.
+        if was == "stopped" or was == "missing" {
+            self.seen = none
+            self.next_watch = 0
+            self.firefox_crashes = 0
         }
         if was == "running" {
             try self.ensure_helper()
@@ -888,8 +968,9 @@ impl Worker {
                 fail "your computer couldn't be made: {why}"
             }
             try self.wait_ready()
-            self.back.send(Back.Note(self.key.copy(), String("Made its computer")))
+            self.back.send(Back.Note(self.key.copy(), String(if remade { "Made its computer again from loom's image, its home kept" } else { "Made its computer" })))
             told = "[loom: Your computer was made just now: {self.spec.system.desktop}, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it.]"
+            if remade { told = "{told[..told.len() - 1]} It was made again from loom's image as it woke, so your home folder is as it was, but what you installed outside it, and the windows it had open, are gone.]" }
         }
         try self.ensure_helper()
         self.back.send(Back.State(self.key.copy(), String("running")))
@@ -1152,13 +1233,16 @@ impl Worker {
     // --- The calls ---
 
     fn op(self: mut Worker, op: own Op) {
-        let woke = match self.awake() {
+        let awoke = match self.awake() {
             ok(t) => t,
             err(e) => {
                 self.back.send(Back.Done(self.key.copy(), op.call.copy(), failed("{e}")))
                 return
             },
         }
+        // What crashed since its last call, told first (LOO-577).
+        let crashed = self.watch_crashes()
+        let woke = if awoke.len() > 0 and crashed.len() > 0 { "{awoke}\n{crashed}" } else { "{awoke}{crashed}" }
         if op.name == "run" and not (bool_at(op.args.copy(), "background") ?? false) {
             // Answered once it ends, while the thread goes on.
             match self.start_run(op.call.copy(), op.args.copy(), woke.copy()) {
@@ -1334,6 +1418,64 @@ impl Worker {
         return content_of([text_of("Wrote {size} bytes to {path}.")])
     }
 
+    // --- Crashes (LOO-577) ---
+
+    // Looks, at most every WATCH_MS, for what crashed in it since it last looked
+    // (WATCH, and the desktop's own output, where an app started from its menus
+    // writes), and says so in the server's log and the person's activity. Where
+    // Firefox's sandbox was refused something, or Firefox crashed again, it turns
+    // the sandbox's user namespaces off (START) and starts Firefox again. Gives
+    // what the agent's told, or "".
+    fn watch_crashes(self: mut Worker) -> String {
+        if now() < self.next_watch { return String() }
+        self.next_watch = now() + WATCH_MS
+        let (looked, said, _) = self.rt.output([String("exec"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(WATCH)])
+        if not looked { return String() }
+        let seen_now = crashes_of(said)
+        let since = self.log_since
+        self.log_since = now() / 1000
+        var desktop_said = String()
+        if since > 0 {
+            let (_, out, why) = self.rt.output([String("logs"), String("--since"), "{since}", self.box.copy()])
+            desktop_said = "{out}\n{why}"
+        }
+        let (log_crashed, log_refused) = crash_lines(desktop_said)
+        let before = self.seen.take() else {
+            // The first look since it started counts from what's there.
+            self.seen = some(seen_now)
+            return String()
+        }
+        self.seen = some(seen_now)
+        let fresh = Crashes { dumps: (seen_now.dumps - before.dumps).max(0), others: (seen_now.others - before.others).max(0), crashed: (seen_now.crashed - before.crashed).max(0) + log_crashed, refused: (seen_now.refused - before.refused).max(0) + log_refused, fallback: seen_now.fallback, running: seen_now.running }
+        let firefox = firefox_crashed(fresh)
+        if firefox == 0 and fresh.others == 0 { return String() }
+        let fell_back = falls_back(fresh, self.firefox_crashes) and self.fall_back()
+        let restarted = fell_back and seen_now.running and self.start_firefox_again()
+        self.firefox_crashes += firefox
+        let (told, note) = crash_told(fresh, fell_back, restarted)
+        eprintln("loom: {self.box}: {note} ({firefox} of Firefox's processes, {fresh.others} of other browsers', {fresh.refused} sandbox refusals)")
+        self.back.send(Back.Note(self.key.copy(), note))
+        return told
+    }
+
+    // Turns Firefox's sandbox's user namespaces off for good in it (START reads
+    // the file as it starts), and for every login shell now. Whether it could.
+    fn fall_back(self) -> bool {
+        let (set, _, why) = self.rt.output([String("exec"), String("--user"), String("0"), self.box.copy(), String("sh"), String("-c"), String(FALL_BACK)])
+        if not set { eprintln("loom: {self.box}: turning Firefox's user namespaces off: {why}") }
+        return set
+    }
+
+    // Ends Firefox and starts it again, as a login shell does, with what
+    // /etc/profile.d says; it brings back the tabs it had, as after a crash.
+    fn start_firefox_again(self) -> bool {
+        let (ended, _, _) = self.rt.output([String("exec"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(END_FIREFOX)])
+        if not ended { return false }
+        let (started, _, why) = self.rt.output([String("exec"), String("-d"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("bash"), String("-lc"), String(#"b=$(command -v firefox || command -v firefox-esr) && exec "$b" >> /tmp/loom-run-firefox.log 2>&1"#)])
+        if not started { eprintln("loom: {self.box}: starting Firefox again: {why}") }
+        return started
+    }
+
     // --- Sleeping ---
 
     fn pause(self: mut Worker) {
@@ -1468,6 +1610,172 @@ fn cut(text: String, most: usize) -> String {
 fn a_cut_keeps_whole_characters() {
     assert(cut(String("abc"), 10) == "abc" and cut(String("abcdef"), 3) == "abc")
     assert(cut(String("aé"), 2) == "a")
+}
+
+// Whether a computer made from `image`, with options `options`, is made again
+// from one of `images` as it wakes: it was made from none of them, or with options
+// other than `want` (options_tag), as by a loom from before the label.
+pub fn made_stale(images: List<String>, image: String, options: String, want: String) -> bool {
+    return not images.contains(image) or options != want
+}
+
+@test
+fn a_computer_made_with_older_options_is_made_again() {
+    let images: List<String> = [String("ghcr.io/aaen-studios/loom-computer:0.6.1"), String("localhost/loom-computer:abc")]
+    let want = options_tag(String("podman"), String(), String())
+    assert(not made_stale(images.copy(), String("localhost/loom-computer:abc"), want.copy(), want.copy()))
+    // Made by 0.6.0, without SYS_CHROOT and the label (LOO-577).
+    assert(made_stale(images.copy(), String("localhost/loom-computer:abc"), String(), want.copy()))
+    assert(made_stale(images.copy(), String("ghcr.io/aaen-studios/loom-computer:0.6.0"), want.copy(), want.copy()))
+}
+
+// --- Crashes (LOO-577) ---
+
+// How often the crash watch looks, at most: as a call comes, so the agent's told
+// in its next call's result.
+const WATCH_MS: i64 = 10000
+
+// What the crash watch counts in a computer, as `agent`: Firefox's crash reports
+// waiting to be sent, other browsers', and in the logs of what the agent started
+// (computer_run's, and Firefox started again by loom), the lines that say one of
+// Firefox's processes died of a signal that isn't a kill, or its sandbox was
+// refused something; whether its user namespaces are off already, and whether it
+// runs.
+pub const WATCH: str = #"
+count() { n=0; for p in "$@"; do [ -d "$p" ] && n=$((n + $(find "$p" -maxdepth 1 -name '*.dmp' 2>/dev/null | wc -l))); done; echo "$n"; }
+echo "dumps $(count "$HOME/.mozilla/firefox/Crash Reports/pending" "$HOME/.config/mozilla/firefox/Crash Reports/pending")"
+echo "others $(count "$HOME/.config/chromium/Crash Reports/pending" "$HOME/.config/google-chrome/Crash Reports/pending")"
+logs=$(ls /tmp/loom-run-*.log 2>/dev/null)
+if [ -n "$logs" ]; then
+  echo "crashed $(cat $logs | grep -acE 'exited on signal (4|5|6|7|8|11|31)([^0-9]|$)')"
+  echo "refused $(cat $logs | grep -aE 'Sandbox: .*(EPERM|chroot)' | grep -acv CanCreateUserNamespace)"
+fi
+[ -e /etc/loom/browser-sandbox-fallback ] && echo fallback
+pgrep -u "$(id -u)" -x 'firefox|firefox-esr|firefox-bin' >/dev/null && echo running
+true
+"#
+
+// Turns Firefox's sandbox's user namespaces off in a computer, as its root.
+const FALL_BACK: str = "mkdir -p /etc/loom /etc/profile.d && touch /etc/loom/browser-sandbox-fallback && echo 'export MOZ_ASSUME_USER_NS=0' > /etc/profile.d/loom-browser.sh"
+
+// Ends Firefox in a computer, as `agent`, at once, so it brings its tabs back when
+// it starts again.
+const END_FIREFOX: str = "pkill -KILL -u agent -x 'firefox|firefox-esr|firefox-bin' || exit 1; for i in $(seq 1 50); do pgrep -u agent -x 'firefox|firefox-esr|firefox-bin' >/dev/null || exit 0; sleep 0.1; done; exit 1"
+
+// What the crash watch counts (WATCH), or what's new since it last looked.
+pub struct Crashes {
+    pub dumps: i64    // Firefox's crash reports
+    pub others: i64    // other browsers'
+    pub crashed: i64    // lines saying one of Firefox's processes died of a signal
+    pub refused: i64    // lines saying its sandbox was refused something
+    pub fallback: bool    // whether its user namespaces are off already
+    pub running: bool    // whether Firefox runs
+}
+
+pub fn crashes_of(said: String) -> Crashes {
+    var c = Crashes { dumps: 0, others: 0, crashed: 0, refused: 0, fallback: false, running: false }
+    for line in said.lines() {
+        let (key, value) = line.trim().split_once(" ") ?? (line.trim().copy(), String())
+        let n = i64.parse(value.trim().copy()) ?? 0
+        if key == "dumps" {
+            c.dumps = n
+        } else if key == "others" {
+            c.others = n
+        } else if key == "crashed" {
+            c.crashed = n
+        } else if key == "refused" {
+            c.refused = n
+        } else if key == "fallback" {
+            c.fallback = true
+        } else if key == "running" {
+            c.running = true
+        }
+    }
+    return c
+}
+
+// The lines in `text` that say one of Firefox's processes died of a signal that
+// isn't a kill (SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV or SIGSYS), and
+// those that say its sandbox was refused something, as WATCH counts them.
+pub fn crash_lines(text: String) -> (i64, i64) {
+    var crashed: i64 = 0
+    var refused: i64 = 0
+    for line in text.lines() {
+        if line.contains("Sandbox: ") and (line.contains("EPERM") or line.contains("chroot")) and not line.contains("CanCreateUserNamespace") { refused += 1 }
+        if let from = line.find("exited on signal ") {
+            let word = line[from + 17..].split(" ")[0].replace(":", "")
+            let signal = i64.parse(word.trim().copy()) ?? 0
+            if [4i64, 5, 6, 7, 8, 11, 31].contains(signal) { crashed += 1 }
+        }
+    }
+    return (crashed, refused)
+}
+
+// How many of Firefox's processes crashed, as best the watch can tell: one
+// crash leaves a report, a line or both.
+pub fn firefox_crashed(c: Crashes) -> i64 {
+    return c.dumps.max(c.crashed).max(c.refused)
+}
+
+// Whether to turn Firefox's sandbox's user namespaces off, after `fresh` crashes,
+// with `before` since the computer started: its sandbox was refused something, or
+// it crashed more than once, and they're on still.
+pub fn falls_back(fresh: Crashes, before: i64) -> bool {
+    let n = firefox_crashed(fresh)
+    return n > 0 and not fresh.fallback and (fresh.refused > 0 or before + n >= 2)
+}
+
+// What the agent's told of `fresh` crashes, and the line for the server's log and
+// the person's activity. `fell_back` is whether the watch turned Firefox's user
+// namespaces off just now, and `restarted` whether it started Firefox again.
+pub fn crash_told(fresh: Crashes, fell_back: bool, restarted: bool) -> (String, String) {
+    var told = List<String>()
+    var notes = List<String>()
+    let n = firefox_crashed(fresh)
+    if n > 0 {
+        let how = if n == 1 { String("one of its processes") } else { "{n} of its processes" }
+        if fell_back {
+            let then = if restarted { "and started Firefox again, which brings its tabs back. Reload a tab that still shows the crash page" } else { "for when Firefox next starts" }
+            told.push("[loom: Firefox crashed in your computer since your last call ({how}), so its tabs may show \"Gah. Your tab just crashed.\". Part of Firefox's own sandbox kept failing in the computer, so loom turned it off (its user namespaces; the computer itself still keeps Firefox apart), {then}.]")
+            notes.push(String(if restarted { "Firefox crashed on its computer, so loom started it again with part of its sandbox off" } else { "Firefox crashed on its computer, so loom turned part of its sandbox off" }))
+        } else {
+            told.push("[loom: Firefox crashed in your computer since your last call ({how}). Reload a tab that shows \"Gah. Your tab just crashed.\", or start Firefox again if it closed.]")
+            notes.push(String("Firefox crashed on its computer"))
+        }
+    }
+    if fresh.others > 0 {
+        told.push(String("[loom: Chromium crashed in your computer since your last call. Start it again if it closed.]"))
+        notes.push(String("Chromium crashed on its computer"))
+    }
+    return (told.join("\n"), notes.join("; "))
+}
+
+@test
+fn the_crash_watch_tells_what_crashed_and_falls_back() {
+    let said = crashes_of(String("dumps 3\nothers 0\ncrashed 2\nrefused 2\nrunning\n"))
+    assert(said.dumps == 3 and said.crashed == 2 and said.refused == 2 and said.running and not said.fallback)
+    let lines = "Sandbox: chroot: EPERM\n[Parent 7, IPC I/O Parent] WARNING: process 912 exited on signal 11: file x.cc:265\nprocess 913 exited on signal 9: file x.cc:265\nprocess 914 exited on signal 15\n"
+    assert(crash_lines(String(lines)) == (1, 1))
+    // Firefox looking whether it can make a user namespace, where it can't, as on Docker, isn't one.
+    assert(crash_lines(String("[373] Sandbox: CanCreateUserNamespace() clone() failure: EPERM")) == (0, 0))
+    // Its sandbox refused: off at once, and Firefox started again.
+    assert(falls_back(said, 0))
+    let (told, note) = crash_told(said, true, true)
+    assert(told.contains("Firefox crashed in your computer since your last call (3 of its processes)") and told.contains("started Firefox again") and note.contains("started it again"))
+    // One crash alone is told, not fallen back from; a second is.
+    let one = Crashes { dumps: 1, others: 0, crashed: 0, refused: 0, fallback: false, running: true }
+    assert(not falls_back(one, 0) and falls_back(one, 1))
+    let (told_one, note_one) = crash_told(one, false, false)
+    assert(told_one.contains("(one of its processes)") and told_one.contains("Reload a tab") and note_one == "Firefox crashed on its computer")
+    // Off already: told, nothing more.
+    let off = Crashes { dumps: 4, others: 1, crashed: 0, refused: 0, fallback: true, running: true }
+    assert(not falls_back(off, 5))
+    let (told_off, _) = crash_told(off, false, false)
+    assert(told_off.contains("Chromium crashed"))
+    let quiet = Crashes { dumps: 0, others: 0, crashed: 0, refused: 0, fallback: false, running: true }
+    assert(crash_told(quiet, false, false) == (String(), String()))
+    // What the start and the watch run.
+    assert(START.contains("unshare -rpf chroot / true") and START.contains("MOZ_ASSUME_USER_NS=0") and START.contains("/etc/loom/browser-sandbox-fallback") and FALL_BACK.contains("/etc/loom/browser-sandbox-fallback"))
 }
 
 // --- Computers left from before ---

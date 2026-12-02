@@ -208,6 +208,15 @@ fn main() ! Error {
     try check(until_state(state.copy(), old.copy(), "exited", 30000), "and after a while paused, it stops")
     let woke = try say(mut app, chat.copy(), String("m_10"), String("/mcp computer_screenshot \{\}"))
     try see(woke.contains("had stopped"), "the next call wakes it, saying it had stopped", woke.copy())
+    // Made by a loom before its options were labelled, without SYS_CHROOT, which
+    // Firefox's sandbox needs (LOO-577): made again from its image as it wakes,
+    // its disk kept.
+    try check(log_of(state.copy()).contains("--cap-add SYS_CHROOT ") and log_of(state.copy()).contains("--label loom.computer.options="), "made with what Firefox's sandbox needs, and labelled with its options")
+    try check(until_state(state.copy(), old.copy(), "paused", 20000) and until_state(state.copy(), old.copy(), "exited", 30000), "it sleeps again")
+    try fs.write_text("{state}/loom-computer-u_1-{old}.options", String())
+    let made_again = try say(mut app, chat.copy(), String("m_10a"), String("/mcp computer_screenshot \{\}"))
+    try see(made_again.contains("made again from loom's image") and made_again.contains("your home folder is as it was"), "one made by an older loom is made again as it wakes, with its home", made_again.copy())
+    try check(not log_of(state.copy()).contains("volume rm -f loom-computer-u_1-{old}"), "keeping its disk")
 
     // --- Turned off ---
     let turned = try app.cmd("q_5", "agent.update", Obj.new().s("agent", old.copy()).b("computer", false).done())

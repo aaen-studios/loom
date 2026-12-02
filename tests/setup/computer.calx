@@ -26,8 +26,9 @@ import std.net.{Net}
 import shared.obj.{Obj, at, str_at}
 import server.computer
 import server.systems
+import server.systems.{System}
 import server.store.{now}
-import server.computer.{Back, BackTo, In, Op, Spec}
+import server.computer.{Back, BackTo, In, Op, Runtime, Spec}
 import tests.kit.{Fenced, check, fenced}
 
 // How long a call may take: the first builds the image.
@@ -168,6 +169,7 @@ fn main() ! Error {
     try fence_holds(mut rig, f, "made")
     try browser_holds(mut rig)
     if system.id == "debian" { try chromium_holds(mut rig) }
+    try crash_watch_holds(mut rig)
     try rig.start(String("libreoffice --writer --norestore"))
     // Writer's window, once it's up.
     var up = false
@@ -226,10 +228,47 @@ fn main() ! Error {
     let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)
     try check(text_in(again.copy()).contains("had stopped") and text_in(again.copy()).contains("hi") and text_in(again.copy()).contains("agent-note.odt"), "a stopped computer starts again with its disk as it was")
     try fence_holds(mut rig2, f, "started again")
+    // The crash watch turned Firefox's user namespaces off for good: its start
+    // gives the desktop that too, and Firefox holds with them off.
+    let session = try rig2.sh(String("tr '\\0' '\\n' < /proc/$(pgrep -o -u agent -x xfce4-session)/environ | grep MOZ_ASSUME_USER_NS"), 60)
+    try check_said(session.starts_with("MOZ_ASSUME_USER_NS=0"), "started again, its desktop has Firefox's user namespaces off, as the crash watch left them: {session}")
     try browser_holds(mut rig2)
-    rig2.to.send(In.Remove)
-    try rig2.until_state("removed")
+    // A crash report left from before, which the next start clears.
+    _ = try rig2.sh(String("d=\"$HOME/.config/mozilla/firefox/Crash Reports/pending\"; mkdir -p \"$d\" && head -c 512 /dev/urandom > \"$d/left-from-before.dmp\""), 60)
+    rig2.to.send(In.Stop)
+    try rig2.until_state("stopped")
     thread2.join()
+    let box = computer.box_name(user.copy(), String("a_test"))
+    let image = computer.images_for(String("0.0.0-test"), system.id.copy())[0].copy()
+
+    // Made by a loom before SYS_CHROOT, with neither it nor the options label
+    // (LOO-577): made again from its image as it wakes, its home kept.
+    try make_as(rt.copy(), box.copy(), user.copy(), image.copy(), folder.copy(), uid.copy(), true)
+    let back_for3 = Receiver<Back>()
+    let (to3, thread3) = computer.start(3, "{user}/a_test", rt.copy(), spec_of(user.copy(), system.copy(), folder.copy(), uid.copy(), data.copy()), List<Thread>(), BackTo { to: back_for3.sender(), waker: try net.waker() })
+    var rig3 = Rig { to: to3, back: back_for3, out: rig2.out.copy(), shots: rig2.shots, next: 300 }
+    let remade = try rig3.sh(String("cat ~/notes/hi.txt; echo; ls ~/loom; echo \"reports: $(ls \"$HOME/.config/mozilla/firefox/Crash Reports/pending\" 2>/dev/null | wc -l)\"; test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
+    try check_said(remade.contains("made again from loom's image") and remade.contains("hi\n") and remade.contains("agent-note.odt"), "one made by an older loom is made again as it wakes, with its home as it was:\n{remade}")
+    try check_said(remade.contains("reports: 0") and remade.contains("namespaces on"), "with the crash reports from before cleared, and Firefox's sandbox whole again:\n{remade}")
+    let caps = try rt.command().args([String("container"), String("inspect"), String("--format"), String(#"{{.HostConfig.CapAdd}} {{index .Config.Labels "loom.computer.options"}}"#), box.copy()]).output()
+    try check_said(caps.text().contains("SYS_CHROOT") and caps.text().contains(computer.options_tag(rt.kind.copy(), rt.oci.copy(), rt.host.copy())), "made with SYS_CHROOT and labelled with its options: {caps.text().trim()}")
+    rig3.to.send(In.Stop)
+    try rig3.until_state("stopped")
+    thread3.join()
+
+    // Where the runtime won't let Firefox chroot though it can make a user
+    // namespace, as without SYS_CHROOT on Podman: the start turns Firefox's user
+    // namespaces off, and Firefox holds.
+    try make_as(rt.copy(), box.copy(), user.copy(), image.copy(), folder.copy(), uid.copy(), false)
+    let back_for4 = Receiver<Back>()
+    let (to4, thread4) = computer.start(4, "{user}/a_test", rt.copy(), spec_of(user.copy(), system.copy(), folder.copy(), uid.copy(), data.copy()), List<Thread>(), BackTo { to: back_for4.sender(), waker: try net.waker() })
+    var rig4 = Rig { to: to4, back: back_for4, out: rig3.out.copy(), shots: rig3.shots, next: 400 }
+    let without = try rig4.sh(String("test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
+    try check_said(without.contains("had stopped") and without.contains(if rt.kind == "podman" { "namespaces off" } else { "namespaces on" }), "without SYS_CHROOT, its start turns Firefox's user namespaces off where it could make them ({rt.kind}):\n{without}")
+    try browser_holds(mut rig4)
+    rig4.to.send(In.Remove)
+    try rig4.until_state("removed")
+    thread4.join()
     let inspected = try rt.command().args([String("volume"), String("inspect"), computer.box_name(user.copy(), String("a_test"))]).output()
     try check(not inspected.status.success(), "removing it removes its disk")
     if let c = kept.take() {
@@ -240,6 +279,55 @@ fn main() ! Error {
     try fs.remove_dir_all(data)
     f.end()
     println("all passed")
+}
+
+// The test's computer, for `user`'s agent a_test, on `system`.
+fn spec_of(user: own String, system: own System, folder: own String, uid: own String, data: own String) -> Spec {
+    return Spec { user: user, agent: String("a_test"), folder: folder, images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system, uid: uid, data: data }
+}
+
+// Makes the stopped computer `box` again from `image`, as computer.run_args would,
+// but without SYS_CHROOT, as a loom before LOO-577 made it, or a runtime that
+// won't let Firefox's sandbox chroot would; and with `older`, without the label
+// of the options it was made with either. It's made, not started.
+fn make_as(rt: Runtime, box: String, user: String, image: String, folder: String, uid: String, older: bool) ! Error {
+    _ = try rt.command().args([String("rm"), String("-f"), box.copy()]).output()
+    let args = computer.run_args(rt.kind.copy(), rt.oci.copy(), box.copy(), user, String("a_test"), image, folder, uid, rt.host.copy())
+    var out: List<String> = [String("create")]
+    var k: usize = if args[0] == "run" { 2 } else { 1 }
+    while k < args.len() {
+        let next = if k + 1 < args.len() { args[k + 1].copy() } else { String() }
+        if args[k] == "--cap-add" and next == "SYS_CHROOT" {
+            k += 2
+        } else if older and args[k] == "--label" and next.starts_with("loom.computer.options=") {
+            k += 2
+        } else {
+            out.push(args[k].copy())
+            k += 1
+        }
+    }
+    let made = try rt.command().args(out).output()
+    if not made.status.success() { fail "failed: making {box} as an older loom would: {made.error_text()}" }
+}
+
+// The crash watch (LOO-577): crash reports that come while Firefox runs are told
+// to the agent in its next call, and Firefox is started again with its sandbox's
+// user namespaces off, which every start of the computer keeps from then on.
+fn crash_watch_holds(rig: mut Rig) ! Error {
+    let whole = try rig.sh(String("test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
+    try check_said(whole.contains("namespaces on"), "Firefox's sandbox is whole, its user namespaces on: {whole}")
+    try rig.start("b=$(command -v firefox || command -v firefox-esr); exec \"$b\" file://{PAGES}/heavy.html > {FIREFOX_LOG} 2>&1")
+    let (up, up_said) = try window_shows(mut rig, "firefox", [String("Heavy page 5")], 120)
+    try check_said(up, "Firefox runs again: {up_said}")
+    // Two crash reports, as Firefox leaves them, then a while for the watch.
+    _ = try rig.sh(String("d=\"$HOME/.config/mozilla/firefox/Crash Reports/pending\"; mkdir -p \"$d\" && for i in 1 2; do head -c 512 /dev/urandom > \"$d/loom-test-$i.dmp\"; done; sleep 11"), 60)
+    let told = try rig.sh(String("echo looked"), 60)
+    try check_said(told.contains("Firefox crashed in your computer since your last call (2 of its processes)") and told.contains("started Firefox again"), "the agent's next call says Firefox crashed, and that loom started it again with part of its sandbox off:\n{told}")
+    let firefox_env = try rig.sh(String("cat /etc/profile.d/loom-browser.sh; p=; for i in $(seq 1 30); do p=$(pgrep -o -u agent -x 'firefox|firefox-esr|firefox-bin') && break; sleep 1; done; tr '\\0' '\\n' < /proc/$p/environ | grep MOZ_ASSUME_USER_NS"), 90)
+    try check_said(firefox_env.starts_with("export MOZ_ASSUME_USER_NS=0\n") and firefox_env.contains("\nMOZ_ASSUME_USER_NS=0\n"), "every login shell has its user namespaces off, and Firefox, started again, runs so:\n{firefox_env}")
+    let (back_up, back_said) = try window_shows(mut rig, "firefox", List<String>(), 90)
+    try check_said(back_up, "and its window is back: {back_said}")
+    _ = try rig.sh(String("rm -f \"$HOME/.config/mozilla/firefox/Crash Reports/pending\"/loom-test-*.dmp; pkill -u agent -x 'firefox|firefox-esr|firefox-bin'; sleep 2; true"), 60)
 }
 
 // Its fence (server/fence.calx), once it's `when`: from its own shell, the
