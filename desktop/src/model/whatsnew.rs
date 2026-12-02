@@ -132,7 +132,9 @@ impl Model {
     pub(super) fn whatsnew_came(&mut self, f: &Value) {
         let unseen = self.not_hidden(f);
         if unseen.is_empty()
-            || (self.whatsnew.open && !self.whatsnew.showing_listed && unseen == self.whatsnew.unseen)
+            || (self.whatsnew.open
+                && !self.whatsnew.showing_listed
+                && unseen == self.whatsnew.unseen)
         {
             return;
         }
