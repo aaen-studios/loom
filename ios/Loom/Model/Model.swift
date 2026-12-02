@@ -411,8 +411,12 @@ struct Card: Equatable, Sendable {
     /// For `routine` (RoutineCard.swift): the routine an agent made or changed, as the
     /// card shows it.
     var routineCard: RoutineCard?
-    /// For choices, the answer the person sent once the chat went on.
+    /// For choices, the answer the card keeps once the person has answered (PLAN.md, "An
+    /// answer stays on its card"): the option they picked, or their own words; `sending`
+    /// while it's on its way. For choices and forms, when they answered, in ms.
     var chosen: Int?
+    var ownAnswer: String?
+    var answered: Int?
     /// For `secret_new` (Vault.swift): what an agent asks to be kept, and where it would
     /// use it; `call`, `agent`, `state`, `sending` and `error` are its Save's.
     var ask: SecretAsk?
@@ -513,6 +517,36 @@ struct Card: Equatable, Sendable {
         label = c["label"].text
         value = min(max(c["value"].double ?? 0, 0), 1)
         server = c["server"].text
+        answered = c["answered"].int
+        if type == "choices", let said = c["chosen"].string {
+            if c["own"].bool == true {
+                ownAnswer = said
+            } else {
+                chosen = options.firstIndex { $0.trimmingCharacters(in: .whitespaces) == said.trimmingCharacters(in: .whitespaces) }
+            }
+        }
+    }
+
+    /// A choices card with its answer: picked, typed, or on its way.
+    var choiceAnswered: Bool { type == "choices" && (chosen != nil || ownAnswer != nil) }
+}
+
+/// A person's answer on its way to a choices card or a view (`send`'s `answer`): the
+/// reply it's in, the card or the view, the words, and whether they typed them.
+struct Answering: Equatable, Sendable {
+    var message: String
+    var card: String
+    var view: String
+    var text: String
+    var typed = false
+
+    /// The answer a send or a `core.queued` frame carries.
+    init?(_ f: JSON) {
+        guard case .object = f["answer"] else { return nil }
+        message = f["answer"]["message"].text
+        card = f["answer"]["card"].text
+        view = f["answer"]["view"].text
+        text = f["text"].text
     }
 }
 
@@ -708,6 +742,10 @@ struct Message: Identifiable, Equatable, Sendable {
     var threads: [ThreadCard] = []
     /// How it came to the open chat, for whether a long one is cut (`Model.shown`).
     var came = Came.before
+    /// For a person's message, whether it's their answer to a card or a view in the reply
+    /// before it, which that card shows in place of a bubble (PLAN.md, "An answer stays
+    /// on its card").
+    var answers = false
 
     var isPerson: Bool { role == "person" }
 
@@ -2139,6 +2177,12 @@ final class Model {
     private var formPicks: [String: JSON] = [:]
     private var formSending: [String: String] = [:]
     private var formErrors: [String: String] = [:]
+    /// Answers to choices cards and views that went and haven't come back, by their
+    /// send's cid: so the card shows the answer while it's on its way (desktop/src/model.rs's
+    /// `answers_going`). Words the person typed as an answer that the instance refused go
+    /// back in the composer.
+    private var answersGoing: [String: Answering] = [:]
+    var answerBack: String?
     /// When an agent's reply last grew, and when its last run finished or failed.
     var lastDelta: [String: Date] = [:]
     var finished: [String: Date] = [:]
@@ -2329,7 +2373,9 @@ final class Model {
 
     /// The selected chat's messages, with the replies still being written at the end.
     var shown: [Message] {
-        var out = messages
+        // A person's answer to a card or a view shows on that card (PLAN.md, "An answer
+        // stays on its card").
+        var out = messages.filter { !$0.answers }
         let conversation = self.conversation
         // A routine's quiet run shows only what its agent posts, which comes as messages.
         for r in runs where !r.quiet && r.conversation == conversation {
@@ -2338,15 +2384,27 @@ final class Model {
             placeTools(&blocks, tools.filter { $0.run == r.id })
             out.append(Message(id: r.message, role: "agent", at: .max, blocks: blocks, live: true, routed: routedLive[r.message]))
         }
-        // A choices card says which answer the person sent, as the message after it, and
-        // a card goes quiet once the chat has gone on past its reply, as
-        // desktop/src/model.rs's `shown` does.
+        // A choices card shows the answer it keeps, one on its way, or, from an instance
+        // before cards kept them, the message after it; and a card goes quiet once the
+        // chat has gone on past its reply, as desktop/src/model.rs's `shown` does.
         for i in out.indices {
             let next = i + 1 < out.count ? out[i + 1] : nil
             let sent = next.flatMap { $0.isPerson ? $0.blocks.filter { $0.kind == "text" }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n") : nil }
             for j in out[i].blocks.indices {
                 guard var c = out[i].blocks[j].card else { continue }
-                if c.type == "choices" { c.chosen = sent.flatMap { t in c.options.firstIndex { $0.trimmingCharacters(in: .whitespaces) == t } } }
+                if c.type == "choices" {
+                    c.message = out[i].id
+                    if c.answered == nil {
+                        if let a = answersGoing.values.first(where: { $0.message == out[i].id && $0.card == c.id }) {
+                            let text = a.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            c.chosen = c.options.firstIndex { $0.trimmingCharacters(in: .whitespaces) == text }
+                            c.ownAnswer = c.chosen == nil ? text : nil
+                            c.sending = true
+                        } else {
+                            c.chosen = sent.flatMap { t in c.options.firstIndex { $0.trimmingCharacters(in: .whitespaces) == t } }
+                        }
+                    }
+                }
                 if c.signsIn {
                     c.signedAs = mcpSignedIn[c.server]
                     c.signing = mcpSigning.contains(c.server)
@@ -2583,8 +2641,20 @@ final class Model {
             // Older messages of a conversation came: the shown one is read again.
             if f["conversation"].text == conversation { dirty.insert(.messages) }
         case "core.queued":
-            // A form's answers wait on their card, not as a message in the queue.
-            if formSending[f["cid"].text] != nil { break }
+            // A form's answers, or an answer to a choices card or a view, wait on their
+            // card, not as a message in the queue: since the app opened, too.
+            let cid = f["cid"].text
+            if formSending[cid] != nil { break }
+            if case .object = f["form"] {
+                formSending[cid] = "\(f["form"]["message"].text)/\(f["form"]["card"].text)"
+                dirty.insert(.messages)
+                break
+            }
+            if let a = Answering(f) {
+                if answersGoing[cid] == nil { answersGoing[cid] = a }
+                dirty.insert(.messages)
+                break
+            }
             queued.append(Queued(f))
             placeQueued()
         case "core.file":
@@ -2593,6 +2663,8 @@ final class Model {
             // One that waits in the instance's queue stays shown until its message is stored.
             let cid = f["cid"].text
             formSending[cid] = nil
+            // Its card has it by now: the instance changed the reply first.
+            answersGoing[cid] = nil
             if f["queued"].bool == true, let i = queued.firstIndex(where: { $0.cid == cid }) {
                 queued[i].message = f["message"].string
             } else {
@@ -2641,6 +2713,14 @@ final class Model {
             // A form's answers the instance refused: its card says why.
             if let key = formSending.removeValue(forKey: f["ref"].text) {
                 formErrors[key] = f["message"].text
+                dirty.insert(.messages)
+                break
+            }
+            // An answer the instance refused, as the card was answered already: the card
+            // goes back to how it stands, and typed words wait in the composer again.
+            if let a = answersGoing.removeValue(forKey: f["ref"].text) {
+                if a.typed { answerBack = a.text }
+                notice = f["message"].text
                 dirty.insert(.messages)
                 break
             }
@@ -3011,8 +3091,14 @@ final class Model {
         if case .object(let o) = m["cards"] {
             for (id, c) in o { cards[id] = ActaCard(c) }
         }
-        return weftNewest(Message(id: m["id"].text, role: m["role"].text, at: m["at"].int ?? 0, blocks: m["blocks"].array.map(Block.of), from: from(m["from"].text), fromAgent: m["from"].text.hasPrefix("a_") ? m["from"].text : nil, status: m["status"].text, sources: m["sources"].array.map(Source.of).filter { !$0.url.isEmpty }, links: PageLink.all(m["links"]), named: m["mentions"].array.map { NamedFile(path: $0["path"].text, name: $0["name"].text, size: $0["size"].int ?? 0, thumb: $0["thumb"].string) }.filter { !$0.path.isEmpty }, reply: ReplyTo.of(m), pinned: !m["pinned"].isNull, routed: Routed.of(m), deleted: !m["deleted"].isNull,
-                       cards: cards, made: m["made_cards"].array.map { $0["id"].text }.filter { cards[$0] != nil }, threads: threadsOf(m)))
+        var message = Message(id: m["id"].text, role: m["role"].text, at: m["at"].int ?? 0, blocks: m["blocks"].array.map(Block.of), from: from(m["from"].text), fromAgent: m["from"].text.hasPrefix("a_") ? m["from"].text : nil, status: m["status"].text, sources: m["sources"].array.map(Source.of).filter { !$0.url.isEmpty }, links: PageLink.all(m["links"]), named: m["mentions"].array.map { NamedFile(path: $0["path"].text, name: $0["name"].text, size: $0["size"].int ?? 0, thumb: $0["thumb"].string) }.filter { !$0.path.isEmpty }, reply: ReplyTo.of(m), pinned: !m["pinned"].isNull, routed: Routed.of(m), deleted: !m["deleted"].isNull,
+                              cards: cards, made: m["made_cards"].array.map { $0["id"].text }.filter { cards[$0] != nil }, threads: threadsOf(m))
+        // A person's answer to a card or a view, which that card shows in its place.
+        message.answers = message.isPerson && ["answer", "form"].contains { k in
+            if case .object = m[k] { return true }
+            return false
+        }
+        return weftNewest(message)
     }
 
     /// Takes the answer to one of the MCP commands the model sent, if it is one: the
@@ -3235,9 +3321,13 @@ final class Model {
         let text = withReplyMentions(withMentionLinks(text, mentions), agents: agents.map { (id: $0.id, name: $0.name) }, files: [], agent: agent).trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attachments.compactMap { $0.file?.file }
         if text.isEmpty && files.isEmpty { return nil }
+        // Words typed while a choices card waits answer it, in the person's own words; a
+        // message with files, or one replying to something, is a message of its own.
+        let answers = files.isEmpty && replyingHere == nil ? choicesWaiting : nil
         attachments = []
         dropped = []
         var frame: [String: JSON] = ["t": "send", "agent": JSON(agent), "text": JSON(text)]
+        if let answers { answerWith(&frame, answers, typed: true) }
         // Into the conversation the chat shows: a thread an agent made while it's open, or
         // the agent's chat, which the core finds (and makes) while there's none. Into a
         // group chat, the instance picks who answers.
@@ -3706,10 +3796,46 @@ final class Model {
         return ["t": "approve", "call": JSON(call), "allow": JSON(allow), "always": JSON(always)]
     }
 
-    /// An answer picked on an agent's choices card: it goes as the person's message.
-    func choose(_ answer: String) -> JSON? {
+    /// An answer picked on an agent's choices card, or a reply action in a view (`about`:
+    /// the reply's `message`, and its `card`, or its `view` and the `node` pressed). It
+    /// goes as the person's answer, which the card keeps (PLAN.md, "An answer stays on its
+    /// card"); with no `about`, as a message of their own.
+    func choose(_ answer: String, about: JSON = .null) -> JSON? {
         guard let agent = selected else { return nil }
-        return ["t": "send", "agent": JSON(agent), "text": JSON(answer)]
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return nil }
+        var frame: [String: JSON] = ["t": "send", "agent": JSON(agent), "text": JSON(text)]
+        if let room {
+            frame.removeValue(forKey: "agent")
+            frame["conversation"] = JSON(room)
+        } else if let shown = conversation {
+            frame["conversation"] = JSON(shown)
+        }
+        answerWith(&frame, about, typed: false)
+        return .object(frame)
+    }
+
+    /// A send that answers a card or a view: it says which, and the card shows it while
+    /// it's on its way.
+    private func answerWith(_ frame: inout [String: JSON], _ about: JSON, typed: Bool) {
+        guard case .object = about else { return }
+        let cid = id("m_answer")
+        frame["cid"] = JSON(cid)
+        frame["answer"] = about
+        if var a = Answering(.object(frame)) {
+            a.typed = typed
+            answersGoing[cid] = a
+        }
+    }
+
+    /// The choices card of the chat's newest message, while it waits for an answer:
+    /// words typed then answer it, in the person's own words (`send`).
+    private var choicesWaiting: JSON? {
+        guard let newest = shown.last(where: { !$0.queued && $0.role != "loom" }) else { return nil }
+        for c in newest.blocks.compactMap(\.card) where c.type == "choices" && c.takesAnswers && !c.choiceAnswered {
+            return ["message": JSON(newest.id), "card": JSON(c.id)]
+        }
+        return nil
     }
 
     /// Picks `value` on field `field` of the form `card` in reply `message`: an option of

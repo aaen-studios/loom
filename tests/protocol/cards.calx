@@ -61,6 +61,20 @@ fn form_answer(conversation: String, cid: str, message: String, answers: Json) -
     return Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).j("form", Obj.new().s("message", message).s("card", String("card_1")).j("answers", answers).done()).done()
 }
 
+// A send that answers the choices card `card_1` in the reply `message` with `text`.
+fn choice(conversation: String, cid: str, message: String, text: str) -> Json {
+    return Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", String(text)).j("answer", Obj.new().s("message", message).s("card", String("card_1")).done()).done()
+}
+
+// The person's next message.
+fn person_in(app: mut Session) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("person")) { return m }
+    }
+}
+
 fn strings(xs: List<str>) -> Json {
     var out = List<Json>()
     for x in xs {
@@ -128,11 +142,39 @@ fn run(i: Instance) ! Error {
             break
         }
     }
-    try check(reply_text(person.copy()) == "Name: Elliot\nSize: Large\nGift wrap: Yes" and "{at(at(person, "form"), "answers")}" == #"{"Name":"Elliot","Size":"Large","Gift wrap":true}"#, "and goes as the person's message, in words, with the answers as they are")
+    try check(reply_text(person.copy()) == "Name: Elliot\nSize: Large\nGift wrap: Yes" and "{at(at(person.copy(), "form"), "answers")}" == #"{"Name":"Elliot","Size":"Large","Gift wrap":true}"#, "and goes as the person's message, in words, with the answers as they are")
+    try check("{at(person, "answer")}" == "\{\"message\":\"{reply_id}\",\"card\":\"card_1\",\"how\":\"form\"\}" and int_at_or(kept_form[0].copy(), "answered") > 0, "a message the apps don't draw: the card shows it, sent, and when")
     _ = try reply_in(mut app, chat.copy())
     try app.send(form_answer(chat.copy(), "m_1j", reply_id, Obj.new().s("Name", String("Again")).s("Size", String("Small")).done()))
     let again = try app.until("error", "")
     try check(str_at(again, "message") == some(String("That form was sent already.")), "a form answers once")
+
+    // An answer stays on its card (PLAN.md, "An answer stays on its card"): a
+    // choices card keeps the option picked, and the message that says it, which
+    // the apps don't draw, keeps what it answers. The agent reads it with a note.
+    let asking = Obj.new().s("type", String("choices")).s("title", String("Which colour?")).j("options", strings(["/context", "Blue"])).done()
+    let q = try say(mut app, chat.copy(), "m_6", "/mcp show_card {asking}")
+    let q_id = str_at(q.copy(), "id") ?? String()
+    try app.send(choice(chat.copy(), "m_6a", q_id.copy(), "/context"))
+    let picked = cards_in(at(try app.until("event", "message.updated"), "message"))
+    try check(str_at(picked[0].copy(), "chosen") == some(String("/context")) and at(picked[0].copy(), "own") == Json.Null and int_at_or(picked[0].copy(), "answered") > 0, "a choices card keeps the option picked, and when")
+    let said = try person_in(mut app)
+    try check("{at(said, "answer")}" == "\{\"message\":\"{q_id}\",\"card\":\"card_1\",\"how\":\"picked\"\}", "and the person's message keeps what it answers")
+    let heard = reply_text(try reply_in(mut app, chat.copy()))
+    try check(heard.contains("[loom: This message is your person's answer to your question card_1: the option they picked. It shows on that card in the chat, not as a message of theirs.]"), "the agent hears what it answers, and that it shows on the card")
+    try app.send(choice(chat.copy(), "m_6b", q_id.copy(), "Blue"))
+    let twice = try app.until("error", "")
+    try check(str_at(twice.copy(), "code") == some(String("bad_answer")) and str_at(twice, "message") == some(String("That question was answered already.")), "a question answers once")
+    // Words of the person's own, typed while the question waits, answer it too.
+    let q2 = try say(mut app, chat.copy(), "m_7", "/mcp show_card {asking}")
+    try app.send(choice(chat.copy(), "m_7a", str_at(q2, "id") ?? String(), "Green, if there is one"))
+    let typed = cards_in(at(try app.until("event", "message.updated"), "message"))
+    try check(str_at(typed[0].copy(), "chosen") == some(String("Green, if there is one")) and at(typed[0], "own") == Json.Bool(true), "the person's own words answer it, kept as their own")
+    try check(str_at(at(try person_in(mut app), "answer"), "how") == some(String("own")), "and the message says they're their own")
+    _ = try reply_in(mut app, chat.copy())
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_7b")).s("conversation", chat.copy()).s("text", String("Hi")).j("answer", Obj.new().s("message", q_id).s("card", String("card_9")).done()).done())
+    let missing = try app.until("error", "")
+    try check(str_at(missing.copy(), "code") == some(String("bad_answer")) and str_at(missing, "message") == some(String("There's no card card_9 in that reply.")), "an answer to a card that isn't there is refused")
 
     let bad = reply_text(try say(mut app, chat.copy(), "m_2", "/mcp show_card {Obj.new().s("type", String("choices")).j("options", strings(["Only"])).done()}"))
     try check(bad.starts_with("show_card failed: options has 1"), "a card that can't be drawn is refused, saying why")

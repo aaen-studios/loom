@@ -94,6 +94,12 @@ struct Composer: View {
             if let now { replaceEmoji(now) }
         }
         .onChange(of: model.voice.heard) { _, now in dictation(now) }
+        // Words typed as an answer that the instance refused, back to send again.
+        .onChange(of: model.answerBack) { _, now in
+            guard let now else { return }
+            box.fill(now)
+            model.answerBack = nil
+        }
         // The mic or Live with no engine set up opens Settings › Voice, on the tab of the
         // one missing.
         .sheet(isPresented: Binding(get: { session.model.voice.open }, set: { session.model.voice.open = $0 })) {
@@ -689,6 +695,12 @@ final class ComposerBox {
         let made = NSMutableAttributedString(attributedString: v.piece(piece))
         if space { made.append(NSAttributedString(string: " ", attributes: v.typingAttributes)) }
         v.edit(range, made)
+    }
+
+    /// Words back in the field while it's empty: an answer the instance refused.
+    func fill(_ words: String) {
+        guard let v = view, (v.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        v.edit(NSRange(location: 0, length: v.textStorage.length), NSAttributedString(string: words, attributes: v.typingAttributes))
     }
 
     /// Makes the `count` characters from character `from` the piece, as an edit the undo

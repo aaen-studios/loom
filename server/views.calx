@@ -14,6 +14,7 @@ import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
 import shared.weft.tree.{build, build_drawn, build_seen, BOUND_MOST, bindings as weft_bindings}
 import shared.weft.templates
 import shared.weft.web
+import shared.weft.draw
 import server.view_host
 import server.pages.{themed}
 import shared.protocol
@@ -222,8 +223,10 @@ pub fn with_data(had: Json, data: Json, saved: Json) -> Made? {
     if is_logic(had.copy()) { return some(Made { view: merge(had, Obj.new().j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }) }
     let b = build(str_at(had.copy(), "source") ?? String(), saved, now.copy())
     if b.problems.len() > 0 { return some(Made { view: Json.Null, problems: b.problems, warnings: b.warnings }) }
-    // Its pictures stay, a little behind, until its own are taken.
-    return some(Made { view: merge(had, Obj.new().j("tree", at(b.view, "tree")).j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() })
+    // Its pictures stay, a little behind, until its own are taken. One the
+    // person answered still shows their answer.
+    let tree = locked(at(b.view, "tree"), at(had.copy(), "answered"))
+    return some(Made { view: merge(had, Obj.new().j("tree", tree).j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() })
 }
 
 // What a view's rows action asks (docs/weft-spec.md, "Actions"): `set` the
@@ -262,8 +265,10 @@ pub fn rows_change(value: Json) -> RowsChange ! Error {
 // The tree of `view` as one app sees it (view.filter): its kept data with
 // `filters` and `sorts` on it. Not kept, and no rev.
 pub fn seen(view: Json, filters: Json, sorts: Json, saved: Json) -> Made {
-    let b = build_seen(str_at(view.copy(), "source") ?? String(), saved, at(view, "data"), filters, sorts)
-    return Made { view: b.view, problems: b.problems, warnings: b.warnings }
+    let b = build_seen(str_at(view.copy(), "source") ?? String(), saved, at(view.copy(), "data"), filters, sorts)
+    if b.problems.len() > 0 or at(view.copy(), "answered") == Json.Null { return Made { view: b.view, problems: b.problems, warnings: b.warnings } }
+    let tree = locked(at(b.view.copy(), "tree"), at(view, "answered"))
+    return Made { view: merge(b.view, Obj.new().j("tree", tree).done()), problems: b.problems, warnings: b.warnings }
 }
 
 // The most pictures by address a view has fetched for it.
@@ -606,6 +611,251 @@ pub fn declares(view: Json, action: String) -> bool {
     return false
 }
 
+// --- Answers (PLAN.md, "An answer stays on its card") ---
+
+// The node `id` in `tree`, wherever it is: in a box, a table's cell, a tab.
+pub fn node_in(tree: Json, id: String) -> Json? {
+    match tree {
+        Json.Object(m) => {
+            if str_at(tree.copy(), "t") != none and str_at(tree.copy(), "id") == some(id.copy()) { return some(tree.copy()) }
+            for (k, v) in m {
+                if k == "s" or k == "v" or k == "runs" or k == "ops" { continue }
+                if let found = node_in(v.copy(), id.copy()) { return some(found) }
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                if let found = node_in(v.copy(), id.copy()) { return some(found) }
+            }
+        },
+        _ => {},
+    }
+    return none
+}
+
+// Why the person can't answer `view` through its node `node` with `action`
+// (`reply`, from a button or a form, or `agent`, from a form), or "" when they
+// can. A view answers once; one with logic answers through its own script.
+pub fn answer_refused(view: Json, node: String, action: str) -> String {
+    if is_logic(view.copy()) { return String("A view with logic answers through its script.") }
+    if at(view.copy(), "answered") != Json.Null { return String("That view was answered already.") }
+    if not declares(view.copy(), String(action)) { return "That view has no {action} action." }
+    let n = node_in(at(view, "tree"), node.copy()) else return "There's no {node} in that view."
+    if str_at(at(n.copy(), "form"), "action") == some(String(action)) { return String() }
+    if action == "reply" and str_at(at(n, "press"), "action") == some(String("reply")) { return String() }
+    return if action == "reply" { "{node} isn't a button or a form that replies." } else { "{node} isn't a form that sends to the agent." }
+}
+
+// `view` answered through `node` at `at_ms`: a form, with its fields' `values`
+// by name, or a button that replies. It keeps that as `answered` (`node`,
+// `form`, `values`, `at`, and `time`, the clock time its Sent line says, or ""),
+// and its tree shows it (`locked`), one rev on.
+pub fn answered(view: Json, node: String, values: Json, at_ms: i64, time: String) -> Json {
+    let form = if let n = node_in(at(view.copy(), "tree"), node.copy()) { at(n, "form") != Json.Null } else { false }
+    var a = Obj.new().s("node", node).b("form", form).i("at", at_ms).s("time", time)
+    if form and values != Json.Null { a = a.j("values", values) }
+    let kept = a.done()
+    let tree = locked(at(view.copy(), "tree"), kept.copy())
+    return merge(view.copy(), Obj.new().j("answered", kept).j("tree", tree).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
+}
+
+// The nodes in `j`, in the order they're drawn: each box and what's in it,
+// a table's cells' too.
+pub fn nodes_in(j: Json, out: mut List<Json>) {
+    match j.copy() {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") != none and str_at(j.copy(), "id") != none { out.push(j.copy()) }
+            for (k, v) in m {
+                if k != "s" and k != "v" and k != "runs" and k != "ops" { nodes_in(v.copy(), mut out) }
+            }
+        },
+        Json.Array(list) => {
+            for v in list { nodes_in(v.copy(), mut out) }
+        },
+        _ => {},
+    }
+}
+
+// A field's value as a reply form's line says it ("yes", "3", "Oslo"), as the
+// field would hold it, or none for words a toggle or a checkbox can't be.
+fn field_value(field: Json, said: String) -> Json? {
+    let t = str_at(field.copy(), "t") ?? String()
+    let kind = str_at(field, "kind") ?? String()
+    if t == "toggle" or kind == "checkbox" {
+        if said == "yes" { return some(Json.Bool(true)) }
+        if said == "no" { return some(Json.Bool(false)) }
+        return none
+    }
+    if kind == "number" or kind == "range" {
+        if let n = f64.parse(said.copy()) { return some(Json.Float(n)) }
+    }
+    return some(Json.Str(said.copy()))
+}
+
+// The node of `view` that would have sent `text` as the person's reply, and a
+// form's fields' values by name: a button whose reply is `text` word for word,
+// or a reply form whose fields, a line each as "Name: value" in their order,
+// are `text`. None when none would have. For an answer kept as a plain message,
+// before views kept their answers.
+pub fn answered_by_words(view: Json, text: String) -> (String, Json)? {
+    var all = List<Json>()
+    nodes_in(at(view, "tree"), mut all)
+    for n in all.copy() {
+        let press = at(n.copy(), "press")
+        if str_at(press.copy(), "action") == some(String("reply")) and (str_at(press, "value") ?? String()).trim() == text.trim() { return some((str_at(n, "id") ?? String(), Json.Null)) }
+    }
+    let lines = text.split("\n")
+    for n in all {
+        if str_at(at(n.copy(), "form"), "action") != some(String("reply")) { continue }
+        var inside = List<Json>()
+        nodes_in(at(n.copy(), "c"), mut inside)
+        var fields = List<Json>()
+        for f in inside {
+            let t = str_at(f.copy(), "t") ?? String()
+            if (t == "input" or t == "select" or t == "toggle") and str_at(f.copy(), "name") != none { fields.push(f.copy()) }
+        }
+        if fields.len() == 0 or fields.len() != lines.len() { continue }
+        var values = Obj.new()
+        var fits = true
+        var k: usize = 0
+        while k < fields.len() {
+            let name = str_at(fields[k].copy(), "name") ?? String()
+            let start = "{name}: "
+            let line = lines[k].trim_end().copy()
+            let said = if line.starts_with(start.copy()) { line[start.len()..].copy() } else if line == "{name}:" { String() } else {
+                fits = false
+                break
+            }
+            match field_value(fields[k].copy(), said) {
+                some(v) => values.m.insert(name, v),
+                none => {
+                    fits = false
+                    break
+                },
+            }
+            k += 1
+        }
+        if fits { return some((str_at(n, "id") ?? String(), values.done())) }
+    }
+    return none
+}
+
+// What an answer locks, as `answered` keeps it.
+struct Lock {
+    node: String
+    form: bool
+    values: Json
+    time: String
+}
+
+// `tree` as an answered view draws it, given its `answer` (docs/weft-spec.md,
+// "Answers"): an answered form's fields hold what was sent and are `disabled`,
+// and its send button gives way to a quiet "Sent · 14:02"; a button that
+// replied keeps a check and the accent colour, with that line after it; every other button
+// that replies, and every other form's send, goes quiet and can't be pressed.
+// A view that hasn't been answered (`answered` null) is as it is.
+pub fn locked(tree: Json, answer: Json) -> Json {
+    if answer == Json.Null or tree == Json.Null { return tree.copy() }
+    let l = Lock { node: str_at(answer.copy(), "node") ?? String(), form: bool_at(answer.copy(), "form") ?? false, values: at(answer.copy(), "values"), time: str_at(answer, "time") ?? String() }
+    let (out, _) = lock_node(tree, l, false)
+    return out
+}
+
+// `j` locked as `l` says, and whether `j` is the button that replied, so the
+// list it's in gets the Sent line after it. `inside` is whether it's in the
+// answered form.
+fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
+    match j.copy() {
+        Json.Array(list) => {
+            var out = List<Json>()
+            var line_after: String? = none
+            for v in list {
+                let (x, chosen) = lock_node(v.copy(), l.copy(), inside)
+                out.push(x)
+                if chosen { line_after = some("{str_at(v, "id") ?? String()}-sent") }
+            }
+            if let id = line_after { out.push(sent_line(id, l.time.copy())) }
+            return (Json.Array(out), false)
+        },
+        Json.Object(m) => {
+            let kind = str_at(j.copy(), "t") ?? String()
+            let id = str_at(j.copy(), "id") ?? String()
+            let is_node = kind.len() > 0 and id.len() > 0
+            if is_node and not l.form and id == l.node { return (chosen_button(j), true) }
+            let here = inside or (is_node and l.form and id == l.node)
+            let press = at(j.copy(), "press")
+            if is_node and here and bool_at(press.copy(), "submit") == some(true) { return (sent_line(id, l.time.copy()), false) }
+            var o = Obj.new()
+            for (k, v) in m {
+                if k == "s" or k == "v" or k == "runs" or k == "ops" or k == "press" or k == "value" or k == "options" or k == "form" {
+                    o.m.insert(k.copy(), v.copy())
+                    continue
+                }
+                let (x, _) = lock_node(v.copy(), l.copy(), here)
+                o.m.insert(k.copy(), x)
+            }
+            var n = o.done()
+            if not is_node { return (n, false) }
+            if here and (kind == "input" or kind == "select" or kind == "toggle") {
+                if let name = str_at(n.copy(), "name") {
+                    let sent = l.values.get(name) ?? Json.Null
+                    if sent != Json.Null { n = merge(n, Obj.new().j("value", sent).done()) }
+                }
+                n = merge(n, Obj.new().b("disabled", true).done())
+                let fed = str_at(n.copy(), "kind") ?? String()
+                if kind == "toggle" or fed == "checkbox" or fed == "range" { n = quiet(n, 0.55) }
+                return (n, false)
+            }
+            if str_at(press.copy(), "action") == some(String("reply")) or bool_at(press, "submit") == some(true) {
+                n = quiet(without(without(n, "press"), "v"), 0.45)
+                n = merge(n, Obj.new().b("disabled", true).done())
+            }
+            return (n, false)
+        },
+        _ => return (j.copy(), false),
+    }
+}
+
+// A node made quiet: `opacity` on its style.
+fn quiet(n: Json, opacity: f64) -> Json {
+    return merge(n.copy(), Obj.new().j("s", merge(at(n, "s"), Obj.new().j("opacity", Json.Float(opacity)).done())).done())
+}
+
+// The check before an answer's words, as an icon node.
+fn check_icon(id: String, size: i64, ink: str) -> Json {
+    return Obj.new().s("t", String("icon")).s("id", id).s("name", String("check")).i("size", size).j("s", Obj.new().s("fg", String(ink)).done()).j("ops", Json.Array(draw.icon(String("check")) ?? List<Json>())).done()
+}
+
+// The quiet line an answer leaves in a view: a check, "Sent", and the time.
+fn sent_line(id: String, time: String) -> Json {
+    var runs = List<Json>()
+    runs.push(Obj.new().s("text", String("Sent")).i("b", 500).s("fg", String("@ink-2")).done())
+    if time.len() > 0 { runs.push(Obj.new().s("text", " · {time}").done()) }
+    let s = Obj.new().s("dir", String("row")).s("align", String("center")).j("gap", Json.Array([Json.Int(6), Json.Int(6)])).s("fg", String("@ink-3")).j("size", Json.Float(12.5)).s("self", String("center")).done()
+    let words = Obj.new().s("t", String("text")).s("id", "{id}-words").j("runs", Json.Array(runs)).done()
+    return Obj.new().s("t", String("box")).s("id", id.copy()).j("s", s).j("c", Json.Array([check_icon("{id}-check", 12, "@ink-3"), words])).done()
+}
+
+// The button that replied: a check before its words, in the agent's colour,
+// and no longer pressed.
+fn chosen_button(j: Json) -> Json {
+    let id = str_at(j.copy(), "id") ?? String()
+    let look = Obj.new().s("dir", String("row")).s("align", String("center")).j("gap", Json.Array([Json.Int(6), Json.Int(6)])).s("bc", String("@accent")).s("bg", String("@accent/0.12")).j("bw", Json.Array([Json.Int(1), Json.Int(1), Json.Int(1), Json.Int(1)])).s("fg", String("@ink")).done()
+    let s = merge(at(j.copy(), "s"), look)
+    var kids = List<Json>()
+    kids.push(check_icon("{id}-check", 14, "@accent"))
+    if str_at(j.copy(), "t") == some(String("text")) {
+        kids.push(Obj.new().s("t", String("text")).s("id", "{id}-words").j("runs", at(j.copy(), "runs")).done())
+    } else if let Json.Array(c) = at(j.copy(), "c") {
+        for k in c { kids.push(k.copy()) }
+    }
+    var o = Obj.new().s("t", String("box")).s("id", id).j("s", s).j("c", Json.Array(kids)).b("disabled", true)
+    for k in ["label", "tip"] {
+        if let v = str_at(j.copy(), k) { o = o.s(k, v) }
+    }
+    return o.done()
+}
+
 // Who the agent is told a press in its view is from, and the note it's given:
 // its person pressed it, but didn't write to it.
 pub const FROM: str = "loom, saying what your person pressed in a view you showed; your person isn't writing this"
@@ -770,6 +1020,85 @@ fn rows_actions_say_what_they_change() {
         err(_) => true,
     }
     assert(wrong)
+}
+
+// The ids of the nodes in `tree` that `pick` is true of.
+fn ids_where(tree: Json, pick: fn(Json) -> bool) -> List<String> {
+    var out = List<String>()
+    gather_ids(tree, pick, mut out)
+    return out
+}
+
+fn gather_ids(j: Json, pick: fn(Json) -> bool, out: mut List<String>) {
+    match j.copy() {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") != none and pick(j.copy()) { out.push(str_at(j.copy(), "id") ?? String()) }
+            for (k, v) in m {
+                if k != "s" and k != "runs" and k != "ops" { gather_ids(v.copy(), pick, mut out) }
+            }
+        },
+        Json.Array(list) => {
+            for v in list { gather_ids(v.copy(), pick, mut out) }
+        },
+        _ => {},
+    }
+}
+
+fn is_form(n: Json) -> bool {
+    return at(n, "form") != Json.Null
+}
+
+fn replies(n: Json) -> bool {
+    return str_at(at(n, "press"), "action") == some(String("reply"))
+}
+
+fn submits(n: Json) -> bool {
+    return bool_at(at(n, "press"), "submit") == some(true)
+}
+
+@test
+fn an_answered_form_holds_what_was_sent() {
+    let src = String(#"<view id="r"><form action="reply"><toggle name="LOO-504">Fold</toggle><input name="Note" /><button type="submit">Send</button></form><button action="reply" value="Later">Later</button></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    let form = ids_where(at(m.view.copy(), "tree"), is_form)[0].copy()
+    assert(answer_refused(m.view.copy(), form.copy(), "reply") == "")
+    assert(answer_refused(m.view.copy(), form.copy(), "agent").starts_with("That view has no agent"))
+    assert(answer_refused(m.view.copy(), String("nope"), "reply").starts_with("There's no nope"))
+    let a = answered(m.view.copy(), form.copy(), Obj.new().b("LOO-504", true).s("Note", String("Ship it")).done(), 1000, String("14:02"))
+    let tree = at(a.copy(), "tree")
+    let text = "{tree}"
+    assert(int_at(a.copy(), "rev") == some(1) and str_at(at(a.copy(), "answered"), "node") == some(form.copy()))
+    // Its fields hold what was sent and can't be changed; its send is a quiet line.
+    assert(text.contains(#""name":"LOO-504","value":true"#) or text.contains(#""value":true"#), text)
+    assert(text.contains("\"Ship it\"") and text.contains("\"disabled\":true") and text.contains(" · 14:02"), text)
+    assert(ids_where(tree.copy(), submits).len() == 0 and ids_where(tree.copy(), replies).len() == 0, text)
+    // It answers once.
+    assert(answer_refused(a.copy(), form.copy(), "reply") == "That view was answered already.")
+    // Built again (live data, a filter), it still shows the answer.
+    assert(locked(at(m.view.copy(), "tree"), at(a.copy(), "answered")) == tree)
+    assert(at(seen(a.copy(), Json.Null, Json.Null, Json.Null).view, "tree") == tree)
+    // update_view draws it anew, unanswered.
+    let c = changed(a, Obj.new().done(), Json.Null)
+    assert(at(c.view.copy(), "answered") == Json.Null and ids_where(at(c.view, "tree"), submits).len() == 1)
+}
+
+@test
+fn a_button_that_replied_stays_picked() {
+    let src = String(#"<view id="c"><row><button action="reply" value="Book Fjellro">Fjellro</button><button action="reply" value="Book Myrkdalen">Myrkdalen</button></row></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    let buttons = ids_where(at(m.view.copy(), "tree"), replies)
+    assert(buttons.len() == 2)
+    let a = answered(m.view, buttons[1].copy(), Json.Null, 1000, String())
+    let tree = at(a, "tree")
+    let picked = node_in(tree.copy(), buttons[1].copy()) ?? Json.Null
+    let other = node_in(tree.copy(), buttons[0].copy()) ?? Json.Null
+    assert("{picked}".contains("\"name\":\"check\"") and "{picked}".contains("Myrkdalen") and str_at(at(picked.copy(), "s"), "bc") == some(String("@accent")) and at(picked, "press") == Json.Null)
+    assert(at(other.copy(), "press") == Json.Null and bool_at(other, "disabled") == some(true))
+    // Beside it, "Sent", with no time when there's none to say.
+    let line = node_in(tree, "{buttons[1]}-sent") ?? Json.Null
+    assert("{line}".contains("\"Sent\"") and not "{line}".contains(" · "), "{line}")
 }
 
 @test

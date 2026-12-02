@@ -1507,6 +1507,9 @@ pub struct Node {
     pub on: Option<String>,
     /// The data a `select`, `segmented` or search field filters, as `name.field`.
     pub filter: Option<String>,
+    /// A field locked, as an answered view has it (docs/weft-ir.md): it shows its value
+    /// and takes no input.
+    pub disabled: bool,
 }
 
 impl Node {
@@ -1675,6 +1678,7 @@ impl Node {
             press: v.get("press").and_then(Press::of),
             on: words(v, "on"),
             filter: words(v, "filter"),
+            disabled: v.get("disabled") == Some(&Value::Bool(true)),
         })
     }
 

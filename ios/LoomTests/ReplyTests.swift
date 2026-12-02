@@ -215,6 +215,69 @@ import Testing
         #expect(!answered.takesAnswers)
     }
 
+    /// Shall I tell Ola yes? as reply m_1 in a_1's chat, with what `more` adds to the card.
+    func asking(_ more: [String: JSON] = [:]) -> JSON {
+        var card: [String: JSON] = ["id": "card_1", "type": "choices", "title": "Shall I tell Ola yes?", "options": ["Yes", "Not yet"]]
+        for (k, v) in more { card[k] = v }
+        return ["id": "m_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1, "status": "done",
+                "blocks": [["kind": "card", "card": .object(card)]]]
+    }
+
+    // LOO-510: an answer to a card shows on the card, not as a message of the person's
+    // (PLAN.md, "An answer stays on its card").
+    @Test func anAnswerStaysOnItsCard() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        came(m, [asking()])
+        // Picked: the send names the card, which shows it while it's on its way.
+        let about: JSON = ["message": "m_1", "card": "card_1"]
+        let f = try #require(m.choose("Not yet", about: about))
+        #expect(f["answer"] == about)
+        #expect(f["conversation"] == "c_1")
+        let cid = f["cid"].text
+        m.take(["t": "core.queued", "cid": JSON(cid), "agent": "a_1", "text": "Not yet", "answer": about])
+        #expect(!m.shown.contains { $0.queued })
+        let going = try #require(m.shown.first?.blocks.first?.card)
+        #expect(going.chosen == 1 && going.sending && going.choiceAnswered)
+        // The instance keeps it on the card, then the message, which isn't shown.
+        let kept = asking(["chosen": "Not yet", "answered": 1_796_216_520_000])
+        var person = message("m_2", in: "c_1", role: "person", text: "Not yet")
+        if case .object(var o) = person {
+            o["answer"] = ["message": "m_1", "card": "card_1", "how": "picked"]
+            person = .object(o)
+        }
+        came(m, [kept, person])
+        m.take(["t": "ack", "cid": JSON(cid), "message": "m_2"])
+        #expect(m.shown.count == 1)
+        let card = try #require(m.shown.first?.blocks.first?.card)
+        #expect(card.chosen == 1 && card.answered == 1_796_216_520_000 && !card.sending && card.ownAnswer == nil)
+        // Answered, it takes no more: words typed go as a message of their own.
+        #expect(m.send("And one more thing")?["answer"].isNull == true)
+        // A view's reply names the view and the node pressed.
+        let said = try #require(m.viewAct(message: "m_1", view: "pick", WAct(action: "reply", value: "Book Myrkdalen", node: "b2")))
+        #expect(said["answer"] == ["message": "m_1", "view": "pick", "node": "b2"])
+    }
+
+    // LOO-510: words typed while a choices card waits are the person's own answer to it.
+    @Test func wordsTypedWhileAQuestionWaitsAnswerIt() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        came(m, [asking()])
+        let f = try #require(m.send("Tell her Friday"))
+        #expect(f["answer"] == ["message": "m_1", "card": "card_1"])
+        let going = try #require(m.shown.first?.blocks.first?.card)
+        #expect(going.ownAnswer == "Tell her Friday" && going.chosen == nil && going.sending)
+        // Refused, as another device answered first: the words go back in the composer.
+        m.take(["t": "error", "code": "bad_answer", "ref": f["cid"], "message": "That question was answered already."])
+        #expect(m.answerBack == "Tell her Friday")
+        #expect(m.notice == "That question was answered already.")
+        #expect(m.shown.first?.blocks.first?.card?.choiceAnswered == false)
+        // A typed answer the card keeps.
+        came(m, [asking(["chosen": "Tell her Friday", "own": true, "answered": 5])])
+        let kept = try #require(m.shown.first?.blocks.first?.card)
+        #expect(kept.ownAnswer == "Tell her Friday" && kept.chosen == nil && kept.answered == 5)
+    }
+
     @Test func aCardInAReplyStillBeingWrittenAnswersLater() throws {
         let card = try #require(Card(["id": "card_1", "type": "form", "title": "Next watering", "fields": []]))
         var live = card

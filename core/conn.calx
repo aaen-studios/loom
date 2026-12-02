@@ -1216,10 +1216,10 @@ impl Conn {
             // A command that failed gets no result, so its id goes.
             if let id = str_at(f, "id") { self.forget_command(id) }
             // A send the instance can't take, ever: it leaves the outbox. So does
-            // a form's answer it refused, which the card says why of, and a reply to a
-            // message that's gone.
+            // a form's answer it refused, which the card says why of, an answer to a
+            // card or a view it refused, and a reply to a message that's gone.
             let code = str_at(f.copy(), "code") ?? String()
-            if code == "unknown_conversation" or code == "bad_form" or code == "bad_reply" {
+            if code == "unknown_conversation" or code == "bad_form" or code == "bad_answer" or code == "bad_reply" {
                 if let cid = str_at(f, "ref") {
                     match self.cache.sent(cid) {
                         ok => {},
@@ -1682,6 +1682,10 @@ impl Conn {
         }
         var queued = Obj.new().s("t", String("core.queued")).s("cid", cid).maybe("conversation", str_at(frame.copy(), "conversation")).maybe("agent", str_at(frame.copy(), "agent")).maybe("text", str_at(m.copy(), "text")).i("at", now())
         if at(frame.copy(), "reply") != Json.Null { queued = queued.j("reply", at(frame.copy(), "reply")) }
+        // An answer on a card or a view, which the apps leave to the card to show.
+        for k in ["answer", "form"] {
+            if at(frame.copy(), k) != Json.Null { queued = queued.j(k, at(frame.copy(), k)) }
+        }
         if let Json.Array(_) = at(m, "files") {
             queued = queued.j("files", at(frame.copy(), "files"))
         }
@@ -2757,4 +2761,8 @@ fn a_reply_waiting_to_go_shows_its_quote() ! Error {
     // The outbox keeps it so too, and the instance reads what the app gave.
     let kept = try c.cache.queued(String("m_1")) ?? Json.Null
     assert(str_at(at(kept, "reply"), "quote") == some(String("build")))
+    // An answer on a card says so while it waits, for the apps to leave to the card.
+    c.send(try parse(String(#"{"t":"send","cid":"m_2","conversation":"c_1","text":"Blue","answer":{"message":"msg_2","card":"card_1"}}"#)))
+    let answering = try parse(next_told(mut told) ?? String())
+    assert("{at(answering, "answer")}" == #"{"message":"msg_2","card":"card_1"}"#)
 }

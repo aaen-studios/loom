@@ -15,11 +15,13 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 A view that binds shared tables has `bind`, each `<data>` bound to one by its name: `{"sales": {"table": "sales", "where": {"year": 2026}, "order": "-day", "limit": 400, "fields": ["day", "total"], "write": true}}`, with what it doesn't say left out, and `data`, the rows the instance read of each by the same name, each its fields and its `id`. An app needs neither to draw it: the tree is built from them.
 
+A view the person answered has `answered`: `{"node": "n12", "form": true, "at": 1796216520000, "time": "14:02", "values": {"Ship": true}}`, the node pressed or the form sent, when, and for a form its values by name ([Answers](weft-spec.md#answers)). Its `tree` is then locked by the instance, so an app only draws it: the form's fields have the values sent and `disabled`, its submit button is a `box` row with a check icon and "Sent · 14:02", the reply button pressed is marked with an accent border and a check, and every other node that replied or sent has no `press`, `disabled`, and is quieter (`opacity`).
+
 A view with logic has `"logic": true`, and its `tree` is what its script last drew, resolved as any view's is, with its handlers as `press: {"handler": …}`, a field's `on` and a form's `form: {"handler": …}` ([Pressing](#pressing)). It has `state`, its script's state, and `stopped` once its logic has stopped (words, as `"it took too long"`): it keeps its last tree, and its handlers do nothing. A handler's id (`h0`, `h1`, …) is its place in the drawing, and an app sends the one in the tree it has.
 
 ## Nodes
 
-Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; and `label`, what a screen reader says.
+Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `label`, what a screen reader says; and `disabled`, true for one locked ([Pressing](#pressing)).
 
 | `t` | Its own fields | Children |
 |---|---|---|
@@ -71,6 +73,10 @@ With `scroll: "x"`, an app lays each column at `minmax(min, 1fr)`: the columns s
 A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields: each `input`, `select` and `toggle` in it with a `name`. A `form` that replies sends its fields as lines, `Name: value`, in the order they're in.
 
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
+
+A field (`input`, `select`, `toggle`) with `disabled: true` is locked, as an answered view has it: the app draws its `value` and takes no input, ignoring what was typed or picked in it before.
+
+A `reply` press or a form that replies goes as the person's answer, `send` with `answer` naming the view, the node pressed (the button, or the form's `box`) and, for a form, its `values` by name; a form sent with `agent` sends `view.action` with `node`, the form's `box`. The instance keeps the answer and locks the view ([protocol.md](../protocol/protocol.md#send)).
 
 ### Filtering and sorting
 

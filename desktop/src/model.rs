@@ -2577,11 +2577,17 @@ pub struct Card {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CardBody {
-    /// Answers, each a button that sends it as the person's next message, and the one
-    /// the person sent, once the chat has gone on.
+    /// Answers, each a button that sends it as the person's answer, and the answer the
+    /// card keeps once they have (PLAN.md, "An answer stays on its card"): the option
+    /// they picked, or their own words; when, in ms; and whether it's on its way still.
+    /// With the reply it's in, for the answer to name.
     Choices {
+        message: String,
         options: Vec<String>,
         chosen: Option<usize>,
+        own: Option<String>,
+        answered: Option<i64>,
+        sending: bool,
     },
     Checklist(Vec<(String, bool)>),
     Table {
@@ -2631,13 +2637,14 @@ pub enum CardBody {
     },
     /// Several questions an agent asks at once (show_card's `form`): its fields, the
     /// reply it's in, for Send; what's picked on each choice and toggle so far; the
-    /// answers, by label, once they're sent; whether they're on their way; and what the
-    /// instance said to ones it refused.
+    /// answers, by label, once they're sent, and when, in ms; whether they're on their
+    /// way; and what the instance said to ones it refused.
     Form {
         message: String,
         fields: Vec<FormField>,
         picks: Vec<Value>,
         answers: Option<Value>,
+        answered: Option<i64>,
         sending: bool,
         error: String,
     },
@@ -2877,6 +2884,13 @@ impl McpSetting {
     }
 }
 
+impl CardBody {
+    /// A choices card with its answer: picked, typed, or on its way.
+    pub fn choice_answered(&self) -> bool {
+        matches!(self, CardBody::Choices { chosen, own, .. } if chosen.is_some() || own.is_some())
+    }
+}
+
 impl Card {
     pub fn of(v: &Value) -> Option<Card> {
         let strings = |v: Option<&Value>| -> Vec<String> {
@@ -2890,10 +2904,21 @@ impl Card {
         };
         let items = v.get("items").and_then(Value::as_array);
         let body = match v.get("type").and_then(Value::as_str)? {
-            "choices" => CardBody::Choices {
-                options: strings(v.get("options")),
-                chosen: None,
-            },
+            "choices" => {
+                let options = strings(v.get("options"));
+                let said = v.get("chosen").and_then(Value::as_str);
+                let own = v.get("own") == Some(&Value::Bool(true));
+                CardBody::Choices {
+                    message: String::new(),
+                    chosen: said
+                        .filter(|_| !own)
+                        .and_then(|t| options.iter().position(|o| o.trim() == t.trim())),
+                    own: said.filter(|_| own).map(str::to_string),
+                    options,
+                    answered: v.get("answered").and_then(Value::as_i64),
+                    sending: false,
+                }
+            }
             "checklist" => CardBody::Checklist(
                 items?
                     .iter()
@@ -2992,6 +3017,7 @@ impl Card {
                     picks: fields.iter().map(|f| f.value.clone()).collect(),
                     fields,
                     answers: v.get("answers").filter(|a| a.is_object()).cloned(),
+                    answered: v.get("answered").and_then(Value::as_i64),
                     sending: false,
                     error: String::new(),
                 }
@@ -3573,6 +3599,10 @@ pub struct Message {
     /// For an agent's reply, the notes and fixes its agent kept or proposed from it,
     /// oldest first (PLAN.md, "Sharing and learning").
     pub learned: Vec<Learned>,
+    /// For a person's message, whether it's their answer to a card or a view in the reply
+    /// before it, which that card shows in place of a bubble (PLAN.md, "An answer stays
+    /// on its card").
+    pub answers: bool,
 }
 
 /// A note or a fix to a skill that an agent kept or proposed from a reply, as the reply
@@ -3811,6 +3841,31 @@ impl ReplyTo {
     }
 }
 
+/// A person's answer on its way to a choices card or a view (`send`'s `answer`): the
+/// reply it's in, the card or the view, the words, and whether they typed them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answering {
+    pub message: String,
+    pub card: String,
+    pub view: String,
+    pub text: String,
+    pub typed: bool,
+}
+
+impl Answering {
+    /// The answer a send or a `core.queued` frame carries.
+    fn of(f: &Value) -> Option<Answering> {
+        let a = f.get("answer").filter(|a| a.is_object())?;
+        Some(Answering {
+            message: s(a, "message"),
+            card: s(a, "card"),
+            view: s(a, "view"),
+            text: s(f, "text"),
+            typed: false,
+        })
+    }
+}
+
 /// How a form card in a reply stands, as its card draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormStands {
@@ -3862,7 +3917,9 @@ impl Message {
                 .blocks
                 .iter()
                 .any(|b| match b.card.as_ref().map(|c| &c.body) {
-                    Some(CardBody::Choices { .. }) => self.takes_answers(newest),
+                    Some(c @ CardBody::Choices { .. }) => {
+                        !c.choice_answered() && self.takes_answers(newest)
+                    }
                     Some(CardBody::Form { answers, .. }) => {
                         answers.is_none() && self.takes_answers(newest)
                     }
@@ -5084,6 +5141,7 @@ mod card_tests {
                 reply: None,
                 routed: None,
                 learned: Vec::new(),
+                answers: false,
             }
         };
         m.messages.push(message("m_old", now - CARD_FRESH_MS));
@@ -7392,6 +7450,11 @@ pub struct Model {
     form_picks: HashMap<String, Value>,
     form_sending: HashMap<String, String>,
     form_errors: HashMap<String, String>,
+    /// Answers to choices cards and views that went and haven't come back, by their
+    /// send's cid: so the card shows the answer while it's on its way. Words the person
+    /// typed as an answer that the instance refused go back in the composer.
+    answers_going: HashMap<String, Answering>,
+    pub answer_back: Option<String>,
     /// Allow on a risky question, held down now (`Hold`), and the question a plain click
     /// on it said to hold for, and when.
     hold: Option<Hold>,
@@ -8294,6 +8357,10 @@ impl Model {
             mentions: mentions_of(m),
             sources: sources_of(m),
             learned: learned_of(m),
+            answers: s(m, "role") == "person"
+                && ["answer", "form"]
+                    .iter()
+                    .any(|k| m.get(*k).is_some_and(|a| a.is_object())),
             links: links_of(m),
             cards: cards_of(m),
             threads: t3::threads_of(m),
@@ -8583,8 +8650,21 @@ impl Model {
                     self.dirty.insert(List::Messages);
                 }
             }
-            // A form's answers wait on their card, not as a message in the queue.
+            // A form's answers, or an answer to a choices card or a view, wait on their
+            // card, not as a message in the queue: since the app opened, too.
             "core.queued" if self.form_sending.contains_key(&s(f, "cid")) => {}
+            "core.queued" if f.get("form").is_some_and(Value::is_object) => {
+                let form = &f["form"];
+                let key = format!("{}/{}", s(form, "message"), s(form, "card"));
+                self.form_sending.insert(s(f, "cid"), key);
+                self.dirty.insert(List::Messages);
+            }
+            "core.queued" if Answering::of(f).is_some() => {
+                if let Some(a) = Answering::of(f) {
+                    self.answers_going.entry(s(f, "cid")).or_insert(a);
+                }
+                self.dirty.insert(List::Messages);
+            }
             "core.queued" => {
                 let mut q = Queued::of(f);
                 for file in &mut q.files {
@@ -8646,6 +8726,8 @@ impl Model {
                 let cid = s(f, "cid");
                 self.queued.retain(|q| q.cid != cid);
                 self.form_sending.remove(&cid);
+                // Its card has it by now: the instance changed the reply first.
+                self.answers_going.remove(&cid);
                 self.dirty.insert(List::Messages);
             }
             "delta" => self.delta(f),
@@ -8683,6 +8765,15 @@ impl Model {
                 if let Some(key) = self.form_sending.remove(&s(f, "ref")) {
                     self.form_errors.insert(key, s(f, "message"));
                 }
+                self.dirty.insert(List::Messages);
+            }
+            // An answer the instance refused, as the card was answered already: the card
+            // goes back to how it stands, and the words wait in the composer again.
+            "error" if self.answers_going.contains_key(&s(f, "ref")) => {
+                if let Some(a) = self.answers_going.remove(&s(f, "ref")).filter(|a| a.typed) {
+                    self.answer_back = Some(a.text);
+                }
+                self.notices.push(s(f, "message"));
                 self.dirty.insert(List::Messages);
             }
             "error" => {
@@ -10778,6 +10869,7 @@ impl Model {
                     mentions: Vec::new(),
                     sources: Vec::new(),
                     learned: Vec::new(),
+                    answers: false,
                     links: HashMap::new(),
                     cards: Default::default(),
                     threads: Default::default(),
@@ -10792,11 +10884,13 @@ impl Model {
     /// The selected chat's messages, with the replies still being written at the end.
     pub fn shown(&self) -> Vec<Message> {
         // A finished reply with nothing in it, such as a turn that only changed a
-        // setting, would be the agent's name and time over nothing: it's left out.
+        // setting, would be the agent's name and time over nothing: it's left out. So is
+        // a person's answer to a card or a view, which shows on that card (PLAN.md, "An
+        // answer stays on its card").
         let mut out: Vec<Message> = self
             .messages
             .iter()
-            .filter(|m| !m.is_empty_reply())
+            .filter(|m| !m.is_empty_reply() && !m.answers)
             .cloned()
             .collect();
         // A routine's post says which routine it's from, by the name it has now, or else
@@ -10844,6 +10938,7 @@ impl Model {
                 mentions: Vec::new(),
                 sources: Vec::new(),
                 learned: Vec::new(),
+                answers: false,
                 links: HashMap::new(),
                 cards: Default::default(),
                 threads: Default::default(),
@@ -10855,8 +10950,9 @@ impl Model {
         // An ask card, in a finished reply or one still being written.
         self.vault_cards(&mut out);
         // A sign-in card says Signed in once the person has, and only waits quietly once
-        // the chat has gone on past its reply; a choices card says which answer the
-        // person sent, as the message after it.
+        // the chat has gone on past its reply; a choices card shows the answer it keeps,
+        // one on its way, or, from an instance before cards kept them, the message
+        // after it.
         let last = out.len().saturating_sub(1);
         let sent: Vec<Option<String>> = (0..out.len())
             .map(|i| {
@@ -10888,10 +10984,32 @@ impl Model {
                         *page = self.sign_in_trouble(server);
                         *passed = i < last;
                     }
-                    Some(CardBody::Choices { options, chosen }) => {
-                        *chosen = sent
-                            .as_deref()
-                            .and_then(|t| options.iter().position(|o| o.trim() == t));
+                    Some(CardBody::Choices {
+                        message,
+                        options,
+                        chosen,
+                        own,
+                        answered,
+                        sending,
+                    }) => {
+                        *message = reply.clone();
+                        if answered.is_some() {
+                            continue;
+                        }
+                        let going = self
+                            .answers_going
+                            .values()
+                            .find(|a| a.message == reply && a.card == card_id);
+                        if let Some(a) = going {
+                            let text = a.text.trim();
+                            *chosen = options.iter().position(|o| o.trim() == text);
+                            *own = chosen.is_none().then(|| text.to_string());
+                            *sending = true;
+                        } else {
+                            *chosen = sent
+                                .as_deref()
+                                .and_then(|t| options.iter().position(|o| o.trim() == t));
+                        }
                     }
                     // A form keeps what's picked on it, and says while its answers are
                     // on the way, or what the instance said to them.
@@ -11253,9 +11371,19 @@ impl Model {
         for f in refs {
             self.sent_files.insert(f.file.clone(), f);
         }
+        // Words typed while a choices card waits answer it, in the person's own words; a
+        // message with files, or one replying to something, is a message of its own.
+        let answers = if files.is_empty() && self.replying().is_none() {
+            self.choices_waiting()
+        } else {
+            None
+        };
         let mut frame = self.send_frame(agent, text);
         if !files.is_empty() {
             frame["files"] = json!(files);
+        }
+        if let Some(answer) = answers {
+            self.answer_with(&mut frame, answer, true);
         }
         if let Some(r) = self.replying() {
             let mut reply = json!({"message": r.message});
@@ -11358,12 +11486,49 @@ impl Model {
         self.reaching
     }
 
-    /// An answer the person picked on an agent's choices card, sent as their next
-    /// message, without what waits attached in the composer.
-    pub fn send_choice(&mut self, text: &str) -> Option<Value> {
+    /// An answer the person picked on an agent's choices card, or a reply action in a
+    /// view (`answer`: the reply's `message`, and its `card`, or its `view` and the
+    /// `node` pressed). It goes as the person's answer, which the card keeps (PLAN.md,
+    /// "An answer stays on its card"), without what waits attached in the composer.
+    pub fn send_choice(&mut self, text: &str, answer: Value) -> Option<Value> {
         let agent = self.selected.clone()?;
         let text = text.trim();
-        (!text.is_empty()).then(|| self.send_frame(agent, text))
+        if text.is_empty() {
+            return None;
+        }
+        let mut frame = self.send_frame(agent, text);
+        self.answer_with(&mut frame, answer, false);
+        Some(frame)
+    }
+
+    /// A send that answers a card or a view: it says which, and the card shows it while
+    /// it's on its way.
+    fn answer_with(&mut self, frame: &mut Value, answer: Value, typed: bool) {
+        if !answer.is_object() {
+            return;
+        }
+        let cid = self.id("m_answer");
+        frame["cid"] = json!(cid);
+        frame["answer"] = answer;
+        if let Some(mut a) = Answering::of(frame) {
+            a.typed = typed;
+            self.answers_going.insert(cid, a);
+        }
+    }
+
+    /// The choices card of the chat's newest message, while it waits for an answer:
+    /// words typed then answer it, in the person's own words (`send`).
+    fn choices_waiting(&self) -> Option<Value> {
+        let shown = self.shown();
+        let newest = shown.iter().rev().find(|m| !m.queued && m.role != "loom")?;
+        if !newest.takes_answers(true) {
+            return None;
+        }
+        newest.blocks.iter().find_map(|b| {
+            let card = b.card.as_ref()?;
+            (matches!(card.body, CardBody::Choices { .. }) && !card.body.choice_answered())
+                .then(|| json!({"message": newest.id, "card": card.id}))
+        })
     }
 
     fn send_frame(&self, agent: String, text: &str) -> Value {
@@ -12984,7 +13149,14 @@ impl Model {
     /// A press in a view that the instance does (protocol.md, "Views"): one of its
     /// actions that wakes the agent or runs a routine, or what a handler of its logic
     /// heard, from which node, with what value.
-    pub fn view_action(&mut self, message: &str, view: &str, action: &str, value: Value) -> Value {
+    pub fn view_action(
+        &mut self,
+        message: &str,
+        view: &str,
+        action: &str,
+        value: Value,
+        node: &str,
+    ) -> Value {
         let cmd = self.id("app.view_action");
         let (name, args) = if action == "event" {
             let part = |k: &str| value.get(k).cloned().unwrap_or(Value::Null);
@@ -12993,10 +13165,14 @@ impl Model {
                 json!({"message": message, "view": view, "node": part("node"), "handler": part("handler"), "value": part("value")}),
             )
         } else {
-            (
-                "view.action",
-                json!({"message": message, "view": view, "action": action, "value": value}),
-            )
+            // The node pressed: a form sent to the agent is the view's answer, which it
+            // keeps, locked (PLAN.md, "An answer stays on its card").
+            let mut args =
+                json!({"message": message, "view": view, "action": action, "value": value});
+            if !node.is_empty() {
+                args["node"] = json!(node);
+            }
+            ("view.action", args)
         };
         json!({"t": "cmd", "id": cmd, "name": name, "args": args})
     }
@@ -14277,8 +14453,12 @@ mod tests {
             icon_svg: String::new(),
         };
         let choices = |chosen: Option<usize>| CardBody::Choices {
+            message: "msg_1".into(),
             options: vec!["Red".into(), "Blue".into()],
             chosen,
+            own: None,
+            answered: None,
+            sending: false,
         };
         assert_eq!(cards(&m), vec![sign_in(None, false), choices(None)]);
         // The person answers: the sign-in only waits quietly, and the answer they sent
@@ -14315,6 +14495,130 @@ mod tests {
         }];
         m.select(Some("a_1".into()));
         m
+    }
+
+    /// Agent a_1's reply msg_1 in chat c_1, with choices card card_1 and what `more` adds
+    /// to the card.
+    fn asking(more: Value) -> Value {
+        let mut card = json!({"id": "card_1", "type": "choices", "title": "Which?", "options": ["Red", "Blue"]});
+        for (k, v) in more.as_object().cloned().unwrap_or_default() {
+            card[k] = v;
+        }
+        json!({"t": "event", "kind": "message.created", "conversation": "c_1", "message": {
+            "id": "msg_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1,
+            "status": "done", "blocks": [{"kind": "card", "card": card}]}})
+    }
+
+    fn choices_of(m: &Model) -> CardBody {
+        m.shown()[0].blocks[0].card.clone().unwrap().body
+    }
+
+    // LOO-510: an answer to a card shows on the card, not as a message of the person's
+    // (PLAN.md, "An answer stays on its card").
+    #[test]
+    fn an_answer_stays_on_its_card() {
+        let mut m = in_chat();
+        m.take(&asking(json!({})));
+        assert!(m.shown()[0].card_waits(true));
+        // Picked: the send names the card, which shows it while it's on its way.
+        let about = json!({"message": "msg_1", "card": "card_1"});
+        let f = m.send_choice("Blue", about.clone()).unwrap();
+        assert_eq!((&f["text"], &f["answer"]), (&json!("Blue"), &about));
+        let cid = f["cid"].as_str().unwrap().to_string();
+        m.take(&json!({"t": "core.queued", "cid": cid, "agent": "a_1", "text": "Blue", "answer": about}));
+        assert!(m.queued.is_empty(), "an answer doesn't wait as a message");
+        assert!(matches!(
+            choices_of(&m),
+            CardBody::Choices {
+                chosen: Some(1),
+                sending: true,
+                ..
+            }
+        ));
+        assert!(!m.shown()[0].card_waits(true));
+        // The instance keeps it on the card, then the message, which isn't shown.
+        let mut kept = asking(json!({"chosen": "Blue", "answered": 1_796_216_520_000_i64}));
+        kept["kind"] = json!("message.updated");
+        m.take(&kept);
+        m.take(&json!({"t": "ack", "cid": cid, "message": "msg_2"}));
+        m.take(
+            &json!({"t": "event", "kind": "message.created", "conversation": "c_1", "message": {
+            "id": "msg_2", "conversation": "c_1", "role": "person", "from": "d_1", "at": 2,
+            "blocks": [{"kind": "text", "text": "Blue"}],
+            "answer": {"message": "msg_1", "card": "card_1", "how": "picked"}}}),
+        );
+        assert_eq!(m.shown().len(), 1, "the answer isn't a bubble of its own");
+        assert_eq!(
+            choices_of(&m),
+            CardBody::Choices {
+                message: "msg_1".into(),
+                options: vec!["Red".into(), "Blue".into()],
+                chosen: Some(1),
+                own: None,
+                answered: Some(1_796_216_520_000),
+                sending: false,
+            }
+        );
+        // Answered, it takes no more: words typed go as a message of their own.
+        assert!(m
+            .send("And one more thing")
+            .unwrap()
+            .get("answer")
+            .is_none());
+        // A form's answers, as an instance before answers named their card kept them,
+        // show on the form too.
+        m.take(
+            &json!({"t": "event", "kind": "message.created", "conversation": "c_1", "message": {
+            "id": "msg_3", "conversation": "c_1", "role": "person", "from": "d_1", "at": 3,
+            "blocks": [{"kind": "text", "text": "Size: Large"}],
+            "form": {"message": "msg_1", "card": "card_2", "answers": {"Size": "Large"}}}}),
+        );
+        assert_eq!(m.shown().len(), 1);
+        // A view's reply names the view and the node pressed.
+        let view = json!({"message": "msg_1", "view": "pick", "node": "b2"});
+        let f = m.send_choice("Book Myrkdalen", view.clone()).unwrap();
+        assert_eq!(f["answer"], view);
+    }
+
+    // LOO-510: words typed while a choices card waits are the person's own answer to it.
+    #[test]
+    fn words_typed_while_a_question_waits_answer_it() {
+        let mut m = in_chat();
+        m.take(&asking(json!({})));
+        let f = m.send("Green, if there is one").unwrap();
+        assert_eq!(f["answer"], json!({"message": "msg_1", "card": "card_1"}));
+        assert!(matches!(
+            choices_of(&m),
+            CardBody::Choices { chosen: None, own: Some(o), sending: true, .. } if o == "Green, if there is one"
+        ));
+        // Refused, as another device answered first: the words go back in the composer.
+        m.take(&json!({"t": "error", "code": "bad_answer", "ref": f["cid"], "message": "That question was answered already."}));
+        assert_eq!(m.answer_back.as_deref(), Some("Green, if there is one"));
+        assert_eq!(
+            m.notices.last().map(String::as_str),
+            Some("That question was answered already.")
+        );
+        assert!(matches!(
+            choices_of(&m),
+            CardBody::Choices {
+                own: None,
+                sending: false,
+                ..
+            }
+        ));
+        // A typed answer the card keeps.
+        m.take(&asking(
+            json!({"chosen": "Green, if there is one", "own": true, "answered": 5}),
+        ));
+        assert!(matches!(
+            choices_of(&m),
+            CardBody::Choices { chosen: None, own: Some(o), answered: Some(5), .. } if o == "Green, if there is one"
+        ));
+        // A reply to something is a message of its own, even while a card waits.
+        let mut m = in_chat();
+        m.take(&asking(json!({})));
+        assert!(m.reply_to("msg_1", Some("Red"), true));
+        assert!(m.send("Why red?").unwrap().get("answer").is_none());
     }
 
     // LOO-198 and LOO-200: a reply to a message, the whole of it or a part selected,
@@ -14475,6 +14779,7 @@ mod tests {
             mentions: Vec::new(),
             sources: Vec::new(),
             learned: Vec::new(),
+            answers: false,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -15080,6 +15385,7 @@ mod tests {
             mentions: Vec::new(),
             sources: Vec::new(),
             learned: Vec::new(),
+            answers: false,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -15126,6 +15432,7 @@ mod tests {
             mentions: Vec::new(),
             sources: Vec::new(),
             learned: Vec::new(),
+            answers: false,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -17098,20 +17405,24 @@ mod tests {
     fn a_views_events_and_watch_go_as_commands() {
         let mut m = Model::new();
         let press = crate::weft::draw::Act::event("n4", "h2", Value::Null);
-        let f = m.view_action("msg_1", "view_1", &press.action, press.value);
+        let f = m.view_action("msg_1", "view_1", &press.action, press.value, &press.node);
         assert_eq!(f["name"], "view.event");
         assert_eq!(
             f["args"],
             json!({"message": "msg_1", "view": "view_1", "node": "n4", "handler": "h2", "value": null})
         );
         let typed = crate::weft::draw::Act::event("n1", "h1", json!(64));
-        let f = m.view_action("msg_1", "view_1", &typed.action, typed.value);
+        let f = m.view_action("msg_1", "view_1", &typed.action, typed.value, &typed.node);
         assert_eq!(
             (&f["args"]["node"], &f["args"]["value"]),
             (&json!("n1"), &json!(64))
         );
-        let f = m.view_action("msg_1", "view_1", "agent", json!({"approve": "pr-418"}));
+        let f = m.view_action("msg_1", "view_1", "agent", json!({"approve": "pr-418"}), "");
         assert_eq!(f["name"], "view.action");
+        assert!(f["args"].get("node").is_none());
+        // A form sent to the agent names itself, for the view to keep as its answer.
+        let f = m.view_action("msg_1", "view_1", "agent", json!({"Ship": true}), "ship");
+        assert_eq!(f["args"]["node"], "ship");
 
         let one: BTreeSet<_> = [("msg_1".to_string(), "view_1".to_string())].into();
         // Not while offline.
@@ -17158,8 +17469,12 @@ mod tests {
         assert_eq!(
             kept.card.map(|c| c.body),
             Some(CardBody::Choices {
+                message: String::new(),
                 options: vec!["Red".into(), "Blue".into()],
-                chosen: None
+                chosen: None,
+                own: None,
+                answered: None,
+                sending: false,
             })
         );
         assert!(Card::of(&json!({"type": "chart"})).is_none());

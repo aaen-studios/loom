@@ -1152,6 +1152,9 @@ struct WNode: Equatable, Sendable, Identifiable {
     var filter: String?
     /// What a screen reader says.
     var label: String?
+    /// A field locked, as an answered view has it (docs/weft-ir.md): it shows its value
+    /// and takes no input.
+    var disabled = false
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1241,7 +1244,8 @@ struct WNode: Equatable, Sendable, Identifiable {
             for k in o.keys.sorted(by: variantOrder) { variants.append(WVariant(name: k, s: WStyle(o[k] ?? .null))) }
         }
         return WNode(id: v["id"].text, kind: kind, s: WStyle(v["s"]), v: variants, c: c, tip: v["tip"].string, press: WPress(v["press"]),
-                     on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string)
+                     on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
+                     disabled: v["disabled"].bool == true)
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.

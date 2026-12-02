@@ -1,0 +1,216 @@
+module server.answers
+
+// An answer stays on its card (PLAN.md, "An answer stays on its card"): the
+// person answers an agent's choices or form card, or a view in its reply that
+// replies, and the card or the view shows what they sent, in place. It still
+// goes to the agent as the person's message, which keeps `answer` (the reply's
+// `message`, its `card` or `view`, and `how`: `picked`, `own`, `form` or
+// `view`), and the apps draw the card, not the message. What's here checks an
+// answer against its card, says it to the agent, and finds the answers kept
+// before this as plain messages, to fold them into their cards.
+import std.json.{Json}
+import std.time.{TimeZone, Timestamp}
+import shared.obj.{Obj, at, int_at, merge, str_at}
+import server.views
+
+// The most bytes of the person's own words a choices card keeps.
+const OWN_MOST: usize = 2000
+
+// The time `at_ms` is on a clock in the IANA zone `tz` (UTC for one it doesn't
+// know), as "14:02": what a view's Sent line says.
+pub fn clock(at_ms: i64, tz: String) -> String {
+    let zone = TimeZone.named(tz) ?? TimeZone.utc()
+    let d = zone.date_time(Timestamp { unix_ms: at_ms })
+    let h = i64(d.hour)
+    let m = i64(d.minute)
+    return "{if h < 10 { "0" } else { "" }}{h}:{if m < 10 { "0" } else { "" }}{m}"
+}
+
+// `text` cut at `most` bytes, on a character's edge, with "…".
+fn cut(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var out = String()
+    for r in text.runes() {
+        if out.len() + 4 > most { break }
+        out.push(r)
+    }
+    out.push_str("…")
+    return out
+}
+
+// Why `card` can't take the person's answer now, or "": only a choices card
+// that hasn't been answered can.
+pub fn choice_refused(card: Json) -> String {
+    if str_at(card.copy(), "type") != some(String("choices")) { return String("That card isn't a question with choices.") }
+    if at(card, "chosen") != Json.Null { return String("That question was answered already.") }
+    return String()
+}
+
+// The option of `card` that `text` is, word for word once trimmed, or none.
+fn option_of(card: Json, text: String) -> String? {
+    let said = text.trim().copy()
+    if let Json.Array(options) = at(card, "options") {
+        for o in options {
+            if let s = o.as_str() {
+                if s.trim() == said { return some(s.copy()) }
+            }
+        }
+    }
+    return none
+}
+
+// A choices card answered with `text` at `at_ms`: `chosen`, the option the
+// person picked, or with `own: true`, their own words instead (cut at OWN_MOST
+// bytes), and `answered`, when.
+pub fn chosen(card: Json, text: String, at_ms: i64) -> Json {
+    var o = Obj.new().i("answered", at_ms)
+    match option_of(card.copy(), text.copy()) {
+        some(option) => o = o.s("chosen", option),
+        none => o = o.s("chosen", cut(text.trim().copy(), OWN_MOST)).b("own", true),
+    }
+    return merge(card, o.done())
+}
+
+// What the agent is told with its person's answer, after their words: what it
+// answers, and that it shows there and not as a message of theirs.
+pub fn told(answer: Json, form: Json) -> String {
+    let how = str_at(answer.copy(), "how") ?? String()
+    let shows = "It shows on that card in the chat, not as a message of theirs."
+    if form != Json.Null or how == "form" {
+        return "[loom: This message is your person's answer to your form {str_at(form.copy(), "card") ?? str_at(answer.copy(), "card") ?? String()}, by each field's label: {at(form, "answers")}. {shows}]"
+    }
+    if how == "view" {
+        return "[loom: This message is your person's answer from your view {str_at(answer, "view") ?? String()}, which shows it in the chat, locked, rather than as a message of theirs. To ask again, show a new view, or change this one with update_view.]"
+    }
+    let card = str_at(answer, "card") ?? String()
+    if how == "own" { return "[loom: This message is your person's answer to your question {card}, in their own words rather than one of its options. {shows}]" }
+    return "[loom: This message is your person's answer to your question {card}: the option they picked. {shows}]"
+}
+
+// The words of a person's message, as they wrote them: its text blocks, not a
+// subagent's. None for one with a file, which is no answer to fold.
+fn words_of(m: Json) -> String? {
+    var out = List<String>()
+    for b in views.blocks_of(m) {
+        let kind = str_at(b.copy(), "kind") ?? String()
+        if kind == "file" { return none }
+        if kind == "text" and str_at(b.copy(), "parent") == none { out.push(str_at(b, "text") ?? String()) }
+    }
+    return some(out.join("\n").trim().copy())
+}
+
+// What folds an answer kept as a plain message, from before answers stayed on
+// their cards: `reply` is an agent's reply, and `person` the person's next
+// message in the chat after it. When `person` answered a question or a view
+// in `reply` (a form's answers; a choices card's option, word for word; a
+// view's button's reply, or its reply form's fields, a line each), `reply` with
+// that card or view answered, and `person` with `answer`; otherwise none.
+// `time` is what an answered view's Sent line says.
+pub fn old_answer(reply: Json, person: Json, time: String) -> (Json, Json)? {
+    if str_at(person.copy(), "role") != some(String("person")) or at(person.copy(), "answer") != Json.Null or at(person.copy(), "deleted") != Json.Null { return none }
+    if str_at(reply.copy(), "role") != some(String("agent")) { return none }
+    let from = str_at(person.copy(), "from") ?? String()
+    if not from.starts_with("d_") { return none }
+    let reply_id = str_at(reply.copy(), "id") ?? String()
+    let at_ms = int_at(person.copy(), "at") ?? 0
+    // A form's answer said what it answered.
+    let form = at(person.copy(), "form")
+    if form != Json.Null {
+        let card_id = str_at(form.copy(), "card") ?? String()
+        let answer = Obj.new().s("message", str_at(form.copy(), "message") ?? String()).s("card", card_id.copy()).s("how", String("form")).done()
+        var blocks = List<Json>()
+        var changed = false
+        for b in views.blocks_of(reply.copy()) {
+            let card = at(b.copy(), "card")
+            if str_at(form.copy(), "message") == some(reply_id.copy()) and str_at(card.copy(), "id") == some(card_id.copy()) and int_at(card.copy(), "answered") == none and at(card.copy(), "answers") != Json.Null {
+                blocks.push(merge(b, Obj.new().j("card", merge(card, Obj.new().i("answered", at_ms).done())).done()))
+                changed = true
+                continue
+            }
+            blocks.push(b.copy())
+        }
+        let r = if changed { merge(reply, Obj.new().j("blocks", Json.Array(blocks)).done()) } else { reply.copy() }
+        return some((r, merge(person, Obj.new().j("answer", answer).done())))
+    }
+    let said = words_of(person.copy()) else return none
+    if said.len() == 0 { return none }
+    var blocks = views.blocks_of(reply.copy())
+    // The last question or view it answers, as the apps took the last.
+    var k = blocks.len()
+    while k > 0 {
+        k -= 1
+        let b = blocks[k].copy()
+        let card = at(b.copy(), "card")
+        if str_at(b.copy(), "kind") == some(String("card")) and choice_refused(card.copy()) == "" and option_of(card.copy(), said.copy()) != none {
+            blocks[k] = merge(b, Obj.new().j("card", chosen(card.copy(), said.copy(), at_ms)).done())
+            let answer = Obj.new().s("message", reply_id).s("card", str_at(card, "id") ?? String()).s("how", String("picked")).done()
+            return some((merge(reply, Obj.new().j("blocks", Json.Array(blocks)).done()), merge(person, Obj.new().j("answer", answer).done())))
+        }
+        let view = at(b.copy(), "view")
+        if str_at(b.copy(), "kind") == some(String("view")) and at(view.copy(), "answered") == Json.Null and not views.is_logic(view.copy()) {
+            if let (node, values) = views.answered_by_words(view.copy(), said.copy()) {
+                blocks[k] = merge(b, Obj.new().j("view", views.answered(view.copy(), node, values, at_ms, time.copy())).done())
+                let answer = Obj.new().s("message", reply_id).s("view", str_at(view, "id") ?? String()).s("how", String("view")).done()
+                return some((merge(reply, Obj.new().j("blocks", Json.Array(blocks)).done()), merge(person, Obj.new().j("answer", answer).done())))
+            }
+        }
+    }
+    return none
+}
+
+@test
+fn says_the_time_on_the_persons_clock() {
+    // 2026-12-02 13:02 UTC.
+    let t: i64 = 1796216520000
+    assert(clock(t, String("UTC")) == "13:02")
+    assert(clock(t, String("Europe/Oslo")) == "14:02")
+    assert(clock(t, String("Nowhere/Else")) == "13:02")
+}
+
+@test
+fn a_choices_card_keeps_its_answer() {
+    let card = Obj.new().s("id", String("card_1")).s("type", String("choices")).j("options", Json.Array([Json.Str(String("Red")), Json.Str(String("Blue"))])).done()
+    assert(choice_refused(card.copy()) == "")
+    let picked = chosen(card.copy(), String(" Blue "), 5)
+    assert(str_at(picked.copy(), "chosen") == some(String("Blue")) and at(picked.copy(), "own") == Json.Null and int_at(picked.copy(), "answered") == some(5))
+    assert(choice_refused(picked) == "That question was answered already.")
+    let typed = chosen(card.copy(), String("Green, if there is one"), 5)
+    assert(str_at(typed.copy(), "chosen") == some(String("Green, if there is one")) and at(typed, "own") == Json.Bool(true))
+    let long = chosen(card.copy(), String("x").repeat(3000), 5)
+    assert((str_at(long, "chosen") ?? String()).len() <= OWN_MOST)
+    assert(choice_refused(Obj.new().s("type", String("form")).done()) == "That card isn't a question with choices.")
+    assert(told(Obj.new().s("card", String("card_1")).s("how", String("own")).done(), Json.Null).contains("in their own words"))
+    assert(told(Obj.new().s("view", String("v")).s("how", String("view")).done(), Json.Null).contains("update_view"))
+}
+
+// A reply with one block, and the person's message after it.
+fn pair(block: Json, said: str) -> (Json, Json) {
+    let reply = Obj.new().s("id", String("msg_1")).s("role", String("agent")).j("blocks", Json.Array([block.copy()])).done()
+    let person = Obj.new().s("id", String("msg_2")).s("role", String("person")).s("from", String("d_1")).i("at", 9).j("blocks", Json.Array([Obj.new().s("kind", String("text")).s("text", String(said)).done()])).done()
+    return (reply, person)
+}
+
+@test
+fn folds_an_answer_kept_as_a_message() {
+    let card = Obj.new().s("id", String("card_1")).s("type", String("choices")).j("options", Json.Array([Json.Str(String("Red")), Json.Str(String("Blue"))])).done()
+    let (reply, person) = pair(Obj.new().s("kind", String("card")).j("card", card).done(), "Blue")
+    let (r, p) = old_answer(reply.copy(), person.copy(), String()) ?? (Json.Null, Json.Null)
+    assert("{r}".contains(#""chosen":"Blue""#) and "{at(p, "answer")}" == #"{"message":"msg_1","card":"card_1","how":"picked"}"#)
+    // Words that aren't an option aren't an answer it can tell.
+    let (other, said) = pair(Obj.new().s("kind", String("card")).j("card", Obj.new().s("id", String("card_1")).s("type", String("choices")).j("options", Json.Array([Json.Str(String("Red"))])).done()).done(), "Tell me more")
+    assert(old_answer(other, said, String()) == none)
+    // A view's button that replied.
+    let m = views.made(Obj.new().s("source", String(#"<view id="c"><button action="reply" value="Book it">Book</button></view>"#)).done(), String("v"), 0, Json.Null)
+    let (vr, vp) = pair(Obj.new().s("kind", String("view")).j("view", m.view.copy()).done(), "Book it")
+    let (vr2, vp2) = old_answer(vr, vp, String("14:02")) ?? (Json.Null, Json.Null)
+    assert("{vr2}".contains("\"answered\"") and "{vr2}".contains(" · 14:02") and str_at(at(vp2, "answer"), "how") == some(String("view")))
+    // A reply form's fields, a line each.
+    let f = views.made(Obj.new().s("source", String(#"<view id="f"><form action="reply"><toggle name="LOO-504">Fold</toggle><input name="Note" /><button type="submit">Send</button></form></view>"#)).done(), String("v"), 0, Json.Null)
+    let (fr, fp) = pair(Obj.new().s("kind", String("view")).j("view", f.view.copy()).done(), "LOO-504: yes\nNote: Ship it")
+    let (fr2, _) = old_answer(fr, fp, String()) ?? (Json.Null, Json.Null)
+    let kept = at(views.blocks_of(fr2)[0].copy(), "view")
+    assert("{at(at(kept, "answered"), "values")}" == #"{"LOO-504":true,"Note":"Ship it"}"#)
+    // An agent's message to another isn't the person's answer.
+    let (ar, ap) = pair(Obj.new().s("kind", String("card")).j("card", Obj.new().s("id", String("card_1")).s("type", String("choices")).j("options", Json.Array([Json.Str(String("Red"))])).done()).done(), "Red")
+    assert(old_answer(ar, merge(ap, Obj.new().s("from", String("a_2")).done()), String()) == none)
+}

@@ -266,18 +266,19 @@ struct WCtx {
             if let confirm {
                 withAnimation(.easeOut(duration: 0.12)) { ui.asking = (n.id, confirm) }
             } else {
-                ui.act(WAct(action: a, value: v))
+                ui.act(WAct(action: a, value: v, node: n.id))
             }
         case .handler(let h):
             ui.act(.event(n.id, h, .null))
         case .submit:
             guard let form else { return }
             let values = form.fields.map { ($0.name, ui.values[$0.node] ?? $0.start) }
+            let byName: JSON = .object(Dictionary(values, uniquingKeysWith: { _, b in b }))
             switch form.press {
             case .action(let a, _, _) where a == "reply":
-                ui.act(WAct(action: a, value: .string(replyLines(values))))
+                ui.act(WAct(action: a, value: .string(replyLines(values)), node: form.node, values: byName))
             case .action(let a, _, _):
-                ui.act(WAct(action: a, value: .object(Dictionary(values, uniquingKeysWith: { _, b in b }))))
+                ui.act(WAct(action: a, value: byName, node: form.node, values: byName))
             case .handler(let h):
                 ui.act(.event(form.node, h, .object(Dictionary(values, uniquingKeysWith: { _, b in b }))))
             case .submit:
@@ -338,7 +339,7 @@ struct WAsking: View {
             .buttonStyle(CardButtonStyle())
             Button(label) {
                 ctx.ui.asking = nil
-                if case .action(let a, let v, _)? = node.press { ctx.ui.act(WAct(action: a, value: v)) }
+                if case .action(let a, let v, _)? = node.press { ctx.ui.act(WAct(action: a, value: v, node: node.id)) }
             }
             .buttonStyle(CardButtonStyle(primary: true))
         }
@@ -975,7 +976,9 @@ struct WInputView: View {
 
     var body: some View {
         let tree = pickOrTree
+        // Locked, as an answered view has it: what was sent, taking no input.
         content
+            .allowsHitTesting(!node.disabled)
             .onAppear { take(tree, force: true) }
             .onChange(of: tree) { _, v in take(v, force: false) }
     }
@@ -987,6 +990,11 @@ struct WInputView: View {
     }
 
     private func take(_ v: String, force: Bool) {
+        if node.disabled {
+            text = v
+            number = Double(v) ?? input.min ?? 0
+            return
+        }
         if force && ctx.ui.values[node.id] != nil {
             text = plain(ctx.ui.values[node.id]!)
             number = Double(text) ?? number
@@ -1014,7 +1022,7 @@ struct WInputView: View {
                     }
             }
         case "checkbox":
-            let on = ctx.ui.values[node.id]?.bool ?? (input.value == "true")
+            let on = node.disabled ? input.value == "true" : ctx.ui.values[node.id]?.bool ?? (input.value == "true")
             Button {
                 ctx.ui.picked(node.id, value: .bool(!on), raw: .bool(!on), handler: node.on, filter: nil)
             } label: {
@@ -1070,7 +1078,8 @@ struct WSelectView: View {
 
     var body: some View {
         let tree = node.filter.flatMap { ctx.picked?.filter($0) } ?? sel.value
-        let now = ctx.ui.values[node.id].map(plain) ?? tree
+        // Locked, as an answered view has it: what was sent, taking no input.
+        let now = node.disabled ? sel.value : ctx.ui.values[node.id].map(plain) ?? tree
         Group {
             if sel.segmented || sel.options.count <= 1 {
                 segments(now)
@@ -1078,6 +1087,7 @@ struct WSelectView: View {
                 menu(now)
             }
         }
+        .allowsHitTesting(!node.disabled)
         .onAppear { _ = ctx.ui.follow(node.id, tree, focused: false) }
         .onChange(of: tree) { _, v in _ = ctx.ui.follow(node.id, v, focused: false) }
     }
@@ -1129,7 +1139,9 @@ struct WSelectView: View {
                 HStack {
                     Text(shown).font(weftFont(13)).foregroundStyle(P.ink).lineLimit(1)
                     Spacer(minLength: 4)
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
+                    if !node.disabled {
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
@@ -1149,7 +1161,8 @@ struct WToggleView: View {
     let ctx: WCtx
 
     var body: some View {
-        let on = ctx.ui.values[node.id]?.bool ?? value
+        // Locked, as an answered view has it: what was sent, taking no input.
+        let on = node.disabled ? value : ctx.ui.values[node.id]?.bool ?? value
         let flip = Binding(get: { on }, set: { v in ctx.ui.picked(node.id, value: .bool(v), raw: .bool(v), handler: node.on, filter: nil) })
         WeftLeafLayout(least: 51) {
             HStack(spacing: 10) {
@@ -1162,6 +1175,7 @@ struct WToggleView: View {
                         .onTapGesture { flip.wrappedValue.toggle() }
                 }
             }
+            .allowsHitTesting(!node.disabled)
         }
         .onAppear { _ = ctx.ui.follow(node.id, value ? "true" : "false", focused: false) }
         .onChange(of: value) { _, v in _ = ctx.ui.follow(node.id, v ? "true" : "false", focused: false) }

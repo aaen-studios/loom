@@ -109,37 +109,46 @@ impl Theme {
 }
 
 /// What a press in a view asks the app to do: one of the view's actions with its
-/// value, such as `reply` with the words to send, or `event`, for its logic.
+/// value, such as `reply` with the words to send, or `event`, for its logic. With the
+/// node pressed, or the form sent, and a form's values by field name, for the view to
+/// keep as its answer (PLAN.md, "An answer stays on its card").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Act {
     pub action: String,
     pub value: Value,
+    pub node: String,
+    pub values: Value,
 }
 
 impl Act {
+    /// One of the view's actions, pressed on `node`.
+    pub fn action(action: &str, value: Value, node: &str) -> Act {
+        Act {
+            action: action.into(),
+            value,
+            node: node.into(),
+            values: Value::Null,
+        }
+    }
+
     /// What a view's logic hears: its `handler` heard `value` from `node`.
     pub fn event(node: &str, handler: &str, value: Value) -> Act {
-        Act {
-            action: "event".into(),
-            value: json!({"node": node, "handler": handler, "value": value}),
-        }
+        Act::action(
+            "event",
+            json!({"node": node, "handler": handler, "value": value}),
+            "",
+        )
     }
 
     /// A filter control's pick: the data `filter` (`name.field`) by `value`, null when
     /// it's cleared.
     pub fn filter(filter: &str, value: Value) -> Act {
-        Act {
-            action: "filter".into(),
-            value: json!({"filter": filter, "value": value}),
-        }
+        Act::action("filter", json!({"filter": filter, "value": value}), "")
     }
 
     /// A sortable column clicked: table `table` by `field`.
     pub fn sort(table: &str, field: &str) -> Act {
-        Act {
-            action: "sort".into(),
-            value: json!({"table": table, "field": field}),
-        }
+        Act::action("sort", json!({"table": table, "field": field}), "")
     }
 }
 
@@ -1391,6 +1400,29 @@ impl Draw {
         else {
             return div().into_any_element();
         };
+        // Locked, as an answered view has it: what was sent, as words.
+        if n.disabled {
+            let p = self.t.p;
+            let empty = value.trim().is_empty();
+            let d = self
+                .start(&l)
+                .flex()
+                .items_center()
+                .min_h(px(28.0 * self.scale))
+                .cursor_default()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(empty, |d| d.text_color(p.ink_3))
+                        .child(if empty {
+                            placeholder.clone()
+                        } else {
+                            value.clone()
+                        }),
+                );
+            return self.done(d, n, l);
+        }
         // A search field that filters shows its pick here, whatever the tree says.
         let picked = self.pick_of(n);
         let value = picked.as_deref().unwrap_or(value);
@@ -2095,10 +2127,9 @@ impl Draw {
             label
         };
         let act = match &n.press {
-            Some(Press::Action { action, value, .. }) => Some(Act {
-                action: action.clone(),
-                value: value.clone(),
-            }),
+            Some(Press::Action { action, value, .. }) => {
+                Some(Act::action(action, value.clone(), &n.id))
+            }
             _ => None,
         };
         let (no, yes) = (self.ui.clone(), self.ui.clone());
@@ -2163,9 +2194,15 @@ impl Draw {
         let picked = self.pick_of(n);
         let value = picked.as_deref().unwrap_or(value);
         self.follow(&n.id, value, false, cx);
-        let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
-        let now = now.as_str().unwrap_or_default().to_string();
-        let menu_open = self.ui.read(cx).menus.contains(&n.id);
+        let locked = n.disabled;
+        // Locked, it shows what was sent, as the tree has it.
+        let now = if locked {
+            value.to_string()
+        } else {
+            let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
+            now.as_str().unwrap_or_default().to_string()
+        };
+        let menu_open = !locked && self.ui.read(cx).menus.contains(&n.id);
         let pick = |v: &str, i: usize| {
             let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.to_string());
             // Its logic hears the option's own value, a number where it's one.
@@ -2203,12 +2240,14 @@ impl Draw {
                 .w_full();
             for (i, (v, label)) in options.iter().enumerate() {
                 let on = *v == now;
-                row = row.child(
-                    crate::app::segment(p, format!("{}-{}-o{i}", self.key, n.id), label, on)
-                        .flex_1()
-                        .justify_center()
-                        .on_click(pick(v, i)),
-                );
+                let seg = crate::app::segment(p, format!("{}-{}-o{i}", self.key, n.id), label, on)
+                    .flex_1()
+                    .justify_center();
+                row = row.child(if locked {
+                    seg.cursor_default().when(!on, |s| s.opacity(0.55))
+                } else {
+                    seg.on_click(pick(v, i))
+                });
             }
             return row;
         }
@@ -2218,20 +2257,23 @@ impl Draw {
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| now.clone());
         let (ui, id) = (self.ui.clone(), n.id.clone());
-        let mut col = d.flex().flex_col().gap(px(4.0)).child(
-            div()
-                .id(ElementId::Name(format!("{}-{}-m", self.key, n.id).into()))
-                .flex()
-                .items_center()
-                .justify_between()
-                .h(px(34.0 * self.scale))
-                .px(px(12.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.line_strong)
-                .bg(p.bg)
-                .cursor_pointer()
-                .child(shown)
+        let menu = div()
+            .id(ElementId::Name(format!("{}-{}-m", self.key, n.id).into()))
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(34.0 * self.scale))
+            .px(px(12.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(p.line_strong)
+            .bg(p.bg)
+            .child(shown);
+        // Locked, it shows what was picked, with no menu to open.
+        let menu = if locked {
+            menu.cursor_default()
+        } else {
+            menu.cursor_pointer()
                 .child(
                     div().text_color(p.ink_3).child(
                         gpui_kit::component::Icon::new(if menu_open {
@@ -2250,8 +2292,9 @@ impl Draw {
                         }
                         cx.notify();
                     });
-                }),
-        );
+                })
+        };
+        let mut col = d.flex().flex_col().gap(px(4.0)).child(menu);
         if menu_open {
             let mut list = div()
                 .flex()
@@ -2296,18 +2339,26 @@ impl Draw {
     ) -> Div {
         let p = self.t.p;
         self.follow(&n.id, if value { "true" } else { "false" }, false, cx);
-        let on = self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true);
+        // Locked, it shows what was sent, as the tree has it.
+        let on = if n.disabled {
+            value
+        } else {
+            self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true)
+        };
         let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
-        // The app's own switch, as settings has it.
-        let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on).on_click(
-            move |_, _, cx| {
+        // The app's own switch, as settings has it; locked, it only shows.
+        let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on);
+        let knob = if n.disabled {
+            knob.cursor_default()
+        } else {
+            knob.on_click(move |_, _, cx| {
                 Draw::set_value(&ui, &id, Value::Bool(!on), cx);
                 if let Some(h) = &heard {
                     Draw::sent(&ui, &id, (!on).to_string(), cx);
                     Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
                 }
-            },
-        );
+            })
+        };
         d.flex()
             .flex_row()
             .items_center()
@@ -2653,27 +2704,24 @@ impl Draw {
                         cx.notify();
                     });
                 }
-                Press::Action { action, value, .. } => on_act(
-                    Act {
-                        action: action.clone(),
-                        value: value.clone(),
-                    },
-                    cx,
-                ),
+                Press::Action { action, value, .. } => {
+                    on_act(Act::action(action, value.clone(), &id), cx)
+                }
                 Press::Handler(h) => on_act(Act::event(&id, h, Value::Null), cx),
                 Press::Submit => {
                     let Some(form) = &form else {
                         return;
                     };
                     let values = form_values(form, &ui, cx);
+                    let by_name = Value::Object(values.iter().cloned().collect());
                     let act = match &form.press {
                         Press::Action { action, .. } if action == "reply" => Act {
-                            action: action.clone(),
-                            value: Value::String(reply_lines(&values)),
+                            values: by_name,
+                            ..Act::action(action, Value::String(reply_lines(&values)), &form.node)
                         },
                         Press::Action { action, .. } => Act {
-                            action: action.clone(),
-                            value: Value::Object(values.into_iter().collect()),
+                            values: by_name.clone(),
+                            ..Act::action(action, by_name, &form.node)
                         },
                         Press::Handler(h) => {
                             Act::event(&form.node, h, Value::Object(values.into_iter().collect()))

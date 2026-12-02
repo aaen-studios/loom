@@ -28,6 +28,10 @@ enum WeftPace {
 struct WAct: Equatable, Sendable {
     var action: String
     var value: JSON
+    /// The node pressed, or the form sent, and a form's values by field name, for the
+    /// view to keep as its answer (PLAN.md, "An answer stays on its card").
+    var node = ""
+    var values: JSON = .null
 
     /// What a view's logic hears: its `handler` heard `value` from `node`.
     static func event(_ node: String, _ handler: String, _ value: JSON) -> WAct {

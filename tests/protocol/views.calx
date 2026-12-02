@@ -13,7 +13,7 @@ import std.fs
 import std.image.{Color, Image, Kind}
 import std.json.{Json}
 import std.process.{exit}
-import shared.obj.{Obj, at, int_at, str_at}
+import shared.obj.{Obj, at, int_at, merge, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check, fetch, loom, upload}
 
@@ -60,6 +60,25 @@ fn img_in(j: Json) -> Json {
         _ => {},
     }
     return Json.Null
+}
+
+// The ids of the nodes in a view's tree that reply (`what` "reply") or that
+// are forms ("form").
+fn ids_of(j: Json, what: str, out: mut List<String>) {
+    match j.copy() {
+        Json.Object(m) => {
+            let reply = str_at(at(j.copy(), "press"), "action") == some(String("reply"))
+            let form = at(j.copy(), "form") != Json.Null
+            if str_at(j.copy(), "t") != none and ((what == "reply" and reply) or (what == "form" and form)) { out.push(str_at(j.copy(), "id") ?? String()) }
+            for (k, v) in m {
+                if k != "s" and k != "runs" and k != "ops" { ids_of(v.copy(), what, mut out) }
+            }
+        },
+        Json.Array(list) => {
+            for v in list { ids_of(v.copy(), what, mut out) }
+        },
+        _ => {},
+    }
 }
 
 fn see(passed: bool, what: str, said: String) ! Error {
@@ -170,6 +189,62 @@ fn run(i: Instance) ! Error {
     let file = str_at(img.copy(), "file") ?? String()
     let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
     try see(file.len() == 64 and str_at(img.copy(), "url") == none and int_at(img.copy(), "iw") == some(40) and got == 200 and body == blue, "a data: picture goes out as the person's file", "{img}")
+
+    // An answer stays in its view (PLAN.md, "An answer stays on its card"): a
+    // button that replies goes as the person's message, which the apps don't
+    // draw, and the view keeps it, locked: the button with a check, the rest quiet.
+    let pick = #"<view id="pick"><row><button action="reply" value="/context">Fjellro</button><button action="reply" value="Book Bordalen">Bordalen</button></row></view>"#
+    let offered = try say(mut app, chat.copy(), "m_12", "/mcp show_view {Obj.new().s("source", String(pick)).done()}")
+    let offered_id = str_at(offered.copy(), "id") ?? String()
+    var buttons = List<String>()
+    ids_of(at(views_in(offered)[0].copy(), "tree"), "reply", mut buttons)
+    try check(buttons.len() == 2, "a view's buttons that reply are in its tree")
+    let answer = Obj.new().s("message", offered_id.copy()).s("view", String("pick")).s("node", buttons[0].copy()).done()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_12a")).s("conversation", chat.copy()).s("text", String("/context")).j("answer", answer.copy()).done())
+    var locked = Json.Null
+    while locked == Json.Null {
+        for v in views_in(at(try app.until("event", "message.updated"), "message")) {
+            if str_at(v.copy(), "id") == some(String("pick")) and at(v.copy(), "answered") != Json.Null { locked = v.copy() }
+        }
+    }
+    var still = List<String>()
+    ids_of(at(locked.copy(), "tree"), "reply", mut still)
+    try see(str_at(at(locked.copy(), "answered"), "node") == some(buttons[0].copy()) and still.len() == 0 and "{at(locked.copy(), "tree")}".contains("\"Sent\"") and int_at(locked, "rev") == some(1), "the view keeps the answer, locked, one rev on", "{still}")
+    var said = Json.Null
+    while said == Json.Null {
+        let m = at(try app.until("event", "message.created"), "message")
+        if str_at(m.copy(), "role") == some(String("person")) { said = m }
+    }
+    try see(str_at(at(said.copy(), "answer"), "view") == some(String("pick")) and str_at(at(said.copy(), "answer"), "how") == some(String("view")), "and the person's message keeps what it answers", "{said}")
+    let heard = reply_text(try reply_in(mut app, chat.copy()))
+    try see(heard.contains("[loom: This message is your person's answer from your view pick, which shows it in the chat, locked"), "the agent hears it answers its view", heard)
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_12b")).s("conversation", chat.copy()).s("text", String("Book Bordalen")).j("answer", merge(answer, Obj.new().s("node", buttons[1].copy()).done())).done())
+    let twice = try app.until("error", "")
+    try see(str_at(twice.copy(), "code") == some(String("bad_answer")) and str_at(twice.copy(), "message") == some(String("That view was answered already.")), "a view answers once", "{twice}")
+
+    // A form sent to the agent is the view's answer too, and shows it locked.
+    let sendable = #"<view id="ship" actions="agent"><form action="agent"><toggle name="Ship">Ship it</toggle><button type="submit">Send</button></form></view>"#
+    let asked = try say(mut app, chat.copy(), "m_13", "/mcp show_view {Obj.new().s("source", String(sendable)).done()}")
+    var forms = List<String>()
+    ids_of(at(views_in(asked.copy())[0].copy(), "tree"), "form", mut forms)
+    let pressed_at = app.frames.len()
+    let acted = try app.cmd("q_13", "view.action", Obj.new().s("message", str_at(asked, "id") ?? String()).s("view", String("ship")).s("action", String("agent")).j("value", Obj.new().b("Ship", true).done()).s("node", forms[0].copy()).done())
+    try see(at(acted, "value") != Json.Null, "view.action sends a form to the agent", "{acted}")
+    // Pictures of the views before may come first.
+    var sent_form = Json.Null
+    while sent_form == Json.Null {
+        for v in views_in(at(try app.until("event", "message.updated"), "message")) {
+            if str_at(v.copy(), "id") == some(String("ship")) and at(v.copy(), "answered") != Json.Null { sent_form = v.copy() }
+        }
+    }
+    try see("{at(at(sent_form.copy(), "answered"), "values")}" == #"{"Ship":true}"# and "{at(sent_form.copy(), "tree")}".contains("\"disabled\":true"), "and the view keeps what it sent, its fields locked", "{sent_form}")
+    // The agent, woken, answers; its reply may have come while the view changed.
+    var woke = false
+    for k in pressed_at..app.frames.len() {
+        let f = app.frames[k].copy()
+        if str_at(f.copy(), "kind") == some(String("message.created")) and str_at(at(f, "message"), "role") == some(String("agent")) { woke = true }
+    }
+    if not woke { _ = try reply_in(mut app, chat.copy()) }
 
     let broken = reply_text(try say(mut app, chat.copy(), "m_4", "/mcp show_view {Obj.new().s("source", String("<view><text class=\"text-huge\">Hi</text></view>")).done()}"))
     try see(broken.starts_with("show_view failed: The view wasn't shown.") and broken.contains("text-huge"), "a view that doesn't build is refused, saying what's wrong", broken)

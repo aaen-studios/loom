@@ -67,11 +67,14 @@ extension Model {
 
     /// A press in the view `view` of reply `message` that goes to the instance: one of
     /// its actions, which wakes its agent, runs a routine or changes rows, or what its
-    /// logic heard. A reply goes as the person's message. Open and copy are the app's.
+    /// logic heard. A reply goes as the person's answer, which the view keeps, locked
+    /// (PLAN.md, "An answer stays on its card"). Open and copy are the app's.
     func viewAct(message: String, view: String, _ a: WAct) -> JSON? {
         switch a.action {
         case "reply":
-            return choose(plain(a.value))
+            var about: [String: JSON] = ["message": JSON(message), "view": JSON(view), "node": JSON(a.node)]
+            if !a.values.isNull { about["values"] = a.values }
+            return choose(plain(a.value), about: .object(about))
         case "open", "copy":
             return nil
         case "filter", "sort":
@@ -80,8 +83,11 @@ extension Model {
             let args: JSON = ["message": JSON(message), "view": JSON(view), "node": a.value["node"], "handler": a.value["handler"], "value": a.value["value"]]
             return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.event", "args": args]
         default:
-            let args: JSON = ["message": JSON(message), "view": JSON(view), "action": JSON(a.action), "value": a.value]
-            return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.action", "args": args]
+            // The node pressed: a form sent to the agent is the view's answer, which it
+            // keeps, locked.
+            var args: [String: JSON] = ["message": JSON(message), "view": JSON(view), "action": JSON(a.action), "value": a.value]
+            if !a.node.isEmpty { args["node"] = JSON(a.node) }
+            return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.action", "args": .object(args)]
         }
     }
 
