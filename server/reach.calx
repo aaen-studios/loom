@@ -1,0 +1,205 @@
+module server.reach
+
+// Where loom reaches an MCP server from, and where the person's browser does
+// (PLAN.md, "Signing in to MCP servers"). Loom tries a server from the
+// machine it runs on, in its container when that's Docker, while the person
+// signs in to it in their browser, on their own device. So an address only
+// loom's machine reaches, such as its loopback or a Docker network's, works
+// for loom and hangs in the browser, and one loom can't reach from its
+// container fails with no more than "timed out" unless loom says where it runs
+// and what usually stands in the way.
+import std.http.{Header, get}
+import std.net.{Ip}
+import std.url.{Url}
+import server.update
+import server.update.{Host}
+
+// What usually keeps a service on loom's host from its container.
+const DOCKER_CAUSES: str = "Loom runs in Docker, where the usual causes are a service that listens only on its host's localhost (127.0.0.1), which the container can't reach, and the host's firewall keeping the container from the host's own addresses, such as its tailnet IP: have the service listen where the container reaches it, or let the Docker network through the firewall, or run loom on the host's network."
+
+// Whether this instance runs in a container: LOOM_SERVICE=docker, or the
+// files Docker and Podman leave in one.
+pub fn in_docker() -> bool {
+    return match update.host(false) {
+        Host.Docker => true,
+        _ => false,
+    }
+}
+
+// The host of `address`, lowercased, without an IPv6 address's brackets, or "".
+pub fn host_of(address: String) -> String {
+    return match Url.parse(address) {
+        ok(u) => u.host.copy() ?? String(),
+        err(_) => String(),
+    }
+}
+
+// `address` as loom names it to people: its host, and its port when it has one.
+pub fn shown(address: String) -> String {
+    let u = match Url.parse(address.copy()) {
+        ok(p) => p,
+        err(_) => return address.copy(),
+    }
+    let host = u.host.copy() ?? String()
+    if host.len() == 0 { return address.copy() }
+    let h = if host.contains(":") { "[{host}]" } else { host }
+    return if let p = u.port { "{h}:{p}" } else { h }
+}
+
+// `address`'s origin, `https://host` with its port only where it isn't the
+// scheme's own, so two ways of writing one origin are the same; "" for one
+// that isn't an address.
+pub fn origin_of(address: String) -> String {
+    let u = match Url.parse(address) {
+        ok(p) => p,
+        err(_) => return String(),
+    }
+    let host = u.host.copy() ?? String()
+    if host.len() == 0 { return String() }
+    let h = if host.contains(":") { "[{host}]" } else { host }
+    let plain = (u.scheme == "https" and u.port == some(443)) or (u.scheme == "http" and u.port == some(80))
+    if let p = u.port {
+        if not plain { return "{u.scheme}://{h}:{p}" }
+    }
+    return "{u.scheme}://{h}"
+}
+
+fn loopback(host: String) -> bool {
+    if host == "localhost" or host.ends_with(".localhost") { return true }
+    let ip = Ip.parse(host) else return false
+    return ip.is_loopback()
+}
+
+// What `address`'s host is when only loom's own machine reaches it, as words
+// that follow it ("is on the Docker network loom runs in"), or none for one
+// other devices may reach too. A loopback address or name is loom's machine,
+// or in Docker its container; 0.0.0.0 is no machine; a link-local address
+// is only on loom's own network link; and in Docker an address in
+// 172.16.0.0/12, where Docker puts its networks, or Docker's name for the
+// host, is how the container reaches its host.
+pub fn private_to_loom(address: String, docker: bool) -> String? {
+    let host = host_of(address)
+    if host.len() == 0 { return none }
+    if loopback(host.copy()) { return some(String(if docker { "is loom's own container" } else { "is loom's own machine" })) }
+    if docker and (host == "host.docker.internal" or host == "gateway.docker.internal" or host == "host.containers.internal") { return some(String("is Docker's name for the machine loom's container runs on, which only the container knows")) }
+    let ip = Ip.parse(host) else return none
+    if ip.is_link_local() { return some(String("is a link-local address, which only loom's own network reaches")) }
+    if let Ip.V4(b) = ip {
+        if b[0] == 0 { return some(String("isn't an address another device can reach")) }
+        if docker and b[0] == 172 and b[1] >= 16 and b[1] <= 31 { return some(String("is on the Docker network loom runs in, which only loom's machine reaches")) }
+    }
+    return none
+}
+
+// What a spool card or Spools says while it waits for the person to sign in
+// to a server whose sign-in page is at `address`, on an instance on a
+// server, where their browser is on another device: that the page likely
+// won't open there, and what to do; "" for an address their device may reach.
+pub fn browser_warning(address: String, docker: bool) -> String {
+    let what = private_to_loom(address.copy(), docker) else return String()
+    return "{shown(address)} {what}, so the sign-in page likely won't open on your device. Connect it by an address both reach, such as its Tailscale HTTPS one."
+}
+
+// What an agent that proposes a server at `address` is told on an instance on
+// a server, where its person's browser is on another device; "" for an
+// address their device may reach.
+pub fn agent_warning(address: String, docker: bool) -> String {
+    let what = private_to_loom(address.copy(), docker) else return String()
+    let from_docker = if docker { " Loom runs in Docker, so that address must be reachable from its container too: the host's firewall often keeps the container from the host's tailnet IP, which it can let the Docker network through to, or loom can run on the host's network." } else { "" }
+    return " Careful: {shown(address)} {what}. Your person signs in in their browser, on their own device, which likely can't reach it, so the sign-in page would hang there. Unless their browser is on loom's machine, call spool_connect again with an address both loom and their browser reach, such as the https://HOST.TAILNET.ts.net one `tailscale serve` gives it.{from_docker}"
+}
+
+// Whether `said` is one of unreached's: a reason that stands on its own,
+// naming the address.
+pub fn is_unreached(said: String) -> bool {
+    return said.starts_with("Loom can't reach ") or said.starts_with("Loom can't find ") or said.starts_with("Loom can't talk to ")
+}
+
+// What to tell the person, in plain words, of `error`, std.http's reason a
+// request to `address` got no answer (std/http.md, Errors): that loom can't
+// reach it from where it runs, and why, with Docker's usual causes where
+// loom runs in Docker. None for any other error, such as an answer that
+// isn't what loom wanted, which says enough itself.
+pub fn unreached(address: String, error: String, docker: bool) -> String? {
+    let at = shown(address.copy())
+    let host = host_of(address)
+    let timed_out = error == "timed out"
+    let refused = error.starts_with("can't connect")
+    var o = String()
+    if timed_out {
+        o = "Loom can't reach {at} from where it runs: nothing answered there in time."
+    } else if refused {
+        o = "Loom can't reach {at} from where it runs: nothing answered at that address and port."
+    } else if error.starts_with("can't find the host") {
+        o = "Loom can't find {host} from where it runs: no name server it asks knows it."
+        if docker and host.ends_with(".ts.net") { o = "{o} Its container looks names up through Docker, which may not know your tailnet's." }
+        return some(o)
+    } else if error.starts_with("the TLS handshake failed") {
+        return some("Loom can't talk to {at} from where it runs: the TLS handshake failed, so it isn't HTTPS at that port, or its certificate isn't one loom's machine trusts.")
+    } else if error.starts_with("the response ended early") {
+        return some("Loom can't talk to {at} from where it runs: something answered there, but not in HTTP.")
+    } else {
+        return none
+    }
+    if docker and loopback(host.copy()) { return some("{o} In Docker, {host} is loom's own container, not the machine it runs on.") }
+    if docker { return some("{o} {DOCKER_CAUSES}") }
+    return some(o)
+}
+
+// What to say of a server that answers at `used` but says it's `named` (its
+// metadata's resource or issuer): it signs in only under the address it
+// names, which loom and the person's browser must both reach (T3 Code builds
+// its own from the address it's reached on).
+pub fn same_address(used: String, named: String, docker: bool) -> String {
+    let there = origin_of(named.copy())
+    let from_docker = if docker { " From loom's Docker container, that can mean letting it reach the host's tailnet address through the host's firewall, or running loom on the host's network." } else { "" }
+    return "It answers at {used} but says it's {named}, and signs in only there. Loom and your browser must reach it by the same address: connect it at {if there.len() > 0 { there } else { named.copy() }} instead, and make sure loom reaches that too.{from_docker}"
+}
+
+@test
+fn knows_an_address_only_loom_reaches() {
+    assert(private_to_loom(String("http://127.0.0.1:3773"), false) == some(String("is loom's own machine")))
+    assert(private_to_loom(String("http://localhost:3773"), true) == some(String("is loom's own container")))
+    assert(private_to_loom(String("http://[::1]:3773"), false) != none)
+    assert(private_to_loom(String("http://172.19.0.1:3773"), true) == some(String("is on the Docker network loom runs in, which only loom's machine reaches")))
+    assert(private_to_loom(String("http://host.docker.internal:3773"), true) != none)
+    assert(private_to_loom(String("http://169.254.10.1"), false) != none and private_to_loom(String("http://0.0.0.0:3773"), false) != none)
+    // A LAN's 172.16/12 is only Docker's when loom runs in Docker.
+    assert(private_to_loom(String("http://172.19.0.1:3773"), false) == none and private_to_loom(String("http://host.docker.internal"), false) == none)
+    assert(private_to_loom(String("https://vps.tail1.ts.net:8444"), true) == none and private_to_loom(String("http://192.168.1.20:3773"), true) == none and private_to_loom(String("http://100.64.0.3"), true) == none)
+    assert(browser_warning(String("http://172.19.0.1:3773/mcp"), true) == "172.19.0.1:3773 is on the Docker network loom runs in, which only loom's machine reaches, so the sign-in page likely won't open on your device. Connect it by an address both reach, such as its Tailscale HTTPS one.")
+    assert(browser_warning(String("https://vps.tail1.ts.net/mcp"), true).len() == 0 and agent_warning(String("https://vps.tail1.ts.net/mcp"), true).len() == 0)
+    assert(agent_warning(String("http://127.0.0.1:3773/mcp"), false).starts_with(" Careful: 127.0.0.1:3773 is loom's own machine. Your person signs in"))
+}
+
+@test
+fn says_why_loom_cant_reach_it() {
+    assert(unreached(String("https://vps.tail1.ts.net/mcp"), String("timed out"), false) == some(String("Loom can't reach vps.tail1.ts.net from where it runs: nothing answered there in time.")))
+    let docker = unreached(String("https://vps.tail1.ts.net/mcp"), String("timed out"), true) ?? String()
+    assert(docker.starts_with("Loom can't reach vps.tail1.ts.net from where it runs: nothing answered there in time. Loom runs in Docker,") and docker.contains("localhost") and docker.contains("firewall"))
+    assert(unreached(String("http://127.0.0.1:3773/mcp"), String("can't connect: nothing answered at the host and port"), true) == some(String("Loom can't reach 127.0.0.1:3773 from where it runs: nothing answered at that address and port. In Docker, 127.0.0.1 is loom's own container, not the machine it runs on.")))
+    assert((unreached(String("https://pc.tail1.ts.net"), String("can't find the host"), true) ?? String()).contains("Docker"))
+    assert((unreached(String("https://pc.example"), String("the TLS handshake failed"), false) ?? String()).starts_with("Loom can't talk to pc.example from where it runs: the TLS handshake failed"))
+    assert(unreached(String("https://pc.example"), String("t3 answered 500: upstream timed out"), false) == none)
+    assert(is_unreached(unreached(String("https://pc.example"), String("timed out"), false) ?? String()) and not is_unreached(String("t3 answered 401")))
+}
+
+// The texts unreached knows are the ones std.http gives here: a port nothing
+// listens on is refused, and a host no name server knows isn't found.
+@test
+fn knows_what_std_http_says() {
+    var req = get(String("http://127.0.0.1:9/x"), List<Header>(), 5000, 1024)
+    let said = match req.wait() {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(said.len() == 0 or unreached(String("http://127.0.0.1:9"), said, false) != none)
+}
+
+@test
+fn says_what_to_connect_it_at() {
+    assert(origin_of(String("https://vps.tail1.ts.net:443/mcp")) == "https://vps.tail1.ts.net" and origin_of(String("http://172.19.0.1:3773/mcp")) == "http://172.19.0.1:3773" and origin_of(String("nope")) == "")
+    assert(shown(String("http://[::1]:3773/mcp")) == "[::1]:3773" and shown(String("https://vps.tail1.ts.net/mcp")) == "vps.tail1.ts.net")
+    assert(same_address(String("http://172.19.0.1:3773/mcp"), String("https://vps.tail1.ts.net/mcp"), false) == "It answers at http://172.19.0.1:3773/mcp but says it's https://vps.tail1.ts.net/mcp, and signs in only there. Loom and your browser must reach it by the same address: connect it at https://vps.tail1.ts.net instead, and make sure loom reaches that too.")
+    assert(same_address(String("http://172.19.0.1:3773"), String("https://vps.tail1.ts.net"), true).contains("Docker"))
+}

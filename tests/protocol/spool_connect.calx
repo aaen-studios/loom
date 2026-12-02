@@ -149,11 +149,20 @@ fn run(i: Instance, fake: String) ! Error {
 
     // --- What's refused ---
     let unknown = reply_text(try say(mut app, chat.copy(), "m_1", ask("nope", Json.Null, "", List<String>())))
-    try check(unknown.contains("spool_connect failed: There's no nope in Spools"), "an entry that isn't in Spools is refused")
+    try check(unknown.contains("spool_connect failed: There's no nope in Spools. Name an entry by its id: acta, t3, "), "an entry that isn't in Spools is refused, with the ids there are")
     let bad_field = reply_text(try say(mut app, chat.copy(), "m_2", ask("t3", address_is(String("ftp://x")), "", List<String>())))
-    try check(bad_field.contains("spool_connect failed: Address is an address"), "a field that isn't right is refused, saying why")
+    try check(bad_field.contains("spool_connect failed: Address is an address") and bad_field.contains("T3 Code's fields, by key: address (Address)."), "a field that isn't right is refused, saying why and the entry's field keys")
+    let stray = reply_text(try say(mut app, chat.copy(), "m_2b", ask("t3", Obj.new().s("url", "{fake}/").done(), "", List<String>())))
+    try check(stray.contains("spool_connect failed: T3 Code has no field url. T3 Code's fields, by key: address (Address)."), "a field the entry doesn't have is refused, with the keys it takes")
     let no_agent = reply_text(try say(mut app, chat.copy(), "m_3", ask("t3", address_is("{fake}/"), "", [String("Nobody")])))
     try check(no_agent.contains("spool_connect failed: Your person has no agent Nobody."), "an agent that isn't there is refused")
+
+    // --- An entry by its name, a field by its label ---
+    let named = try say(mut app, chat.copy(), "m_3b", ask("t3-code", Obj.new().s("Address", "{fake}/").done(), "t3-alias", List<String>()))
+    let named_card = spool_card(named.copy())
+    try check(reply_text(named.copy()).contains("connect T3 Code as t3-alias") and str_at(named_card.copy(), "entry") == some(String("t3")) and str_at(named_card, "address") == some("{fake}/mcp"), "t3-code is T3 Code, and Address is its address field")
+    // The test's instance is one on a server, and the fake is on its loopback.
+    try check(reply_text(named).contains("Careful: 127.0.0.1:{port_of(fake.copy())} is loom's own machine. Your person signs in in their browser, on their own device"), "an address only loom's machine reaches is pointed out to the agent")
 
     // --- T3 found on its own (PLAN.md, "T3 Code, found on its own") ---
     let looked = try say(mut app, chat.copy(), "m_0", ask("t3", Json.Null, "", List<String>()))
@@ -176,7 +185,8 @@ fn run(i: Instance, fake: String) ! Error {
     var mark = app.frames.len()
     let started = try app.cmd("q_6", "spool.connect", Obj.new().s("message", message.copy()).s("card", str_at(card.copy(), "id") ?? String()).done())
     try check(ok_of(started.copy()) and str_at(at(at(started, "value"), "connect"), "step") == some(String("adding")), "Sign in connects it as catalog.connect does")
-    _ = try card_in(mut app, mark, message.copy(), "sign_in")
+    let signing = try card_in(mut app, mark, message.copy(), "sign_in")
+    try check(str_at(signing, "said") == some("127.0.0.1:{port_of(fake.copy())} is loom's own machine, so the sign-in page likely won't open on your device. Connect it by an address both reach, such as its Tailscale HTTPS one."), "as the browser opens, the card says it likely can't reach an address only loom's machine reaches")
     let began = try app.cmd("q_7", "mcp.sign_in", Obj.new().s("name", String("t3-fake")).s("redirect", String(REDIRECT)).done())
     let link = try consent(str_at(at(began, "value"), "url") ?? String())
     mark = app.frames.len()
@@ -202,10 +212,65 @@ fn run(i: Instance, fake: String) ! Error {
     mark = app.frames.len()
     _ = try app.cmd("q_11", "spool.connect", Obj.new().s("message", down_id.copy()).s("card", str_at(down_card, "id") ?? String()).done())
     let failed = try card_in(mut app, mark, down_id, "failed")
-    try check((str_at(failed, "said") ?? String()).len() > 0, "one whose address doesn't answer fails, saying why, for Try again")
+    let unreached = String("Loom can't reach 127.0.0.1:9 from where it runs: nothing answered at that address and port.")
+    try check((str_at(failed, "said") ?? String()).starts_with(unreached.copy()), "one whose address doesn't answer fails, saying in plain words that loom can't reach it from where it runs, for Try again")
     let told = reply_text(try reply_in(mut app, mark, chat))
-    try check(told.contains("Connecting T3 Code as t3-down failed:"), "and the agent is woken to hear it")
+    try check(told.contains("Connecting T3 Code as t3-down failed: {unreached}"), "and the agent is woken to hear why")
+
+    // --- In Code Mode, its tools come into the session that asked ---
+    let coder = str_at(at(at(try app.cmd("q_12", "agent.create", Obj.new().s("name", String("Coder")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("permission", String("auto")).b("code_mode", true).done()), "value"), "agent"), "id") ?? String()
+    let code_chat = str_at(at(try app.cmd("q_13", "conversation.create", Obj.new().s("agent", coder).done()), "value"), "conversation") ?? String()
+    mark = app.frames.len()
+    let search = String(#"/mcpkeep search_tools {"query":"whoami"}"#)
+    // It searches, asks, waits while its person signs in, and searches again, all in one turn.
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_8")).s("conversation", code_chat.copy()).s("text", "{search}\n{ask("t3", address_is("{fake}/"), "t3-coder", List<String>())}\n/sleep 30000\n{search}").done())
+    let (code_message, code_card) = try live_card(mut app, mark)
+    _ = try app.cmd("q_14", "spool.connect", Obj.new().s("message", code_message.copy()).s("card", str_at(code_card, "id") ?? String()).done())
+    _ = try live_state(mut app, mark, code_message.copy(), "sign_in")
+    let code_began = try app.cmd("q_15", "mcp.sign_in", Obj.new().s("name", String("t3-coder")).s("redirect", String(REDIRECT)).done())
+    _ = try app.cmd("q_16", "mcp.signed_in", Obj.new().s("query", query_of(try consent(str_at(at(code_began, "value"), "url") ?? String()))).done())
+    _ = try live_state(mut app, mark, code_message.copy(), "connected")
+    let code_reply = reply_text(try reply_in(mut app, mark, code_chat.copy()))
+    let asked_at = code_reply.find("spool_connect:") ?? 0
+    let again_at = code_reply.find_last("search_tools:") ?? 0
+    try check(code_reply.contains("Once it's connected, its tools are yours in this session: search_tools finds them, under mcp.t3_coder."), "the agent hears its tools come into this session")
+    try check(not code_reply[..asked_at].contains("mcp.t3_coder.whoami(") and again_at > asked_at and code_reply[again_at..].contains("mcp.t3_coder.whoami("), "once its person has signed in, the same session's next search finds its tools, without a new session")
     app.close()
+}
+
+// The port of an address such as http://127.0.0.1:4000.
+fn port_of(address: String) -> String {
+    let colon = address.find_last(":") ?? 0
+    return address[colon + 1..].trim_suffix("/").copy()
+}
+
+// The first spool card put in a reply while it's being written, from the
+// frames from `mark` on or those still to come: its message and the card.
+fn live_card(app: mut Session, mark: usize) -> (String, Json) ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            let c = at(f.copy(), "card")
+            if str_at(f.copy(), "t") == some(String("card")) and str_at(c.copy(), "type") == some(String("spool_connect")) { return (str_at(f, "message") ?? String(), c) }
+        }
+        _ = try app.until("card", "", 120000)
+    }
+}
+
+// The spool card in the reply `message` being written, once it's in `state`.
+fn live_state(app: mut Session, mark: usize, message: String, state: str) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            let c = at(f.copy(), "card")
+            if str_at(f.copy(), "t") == some(String("card")) and str_at(f, "message") == some(message.copy()) and str_at(c.copy(), "state") == some(String(state)) { return c }
+        }
+        _ = try app.until("card", "", 120000)
+    }
 }
 
 fn start_fake() -> (Child, String) ! Error {

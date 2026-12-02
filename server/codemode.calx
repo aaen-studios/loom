@@ -509,6 +509,22 @@ pub fn missing(tools: List<Tool>, path: String) -> String {
     return "There's no tool {path}. search_tools finds them by what they do."
 }
 
+// Which of `servers` the tool at `path` is under (`mcp.t3.list_threads` is
+// t3's), or none.
+pub fn server_of_path(path: String, servers: List<String>) -> String? {
+    for name in servers {
+        if name.len() > 0 and path.starts_with("{space_of(name.copy())}.") { return some(name.copy()) }
+    }
+    return none
+}
+
+// The server a line of what didn't start is about: `t3 didn't start: …` or
+// `t3: …` is t3's.
+pub fn trouble_server(line: String) -> String {
+    let first = line.split(" ")[0].copy()
+    return first.split(":")[0].copy()
+}
+
 // How many single-character changes turn `a` into `b`.
 fn distance(a: String, b: String) -> usize {
     let x = runes_of(a)
@@ -1131,6 +1147,18 @@ fn a_tool_that_isnt_one_says_what_to_do_instead() {
     assert(missing(all.copy(), String("mcp.t3.t3_thread_send")).contains("Did you mean mcp.t3_vps.t3_thread_send?"))
     assert(missing(all.copy(), String("mcp.github.create_issue")) == "There's no MCP server github here. The ones you have: t3_vps.")
     assert(missing(all, String("loom.paint")) == "There's no tool loom.paint. search_tools finds them by what they do.")
+}
+
+@test
+fn knows_whose_tool_a_call_is() {
+    // A server that waits for a sign-in, or didn't start, has no tools in the
+    // session, but a call to one is still its (LOO-562).
+    let servers: List<String> = [String("t3"), String("t3-vps")]
+    assert(server_of_path(String("mcp.t3.t3_thread_send"), servers.copy()) == some(String("t3")))
+    assert(server_of_path(String("mcp.t3_vps.t3_thread_send"), servers.copy()) == some(String("t3-vps")))
+    assert(server_of_path(String("mcp.t3x.go"), servers) == none)
+    assert(trouble_server(String("t3 didn't start: Loom can't reach vps.tail1.ts.net from where it runs")) == "t3")
+    assert(trouble_server(String("acta: it answered 500")) == "acta")
 }
 
 @test
