@@ -1,0 +1,10 @@
+<view title="December">
+  <Calendar month="2026-12" today="2026-12-02" events={[
+    {"date": "2026-12-03", "time": "09:30", "title": "Dentist"},
+    {"date": "2026-12-05", "title": "Tag 0.6", "tone": "ok"},
+    {"date": "2026-12-11", "time": "19:00", "title": "Julebord", "tone": "plum"},
+    {"date": "2026-12-17", "time": "07:10", "title": "Flight to Oslo", "tone": "sky"},
+    {"date": "2026-12-24", "title": "Christmas Eve", "tone": "bad"},
+    {"date": "2026-12-31", "title": "New Year's Eve", "tone": "gold"}
+  ]} />
+</view>

@@ -39,13 +39,13 @@ pub struct Made {
 // The view `args` describes (`source`, and `data` and `state` where it has
 // them), as the block keeps it: with `id` (the source's own, else `fallback`)
 // and `rev`, how many times it changed.
-pub fn made(args: Json, fallback: String, rev: i64) -> Made {
+pub fn made(args: Json, fallback: String, rev: i64, saved: Json) -> Made {
     let source = str_at(args.copy(), "source") ?? String()
     if source.trim().len() == 0 { return Made { view: Json.Null, problems: [String("source is empty: give the view's Weft, a <view> and what's in it.")], warnings: List<String>() } }
     if source.len() > SOURCE_MOST { return Made { view: Json.Null, problems: ["source is {source.len()} bytes: {SOURCE_MOST} at most. Show less, or split it into views."], warnings: List<String>() } }
     let data = at(args.copy(), "data")
     let state = at(args.copy(), "state")
-    let b = build(source.copy(), Json.Null, data.copy())
+    let b = build(source.copy(), saved, data.copy())
     if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
     var id = str_at(b.view.copy(), "id") ?? String()
     if id.len() == 0 { id = fallback.copy() }
@@ -74,16 +74,24 @@ pub fn script_of(view: Json) -> (String, i64) {
     return (str_at(b.view.copy(), "script") ?? String(), int_at(b.view, "script_line") ?? 1)
 }
 
-// The components a view's script can draw by name: loom's templates and the
-// view's own.
-pub fn names_of(view: Json) -> List<String> {
-    return view_host.component_names([String(templates.SOURCE), str_at(view, "source") ?? String()])
+// The components a view's script can draw by name: loom's templates, the
+// person's saved ones (`saved`, each name's source) and the view's own.
+pub fn names_of(view: Json, saved: Json) -> List<String> {
+    var sources = List<String>()
+    sources.push(String(templates.SOURCE))
+    sources.push(str_at(view, "source") ?? String())
+    if let Json.Object(m) = saved {
+        for (_, src) in m {
+            if let s = src.as_str() { sources.push(s) }
+        }
+    }
+    return view_host.component_names(sources)
 }
 
 // The view `had`, with logic, as what its Worker drew (`elements`, what its
 // View() gave) and its `state` make it, checked as any view is; its rev stays.
-pub fn drawn(had: Json, elements: Json, state: Json) -> Made {
-    let b = build_drawn(str_at(had.copy(), "source") ?? String(), elements, Json.Null, at(had.copy(), "data"))
+pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
+    let b = build_drawn(str_at(had.copy(), "source") ?? String(), elements, saved, at(had.copy(), "data"))
     if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
     var o = Obj.new()
     if let Json.Object(m) = had.copy() { o.m = m.copy() }
@@ -124,7 +132,7 @@ pub fn stopped(view: Json, why: String) -> Json {
 // The view `had` with what `args` changes (update_view's `source`, `data`
 // and `state`), one rev on. Its data changes by name: what `data` names is
 // replaced, and the rest stays.
-pub fn changed(had: Json, args: Json) -> Made {
+pub fn changed(had: Json, args: Json, saved: Json) -> Made {
     let id = str_at(had.copy(), "id") ?? String()
     var given = Obj.new()
     given = given.s("source", str_at(args.copy(), "source") ?? str_at(had.copy(), "source") ?? String())
@@ -132,7 +140,7 @@ pub fn changed(had: Json, args: Json) -> Made {
     given = given.j("data", if data != Json.Null { merge(at(had.copy(), "data"), data) } else { at(had.copy(), "data") })
     let state = at(args.copy(), "state")
     given = given.j("state", if state != Json.Null { state } else { at(had.copy(), "state") })
-    return made(given.done(), id, (int_at(had, "rev") ?? 0) + 1)
+    return made(given.done(), id, (int_at(had, "rev") ?? 0) + 1, saved)
 }
 
 // --- Live data (docs/weft-spec.md, "Live data") ---
@@ -205,12 +213,12 @@ pub fn bound_row(row: Json, fields: Json) -> Json {
 // `had` with `data` (rows by name) in place of what it had by those names,
 // one rev on: drawn again from its source with them, or, with logic, given
 // to its Worker, which draws it. None when nothing changed.
-pub fn with_data(had: Json, data: Json) -> Made? {
+pub fn with_data(had: Json, data: Json, saved: Json) -> Made? {
     let now = merge(at(had.copy(), "data"), data)
     if now == at(had.copy(), "data") { return none }
     let rev = (int_at(had.copy(), "rev") ?? 0) + 1
     if is_logic(had.copy()) { return some(Made { view: merge(had, Obj.new().j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }) }
-    let b = build(str_at(had.copy(), "source") ?? String(), Json.Null, now.copy())
+    let b = build(str_at(had.copy(), "source") ?? String(), saved, now.copy())
     if b.problems.len() > 0 { return some(Made { view: Json.Null, problems: b.problems, warnings: b.warnings }) }
     // Its pictures stay, a little behind, until its own are taken.
     return some(Made { view: merge(had, Obj.new().j("tree", at(b.view, "tree")).j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() })
@@ -251,8 +259,8 @@ pub fn rows_change(value: Json) -> RowsChange ! Error {
 
 // The tree of `view` as one app sees it (view.filter): its kept data with
 // `filters` and `sorts` on it. Not kept, and no rev.
-pub fn seen(view: Json, filters: Json, sorts: Json) -> Made {
-    let b = build_seen(str_at(view.copy(), "source") ?? String(), Json.Null, at(view, "data"), filters, sorts)
+pub fn seen(view: Json, filters: Json, sorts: Json, saved: Json) -> Made {
+    let b = build_seen(str_at(view.copy(), "source") ?? String(), saved, at(view, "data"), filters, sorts)
     return Made { view: b.view, problems: b.problems, warnings: b.warnings }
 }
 
@@ -515,7 +523,7 @@ pub fn findings(said: Json) -> String {
     return out
 }
 
-fn problems_told(lead: str, problems: List<String>) -> String {
+pub fn problems_told(lead: str, problems: List<String>) -> String {
     var out = String(lead)
     var n: usize = 0
     for p in problems {
@@ -588,7 +596,7 @@ pub fn pressed(id: String, value: Json) -> String {
 
 @test
 fn makes_a_view() {
-    let m = made(Obj.new().s("source", String("<view title=\"Hi\" id=\"hi\"><text>Hello</text></view>")).done(), String("view_1"), 0)
+    let m = made(Obj.new().s("source", String("<view title=\"Hi\" id=\"hi\"><text>Hello</text></view>")).done(), String("view_1"), 0, Json.Null)
     assert(m.problems.len() == 0)
     assert(str_at(m.view.copy(), "id") == some(String("hi")) and str_at(m.view.copy(), "title") == some(String("Hi")))
     assert(int_at(m.view.copy(), "rev") == some(0) and at(m.view, "tree") != Json.Null)
@@ -596,22 +604,22 @@ fn makes_a_view() {
 
 @test
 fn refuses_a_broken_view() {
-    let m = made(Obj.new().s("source", String("<view><row class=\"gap-3 bg-nope\">x</row></view>")).done(), String("view_1"), 0)
+    let m = made(Obj.new().s("source", String("<view><row class=\"gap-3 bg-nope\">x</row></view>")).done(), String("view_1"), 0, Json.Null)
     assert(m.problems.len() > 0 and m.view == Json.Null)
     assert(refused(m.problems).contains("bg-nope"))
 }
 
 @test
 fn changes_a_view() {
-    let m = made(Obj.new().s("source", String("<view><text>One</text></view>")).done(), String("view_1"), 0)
-    let c = changed(m.view, Obj.new().s("source", String("<view><text>Two</text></view>")).done())
+    let m = made(Obj.new().s("source", String("<view><text>One</text></view>")).done(), String("view_1"), 0, Json.Null)
+    let c = changed(m.view, Obj.new().s("source", String("<view><text>Two</text></view>")).done(), Json.Null)
     assert(c.problems.len() == 0 and str_at(c.view.copy(), "id") == some(String("view_1")) and int_at(c.view.copy(), "rev") == some(1))
     assert("{at(c.view, "tree")}".contains("Two"))
 }
 
 @test
 fn fetched_pictures_take_their_addresses_place() {
-    let m = made(Obj.new().s("source", String(#"<view><img src="https://example.org/a.jpg" alt="A" /><row><img src="https://example.org/b.png" alt="B" /><img src="https://example.org/a.jpg" alt="A again" /></row></view>"#)).done(), String("v"), 0)
+    let m = made(Obj.new().s("source", String(#"<view><img src="https://example.org/a.jpg" alt="A" /><row><img src="https://example.org/b.png" alt="B" /><img src="https://example.org/a.jpg" alt="A again" /></row></view>"#)).done(), String("v"), 0, Json.Null)
     assert(m.problems.len() == 0)
     let urls = picture_urls(m.view.copy())
     assert(urls.len() == 2 and urls[0] == "https://example.org/a.jpg" and urls[1] == "https://example.org/b.png")
@@ -659,14 +667,14 @@ fn an_older_app_gets_a_views_picture() {
 @test
 fn a_view_with_logic_is_drawn_by_its_worker() {
     let source = String("<view id=\"n\" actions=\"agent\">\n<script>\n  export const state = \{ n: 1 \}\n  export default function View() \{ return <text>\{state.n\}</text> \}\n</script>\n</view>")
-    let m = made(Obj.new().s("source", source).done(), String("view_1"), 0)
+    let m = made(Obj.new().s("source", source).done(), String("view_1"), 0, Json.Null)
     assert(m.problems.len() == 0, "{m.problems}")
     assert(is_logic(m.view.copy()) and at(m.view.copy(), "tree") == Json.Null and at(m.view.copy(), "script") == Json.Null)
     let (script, line) = script_of(m.view.copy())
     assert(script.contains("export default") and line == 2)
-    assert(names_of(m.view.copy()).contains(String("Stat")))
+    assert(names_of(m.view.copy(), Json.Null).contains(String("Stat")))
     let text = Obj.new().s("el", String("text")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("2")).done()])).done()
-    let d = drawn(m.view.copy(), Json.Array([text]), Obj.new().i("n", 2).done())
+    let d = drawn(m.view.copy(), Json.Array([text]), Obj.new().i("n", 2).done(), Json.Null)
     assert(d.problems.len() == 0, "{d.problems}")
     assert("{at(d.view.copy(), "tree")}".contains("\"2\"") and int_at(at(d.view.copy(), "state"), "n") == some(2) and str_at(d.view.copy(), "id") == some(String("n")))
     // A kept copy with its pictures takes the logic's changes and keeps them.
@@ -681,7 +689,7 @@ fn a_view_with_logic_is_drawn_by_its_worker() {
 @test
 fn a_bound_view_draws_again_with_new_rows() {
     let src = String("<view id=\"o\" actions=\"rows\"><data name=\"orders\" table=\"orders\" order=\"-day\" limit=\"20\" fields=\"day total\" write /><table data=\"orders\" columns=\"day total\" /></view>")
-    let m = made(Obj.new().s("source", src.copy()).j("data", Obj.new().j("orders", Json.Array(List<Json>())).done()).done(), String("v"), 0)
+    let m = made(Obj.new().s("source", src.copy()).j("data", Obj.new().j("orders", Json.Array(List<Json>())).done()).done(), String("v"), 0, Json.Null)
     assert(m.problems.len() == 0, "{m.problems}")
     assert(bound_tables(m.view.copy()) == [String("orders")] and writes(m.view.copy(), String("orders")) and not writes(m.view.copy(), String("other")))
     assert(bindings(src) == at(m.view.copy(), "bind"))
@@ -689,22 +697,22 @@ fn a_bound_view_draws_again_with_new_rows() {
     assert(matching == Json.Null and order == "day" and desc and limit == 20)
     let row = bound_row(Obj.new().i("id", 7).j("data", Obj.new().s("day", String("Mon")).i("total", 5).s("note", String("x")).done()).done(), Json.Array([Json.Str(String("day")), Json.Str(String("total"))]))
     assert("{row}" == #"{"id":7,"day":"Mon","total":5}"#, "{row}")
-    let next = with_data(m.view.copy(), Obj.new().j("orders", Json.Array([row])).done()) ?? Made { view: Json.Null, problems: List<String>(), warnings: List<String>() }
+    let next = with_data(m.view.copy(), Obj.new().j("orders", Json.Array([row])).done(), Json.Null) ?? Made { view: Json.Null, problems: List<String>(), warnings: List<String>() }
     assert(int_at(next.view.copy(), "rev") == some(1) and "{at(next.view.copy(), "tree")}".contains("Mon"))
     // The same rows again change nothing.
-    assert(with_data(next.view.copy(), at(next.view.copy(), "data")) == none)
+    assert(with_data(next.view.copy(), at(next.view.copy(), "data"), Json.Null) == none)
     // update_view's data changes by name; the rest stays.
-    let c = changed(next.view.copy(), Obj.new().j("data", Obj.new().j("other", Json.Array(List<Json>())).done()).done())
+    let c = changed(next.view.copy(), Obj.new().j("data", Obj.new().j("other", Json.Array(List<Json>())).done()).done(), Json.Null)
     assert(at(at(c.view, "data"), "orders") != Json.Null)
 }
 
 @test
 fn one_app_sees_a_view_filtered() {
     let src = String(#"<view><data name="s" rows={[{"r": "EU"}, {"r": "US"}]} /><select filter="s.r"><option value="">Any</option><option>EU</option></select><table data="s" /></view>"#)
-    let m = made(Obj.new().s("source", src).done(), String("v"), 0)
-    let all = "{at(seen(m.view.copy(), Json.Null, Json.Null).view, "tree")}"
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    let all = "{at(seen(m.view.copy(), Json.Null, Json.Null, Json.Null).view, "tree")}"
     assert(all.contains("\"US\"") and all.contains("\"filter\":\"s.r\""), all)
-    let eu = "{at(seen(m.view, Obj.new().s("s.r", String("EU")).done(), Json.Null).view, "tree")}"
+    let eu = "{at(seen(m.view, Obj.new().s("s.r", String("EU")).done(), Json.Null, Json.Null).view, "tree")}"
     assert(not eu.contains("\"text\":\"US\""), eu)
 }
 
@@ -721,4 +729,14 @@ fn rows_actions_say_what_they_change() {
         err(_) => true,
     }
     assert(wrong)
+}
+
+@test
+fn a_view_uses_its_persons_saved_components() {
+    let saved = Obj.new().s("TripCard", String(#"<component name="TripCard" props="to"><text>To {to}</text></component>"#)).done()
+    let src = String(#"<view><TripCard to="Voss" /></view>"#)
+    let m = made(Obj.new().s("source", src.copy()).done(), String("v"), 0, saved.copy())
+    assert(m.problems.len() == 0 and "{at(m.view.copy(), "tree")}".contains("To Voss"), "{m.problems}")
+    assert(made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null).problems.len() == 1)
+    assert(names_of(m.view, saved).contains(String("TripCard")))
 }

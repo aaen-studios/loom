@@ -1,0 +1,15 @@
+<view title="Week 48">
+  <Report title="Week 48" date="23 to 29 November 2026" summary="Sign-ups rose **12%** after the new onboarding, and churn held at 1.9%. One incident: the push relay was down for 41 minutes on Tuesday." sections={[
+    {"title": "Growth", "text": "412 sign-ups, up from 368. Most came from the iPhone app's new first screen, which 61% now finish."},
+    {"title": "Incidents", "text": "**SEV2**, Tuesday 14:02: the push relay ran out of file handles and dropped connections for 41 minutes. It now has twice the limit and an alert at 80%."},
+    {"title": "Next week", "text": "- Ship 0.6 on Friday\n- Move the relay to its own host\n- Start the iPhone widget"}
+  ]} sources={[
+    {"title": "Sign-ups", "url": "https://loom.rip/stats", "note": "29 Nov"},
+    {"title": "Incident notes", "url": "https://acta.aaenz.no"}
+  ]}>
+    <chart type="bar" class="h-40" x="day" y="signups" data={[
+      {"day": "Mon", "signups": 52}, {"day": "Tue", "signups": 48}, {"day": "Wed", "signups": 61},
+      {"day": "Thu", "signups": 70}, {"day": "Fri", "signups": 64}, {"day": "Sat", "signups": 50}, {"day": "Sun", "signups": 67}
+    ]} />
+  </Report>
+</view>

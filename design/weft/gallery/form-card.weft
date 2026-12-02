@@ -1,0 +1,10 @@
+<view title="Book a table">
+  <FormCard title="Book a table" note="Bryggeloftet, Bergen" send="Ask for the table" fields={[
+    {"label": "Name", "value": "Ingrid"},
+    {"label": "Date", "kind": "date", "value": "2026-12-12"},
+    {"label": "Time", "kind": "select", "options": ["18:00", "18:30", "19:00", "19:30"], "value": "19:00"},
+    {"label": "People", "kind": "segmented", "options": ["2", "3", "4", "5+"], "value": "4"},
+    {"label": "Window seat", "kind": "toggle", "value": true},
+    {"label": "Anything else", "kind": "textarea", "placeholder": "Allergies, a birthday"}
+  ]} />
+</view>

@@ -1,0 +1,22 @@
+<view title="Support">
+  <data name="tickets" rows={[
+    {"day": "2026-11-23", "team": "Billing", "opened": 41, "solved": 38, "hours": 2.9, "late": 1},
+    {"day": "2026-11-23", "team": "App", "opened": 63, "solved": 57, "hours": 4.1, "late": 3},
+    {"day": "2026-11-24", "team": "Billing", "opened": 37, "solved": 40, "hours": 2.4, "late": 0},
+    {"day": "2026-11-24", "team": "App", "opened": 71, "solved": 66, "hours": 3.8, "late": 2},
+    {"day": "2026-11-25", "team": "Billing", "opened": 45, "solved": 41, "hours": 3.1, "late": 2},
+    {"day": "2026-11-25", "team": "App", "opened": 58, "solved": 61, "hours": 3.3, "late": 1},
+    {"day": "2026-11-26", "team": "Billing", "opened": 33, "solved": 35, "hours": 2.2, "late": 0},
+    {"day": "2026-11-26", "team": "App", "opened": 54, "solved": 59, "hours": 2.9, "late": 0}
+  ]} />
+  <Dashboard title="Support" note="23 to 26 November" stats={[
+    {"label": "Opened", "sum": "tickets.opened"},
+    {"label": "Solved", "sum": "tickets.solved", "tone": "ok"},
+    {"label": "First reply", "avg": "tickets.hours", "unit": "h"},
+    {"label": "Late", "sum": "tickets.late", "tone": "bad"}
+  ]}>
+    <segmented slot="filters" filter="tickets.team" value="All"><option>All</option><option>Billing</option><option>App</option></segmented>
+    <chart type="bar" class="h-48" data="tickets" x="day" y="opened" series="team" stacked />
+    <chart type="line" class="h-48" data="tickets" x="day" y="hours" series="team" unit="h" />
+  </Dashboard>
+</view>

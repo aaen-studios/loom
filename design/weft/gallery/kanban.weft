@@ -1,0 +1,4 @@
+<view title="Cabin trip" actions="rows">
+  <data name="tasks" table="trip_tasks" write />
+  <Kanban data="tasks" status="state" columns="todo doing done" title="task" meta="who" />
+</view>

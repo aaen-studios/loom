@@ -148,6 +148,16 @@ fn listed(list: str, name: String) -> bool {
     return list.contains(" {name} ")
 }
 
+// An svg's own elements, lowercase.
+const SVG_PARTS: str = " g path rect circle ellipse line polyline polygon tspan defs desc lineargradient radialgradient stop clippath mask use title marker "
+
+// Whether `name`, in any case, is one of Weft's elements, or one it refuses:
+// what a component can't be called.
+pub fn is_element(name: String) -> bool {
+    let low = name.to_lower_root().copy()
+    return listed(KNOWN, low.copy()) or listed(SVG_PARTS, low.copy()) or REFUSED.split(" ").contains(low)
+}
+
 fn is_component(name: String) -> bool {
     if name.len() == 0 { return false }
     let b = name.byte_at(0)
@@ -1125,7 +1135,8 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         return table(mut b, el, sty)
     } else if name == "button" {
         let kids = build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("row"), pre: false })
-        built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { container(sty, kids) }
+        // An icon and words in a button go side by side, as its inline-flex says.
+        built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { with_style(container(sty, kids), Obj.new().s("dir", String("row")).done()) }
         if flag(el.copy(), "disabled") { built = set_field(built, "disabled", Json.Bool(true)) }
     } else if name == "input" or name == "textarea" {
         let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
@@ -1743,25 +1754,44 @@ fn words_of(v: Json) -> String {
     return "{v}"
 }
 
-// The place of `ch` in `text` at the top level: outside quotes.
+// The place of `ch` in `text` at the top level: outside quotes, brackets and
+// parentheses.
 fn top_level(text: String, ch: u8) -> usize? {
     var quote: u8 = 0
+    var depth = 0
     var i = 0usize
     for b in text.to_bytes() {
         if quote != 0 {
             if b == quote { quote = 0 }
         } else if b == b'\'' or b == b'"' {
             quote = b
-        } else if b == ch {
+        } else if b == ch and depth == 0 {
             return some(i)
+        } else if b == b'(' or b == b'[' {
+            depth += 1
+        } else if b == b')' or b == b']' {
+            depth -= 1
         }
         i += 1
     }
     return none
 }
 
-// A component's expression: `name`, `item.field`, `'words'`, a number, `a + b`,
-// `x == 'y'`, `x != 'y'`, `!x`, and `cond ? a : b`.
+// The place of the two bytes `pair` in `text` at the top level.
+fn top_level_pair(text: String, pair: str) -> usize? {
+    var from = 0usize
+    while from < text.len() {
+        let k = top_level(text[from..], pair.byte_at(0)) else return none
+        let at = from + k
+        if at + 1 < text.len() and text.byte_at(at + 1) == pair.byte_at(1) { return some(at) }
+        from = at + 1
+    }
+    return none
+}
+
+// A component's expression: `name`, `item.field`, `item[key]`, `'words'`, a
+// number, `a + b`, `x == 'y'`, `x != 'y'`, `!x`, `a && b`, `a || b`,
+// `cond ? a : b`, and the helpers `calendar(…)` and `month_name(…)`.
 fn eval(expr: String, env: Json) -> Json {
     let e = expr.trim()
     if let q = top_level(e.copy(), b'?') {
@@ -1772,12 +1802,20 @@ fn eval(expr: String, env: Json) -> Json {
         let else_ = if c < rest.len() { rest[c + 1..] } else { String() }
         return if truthy(eval(cond, env.copy())) { eval(then_, env) } else { eval(else_, env) }
     }
-    if let at = e.find("==") {
+    if let at = top_level_pair(e.copy(), "||") {
+        let left = eval(e[..at], env.copy())
+        return if truthy(left.copy()) { left } else { eval(e[at + 2..], env) }
+    }
+    if let at = top_level_pair(e.copy(), "&&") {
+        let left = eval(e[..at], env.copy())
+        return if truthy(left.copy()) { eval(e[at + 2..], env) } else { left }
+    }
+    if let at = top_level_pair(e.copy(), "==") {
         if top_level(e.copy(), b'=') == some(at) {
             return Json.Bool(eval(e[..at], env.copy()) == eval(e[at + 2..], env))
         }
     }
-    if let at = e.find("!=") {
+    if let at = top_level_pair(e.copy(), "!=") {
         return Json.Bool(eval(e[..at], env.copy()) != eval(e[at + 2..], env))
     }
     if let plus = top_level(e.copy(), b'+') {
@@ -1789,7 +1827,114 @@ fn eval(expr: String, env: Json) -> Json {
     if e == "true" { return Json.Bool(true) }
     if e == "false" { return Json.Bool(false) }
     if e.len() == 0 { return Json.Null }
+    // A helper: calendar('2026-12'), month_name(month).
+    if e.ends_with(")") {
+        if let open = e.find("(") {
+            let arg = eval(e[open + 1..e.len() - 1], env.copy())
+            let fname = e[..open].trim().copy()
+            if fname == "calendar" { return calendar(words_of(arg)) }
+            if fname == "month_name" { return Json.Str(month_name(words_of(arg))) }
+            return Json.Null
+        }
+    }
+    // A field named by another value: item[status].
+    if e.ends_with("]") {
+        if let open = e.find("[") {
+            let base = eval(e[..open], env.copy())
+            let key = eval(e[open + 1..e.len() - 1], env)
+            if let n = key.as_f64() {
+                if n >= 0.0 { return base.at(usize.wrap(u64.wrap(i64.saturate(n)))) ?? Json.Null }
+                return Json.Null
+            }
+            return base.get(words_of(key)) ?? Json.Null
+        }
+    }
     return lookup(env, e)
+}
+
+// --- Dates, for Calendar ---
+
+const MONTHS: str = "January February March April May June July August September October November December"
+
+// Days since 1970-01-01 of a date (Hinnant's days_from_civil).
+fn days_of(y: i64, m: i64, d: i64) -> i64 {
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = (if yy >= 0 { yy } else { yy - 399 }) / 400
+    let yoe = yy - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+// The date `days` after 1970-01-01, as (year, month, day).
+fn date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    return (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
+}
+
+// Monday is 0.
+fn weekday_of(days: i64) -> i64 {
+    return ((days % 7) + 7 + 3) % 7
+}
+
+fn month_days(y: i64, m: i64) -> i64 {
+    let (ny, nm) = if m == 12 { (y + 1, 1i64) } else { (y, m + 1) }
+    return days_of(ny, nm, 1) - days_of(y, m, 1)
+}
+
+// "2026-12" or "2026-12-02" as (year, month, day): day 0 for a month.
+fn ymd(text: String) -> (i64, i64, i64)? {
+    let parts = text.trim().split("-")
+    if parts.len() < 2 or parts.len() > 3 { return none }
+    let y = i64.parse(parts[0].copy()) else return none
+    let m = i64.parse(parts[1].copy()) else return none
+    if m < 1 or m > 12 { return none }
+    if parts.len() == 2 { return some((y, m, 0i64)) }
+    let d = i64.parse(parts[2].copy()) else return none
+    if d < 1 or d > month_days(y, m) { return none }
+    return some((y, m, d))
+}
+
+fn iso(days: i64) -> String {
+    let (y, m, d) = date_of(days)
+    return "{y}-{"{m}".pad_start(2, '0')}-{"{d}".pad_start(2, '0')}"
+}
+
+// The weeks a calendar shows, Monday first: a month ("2026-12") with the days
+// around it to fill its weeks, or the one week a date ("2026-12-02") is in.
+// Each day is {date, day, out (outside the month), weekend}.
+fn calendar(text: String) -> Json {
+    let (y, m, d) = ymd(text) else return Json.Array(List<Json>())
+    let (first, last) = if d == 0 { (days_of(y, m, 1), days_of(y, m, month_days(y, m))) } else { (days_of(y, m, d), days_of(y, m, d)) }
+    let start = first - weekday_of(first)
+    let end = last + 6 - weekday_of(last)
+    var weeks = List<Json>()
+    var week = List<Json>()
+    var at = start
+    while at <= end {
+        let (_, dm, dd) = date_of(at)
+        week.push(Obj.new().s("date", iso(at)).i("day", dd).b("out", d == 0 and dm != m).b("weekend", weekday_of(at) >= 5).done())
+        if week.len() == 7 {
+            weeks.push(Json.Array(week.copy()))
+            week = List<Json>()
+        }
+        at += 1
+    }
+    return Json.Array(weeks)
+}
+
+// "December 2026", for "2026-12" or a day in it.
+fn month_name(text: String) -> String {
+    let (y, m, _) = ymd(text) else return String()
+    return "{MONTHS.split(" ")[usize.wrap(u64.wrap(m - 1))]} {y}"
 }
 
 // Text with each `{…}` worked out.
@@ -1821,7 +1966,14 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
     }
     let a = attrs(node_.copy())
     if let each = (a.get(String("each")) ?? Json.Null).as_str() {
-        let list = lookup(env.copy(), each)
+        // A list, or words, one each.
+        var list = eval(each, env.copy())
+        if let words = list.as_str() {
+            var ws = List<Json>()
+            for w in words.split_whitespace() { ws.push(Json.Str(w.copy())) }
+            list = Json.Array(ws)
+        }
+        let named = (a.get(String("as")) ?? Json.Null).as_str() ?? String("item")
         var out = List<Json>()
         let Json.Array(items) = list else return out
         let count = items.len()
@@ -1838,8 +1990,8 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
                 it = set_field(it, "first", Json.Bool(i == 0))
                 it = set_field(it, "last", Json.Bool(i + 1 == count))
             }
-            e.insert(String("item"), it)
-            let one = set_field(node_.copy(), "a", without_key(a.copy(), "each"))
+            e.insert(named.copy(), it)
+            let one = set_field(node_.copy(), "a", without_key(without_key(a.copy(), "each"), "as"))
             for n in substitute(one, Json.Object(e), slots.copy()) {
                 out.push(n.copy())
             }
@@ -1858,7 +2010,7 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
             } else if let e = (v.get(String("$expr")) ?? Json.Null).as_str() {
                 new_attrs.insert(k.copy(), eval(e, env.copy()))
             } else {
-                new_attrs.insert(k.copy(), v.copy())
+                new_attrs.insert(k.copy(), filled_json(v.copy(), env.copy()))
             }
         }
     }
@@ -1871,6 +2023,36 @@ fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
     return [set_field(set_field(node_, "a", Json.Object(new_attrs)), "k", Json.Array(kids))]
 }
 
+// JSON in a component's attribute with its props put in: `{…}` in its words
+// and keys, and a string that's only `{…}` as the value itself, a number
+// staying a number.
+fn filled_json(v: Json, env: Json) -> Json {
+    match v {
+        Json.Str(s) => {
+            if s.starts_with("\{") and s.ends_with("\}") and s[1..].find("\{") == none {
+                let got = eval(s[1..s.len() - 1], env)
+                return if got == Json.Null { Json.Str(String()) } else { got }
+            }
+            return Json.Str(interpolate(s.copy(), env))
+        },
+        Json.Object(m) => {
+            var out = LinkedMap<String, Json>()
+            for (k, x) in m {
+                out.insert(interpolate(k.copy(), env.copy()), filled_json(x.copy(), env.copy()))
+            }
+            return Json.Object(out)
+        },
+        Json.Array(xs) => {
+            var out = List<Json>()
+            for x in xs {
+                out.push(filled_json(x.copy(), env.copy()))
+            }
+            return Json.Array(out)
+        },
+        other => return other.copy(),
+    }
+}
+
 fn without_key(o: Json, key: str) -> Json {
     var out = LinkedMap<String, Json>()
     if let Json.Object(m) = o {
@@ -1881,11 +2063,88 @@ fn without_key(o: Json, key: str) -> Json {
     return Json.Object(out)
 }
 
+// A row's field as a number.
+fn field_number(row: Json, field: String) -> f64? {
+    let v = row.get(field) ?? Json.Null
+    if let n = v.as_f64() { return some(n) }
+    if let s = v.as_str() { return f64.parse(s.replace(",", "").trim()) }
+    return none
+}
+
+// The figure a component's `sum`, `avg`, `count` or `field` asks of the
+// view's data, as words in its `format` and `unit`: none when it asks none.
+// Each is "name.field" (count: "name"), or a field of its own `data` prop's
+// rows (count: bare).
+fn figure(b: mut B, el: Json, env: LinkedMap<String, Json>) -> Json? {
+    var kind = String()
+    var asked = Json.Null
+    for k in ["sum", "avg", "count", "field"] {
+        let v = found(env.copy(), String(k)) ?? Json.Null
+        if truthy(v.copy()) and v != Json.Str(String("false")) {
+            kind = String(k)
+            asked = v
+            break
+        }
+    }
+    if kind.len() == 0 { return none }
+    let own_rows = found(env.copy(), String("data")) ?? Json.Null
+    var rows = own_rows.copy()
+    var field = String()
+    let said = asked.as_str() ?? String()
+    if kind == "count" {
+        if said.len() > 0 and said != "true" {
+            rows = found(b.data.copy(), said.copy()) ?? Json.Null
+            if rows == Json.Null {
+                b.problem(el, "count=\"{said}\" names no <data name=\"{said}\"> in this view")
+                return none
+            }
+        }
+    } else if own_rows != Json.Null {
+        field = said.copy()
+    } else {
+        let (dn, f) = said.split_once(".") else {
+            b.problem(el, "{kind}=\"{said}\" needs its data: write {kind}=\"sales.{said}\", or give data=\"sales\"")
+            return none
+        }
+        rows = found(b.data.copy(), dn.copy()) ?? Json.Null
+        if rows == Json.Null {
+            b.problem(el, "{kind}=\"{said}\" names no <data name=\"{dn}\"> in this view")
+            return none
+        }
+        field = f
+    }
+    let Json.Array(list) = rows else {
+        b.problem(el, "{kind} needs rows: write {kind}=\"sales.total\", or give data=\"sales\"")
+        return none
+    }
+    let format = words_of(found(env.copy(), String("format")) ?? Json.Null)
+    let unit = words_of(found(env.copy(), String("unit")) ?? Json.Null)
+    if kind == "count" { return some(Json.Str(chart.words(f64.nearest(list.len()), format, unit))) }
+    if kind == "field" {
+        if list.len() == 0 { return some(Json.Str(String("–"))) }
+        if let n = field_number(list[0].copy(), field.copy()) { return some(Json.Str(chart.words(n, format, unit))) }
+        return some(Json.Str(words_of(list[0].get(field) ?? Json.Null)))
+    }
+    var total = 0.0
+    var n = 0
+    for r in list {
+        if let x = field_number(r.copy(), field.copy()) {
+            total += x
+            n += 1
+        }
+    }
+    if kind == "avg" {
+        if n == 0 { return some(Json.Str(String("–"))) }
+        total = total / f64(n)
+    }
+    return some(Json.Str(chart.words(total, format, unit)))
+}
+
 // A component used by name: its body with its props in, built.
 fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     let name = name_of(el.copy())
     let def = found(b.components.copy(), name.copy()) else {
-        b.problem(el, "<{name}> isn't a component: define it with <component name=\"{name}\" props=\"…\">, or use one of loom's templates (Stat, Stats, Timeline, Steps, Compare)")
+        b.problem(el, "<{name}> isn't a component: define it with <component name=\"{name}\" props=\"…\">, or use one of loom's templates ({templates.NAMES.split(" ").join(", ")})")
         return List<Json>()
     }
     if b.depth >= 16 {
@@ -1912,6 +2171,24 @@ fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if v == Json.Str(String()) or v == Json.Null { v = fallback.copy() }
         if v == Json.Null and not optional { b.problem(el.copy(), "<{name}> needs {prop}") }
         env.insert(prop, v)
+    }
+    // A `data` prop that names the view's <data> is its rows, as filtered; a
+    // `table` prop left out is the table that data is bound to.
+    if let data_name = (found(env.copy(), String("data")) ?? Json.Null).as_str() {
+        if data_name.len() > 0 {
+            if let rows = found(b.data.copy(), data_name.copy()) {
+                env.insert(String("data"), rows)
+                if env.contains(String("table")) and (found(env.copy(), String("table")) ?? Json.Null) == Json.Null {
+                    if let bind = found(b.binds.copy(), data_name.copy()) { env.insert(String("table"), bind.get(String("table")) ?? Json.Null) }
+                }
+            } else {
+                b.problem(el.copy(), "<{name}>'s data=\"{data_name}\" names no <data name=\"{data_name}\"> in this view")
+            }
+        }
+    }
+    // A figure from the data, in place of `value` when that isn't given.
+    if env.contains(String("value")) and (found(env.copy(), String("value")) ?? Json.Null) == Json.Null {
+        if let v = figure(mut b, el.copy(), env.copy()) { env.insert(String("value"), v) }
     }
     if let Json.Object(m) = given.copy() {
         for (k, _) in m {
@@ -2348,4 +2625,54 @@ fn a_button_writes_rows_with_a_table() {
     assert(writes.problems.len() == 0 and "{writes.view}".contains("\"action\":\"rows\""), "{writes.problems}")
     let bare = build(String("<view actions=\"rows\"><button action=\"rows\">Done</button></view>"), Json.Null, Json.Null)
     assert(bare.problems.len() == 1 and bare.problems[0].contains("table"), "{bare.problems}")
+}
+
+@test
+fn a_stat_adds_up_the_rows_its_filters_leave() {
+    let src = String(#"<view><data name="s" rows={[{"r": "EU", "n": 3}, {"r": "US", "n": 10}, {"r": "EU", "n": 7}]} /><segmented filter="s.r" value="All"><option>All</option><option>EU</option></segmented><Stat label="Sum" sum="s.n" /><Stat label="Rows" count="s" /><Stat label="Mean" avg="s.n" unit="ms" /><Stat label="First" field="s.r" /><Stat label="Own" data="s" sum="n" format="currency:NOK" /></view>"#)
+    let all = build(src.copy(), Json.Null, Json.Null)
+    assert(all.problems.len() == 0, "{all.problems}")
+    let t = "{all.view}"
+    assert(t.contains("\"text\":\"20\"") and t.contains("\"text\":\"3\"") and t.contains("\"text\":\"6.67 ms\"") and t.contains("\"text\":\"EU\"") and t.contains("\"text\":\"20 kr\""), t)
+    let eu = "{build_seen(src, Json.Null, Json.Null, Obj.new().s("s.r", String("EU")).done(), Json.Null).view}"
+    assert(eu.contains("\"text\":\"10\"") and eu.contains("\"text\":\"2\"") and eu.contains("\"text\":\"5 ms\""), eu)
+    let wrong = build(String(#"<view><Stat label="x" sum="nope.n" /></view>"#), Json.Null, Json.Null)
+    assert(wrong.problems.len() == 1 and wrong.problems[0].contains("nope"), "{wrong.problems}")
+}
+
+@test
+fn a_kanban_moves_its_cards_through_its_table() {
+    let src = String(#"<view actions="rows"><data name="t" table="tasks" write /><Kanban data="t" status="state" columns="todo done" title="task" meta="who" /></view>"#)
+    let rows = Obj.new().j("t", Json.Array([Obj.new().i("id", 4).s("state", String("todo")).s("task", String("Buy wood")).s("who", String("Ola")).done()])).done()
+    let b = build(src, Json.Null, rows)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("Buy wood") and t.contains("Ola"), t)
+    // Its card moves to the column it isn't in, by its id, a number still.
+    assert(t.contains(#""value":{"table":"tasks","set":{"state":"done"},"where":{"id":4}}"#) and not t.contains(#""set":{"state":"todo"}"#), t)
+}
+
+@test
+fn a_calendar_lays_out_its_weeks() {
+    let weeks = calendar(String("2026-12"))
+    let Json.Array(ws) = weeks.copy() else return
+    // 30 November, a Monday, to 3 January.
+    assert(ws.len() == 5, "{weeks}")
+    assert("{ws[0].at(0) ?? Json.Null}" == #"{"date":"2026-11-30","day":30,"out":true,"weekend":false}"#, "{ws[0]}")
+    assert("{ws[4].at(6) ?? Json.Null}".contains("2027-01-03"))
+    let week = calendar(String("2026-12-02"))
+    assert("{week}".contains("2026-11-30") and "{week}".contains("2026-12-06") and not "{week}".contains("\"out\":true"))
+    assert(month_name(String("2026-02-14")) == "February 2026" and calendar(String("nope")) == Json.Array(List<Json>()))
+    assert(days_of(2024, 2, 29) - days_of(2024, 2, 28) == 1 and date_of(days_of(1999, 12, 31)) == (1999i64, 12i64, 31i64))
+}
+
+@test
+fn a_components_expressions_reach_far() {
+    let env = Obj.new().s("a", String("x")).s("k", String("n")).j("o", Obj.new().i("n", 5).done()).done()
+    assert(eval(String("o[k]"), env.copy()) == Json.Int(5))
+    assert(eval(String("a == 'x' && o.n"), env.copy()) == Json.Int(5) and eval(String("nope || a"), env.copy()) == Json.Str(String("x")))
+    assert(eval(String("month_name('2026-12') == 'December 2026'"), env.copy()) == Json.Bool(true))
+    let src = String(#"<view><component name="Tags" props="words"><row><badge each="words" as="w">{w}</badge></row></component><Tags words="one two three" /></view>"#)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0 and "{b.view}".contains("three"), "{b.problems}")
 }
