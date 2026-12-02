@@ -33,12 +33,13 @@ CREATE TABLE IF NOT EXISTS calls (call TEXT PRIMARY KEY, run TEXT NOT NULL, titl
 CREATE INDEX IF NOT EXISTS calls_by_run ON calls (run);
 CREATE TABLE IF NOT EXISTS approvals (call TEXT PRIMARY KEY, run TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS app_views (app TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY (app, message));
 CREATE TABLE IF NOT EXISTS outbox (
     cid TEXT PRIMARY KEY, conversation TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
 "#
 
 // Everything that came from the instance, which a reset or another login clears.
-const TABLES: [str; 8] = ["agents", "conversations", "messages", "devices", "runs", "calls", "approvals", "groups"]
+const TABLES: [str; 9] = ["agents", "conversations", "messages", "devices", "runs", "calls", "approvals", "groups", "app_views"]
 
 // What each list the app reads is, in order.
 const AGENTS: str = "SELECT json FROM agents ORDER BY rowid"
@@ -204,6 +205,49 @@ fn chat_of(c: Json) -> i64 {
         if at(c, key) != Json.Null { return 0 }
     }
     return 1
+}
+
+// The saved apps message `m` has a view of, each once.
+fn apps_in(m: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") != some(String("view")) { continue }
+            let app = str_at(at(at(b, "view"), "app"), "id") ?? String()
+            if app.len() > 0 and not out.contains(app.copy()) { out.push(app) }
+        }
+    }
+    return out
+}
+
+// Message `m` with each view of the app `app` changed as app.changed `e` says: its
+// tree, state, data and stop, at its rev, or the whole view, keeping its own id. A
+// change older than the view is left out.
+fn with_app_change(m: Json, app: String, e: Json) -> Json {
+    let Json.Array(blocks) = at(m.copy(), "blocks") else return m.copy()
+    let rev = int_at(e.copy(), "rev") ?? 0
+    var out = List<Json>()
+    for b in blocks {
+        let v = at(b.copy(), "view")
+        if str_at(b.copy(), "kind") != some(String("view")) or str_at(at(v.copy(), "app"), "id") != some(app.copy()) or rev < (int_at(v.copy(), "rev") ?? 0) {
+            out.push(b.copy())
+            continue
+        }
+        let whole = at(e.copy(), "view")
+        var put = Obj.new()
+        if let Json.Object(_) = whole {
+            put = Obj.new().j("view", merge(whole, Obj.new().j("id", at(v, "id")).done()))
+        } else {
+            var o = Obj.new().i("rev", rev)
+            for k in ["tree", "state", "data", "stopped"] {
+                let x = at(e.copy(), k)
+                if x != Json.Null { o = o.j(k, x) }
+            }
+            put = Obj.new().j("view", merge(v, o.done()))
+        }
+        out.push(merge(b.copy(), put.done()))
+    }
+    return merge(m, Obj.new().j("blocks", Json.Array(out)).done())
 }
 
 /// Takes the lock that makes a core the only one using the data folder `data`: its
@@ -485,7 +529,13 @@ impl Cache {
         } else if kind == "message.created" or kind == "message.updated" {
             try self.put_message(at(e, "message"))
         } else if kind == "message.deleted" {
-            _ = try self.db.execute(String("DELETE FROM messages WHERE id = ?"), [t(str_at(e, "message") ?? String())])
+            let id = str_at(e, "message") ?? String()
+            _ = try self.db.execute(String("DELETE FROM messages WHERE id = ?"), [t(id.copy())])
+            _ = try self.db.execute(String("DELETE FROM app_views WHERE message = ?"), [t(id)])
+        } else if kind == "app.changed" {
+            try self.app_changed(e)
+        } else if kind == "app.removed" {
+            _ = try self.db.execute(String("DELETE FROM app_views WHERE app = ?"), [t(str_at(e, "app") ?? String())])
         } else if kind == "run.started" {
             let id = str_at(e, "run") ?? String()
             let conversation = str_at(e, "conversation") ?? String()
@@ -725,9 +775,30 @@ impl Cache {
         let id = str_at(m, "id") ?? String()
         let conversation = str_at(m, "conversation") ?? String()
         let when = int_at(m, "at") ?? 0
-        _ = try self.db.execute(String("INSERT OR REPLACE INTO messages (id, conversation, at, json) VALUES (?, ?, ?, ?)"), [t(id), t(conversation.copy()), Value.Int(when), t("{m}")])
+        _ = try self.db.execute(String("INSERT OR REPLACE INTO messages (id, conversation, at, json) VALUES (?, ?, ?, ?)"), [t(id.copy()), t(conversation.copy()), Value.Int(when), t("{m}")])
         _ = try self.db.execute(String("UPDATE conversations SET last = max(last, ?) WHERE id = ?"), [Value.Int(when), t(conversation.copy())])
-        if str_at(m, "role") == some(String("agent")) { _ = try self.db.execute(String("UPDATE conversations SET replied = max(replied, ?) WHERE id = ?"), [Value.Int(when), t(conversation)]) }
+        if str_at(m.copy(), "role") == some(String("agent")) { _ = try self.db.execute(String("UPDATE conversations SET replied = max(replied, ?) WHERE id = ?"), [Value.Int(when), t(conversation)]) }
+        try self.note_apps(id, m)
+    }
+
+    // Which saved apps (protocol.md, "Apps") message `m` has a view of, so app.changed
+    // finds it without reading every message.
+    fn note_apps(self, id: String, m: Json) ! Error {
+        _ = try self.db.execute(String("DELETE FROM app_views WHERE message = ?"), [t(id.copy())])
+        for app in apps_in(m) {
+            _ = try self.db.execute(String("INSERT OR IGNORE INTO app_views (app, message) VALUES (?, ?)"), [t(app.copy()), t(id.copy())])
+        }
+    }
+
+    // An app changed (app.changed): each message the cache has a view of it in keeps
+    // the change, so a chat opened later shows the app as it is.
+    fn app_changed(self, e: Json) ! Error {
+        let app = str_at(e.copy(), "app") ?? String()
+        for id in try self.texts("SELECT message FROM app_views WHERE app = ?", [t(app.copy())]) {
+            let m = try self.message(id.copy()) else continue
+            let changed = with_app_change(m.copy(), app.copy(), e.copy())
+            if changed != m { _ = try self.db.execute(String("UPDATE messages SET json = ? WHERE id = ?"), [t("{changed}"), t(id.copy())]) }
+        }
     }
 
     fn one(self, sql: str, id: String) -> Json? ! Error {
@@ -963,6 +1034,50 @@ fn a_group_chat_takes_its_place_and_folder_in_the_sidebar() ! Error {
     assert(try c.apply(ev(5, "group.updated", Obj.new().j("group", Obj.new().s("id", String("g_1")).s("name", String("Work")).b("collapsed", false).done()).done())))
     assert(try c.apply(ev(6, "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", String("c_5")).j("room", merge(room(-1), Obj.new().s("group", String("g_1")).done())).done()).done())))
     assert(try section_ids(c, "group") == [String("c_5")] and section_ids(c, "list")! == [String("a_1"), String("a_2")])
+}
+
+// A view of the app app_1, with `id` and `rev`, at 102 bpm.
+fn drum_view(id: str, rev: i64) -> Json {
+    let app = Obj.new().s("id", String("app_1")).s("name", String("drum machine")).done()
+    return Obj.new().s("id", String(id)).i("rev", rev).j("state", Obj.new().i("bpm", 102).done()).j("app", app).done()
+}
+
+fn view_block(v: Json) -> Json {
+    return Obj.new().s("kind", String("view")).j("view", v).done()
+}
+
+// The view the cache keeps as block `k` of message `id`.
+fn kept_view(c: Cache, id: str, k: usize) -> Json ! Error {
+    let m = try c.message(String(id)) ?? Json.Null
+    if let Json.Array(blocks) = at(m, "blocks") {
+        if k < blocks.len() { return at(blocks[k].copy(), "view") }
+    }
+    return Json.Null
+}
+
+fn bpm_of(v: Json) -> i64? {
+    return int_at(at(v, "state"), "bpm")
+}
+
+@test
+fn a_view_open_from_an_app_keeps_its_changes() ! Error {
+    let c = try Cache.open(String(":memory:"))
+    let saved = Obj.new().s("id", String("msg_1")).s("conversation", String("c_1")).s("role", String("agent")).i("at", 10).j("blocks", Json.Array([view_block(drum_view("drums", 2))])).done()
+    let opened = Obj.new().s("id", String("msg_2")).s("conversation", String("c_2")).s("role", String("agent")).i("at", 20).j("blocks", Json.Array([view_block(drum_view("drums-2", 2)), view_block(Obj.new().s("id", String("other")).i("rev", 0).done())])).done()
+    _ = try c.apply(ev(1, "message.created", Obj.new().j("message", saved).done()))
+    _ = try c.apply(ev(2, "message.created", Obj.new().j("message", opened).done()))
+    _ = try c.apply(ev(3, "app.changed", Obj.new().s("app", String("app_1")).i("rev", 3).j("state", Obj.new().i("bpm", 103).done()).done()))
+    assert(bpm_of(try kept_view(c, "msg_1", 0)) == some(103) and bpm_of(try kept_view(c, "msg_2", 0)) == some(103) and bpm_of(try kept_view(c, "msg_2", 1)) == none)
+    // An older change is left out; all of it, from update_view, keeps each one's id.
+    _ = try c.apply(ev(4, "app.changed", Obj.new().s("app", String("app_1")).i("rev", 1).j("state", Obj.new().i("bpm", 1).done()).done()))
+    assert(bpm_of(try kept_view(c, "msg_1", 0)) == some(103))
+    _ = try c.apply(ev(5, "app.changed", Obj.new().s("app", String("app_1")).i("rev", 4).j("view", merge(drum_view("drums", 4), Obj.new().j("state", Obj.new().i("bpm", 90).done()).done())).done()))
+    let second = try kept_view(c, "msg_2", 0)
+    assert(bpm_of(second.copy()) == some(90) and str_at(second, "id") == some(String("drums-2")))
+    // Removed, it's no longer followed.
+    _ = try c.apply(ev(6, "app.removed", Obj.new().s("app", String("app_1")).done()))
+    _ = try c.apply(ev(7, "app.changed", Obj.new().s("app", String("app_1")).i("rev", 9).j("state", Obj.new().i("bpm", 50).done()).done()))
+    assert(bpm_of(try kept_view(c, "msg_1", 0)) == some(90))
 }
 
 @test
