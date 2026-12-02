@@ -145,8 +145,9 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 
 Declared on `<view actions="reply agent">` (worked out from plain `action` attributes when left out), each checked when it's called:
 
-- `reply`: sends words as the person's next message. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each), `act("reply", text)`.
+- `reply`: sends words as the person's answer. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each, "Size: Large"), `act("reply", text)`. You get the words as their message, with a line saying it's their answer from that view.
 - `agent`: wakes you with the value as JSON, without a message: `<button action="agent" value={{"approve": "pr-418"}}>`.
+- A view without logic answers once: after a `reply` press, or a form sent with `reply` or `agent`, it shows the answer in place, locked. The button pressed stays marked with a check, the others that reply or send go quiet, a form's fields keep what was sent, and its Send becomes "Sent · 14:02". There's no message of your person's in the chat for it, so don't repeat their answer back as if it were one. To ask again, show a new view or change this one with update_view. With logic, `reply` locks nothing: your script shows what it likes.
 - `open`: opens an https address in the person's browser, on their click.
 - `copy`: puts text on the clipboard, on their click.
 - `rows`: adds, changes or deletes rows of a table the view binds with `write`: `{table, set, where}` changes, `{table, set}` adds, `{table, where, delete: true}` deletes, `{table, rows}` adds several.

@@ -223,7 +223,7 @@ pub(super) fn card(
         frame = frame.action(
             card_button(p, format!("routine-card-gate-{key}"), "Add a gate", false).on_click(
                 move |_, _, cx| {
-                    let _ = this.update(cx, |loom, cx| loom.choose(&text, cx));
+                    let _ = this.update(cx, |loom, cx| loom.choose(&text, Value::Null, cx));
                 },
             ),
         );

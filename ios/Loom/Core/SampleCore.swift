@@ -191,6 +191,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             let c = e["conversation"].text
             messages[c, default: []].removeAll { $0["id"] == e["message"]["id"] }
             messages[c, default: []].append(e["message"])
+        case "message.updated":
+            let c = e["conversation"].text
+            if let i = messages[c]?.firstIndex(where: { $0["id"] == e["message"]["id"] }) {
+                messages[c]![i] = e["message"]
+            }
         case "run.started": runs.append(e)
         case "run.finished":
             runs.removeAll { $0["run"] == e["run"] }
@@ -789,6 +794,51 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         return ["t": "core.data", "id": f["id"], "what": JSON(what), "items": .array(items), "more": false]
     }
 
+    /// A send that answers a choices card (`answer`): the card keeps the option picked or
+    /// the person's own words, and when, as `message.updated`. Gives how it answered, or
+    /// nil for a send that answers nothing.
+    private func answered(_ f: JSON, in conversation: String) -> String? {
+        guard case .object = f["answer"] else { return nil }
+        let reply = f["answer"]["message"], cardId = f["answer"]["card"]
+        guard !cardId.text.isEmpty else { return "view" }
+        guard let i = messages[conversation]?.firstIndex(where: { $0["id"] == reply }), case .object(var m) = messages[conversation]![i] else { return nil }
+        let text = f["text"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var how = "picked"
+        m["blocks"] = .array((m["blocks"]?.array ?? []).map { b in
+            guard b["card"]["id"] == cardId, case .object(var block) = b, case .object(var card) = b["card"] else { return b }
+            let own = !b["card"]["options"].array.contains { $0.text == text }
+            how = own ? "own" : "picked"
+            card["chosen"] = JSON(text)
+            if own { card["own"] = true }
+            card["answered"] = JSON(Sample.now())
+            block["card"] = .object(card)
+            return .object(block)
+        })
+        event("message.updated", ["conversation": JSON(conversation), "message": .object(m)])
+        return how
+    }
+
+    /// A send with a form's answers (`form`): the card keeps them, and when, as
+    /// `message.updated`, as the instance keeps them (server/instance.calx's
+    /// `answer_form`). Whether it found the form.
+    private func formAnswered(_ f: JSON, in conversation: String) -> Bool {
+        guard case .object = f["form"] else { return false }
+        let reply = f["form"]["message"], cardId = f["form"]["card"]
+        guard let i = messages[conversation]?.firstIndex(where: { $0["id"] == reply }), case .object(var m) = messages[conversation]![i] else { return false }
+        var found = false
+        m["blocks"] = .array((m["blocks"]?.array ?? []).map { b in
+            guard !found, b["card"]["id"] == cardId, b["card"]["type"].text == "form", case .object(var block) = b, case .object(var card) = b["card"] else { return b }
+            found = true
+            card["answers"] = f["form"]["answers"]
+            card["answered"] = JSON(Sample.now())
+            block["card"] = .object(card)
+            return .object(block)
+        })
+        guard found else { return false }
+        event("message.updated", ["conversation": JSON(conversation), "message": .object(m)])
+        return true
+    }
+
     /// The whole trip of a reply: stored, a run, deltas, a tool, and the finished message.
     private func reply(to f: JSON) {
         next += 1
@@ -796,9 +846,15 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         let conversation = f["conversation"].string ?? conversations.first { $0["agent"] == f["agent"] }?["id"].text ?? "c_1"
         // In a group chat, its first member answers.
         let agent = conversations.first { $0["id"].text == conversation }.map { c in c["agent"].text.isEmpty ? (c["room"]["members"].array.first?.text ?? "a_1") : c["agent"].text } ?? "a_1"
-        tell(["t": "core.queued", "cid": JSON(cid), "conversation": JSON(conversation), "text": f["text"], "at": JSON(Sample.now())])
+        var queued: [String: JSON] = ["t": "core.queued", "cid": JSON(cid), "conversation": JSON(conversation), "text": f["text"], "at": JSON(Sample.now())]
+        if case .object = f["answer"] { queued["answer"] = f["answer"] }
+        tell(.object(queued))
         let mine = "msg_p\(next)", theirs = "msg_r\(next)", run = "run_s\(next)", call = "tc_s\(next)"
         later(0.3) { [self] in
+            // An answer to a choices card or a form stays on the card, as the instance
+            // keeps it (PLAN.md, "An answer stays on its card").
+            let how = answered(f, in: conversation)
+            let form = formAnswered(f, in: conversation)
             tell(["t": "ack", "cid": JSON(cid), "message": JSON(mine), "run": JSON(run)])
             var blocks: [JSON] = []
             if !f["text"].text.isEmpty { blocks.append(["kind": "text", "text": f["text"]]) }
@@ -811,6 +867,10 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 let quote = f["reply"]["quote"].text
                 message["reply"] = ["message": f["reply"]["message"], "role": "agent", "agent": JSON(agent), "text": JSON(quote.isEmpty ? "Here they are, from the 12 PRs merged since v0.2." : quote), "part": JSON(!quote.isEmpty)]
             }
+            if let how {
+                message["answer"] = ["message": f["answer"]["message"], "card": f["answer"]["card"], "view": f["answer"]["view"], "how": JSON(how)]
+            }
+            if form { message["form"] = f["form"] }
             event("message.created", ["conversation": JSON(conversation), "message": .object(message)])
             event("run.started", ["run": JSON(run), "conversation": JSON(conversation), "agent": JSON(agent), "revision": 1, "message": JSON(theirs), "answering": JSON(mine)])
         }

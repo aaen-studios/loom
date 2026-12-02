@@ -4,7 +4,7 @@ module server.cards
 // puts in its reply with show_card, which the apps draw as part of it.
 //
 // - `choices`: up to six answers, each a button; the person's click sends it
-//   as their next message;
+//   as their answer, which the card keeps (server/answers.calx);
 // - `checklist`: up to 30 items, each done or not;
 // - `table`: up to 8 columns and 50 rows of text;
 // - `progress`: how far along something is, 0 to 1, with a label;
@@ -16,7 +16,7 @@ module server.cards
 // it later in the same reply. What's here only checks and tidies the JSON the
 // agent gave; the instance keeps it as a `card` block.
 import std.json.{Json}
-import shared.obj.{Obj, at, bool_at, merge, without, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, merge, without, str_at}
 import shared.badge
 
 pub const TYPES: str = "choices checklist table progress facts form"
@@ -282,10 +282,10 @@ fn tidy_answer(text: String) -> String {
     return out
 }
 
-// A form's card once it's answered: the answers on it, so every device draws
-// it sent, with what was sent.
-pub fn form_answered(card: Json, answers: Json) -> Json {
-    return merge(card, Obj.new().j("answers", answers).done())
+// A form's card once it's answered at `at_ms`: the answers on it, and when
+// (`answered`), so every device draws it sent, with what was sent.
+pub fn form_answered(card: Json, answers: Json, at_ms: i64) -> Json {
+    return merge(card, Obj.new().j("answers", answers).i("answered", at_ms).done())
 }
 
 // The card loom itself puts in a reply when the agent found that one of its
@@ -774,8 +774,8 @@ fn takes_a_form_s_answers() {
     let (half, _, _) = form_answer(c.copy(), Obj.new().s("Name", String("E")).s("Size", String("Small")).j("How many", Json.Float(2.5)).done())
     assert("{at(half, "How many")}" == "2.5")
     // Once answered, it's sent, and doesn't answer again.
-    let sent = form_answered(c.copy(), answers.copy())
-    assert(at(sent.copy(), "answers") == answers)
+    let sent = form_answered(c.copy(), answers.copy(), 1000)
+    assert(at(sent.copy(), "answers") == answers and int_at(sent.copy(), "answered") == some(1000))
     let (_, _, again) = form_answer(sent, Obj.new().done())
     assert(again == "That form was sent already.")
     let (_, _, choices) = form_answer(Obj.new().s("type", String("choices")).done(), Obj.new().done())

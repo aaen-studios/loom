@@ -575,13 +575,27 @@ struct CardView: View {
         }
     }
 
+    /// Whether the choices answer now: the reply is the chat's newest and finished
+    /// (`takesAnswers`), and the card has no answer yet.
+    private var choicesLive: Bool { card.takesAnswers && !card.choiceAnswered }
+
     /// The question with the agent's thread beside it, tugging while it waits, then the
-    /// answers as tiles, two to a row, which answer while the reply is the chat's newest
-    /// and finished (`takesAnswers`). Once the chat has gone on, the one the person sent
-    /// stays marked and the rest go quiet.
+    /// answers as tiles, two to a row, which answer while `choicesLive`. Once answered
+    /// (PLAN.md, "An answer stays on its card"), the one the person picked stays marked
+    /// and the rest go quiet, or their own words show under the tiles, and the head says
+    /// when.
     private var choices: some View {
         let rows = stride(from: 0, to: card.options.count, by: 2).map { Array(card.options.indices)[$0..<min($0 + 2, card.options.count)] }
-        return CardFrame(card.title, tint: tint, waits: card.takesAnswers) {
+        let when: String? = card.sending ? "Sending" : card.answered.map { "Answered \(answerClock($0))" }
+        let side = when.map { words in
+            AnyView(HStack(spacing: 4) {
+                if !card.sending { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)) }
+                Text(words)
+            }
+            .font(Fonts.caption)
+            .foregroundStyle(P.ink3))
+        }
+        return CardFrame(card.title, side: side, tint: tint, waits: choicesLive) {
             Grid(horizontalSpacing: Tokens.Space.s, verticalSpacing: Tokens.Space.s) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
@@ -591,6 +605,20 @@ struct CardView: View {
                     }
                 }
             }
+            if let own = card.ownAnswer {
+                let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+                HStack(alignment: .top, spacing: Tokens.Space.s + 2) {
+                    Image(systemName: "pencil").font(.system(size: 12, weight: .medium)).foregroundStyle(tint).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Your answer").font(Fonts.caption).foregroundStyle(P.ink3)
+                        Text(own).font(Fonts.small).foregroundStyle(P.ink)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, Tokens.Space.m)
+                .padding(.vertical, Tokens.Space.s + 2)
+                .background(shape.fill(tint.opacity(0.08)).overlay(shape.strokeBorder(tint.opacity(0.6), lineWidth: 1)))
+            }
         }
     }
 
@@ -599,14 +627,14 @@ struct CardView: View {
         let option = card.options[i]
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
         let words = Text(option)
-            .font(Fonts.ui(Tokens.PhoneSize.small, card.passed && card.chosen != i ? .regular : .medium))
+            .font(Fonts.ui(Tokens.PhoneSize.small, !choicesLive && card.chosen != i ? .regular : .medium))
             .multilineTextAlignment(.leading)
             .lineLimit(3)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        if card.takesAnswers {
+        if choicesLive {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                session.send(session.model.choose(option))
+                session.send(session.model.choose(option, about: ["message": JSON(card.message), "card": JSON(card.id)]))
             } label: {
                 words
                     .foregroundStyle(P.ink)
@@ -1358,12 +1386,20 @@ struct SecretAskCard: View {
     }
 }
 
+/// When a card was answered, "14:02", on this device's clock.
+func answerClock(_ ms: Int) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "HH:mm"
+    return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+}
+
 /// Several questions an agent asks at once (show_card's `form`), as the desktop's
 /// `form_card`: each field under its label, text and numbers in a box, a choice as its
 /// options side by side, a toggle as a switch beside its label, then Send, which sends
-/// them as one answer. Sent, it's one quiet line, as it is once the chat has gone on
-/// without it, and while its reply is still being written, when it says it opens once
-/// that's done.
+/// them as one answer. Sent, it shows the answers in its fields, locked, and when
+/// (PLAN.md, "An answer stays on its card"); once the chat has gone on without it, and
+/// while its reply is still being written, it's one quiet line.
 struct FormCard: View {
     @Environment(Session.self) private var session
     var card: Card
@@ -1373,7 +1409,7 @@ struct FormCard: View {
 
     var body: some View {
         if !card.answers.isNull {
-            CardDone(icon: "checkmark", how: "Sent", what: card.title)
+            FormSentCard(card: card, tint: tint)
         } else if card.answersLater {
             CardDone(icon: "clock", how: "Opens once the reply is done", what: card.title)
         } else if !card.takesAnswers {
@@ -1456,6 +1492,79 @@ struct FormCard: View {
         let values = card.formFields.indices.map { typed[$0] ?? card.formFields[$0].startText }
         if let f = session.model.sendForm(message: card.message, card: card.id, typed: values) {
             session.send(f)
+        }
+    }
+}
+
+/// A form once sent, as the desktop's `form_sent_card`: its fields as the person filled
+/// them in, locked, the choice picked marked, and at its foot when it was sent.
+struct FormSentCard: View {
+    var card: Card
+    var tint: Color
+
+    var body: some View {
+        CardFrame(card.title, lead: AnyView(CardIcon(icon: "list.clipboard", tint: tint)), tint: tint) {
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                ForEach(Array(card.formFields.enumerated()), id: \.offset) { _, f in
+                    field(f, card.answers[f.label])
+                }
+            }
+            .font(Fonts.small)
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold))
+                Text("Sent").fontWeight(.medium).foregroundStyle(P.ink2)
+                if let at = card.answered { Text("· \(answerClock(at))") }
+            }
+            .font(Fonts.small)
+            .foregroundStyle(P.ink3)
+        }
+    }
+
+    private func label(_ f: FormField) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            Text(f.label).fontWeight(.medium).foregroundStyle(P.ink).lineLimit(2)
+            if !f.required && f.kind != "toggle" {
+                Text("Optional").font(Fonts.caption).foregroundStyle(P.ink3)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func field(_ f: FormField, _ said: JSON) -> some View {
+        switch f.kind {
+        case "toggle":
+            Toggle(isOn: .constant(said.bool ?? false)) { label(f) }
+                .tint(P.button)
+                .allowsHitTesting(false)
+                .opacity(0.55)
+        case "choice":
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                label(f)
+                Flow {
+                    ForEach(f.options, id: \.self) { o in
+                        let chosen = said.string == o
+                        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.button, style: .continuous)
+                        Text(o)
+                            .font(Fonts.ui(Tokens.PhoneSize.small, chosen ? .medium : .regular))
+                            .foregroundStyle(chosen ? P.ink : P.ink3)
+                            .padding(.horizontal, Tokens.Space.m)
+                            .frame(minHeight: Tokens.Control.buttonSmall)
+                            .background(shape.fill(chosen ? tint.opacity(0.14) : Color.clear).overlay(shape.strokeBorder(chosen ? tint : P.line, lineWidth: 1)))
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
+                    }
+                }
+            }
+        default:
+            let words = said.string ?? (said.isNull ? "" : plain(said))
+            let empty = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                label(f)
+                Text(empty ? "Nothing" : words)
+                    .foregroundStyle(empty ? P.ink3 : P.ink)
+                    .frame(maxWidth: .infinity, minHeight: Tokens.Control.buttonSmall, alignment: .leading)
+                    .padding(.horizontal, Tokens.Space.m)
+                    .background(P.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.input, style: .continuous))
+            }
         }
     }
 }

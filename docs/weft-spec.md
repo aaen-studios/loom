@@ -321,8 +321,8 @@ What a view can make happen outside itself is a short list, each declared on the
 
 | Action | What it does | How |
 |---|---|---|
-| `reply` | Sends words as the person's next message in the chat, as a choice card's tile does | `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, one a line, "Size: Large"), or `act("reply", text)` |
-| `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)` |
+| `reply` | Sends words as the person's answer, as a choice card's tile does: the view keeps it, locked ([Answers](#answers)), and the agent gets the words | `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, one a line, "Size: Large"), or `act("reply", text)` |
+| `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON. A form sent with it is the view's answer too | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)` |
 | `open` | Opens an `https` address in the person's browser, on their click only | `<a href>`, or `act("open", url)` from a click's handler |
 | `copy` | Puts text on the clipboard, on the person's click | `<button action="copy" value="…">` |
 | `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
@@ -331,6 +331,14 @@ What a view can make happen outside itself is a short list, each declared on the
 - An action from a press is the person's: `open`, `copy` and `reply` work only from their click or key, never from a timer.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
+
+### Answers
+
+A view without logic answers once ([PLAN.md](../PLAN.md#an-answer-stays-on-its-card)). A press of a `reply` button, or a form sent with `reply` or `agent`, is the person's answer, and the chat shows it in the view rather than as a message of theirs:
+
+- **The view locks.** The button pressed stays marked, with a check; the other buttons that reply or send go quiet and press no more; a form's fields keep what was sent and take no input, and its submit button becomes "✓ Sent · 14:02", on the clock of the device that answered. A reply button's row gets that line too. The instance does it, in the tree it sends (weft-ir.md, `answered`), so every app draws it the same.
+- **The agent gets it as text**: the words, or a form's fields one a line by name ("Size: Large"), with a line saying it's the person's answer from that view, which shows it locked. A form sent with `agent` wakes it with the values as JSON, as before.
+- **To ask again**, show a new view, or change this one with `update_view`, which makes it afresh, unanswered. Buttons with `agent`, `open`, `copy`, `rows` or `routine` don't answer, and stay as they are. A view with logic answers through its script: its `reply` goes as the person's answer with nothing locked, and the script draws what it likes.
 
 ## Live data
 

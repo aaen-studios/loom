@@ -707,6 +707,13 @@
       f.addEventListener("input", () => changed(f.value, kind === "range" || kind === "color"));
     }
     el.appendChild(f);
+    // An answered form's field holds what was sent, and can't change (docs/weft-ir.md, "Pressing").
+    if (n.disabled === true) {
+      f.disabled = true;
+      // Its words read as they were sent, not greyed as a browser greys a field.
+      f.style.cssText += ";opacity:1;color:inherit;-webkit-text-fill-color:currentColor;cursor:default";
+      el.setAttribute("data-disabled", "");
+    }
     return el;
   }
 
@@ -746,6 +753,10 @@
           b.style.boxShadow = on ? "0 1px 2px rgba(0,0,0,.06)" : "none";
         });
       paintSegs();
+      if (n.disabled === true) {
+        for (const b of segs) b.disabled = true;
+        el.setAttribute("data-disabled", "");
+      }
       return el;
     }
     el.style.display = "flex";
@@ -768,6 +779,11 @@
     }
     sel.value = now;
     sel.addEventListener("change", () => changed(sel.value, true));
+    if (n.disabled === true) {
+      sel.disabled = true;
+      sel.style.cursor = "default";
+      el.setAttribute("data-disabled", "");
+    }
     const chev = chevron("down");
     chev.style.cssText = "position:absolute;right:0;width:14px;height:14px;pointer-events:none;color:var(--ink-3)";
     wrap.append(sel, chev);
@@ -806,6 +822,7 @@
       el.toggleAttribute("data-checked", on);
     };
     const flip = () => {
+      if (n.disabled === true) return;
       on = !on;
       show();
       changed(on, true);
@@ -821,6 +838,12 @@
       if (!n.label) sw.setAttribute("aria-label", label.textContent);
     }
     show();
+    if (n.disabled === true) {
+      sw.disabled = true;
+      sw.style.cursor = "default";
+      el.querySelector("span")?.style.setProperty("cursor", "default");
+      el.setAttribute("data-disabled", "");
+    }
     return el;
   }
 

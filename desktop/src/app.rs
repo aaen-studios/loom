@@ -22,7 +22,7 @@ use gpui_kit::component::text::{
 use gpui_kit::component::{Icon, IconName, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::core::Core;
 use crate::meter;
@@ -1804,6 +1804,10 @@ ACTA_KEY=secret:ACTA_KEY",
                             _ => {}
                         }
                         changed |= crate::perf::step("take", || loom.model.take(&v));
+                    }
+                    if let Some(text) = loom.model.answer_back.take() {
+                        loom.composer_edits.push(ComposerEdit::Back(text));
+                        changed = true;
                     }
                     loom.spread_release();
                     loom.route_updates(cx);
@@ -21550,21 +21554,28 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Picks answer `i` on the choices card of the chat's newest message, from the key
     /// that names it (Ctrl or Cmd and its number). False when there's none to pick.
     fn choose_by_key(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
-        // Only once the reply is finished, so the person has read it all.
+        // Only once the reply is finished, so the person has read it all, and while the
+        // card waits for its answer.
         let answer = self
             .newest_message()
             .filter(|m| m.takes_answers(true))
             .and_then(|m| {
-                m.blocks
-                    .iter()
-                    .find_map(|b| match b.card.as_ref().map(|c| &c.body) {
-                        Some(model::CardBody::Choices { options, .. }) => options.get(i).cloned(),
+                m.blocks.iter().find_map(|b| {
+                    let card = b.card.as_ref()?;
+                    match &card.body {
+                        model::CardBody::Choices { options, .. }
+                            if !card.body.choice_answered() =>
+                        {
+                            let about = json!({"message": m.id, "card": card.id});
+                            options.get(i).cloned().map(|o| (o, about))
+                        }
                         _ => None,
-                    })
+                    }
+                })
             });
         match answer {
-            Some(a) => {
-                self.choose(&a, cx);
+            Some((a, about)) => {
+                self.choose(&a, about, cx);
                 true
             }
             None => false,
@@ -21625,7 +21636,15 @@ ACTA_KEY=secret:ACTA_KEY",
             other => other.to_string(),
         };
         match act.action.as_str() {
-            "reply" => self.choose(&words, cx),
+            // The view keeps it as its answer, locked (PLAN.md, "An answer stays on its
+            // card"), so it isn't a message of the person's.
+            "reply" => {
+                let mut about = json!({"message": message, "view": view, "node": act.node});
+                if !act.values.is_null() {
+                    about["values"] = act.values;
+                }
+                self.choose(&words, about, cx)
+            }
             "open" => {
                 if words.starts_with("https://") || words.starts_with("http://") {
                     cx.open_url(&words);
@@ -21641,9 +21660,9 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx.notify();
             }
             _ => {
-                let frame = self
-                    .model
-                    .view_action(message, view, &act.action, act.value);
+                let frame =
+                    self.model
+                        .view_action(message, view, &act.action, act.value, &act.node);
                 self.send(frame);
             }
         }
@@ -21702,9 +21721,11 @@ ACTA_KEY=secret:ACTA_KEY",
         .detach();
     }
 
-    /// An answer picked on an agent's choices card: it goes as the person's message.
-    pub fn choose(&mut self, answer: &str, cx: &mut Context<Self>) {
-        if let Some(frame) = self.model.send_choice(answer) {
+    /// An answer picked on an agent's choices card or pressed in a view: it goes as the
+    /// person's answer, which the card or view named by `about` keeps (null for words
+    /// that go as a message of their own).
+    pub fn choose(&mut self, answer: &str, about: Value, cx: &mut Context<Self>) {
+        if let Some(frame) = self.model.send_choice(answer, about) {
             self.send(frame);
         }
         cx.notify();
@@ -24428,9 +24449,7 @@ fn card_view(
     // Each kind is drawn in its own function, so no one frame on the stack holds them all.
     let scale = show.text_scale;
     match &card.body {
-        CardBody::Choices { options, chosen } => {
-            choices_card(p, card, options, *chosen, key, tint, show, this)
-        }
+        CardBody::Choices { .. } => choices_card(p, card, key, tint, show, this),
         CardBody::SignIn { .. } => sign_in_card(p, card, key, scale, this),
         CardBody::McpAdd { .. } => mcp_add_card(p, card, key, name, scale, secrets, this),
         CardBody::SecretAsk { .. } => secret_ask_card(p, card, key, tint, scale, secrets, this),
@@ -24446,21 +24465,31 @@ fn card_view(
 }
 
 /// Choices: the question with the agent's thread beside it, tugging while it waits, then
-/// the answers as tiles, two to a row, each with the key that picks it. Once the chat has
-/// gone on, the one the person sent stays marked, and the rest go quiet.
-#[allow(clippy::too_many_arguments)]
+/// the answers as tiles, two to a row, each with the key that picks it. Once answered
+/// (PLAN.md, "An answer stays on its card"), the one the person picked stays marked and
+/// the rest go quiet, or their own words show under the tiles, and the head says when.
 fn choices_card(
     p: Palette,
     card: &model::Card,
-    options: &[String],
-    chosen: Option<usize>,
     key: &str,
     tint: Hsla,
     show: Show,
     this: WeakEntity<Loom>,
 ) -> Div {
+    let model::CardBody::Choices {
+        message,
+        options,
+        chosen,
+        own,
+        answered,
+        sending,
+    } = &card.body
+    else {
+        return div();
+    };
+    let chosen = *chosen;
     let scale = show.text_scale;
-    let live = show.newest;
+    let live = show.newest && !card.body.choice_answered();
     let mut tiles = div().flex().flex_wrap().gap(px(space::S));
     for (i, option) in options.iter().enumerate() {
         let tile = div()
@@ -24491,6 +24520,7 @@ fn choices_card(
         tiles = tiles.child(if live {
             let this = this.clone();
             let answer = option.clone();
+            let about = json!({"message": message, "card": card.id});
             tile.border_color(p.line_strong)
                 .text_color(p.ink)
                 .font_weight(FontWeight::MEDIUM)
@@ -24498,7 +24528,8 @@ fn choices_card(
                 .soft_hover(card_fill(p), motion::mix(card_fill(p), tint, 0.10), None)
                 .hover(|s| s.border_color(tint))
                 .on_click(move |_, _, cx| {
-                    let _ = this.update(cx, |loom, cx| loom.choose(&answer, cx));
+                    let about = about.clone();
+                    let _ = this.update(cx, |loom, cx| loom.choose(&answer, about, cx));
                 })
                 .child(words)
                 .when(i < 9, |d| d.child(hint(p.ink_3)))
@@ -24518,14 +24549,71 @@ fn choices_card(
             tile.border_color(p.line).text_color(p.ink_3).child(words)
         });
     }
-    div().max_w(px(CARD_MOST)).child(
-        CardFrame::new()
-            .title(card.title.clone())
-            .mark(card_mark(key, live, tint))
-            .when_waits(live, tint)
-            .row(tiles)
-            .draw(p, scale),
-    )
+    // The person's own words, in place of an option.
+    let own = own.as_ref().map(|words| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(space::S + 2.0))
+            .px(px(space::M))
+            .py(px(space::S + 2.0))
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(tint.opacity(0.6))
+            .bg(motion::mix(card_fill(p), tint, 0.08))
+            .text_size(px(size::SMALL * scale))
+            .line_height(relative(1.5))
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(2.0))
+                    .text_color(tint)
+                    .child(Icon::new(Ico::Pencil).xsmall()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child("Your answer"),
+                    )
+                    .child(div().text_color(p.ink).child(words.clone())),
+            )
+    });
+    // When it was answered, at the head's end; on its way, it says so.
+    let when = if *sending {
+        Some("Sending".to_string())
+    } else {
+        answered.map(|at| format!("Answered {}", time_of(at)))
+    };
+    let side = when.map(|words| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .text_size(px(size::CAPTION))
+            .text_color(p.ink_3)
+            .when(!*sending, |d| d.child(Icon::new(Ico::Check).xsmall()))
+            .child(words)
+    });
+    let mut frame = CardFrame::new()
+        .title(card.title.clone())
+        .mark(card_mark(key, live, tint))
+        .when_waits(live, tint)
+        .row(tiles);
+    if let Some(side) = side {
+        frame = frame.side(side);
+    }
+    if let Some(own) = own {
+        frame = frame.row(own);
+    }
+    div().max_w(px(CARD_MOST)).child(frame.draw(p, scale))
 }
 
 /// One card for every MCP server in a chat (PLAN.md, "One card for every server"), as
@@ -25799,6 +25887,7 @@ fn form_card(
         fields,
         picks,
         answers,
+        answered,
         sending,
         error,
     } = &card.body
@@ -25816,7 +25905,10 @@ fn form_card(
         ))
     };
     match model::FormStands::of(answers.is_some(), show.newest, show.later) {
-        model::FormStands::Sent => return quiet(Ico::Check, "Sent"),
+        model::FormStands::Sent => {
+            let answers = answers.clone().unwrap_or_default();
+            return form_sent_card(p, card, fields, &answers, *answered, key, tint, scale);
+        }
         model::FormStands::NotSent => return quiet(Ico::X, "Not sent"),
         model::FormStands::Waiting => return quiet(Ico::Clock, FORM_WAITS),
         model::FormStands::Open => {}
@@ -25959,6 +26051,147 @@ fn form_card(
     div()
         .max_w(px(CARD_MOST))
         .child(frame.action(send).draw(p, scale))
+}
+
+/// A form once sent (PLAN.md, "An answer stays on its card"): its fields as the person
+/// filled them in, locked, the choice picked marked, and at its foot when it was sent.
+#[allow(clippy::too_many_arguments)]
+fn form_sent_card(
+    p: Palette,
+    card: &model::Card,
+    fields: &[model::FormField],
+    answers: &Value,
+    answered: Option<i64>,
+    key: &str,
+    tint: Hsla,
+    scale: f32,
+) -> Div {
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .gap(px(space::M))
+        .text_size(px(size::SMALL * scale));
+    for (k, f) in fields.iter().enumerate() {
+        let said = answers.get(&f.label).cloned().unwrap_or(Value::Null);
+        let label = div()
+            .flex()
+            .items_baseline()
+            .gap(px(space::S))
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.ink)
+                    .child(f.label.clone()),
+            )
+            .when(!f.required && f.kind != "toggle", |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(size::CAPTION))
+                        .text_color(p.ink_3)
+                        .child("Optional"),
+                )
+            });
+        let one = match f.kind.as_str() {
+            "toggle" => div()
+                .flex()
+                .items_center()
+                .gap(px(space::M))
+                .child(div().flex_1().min_w_0().child(label))
+                .child(
+                    form_switch(
+                        p,
+                        SharedString::from(format!("form-{key}-{k}")),
+                        said.as_bool().unwrap_or(false),
+                    )
+                    .aria_label(f.label.clone())
+                    .opacity(0.45),
+                ),
+            "choice" => {
+                let mut options = div().flex().flex_wrap().gap(px(space::S));
+                for o in &f.options {
+                    let chosen = said.as_str() == Some(o.as_str());
+                    options = options.child(
+                        div()
+                            .px(px(space::M))
+                            .py(px(space::XS + 2.0))
+                            .rounded(px(radius::BUTTON))
+                            .border_1()
+                            .when(chosen, |d| {
+                                d.border_color(tint)
+                                    .bg(motion::mix(card_fill(p), tint, 0.14))
+                                    .text_color(p.ink)
+                                    .font_weight(FontWeight::MEDIUM)
+                            })
+                            .when(!chosen, |d| d.border_color(p.line).text_color(p.ink_3))
+                            .child(o.clone()),
+                    );
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S))
+                    .child(label)
+                    .child(options)
+            }
+            _ => {
+                let words = match &said {
+                    Value::String(s) => s.trim().to_string(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                let empty = words.is_empty();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S))
+                    .child(label)
+                    .child(
+                        div()
+                            .min_h(px(30.0))
+                            .flex()
+                            .items_center()
+                            .px(px(space::M - 2.0))
+                            .py(px(space::XS))
+                            .rounded(px(radius::BUTTON))
+                            .bg(card_inset(p))
+                            .text_color(if empty { p.ink_3 } else { p.ink })
+                            .child(if empty { "Nothing".to_string() } else { words }),
+                    )
+            }
+        };
+        list = list.child(one);
+    }
+    let foot = div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(size::SMALL * scale))
+        .text_color(p.ink_3)
+        .child(Icon::new(Ico::Check).xsmall())
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.ink_2)
+                .child("Sent"),
+        )
+        .children(
+            answered
+                .map(time_of)
+                .filter(|t| !t.is_empty())
+                .map(|t| format!("· {t}")),
+        );
+    div().max_w(px(CARD_MOST)).child(
+        CardFrame::new()
+            .lead(card_icon(p, Ico::ClipboardPen, tint))
+            .title(card.title.clone())
+            .mark(card_mark(key, false, tint))
+            .row(list)
+            .row(foot)
+            .draw(p, scale),
+    )
 }
 
 /// A card that only shows: a checklist, progress, facts, or a table, in the card frame.
@@ -26832,6 +27065,9 @@ enum ComposerEdit {
     Put(String, String),
     /// Takes out the piece with this id, and the space after it.
     Take(String),
+    /// Words the person typed as an answer that the instance refused, back in the
+    /// composer while it's empty.
+    Back(String),
 }
 
 /// Makes a `ComposerEdit` to the composer's words.
@@ -26866,6 +27102,13 @@ fn composer_edit(
             };
             c.set_selected_range(range.start..end, cx);
             c.replace("", window, cx);
+        }
+        ComposerEdit::Back(text) => {
+            if c.value().trim().is_empty() {
+                c.set_value(text, window, cx);
+                let end = c.value().len();
+                c.set_selected_range(end..end, cx);
+            }
         }
     }
 }
@@ -31844,6 +32087,7 @@ mod row_tests {
             mentions: Vec::new(),
             sources: Vec::new(),
             learned: Vec::new(),
+            answers: false,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),

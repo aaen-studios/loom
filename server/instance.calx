@@ -63,6 +63,7 @@ import server.logins
 import server.pages as agent_pages
 import server.placing
 import server.views
+import server.answers as card_answers
 import server.weft_teach
 import server.view_host
 import server.mcptest
@@ -1371,6 +1372,9 @@ fn new_watches() -> Watches {
 // What a turn a watch woke an agent for says it comes from, and what it's told.
 const WOKEN_FROM: str = "an event outside loom that your person follows (a watch they set up, or one you set up by starting a T3 thread); your person isn't writing this"
 const WOKEN_NOTE: str = "[loom: Your person sees your answer in this chat, under a line that says what came. Say what matters about it, or do what it calls for; with nothing to say, say so in a few words.]"
+// The most messages of a chat looked through for answers kept as messages,
+// from before answers stayed on their cards (fold_old_answers).
+const FOLD_MESSAGES_MOST: usize = 20000
 // Who a draft's wake says its prompt is from, and the note it's given (PLAN.md, "Drafts").
 const DRAFT_FROM: str = "loom, saying what your person did with a draft you made; your person isn't writing this"
 const DRAFT_NOTE: str = "[loom: Your person sees your answer in this chat, under the draft's card. Say what matters about it in a few words, or do what it calls for. Don't send the draft again.]"
@@ -3345,6 +3349,7 @@ impl Instance {
         try i.drop_mcp_browser()
         try i.drop_everyone()
         try i.keep_waiting_notes()
+        try i.fold_old_answers()
         // Drafts sent, or set to send later, go when their time comes.
         for (user, message, card, when) in try i.store.drafts_due() { i.drafts_due.push(DraftDue { user: user.copy(), message: message.copy(), card: card.copy(), at: when }) }
         // Views bound to shared tables are drawn again as their rows change.
@@ -3395,6 +3400,39 @@ impl Instance {
             }
         }
         return i
+    }
+
+    // Answers kept as plain messages, from before answers stayed on their cards
+    // (PLAN.md, "An answer stays on its card"), folded into them once: each
+    // person's message that answered the reply just before it (answers.old_answer)
+    // gets `answer`, and the reply's card or view keeps the answer, so the apps
+    // draw the card and not the message. Every device hears each as
+    // message.updated, from the event log too.
+    fn fold_old_answers(i: Instance) ! Error {
+        if try i.store.meta("answers_folded") != none { return }
+        for u in try i.store.users() {
+            for c in try i.store.conversations(u.id.copy()) {
+                let conversation = str_at(c, "id") ?? String()
+                let (messages, _) = try i.store.messages(u.id.copy(), conversation.copy(), none, FOLD_MESSAGES_MOST)
+                var before = Json.Null
+                for m in messages {
+                    let role = str_at(m.copy(), "role") ?? String()
+                    if role == "loom" { continue }
+                    if role == "person" and before != Json.Null {
+                        let tz = try i.store.device_tz(str_at(m.copy(), "from") ?? String())
+                        if let (reply, person) = card_answers.old_answer(before.copy(), m.copy(), card_answers.clock(int_at(m.copy(), "at") ?? 0, tz)) {
+                            for (had, now_m) in [(before.copy(), reply.copy()), (m.copy(), person.copy())] {
+                                if had == now_m { continue }
+                                try i.store.put_message(u.id.copy(), now_m.copy())
+                                try i.event(u.id.copy(), "message.updated", Obj.new().s("conversation", conversation.copy()).j("message", now_m).done())
+                            }
+                        }
+                    }
+                    before = if role == "agent" { m.copy() } else { Json.Null }
+                }
+            }
+        }
+        try i.store.set_meta("answers_folded", String("1"))
     }
 
     // --- Phones on the network (PLAN.md, "Reaching an instance in a desktop app") ---
@@ -15110,6 +15148,7 @@ impl Instance {
         let device = l.device.copy()
         let view_id = l.id.copy()
         let view = l.view.copy()
+        let message = l.message.copy()
         let acted = l.acted
         var refused = String()
         if not views.declares(view, action.copy()) {
@@ -15154,7 +15193,8 @@ impl Instance {
                 try i.view_host_line(view_host.acted_line(key, id, Json.Null, String("reply needs the words to send.")))
                 return
             }
-            try i.view_reply(user, conversation, device, text)
+            let answer = Obj.new().s("message", message).s("view", view_id).s("how", String("view")).done()
+            try i.view_reply(user, conversation, device, text, answer)
         } else {
             let wanted = match value {
                 Json.Str(s) => s.trim().copy(),
@@ -15181,18 +15221,20 @@ impl Instance {
     }
 
     // Words a view's logic sends as the person's message, from their press:
-    // after the reply being written, if one is, as a message they queued.
-    fn view_reply(i: mut Instance, user: String, conversation_id: String, device: String, text: String) ! Error {
+    // after the reply being written, if one is, as a message they queued. It
+    // answers the view (`answer`), which shows it as its script draws it, so
+    // the apps don't draw the message (PLAN.md, "An answer stays on its card").
+    fn view_reply(i: mut Instance, user: String, conversation_id: String, device: String, text: String, answer: Json) ! Error {
         let conversation = try i.store.conversation(user.copy(), conversation_id.copy()) else return
         let message_id = try i.store.new_id("msg")
         if i.answering(user.copy(), conversation_id.copy()) != none {
-            let item = Obj.new().s("id", message_id).s("text", text).j("files", Json.Array(List<Json>())).s("from", device).i("at", now()).done()
+            let item = Obj.new().s("id", message_id).s("text", text).j("files", Json.Array(List<Json>())).s("from", device).i("at", now()).j("answer", answer).done()
             try i.store.put_queued(user.copy(), conversation_id.copy(), item, false)
             try i.queue_changed(user, conversation_id)
             return
         }
         let run_id = try i.store.new_id("run")
-        try i.person_says(user, conversation, device, message_id, run_id, text, List<Json>(), Json.Null, Json.Null, false)
+        try i.person_says(user, conversation, device, message_id, run_id, text, List<Json>(), Json.Null, answer, Json.Null, false)
     }
 
     // The view with logic `id` in `user`'s message `message`, kept by its key
@@ -18823,6 +18865,9 @@ impl Instance {
         // A form's answers (PLAN.md, "Cards in the chat"): checked against its
         // card, which keeps them, and said in the message's own words.
         var form = Json.Null
+        // What the message answers (PLAN.md, "An answer stays on its card"): the
+        // card or the view shows it, and the apps don't draw the message.
+        var answer = Json.Null
         if at(f.copy(), "form") != Json.Null {
             let (said, kept, why) = try i.answer_form(user.copy(), conversation_id.copy(), at(f.copy(), "form"))
             if why.len() > 0 {
@@ -18831,6 +18876,14 @@ impl Instance {
             }
             text = said
             form = kept
+            answer = Obj.new().s("message", str_at(form.copy(), "message") ?? String()).s("card", str_at(form.copy(), "card") ?? String()).s("how", String("form")).done()
+        } else if at(f.copy(), "answer") != Json.Null {
+            let (kept, why) = try i.answer_card(user.copy(), device.copy(), conversation_id.copy(), at(f.copy(), "answer"), text.copy(), sent_files.len())
+            if why.len() > 0 {
+                _ = i.server.send_text(s, error_frame("bad_answer", why, some(cid)))
+                return
+            }
+            answer = kept
         }
         if text.len() == 0 and sent_files.len() == 0 {
             _ = i.server.send_text(s, error_frame("bad_frame", String("A send needs text or files."), some(cid)))
@@ -18855,6 +18908,7 @@ impl Instance {
             let steer = looking or (not compacting and defaults.busy_of(agent, try i.store.defaults(user.copy())) == "steer")
             var queued = Obj.new().s("id", message_id.copy()).s("text", text).j("files", Json.Array(sent_files)).s("from", device.copy()).i("at", now())
             if form != Json.Null { queued = queued.j("form", form.copy()) }
+            if answer != Json.Null { queued = queued.j("answer", answer.copy()) }
             if replying != Json.Null { queued = queued.j("reply", replying.copy()) }
             if live { queued = queued.b("live", true) }
             let item = queued.done()
@@ -18871,7 +18925,70 @@ impl Instance {
         try i.store.remember_sent(device.copy(), cid.copy(), message_id.copy(), run_id.copy())
         _ = i.server.send_text(s, "{Obj.new().s("t", String("ack")).s("cid", cid).s("message", message_id.copy()).s("run", run_id.copy()).done()}")
         if live { i.spoken.insert(run_id.copy(), spoken.plain(text.copy())) }
-        try i.person_says(user, conversation, device, message_id, run_id, text, sent_files, form, replying, false)
+        try i.person_says(user, conversation, device, message_id, run_id, text, sent_files, form, answer, replying, false)
+    }
+
+    // A person's message that answers a choices card or a view in one of the
+    // agent's replies (`answer`: the reply's `message`, and its `card`, or its
+    // `view` with the `node` pressed and a form's `values` by name), checked:
+    // the card keeps the answer (answers.chosen), or the view does and shows it
+    // locked (views.answered), for every device. What the message keeps of it
+    // (`message`, `card` or `view`, and `how`), or why it can't be.
+    fn answer_card(i: mut Instance, user: String, device: String, conversation: String, given: Json, text: String, file_count: usize) -> (Json, String) ! Error {
+        if file_count > 0 { return (Json.Null, String("An answer has no files.")) }
+        if text.trim().len() == 0 { return (Json.Null, String("An answer needs words.")) }
+        let message_id = str_at(given.copy(), "message") ?? String()
+        let m = try i.store.message(user.copy(), message_id.copy()) else return (Json.Null, String("That reply isn't there, or isn't finished yet."))
+        if str_at(m.copy(), "conversation") != some(conversation.copy()) { return (Json.Null, String("That reply is in another chat.")) }
+        let card_id = str_at(given.copy(), "card") ?? String()
+        let view_id = str_at(given.copy(), "view") ?? String()
+        if card_id.len() == 0 and view_id.len() == 0 { return (Json.Null, String("An answer names the card or the view it answers.")) }
+        let t = now()
+        var blocks = List<Json>()
+        var kept = Json.Null
+        var why = String("")
+        var found = false
+        var changed_view = Json.Null
+        for b in views.blocks_of(m.copy()) {
+            if found {
+                blocks.push(b.copy())
+                continue
+            }
+            if card_id.len() > 0 and str_at(b.copy(), "kind") == some(String("card")) and str_at(at(b.copy(), "card"), "id") == some(card_id.copy()) {
+                found = true
+                let card = at(b.copy(), "card")
+                why = card_answers.choice_refused(card.copy())
+                if why.len() > 0 { return (Json.Null, why) }
+                let answered = card_answers.chosen(card, text.copy(), t)
+                let how = if bool_at(answered.copy(), "own") == some(true) { "own" } else { "picked" }
+                kept = Obj.new().s("message", message_id.copy()).s("card", card_id.copy()).s("how", String(how)).done()
+                blocks.push(merge(b.copy(), Obj.new().j("card", answered).done()))
+                continue
+            }
+            if view_id.len() > 0 and views.is_view(b.copy(), view_id.copy()) {
+                found = true
+                let view = at(b.copy(), "view")
+                let node = str_at(given.copy(), "node") ?? String()
+                why = views.answer_refused(view.copy(), node.copy(), "reply")
+                if why.len() > 0 { return (Json.Null, why) }
+                let tz = try i.store.device_tz(device.copy())
+                changed_view = views.answered(view, node, at(given.copy(), "values"), t, card_answers.clock(t, tz))
+                kept = Obj.new().s("message", message_id.copy()).s("view", view_id.copy()).s("how", String("view")).done()
+                blocks.push(merge(b.copy(), Obj.new().j("view", changed_view.copy()).done()))
+                continue
+            }
+            blocks.push(b.copy())
+        }
+        if not found { return (Json.Null, if card_id.len() > 0 { "There's no card {card_id} in that reply." } else { "There's no view {view_id} in that reply." }) }
+        let changed = merge(m.copy(), Obj.new().j("blocks", Json.Array(blocks)).done())
+        try i.store.put_message(user.copy(), changed.copy())
+        try i.event(user.copy(), "message.updated", Obj.new().s("conversation", conversation.copy()).j("message", changed).done())
+        // A view looks different now: its pictures for older apps are taken again.
+        if changed_view != Json.Null {
+            let g = Grant { user: user.copy(), agent: str_at(m, "agent") ?? String(), conversation: conversation.copy(), gate: String() }
+            try i.shoot_view(ViewWait { g: g, run: String(), id: view_id }, changed_view)
+        }
+        return (kept, String())
     }
 
     // A form's answers, sent with a person's message (`form`: the reply's
@@ -18899,7 +19016,7 @@ impl Instance {
                     if w.len() > 0 {
                         why = w
                     } else {
-                        blocks.push(merge(b.copy(), Obj.new().j("card", cards.form_answered(card, given.copy())).done()))
+                        blocks.push(merge(b.copy(), Obj.new().j("card", cards.form_answered(card, given.copy(), now())).done()))
                         answers = given
                         said = words
                         continue
@@ -18934,7 +19051,7 @@ impl Instance {
     // steered one tells the agent it was stopped for it, one that answers a
     // form (`form`, or null) gives it the answers as JSON, and one that replies
     // to a message (`replying`, its `reply`, or null) quotes what it answers.
-    fn person_says(i: mut Instance, user: String, conversation: Json, device: String, message_id: String, run_id: String, text: String, sent_files: List<Json>, form: Json, replying: Json, steered: bool) ! Error {
+    fn person_says(i: mut Instance, user: String, conversation: Json, device: String, message_id: String, run_id: String, text: String, sent_files: List<Json>, form: Json, answer: Json, replying: Json, steered: bool) ! Error {
         let conversation_id = str_at(conversation.copy(), "id") ?? String()
         var blocks = List<Json>()
         if text.len() > 0 {
@@ -18945,6 +19062,7 @@ impl Instance {
         }
         var kept = Obj.new().s("id", message_id.copy()).s("conversation", conversation_id.copy()).s("role", String("person")).s("from", device.copy()).i("at", now()).j("blocks", Json.Array(blocks))
         if form != Json.Null { kept = kept.j("form", form.copy()) }
+        if answer != Json.Null { kept = kept.j("answer", answer.copy()) }
         if replying != Json.Null { kept = kept.j("reply", replying.copy()) }
         // Each page it links to, by its title and its site's icon, and each card it names.
         let linked = try i.with_links(user.copy(), kept.done())
@@ -18956,8 +19074,9 @@ impl Instance {
         var note = if steered { String("[loom: Your person stopped you to say this. Carry on from where you were, with it in mind.]") } else { String() }
         // Said in live mode: its reply is spoken, with this turn only (server/spoken.calx).
         if i.spoken.contains(run_id.copy()) { note = if note.len() > 0 { "{note}\n{spoken.NOTE}" } else { String(spoken.NOTE) } }
-        if form != Json.Null {
-            let answered = "[loom: This message is your person's answer to your form {str_at(form.copy(), "card") ?? String()}, by each field's label: {at(form, "answers")}]"
+        // An answer on a card or a view (PLAN.md, "An answer stays on its card").
+        if form != Json.Null or answer != Json.Null {
+            let answered = card_answers.told(answer, form)
             note = if note.len() > 0 { "{note}\n{answered}" } else { answered }
         }
         // What it replies to, its mentions and emoji read as names.
@@ -19807,7 +19926,7 @@ impl Instance {
         if let Json.Array(f) = at(first.copy(), "files") { attached = f }
         let run_id = try i.store.new_id("run")
         if bool_at(first.copy(), "live") == some(true) { i.spoken.insert(run_id.copy(), spoken.plain(str_at(first.copy(), "text") ?? String())) }
-        try i.person_says(user, conversation, str_at(first.copy(), "from") ?? String(), id, run_id, str_at(first.copy(), "text") ?? String(), attached, at(first.copy(), "form"), at(first, "reply"), steered)
+        try i.person_says(user, conversation, str_at(first.copy(), "from") ?? String(), id, run_id, str_at(first.copy(), "text") ?? String(), attached, at(first.copy(), "form"), at(first.copy(), "answer"), at(first, "reply"), steered)
     }
 
     // queue.list, queue.edit, queue.order, queue.drop and queue.steer.
@@ -25932,6 +26051,29 @@ impl Instance {
             if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
             let agent = str_at(m.copy(), "agent") ?? String()
             if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
+            // A form sent to the agent is the view's answer: it shows it, locked
+            // (PLAN.md, "An answer stays on its card"). A button stays as it is.
+            let node = str_at(args.copy(), "node") ?? String()
+            if node.len() > 0 {
+                if let n = views.node_in(at(view.copy(), "tree"), node.copy()) {
+                    if at(n, "form") != Json.Null {
+                        let why = views.answer_refused(view.copy(), node.copy(), "agent")
+                        if why.len() > 0 { return Answer.Refused(String("bad_request"), why) }
+                        let t = now()
+                        let tz = try i.store.device_tz(device.copy())
+                        let locked = views.answered(view.copy(), node, at(args.copy(), "value"), t, card_answers.clock(t, tz))
+                        var blocks = List<Json>()
+                        for b in views.blocks_of(m.copy()) {
+                            blocks.push(if views.is_view(b.copy(), view_id.copy()) { merge(b.copy(), Obj.new().j("view", locked.copy()).done()) } else { b.copy() })
+                        }
+                        let changed = merge(m.copy(), Obj.new().j("blocks", Json.Array(blocks)).done())
+                        try i.store.put_message(user.copy(), changed.copy())
+                        try i.event(user.copy(), "message.updated", Obj.new().s("conversation", str_at(m.copy(), "conversation") ?? String()).j("message", changed).done())
+                        let g = Grant { user: user.copy(), agent: agent.copy(), conversation: str_at(m.copy(), "conversation") ?? String(), gate: String() }
+                        try i.shoot_view(ViewWait { g: g, run: String(), id: view_id.copy() }, locked)
+                    }
+                }
+            }
             i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: views.pressed(view_id, at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE) })
             try i.wakes_waited()
             return Answer.Value(Obj.new().b("ok", true).done())
