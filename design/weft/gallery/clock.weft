@@ -1,0 +1,37 @@
+<view title="Clock" width="fit">
+<script>
+  // Drawn again on every frame of the display's: the second hand jumps to each second
+  // and settles, and the view goes out only while it moves.
+  function frame() {
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  const end = (deg: number, d: number) => [130 + Math.sin((deg * Math.PI) / 180) * d, 130 - Math.cos((deg * Math.PI) / 180) * d]
+  const round = (n: number) => Math.round(n * 10) / 10
+
+  export default function View() {
+    const now = new Date()
+    const s = now.getSeconds(), ms = now.getMilliseconds()
+    const second = round((s + (1 - Math.exp(-ms / 1000 * 9))) * 6)
+    const minute = (now.getMinutes() + s / 60) * 6
+    const hour = ((now.getHours() % 12) + now.getMinutes() / 60) * 30
+    const [hx, hy] = end(hour, 52), [mx, my] = end(minute, 78)
+    const [ax, ay] = end(second + 180, 18), [bx, by] = end(second, 90)
+    return (
+      <box class="rounded-2xl bg-raised border-[1.5px] border-line">
+        <svg viewBox="0 0 260 260" class="size-[260px]" stroke-linecap="round">
+          {Array.from({ length: 12 }, (_, i) => {
+            const [x0, y0] = end(i * 30, i % 3 === 0 ? 86 : 92), [x1, y1] = end(i * 30, 100)
+            return <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={i % 3 === 0 ? "var(--ink)" : "var(--ink-3)"} stroke-width={i % 3 === 0 ? 3.5 : 2} />
+          })}
+          <line x1="130" y1="130" x2={hx} y2={hy} stroke="var(--ink)" stroke-width="6" />
+          <line x1="130" y1="130" x2={mx} y2={my} stroke="var(--ink)" stroke-width="4.5" />
+          <line x1={ax} y1={ay} x2={bx} y2={by} stroke="var(--accent)" stroke-width="2.6" />
+          <circle cx="130" cy="130" r="6" fill="var(--accent)" />
+        </svg>
+      </box>
+    )
+  }
+</script>
+</view>

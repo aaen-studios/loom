@@ -195,7 +195,7 @@ The app draws the plot inside its node, leaving room on the left for the y ticks
 
 ## Changes
 
-`view.changed`'s `tree` is the whole tree. Once a change is bigger than 8 KB, it's `ops` instead: each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced, or `{"op": "style", "id", "s", "v"}`, its style only, or `{"op": "runs", "id", "runs"}`, a text's words only, applied in order.
+`view.changed`'s `tree` is the whole tree. A `view.frame` bigger than 8 KB has `ops` instead, the changes to the tree the app had at `base` (its `rev`): each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced; `{"op": "style", "id", "s", "v"}`, its style and its variants (null for none); `{"op": "runs", "id", "runs"}`, a text's words; or `{"op": "draw", "id", "ops"}`, a drawing's ops, so a canvas drawn again each frame doesn't send the tree around it; applied in order. An app whose view isn't at `base` leaves the frame and draws the next whole one.
 
 ## Limits
 

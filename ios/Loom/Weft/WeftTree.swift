@@ -66,10 +66,10 @@ struct WeftView: Equatable, Sendable {
         return s
     }
 
-    /// The view after `view.changed` (protocol.md, "Views"): its new tree where one came,
-    /// whole or as ops, at its new `rev`. None for a change older than what it shows, or
-    /// a tree that can't be drawn. Its `state` and `data` are the instance's: the tree
-    /// has them.
+    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"): its new tree
+    /// where one came, whole or as ops to the tree at `base`, at its new `rev`. None for a
+    /// change older than what it shows, ops to a tree it doesn't have, or a tree that
+    /// can't be drawn. Its `state` and `data` are the instance's: the tree has them.
     func changed(_ f: JSON) -> WeftView? {
         let rev = f["rev"].int ?? self.rev
         if rev < self.rev { return nil }
@@ -80,6 +80,7 @@ struct WeftView: Equatable, Sendable {
             out.tree = t
             out.raw = f["tree"]
         } else if case .array(let ops) = f["ops"] {
+            if let base = f["base"].int, base != self.rev { return nil }
             let raw = WNode.apply(ops, to: self.raw)
             guard let t = WNode.read(raw) else { return nil }
             out.tree = t
@@ -1398,9 +1399,9 @@ struct WNode: Equatable, Sendable, Identifiable {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// `view.changed`'s `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as
-    /// it came: `set` replaces the node with that id and all inside it, `style` its style
-    /// only, `runs` a text's words only.
+    /// A frame's `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as it came:
+    /// `set` replaces the node with that id and all inside it, `style` its style and
+    /// variants, `runs` a text's words, `draw` a drawing's ops.
     static func apply(_ ops: [JSON], to tree: JSON) -> JSON {
         var t = tree
         for op in ops {
@@ -1410,9 +1411,10 @@ struct WNode: Equatable, Sendable, Identifiable {
                 switch op["op"].text {
                 case "set": return op["node"]
                 case "style":
-                    o["s"] = op["s"]
-                    if !op["v"].isNull { o["v"] = op["v"] }
+                    o["s"] = op["s"].isNull ? nil : op["s"]
+                    o["v"] = op["v"].isNull ? nil : op["v"]
                 case "runs": o["runs"] = op["runs"]
+                case "draw": o["ops"] = op["ops"]
                 default: break
                 }
                 return .object(o)

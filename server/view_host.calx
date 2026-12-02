@@ -10,9 +10,11 @@ module server.view_host
 // `state`, or null for the script's own; `data`, `props`, `names`, the
 // components a script draws by name; `watched`), `data` (`data`, its bound
 // tables' new rows), `event` (`handler`, `value`,
-// `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`) and `stop`.
+// `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`), `took` (the
+// instance has taken its last drawing from a frame or a timer) and `stop`.
 // The host sends `tree` (`tree`, the elements View() gave; `state`; `id`, the
-// event's, 0 for the first, or null for a timer's), `log` (`text`), `act`
+// event's, 0 for the first, or null for a timer's; `tick`, true for what a
+// frame or a timer drew), `log` (`text`), `act`
 // (`id`, `action`, `value`, `press`: whether it came from the person's press),
 // `error` (`error`: the script didn't start, or a Worker failed), `stopped`
 // (`why`: a view it stopped, past a limit) and `restart` (it's ending, since a
@@ -35,6 +37,15 @@ pub const IDLE_MS: i64 = 60000
 pub const KEEP_MS: i64 = 1000
 pub const SEND_MS: i64 = 100
 pub const SHOT_MS: i64 = 5000
+// What frames and timers draw goes to the sessions watching as `view.frame`,
+// at most every FRAME_HERE_MS to one on the instance's own computer and every
+// FRAME_AWAY_MS to others, and as `view.changed` at most every TICK_MS
+// (docs/weft-spec.md, "Frames").
+pub const FRAME_HERE_MS: i64 = 16
+pub const FRAME_AWAY_MS: i64 = 33
+pub const TICK_MS: i64 = 1000
+// A frame's tree bigger than this goes as the changes to what the session has.
+pub const OPS_FROM: usize = 8192
 // The lines of a view's log kept.
 pub const LOG_MOST: usize = 50
 // reply and agent, from a view, at most once a second.
@@ -82,6 +93,15 @@ function view() {
   let nextTimer = 0;
   const acts = new Map();
   let nextAct = 0;
+  // Frames: what requestAnimationFrame asked for, the next frame's timer, when
+  // the last began, and whether the instance has yet to take what a frame or a
+  // timer drew last, which the next frame waits for.
+  const frames = new Map();
+  let nextFrame = 0;
+  let frameTimer = null;
+  let frameAt = -Infinity;
+  let owed = false;
+  const FRAME_MS = 1000 / 60;
 
   // JSX as Weft's elements, {el, a, k}, with each function a handler {"$h": id}.
   const Fragment = Symbol("fragment");
@@ -195,8 +215,9 @@ function view() {
 
   const stateOf = () => (mod && mod.state && typeof mod.state === "object") ? mod.state : globalThis.state;
   class Stop extends Error {}
-  // Draws the view, and sends it when it changed, or always for an event.
-  function draw(id) {
+  // Draws the view, and sends it when it changed, or always for an event. What
+  // a frame or a timer drew (`tick`) waits to be taken before the next frame.
+  function draw(id, tick) {
     if (!mod || stopped) return;
     handlers = new Map();
     nextHandler = 0;
@@ -209,17 +230,20 @@ function view() {
     const text = JSON.stringify(tree) + "\n" + s;
     if (id === undefined && text === last) return;
     last = text;
-    post({ t: "tree", tree, state: JSON.parse(s), id: id ?? null });
+    if (tick) owed = true;
+    post({ t: "tree", tree, state: JSON.parse(s), id: id ?? null, ...(tick ? { tick: true } : {}) });
   }
   function stop(why) {
     stopped = true;
     for (const [, t] of timers) { realClearTimeout(t); realClearInterval(t); }
     timers.clear();
+    frames.clear();
+    if (frameTimer !== null) { realClearTimeout(frameTimer); frameTimer = null; }
     post({ t: "stop", why });
   }
-  // One go of the view's code: a handler, a timer or an act's answer, timed by
-  // the host from busy to idle, with the drawing after it.
-  function turn(fn, id, press) {
+  // One go of the view's code: a handler, a frame, a timer or an act's answer,
+  // timed by the host from busy to idle, with the drawing after it.
+  function turn(fn, id, press, tick) {
     if (stopped) return;
     post({ t: "busy" });
     pressing = !!press;
@@ -229,21 +253,47 @@ function view() {
     }
     realSetTimeout(() => {
       pressing = false;
-      try { draw(id); } catch (e) { stop(e instanceof Stop ? e.message : show(e)); }
+      try { draw(id, tick); } catch (e) { stop(e instanceof Stop ? e.message : show(e)); }
       post({ t: "idle" });
+      frameSoon();
     }, 0);
   }
+  // The next frame, at most 60 a second, while someone has the view on screen,
+  // once the instance has taken the last drawing.
+  function frameSoon() {
+    if (frameTimer !== null || owed || !watched || stopped || frames.size === 0) return;
+    frameTimer = realSetTimeout(frame, Math.max(0, frameAt + FRAME_MS - performance.now()));
+  }
+  function frame() {
+    frameTimer = null;
+    if (owed || !watched || stopped || frames.size === 0) return;
+    frameAt = performance.now();
+    const due = [...frames.values()];
+    frames.clear();
+    turn(() => {
+      for (const f of due) {
+        try { f(frameAt); } catch (e) { if (e instanceof Stop) throw e; log(show(e)); }
+      }
+    }, undefined, false, true);
+  }
+  globalThis.requestAnimationFrame = (fn) => {
+    const id = ++nextFrame;
+    if (typeof fn === "function") frames.set(id, fn);
+    frameSoon();
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => { frames.delete(id); };
   // Timers run only while someone has the view on screen, at most every 50 ms.
   globalThis.setInterval = (fn, ms, ...args) => {
     const id = ++nextTimer;
-    timers.set(id, realSetInterval(() => { if (watched) turn(() => fn(...args)); }, Math.max(50, Number(ms) || 0)));
+    timers.set(id, realSetInterval(() => { if (watched) turn(() => fn(...args), undefined, false, true); }, Math.max(50, Number(ms) || 0)));
     return id;
   };
   globalThis.setTimeout = (fn, ms, ...args) => {
     const id = ++nextTimer;
     timers.set(id, realSetTimeout(() => {
       timers.delete(id);
-      if (watched) turn(() => fn(...args)); else waitingTimeouts.push(() => fn(...args));
+      if (watched) turn(() => fn(...args), undefined, false, true); else waitingTimeouts.push(() => fn(...args));
     }, Math.max(50, Number(ms) || 0)));
     return id;
   };
@@ -291,7 +341,12 @@ function view() {
       turn(() => hd.fn(m.value), m.id, hd.press);
     } else if (m.t === "watch") {
       watched = !!m.on;
-      if (watched) for (const f of waitingTimeouts.splice(0)) turn(f);
+      if (watched) for (const f of waitingTimeouts.splice(0)) turn(f, undefined, false, true);
+      if (watched) frameSoon();
+      else if (frameTimer !== null) { realClearTimeout(frameTimer); frameTimer = null; }
+    } else if (m.t === "took") {
+      owed = false;
+      frameSoon();
     } else if (m.t === "data") {
       // Its bound tables changed: it draws again with their rows.
       globalThis.data = Object.freeze(m.data ?? {});
@@ -434,6 +489,12 @@ pub fn stop_line(key: String) -> String {
     return line_of(Obj.new().s("t", String("stop")).s("view", key))
 }
 
+// The line that tells `key`'s Worker the instance has taken what a frame or a
+// timer drew, so its next frame can run.
+pub fn took_line(key: String) -> String {
+    return line_of(Obj.new().s("t", String("took")).s("view", key))
+}
+
 pub fn acted_line(key: String, id: i64, value: Json, error: String) -> String {
     var o = Obj.new().s("t", String("acted")).s("view", key).i("id", id).b("ok", error.len() == 0)
     o = if error.len() == 0 { o.j("value", value) } else { o.s("error", error) }
@@ -506,7 +567,9 @@ pub struct Live {
     pub dirty: bool    // changed since its message was last kept
     pub kept: i64    // when its message was last kept
     pub unsent: bool    // changed since its change was last sent
+    pub soon: bool    // and not only by frames and timers, so it goes at SEND_MS, not TICK_MS
     pub sent: i64    // when it was last sent
+    pub outs: List<Out>    // what each session watching it was sent last
     pub shot_due: bool    // changed since its pictures were last taken
     pub shot: i64    // when they were last taken
     pub acted: i64    // when it last sent a reply or woke its agent
@@ -515,7 +578,17 @@ pub struct Live {
 }
 
 pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
-    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), waiting: 0, dirty: false, kept: 0, unsent: false, sent: 0, shot_due: false, shot: 0, acted: 0, device: String(), log: List<String>() }
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), log: List<String>() }
+}
+
+// What a session watching a view was sent last, by frame or by view.changed:
+// when, at which rev, and its tree, which the next frame's changes are from.
+pub struct Out {
+    pub session: u32
+    pub at: i64
+    pub rev: i64
+    pub tree: Json
+    pub due: bool    // a newer drawing waits for its turn to go
 }
 
 impl Live {

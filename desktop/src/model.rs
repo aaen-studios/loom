@@ -9105,6 +9105,7 @@ impl Model {
             "delta" => self.delta(f),
             "card" => self.card(f),
             "view" => self.view_frame(f),
+            "view.frame" => self.view_changed(f),
             "event" => self.event(f),
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),

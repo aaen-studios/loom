@@ -205,6 +205,7 @@ struct Session {
     active: bool    // someone is using it now, as its `device` frame last said
     front: String    // the conversation in front of them there, or ""
     weft: i64    // the newest Weft it draws views in, as hello says; 0 for an app from before, which gets their pictures
+    here: bool    // it connected from the instance's own computer, straight (`from_here`), as the desktop's own instance
 }
 
 // A call to one of the person's devices, until its result comes.
@@ -4793,7 +4794,7 @@ impl Instance {
                     if req.path == "/ws" and req.method == "GET" {
                         // upgrade answers the request itself.
                         match i.server.upgrade(req.copy()) {
-                            ok(s) => i.sessions.insert(s.id(), Session { socket: s, user: String(), device: String(), live: false, key: String(), tools: Json.Null, hosts: Json.Null, version: protocol.OLDEST, shown: (0, 0), active: false, front: String(), weft: 0 }),
+                            ok(s) => i.sessions.insert(s.id(), Session { socket: s, user: String(), device: String(), live: false, key: String(), tools: Json.Null, hosts: Json.Null, version: protocol.OLDEST, shown: (0, 0), active: false, front: String(), weft: 0, here: from_here(req) }),
                             err(e) => eprintln("loom: /ws from {req.client}: {e}"),
                         }
                         continue
@@ -16316,6 +16317,7 @@ impl Instance {
             if let err(e) = i.view_host_ended() { eprintln("loom: the views' Deno: {e}") }
         }
         let t = now()
+        if let err(e) = i.frames_due(t) { eprintln("loom: views' frames: {e}") }
         if t >= i.view_tick_at {
             i.view_tick_at = t + 100
             if let err(e) = i.views_due(t) { eprintln("loom: views' logic: {e}") }
@@ -16450,13 +16452,23 @@ impl Instance {
     }
 
     // A new drawing from a view's logic: built as any view is, one rev on, and
-    // sent; a drawing that doesn't build stops it.
+    // sent; a drawing that doesn't build stops it. What the person did goes as
+    // view.changed at once, and what frames and timers drew (`tick`) as
+    // view.frame to the sessions watching, with view.changed at most once a
+    // second; the Worker hears it was taken, for its next frame.
     fn view_drew(i: mut Instance, key: String, m: Json) ! Error {
+        let tick = bool_at(m.copy(), "tick") == some(true)
+        try i.view_drew_as(key.copy(), m, tick)
+        if tick and i.views_host != none { try i.view_host_line(view_host.took_line(key)) }
+    }
+
+    fn view_drew_as(i: mut Instance, key: String, m: Json, tick: bool) ! Error {
         let l = i.live_of(key.copy()) else return
         let had = l.view.copy()
         let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"), try i.weft_saved(l.user.copy()))
+        let event = at(m.copy(), "id") != Json.Null
         if let x = mut i.views_live.find(key.copy()) {
-            if at(m.copy(), "id") != Json.Null and x.waiting > 0 { x.waiting -= 1 }
+            if event and x.waiting > 0 { x.waiting -= 1 }
         }
         if made.problems.len() > 0 {
             try i.view_host_line(view_host.stop_line(key.copy()))
@@ -16484,9 +16496,78 @@ impl Instance {
             x.dirty = true
             x.unsent = true
             x.shot_due = true
-            send = t - x.sent >= view_host.SEND_MS
+            if not tick { x.soon = true }
+            send = event or t - x.sent >= (if x.soon { view_host.SEND_MS } else { view_host.TICK_MS })
         }
-        if send { try i.view_send(key) }
+        if send {
+            try i.view_send(key)
+        } else if tick {
+            try i.view_frames(key, t)
+        }
+    }
+
+    // What frames and timers drew of the view `key`, to each session watching
+    // it as view.frame (protocol.md, "Views"): the newest, at most every
+    // FRAME_HERE_MS to one on the instance's own computer and FRAME_AWAY_MS to
+    // others, a session sent one too lately getting it once its time comes.
+    fn view_frames(i: mut Instance, key: String, t: i64) ! Error {
+        let l = i.live_of(key.copy()) else return
+        let rev = int_at(l.view.copy(), "rev") ?? 0
+        let tree = at(l.view.copy(), "tree")
+        var outs = List<view_host.Out>()
+        for o in l.outs {
+            if l.watchers.contains(o.session) { outs.push(o.copy()) }
+        }
+        for w in l.watchers {
+            if not outs.any(|o| o.session == w) { outs.push(view_host.Out { session: w, at: 0, rev: -1, tree: Json.Null, due: false }) }
+        }
+        var text = String()
+        var said = Map<i64, String>()
+        for o in mut outs {
+            if o.rev == rev {
+                o.due = false
+                continue
+            }
+            let s = i.sessions.find(o.session) else continue
+            if not s.live or s.user != l.user { continue }
+            let gap = if s.here { view_host.FRAME_HERE_MS } else { view_host.FRAME_AWAY_MS }
+            if t - o.at < gap {
+                o.due = true
+                continue
+            }
+            if text.len() == 0 { text = "{tree}" }
+            // The changes to what the session has, from the same rev once each.
+            var line = String()
+            if text.len() > view_host.OPS_FROM and o.rev >= 0 {
+                if let had = said.find(o.rev) {
+                    line = had.copy()
+                } else {
+                    if let ops = views.changes(o.tree.copy(), tree.copy()) {
+                        let f = "{Obj.new().s("t", String("view.frame")).s("message", l.message.copy()).s("view", l.id.copy()).i("rev", rev).i("base", o.rev).j("ops", Json.Array(ops)).done()}"
+                        if f.len() < text.len() { line = f }
+                    }
+                    said.insert(o.rev, line.copy())
+                }
+            }
+            if line.len() == 0 { line = "{Obj.new().s("t", String("view.frame")).s("message", l.message.copy()).s("view", l.id.copy()).i("rev", rev).j("tree", tree.copy()).done()}" }
+            _ = i.server.send_text(s.socket, line)
+            o.at = t
+            o.rev = rev
+            o.tree = tree.copy()
+            o.due = false
+        }
+        if let x = mut i.views_live.find(key) { x.outs = outs }
+    }
+
+    // The frames that waited for their session's turn and have it now.
+    fn frames_due(i: mut Instance, t: i64) ! Error {
+        var due = List<String>()
+        for (key, l) in i.views_live {
+            if l.outs.any(|o| o.due and t - o.at >= view_host.FRAME_HERE_MS) { due.push(key.copy()) }
+        }
+        for key in due {
+            try i.view_frames(key, t)
+        }
     }
 
     // Fetches each picture by address the view with logic `key` draws now that
@@ -16530,9 +16611,18 @@ impl Instance {
         let message = l.message.copy()
         let id = l.id.copy()
         let view = l.view.copy()
+        let t = now()
         if let x = mut i.views_live.find(key.copy()) {
             x.unsent = false
-            x.sent = now()
+            x.soon = false
+            x.sent = t
+            // Each session watching it has it as it is now, which its next frame is from.
+            let rev = int_at(view.copy(), "rev") ?? 0
+            var outs = List<view_host.Out>()
+            for w in x.watchers {
+                outs.push(view_host.Out { session: w, at: t, rev: rev, tree: at(view.copy(), "tree"), due: false })
+            }
+            x.outs = outs
         }
         if let run_id = i.run_of_message(user.copy(), message.copy()) {
             var frame = Json.Null
@@ -16600,7 +16690,7 @@ impl Instance {
         var shoot = List<String>()
         var idle = List<String>()
         for (key, l) in i.views_live {
-            if l.unsent and t - l.sent >= view_host.SEND_MS { send.push(key.copy()) }
+            if l.unsent and t - l.sent >= (if l.soon { view_host.SEND_MS } else { view_host.TICK_MS }) { send.push(key.copy()) }
             if l.dirty and t - l.kept >= view_host.KEEP_MS { keep.push(key.copy()) }
             if l.shot_due and t - l.shot >= view_host.SHOT_MS { shoot.push(key.copy()) }
             if l.watchers.len() == 0 and l.unwatched > 0 and t - l.unwatched >= view_host.IDLE_MS { idle.push(key.copy()) }
@@ -20332,7 +20422,8 @@ impl Instance {
         // And the sidebar's folders as they are, so a cache that never kept them, as one
         // from before them, has them all.
         _ = i.server.send_text(s, "{Obj.new().s("t", String("synced")).i("seq", last).j("runs", Json.Array(going)).j("groups", Json.Array(try i.store.groups(user.copy()))).j("emoji", Json.Array(try i.store.emoji(user.copy()))).done()}")
-        i.sessions.insert(s.id(), Session { socket: s, user: user.copy(), device: device.id, live: true, key: String(), tools: Json.Null, hosts: Json.Null, version: version, shown: (0, 0), active: in_use, front: in_front, weft: weft })
+        let here = if let had = i.sessions.find(s.id()) { had.here } else { false }
+        i.sessions.insert(s.id(), Session { socket: s, user: user.copy(), device: device.id, live: true, key: String(), tools: Json.Null, hosts: Json.Null, version: version, shown: (0, 0), active: in_use, front: in_front, weft: weft, here: here })
         // A person who opens an app is likely to write soon (LOO-223).
         i.prestart(user.copy())
         // The owner's first device after an update the instance made by itself hears of

@@ -1026,6 +1026,12 @@ impl Conn {
     /// A frame from the instance. What changes the cache is applied before the app hears
     /// of it, so a crash between the two loses nothing.
     fn frame(mut self, text: own String) {
+        // A view's frame (protocol.md, "Views") goes to the app as it came: the cache
+        // keeps nothing of it, and it may come sixty times a second.
+        if text.starts_with("\{\"t\":\"view.frame\"") {
+            self.to_app.send(ToApp.Text(text))
+            return
+        }
         let f = match parse(text) {
             ok(j) => j,
             err(_) => return,

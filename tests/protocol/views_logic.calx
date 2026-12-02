@@ -8,7 +8,10 @@ module tests.protocol.views_logic
 // none does; a handler stuck in a loop is stopped, and the view says why,
 // while the others go on; a script has no network; an act() the view didn't
 // declare is refused; a picture by address it draws only after it's shown is
-// fetched and goes in; and a script that doesn't run is refused with its line.
+// fetched and goes in; a view drawn on every frame (requestAnimationFrame) sends
+// its watcher view.frame up to 60 a second while it keeps one view.changed a
+// second, and the game of life's frames are the changes to its drawing; and a
+// script that doesn't run is refused with its line.
 //
 // Without Deno for this computer, or a network to fetch it, it's skipped, and
 // it says so.
@@ -137,6 +140,48 @@ fn changes_in(app: mut Session, view: String, ms: u32) -> i64 {
         }
     }
 }
+
+// What comes for `view` in `ms`: its view.frame frames, its view.changed
+// events, and whether a frame came as changes to a drawing (`draw`), from the
+// rev the one before it had.
+fn frames_in(app: mut Session, view: String, ms: u32) -> (i64, i64, bool) {
+    let began = unsafe { Instant.now() }
+    let from = app.frames.len()
+    loop {
+        let spent = u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(u64(ms)))
+        if spent >= ms { break }
+        match app.until("view.frame", "", ms - spent) {
+            ok(_) => {},
+            err(_) => break,
+        }
+    }
+    var frames: i64 = 0
+    var changes: i64 = 0
+    var drew = false
+    var rev: i64 = -1
+    for f in app.frames[from..] {
+        if str_at(f.copy(), "view") != some(view.copy()) { continue }
+        let t = str_at(f.copy(), "t") ?? String()
+        if t == "event" and str_at(f.copy(), "kind") == some(String("view.changed")) { changes += 1 }
+        if t != "view.frame" and t != "event" { continue }
+        if t == "view.frame" {
+            frames += 1
+            if "{at(f.copy(), "ops")}".contains("\"op\":\"draw\"") and int_at(f.copy(), "base") == some(rev) { drew = true }
+        }
+        rev = int_at(f, "rev") ?? rev
+    }
+    return (frames, changes, drew)
+}
+
+// A view drawn again on every frame of the display's.
+const TICKING: str = #"
+<view id="ticks"><script>
+export const state = { n: 0 }
+function frame() { state.n++; requestAnimationFrame(frame) }
+requestAnimationFrame(frame)
+export default function View() { return <text>{state.n}</text> }
+</script></view>
+"#
 
 const STUCK: str = #"
 <view id="stuck"><script>
@@ -384,6 +429,37 @@ fn run(i: Instance, pictures: String) ! Error {
     let called = view_in(called_msg.copy())
     let ops = "{at(called.copy(), "tree")}"
     try see(int_at(called.copy(), "v") == some(2) and ops.contains("\"op\":\"dots\"") and ops.contains("\"fills\":[\"@pink\",\"@sky\"]") and ops.contains("\"blur\":2") and ops.contains("\"blend\":\"screen\"") and ops.contains("\"fill\":\"@mint\""), "a canvas draws by calls in logic, its batches making it Weft 2", ops)
+    // --- Frames: a view drawn at the display's rate ---
+    let ticks_msg = try show(mut app, chat.copy(), String("m_12"), String(TICKING))
+    let ticks_message = str_at(ticks_msg.copy(), "id") ?? String()
+    try see(view_in(ticks_msg.copy()) != Json.Null, "a view with requestAnimationFrame shows", reply_text(ticks_msg))
+    _ = try app.cmd("w_3", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", ticks_message.copy()).s("view", String("ticks")).done()])).done())
+    _ = frames_in(mut app, String("ticks"), 500)
+    let read_before = app.frames.len()
+    let (frames, changes, _) = frames_in(mut app, String("ticks"), 3000)
+    try see(frames >= 20 and frames <= 190, "its watcher on this computer gets its frames, at most 60 a second", "{frames} frames in 3 s")
+    // The events kept for it: its view.changed, and nothing else of its.
+    var kept = List<String>()
+    for f in app.frames[read_before..] {
+        if str_at(f.copy(), "t") == some(String("event")) and "{f}".contains("ticks") { kept.push(str_at(f, "kind") ?? String()) }
+    }
+    try see(changes >= 2 and changes <= 4 and i64.wrap(u64(kept.len())) == changes, "while it keeps one view.changed a second, not one a frame", "{changes} view.changed; its events: {kept}")
+    _ = try app.cmd("w_4", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
+    _ = frames_in(mut app, String("ticks"), 600)
+    let (stopped_frames, _, _) = frames_in(mut app, String("ticks"), 1500)
+    try see(stopped_frames == 0, "and its frames stop once no one watches it", "{stopped_frames} frames")
+
+    // --- Frames of a big drawing go as its changes ---
+    let life_src = try fs.read_text(String("design/weft/gallery/life.weft")) ?? String()
+    let life_msg = try show(mut app, chat.copy(), String("m_13"), life_src)
+    let life = view_in(life_msg.copy())
+    let life_id = str_at(life.copy(), "id") ?? String()
+    let life_message = str_at(life_msg.copy(), "id") ?? String()
+    try see("{at(life.copy(), "tree")}".len() > 8192, "the game of life draws a big tree", reply_text(life_msg))
+    _ = try app.cmd("w_5", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", life_message.copy()).s("view", life_id.copy()).done()])).done())
+    let (generations, _, drew) = frames_in(mut app, life_id.copy(), 2500)
+    try see(generations >= 8 and drew, "its frames come as the changes to its drawing, from the rev before", "{generations} frames, changes to its drawing: {drew}")
+    _ = try app.cmd("w_6", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
 
     // --- A script that doesn't run ---
     let broken = reply_text(try show(mut app, chat.copy(), String("m_7"), String(BROKEN)))

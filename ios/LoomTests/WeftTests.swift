@@ -368,6 +368,26 @@ struct WeftModelTests {
         #expect(m.shown.first?.blocks.first?.view?.rev == 5)
     }
 
+    @Test func aFrameChangesTheViewFromTheTreeItHas() throws {
+        let m = opened()
+        let drawing: JSON = ["t": "draw", "id": "n2", "vb": [0, 0, 10, 10], "ops": []]
+        came(m, [reply("m_1", view(box("n0", [words("n1", "1"), drawing]), rev: 2, logic: true))])
+        m.take(["t": "view.frame", "message": "m_1", "view": "view_1", "rev": 3, "base": 2,
+                "ops": [["op": "runs", "id": "n1", "runs": [["text": "2"]]],
+                        ["op": "draw", "id": "n2", "ops": [["op": "path", "d": [["M", 1, 1], ["L", 2, 2]], "stroke": "@ink"]]]]])
+        let v = try #require(m.shown.first?.blocks.first?.view)
+        #expect(v.rev == 3)
+        #expect(v.tree.words.contains("2"))
+        guard case .draw(let d) = v.tree.c[1].kind else { Issue.record("not a drawing"); return }
+        #expect(d.ops.count == 1)
+        // Changes to a tree it doesn't have are left for the next whole one.
+        m.take(["t": "view.frame", "message": "m_1", "view": "view_1", "rev": 5, "base": 4,
+                "ops": [["op": "runs", "id": "n1", "runs": [["text": "9"]]]]])
+        #expect(m.shown.first?.blocks.first?.view?.rev == 3)
+        m.take(["t": "view.frame", "message": "m_1", "view": "view_1", "rev": 6, "tree": box("n0", [words("n1", "6")])])
+        #expect(m.shown.first?.blocks.first?.view?.tree.words == "6")
+    }
+
     @Test func aViewInAReplyBeingWrittenTakesItsPlace() throws {
         let m = opened()
         m.take(["t": "view", "message": "m_9", "block": 1, "view": view(box("n0", [words("n1", "Live")]))])

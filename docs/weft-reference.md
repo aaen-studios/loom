@@ -151,8 +151,9 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 
 - `state` is its starting state, JSON; the default export draws the view from it, in Weft's elements and components.
 - Handlers `onClick`, `onInput`, `onChange`, `onSubmit`, `onPress`, `onToggle` change `state`, and it draws again. `setInterval` and `setTimeout` (every 50 ms at most) run while someone has it on screen.
+- `requestAnimationFrame(fn)` calls `fn(t)` (ms since it started) before the next drawing, up to 60 a second while someone has it on screen, for a simulation or a game: call it again in `fn` to keep going, and `cancelAnimationFrame(id)` to stop. Motion that only has to look smooth (a hand that eases, a card that turns) is a transition or an animation, which the apps play themselves.
 - It has `state`, `data` (its bound data, read-only), `Math`, `Date`, `Intl`, `JSON`, `crypto.randomUUID`, `console.log` (which preview_view shows you) and `act(action, value)`. No network, files or imports.
-- 100 ms an event, 32 MB, state of 256 KB. One that goes past stops and says why.
+- 100 ms an event, timer or frame, 32 MB, state of 256 KB. One that goes past stops and says why.
 
 ## Actions
 
