@@ -197,6 +197,8 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 Keyframes animate `opacity`, `scale`, `rotate`, `translate`, the colours and `width`/`height`. Motion stops off screen, holds still when the person's system asks for less motion, and runs at the display's rate.
 
+On the desktop, GPUI turns, scales and skews only what a view paints itself, an `icon`, `svg`, `canvas` or `ring`; anything else is only moved, so `animate-ping` on a box fades without growing. A transition eases a hover there; a press and `group-hover` change at once.
+
 ### Variants
 
 A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.

@@ -161,12 +161,14 @@ fn width_of(text: &str, size: f32, window: &mut Window) -> f32 {
         .f()
 }
 
-/// A drawing's ops, its `vb` scaled into `b`, keeping its shape unless `fill`.
+/// A drawing's ops, its `vb` scaled into `b`, keeping its shape unless `fill`, and
+/// turned, scaled or skewed by `tf`, the node's transform, when it has one.
 #[allow(clippy::too_many_arguments)]
 pub fn drawing(
     ops: &[Op],
     vb: [f32; 4],
     fill: bool,
+    tf: Option<[f32; 6]>,
     b: Bounds<Pixels>,
     t: Theme,
     current: Hsla,
@@ -185,7 +187,12 @@ pub fn drawing(
         b.origin.x.f() + (bw - vw * sx) / 2.0 - vb[0] * sx,
         b.origin.y.f() + (bh - vh * sy) / 2.0 - vb[1] * sy,
     );
-    let mut stack: Vec<([f32; 6], f32)> = vec![([sx, 0.0, 0.0, sy, ox, oy], 1.0)];
+    let fit = [sx, 0.0, 0.0, sy, ox, oy];
+    let m = match tf {
+        Some(tf) => times(&tf, &fit),
+        None => fit,
+    };
+    let mut stack: Vec<([f32; 6], f32)> = vec![(m, 1.0)];
     for op in ops {
         let (m, group_alpha) = *stack
             .last()
@@ -302,27 +309,38 @@ fn arc(cx_: f32, cy: f32, r: f32, from: f32, to: f32) -> Vec<Point<Pixels>> {
         .collect()
 }
 
-/// A ring's track and how far along it is, in `b`.
+/// A ring's track and how far along it is, in `b`, through `tf` when it's transformed.
 pub fn ring(
     b: Bounds<Pixels>,
     value: f32,
     width: f32,
     track: Hsla,
     color: Hsla,
+    tf: Option<[f32; 6]>,
     window: &mut Window,
 ) {
     let (w, h) = (b.size.width.f(), b.size.height.f());
     let r = (w.min(h) - width) / 2.0;
     let (cx_, cy) = (b.origin.x.f() + w / 2.0, b.origin.y.f() + h / 2.0);
+    let moved = |q: Point<Pixels>| match &tf {
+        Some(m) => at(m, q.x.f(), q.y.f()),
+        None => q,
+    };
+    let width = match &tf {
+        Some(m) => {
+            width * ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0
+        }
+        None => width,
+    };
     for (from, to, c) in [(0.0, 1.0, track), (0.0, value, color)] {
         if to - from <= 0.0 {
             continue;
         }
         let pts = arc(cx_, cy, r, from, to);
         let mut p = PathBuilder::stroke(px(width));
-        p.move_to(pts[0]);
+        p.move_to(moved(pts[0]));
         for q in &pts[1..] {
-            p.line_to(*q);
+            p.line_to(moved(*q));
         }
         if let Ok(path) = p.build() {
             window.paint_path(path, c);
