@@ -157,6 +157,22 @@ struct WeftLayoutTests {
         #expect(out.frames[1] == CGRect(x: 50, y: 0, width: 200, height: 20))
     }
 
+    @Test func aTableThatScrollsKeepsItsColumnsLeastWidths() throws {
+        let rows: JSON = [["cells": [["c": []], ["c": []]]]]
+        let wide = try #require(WeftView(view(box("n0", [["t": "table", "id": "t0", "cols": 2, "rows": rows, "mins": [110, 88], "scroll": "x"]]))))
+        if case .table(_, _, _, let mins) = wide.tree.c[0].kind { #expect(mins == [110, 88]) } else { Issue.record("not a table") }
+        // Without `scroll`, as an older instance sends it, its columns are even.
+        let even = try #require(WeftView(view(box("n0", [["t": "table", "id": "t0", "cols": 2, "rows": rows, "mins": [110, 88]]]))))
+        if case .table(_, _, _, let mins) = even.tree.c[0].kind { #expect(mins.isEmpty) } else { Issue.record("not a table") }
+        // Given less than they add up to, the columns keep their least widths.
+        var b = WBox()
+        b.mode = .grid
+        b.cols = [.minmax(110, .fr(1)), .minmax(88, .fr(1))]
+        let out = WeftFlow.layout(b, [WItem(), WItem()], width: .exactly(150), height: nil, measure: fixed(CGSize(width: 10, height: 20)))
+        #expect(out.frames.map(\.width) == [110, 88])
+        #expect(out.frames[1].minX == 110)
+    }
+
     @Test func lengthsResolveAgainstTheirBox() {
         #expect(WLen.pct(0.25).resolve(400) == 100)
         #expect(WLen.full.resolve(320) == 320)

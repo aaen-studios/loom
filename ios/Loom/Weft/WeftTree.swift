@@ -1116,7 +1116,7 @@ enum WKind: Equatable, Sendable {
     case img(WImg)
     case draw(WDraw)
     case chart(WChart)
-    case table(cols: Int, rows: [WRow], sticky: Bool)
+    case table(cols: Int, rows: [WRow], sticky: Bool, mins: [Double])
     case input(WInput)
     case select(WSelect)
     case toggle(name: String, value: Bool, runs: [WRun])
@@ -1209,7 +1209,9 @@ struct WNode: Equatable, Sendable, Identifiable {
                 }
                 rows.append(WRow(cells: cells, head: r["head"].bool == true))
             }
-            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true)
+            // Each column's least width, when it scrolls sideways once they don't fit.
+            let mins = v["scroll"].string == "x" ? v["mins"].array.map { max($0.double ?? 0, 0) } : []
+            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true, mins: mins)
         case "input":
             kind = .input(WInput(kind: v["kind"].string ?? "text", name: v["name"].text, value: plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1)))
         case "select":
@@ -1248,7 +1250,7 @@ struct WNode: Equatable, Sendable, Identifiable {
         case .input(let i) where !i.name.isEmpty: out.append(WField(node: id, name: i.name, start: .string(i.value)))
         case .select(let s) where !s.name.isEmpty: out.append(WField(node: id, name: s.name, start: .string(s.value)))
         case .toggle(let name, let value, _) where !name.isEmpty: out.append(WField(node: id, name: name, start: .bool(value)))
-        case .table(_, let rows, _):
+        case .table(_, let rows, _, _):
             for k in rows.flatMap(\.cells).flatMap(\.c) { k.fields(&out) }
         default: break
         }
@@ -1258,7 +1260,7 @@ struct WNode: Equatable, Sendable, Identifiable {
     /// Calls `see` with this node and each inside it, cells' too.
     func walk(_ see: (WNode) -> Void) {
         see(self)
-        if case .table(_, let rows, _) = kind {
+        if case .table(_, let rows, _, _) = kind {
             for k in rows.flatMap(\.cells).flatMap(\.c) { k.walk(see) }
         }
         for k in c { k.walk(see) }

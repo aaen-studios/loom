@@ -1394,6 +1394,14 @@ impl Chart {
     }
 }
 
+/// How wide a cell across `span` columns from `at` must be: those columns' least
+/// widths and the gaps between them.
+pub fn spans_least(mins: &[f32], at: usize, span: usize, gap: f32) -> f32 {
+    let end = (at + span.max(1)).min(mins.len());
+    let taken = mins.get(at..end).unwrap_or(&[]);
+    taken.iter().sum::<f32>() + gap * taken.len().saturating_sub(1) as f32
+}
+
 /// A table's row: its cells, each with what's in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
@@ -1431,6 +1439,9 @@ pub enum Kind {
     Table {
         cols: usize,
         rows: Vec<Vec<Cell>>,
+        /// Each column's least width, which keeps its words whole, when the table
+        /// scrolls sideways once they don't fit (`scroll: "x"`); empty otherwise.
+        mins: Vec<f32>,
     },
     Input {
         kind: String,
@@ -1567,10 +1578,14 @@ impl Node {
                         rows.push(cells);
                     }
                 }
-                Kind::Table {
-                    cols: v.get("cols").and_then(Value::as_u64).unwrap_or(1).max(1) as usize,
-                    rows,
-                }
+                let cols = v.get("cols").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+                let mins = match (v.get("scroll").and_then(Value::as_str), v.get("mins")) {
+                    (Some("x"), Some(Value::Array(m))) => (0..cols)
+                        .map(|i| m.get(i).and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as f32)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                Kind::Table { cols, rows, mins }
             }
             "input" => Kind::Input {
                 kind: text(v, "kind"),
@@ -1813,6 +1828,34 @@ mod tests {
             .changed(&json!({"rev": 4, "tree": {"t": "box", "id": "n0"}, "data": {"sales": [{"day": 1}]}}))
             .unwrap();
         assert_eq!((c.rev, c.tree.c.len()), (4, 0));
+    }
+
+    #[test]
+    fn a_table_that_scrolls_keeps_its_columns_least_widths() {
+        let table = |t: Value| {
+            let v = View::of(&json!({"tree": {"t": "box", "id": "n0", "c": [t]}})).unwrap();
+            match &v.tree.c[0].kind {
+                Kind::Table { mins, .. } => mins.clone(),
+                _ => panic!("not a table"),
+            }
+        };
+        let rows = json!([{"cells": [{"c": []}, {"c": []}, {"c": []}]}]);
+        assert_eq!(
+            table(
+                json!({"t": "table", "id": "t0", "cols": 3, "rows": rows, "mins": [110, 88], "scroll": "x"})
+            ),
+            vec![110.0, 88.0, 0.0]
+        );
+        // Without `scroll`, as an older instance sends it, its columns are even.
+        assert!(table(
+            json!({"t": "table", "id": "t0", "cols": 3, "rows": rows, "mins": [110, 88]})
+        )
+        .is_empty());
+        let mins = [110.0, 88.0, 40.0];
+        assert_eq!(spans_least(&mins, 1, 1, 8.0), 88.0);
+        assert_eq!(spans_least(&mins, 0, 3, 8.0), 254.0);
+        assert_eq!(spans_least(&mins, 2, 2, 8.0), 40.0);
+        assert_eq!(spans_least(&mins, 3, 1, 8.0), 0.0);
     }
 
     #[test]

@@ -108,7 +108,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 
 ### Tables
 
-`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)). `sticky` keeps its head in view in a `scroll`.
+`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)). `sticky` keeps its head in view in a `scroll`.
 
 ### Controls
 

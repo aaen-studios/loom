@@ -29,7 +29,7 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `icon` | `name` (Lucide's), `size`, `ops` (its drawing, in a 24 × 24 space, as a `draw`'s) | None |
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |
-| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`. Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
+| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins` and `scroll` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
 | `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic), `filter` | None |
 | `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter` | None |
 | `toggle` | `name`, `value` (true or false), `on`, `runs` (its label) | None |
@@ -52,6 +52,12 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 ```
 
 A run has `text` (a `\n` in it is a line break) and what's different about it: `b` (bold, or a weight as a number), `i`, `u`, `strike`, `code`, `kbd`, `mark`, `sub`, `sup`, `fg`, `bg`, `size`, `font` (`mono`), and `href`, an https address. Everything else about the text is its node's style, and what its node doesn't say it takes from the boxes around it, as CSS inherits.
+
+### Tables
+
+A table's words wrap only between words. `mins` is each column's least width in pixels, from the instance: its widest cell's longest word, estimated from its characters at the cell's size and weight, with the cell's padding and border, and room for the chevron in a head that sorts. A word is never counted wider than 240 pixels, so a longer one may break. A cell across several columns adds nothing to them.
+
+With `scroll: "x"`, an app lays each column at `minmax(min, 1fr)`: the columns share the table's width evenly, none narrower than its `min`. When they add up to more than the table has (the `mins` and the gaps between them), the table is that wide inside itself and scrolls sideways, as a reply's table in the chat does. A table without `scroll` has even columns, `minmax(0, 1fr)`, as from an older instance.
 
 ### Pressing
 
