@@ -1,7 +1,9 @@
+import UIKit
 import XCTest
 
 /// The chat as a person uses it, on sample frames: the emoji picker in the keyboard's
-/// place (LOO-361) and a long message cut with Show more (LOO-357). Each step keeps a
+/// place (LOO-361), a long message cut with Show more (LOO-357) and a picture pasted in
+/// the composer (LOO-549). Each step keeps a
 /// screenshot in the result bundle, and in the folder `LOOM_UI_SHOTS` names, when it
 /// names one.
 @MainActor
@@ -129,5 +131,27 @@ final class ChatUITests: XCTestCase {
         let opened = app.buttons["Show less"].firstMatch.waitForExistence(timeout: 5)
         shot(app, "opened by a tap on its words")
         XCTAssertTrue(opened, "it opened")
+    }
+
+    // MARK: A picture pasted (LOO-549)
+
+    func testAPicturePastedIsAttached() {
+        let app = builder()
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80)).image { c in
+            UIColor.systemTeal.setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+        }
+        UIPasteboard.general.image = picture
+        let field = app.textViews["Message"]
+        field.tap()
+        field.press(forDuration: 1)
+        let paste = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "Paste is offered for a picture")
+        shot(app, "paste offered for a picture")
+        paste.tap()
+        let attached = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Picture, Photo")).firstMatch
+        let came = attached.waitForExistence(timeout: 10)
+        shot(app, "picture pasted")
+        XCTAssertTrue(came, "the picture is attached")
     }
 }
