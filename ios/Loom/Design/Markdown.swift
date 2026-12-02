@@ -1,9 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Markdown as the chat draws it: paragraphs, headings, lists, quotes, rules and code
-/// blocks, with Foundation's inline Markdown (bold, italics, code, links) inside each.
-/// Tables and anything else it doesn't know show as they were written, in mono.
+/// Markdown as the chat draws it: paragraphs, headings, lists with their task boxes,
+/// quotes, rules, code blocks and tables, with Foundation's inline Markdown (bold,
+/// italics, strikethrough, code, links) inside each, and footnotes as the desktop shows
+/// them. Lines of pipes that aren't a table show as they were written, in mono.
 struct MarkdownView: View {
     var text: String
     /// What a person typed keeps its line breaks.
@@ -55,9 +56,14 @@ struct MarkdownView: View {
         case item(indent: Int, mark: String, text: String)
         case quote(String)
         case code(language: String, text: String)
+        case table(MarkdownTable)
         case raw(String)
         case rule
     }
+
+    /// A task list item's marks (`- [ ]`, `- [x]`), drawn as boxes.
+    static let taskOpen = "[ ]"
+    static let taskDone = "[x]"
 
     /// The parts of a reply that may be growing as it's written. What's before its last
     /// blank line outside a code block is parsed once and kept, and only what follows
@@ -117,11 +123,16 @@ struct MarkdownView: View {
         let key = (strongInk ? "\u{1}" + s : s) as NSString
         if let kept = inlineKept.object(forKey: key) { return kept.value }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        var out = (try? AttributedString(markdown: s, options: options)) ?? AttributedString(s)
+        let marked = footnotes(s)
+        var out = (try? AttributedString(markdown: marked, options: options)) ?? AttributedString(marked)
+        if marked != s { italicFootnotes(&out) }
         for run in out.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
                 out[run.range].font = Fonts.code
                 out[run.range].backgroundColor = P.raised2
+            }
+            if let intent = run.inlinePresentationIntent, intent.contains(.strikethrough) {
+                out[run.range].strikethroughStyle = .single
             }
             if strongInk, let intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) {
                 out[run.range].foregroundColor = P.ink
@@ -133,6 +144,31 @@ struct MarkdownView: View {
         }
         inlineKept.setObject(Kept(out), forKey: key, cost: s.utf8.count)
         return out
+    }
+
+    /// A footnote's mark, `[^1]`, between two characters of the private use area, which
+    /// `inline` makes `[1]` in italics, as the desktop shows it: Markdown's own `*` can't
+    /// make it italic straight after a word. Code is left as it is.
+    static func footnotes(_ s: String) -> String {
+        guard s.contains("[^") else { return s }
+        // Outside code: the even pieces between backticks.
+        return s.components(separatedBy: "`").enumerated().map { i, piece in
+            i % 2 == 1 ? piece : piece.replacingOccurrences(of: #"\[\^([^\]\s]+)\]"#, with: "\(footOpen)$1\(footClose)", options: .regularExpression)
+        }.joined(separator: "`")
+    }
+
+    static let footOpen: Character = "\u{E000}"
+    static let footClose: Character = "\u{E001}"
+
+    /// Each footnote's mark that `footnotes` made, as `[1]` in italics.
+    private static func italicFootnotes(_ out: inout AttributedString) {
+        while let open = out.characters.firstIndex(of: footOpen),
+              let close = out.characters[open...].firstIndex(of: footClose) {
+            let inner = AttributedString(out[out.characters.index(after: open)..<close])
+            var mark = AttributedString("[") + inner + AttributedString("]")
+            mark.inlinePresentationIntent = (out[open..<close].inlinePresentationIntent ?? []).union(.emphasized)
+            out.replaceSubrange(open...close, with: mark)
+        }
     }
 
     /// Inline Markdown with its links and mentions as the chat shows them (PLAN.md,
@@ -292,9 +328,21 @@ private struct PartView: View, Equatable {
         case .item(let indent, let mark, let s):
             // An item inside an item, quieter where the text asks for it.
             let inner = indent > 0 ? quiet : nil
+            let task = mark == MarkdownView.taskOpen || mark == MarkdownView.taskDone
+            let done = mark == MarkdownView.taskDone
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(inner != nil && mark == "•" ? "◦" : mark).font(font).foregroundStyle(P.ink3).frame(minWidth: 14, alignment: .trailing)
-                MarkdownView.text(s, links: links, side: side, strongInk: strongInk).font(font).foregroundStyle(inner ?? ink).lineSpacing(4)
+                if task {
+                    // A task's box, as the desktop draws it: filled with a tick once it's
+                    // done, and its words a step back.
+                    Image(systemName: done ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(done ? P.ink : P.ink3)
+                        .frame(minWidth: 14, alignment: .trailing)
+                        .accessibilityLabel(done ? "Done" : "Not done")
+                } else {
+                    Text(inner != nil && mark == "•" ? "◦" : mark).font(font).foregroundStyle(P.ink3).frame(minWidth: 14, alignment: .trailing)
+                }
+                MarkdownView.text(s, links: links, side: side, strongInk: strongInk).font(font).foregroundStyle(done ? P.ink3 : inner ?? ink).lineSpacing(4)
                     .pillFrames(s.contains(cardLink))
             }
             .padding(.leading, CGFloat(indent) * 16)
@@ -306,6 +354,8 @@ private struct PartView: View, Equatable {
                 .overlay(alignment: .leading) { Rectangle().fill(P.lineStrong).frame(width: 2) }
         case .code(let language, let s):
             CodeBlock(language: language, text: s)
+        case .table(let t):
+            TableView(table: t, links: links, side: side)
         case .raw(let s):
             Sideways {
                 Text(s).font(Fonts.code).foregroundStyle(P.ink2).fixedSize()
@@ -364,8 +414,20 @@ extension MarkdownView {
                 i += 1
                 continue
             }
+            // A table: a header, then its divider (PLAN.md, "Long messages and tables").
+            if trimmed.contains("|"), let (table, end) = MarkdownTable.at(lines, i) {
+                flush()
+                parts.append(.table(table))
+                i = end
+                continue
+            }
             if trimmed.isEmpty {
                 flush()
+            } else if let (id, rest) = footnote(trimmed) {
+                // A footnote, as the desktop shows it: its own line, `[1]` in italics,
+                // then its words.
+                flush()
+                parts.append(.paragraph("[^\(id)]: \(rest)"))
             } else if let level = heading(trimmed) {
                 flush()
                 parts.append(.heading(level, String(trimmed.dropFirst(level + 1))))
@@ -402,24 +464,33 @@ extension MarkdownView {
         return hashes
     }
 
-    private static func item(_ s: String) -> (String, String)? {
+    /// A footnote's line, `[^1]: Its words`: its id and its words.
+    private static func footnote(_ s: String) -> (String, String)? {
+        guard s.hasPrefix("[^"), let close = s.firstIndex(of: "]") else { return nil }
+        let id = s[s.index(s.startIndex, offsetBy: 2)..<close]
+        let after = s[s.index(after: close)...]
+        guard !id.isEmpty, !id.contains(where: \.isWhitespace), after.hasPrefix(":") else { return nil }
+        return (String(id), after.dropFirst().trimmingCharacters(in: .whitespaces))
+    }
+
+    static func item(_ s: String) -> (String, String)? {
+        var found: (String, String)?
         for bullet in ["- ", "* ", "+ "] where s.hasPrefix(bullet) {
-            var rest = String(s.dropFirst(2))
-            if rest.hasPrefix("[ ] ") { return ("○", String(rest.dropFirst(4))) }
-            if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") {
-                rest = String(rest.dropFirst(4))
-                return ("✓", rest)
-            }
-            return ("•", rest)
+            found = ("•", String(s.dropFirst(2)))
+            break
         }
-        let digits = s.prefix { $0.isNumber }
-        if !digits.isEmpty, digits.count < 4 {
+        if found == nil {
+            let digits = s.prefix { $0.isNumber }
             let after = s.dropFirst(digits.count)
-            if after.hasPrefix(". ") || after.hasPrefix(") ") {
-                return ("\(digits).", String(after.dropFirst(2)))
+            if !digits.isEmpty, digits.count < 4, after.hasPrefix(". ") || after.hasPrefix(") ") {
+                found = ("\(digits).", String(after.dropFirst(2)))
             }
         }
-        return nil
+        // A task list's item, its box in place of its mark.
+        guard let (mark, rest) = found else { return nil }
+        if rest.hasPrefix("[ ] ") { return (taskOpen, String(rest.dropFirst(4))) }
+        if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") { return (taskDone, String(rest.dropFirst(4))) }
+        return (mark, rest)
     }
 }
 
