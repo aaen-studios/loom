@@ -19,19 +19,37 @@
 //    several at once. One that fails runs again alone, and fails only if it
 //    fails again; one that passes then is listed as flaky.
 //
+// Every program it starts has one temporary folder for the run as its TEMP, TMP
+// and TMPDIR, loom-check-… in the system's, which goes whole when the run ends,
+// with whatever the tests left in it: a test that crashed, ran out of time or
+// didn't clean up leaves nothing behind (LOO-586). It's locked while the run
+// goes, so a run that was itself stopped has its folder removed by the next.
+//
 // It exits with 1 if anything failed, after running all of it.
+import std.bytes
+import std.crypto.{random_bytes}
 import std.env
 import std.fs
+import std.fs.{FileLock}
 import std.process.{Command, Output, output_all, exit, processors}
+import std.thread.{sleep}
 
 // The folders that hold Calx code. core/ joins when it has some.
 const FOLDERS: str = "shared server core shop tests scripts"
 // How long one protocol test may take before it's stopped, in milliseconds. The
 // slowest take under a minute.
 const TEST_LIMIT_MS: u64 = 600000
+// The run's temporary folders, in the system's, and the lock in each.
+const SCRATCH: str = "loom-check-"
+const LOCK: str = ".lock"
 
 fn calx() -> String {
     return env.variable(String("CALX")) ?? String("calx")
+}
+
+/// Calx, with the run's temporary folder `tmp` as its own and everything it starts.
+fn calx_in(tmp: String) -> Command {
+    return Command.new(calx()).env(String("TEMP"), tmp.copy()).env(String("TMP"), tmp.copy()).env(String("TMPDIR"), tmp)
 }
 
 /// In GitHub Actions, whose annotations a few lines are written as.
@@ -70,23 +88,90 @@ fn secs(ns: u64) -> String {
 
 /// Whether the Calx here is the pinned one. In CI a different one is a failure,
 /// since CI installs the pinned one; elsewhere it's said, and the checks go on.
-fn pinned() -> bool ! Error {
-    let said = try Command.new(calx()).args([String("scripts/calx_pin.calx")]).output()
+fn pinned(tmp: String) -> bool ! Error {
+    let said = try calx_in(tmp).args([String("scripts/calx_pin.calx")]).output()
     if said.status.success() { return true }
     show(said.copy())
     return not in_ci()
+}
+
+/// The run's temporary folder, and the lock that says the run still goes.
+struct Scratch {
+    dir: String
+    lock: FileLock
+}
+
+/// The system's temporary folder: the one fs.temp_dir makes its folders in
+/// (CLX-513).
+fn temp_root() -> String ! Error {
+    let probe = try fs.temp_dir()
+    var end: usize = 0
+    var k: usize = 0
+    for ch in probe.runes() {
+        if ch == '/' or ch == '\\' { end = k }
+        k += "{ch}".len()
+    }
+    try fs.remove_dir(probe.copy())
+    if end == 0 { fail "{probe} isn't in a folder" }
+    return probe[..end].copy()
+}
+
+/// Makes the run's temporary folder, after removing those of runs that were
+/// stopped before they could: each whose lock no run holds.
+fn make_scratch() -> Scratch ! Error {
+    let root = try temp_root()
+    for name in try fs.list(root.copy()) {
+        if not name.starts_with(SCRATCH) { continue }
+        let dir = "{root}/{name}"
+        let lock = "{dir}/{LOCK}"
+        if not fs.exists(lock.copy()) { continue }
+        let taken = match fs.try_lock(lock, List<u8>()) {
+            ok(t) => t,
+            err(_) => continue,
+        }
+        let free = taken else continue
+        if let err(_) = free.release() { continue }
+        if remove_all(dir.copy()) { println("removed {dir}, which a run that was stopped left") }
+    }
+    let dir = "{root}/{SCRATCH}{bytes.hex(random_bytes(6))}"
+    try fs.make_dir(dir.copy())
+    let lock = try fs.try_lock("{dir}/{LOCK}", List<u8>()) else { fail "{dir}/{LOCK} is locked already" }
+    return Scratch { dir: dir, lock: lock }
+}
+
+/// Removes `dir` with everything in it, trying again for up to 10 s, since on
+/// Windows a program that has just ended can hold its files a moment longer.
+/// Whether it went.
+fn remove_all(dir: String) -> bool {
+    var tries: usize = 0
+    loop {
+        if not fs.exists(dir.copy()) { return true }
+        match fs.remove_dir_all(dir.copy()) {
+            ok => return true,
+            err(e) => {
+                tries += 1
+                if tries >= 40 {
+                    eprintln("couldn't remove {dir}: {e}")
+                    return false
+                }
+            },
+        }
+        unsafe { sleep(250000000) }
+    }
 }
 
 fn main() ! Error {
     let files = try sources()
     var failed = List<String>()
     var flaky = List<String>()
+    let scratch = try make_scratch()
+    let tmp = scratch.dir.copy()
 
     // 1. The pinned Calx.
-    if not try pinned() { failed.push(String("the pinned Calx")) }
+    if not try pinned(tmp.copy()) { failed.push(String("the pinned Calx")) }
 
     // 2. Formatting.
-    let fmt = try Command.new(calx()).arg(String("fmt")).arg(String("--check")).args(files.copy()).output()
+    let fmt = try calx_in(tmp.copy()).arg(String("fmt")).arg(String("--check")).args(files.copy()).output()
     if not fmt.status.success() {
         show(fmt.copy())
         failed.push(String("formatting"))
@@ -95,7 +180,7 @@ fn main() ! Error {
     // 3. Every file builds.
     var checks = List<Command>()
     for f in files {
-        checks.push(Command.new(calx()).arg(String("check")).arg(f.copy()))
+        checks.push(calx_in(tmp.copy()).arg(String("check")).arg(f.copy()))
     }
     let results = try output_all(checks, 8)
     var i: usize = 0
@@ -115,7 +200,7 @@ fn main() ! Error {
     for f in files {
         if not has_tests(f.copy()) { continue }
         tested.push(f.copy())
-        tests.push(Command.new(calx()).arg(String("test")).arg(f.copy()))
+        tests.push(calx_in(tmp.copy()).arg(String("test")).arg(f.copy()))
     }
     let test_results = try output_all(tests, 2)
     i = 0
@@ -127,46 +212,41 @@ fn main() ! Error {
     }
 
     // 5. Design tokens.
-    let tokens = try Command.new(calx()).arg(String("scripts/tokens.calx")).arg(String("--check")).status()
+    let tokens = try calx_in(tmp.copy()).arg(String("scripts/tokens.calx")).arg(String("--check")).status()
     if not tokens.success() { failed.push(String("design tokens")) }
     // And the page guide, as html_render's description has it.
-    let guide = try Command.new(calx()).arg(String("scripts/page_guide.calx")).arg(String("--check")).status()
+    let guide = try calx_in(tmp.copy()).arg(String("scripts/page_guide.calx")).arg(String("--check")).status()
     if not guide.success() { failed.push(String("page guide")) }
     // What agents are taught of Weft (the guide in show_view's description, and the reference and
     // gallery weft_guide gives), its web renderer, and its gallery, each of which builds with no problems.
-    let weft_guide = try Command.new(calx()).arg(String("scripts/weft_guide.calx")).arg(String("--check")).status()
+    let weft_guide = try calx_in(tmp.copy()).arg(String("scripts/weft_guide.calx")).arg(String("--check")).status()
     if not weft_guide.success() { failed.push(String("Weft guide, reference and gallery")) }
-    let weft_web = try Command.new(calx()).arg(String("scripts/weft_web.calx")).arg(String("--check")).status()
+    let weft_web = try calx_in(tmp.copy()).arg(String("scripts/weft_web.calx")).arg(String("--check")).status()
     if not weft_web.success() { failed.push(String("Weft's web renderer")) }
-    let gallery = try Command.new(calx()).arg(String("tests/weft/build.calx")).arg(String("--all")).output()
+    let gallery = try calx_in(tmp.copy()).arg(String("tests/weft/build.calx")).arg(String("--all")).output()
     if not gallery.status.success() {
         show(gallery.copy())
         failed.push(String("Weft gallery"))
     }
     // And the views loom.rip's demo shows, built from their Weft.
-    let site_views = try Command.new(calx()).arg(String("scripts/site_views.calx")).arg(String("--check")).status()
+    let site_views = try calx_in(tmp.copy()).arg(String("scripts/site_views.calx")).arg(String("--check")).status()
     if not site_views.success() { failed.push(String("the site's views")) }
 
     // 6. Protocol tests. The server and the fake agent are built once first, so the
     // tests don't all build them at the same time; each test's own build reuses it.
-    let scratch = try fs.temp_dir()
     for program in ["server/main.calx", "tests/fake_agent/main.calx"] {
-        let built = try Command.new(calx()).args([String("build"), String(program), String("-o"), "{scratch}/prebuilt"]).output()
+        let built = try calx_in(tmp.copy()).args([String("build"), String(program), String("-o"), "{tmp}/prebuilt"]).output()
         if not built.status.success() {
             show(built.copy())
             failed.push("build {program}")
         }
-    }
-    match fs.remove_dir_all(scratch) {
-        ok => {},
-        err(_) => {},
     }
     var protocol = List<String>()
     var runs = List<Command>()
     for f in files {
         if not f.starts_with("tests/protocol/") { continue }
         protocol.push(f.copy())
-        runs.push(Command.new(calx()).arg(f.copy()).timeout(TEST_LIMIT_MS))
+        runs.push(calx_in(tmp.copy()).arg(f.copy()).timeout(TEST_LIMIT_MS))
     }
     let cpus = usize(unsafe { processors() })
     let at_once = if cpus < 2 { 2usize } else if cpus > 6 { 6usize } else { cpus }
@@ -191,13 +271,17 @@ fn main() ! Error {
     }
     for f in again {
         println("run {f} again, alone")
-        let p = try Command.new(calx()).arg(f.copy()).timeout(TEST_LIMIT_MS).status()
+        let p = try calx_in(tmp.copy()).arg(f.copy()).timeout(TEST_LIMIT_MS).status()
         if p.success() {
             flaky.push(f.copy())
         } else {
             failed.push("run {f}")
         }
     }
+
+    // The run's temporary folder goes, with whatever the tests left in it.
+    if let err(e) = scratch.lock.release() { eprintln("letting go of {tmp}/{LOCK}: {e}") }
+    _ = remove_all(tmp)
 
     if flaky.len() > 0 {
         eprintln("\n{flaky.len()} flaky, failing beside the others and passing alone:")

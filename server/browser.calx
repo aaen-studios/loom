@@ -964,7 +964,9 @@ impl Worker {
     fn launch(w: mut Worker, exe: String, sandbox: bool) -> String ! Error {
         let port_file = "{w.profile}/DevToolsActivePort"
         if fs.exists(port_file.copy()) { try fs.remove_file(port_file.copy()) }
-        var args: List<String> = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir={w.profile}", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--window-size=1280,800"]
+        // Without component updates, which download into a folder of the system's
+        // temporary folder that a browser ended mid-download leaves there (LOO-586).
+        var args: List<String> = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir={w.profile}", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--window-size=1280,800"]
         if not sandbox { args.push(String("--no-sandbox")) }
         // A container's /dev/shm is 64 MB, which a page can fill and crash its tab;
         // /tmp does as well everywhere.

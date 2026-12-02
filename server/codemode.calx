@@ -15,8 +15,10 @@ module server.codemode
 // (server/mcp.calx) runs the script and makes the calls; the instance
 // fetches Deno.
 import std.bytes
+import std.crypto.{random_bytes}
 import std.env
 import std.fs
+import std.hash.{sha256}
 import std.json.{Json, parse}
 import std.json.schema.{Draft, Validator}
 import std.process.{Child, Command, Stdio}
@@ -873,15 +875,59 @@ pub fn said_of(text: String, n: i64) -> String {
     return places_fixed("{out}{rest}", n)
 }
 
-// Starts a Deno in `folder` (the session's) that waits for a script. Deno is
-// given no permission, and asked for none: it reads only the prelude, the
-// module loader's, and the script it's given, and nothing from the network or
-// npm. Its environment is only what it needs to start.
-pub fn wait(deno: String, folder: String) -> Child ! Error {
-    let prelude = "{folder}/wait.js"
-    if not fs.exists(prelude.copy()) { try fs.write_text(prelude.copy(), String(PRELUDE)) }
+// Deno's cache, which every session's scripts share, as every Deno on a
+// computer shares its own (LOO-586): LOOM_DENO_DIR, the instance's deno/ folder,
+// which views' logic uses too, where the instance gives it; else loom-deno in
+// the system's temporary folder, which in a sandbox, or for a confined agent,
+// is its own. A session has no folder of its own, so a session that's killed,
+// as each is when its agent program stops, leaves nothing behind.
+pub fn cache_dir() -> String ! Error {
+    let given = env.variable(String("LOOM_DENO_DIR")) ?? String()
+    let dir = if given.len() > 0 { given } else { "{try temp_root()}/loom-deno" }
+    try fs.make_dir_all(dir.copy())
+    return dir
+}
+
+// The system's temporary folder: the one fs.temp_dir makes its folders in
+// (CLX-513).
+fn temp_root() -> String ! Error {
+    let probe = try fs.temp_dir()
+    var end: usize = 0
+    var k: usize = 0
+    for ch in probe.runes() {
+        if ch == '/' or ch == '\\' { end = k }
+        k += "{ch}".len()
+    }
+    if let err(e) = fs.remove_dir(probe.copy()) { fail "{probe}: {e}" }
+    if end == 0 { fail "{probe} isn't in a folder" }
+    return probe[..end].copy()
+}
+
+// The prelude, written into `cache` once, under a name of its text, so another
+// version of loom's prelude is beside it rather than in its place. It's written
+// to a name of its own first and moved into place, so a Deno never reads half
+// of it. Its path.
+pub fn prelude_in(cache: String) -> String ! Error {
+    let name = bytes.hex(sha256(PRELUDE.to_bytes()))
+    let path = "{cache}/wait-{name[..16]}.js"
+    if fs.exists(path.copy()) { return path }
+    let part = "{path}.{bytes.hex(random_bytes(6))}.part"
+    try fs.write_text(part.copy(), String(PRELUDE))
+    if let err(e) = fs.rename(part.copy(), path.copy()) {
+        if let err(_) = fs.remove_file(part) {}
+        if not fs.exists(path.copy()) { fail "{path}: {e}" }
+    }
+    return path
+}
+
+// Starts a Deno that waits for a script, with `cache` (cache_dir) as its cache
+// and its folder. Deno is given no permission, and asked for none: it reads
+// only the prelude, the module loader's, and the script it's given, and nothing
+// from the network or npm. Its environment is only what it needs to start.
+pub fn wait(deno: String, cache: String) -> Child ! Error {
+    let prelude = try prelude_in(cache.copy())
     let args: List<String> = [String("run"), String("--quiet"), String("--no-prompt"), String("--no-remote"), String("--no-npm"), String("--no-config"), String("--no-lock"), String("--no-check"), "--v8-flags=--max-old-space-size={MEMORY_MB}", prelude]
-    var c = Command.new(deno).args(args).dir(folder.copy()).env_clear().env(String("DENO_DIR"), "{folder}/deno").env(String("NO_COLOR"), String("1")).env(String("DENO_NO_UPDATE_CHECK"), String("1"))
+    var c = Command.new(deno).args(args).dir(cache.copy()).env_clear().env(String("DENO_DIR"), cache).env(String("NO_COLOR"), String("1")).env(String("DENO_NO_UPDATE_CHECK"), String("1"))
     // Windows's own folder, which programs there need to start.
     for name in ["SystemRoot", "SYSTEMROOT", "TEMP", "TMP"] {
         if let v = env.variable(String(name)) { c = c.env(String(name), v) }
@@ -1047,6 +1093,19 @@ fn searches_by_words() {
     assert(notes.starts_with("1 of 2 matching tools") and notes.contains("loom.recall"))
     assert(search(catalog.copy(), String(""), 10, [String("acta: it didn't start")], false, String()).contains("loom.notify\nloom.recall\nloom.remember\n\nNot reached: acta: it didn't start"))
     assert(search(catalog, String("loom.remember"), 10, List<String>(), false, String()).starts_with("loom.remember("))
+}
+
+@test
+fn the_prelude_is_written_once_into_the_shared_cache() {
+    let dir = fs.temp_dir()!
+    let first = prelude_in(dir.copy())!
+    let again = prelude_in(dir.copy())!
+    assert(first == again and fs.read_text(first.copy())! == some(String(PRELUDE)))
+    // Only the prelude: nothing half written is left beside it.
+    assert(fs.list(dir.copy())!.len() == 1)
+    // And the temporary folder a sandbox's or a confined agent's cache is in.
+    assert(dir.starts_with(temp_root()!))
+    fs.remove_dir_all(dir)!
 }
 
 @test

@@ -3481,6 +3481,13 @@ impl Instance {
         // Nor did it stop the browsers it had open, if it crashed and they didn't
         // end with it: the desktop app's on Linux and macOS (server/browser.calx).
         browser.stop_leftovers("{i.data}/browsers")
+        // Deno's cache, which nothing uses yet, starts empty, so it holds only this
+        // run's scripts; and the views' own, from before Code Mode's shared it, goes.
+        for old in [i.deno_cache(), "{i.data}/views/deno"] {
+            if fs.exists(old.copy()) {
+                if let err(e) = fs.remove_dir_all(old.copy()) { eprintln("loom: emptying {old}: {e}") }
+            }
+        }
         try i.give_imported_servers()
         try i.drop_mcp_browser()
         try i.drop_everyone()
@@ -8037,6 +8044,11 @@ impl Instance {
         let code_mode = bool_at(wanted.copy(), "code_mode") ?? true
         var env: List<Json> = [Obj.new().s("name", String("LOOM_URL")).s("value", base).done(), Obj.new().s("name", String("LOOM_MCP_TOKEN")).s("value", token).done()]
         if code_mode { env.push(Obj.new().s("name", String("LOOM_CODE_MODE")).s("value", String("1")).done()) }
+        // Its scripts' Deno cache is the instance's, unless it runs in a sandbox or
+        // confined, which keep theirs in their own temporary folder (LOO-586).
+        let in_box = boxed and i.boxes != none
+        let confined = not boxed and i.confines() and bool_at(wanted.copy(), "private") == some(true)
+        if code_mode and not in_box and not confined { env.push(Obj.new().s("name", String("LOOM_DENO_DIR")).s("value", i.deno_cache()).done()) }
         if views.on() { env.push(Obj.new().s("name", String("LOOM_WEFT")).s("value", String("1")).done()) }
         // A routine's run, in a session of its own, has the tools that say how
         // it went directly beside Code Mode's (LOO-384).
@@ -9527,6 +9539,18 @@ impl Instance {
     // sandboxes see too, at the same path.
     fn deno_folder(i: Instance) -> String ! Error {
         return "{try fs.absolute(i.data.copy())}/acp/.deno/{codemode.DENO_VERSION}"
+    }
+
+    // Deno's cache (LOO-586), which views' logic and the scripts of agents outside
+    // a sandbox or a confinement share, as every Deno on a computer shares its own:
+    // not in acp/, which sandboxes see, since it keeps the scripts it has run. It's
+    // emptied as the instance starts, and left out of backups and moves.
+    fn deno_cache(i: Instance) -> String {
+        let data = match fs.absolute(i.data.copy()) {
+            ok(d) => d,
+            err(_) => i.data.copy(),
+        }
+        return "{data}/deno"
     }
 
     // GET /api/mcp/deno: where Deno is, for a script. The first time, it's
@@ -15381,7 +15405,7 @@ impl Instance {
             return
         }
         let here = "{try fs.absolute(i.data.copy())}/views"
-        match view_host.start(program, here, i.waker) {
+        match view_host.start(program, here, i.deno_cache(), i.waker) {
             ok(c) => i.views_host = some(c),
             err(e) => {
                 try i.views_unreachable("Deno didn't start: {e}")
