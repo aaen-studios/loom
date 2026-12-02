@@ -4,7 +4,7 @@ import Testing
 
 /// Tables and the rest of GitHub's Markdown in a message (PLAN.md, "Long messages and
 /// tables"), as desktop/src/model.rs reads them (`pieces`, `table_cells`, `table_copy`).
-@Suite struct TableTests {
+@MainActor @Suite struct TableTests {
     @Test func aTableIsItsHeaderItsColumnsAlignmentsAndItsRows() {
         let parts = MarkdownView.parse("Today:\n\n| Item | kcal | Note |\n|:---|---:|:-:|\n| Toast | 355 | **warm** |\n| Eggs | 210 |\n\nOn track.")
         guard parts.count == 3, case .table(let t) = parts[1] else {
