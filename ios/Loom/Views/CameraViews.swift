@@ -73,29 +73,33 @@ struct CameraReview: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: Tokens.Space.l) {
-                Group {
-                    switch taken.kind {
-                    case .photo(_, let image):
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                    case .video:
-                        VideoPlayer(player: player)
+            // Save to Photos right under it, scrolled to when a tall picture leaves no room.
+            ScrollView {
+                VStack(spacing: Tokens.Space.l) {
+                    Group {
+                        switch taken.kind {
+                        case .photo(_, let image):
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
+                        case .video:
+                            VideoPlayer(player: player)
+                                .frame(height: 480)
+                        }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.card + 6, style: .continuous))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(taken.isVideo ? "The video taken" : "The photo taken")
+                    Toggle("Save to Photos", isOn: $save)
+                        .font(Fonts.ui(Tokens.PhoneSize.body))
+                        .padding(.horizontal, Tokens.Space.l)
+                        .frame(minHeight: 52)
+                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .accessibilityIdentifier("saveToPhotos")
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.card + 6, style: .continuous))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .accessibilityLabel(taken.isVideo ? "The video taken" : "The photo taken")
-                Toggle("Save to Photos", isOn: $save)
-                    .font(Fonts.ui(Tokens.PhoneSize.body))
-                    .padding(.horizontal, Tokens.Space.l)
-                    .frame(minHeight: 52)
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .accessibilityIdentifier("saveToPhotos")
+                .padding(.horizontal, Tokens.Space.l)
+                .padding(.bottom, Tokens.Space.l)
             }
-            .padding(.horizontal, Tokens.Space.l)
-            .padding(.bottom, Tokens.Space.l)
             .navigationTitle(taken.isVideo ? "Video" : "Photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
