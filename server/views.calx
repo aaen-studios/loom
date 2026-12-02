@@ -9,7 +9,7 @@ module server.views
 import std.env.{variable}
 import std.json.{Json, parse}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
-import shared.weft.tree.{build, build_drawn}
+import shared.weft.tree.{build, build_drawn, build_seen, BOUND_MOST, bindings as weft_bindings}
 import shared.weft.templates
 import shared.weft.web
 import server.view_host
@@ -97,7 +97,7 @@ pub fn drawn(had: Json, elements: Json, state: Json) -> Made {
 
 // What a view's logic changes in it, which a kept copy of it takes on: the
 // rest (its pictures) stays the kept one's.
-const LIVE_FIELDS: str = "tree state rev title width keyframes stopped"
+const LIVE_FIELDS: str = "tree state data rev title width keyframes stopped"
 
 // `kept`, a view as a message keeps it, with what `now` (the same view, as its
 // logic left it) has changed.
@@ -121,16 +121,138 @@ pub fn stopped(view: Json, why: String) -> Json {
 }
 
 // The view `had` with what `args` changes (update_view's `source`, `data`
-// and `state`), one rev on.
+// and `state`), one rev on. Its data changes by name: what `data` names is
+// replaced, and the rest stays.
 pub fn changed(had: Json, args: Json) -> Made {
     let id = str_at(had.copy(), "id") ?? String()
     var given = Obj.new()
     given = given.s("source", str_at(args.copy(), "source") ?? str_at(had.copy(), "source") ?? String())
     let data = at(args.copy(), "data")
-    given = given.j("data", if data != Json.Null { data } else { at(had.copy(), "data") })
+    given = given.j("data", if data != Json.Null { merge(at(had.copy(), "data"), data) } else { at(had.copy(), "data") })
     let state = at(args.copy(), "state")
     given = given.j("state", if state != Json.Null { state } else { at(had.copy(), "state") })
     return made(given.done(), id, (int_at(had, "rev") ?? 0) + 1)
+}
+
+// --- Live data (docs/weft-spec.md, "Live data") ---
+
+// The bindings in a view's source, by name ({table, where, order, limit,
+// fields, write}), or null when it has none.
+pub fn bindings(source: String) -> Json {
+    return weft_bindings(source)
+}
+
+// The shared tables `view` binds, each once.
+pub fn bound_tables(view: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Object(m) = at(view, "bind") {
+        for (_, b) in m {
+            if let t = str_at(b.copy(), "table") {
+                if not out.contains(t.copy()) { out.push(t) }
+            }
+        }
+    }
+    return out
+}
+
+// Whether `view` binds `table` with `write`, so its rows action may change it.
+pub fn writes(view: Json, table: String) -> bool {
+    if let Json.Object(m) = at(view, "bind") {
+        for (_, b) in m {
+            if str_at(b.copy(), "table") == some(table.copy()) and bool_at(b, "write") == some(true) { return true }
+        }
+    }
+    return false
+}
+
+// The most rows a binding reads unless its limit says.
+pub const BOUND_ROWS: i64 = 1000
+
+// A binding as a read of its table: where, the field it's ordered by (or
+// "id", the order they were written in), whether newest first, and how many.
+pub fn bound_query(bind: Json) -> (Json, String, bool, i64) {
+    let order = str_at(bind.copy(), "order") ?? String()
+    let desc = order.starts_with("-")
+    let field = if desc { order[1..].copy() } else { order.copy() }
+    let limit = (int_at(bind.copy(), "limit") ?? BOUND_ROWS).max(1).min(BOUND_MOST)
+    return (at(bind, "where"), if field.len() == 0 { String("id") } else { field }, desc, limit)
+}
+
+// A table's row as a view's data has it: its fields, the ones `fields` names
+// where it names some, and its `id`.
+pub fn bound_row(row: Json, fields: Json) -> Json {
+    var o = Obj.new().j("id", at(row.copy(), "id"))
+    let data = at(row, "data")
+    if let Json.Array(names) = fields {
+        for n in names {
+            if let k = n.as_str() {
+                if k == "id" { continue }
+                let v = data.get(k.copy()) ?? Json.Null
+                if v != Json.Null { o.m.insert(k, v) }
+            }
+        }
+        return o.done()
+    }
+    if let Json.Object(m) = data {
+        for (k, v) in m {
+            if k != "id" { o.m.insert(k.copy(), v.copy()) }
+        }
+    }
+    return o.done()
+}
+
+// `had` with `data` (rows by name) in place of what it had by those names,
+// one rev on: drawn again from its source with them, or, with logic, given
+// to its Worker, which draws it. None when nothing changed.
+pub fn with_data(had: Json, data: Json) -> Made? {
+    let now = merge(at(had.copy(), "data"), data)
+    if now == at(had.copy(), "data") { return none }
+    let rev = (int_at(had.copy(), "rev") ?? 0) + 1
+    if is_logic(had.copy()) { return some(Made { view: merge(had, Obj.new().j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }) }
+    let b = build(str_at(had.copy(), "source") ?? String(), Json.Null, now.copy())
+    if b.problems.len() > 0 { return some(Made { view: Json.Null, problems: b.problems, warnings: b.warnings }) }
+    // Its pictures stay, a little behind, until its own are taken.
+    return some(Made { view: merge(had, Obj.new().j("tree", at(b.view, "tree")).j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() })
+}
+
+// What a view's rows action asks (docs/weft-spec.md, "Actions"): `set` the
+// fields of the rows `where` matches; with no `where`, add a row of `set`;
+// `delete: true` with `where` deletes what it matches; `rows` adds each.
+pub struct RowsChange {
+    pub table: String
+    pub set: Json
+    pub matching: Json    // its `where`, or null
+    pub delete: bool
+    pub add: List<Json>
+}
+
+pub fn rows_change(value: Json) -> RowsChange ! Error {
+    let how = "rows takes \{table, set, where\} to change rows, \{table, set\} to add one, \{table, where, delete: true\} to delete, or \{table, rows: [...]\} to add several."
+    let table = str_at(value.copy(), "table") ?? String()
+    if table.len() == 0 { fail how }
+    let matching = at(value.copy(), "where")
+    if matching != Json.Null {
+        let Json.Object(_) = matching.copy() else fail "where is fields and the values they equal, as \{\"id\": 4\}."
+    }
+    if bool_at(value.copy(), "delete") == some(true) {
+        if matching == Json.Null { fail "delete needs where, the rows to delete." }
+        return RowsChange { table: table, set: Json.Null, matching: matching, delete: true, add: List<Json>() }
+    }
+    if let Json.Array(rows) = at(value.copy(), "rows") {
+        if rows.len() == 0 { fail how }
+        return RowsChange { table: table, set: Json.Null, matching: Json.Null, delete: false, add: rows.copy() }
+    }
+    let set = at(value, "set")
+    let Json.Object(_) = set.copy() else fail how
+    if matching == Json.Null { return RowsChange { table: table, set: Json.Null, matching: Json.Null, delete: false, add: [set] } }
+    return RowsChange { table: table, set: set, matching: matching, delete: false, add: List<Json>() }
+}
+
+// The tree of `view` as one app sees it (view.filter): its kept data with
+// `filters` and `sorts` on it. Not kept, and no rev.
+pub fn seen(view: Json, filters: Json, sorts: Json) -> Made {
+    let b = build_seen(str_at(view.copy(), "source") ?? String(), Json.Null, at(view, "data"), filters, sorts)
+    return Made { view: b.view, problems: b.problems, warnings: b.warnings }
 }
 
 // The most pictures by address a view has fetched for it.
@@ -472,4 +594,49 @@ fn a_view_with_logic_is_drawn_by_its_worker() {
     assert(int_at(both.copy(), "rev") == some(5) and str_at(both.copy(), "stopped") == some(String("it took too long")) and at(both, "picture") != Json.Null)
     // Its pictures, a little behind, are kept.
     assert(at(shot(later.copy(), 3, Obj.new().s("file", String("l")).done(), Json.Null).view, "picture") != Json.Null)
+}
+
+@test
+fn a_bound_view_draws_again_with_new_rows() {
+    let src = String("<view id=\"o\" actions=\"rows\"><data name=\"orders\" table=\"orders\" order=\"-day\" limit=\"20\" fields=\"day total\" write /><table data=\"orders\" columns=\"day total\" /></view>")
+    let m = made(Obj.new().s("source", src.copy()).j("data", Obj.new().j("orders", Json.Array(List<Json>())).done()).done(), String("v"), 0)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(bound_tables(m.view.copy()) == [String("orders")] and writes(m.view.copy(), String("orders")) and not writes(m.view.copy(), String("other")))
+    assert(bindings(src) == at(m.view.copy(), "bind"))
+    let (matching, order, desc, limit) = bound_query(at(at(m.view.copy(), "bind"), "orders"))
+    assert(matching == Json.Null and order == "day" and desc and limit == 20)
+    let row = bound_row(Obj.new().i("id", 7).j("data", Obj.new().s("day", String("Mon")).i("total", 5).s("note", String("x")).done()).done(), Json.Array([Json.Str(String("day")), Json.Str(String("total"))]))
+    assert("{row}" == #"{"id":7,"day":"Mon","total":5}"#, "{row}")
+    let next = with_data(m.view.copy(), Obj.new().j("orders", Json.Array([row])).done()) ?? Made { view: Json.Null, problems: List<String>(), warnings: List<String>() }
+    assert(int_at(next.view.copy(), "rev") == some(1) and "{at(next.view.copy(), "tree")}".contains("Mon"))
+    // The same rows again change nothing.
+    assert(with_data(next.view.copy(), at(next.view.copy(), "data")) == none)
+    // update_view's data changes by name; the rest stays.
+    let c = changed(next.view.copy(), Obj.new().j("data", Obj.new().j("other", Json.Array(List<Json>())).done()).done())
+    assert(at(at(c.view, "data"), "orders") != Json.Null)
+}
+
+@test
+fn one_app_sees_a_view_filtered() {
+    let src = String(#"<view><data name="s" rows={[{"r": "EU"}, {"r": "US"}]} /><select filter="s.r"><option value="">Any</option><option>EU</option></select><table data="s" /></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0)
+    let all = "{at(seen(m.view.copy(), Json.Null, Json.Null).view, "tree")}"
+    assert(all.contains("\"US\"") and all.contains("\"filter\":\"s.r\""), all)
+    let eu = "{at(seen(m.view, Obj.new().s("s.r", String("EU")).done(), Json.Null).view, "tree")}"
+    assert(not eu.contains("\"text\":\"US\""), eu)
+}
+
+@test
+fn rows_actions_say_what_they_change() {
+    let set = rows_change(Obj.new().s("table", String("t")).j("set", Obj.new().s("state", String("done")).done()).j("where", Obj.new().i("id", 4).done()).done())!
+    assert(set.table == "t" and not set.delete and set.add.len() == 0 and int_at(set.matching, "id") == some(4))
+    let add = rows_change(Obj.new().s("table", String("t")).j("set", Obj.new().s("state", String("todo")).done()).done())!
+    assert(add.add.len() == 1)
+    let gone = rows_change(Obj.new().s("table", String("t")).b("delete", true).j("where", Obj.new().s("state", String("done")).done()).done())!
+    assert(gone.delete)
+    let wrong = match rows_change(Obj.new().s("table", String("t")).b("delete", true).done()) {
+        ok(_) => false,
+        err(_) => true,
+    }
+    assert(wrong)
 }

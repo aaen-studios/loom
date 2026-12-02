@@ -14,12 +14,20 @@ pub const ECHO: Duration = Duration::from_millis(1000);
 /// How long which views are on screen stays the same before the instance is told.
 pub const SETTLE: Duration = Duration::from_millis(250);
 
-/// A field's typing, sent at most every `EVERY`, the last value always.
-#[derive(Debug, Default)]
+/// A field's typing, sent at most every `EVERY` (or as often as it's made to), the
+/// last value always.
+#[derive(Debug)]
 pub struct Throttle {
+    every: Duration,
     last: Option<Instant>,
     waiting: Option<Value>,
     armed: bool,
+}
+
+impl Default for Throttle {
+    fn default() -> Throttle {
+        Throttle::every(EVERY)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -33,9 +41,19 @@ pub enum Push {
 }
 
 impl Throttle {
+    /// Sends at most every `every`.
+    pub fn every(every: Duration) -> Throttle {
+        Throttle {
+            every,
+            last: None,
+            waiting: None,
+            armed: false,
+        }
+    }
+
     pub fn push(&mut self, v: Value, now: Instant) -> Push {
         let since = self.last.map(|t| now.saturating_duration_since(t));
-        if !self.armed && since.is_none_or(|d| d >= EVERY) {
+        if !self.armed && since.is_none_or(|d| d >= self.every) {
             self.last = Some(now);
             return Push::Send(v);
         }
@@ -44,7 +62,7 @@ impl Throttle {
             return Push::Held;
         }
         self.armed = true;
-        Push::Wait(EVERY - since.unwrap_or_default().min(EVERY))
+        Push::Wait(self.every - since.unwrap_or_default().min(self.every))
     }
 
     /// The value that waited, once its time came.
@@ -205,6 +223,14 @@ mod tests {
         );
         assert_eq!(t.due(ms(100)), Some(json!("abcd")));
         assert_eq!(t.push(json!("abcde"), ms(200)), Push::Send(json!("abcde")));
+        // A search field's, every 150 ms.
+        let mut s = Throttle::every(crate::weft::picks::EVERY);
+        assert_eq!(s.push(json!("e"), t0), Push::Send(json!("e")));
+        assert_eq!(
+            s.push(json!("eu"), ms(100)),
+            Push::Wait(Duration::from_millis(50))
+        );
+        assert_eq!(s.due(ms(150)), Some(json!("eu")));
     }
 
     #[test]

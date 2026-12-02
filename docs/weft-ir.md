@@ -13,6 +13,8 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
+A view that binds shared tables has `bind`, each `<data>` bound to one by its name: `{"sales": {"table": "sales", "where": {"year": 2026}, "order": "-day", "limit": 400, "fields": ["day", "total"], "write": true}}`, with what it doesn't say left out, and `data`, the rows the instance read of each by the same name, each its fields and its `id`. An app needs neither to draw it: the tree is built from them.
+
 A view with logic has `"logic": true`, and its `tree` is what its script last drew, resolved as any view's is, with its handlers as `press: {"handler": …}`, a field's `on` and a form's `form: {"handler": …}` ([Pressing](#pressing)). It has `state`, its script's state, and `stopped` once its logic has stopped (words, as `"it took too long"`): it keeps its last tree, and its handlers do nothing. A handler's id (`h0`, `h1`, …) is its place in the drawing, and an app sends the one in the tree it has.
 
 ## Nodes
@@ -27,9 +29,9 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `icon` | `name` (Lucide's), `size`, `ops` (its drawing, in a 24 × 24 space, as a `draw`'s) | None |
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |
-| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?}`) | In the cells |
-| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic) | None |
-| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`) | None |
+| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`. Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic), `filter` | None |
+| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter` | None |
 | `toggle` | `name`, `value` (true or false), `on`, `runs` (its label) | None |
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
 | `details` | `open` (whether it starts open), `summary` (runs) | Its content |
@@ -55,7 +57,7 @@ A run has `text` (a `\n` in it is a line break) and what's different about it: `
 
 `press` is one of:
 
-- `{"action": "reply", "value": "Book Fjellro"}`, and so for `agent`, `open`, `copy` and `routine`: the app sends `view.action` with them;
+- `{"action": "reply", "value": "Book Fjellro"}`, and so for `agent`, `open`, `copy`, `routine` and `rows` (its value `{table, set, where}`): the app sends `view.action` with them;
 - `{"handler": "h3"}`: the app sends `view.event` with the node's id, the handler and `null`;
 - `{"submit": true}`: inside a `box` with `form`, the app sends that form's action or handler with its fields' values by `name`, `{"From": "Oslo", "Bike": true}`;
 - with `confirm` (words), the app asks first, in place: the row the node is in (or the node, in a column) becomes the words, then Cancel and a button named as the node is, which sends the press.
@@ -63,6 +65,10 @@ A run has `text` (a `\n` in it is a line break) and what's different about it: `
 A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields: each `input`, `select` and `toggle` in it with a `name`. A `form` that replies sends its fields as lines, `Name: value`, in the order they're in.
 
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
+
+### Filtering and sorting
+
+A `select` or `input` (`search`) with `filter` (`"sales.region"`, a binding's name and a field) filters that data. When the person picks or types, the app sends `view.filter` with every filter it has set, `{"sales.region": "EU"}`, and every table it has sorted, and draws the `tree` it answers in place of the view's own, for itself alone; its `value` is what the filter is at in that tree. A table's head cell with `sort` (a field) sorts the table by it when it's pressed: the app sends `view.filter` with `sort` `{"t0": "total"}`, then `"-total"` on a second press, most first. After a `view.changed` the app sends `view.filter` again with what it has picked, while it has picked any. A view with logic has neither: its script filters.
 
 ## Style
 

@@ -32,7 +32,7 @@ Actions: a button or form does something only through an action. action="reply" 
 
 Logic: for real interactivity (a calculator, a game, a timer), the view's content is one <script> with TypeScript and JSX: export const state = {…}, export default function View() { return <col>…</col> }, handlers like onClick={() => state.n++}, onInput={(v) => (state.x = v)}, setInterval. It runs sandboxed: no network or files, only its own state and act(action, value). Tabs, details, hover and data filters need no script.
 
-Live data: <data name="sales" table="sales" order="-day" limit="500" /> binds one of your person's shared tables; charts and tables with data="sales" redraw when its rows change, with no turn of yours. update_view changes a view you showed, by its id: new source, data or state, in this turn or a later one.
+Live data: <data name="sales" table="sales" where={{"year": 2026}} order="-day" limit="500" /> binds one of your person's shared tables (make it first with create_table); charts and tables with data="sales" redraw when its rows change, by you, a routine or your person, with no turn of yours. Add write to let the view change it: a button with action="rows" value={{"table": "sales", "set": {"status": "done"}, "where": {"id": 4}}} (each row has its id), or act("rows", …) from logic. filter="sales.region" on a select, segmented or input type="search" filters the rows for every chart and table showing them; sort on a table, or on a th, lets your person sort by a column. update_view changes a view you showed, by its id: new source, data or state, in this turn or a later one, and from a routine's run in your chat.
 
 Taste:
 - One idea per view, the important number biggest. Most views are a card or two, not a page.

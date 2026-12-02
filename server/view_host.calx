@@ -8,7 +8,8 @@ module server.view_host
 // The instance and the host talk in lines of JSON, each naming a view by its
 // key. The instance sends `start` (`url`, the script as a data: URL of TSX;
 // `state`, or null for the script's own; `data`, `props`, `names`, the
-// components a script draws by name; `watched`), `event` (`handler`, `value`,
+// components a script draws by name; `watched`), `data` (`data`, its bound
+// tables' new rows), `event` (`handler`, `value`,
 // `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`) and `stop`.
 // The host sends `tree` (`tree`, the elements View() gave; `state`; `id`, the
 // event's, 0 for the first, or null for a timer's), `log` (`text`), `act`
@@ -225,6 +226,10 @@ function view() {
     } else if (m.t === "watch") {
       watched = !!m.on;
       if (watched) for (const f of waitingTimeouts.splice(0)) turn(f);
+    } else if (m.t === "data") {
+      // Its bound tables changed: it draws again with their rows.
+      globalThis.data = Object.freeze(m.data ?? {});
+      turn(() => {});
     } else if (m.t === "acted") {
       const a = acts.get(m.id);
       if (!a) return;
@@ -350,6 +355,11 @@ pub fn event_line(key: String, handler: String, value: Json, id: i64) -> String 
 
 pub fn watch_line(key: String, on: bool) -> String {
     return line_of(Obj.new().s("t", String("watch")).s("view", key).b("on", on))
+}
+
+// The line that gives `key`'s Worker its view's new data, which it draws with.
+pub fn data_line(key: String, data: Json) -> String {
+    return line_of(Obj.new().s("t", String("data")).s("view", key).j("data", data))
 }
 
 pub fn stop_line(key: String) -> String {
@@ -483,6 +493,8 @@ fn lines_name_their_view() {
     assert((str_at(j.copy(), "url") ?? String()).starts_with("data:text/tsx;base64,"))
     let e = read(event_line(String("k"), String("h2"), Json.Int(4), 7).trim().copy()) ?? Json.Null
     assert(str_at(e.copy(), "handler") == some(String("h2")) and int_at(e.copy(), "id") == some(7) and at(e, "value") == Json.Int(4))
+    let d = read(data_line(String("k"), Obj.new().j("orders", Json.Array(List<Json>())).done()).trim().copy()) ?? Json.Null
+    assert(str_at(d.copy(), "t") == some(String("data")) and at(at(d, "data"), "orders") == Json.Array(List<Json>()))
     let a = read(acted_line(String("k"), 3, Json.Null, String("no")).trim().copy()) ?? Json.Null
     assert(at(a.copy(), "ok") == Json.Bool(false) and str_at(a, "error") == some(String("no")))
 }

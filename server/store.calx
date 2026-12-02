@@ -853,6 +853,35 @@ impl Store {
         try self.delete_meta("draft_due/{user}/{message}/{card}")
     }
 
+    // The views bound to shared tables (docs/weft-spec.md, "Live data"), kept as
+    // `view_bind/USER/MESSAGE` with {view id: [tables]}: each person, message
+    // and what's bound in it, so a table's change finds its views at once.
+    pub fn view_binds(self) -> List<(String, String, Json)> ! Error {
+        var out = List<(String, String, Json)>()
+        for r in try self.db.query(String("SELECT key, value FROM meta WHERE substr(key, 1, 10) = 'view_bind/'")) {
+            let parts = text(r[0].copy())[10..].split("/")
+            if parts.len() != 2 { continue }
+            let j = match parse(text(r[1].copy())) {
+                ok(j) => j,
+                err(_) => continue,
+            }
+            out.push((parts[0].copy(), parts[1].copy(), j))
+        }
+        return out
+    }
+
+    // What message `message` binds, or none for nothing.
+    pub fn set_view_binds(self, user: String, message: String, binds: Json) ! Error {
+        let key = "view_bind/{user}/{message}"
+        if let Json.Object(m) = binds.copy() {
+            if m.len() > 0 {
+                try self.set_meta(key, "{binds}")
+                return
+            }
+        }
+        try self.delete_meta(key)
+    }
+
     // The renames of `user`'s MCP servers the instance keeps for chats running
     // from before them (`mcp_renamed/USER/WAS`): each name a server had, and
     // the one it was renamed to.
