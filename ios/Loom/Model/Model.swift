@@ -3400,12 +3400,15 @@ final class Model {
     /// The composer's text with what the @ picker chose in place of the @ at `at` and
     /// what follows it, and a space after, with the mention it put in.
     func pick(_ pick: Pick, at: Int, in text: String) -> (text: String, mention: Mention)? {
-        guard let agent = selected, at <= text.count else { return nil }
+        guard at <= text.count else { return nil }
         let mention: Mention
         switch pick {
         case .agent(let a, _): mention = agentMention(id: a.id, name: a.name)
+        // A group chat has no agent selected; only a file needs one.
         case .everyone: mention = agentMention(id: everyoneId, name: "everyone")
-        case .file(let f): mention = fileMention(agent: agent, path: f.path, name: f.name)
+        case .file(let f):
+            guard let agent = selected else { return nil }
+            mention = fileMention(agent: agent, path: f.path, name: f.name)
         }
         return (String(text.prefix(at)) + mention.words + " ", mention)
     }
