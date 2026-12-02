@@ -282,6 +282,31 @@ impl WeftView {
     }
 }
 
+/// A Lucide icon from its ops (an app's, `super::icon_ops`), `size` square, in `ink`.
+pub fn icon_mark(ops: Arc<Vec<super::Op>>, size: f32, ink: Hsla, p: Palette) -> Div {
+    let t = Theme { p, tint: ink };
+    div().size(px(size)).flex_none().child(
+        canvas(
+            |_, _, _| (),
+            move |b, _, window, cx| {
+                paint::drawing(
+                    &ops,
+                    [0.0, 0.0, 24.0, 24.0],
+                    false,
+                    None,
+                    b,
+                    t,
+                    ink,
+                    &HashMap::new(),
+                    window,
+                    cx,
+                )
+            },
+        )
+        .size_full(),
+    )
+}
+
 /// What the nodes inside one take from it: the text's colour and size, the form
 /// they're in, the group whose hover they follow and the perspective they turn in.
 #[derive(Clone)]

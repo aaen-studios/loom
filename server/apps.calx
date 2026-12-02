@@ -41,9 +41,17 @@ pub fn checked(name: String, icon: String) -> (String, String, String) {
     return (n, i, String())
 }
 
-// What a view open from the app has as its `app`.
+// The ops of the Lucide icon `name`, as an icon node has them (docs/weft-ir.md),
+// for the apps to draw it by.
+pub fn icon_ops(name: String) -> Json {
+    return Json.Array(draw.icon(name) ?? (draw.icon(String(ICON)) ?? List<Json>()))
+}
+
+// What a view open from the app has as its `app`: its id, name and icon, with
+// the icon's ops.
 pub fn badge(app: Json) -> Json {
-    return Obj.new().s("id", str_at(app.copy(), "id") ?? String()).s("name", str_at(app.copy(), "name") ?? String()).s("icon", str_at(app, "icon") ?? String(ICON)).done()
+    let icon = str_at(app.copy(), "icon") ?? String(ICON)
+    return Obj.new().s("id", str_at(app.copy(), "id") ?? String()).s("name", str_at(app, "name") ?? String()).s("icon", icon.copy()).j("icon_ops", icon_ops(icon)).done()
 }
 
 // The reply's `app` block's `app`: its badge and the agent that saved it.
@@ -125,11 +133,14 @@ pub fn in_place(view: Json, place: String) -> Json {
     return merge(view, Obj.new().s("id", place).done())
 }
 
-// What list_apps and app.list give of an app: its id, name, icon, the view's
-// title, who made it, when, and whether it has logic.
-pub fn listed(app: Json) -> Json {
+// What list_apps gives of an app: its id, name, icon, the view's title, who
+// made it, when, and whether it has logic. app.list gives it `with_ops`, the
+// icon's ops besides.
+pub fn listed(app: Json, with_ops: bool) -> Json {
     let view = at(app.copy(), "view")
-    var o = Obj.new().s("id", str_at(app.copy(), "id") ?? String()).s("name", str_at(app.copy(), "name") ?? String()).s("icon", str_at(app.copy(), "icon") ?? String(ICON))
+    let icon = str_at(app.copy(), "icon") ?? String(ICON)
+    var o = Obj.new().s("id", str_at(app.copy(), "id") ?? String()).s("name", str_at(app.copy(), "name") ?? String()).s("icon", icon.copy())
+    if with_ops { o = o.j("icon_ops", icon_ops(icon)) }
     o = o.s("title", str_at(view.copy(), "title") ?? String()).s("agent", str_at(app.copy(), "agent") ?? String()).i("at", int_at(app, "at") ?? 0)
     if bool_at(view, "logic") == some(true) { o = o.b("logic", true) }
     return o.done()
@@ -171,7 +182,8 @@ fn an_app_is_found_by_id_or_name() {
     assert(find(all, String("nothing")) == none)
     assert(of_view(at(a.copy(), "view")) == "app_1" and str_at(at(at(a.copy(), "view"), "app"), "icon") == some(String("drum")))
     assert(str_at(chip(a.copy()), "agent") == some(String("a_1")))
-    assert(str_at(listed(a), "name") == some(String("Drum machine")))
+    assert(str_at(listed(a.copy(), false), "name") == some(String("Drum machine")) and at(listed(a.copy(), false), "icon_ops") == Json.Null)
+    if let Json.Array(ops) = at(listed(a, true), "icon_ops") { assert(ops.len() > 0) } else { panic("no icon_ops") }
 }
 
 @test

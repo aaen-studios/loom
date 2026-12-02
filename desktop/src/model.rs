@@ -6161,6 +6161,7 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                 "file" => m.blocks[i].file.is_some(),
                 "card" => m.blocks[i].card.is_some(),
                 "view" => m.blocks[i].view.is_some(),
+                "app" => m.blocks[i].app.is_some(),
                 "notice" => true,
                 _ => false,
             }
@@ -6294,6 +6295,7 @@ pub fn inside(m: &Message, i: usize, shows: Shows) -> (Vec<Part>, usize) {
             "file" => b.file.is_some(),
             "card" => b.card.is_some(),
             "view" => b.view.is_some(),
+            "app" => b.app.is_some(),
             _ => false,
         })
         .map(|(j, _)| j)

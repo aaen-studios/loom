@@ -2,14 +2,14 @@
 //! by name, with one state wherever they're open. The instance keeps them and runs each
 //! one's logic; this keeps the list (`app.list`), the app open on its own (`app.open`),
 //! and every view open from an app as `app.changed` says, wherever this app has it.
-//! What draws them (the chip, the panel beside the chat, Ctrl+K's list) is the design's.
+//! `apps_ui` draws them: the chip in a reply, the app beside the chat, Ctrl+K's Apps.
 
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
 use super::{s, Block, Conn, Model};
-use crate::weft::View;
+use crate::weft::{Op, View};
 
 const LIST: &str = "app.apps_list";
 const OPEN: &str = "app.app_open";
@@ -21,6 +21,7 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub icon: String,
+    pub icon_ops: Arc<Vec<Op>>,
     /// The view's title.
     pub title: String,
     /// The agent that saved it.
@@ -35,6 +36,7 @@ impl App {
             id: s(v, "id"),
             name: s(v, "name"),
             icon: s(v, "icon"),
+            icon_ops: crate::weft::icon_ops(v),
             title: s(v, "title"),
             agent: s(v, "agent"),
             at: v.get("at").and_then(Value::as_i64).unwrap_or(0),
@@ -70,7 +72,7 @@ impl Apps {
     }
 
     /// The id of the app open here, or asked for.
-    fn id(&self) -> Option<String> {
+    pub fn id(&self) -> Option<String> {
         self.asked
             .clone()
             .or_else(|| self.open.as_ref().map(|o| o.app.id.clone()))
@@ -78,9 +80,7 @@ impl Apps {
 }
 
 impl Model {
-    /// Asks for the person's apps (`app.list`).
-    // Settings and Ctrl+K list them, once their design is picked (LOO-610).
-    #[allow(dead_code)]
+    /// Asks for the person's apps (`app.list`), for Ctrl+K to find.
     pub fn load_apps(&mut self) -> Value {
         let id = self.id(LIST);
         json!({"t": "cmd", "id": id, "name": "app.list"})
@@ -97,8 +97,6 @@ impl Model {
     }
 
     /// Closes the app open on its own, telling the instance, or none when none is.
-    // The panel the design puts an app in closes it (LOO-610).
-    #[allow(dead_code)]
     pub fn close_app(&mut self) -> Option<Value> {
         let app = self.apps.id()?;
         self.apps.open = None;
@@ -123,8 +121,6 @@ impl Model {
 
     /// A press or a field's change in the app open on its own: `view.event` with its
     /// handler, or `view.action` for an action of a view without logic.
-    // The panel the design puts an app in sends it (LOO-610).
-    #[allow(dead_code)]
     pub fn app_action(&mut self, action: &str, value: Value, node: &str) -> Option<Value> {
         let app = self.apps.open.as_ref()?.app.id.clone();
         let cmd = self.id("app.view_action");
@@ -214,6 +210,7 @@ impl Model {
                 if let Some(a) = &new.app {
                     open.app.name = a.name.clone();
                     open.app.icon = a.icon.clone();
+                    open.app.icon_ops = a.icon_ops.clone();
                 }
                 open.view = Some(Arc::new(new));
             }
@@ -223,6 +220,7 @@ impl Model {
             for item in self.apps.list.iter_mut().flatten().filter(|x| x.id == app) {
                 item.name = s(a, "name");
                 item.icon = s(a, "icon");
+                item.icon_ops = crate::weft::icon_ops(a);
             }
         }
     }

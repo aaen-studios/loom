@@ -10094,7 +10094,7 @@ impl Instance {
             return some(try i.save_view(g, args))
         }
         if name == "list_apps" and views.on() {
-            let listed = try i.apps_listed(g.user.copy())
+            let listed = try i.apps_listed(g.user.copy(), false)
             if listed == Json.Array(List<Json>()) { return some(tool_text(String("Your person has no apps yet. save_view keeps a view as one."))) }
             return some(tool_text("{listed}"))
         }
@@ -15853,8 +15853,10 @@ impl Instance {
         if id.len() == 0 { return tool_error(String("id is empty: give the id of the view to keep, as show_view gave it.")) }
         let (name, icon, why) = saved_apps.checked(str_at(args.copy(), "name") ?? String(), str_at(args.copy(), "icon") ?? String())
         if why.len() > 0 { return tool_error(why) }
-        let (wanted, bad_place) = cards.place_of(args.copy())
+        let (picked, bad_place) = cards.place_of(args.copy())
         if bad_place.len() > 0 { return tool_error(bad_place) }
+        // Its chip goes under what the agent says, unless it says where.
+        let wanted = if (str_at(args.copy(), "place") ?? String()).trim().len() == 0 { String("end") } else { picked }
         let run = i.calling_run(g.copy())
         let (at_g, _) = try i.view_chat(g.copy(), run.copy(), id.copy())
         let w = ViewWait { g: at_g.copy(), run: run.copy(), id: id.copy() }
@@ -15965,10 +15967,11 @@ impl Instance {
         return saved_apps.find(try i.store.weft_apps(user), wanted)
     }
 
-    // list_apps and app.list: the person's apps, oldest first.
-    fn apps_listed(i: Instance, user: String) -> Json ! Error {
+    // list_apps and app.list: the person's apps, oldest first, `with_ops` their
+    // icons' ops for the apps to draw.
+    fn apps_listed(i: Instance, user: String, with_ops: bool) -> Json ! Error {
         var out = List<Json>()
-        for a in try i.store.weft_apps(user) { out.push(saved_apps.listed(a)) }
+        for a in try i.store.weft_apps(user) { out.push(saved_apps.listed(a, with_ops)) }
         return Json.Array(out)
     }
 
@@ -16224,7 +16227,7 @@ impl Instance {
     // has the session watch it until app.close, or until it ends.
     fn app_cmd(i: mut Instance, session: u32, user: String, name: String, args: Json) -> Answer ! Error {
         if not views.on() { return Answer.Refused(String("bad_request"), String("Views aren't on.")) }
-        if name == "app.list" { return Answer.Value(Obj.new().j("apps", try i.apps_listed(user)).done()) }
+        if name == "app.list" { return Answer.Value(Obj.new().j("apps", try i.apps_listed(user, true)).done()) }
         let wanted = (str_at(args, "app") ?? String()).trim().copy()
         let app = try i.app_named(user.copy(), wanted.copy()) else return Answer.Refused(String("not_found"), "There's no app {wanted}.")
         let id = str_at(app.copy(), "id") ?? String()
@@ -16241,7 +16244,7 @@ impl Instance {
         if name == "app.close" { return Answer.Value(Obj.new().b("closed", true).done()) }
         let view = merge(i.app_view_now(user.copy(), app.copy()), Obj.new().j("app", saved_apps.badge(app.copy())).done())
         let agent = str_at(app.copy(), "agent") ?? String()
-        return Answer.Value(Obj.new().j("app", saved_apps.listed(app)).j("view", views.with_pictures(view, i.view_pictures_of(user, agent))).done())
+        return Answer.Value(Obj.new().j("app", saved_apps.listed(app, true)).j("view", views.with_pictures(view, i.view_pictures_of(user, agent))).done())
     }
 
     // What `session` has on screen now: the views it last said with view.watch,

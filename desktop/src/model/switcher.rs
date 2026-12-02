@@ -1,6 +1,6 @@
 //! The quick switcher, Ctrl+K (PLAN.md, "Keyboard shortcuts"): what's typed finds the
-//! person's agents, their chats, the settings pages and each skill, routine and secret,
-//! the app's actions and messages, each group ranked, and where each goes. Everything
+//! person's agents, their chats, their apps, the settings pages and each skill, routine
+//! and secret, the app's actions and messages, each group ranked, and where each goes. Everything
 //! but messages is found here, from what the app has; messages by the instance's search
 //! (`messages.search`), kept apart from the sidebar's.
 
@@ -14,6 +14,7 @@ use super::{Hit, Model, SideItem};
 pub const RECENT_MAX: usize = 8;
 pub const AGENTS_MAX: usize = 5;
 pub const CHATS_MAX: usize = 6;
+pub const APPS_MAX: usize = 5;
 pub const SETTINGS_MAX: usize = 6;
 pub const ACTIONS_MAX: usize = 5;
 pub const MESSAGES_MAX: usize = 5;
@@ -52,6 +53,8 @@ pub enum Jump {
     Secret(String),
     /// Something the app does.
     Act(Act),
+    /// One of the person's saved apps, by its id, open beside the chat.
+    App(String),
 }
 
 /// An agent's own pages, which open beside its chat.
@@ -175,6 +178,7 @@ impl Jump {
             Jump::Routine(id) => format!("routine:{id}"),
             Jump::Secret(name) => format!("secret:{name}"),
             Jump::Act(a) => format!("act:{}", a.entry().1),
+            Jump::App(id) => format!("app:{id}"),
             Jump::Message { .. } | Jump::SearchAll => return None,
         })
     }
@@ -206,6 +210,7 @@ impl Jump {
             "routine" => Jump::Routine(rest.into()),
             "secret" => Jump::Secret(rest.into()),
             "act" => Jump::Act(Act::ALL.into_iter().find(|e| e.1 == rest)?.0),
+            "app" => Jump::App(rest.into()),
             _ => return None,
         })
     }
@@ -216,6 +221,7 @@ pub enum Group {
     Recent,
     Agents,
     Chats,
+    Apps,
     Settings,
     Actions,
     Messages,
@@ -227,6 +233,7 @@ impl Group {
             Group::Recent => "Recent",
             Group::Agents => "Agents",
             Group::Chats => "Chats",
+            Group::Apps => "Apps",
             Group::Settings => "Settings",
             Group::Actions => "Actions",
             Group::Messages => "Messages",
@@ -844,18 +851,39 @@ impl Model {
                 .into_iter()
                 .map(|(r, _)| r)
                 .find(|r| r.jump == *jump),
+            Jump::App(_) => self.app_rows().into_iter().find(|r| r.jump == *jump),
             Jump::Message { .. } | Jump::SearchAll => None,
         }
     }
 
+    /// The person's apps, oldest first, each with the name of the agent that saved it.
+    fn app_rows(&self) -> Vec<Row> {
+        self.apps
+            .list
+            .iter()
+            .flatten()
+            .map(|a| {
+                let name = self
+                    .agent(&a.agent)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default();
+                Row {
+                    agent: Some(a.agent.clone()),
+                    ..Row::new(Jump::App(a.id.clone()), a.name.clone(), name)
+                }
+            })
+            .collect()
+    }
+
     /// Asks for what the switcher finds that the app may not have yet: the person's
-    /// skills, routines and secrets.
+    /// skills, routines, secrets and apps.
     pub fn load_switch_items(&mut self) -> Vec<Value> {
         let id = self.id("app.secrets");
         vec![
             self.load_skills(),
             self.load_routines(),
             json!({"t": "cmd", "id": id, "name": "secret.list"}),
+            self.load_apps(),
         ]
     }
 
@@ -939,6 +967,22 @@ impl Model {
                         matched(&r.title, q).map(|(s, m)| (u16::from(s) * 100, m, None))
                     });
                     push(Group::Chats, chats, CHATS_MAX);
+                    // An app by its name, or its view's title.
+                    let titles: std::collections::HashMap<String, String> = self
+                        .apps
+                        .list
+                        .iter()
+                        .flatten()
+                        .map(|a| (a.id.clone(), a.title.clone()))
+                        .collect();
+                    let apps = ranked(self.app_rows(), recent, |r| {
+                        let Jump::App(id) = &r.jump else {
+                            return None;
+                        };
+                        scored(&r.title, titles.get(id).map_or("", |s| s), q)
+                            .map(|(s, m, _)| (s, m, None))
+                    });
+                    push(Group::Apps, apps, APPS_MAX);
                     let pages = self.pages();
                     let words: std::collections::HashMap<String, String> = pages
                         .iter()
@@ -999,7 +1043,7 @@ impl Model {
                 .collect();
             push(Group::Messages, (messages, u16::MAX), MESSAGES_MAX);
         }
-        // Stable: as good, Agents, Chats, Settings, Actions, then Messages.
+        // Stable: as good, Agents, Chats, Apps, Settings, Actions, then Messages.
         out.sort_by_key(|(best, _)| *best);
         out.into_iter().map(|(_, s)| s).collect()
     }
@@ -1108,6 +1152,43 @@ mod tests {
 
     fn groups(m: &Model, q: &str) -> Vec<Group> {
         m.switcher(q).into_iter().map(|s| s.group).collect()
+    }
+
+    #[test]
+    fn apps_are_found_by_name_or_title_with_the_agent_that_made_them() {
+        let mut m = Model::new();
+        with_chats(&mut m);
+        let app = |id: &str, name: &str, title: &str| crate::model::weft_apps::App {
+            id: id.into(),
+            name: name.into(),
+            icon: "drum".into(),
+            icon_ops: Default::default(),
+            title: title.into(),
+            agent: "a_1".into(),
+            at: 5,
+            logic: true,
+        };
+        m.apps.list = Some(vec![
+            app("app_1", "drum machine", "Drums"),
+            app("app_2", "packing list", "Cabin"),
+        ]);
+        let s = m.switcher("drum");
+        let apps = s.iter().find(|s| s.group == Group::Apps).unwrap();
+        assert_eq!(apps.rows.len(), 1);
+        let row = &apps.rows[0];
+        assert_eq!(
+            (&row.jump, row.line.as_str(), row.marks.clone()),
+            (&Jump::App("app_1".into()), "Casper", vec![0..4])
+        );
+        // Its view's title finds it too, and it's kept among what was opened lately.
+        assert_eq!(titles(&m, "cabin", Group::Apps), ["packing list"]);
+        let key = Jump::App("app_2".into()).key().unwrap();
+        assert_eq!(Jump::from_key(&key), Some(Jump::App("app_2".into())));
+        m.switch_seen(&Jump::App("app_2".into()));
+        assert_eq!(titles(&m, "", Group::Recent)[0], "packing list");
+        // The switcher asks for them as it opens.
+        let asked = m.load_switch_items();
+        assert!(asked.iter().any(|f| f["name"] == "app.list"));
     }
 
     #[test]

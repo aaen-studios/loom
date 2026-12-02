@@ -52,12 +52,13 @@ pub struct View {
     pub(crate) sum: u64,
 }
 
-/// The app a view is open from: its id, name and Lucide icon.
+/// The app a view is open from: its id, name and Lucide icon, with the icon's ops.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppOf {
     pub id: String,
     pub name: String,
     pub icon: String,
+    pub icon_ops: Arc<Vec<Op>>,
 }
 
 impl AppOf {
@@ -71,8 +72,15 @@ impl AppOf {
             id,
             name: text(a, "name"),
             icon: text(a, "icon"),
+            icon_ops: icon_ops(a),
         })
     }
+}
+
+/// The ops of an app's icon (protocol.md, "Apps"), as an `icon` node has them: none
+/// when they don't come or can't be drawn.
+pub fn icon_ops(a: &Value) -> Arc<Vec<Op>> {
+    Arc::new(ops(a.get("icon_ops")).unwrap_or_default())
 }
 
 /// An `app` block (protocol.md, "Apps"): the app the reply saved, which opens it, and
@@ -82,6 +90,7 @@ pub struct AppChip {
     pub id: String,
     pub name: String,
     pub icon: String,
+    pub icon_ops: Arc<Vec<Op>>,
     pub agent: String,
     pub gone: bool,
 }
@@ -98,6 +107,7 @@ impl AppChip {
             id,
             name: text(a, "name"),
             icon: text(a, "icon"),
+            icon_ops: icon_ops(a),
             agent: text(a, "agent"),
             gone: a.get("gone").and_then(Value::as_bool) == Some(true),
         })
