@@ -70,6 +70,26 @@ enum Pictures {
         return CGSize(width: max((w * k).rounded(), 1), height: max((h * k).rounded(), 1))
     }
 
+    /// Where a picture of `size` is drawn to fill `box`: scaled to cover it, its middle
+    /// on the box's, so what's outside is cut off by the box's clip (LOO-585).
+    static func filling(_ size: CGSize, in box: CGRect) -> CGRect {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        let k = max(box.width / w, box.height / h)
+        let drawn = CGSize(width: w * k, height: h * k)
+        return CGRect(x: box.midX - drawn.width / 2, y: box.midY - drawn.height / 2,
+                      width: drawn.width, height: drawn.height)
+    }
+
+    /// Draws `picture` into `box` with round corners, filling it, its middle kept: a
+    /// picture's tiny copy beside a file's name, whatever the picture's shape.
+    static func drawFilling(_ picture: UIImage, in box: CGRect, radius: CGFloat = 3) {
+        let context = UIGraphicsGetCurrentContext()
+        context?.saveGState()
+        UIBezierPath(roundedRect: box, cornerRadius: radius).addClip()
+        picture.draw(in: filling(picture.size, in: box))
+        context?.restoreGState()
+    }
+
     /// A photo's data as a JPEG at `url`, turned the way it was taken and without its
     /// location or other metadata. Run it off the main thread: a 12 MP photo takes tens
     /// of milliseconds.
