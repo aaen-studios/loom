@@ -781,6 +781,8 @@ pub struct Loom {
     aside_in: Entity<InputState>,
     /// The queued message being edited, by id.
     queue_editing: Option<String>,
+    /// Whether the lead's "Working on N things" is open to a row each.
+    workers_open: bool,
     code_in: Entity<InputState>,
     name_in: Entity<InputState>,
     /// A host to add to the list of the agent being edited, and whether its
@@ -934,6 +936,8 @@ pub struct Loom {
     setting_value_in: Entity<InputState>,
     /// The open program's share: tokens each person may use, and whether each month.
     share_in: Entity<InputState>,
+    /// Background mode's workers' tokens a day, for the defaults or an agent.
+    budget_in: Entity<InputState>,
     /// The open program's usage pool to link: its address and the secret with its key.
     pool_address_in: Entity<InputState>,
     pool_secret_in: Entity<InputState>,
@@ -1595,6 +1599,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let sign_in_code_in = input(window, cx, "Code from the sign-in page", false);
         let setting_value_in = input(window, cx, "Its value", true);
         let share_in = input(window, cx, "Tokens", false);
+        let budget_in = input(window, cx, "Tokens", false);
         let pool_address_in = input(window, cx, "http://127.0.0.1:8317", false);
         let pool_secret_in = input(window, cx, "pool-key", false);
         let skill_desc_in = input(window, cx, "When it's for, in one sentence", false);
@@ -2097,6 +2102,7 @@ ACTA_KEY=secret:ACTA_KEY",
             queue_in,
             aside_in,
             queue_editing: None,
+            workers_open: false,
             code_in,
             name_in,
             host_in,
@@ -2232,6 +2238,7 @@ ACTA_KEY=secret:ACTA_KEY",
             setting_key_in,
             setting_value_in,
             share_in,
+            budget_in,
             pool_address_in,
             pool_secret_in,
             share_month: false,
@@ -7030,6 +7037,285 @@ ACTA_KEY=secret:ACTA_KEY",
                 .pb(px(space::XS))
                 .child(list),
         )
+    }
+
+    /// What a lead in Background mode is working on, above the composer while any of
+    /// its workers is (PLAN.md, "Background mode"): "Working on N things", which
+    /// opens to a row each, with Peek and Stop, and Stop everything.
+    fn workers_view(&self, agent: &model::Agent, cx: &mut Context<Self>) -> Option<Div> {
+        let workers = self.model.workers_here();
+        if workers.is_empty() {
+            return None;
+        }
+        let p = self.p;
+        let tint = thread::color(&agent.color, p.dark);
+        let now = model::now_ms();
+        let open = self.workers_open;
+        let mut list = div()
+            .w_full()
+            .max_w(px(self.prefs.column()))
+            .flex()
+            .flex_col()
+            .gap(px(space::XS));
+        let tool = |name: &str, id: &str, icon: Ico, on: bool| {
+            let words = if name == "peek" { "Peek" } else { "Stop" };
+            div()
+                .id(SharedString::from(format!("worker-{name}-{id}")))
+                .tooltip(tip(words))
+                .size(px(control::ICON_SMALL))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::ROW))
+                .text_color(if on { p.ink } else { p.ink_3 })
+                .when(on, |d| d.bg(p.hover))
+                .cursor_pointer()
+                .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
+                .child(Icon::new(icon).xsmall())
+        };
+        if open {
+            for w in &workers {
+                let peeking = self.model.peek.as_ref().filter(|k| k.worker == w.id);
+                let icon = match w.place.as_str() {
+                    "computer" => Ico::Monitor,
+                    "worktree" => Ico::GitBranch,
+                    _ => Ico::Folder,
+                };
+                let when = if w.state == "waiting" {
+                    "Waiting".to_string()
+                } else {
+                    ran_short(w.ran(now))
+                };
+                let (peek_id, stop_id) = (w.id.clone(), w.id.clone());
+                let on_computer = (w.place == "computer").then(|| w.agent.clone());
+                list = list.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::S))
+                        .pl(px(space::M))
+                        .pr(px(space::XS))
+                        .py(px(space::XS))
+                        .rounded(px(radius::ROW))
+                        .bg(p.bubble)
+                        .text_size(px(size::SMALL))
+                        .child(Icon::new(icon).xsmall().text_color(tint))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(p.ink)
+                                .child(w.job.clone()),
+                        )
+                        .child(div().flex_none().text_color(p.ink_3).child(when))
+                        .child(tool("peek", &w.id, Ico::Eye, peeking.is_some()).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.model.toggle_peek(&peek_id);
+                                let shown = this.model.peek.is_some();
+                                if let (true, Some(agent)) = (shown, on_computer.clone()) {
+                                    this.open_computer(agent, cx);
+                                }
+                                this.fetch();
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            tool("stop", &w.id, Ico::Square, false).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let f = this.model.stop_worker(&stop_id);
+                                    this.send(f);
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                );
+                if let Some(k) = peeking {
+                    let mut steps = div()
+                        .ml(px(space::XL))
+                        .pl(px(space::M))
+                        .py(px(space::XS))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .border_l_1()
+                        .border_color(p.line)
+                        .text_size(px(size::SMALL));
+                    let last = k.steps.len().saturating_sub(1);
+                    for (j, s) in k.steps.iter().enumerate() {
+                        steps = steps.child(
+                            div()
+                                .truncate()
+                                .text_color(if j == last { p.ink } else { p.ink_3 })
+                                .child(s.clone()),
+                        );
+                    }
+                    if !w.asked.is_empty() {
+                        steps = steps.child(div().text_color(p.ink).child(w.asked.clone()));
+                    } else if k.steps.is_empty() && !k.words.trim().is_empty() {
+                        let words: String = k
+                            .words
+                            .trim()
+                            .chars()
+                            .rev()
+                            .take(300)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect();
+                        steps = steps.child(div().text_color(p.ink_3).child(words));
+                    }
+                    list = list.child(steps);
+                }
+            }
+        }
+        let n = workers.len();
+        let words = if n == 1 {
+            "Working on 1 thing".to_string()
+        } else {
+            format!("Working on {n} things")
+        };
+        let agent_id = agent.id.clone();
+        let line = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .id("workers-line")
+                    .flex()
+                    .items_center()
+                    .gap(px(space::S))
+                    .px(px(space::XS))
+                    .py(px(2.0))
+                    .rounded(px(radius::ROW))
+                    .text_size(px(size::SMALL))
+                    .text_color(p.ink_2)
+                    .cursor_pointer()
+                    .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+                    .child(
+                        div()
+                            .w(px(thread::WISP.0))
+                            .h(px(thread::WISP.1))
+                            .child(thread::wisp(tint)),
+                    )
+                    .child(words)
+                    .child(
+                        Icon::new(if open {
+                            Ico::ChevronDown
+                        } else {
+                            Ico::ChevronUp
+                        })
+                        .xsmall(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workers_open = !this.workers_open;
+                        if !this.workers_open {
+                            this.model.peek = None;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .id("workers-stop-all")
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .px(px(space::S))
+                        .py(px(2.0))
+                        .rounded(px(radius::ROW))
+                        .text_size(px(size::SMALL))
+                        .text_color(p.bad)
+                        .cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .child(Icon::new(Ico::Square).xsmall())
+                        .child("Stop everything")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let f = this.model.stop_workers(&agent_id);
+                            this.send(f);
+                            cx.notify();
+                        })),
+                )
+            });
+        list = list.child(line);
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .px(px(space::XL))
+                .pb(px(space::XS))
+                .child(list),
+        )
+    }
+
+    /// Background mode's workers' tokens a day: what it is and, for an agent, what its
+    /// workers used today, and a field to set it. For `agent`, an empty field has it
+    /// follow the default; otherwise it sets the default.
+    fn budget_field(&self, key: &str, agent: Option<&model::Agent>, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let d = &self.model.defaults;
+        let now = match agent {
+            Some(a) => a.worker_budget.unwrap_or(d.worker_budget),
+            None => d.worker_budget,
+        };
+        let mut said = tokens_short(now);
+        if let Some(room) = agent.and_then(|a| self.model.worker_rooms.get(&a.id)) {
+            said = format!("{said} · {} used today", tokens_short(room.tokens_today));
+        }
+        let agent_id = agent.map(|a| a.id.clone());
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::S))
+            .child(div().w(px(96.0)).child(Input::new(&self.budget_in).small()))
+            .child(
+                self.small_button(format!("{key}-set"), "Set", false)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let given = this.budget_in.read(cx).value().replace([',', ' ', '_'], "");
+                        let tokens = if given.is_empty() {
+                            None
+                        } else {
+                            match parse_tokens(&given) {
+                                Some(n) => Some(n),
+                                None => {
+                                    this.model.notices.push(
+                                    "Give the tokens a day as a number, such as 500000 or 500k."
+                                        .into(),
+                                );
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                        };
+                        let f = match (&agent_id, tokens) {
+                            (Some(a), t) => this.model.set_worker_budget(a, t),
+                            (None, Some(t)) => Some(
+                                this.model
+                                    .put_defaults(serde_json::json!({"worker_budget": t})),
+                            ),
+                            (None, None) => None,
+                        };
+                        if let Some(f) = f {
+                            this.send(f);
+                        }
+                        this.budget_in
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .text_size(px(size::SMALL))
+                    .text_color(p.ink_3)
+                    .child(said),
+            )
     }
 
     /// The agent asking for the person in its browser, above the composer while
@@ -12448,6 +12734,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .or_else(|| agent.as_ref().and_then(|a| self.computer_ask(a, cx)))
             .or_else(|| agent.as_ref().and_then(|a| self.computers_hint(a, cx)));
         let queue = agent.as_ref().and_then(|a| self.queue_view(a, cx));
+        let workers = agent.as_ref().and_then(|a| self.workers_view(a, cx));
         // Named "Branch" until the list of conversations has it.
         let branch_title = self.model.open_branch.as_ref().map(|_| {
             self.model
@@ -13069,6 +13356,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .when_some(computer_mini, |d, m| d.child(m)),
             )
             .when_some(ask, |d, a| d.child(a))
+            .when_some(workers, |d, w| d.child(w))
             .when_some(queue, |d, q| d.child(q))
             .when_some(composer.or(continue_button), |d, c| {
                 d.child(
@@ -15018,15 +15306,15 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx,
             );
             picks.push(self.field("Permission", modes));
-            let default_busy = if self.model.defaults.busy == "queue" {
-                "queue"
-            } else {
-                "steer"
+            let default_busy = match self.model.defaults.busy.as_str() {
+                "queue" => "queue",
+                "background" => "background",
+                _ => "steer",
             };
             let agent_id = a.id.clone();
             let busy = self.choices(
                 "edit-busy",
-                ["queue", "steer"]
+                ["queue", "steer", "background"]
                     .map(|b| (b.to_string(), busy_name(b).to_string()))
                     .to_vec(),
                 (!a.busy.is_empty()).then(|| a.busy.clone()),
@@ -15038,6 +15326,31 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx,
             );
             picks.push(self.field("A message while it answers", busy));
+            // Background mode's limits, while it works in the background.
+            let busy_now = if a.busy.is_empty() {
+                default_busy
+            } else {
+                a.busy.as_str()
+            };
+            if busy_now == "background" {
+                let default_workers = self.model.defaults.workers;
+                let agent_id = a.id.clone();
+                let at_once = self.choices(
+                    "edit-workers",
+                    (1..=5)
+                        .map(|n: i64| (n.to_string(), n.to_string()))
+                        .collect(),
+                    a.workers.map(|n| n.to_string()),
+                    (default_workers.to_string(), default_workers.to_string()),
+                    Rc::new(move |this: &mut Loom, v: Option<&str>| {
+                        this.model.set_workers(&agent_id, v)
+                    }),
+                    cx,
+                );
+                picks.push(self.field("Workers at once", at_once));
+                let budget = self.budget_field("edit-budget", Some(&a), cx);
+                picks.push(self.field("Workers' tokens a day", budget));
+            }
             // Whether its program suggests the person's next message.
             let on_off = |on: bool| if on { "on" } else { "off" };
             let default_suggest = on_off(self.model.defaults.suggest);
@@ -19788,31 +20101,68 @@ ACTA_KEY=secret:ACTA_KEY",
             );
         }
         let mut busy_items = Vec::new();
-        for (busy, label) in [("queue", "Waits its turn"), ("steer", "Steers at once")] {
+        for busy in ["queue", "steer", "background"] {
             busy_items.push(
-                self.segment(format!("default-busy-{busy}"), label, d.busy == busy)
-                    .on_click(put(serde_json::json!({"busy": busy}))),
+                self.segment(
+                    format!("default-busy-{busy}"),
+                    busy_name(busy),
+                    d.busy == busy,
+                )
+                .on_click(put(serde_json::json!({"busy": busy}))),
             );
         }
-        let ways = self.group(
-            Some("How they work"),
-            vec![
+        let mut way_rows = vec![
+            self.row(
+                None,
+                "Permission",
+                None,
+                Some(self.segments(mode_items).into_any_element()),
+            )
+            .into_any_element(),
+            self.row(
+                None,
+                "A message while it answers",
+                None,
+                Some(self.segments(busy_items).into_any_element()),
+            )
+            .into_any_element(),
+        ];
+        // Background mode's limits, while it's the default.
+        if d.busy == "background" {
+            let mut at_once = Vec::new();
+            for n in 1..=5i64 {
+                at_once.push(
+                    self.segment(
+                        format!("default-workers-{n}"),
+                        &n.to_string(),
+                        d.workers == n,
+                    )
+                    .on_click(put(serde_json::json!({"workers": n}))),
+                );
+            }
+            way_rows.push(
                 self.row(
                     None,
-                    "Permission",
+                    "Workers at once",
                     None,
-                    Some(self.segments(mode_items).into_any_element()),
+                    Some(self.segments(at_once).into_any_element()),
                 )
                 .into_any_element(),
+            );
+            way_rows.push(
                 self.row(
                     None,
-                    "A message while it answers",
+                    "Workers' tokens a day",
                     None,
-                    Some(self.segments(busy_items).into_any_element()),
+                    Some(
+                        self.budget_field("default-budget", None, cx)
+                            .into_any_element(),
+                    ),
                 )
                 .into_any_element(),
-            ],
-        );
+            );
+        }
+        let ways = self.group(Some("How they work"), way_rows);
         let instructions = self.group(
             Some("Instructions"),
             vec![div()
@@ -29573,11 +29923,17 @@ fn approval(
         Some(b) => b.into_any_element(),
         None => card_icon(p, ask_icon(a), tint).into_any_element(),
     };
+    // A worker's call says which job it's for.
+    let sub = match (&a.worker, s.place.is_empty()) {
+        (Some((job, _)), true) => job.clone(),
+        (Some((job, _)), false) => format!("{job} · {}", s.place),
+        (None, _) => s.place.clone(),
+    };
     let mut card = CardFrame::new()
         .lead(lead)
         .title(title)
         .mark(card_mark(&a.call, true, tint))
-        .sub(s.place.clone())
+        .sub(sub)
         .waits(tint);
     if let Some(pill) = effect_pill(p, &s.effect.0, &s.effect.1) {
         card = card.side(pill);
@@ -30056,10 +30412,52 @@ fn qr_view(text: &str) -> Div {
 
 /// What a message to a busy agent does, in words.
 fn busy_name(busy: &str) -> &'static str {
-    if busy == "steer" {
-        "Steers at once"
+    match busy {
+        "steer" => "Steers at once",
+        "background" => "Works in the background",
+        _ => "Waits its turn",
+    }
+}
+
+/// Tokens as a person writes them: 500000, 500k or 1.5M.
+fn parse_tokens(s: &str) -> Option<i64> {
+    let s = s.trim().to_lowercase();
+    let (num, times) = if let Some(n) = s.strip_suffix('k') {
+        (n, 1_000.0)
+    } else if let Some(n) = s.strip_suffix('m') {
+        (n, 1_000_000.0)
     } else {
-        "Waits its turn"
+        (s.as_str(), 1.0)
+    };
+    let v = num.trim().parse::<f64>().ok()? * times;
+    (v.is_finite() && v > 0.0).then(|| v.round() as i64)
+}
+
+/// A number of tokens, short: 41k, 1.2M.
+fn tokens_short(n: i64) -> String {
+    if n >= 1_000_000 {
+        let m = n as f64 / 1_000_000.0;
+        if (m - m.round()).abs() < 0.05 {
+            format!("{}M", m.round() as i64)
+        } else {
+            format!("{m:.1}M")
+        }
+    } else if n >= 1_000 {
+        format!("{}k", n / 1_000)
+    } else {
+        n.to_string()
+    }
+}
+
+/// How long a worker has run, short: 48 s, 2 min, 1 h 5 min.
+fn ran_short(ms: i64) -> String {
+    let secs = (ms / 1000).max(0);
+    if secs < 60 {
+        format!("{secs} s")
+    } else if secs < 3600 {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{} h {} min", secs / 3600, secs % 3600 / 60)
     }
 }
 

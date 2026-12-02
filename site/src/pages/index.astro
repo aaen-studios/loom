@@ -46,6 +46,7 @@ const level = (used: number) => ({ warn: used >= 75 && used < 90, bad: used >= 9
 // (desktop/src/rules.rs), each in the server's own words (server/rules.calx, said), with New rule
 // at their end, and What if.
 const MODES = ['Asks first', "Asks when it's risky", "Doesn't ask"];
+const BUSY = ['Waits its turn', 'Steers at once', 'Works in the background'];
 const rules = [
 	{ said: 'Ask before commands like git push *', then: 'Asks you' },
 	{ said: 'Deny the path ~/.ssh/**', then: 'Denies' },
@@ -416,6 +417,10 @@ const faq = {
 							<div class="row">
 								<span class="row-text"><span class="row-title">Permission</span></span>
 								<span class="segments">{MODES.map((m, i) => <span class:list={['segment', { on: i === 1 }]}>{m}</span>)}</span>
+							</div>
+							<div class="row stacked">
+								<span class="row-text"><span class="row-title">A message while it answers</span></span>
+								<span class="segments">{BUSY.map((m, i) => <span class:list={['segment', { on: i === 1 }]}>{m}</span>)}</span>
 							</div>
 						</div>
 					</div>
@@ -1649,6 +1654,15 @@ const faq = {
 			transform 0.25s;
 		opacity: 0;
 		transform: scale(0.97);
+	}
+
+	/* A row whose choices are too wide beside its title: the title over them. */
+	.row.stacked {
+		flex-wrap: wrap;
+		row-gap: var(--space-s);
+	}
+	.row.stacked .row-text {
+		flex-basis: 100%;
 	}
 
 	/* What if: a choice of a few side by side, a field, and what the action would get. */
