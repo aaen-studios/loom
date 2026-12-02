@@ -107,6 +107,7 @@ import server.update
 import server.watches
 import server.whatsnew
 import shared.release.{newer}
+import server.totp
 import server.vault
 import server.walls
 import server.watches.{T3Next}
@@ -1143,6 +1144,7 @@ struct Fill {
     name: String
     ref_id: String
     submit: bool
+    code: bool    // a seed whose one-time code is filled (server/totp.calx)
 }
 
 // A command or a call an agent runs with its person's secrets (run_with_secrets,
@@ -2145,8 +2147,9 @@ fn tool_reads(name: String, args: Json) -> bool {
 
 // One of the person's secrets as `agent` sees it (PLAN.md, "Secrets"): its name,
 // kind and sites, and where it may use it without asking. Never its value, its
-// username or its note.
-fn agent_view(s: SecretRow, agent: String) -> Json {
+// username or its note. `codes`: it's an authenticator's seed, kept as its address,
+// which fills a one-time code (server/totp.calx).
+fn agent_view(s: SecretRow, agent: String, codes: bool) -> Json {
     var may = List<Json>()
     for u in s.uses {
         let who = str_at(u.copy(), "agent") ?? String()
@@ -2154,7 +2157,9 @@ fn agent_view(s: SecretRow, agent: String) -> Json {
     }
     var sites = List<Json>()
     for site in s.sites { sites.push(Json.Str(site.copy())) }
-    return Obj.new().s("name", s.name.copy()).s("kind", s.kind.copy()).j("sites", Json.Array(sites)).j("you_may_use_it", Json.Array(may)).b("has_value", s.set).done()
+    var o = Obj.new().s("name", s.name.copy()).s("kind", s.kind.copy()).j("sites", Json.Array(sites)).j("you_may_use_it", Json.Array(may)).b("has_value", s.set)
+    if codes { o = o.b("one_time_codes", true) }
+    return o.done()
 }
 
 // One of the person's secrets as their devices list it (secret.list): all that's
@@ -5076,7 +5081,10 @@ impl Instance {
         var wire_args = args.copy()
         if op == "fill_secret" {
             let secret_name = str_at(args.copy(), "secret") ?? String()
-            let value = try i.secret(g.user.copy(), secret_name.copy()) else return some(tool_error("Your person has no secret {secret_name}. They add secrets in the app, or browser_ask_secret asks them to type one in once."))
+            let kept = try i.secret(g.user.copy(), secret_name.copy()) else return some(tool_error("Your person has no secret {secret_name}. They add secrets in the app, or browser_ask_secret asks them to type one in once."))
+            // A seed fills the one-time code it makes now (server/totp.calx).
+            let (typed, why) = totp.typed(secret_name.copy(), kept, bool_at(args.copy(), "code") ?? false, now() / 1000)
+            let value = typed else return some(tool_error(why))
             wire = String("fill")
             wire_args = Obj.new().s("ref", str_at(args.copy(), "ref") ?? String()).b("submit", bool_at(args.copy(), "submit") ?? false).s("name", secret_name.copy()).s("value", value).j("hosts", try i.fill_hosts(g.user.copy(), secret_name, g.agent.copy())).done()
         }
@@ -5131,7 +5139,7 @@ impl Instance {
             i.browser_state(key)
             return none
         }
-        if wire == "fill" { i.fills.insert(call.copy(), Fill { user: g.user.copy(), agent: g.agent.copy(), name: str_at(wire_args.copy(), "name") ?? String(), ref_id: str_at(wire_args.copy(), "ref") ?? String(), submit: bool_at(wire_args.copy(), "submit") ?? false }) }
+        if wire == "fill" { i.fills.insert(call.copy(), Fill { user: g.user.copy(), agent: g.agent.copy(), name: str_at(wire_args.copy(), "name") ?? String(), ref_id: str_at(wire_args.copy(), "ref") ?? String(), submit: bool_at(wire_args.copy(), "submit") ?? false, code: bool_at(args.copy(), "code") ?? false }) }
         var newly = false
         if let b = mut i.browsers.find(key.copy()) {
             b.busy += 1
@@ -5923,7 +5931,7 @@ impl Instance {
         // The call's action goes on with the question it now waits on.
         i.acting = i.call_actions.remove(call) ?? 0
         let site = if host.len() > 0 { host.copy() } else { String("a file on this computer") }
-        let action = Obj.new().s("name", String("browser.fill")).j("args", Obj.new().s("secret", f.name.copy()).s("site", host.copy()).s("ref", f.ref_id.copy()).b("submit", f.submit).s("agent", f.agent.copy()).done()).done()
+        let action = Obj.new().s("name", String("browser.fill")).j("args", Obj.new().s("secret", f.name.copy()).s("site", host.copy()).s("ref", f.ref_id.copy()).b("submit", f.submit).b("code", f.code).s("agent", f.agent.copy()).done()).done()
         let g = Grant { user: f.user.copy(), agent: f.agent.copy(), conversation: String(), gate: String() }
         // The question is the first use of a secret somewhere new (PLAN.md, "Secrets").
         let kind = match i.store.secret_row(f.user.copy(), f.name.copy()) {
@@ -5959,13 +5967,19 @@ impl Instance {
         i.log(user.copy(), a.agent.copy(), "approval", if once { "Allowed once: {a.title}" } else if every { "Allowed every agent: {a.title}" } else { "Allowed: {a.title}" }, by.copy())
         try i.event(user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", true).b("always", not once).s("by", by).done())
         try i.event(user.copy(), "tool.finished", Obj.new().s("call", a.call.copy()).s("status", String("done")).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", "Allowed on {site}.").done()])).done())
-        let value = try i.secret(user.copy(), secret_name.copy()) ?? String()
+        // A seed's code is made now, once they've said yes, so it's still good.
+        let kept = try i.secret(user.copy(), secret_name.copy()) ?? String()
+        let (typed, why) = totp.typed(secret_name.copy(), kept, bool_at(args.copy(), "code") ?? false, now() / 1000)
+        let value = typed else {
+            i.answer_call(a.call.copy(), tool_error(why))
+            return
+        }
         let key = "{user}/{a.agent}"
         let o = browser.Op { call: a.call.copy(), name: String("fill"), args: Obj.new().s("ref", str_at(args.copy(), "ref") ?? String()).b("submit", bool_at(args.copy(), "submit") ?? false).s("name", secret_name.copy()).s("value", value).j("hosts", Json.Array(hosts)).done() }
         if let b = mut i.browsers.find(key) {
             b.busy += 1
             b.used = now()
-            i.fills.insert(a.call.copy(), Fill { user: user.copy(), agent: a.agent.copy(), name: secret_name, ref_id: str_at(args.copy(), "ref") ?? String(), submit: bool_at(args, "submit") ?? false })
+            i.fills.insert(a.call.copy(), Fill { user: user.copy(), agent: a.agent.copy(), name: secret_name, ref_id: str_at(args.copy(), "ref") ?? String(), submit: bool_at(args.copy(), "submit") ?? false, code: bool_at(args, "code") ?? false })
             if b.person { b.held.push(o) } else { b.to.send(browser.In.Do(o)) }
             return
         }
@@ -5980,7 +5994,8 @@ impl Instance {
         if name == "list_secrets" {
             var out = List<Json>()
             for s in try i.store.secret_rows(g.user.copy()) {
-                out.push(agent_view(s, g.agent.copy()))
+                let codes = totp.is_address(try i.secret(g.user.copy(), s.name.copy()) ?? String())
+                out.push(agent_view(s, g.agent.copy(), codes))
             }
             if out.len() == 0 { return some(tool_text(String("Your person keeps no secrets yet. Ask for one with ask_secret."))) }
             return some(tool_text("{Json.Array(out)}"))
@@ -6129,7 +6144,12 @@ impl Instance {
         for n in needs {
             let s = str_at(n.copy(), "secret") ?? String()
             let row = try i.store.secret_row(g.user.copy(), s.copy()) else return some(tool_error("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one."))
-            if try i.secret(g.user.copy(), s.copy()) == none { return some(tool_error("{s} has no value yet: your person adds it in Settings › Secrets.")) }
+            let value = try i.secret(g.user.copy(), s.copy()) else return some(tool_error("{s} has no value yet: your person adds it in Settings › Secrets."))
+            // A code from what isn't a seed is refused before anyone's asked.
+            if bool_at(args.copy(), "code") == some(true) {
+                let (_, why) = totp.seed_of(value)
+                if why.len() > 0 { return some(tool_error("{s} isn't a seed for one-time codes: {why}. Leave out code to type it as it is.")) }
+            }
             if vault.allowed(row.uses, g.agent.copy(), str_at(n.copy(), "how") ?? String(), str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String()) { continue }
             if kind.len() == 0 { kind = row.kind.copy() }
             if not asked_names.contains(s.copy()) { asked_names.push(s) }
@@ -6268,10 +6288,15 @@ impl Instance {
         var op_args = without(args.copy(), "secrets")
         if tool == "computer_type_secret" {
             let name = (str_at(args.copy(), "secret") ?? String()).trim().copy()
-            let value = try i.secret(user.copy(), name.copy()) else return some("Your person has no secret {name} any more.")
+            let kept = try i.secret(user.copy(), name.copy()) else return some("Your person has no secret {name} any more.")
+            // A seed types the one-time code it makes now (server/totp.calx).
+            let code = (bool_at(args.copy(), "code") ?? false) or totp.is_address(kept.copy())
+            let (typed, why) = totp.typed(name.copy(), kept, code, now() / 1000)
+            let value = typed else return some(why)
             let submit = bool_at(args.copy(), "submit") ?? false
             op = String("type_secret")
-            op_args = Obj.new().j("fills", Json.Array([Obj.new().s("name", name.copy()).s("value", value).done()])).b("submit", submit).s("said", "Typed your person's secret {name} where the focus was{if submit { ", and pressed Enter" } else { "" }}. You never see it: a field that shows what's typed shows it, so check it was a password field.").j("look", at(args.copy(), "look")).j("wait", at(args, "wait")).done()
+            let said = if code { "Typed the one-time code from your person's {name} where the focus was{if submit { ", and pressed Enter" } else { "" }}." } else { "Typed your person's secret {name} where the focus was{if submit { ", and pressed Enter" } else { "" }}. You never see it: a field that shows what's typed shows it, so check it was a password field." }
+            op_args = Obj.new().j("fills", Json.Array([Obj.new().s("name", name.copy()).s("value", value).done()])).b("submit", submit).s("said", said).j("look", at(args.copy(), "look")).j("wait", at(args, "wait")).done()
             used.push(name)
         } else {
             var env = List<Json>()
@@ -6577,7 +6602,7 @@ impl Instance {
         if name == "secret.list" {
             var listed = List<Json>()
             if not from_device {
-                for s in try i.store.secret_rows(user.copy()) { listed.push(agent_view(s, device.copy())) }
+                for s in try i.store.secret_rows(user.copy()) { listed.push(agent_view(s, device.copy(), false)) }
                 return Answer.Value(Obj.new().j("secrets", Json.Array(listed)).done())
             }
             let set_up = try i.secrets_set_up(user.copy())
@@ -7158,7 +7183,7 @@ impl Instance {
         let place = if host.len() > 0 { host.copy() } else { String("files on this computer") }
         var said = List<String>()
         if kept.len() > 0 and (arrived or wants) { said.push("Your person keeps {if kept.len() == 1 { "a secret" } else { "secrets" }} for {place}: {kept.join(", ")}. When a page there asks for {if kept.len() == 1 { "it" } else { "one" }}, fill it in with browser_fill_secret, which asks no one.") }
-        if wants { said.push(String("This page wants a password or a code. Never ask your person for one in the chat: fill in one they keep with browser_fill_secret, or ask with browser_ask_secret, which asks them on a card, types it in without you seeing it, and can keep it for next time.")) }
+        if wants { said.push(String("This page wants a password or a code. Never ask your person for one in the chat: fill in one they keep with browser_fill_secret (with code for a one-time code from a seed they keep), or ask with browser_ask_secret, which asks them on a card, types it in without you seeing it, and can keep it for next time.")) }
         if said.len() == 0 { return plain }
         var content = List<Json>()
         if let Json.Array(had) = at(plain.copy(), "content") { content = had }

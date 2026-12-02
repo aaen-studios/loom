@@ -1,0 +1,183 @@
+module server.totp
+
+// One-time codes from a seed the person keeps (PLAN.md, "Secrets"): TOTP, as
+// RFC 6238 makes them and authenticator apps show them. A seed is kept as an
+// otpauth://totp/ address, as the QR code a site shows to set one up holds, or
+// as its key alone, base32, as the site shows it to type in ("JBSW Y3DP EHPK
+// 3PXP"). browser_fill_secret and computer_type_secret type the code it makes
+// now, never the seed.
+import std.bytes
+import std.hash.{Algorithm, hmac}
+import std.url.{decode, form_decode}
+
+// What a seed makes codes with.
+pub struct Seed {
+    pub key: List<u8>
+    pub algorithm: Algorithm
+    pub digits: u32
+    pub period: i64    // seconds
+}
+
+const ADDRESS: str = "otpauth://totp/"
+
+// Whether `value` is an authenticator's address (otpauth://totp/...), which is
+// only ever a seed: filling one types its code.
+pub fn is_address(value: String) -> bool {
+    return value.trim().to_lower_root().starts_with(ADDRESS)
+}
+
+// The seed `value` holds: an otpauth://totp/ address with its `secret` and,
+// if it says, its `algorithm` (SHA1, SHA256 or SHA512), `digits` (6 to 8) and
+// `period` (seconds), or a base32 key alone, with spaces and dashes between its
+// groups as sites write it. Six digits every 30 s with SHA-1 where it doesn't
+// say. Or why it isn't one.
+pub fn seed_of(value: String) -> (Seed?, String) {
+    let text = value.trim().copy()
+    var key_text = text.copy()
+    var algorithm = Algorithm.Sha1
+    var digits: u32 = 6
+    var period: i64 = 30
+    if is_address(text.copy()) {
+        let (_, query) = text.split_once("?") ?? (text.copy(), String())
+        key_text = String()
+        for (name, given) in form_decode(query) {
+            let n = name.to_lower_root()
+            if n == "secret" {
+                key_text = decode(given)
+            } else if n == "algorithm" {
+                let a = given.trim().to_upper_root()
+                if a == "SHA1" {
+                    algorithm = Algorithm.Sha1
+                } else if a == "SHA256" {
+                    algorithm = Algorithm.Sha256
+                } else if a == "SHA512" {
+                    algorithm = Algorithm.Sha512
+                } else {
+                    return (none, "its address says the algorithm {given}, and loom makes codes with SHA1, SHA256 or SHA512")
+                }
+            } else if n == "digits" {
+                let d = u32.parse(given.trim().copy()) ?? 0
+                if d < 6 or d > 8 { return (none, "its address says {given} digits, and a code has 6 to 8") }
+                digits = d
+            } else if n == "period" {
+                let p = i64.parse(given.trim().copy()) ?? 0
+                if p < 1 or p > 3600 { return (none, "its address says a period of {given} seconds") }
+                period = p
+            }
+        }
+        if key_text.len() == 0 { return (none, String("its address has no secret")) }
+    } else if text.contains("://") {
+        return (none, String("it's an address, but not an authenticator's (otpauth://totp/)"))
+    }
+    var plain = String()
+    for r in key_text.runes() {
+        if r != ' ' and r != '-' { plain.push(r) }
+    }
+    let key = bytes.from_base32(plain) else return (none, String("it isn't an authenticator's key: those are base32, the letters A to Z and the digits 2 to 7"))
+    if key.len() < 10 { return (none, String("its key is too short for an authenticator's, which is 16 base32 letters or more")) }
+    return (some(Seed { key: key, algorithm: algorithm, digits: digits, period: period }), String())
+}
+
+// The code `seed` makes at `unix_s`, seconds since 1970, as RFC 6238 and 4226
+// say: the HMAC of the count of periods so far, big-endian in 8 bytes, cut
+// where its last byte's low four bits point, to `digits` decimal digits.
+pub fn code_at(seed: Seed, unix_s: i64) -> String {
+    let count = if unix_s < 0 { 0i64 } else { unix_s / seed.period }
+    var message = List<u8>()
+    var shift: i64 = 56
+    while shift >= 0 {
+        message.push(u8.wrap((count >> shift) & 255))
+        shift -= 8
+    }
+    let mac = hmac(seed.algorithm, seed.key.copy(), message)
+    let at = usize(mac[mac.len() - 1] & 15)
+    let number = (u32(mac[at] & 127) << 24) | (u32(mac[at + 1]) << 16) | (u32(mac[at + 2]) << 8) | u32(mac[at + 3])
+    var modulus: u32 = 1
+    for _ in 0..seed.digits { modulus *= 10 }
+    return "{number % modulus}".pad_start(usize(seed.digits), '0')
+}
+
+// What a fill of the secret `name`, whose value is `value`, types at `unix_s`:
+// the value as it is, or with `code`, or where the value is an authenticator's
+// address, the code its seed makes now. Or why it can't, for the agent.
+pub fn typed(name: String, value: String, code: bool, unix_s: i64) -> (String?, String) {
+    if not code and not is_address(value.copy()) { return (some(value.copy()), String()) }
+    let (seed, why) = seed_of(value)
+    let s = seed else return (none, "{name} isn't a seed for one-time codes: {why}. Leave out code to type it as it is.")
+    return (some(code_at(s, unix_s)), String())
+}
+
+// How many seconds the code made at `unix_s` is good for still.
+pub fn seconds_left(seed: Seed, unix_s: i64) -> i64 {
+    return seed.period - unix_s % seed.period
+}
+
+// RFC 6238's test key for SHA-1, "12345678901234567890", in base32.
+const RFC_KEY: str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+@test
+fn makes_rfc_6238s_codes() {
+    // Appendix B's times and codes, eight digits, for SHA-1, SHA-256 and SHA-512,
+    // whose keys are the same digits repeated to 32 and 64 bytes.
+    let sha1 = "otpauth://totp/t?secret={RFC_KEY}&digits=8"
+    let sha256 = "otpauth://totp/t?secret={bytes.base32("12345678901234567890123456789012".to_bytes())}&digits=8&algorithm=SHA256"
+    let sha512 = "otpauth://totp/t?secret={bytes.base32("1234567890123456789012345678901234567890123456789012345678901234".to_bytes())}&digits=8&algorithm=SHA512"
+    let cases: List<(i64, str, str, str)> = [
+        (59, "94287082", "46119246", "90693936"),
+        (1111111109, "07081804", "68084774", "25091201"),
+        (1111111111, "14050471", "67062674", "99943326"),
+        (1234567890, "89005924", "91819424", "93441116"),
+        (2000000000, "69279037", "90698825", "38618901"),
+        (20000000000, "65353130", "77737706", "47863826"),
+    ]
+    let (s1, w1) = seed_of(sha1)
+    let (s256, w256) = seed_of(sha256)
+    let (s512, w512) = seed_of(sha512)
+    assert(w1.len() == 0 and w256.len() == 0 and w512.len() == 0)
+    for (t, a, b, c) in cases {
+        assert(code_at(s1.copy()!, t) == a)
+        assert(code_at(s256.copy()!, t) == b)
+        assert(code_at(s512.copy()!, t) == c)
+    }
+}
+
+@test
+fn reads_a_key_as_sites_write_it() {
+    // The key alone, in groups, in either case: six digits every 30 s, SHA-1.
+    let (s, why) = seed_of(String(" gezd gnbv-gy3t qojq gezd gnbv gy3t qojq "))
+    assert(why.len() == 0)
+    let seed = s!
+    assert(seed.digits == 6 and seed.period == 30 and code_at(seed.copy(), 59) == "287082")
+    assert(seconds_left(seed.copy(), 59) == 1 and seconds_left(seed, 60) == 30)
+    // An address with an issuer and a label, its secret percent-encoded or not.
+    let (a, _) = seed_of("otpauth://totp/GitHub:ada%40example.com?issuer=GitHub&secret={RFC_KEY}&period=60")
+    assert(a.copy()!.period == 60 and code_at(a!, 119) == code_at(seed_of(String(RFC_KEY)).0!, 59))
+    assert(is_address(String("OTPAUTH://TOTP/x?secret=A")) and not is_address(String("hunter2")))
+}
+
+@test
+fn types_a_code_only_from_a_seed() {
+    let (plain, _) = typed(String("pw"), String("hunter2"), false, 59)
+    assert(plain == some(String("hunter2")))
+    let (from_key, _) = typed(String("gh-2fa"), String(RFC_KEY), true, 59)
+    assert(from_key == some(String("287082")))
+    // An address types its code, code given or not.
+    let (from_address, _) = typed(String("gh-2fa"), "otpauth://totp/x?secret={RFC_KEY}", false, 59)
+    assert(from_address == some(String("287082")))
+    let (refused, why) = typed(String("pw"), String("hunter2"), true, 59)
+    assert(refused == none and why.contains("pw isn't a seed for one-time codes") and not why.contains("hunter2"))
+}
+
+@test
+fn says_why_a_value_isnt_a_seed() {
+    let (none_a, why_a) = seed_of(String("hunter2-wool-Kq81"))
+    assert(none_a == none and why_a.contains("base32"))
+    let (none_b, why_b) = seed_of("otpauth://hotp/x?secret={RFC_KEY}")
+    assert(none_b == none and why_b.contains("otpauth://totp/"))
+    let (none_c, why_c) = seed_of(String("otpauth://totp/x?issuer=Y"))
+    assert(none_c == none and why_c.contains("no secret"))
+    let (none_d, why_d) = seed_of("otpauth://totp/x?secret={RFC_KEY}&algorithm=MD5")
+    assert(none_d == none and why_d.contains("MD5"))
+    let (none_e, why_e) = seed_of(String("MZXW6YQ"))
+    assert(none_e == none and why_e.contains("too short"))
+}
