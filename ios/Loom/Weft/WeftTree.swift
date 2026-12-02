@@ -430,6 +430,14 @@ struct WTf: Equatable, Sendable {
     var scale: [Double] = [1, 1]
     var skew: [Double] = [0, 0]
     var origin: [Double] = [0.5, 0.5]
+    /// In 3D: turned about x and y (degrees), moved toward the eye (pixels), the
+    /// perspective its box gives its children (pixels, 0 for none), and whether its back
+    /// shows.
+    var rx: Double = 0
+    var ry: Double = 0
+    var tz: Double = 0
+    var persp: Double = 0
+    var backface = true
 
     init() {}
 
@@ -437,6 +445,8 @@ struct WTf: Equatable, Sendable {
         guard case .object = v else { return nil }
         read(v)
         if let o = pairOrOne(v["origin"]) { origin = o }
+        if let p = v["persp"].double { persp = max(p, 0) }
+        if case .bool(let b) = v["backface"] { backface = b }
     }
 
     /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
@@ -446,7 +456,13 @@ struct WTf: Equatable, Sendable {
         if let r = v["rotate"].double { rotate = r }
         if let s = pairOrOne(v["scale"]) { scale = s }
         if let s = pairOrOne(v["skew"]) { skew = s }
+        if let r = v["rx"].double { rx = r }
+        if let r = v["ry"].double { ry = r }
+        if let z = v["tz"].double { tz = z }
     }
+
+    /// Whether it turns in 3D.
+    var turns3D: Bool { rx != 0 || ry != 0 || tz != 0 }
 
     var movesOnly: Bool { rotate == 0 && scale == [1, 1] && skew == [0, 0] }
     var isIdentity: Bool { movesOnly && tx == [0, 0] && ty == [0, 0] }
@@ -483,6 +499,11 @@ struct WTf: Equatable, Sendable {
         o.scale = lerpPair(scale, b.scale, k)
         o.skew = lerpPair(skew, b.skew, k)
         o.origin = b.origin
+        o.rx = lerp(rx, b.rx, k)
+        o.ry = lerp(ry, b.ry, k)
+        o.tz = lerp(tz, b.tz, k)
+        o.persp = b.persp
+        o.backface = b.backface
         return o
     }
 }

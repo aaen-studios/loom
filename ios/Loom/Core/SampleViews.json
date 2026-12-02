@@ -3530,8 +3530,8 @@
            ],
            [
             "L",
-            84.52,
-            104.79
+            108.024,
+            82.872
            ]
           ],
           "stroke": "@ink",
@@ -3548,8 +3548,8 @@
            ],
            [
             "L",
-            116.187,
-            53.233
+            199.124,
+            93.863
            ]
           ],
           "stroke": "@ink",
@@ -3561,13 +3561,13 @@
           "d": [
            [
             "M",
-            113.556,
-            122.679
+            121,
+            114.412
            ],
            [
             "L",
-            212.219,
-            166.606
+            175,
+            207.942
            ]
           ],
           "stroke": "@accent",
@@ -4850,7 +4850,7 @@
           },
           "runs": [
            {
-            "text": "14"
+            "text": "12"
            }
           ]
          },
@@ -4904,7 +4904,7 @@
           },
           "runs": [
            {
-            "text": "1"
+            "text": "49"
            }
           ]
          },
@@ -4958,7 +4958,7 @@
           },
           "runs": [
            {
-            "text": "40"
+            "text": "35"
            }
           ]
          },
@@ -4984,7 +4984,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796245099069
+    "now": 1796249424974
    }
   }
  },
@@ -40876,6 +40876,551 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"Support\">\n  <data name=\"tickets\" rows={[\n    {\"day\": \"2026-11-23\", \"team\": \"Billing\", \"opened\": 41, \"solved\": 38, \"hours\": 2.9, \"late\": 1},\n    {\"day\": \"2026-11-23\", \"team\": \"App\", \"opened\": 63, \"solved\": 57, \"hours\": 4.1, \"late\": 3},\n    {\"day\": \"2026-11-24\", \"team\": \"Billing\", \"opened\": 37, \"solved\": 40, \"hours\": 2.4, \"late\": 0},\n    {\"day\": \"2026-11-24\", \"team\": \"App\", \"opened\": 71, \"solved\": 66, \"hours\": 3.8, \"late\": 2},\n    {\"day\": \"2026-11-25\", \"team\": \"Billing\", \"opened\": 45, \"solved\": 41, \"hours\": 3.1, \"late\": 2},\n    {\"day\": \"2026-11-25\", \"team\": \"App\", \"opened\": 58, \"solved\": 61, \"hours\": 3.3, \"late\": 1},\n    {\"day\": \"2026-11-26\", \"team\": \"Billing\", \"opened\": 33, \"solved\": 35, \"hours\": 2.2, \"late\": 0},\n    {\"day\": \"2026-11-26\", \"team\": \"App\", \"opened\": 54, \"solved\": 59, \"hours\": 2.9, \"late\": 0}\n  ]} />\n  <Dashboard title=\"Support\" note=\"23 to 26 November\" stats={[\n    {\"label\": \"Opened\", \"sum\": \"tickets.opened\"},\n    {\"label\": \"Solved\", \"sum\": \"tickets.solved\", \"tone\": \"ok\"},\n    {\"label\": \"First reply\", \"avg\": \"tickets.hours\", \"unit\": \"h\"},\n    {\"label\": \"Late\", \"sum\": \"tickets.late\", \"tone\": \"bad\"}\n  ]}>\n    <segmented slot=\"filters\" filter=\"tickets.team\" value=\"All\"><option>All</option><option>Billing</option><option>App</option></segmented>\n    <chart type=\"bar\" class=\"h-48\" data=\"tickets\" x=\"day\" y=\"opened\" series=\"team\" stacked />\n    <chart type=\"line\" class=\"h-48\" data=\"tickets\" x=\"day\" y=\"hours\" series=\"team\" unit=\"h\" />\n  </Dashboard>\n</view>\n"
+  }
+ },
+ {
+  "name": "tilt",
+  "view": {
+   "v": 1,
+   "title": "Boarding pass",
+   "width": "fit",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "w": "fit",
+       "p": [
+        24,
+        24,
+        24,
+        24
+       ],
+       "tf": {
+        "persp": 300
+       }
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "w": 300,
+         "fg": "#ffffff",
+         "shadow": [
+          {
+           "x": 0,
+           "y": 10,
+           "blur": 15,
+           "spread": -3,
+           "color": "#0000001a"
+          },
+          {
+           "x": 0,
+           "y": 4,
+           "blur": 6,
+           "spread": -4,
+           "color": "#0000001a"
+          }
+         ],
+         "gap": [
+          16,
+          16
+         ],
+         "p": [
+          20,
+          20,
+          20,
+          20
+         ],
+         "r": [
+          16,
+          16,
+          16,
+          16
+         ],
+         "bg": {
+          "linear": 135,
+          "stops": [
+           [
+            0,
+            "#0284c7"
+           ],
+           [
+            1,
+            "#4338ca"
+           ]
+          ]
+         },
+         "tf": {
+          "rx": 6,
+          "ry": -14
+         }
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n3",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "justify": "between"
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n4",
+            "s": {
+             "opacity": 0.8,
+             "size": 12,
+             "weight": 600,
+             "lh": 1.4,
+             "track": 0.1,
+             "case": "upper"
+            },
+            "runs": [
+             {
+              "text": "Boarding pass"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "n5",
+            "name": "plane-takeoff",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                2,
+                22
+               ],
+               [
+                "L",
+                22,
+                22
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6.36,
+                17.4
+               ],
+               [
+                "L",
+                4,
+                17
+               ],
+               [
+                "L",
+                2,
+                13
+               ],
+               [
+                "L",
+                3.1,
+                12.45
+               ],
+               [
+                "C",
+                3.666,
+                12.165,
+                4.334,
+                12.165,
+                4.9,
+                12.45
+               ],
+               [
+                "L",
+                5.07,
+                12.55
+               ],
+               [
+                "C",
+                5.636,
+                12.835,
+                6.304,
+                12.835,
+                6.87,
+                12.55
+               ],
+               [
+                "L",
+                8,
+                12
+               ],
+               [
+                "L",
+                5,
+                6
+               ],
+               [
+                "L",
+                5.9,
+                5.55
+               ],
+               [
+                "C",
+                6.578,
+                5.216,
+                7.387,
+                5.294,
+                7.99,
+                5.75
+               ],
+               [
+                "L",
+                12.01,
+                8.75
+               ],
+               [
+                "C",
+                12.615,
+                9.21,
+                13.429,
+                9.288,
+                14.11,
+                8.95
+               ],
+               [
+                "L",
+                18.3,
+                6.89
+               ],
+               [
+                "C",
+                18.835,
+                6.62,
+                19.452,
+                6.559,
+                20.03,
+                6.72
+               ],
+               [
+                "L",
+                21,
+                7
+               ],
+               [
+                "C",
+                21.406,
+                7.113,
+                21.739,
+                7.402,
+                21.908,
+                7.788
+               ],
+               [
+                "C",
+                22.077,
+                8.174,
+                22.063,
+                8.616,
+                21.87,
+                8.99
+               ],
+               [
+                "L",
+                21.49,
+                9.75
+               ],
+               [
+                "C",
+                21.26,
+                10.21,
+                20.89,
+                10.59,
+                20.42,
+                10.83
+               ],
+               [
+                "L",
+                7.58,
+                17.2
+               ],
+               [
+                "C",
+                7.202,
+                17.387,
+                6.775,
+                17.45,
+                6.36,
+                17.38
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 16
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n6",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "end",
+           "justify": "between"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n7",
+            "s": {
+             "display": "flex",
+             "dir": "col"
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n8",
+              "s": {
+               "size": 26,
+               "weight": 700,
+               "lh": 1.25,
+               "track": -0.025
+              },
+              "runs": [
+               {
+                "text": "OSL"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n9",
+              "s": {
+               "opacity": 0.8,
+               "size": 12,
+               "lh": 1.4
+              },
+              "runs": [
+               {
+                "text": "Oslo"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n10",
+            "s": {
+             "opacity": 0.8,
+             "size": 16,
+             "lh": 1.5
+            },
+            "runs": [
+             {
+              "text": "→"
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n11",
+            "s": {
+             "display": "flex",
+             "dir": "col",
+             "align": "end"
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n12",
+              "s": {
+               "size": 26,
+               "weight": 700,
+               "lh": 1.25,
+               "track": -0.025
+              },
+              "runs": [
+               {
+                "text": "BGO"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n13",
+              "s": {
+               "opacity": 0.8,
+               "size": 12,
+               "lh": 1.4
+              },
+              "runs": [
+               {
+                "text": "Bergen"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n14",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "justify": "between",
+           "size": 12,
+           "lh": 1.4
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n15",
+            "s": {
+             "display": "flex",
+             "dir": "col"
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n16",
+              "s": {
+               "opacity": 0.7
+              },
+              "runs": [
+               {
+                "text": "Seat"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n17",
+              "s": {
+               "weight": 600
+              },
+              "runs": [
+               {
+                "text": "14A"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n18",
+            "s": {
+             "display": "flex",
+             "dir": "col"
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n19",
+              "s": {
+               "opacity": 0.7
+              },
+              "runs": [
+               {
+                "text": "Gate"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n20",
+              "s": {
+               "weight": 600
+              },
+              "runs": [
+               {
+                "text": "D7"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n21",
+            "s": {
+             "display": "flex",
+             "dir": "col",
+             "align": "end"
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n22",
+              "s": {
+               "opacity": 0.7
+              },
+              "runs": [
+               {
+                "text": "Boards"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n23",
+              "s": {
+               "weight": 600
+              },
+              "runs": [
+               {
+                "text": "07:40"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Boarding pass\" width=\"fit\">\n  <box class=\"w-fit p-6 perspective-near\">\n    <col class=\"w-[300px] gap-4 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-600 to-indigo-700 shadow-lg rotate-y-[-14deg] rotate-x-[6deg]\">\n      <row class=\"justify-between items-center\">\n        <text class=\"text-xs font-semibold tracking-widest uppercase opacity-80\">Boarding pass</text>\n        <icon name=\"plane-takeoff\" size=\"16\" />\n      </row>\n      <row class=\"justify-between items-end\">\n        <col>\n          <text class=\"text-3xl font-bold tracking-tight\">OSL</text>\n          <text class=\"text-xs opacity-80\">Oslo</text>\n        </col>\n        <text class=\"text-lg opacity-80\">→</text>\n        <col class=\"items-end\">\n          <text class=\"text-3xl font-bold tracking-tight\">BGO</text>\n          <text class=\"text-xs opacity-80\">Bergen</text>\n        </col>\n      </row>\n      <row class=\"justify-between text-xs\">\n        <col><text class=\"opacity-70\">Seat</text><text class=\"font-semibold\">14A</text></col>\n        <col><text class=\"opacity-70\">Gate</text><text class=\"font-semibold\">D7</text></col>\n        <col class=\"items-end\"><text class=\"opacity-70\">Boards</text><text class=\"font-semibold\">07:40</text></col>\n      </row>\n    </col>\n  </box>\n</view>\n"
   }
  },
  {

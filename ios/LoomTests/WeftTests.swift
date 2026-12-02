@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Loom
 
@@ -61,6 +62,19 @@ struct WeftTreeTests {
             Issue.record("not a select")
         }
         #expect(v.tree.c[2].filter == "sales.region")
+    }
+
+    @Test func aTurnIn3DReadsAndHidesItsBack() throws {
+        let tf = try #require(WStyle(["tf": ["rx": -8, "ry": 12, "tz": 16, "persp": 300, "backface": false]]).tf)
+        #expect(tf.rx == -8 && tf.ry == 12 && tf.tz == 16 && tf.persp == 300 && !tf.backface && tf.turns3D)
+        let size = CGSize(width: 100, height: 60)
+        // Turned, it's no longer flat; turned past a quarter with its back hidden, none of it shows.
+        #expect(WTransformEffect(tf: tf, persp: 300).effectValue(size: size) != ProjectionTransform())
+        var away = tf
+        away.ry = 120
+        let hidden = WTransformEffect(tf: away, persp: 300).effectValue(size: size)
+        #expect(abs(hidden.m11) < 0.001 && abs(hidden.m22) < 0.001)
+        #expect(WStyle(["tf": ["rotate": 5]]).tf?.turns3D == false)
     }
 
     @Test func aTreePastItsLimitsIsntDrawn() {

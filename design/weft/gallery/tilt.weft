@@ -1,0 +1,26 @@
+<view title="Boarding pass" width="fit">
+  <box class="w-fit p-6 perspective-near">
+    <col class="w-[300px] gap-4 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-600 to-indigo-700 shadow-lg rotate-y-[-14deg] rotate-x-[6deg]">
+      <row class="justify-between items-center">
+        <text class="text-xs font-semibold tracking-widest uppercase opacity-80">Boarding pass</text>
+        <icon name="plane-takeoff" size="16" />
+      </row>
+      <row class="justify-between items-end">
+        <col>
+          <text class="text-3xl font-bold tracking-tight">OSL</text>
+          <text class="text-xs opacity-80">Oslo</text>
+        </col>
+        <text class="text-lg opacity-80">→</text>
+        <col class="items-end">
+          <text class="text-3xl font-bold tracking-tight">BGO</text>
+          <text class="text-xs opacity-80">Bergen</text>
+        </col>
+      </row>
+      <row class="justify-between text-xs">
+        <col><text class="opacity-70">Seat</text><text class="font-semibold">14A</text></col>
+        <col><text class="opacity-70">Gate</text><text class="font-semibold">D7</text></col>
+        <col class="items-end"><text class="opacity-70">Boards</text><text class="font-semibold">07:40</text></col>
+      </row>
+    </col>
+  </box>
+</view>

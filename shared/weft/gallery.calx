@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "aurora budget calculator calendar canvas clock compare countdown dashboard diagram form-card form gallery game heatmap html kanban life line-chart live pipeline receipt recipe report services stat stats-row support-dashboard timeline weather week-report"
+pub const NAMES: str = "aurora budget calculator calendar canvas clock compare countdown dashboard diagram form-card form gallery game heatmap html kanban life line-chart live pipeline receipt recipe report services stat stats-row support-dashboard tilt timeline weather week-report"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -629,6 +629,36 @@ pub fn source(name: String) -> str? {
     <chart type="bar" class="h-48" data="tickets" x="day" y="opened" series="team" stacked />
     <chart type="line" class="h-48" data="tickets" x="day" y="hours" series="team" unit="h" />
   </Dashboard>
+</view>
+"#)
+    }
+    if name == "tilt" {
+        return some(#"
+<view title="Boarding pass" width="fit">
+  <box class="w-fit p-6 perspective-near">
+    <col class="w-[300px] gap-4 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-600 to-indigo-700 shadow-lg rotate-y-[-14deg] rotate-x-[6deg]">
+      <row class="justify-between items-center">
+        <text class="text-xs font-semibold tracking-widest uppercase opacity-80">Boarding pass</text>
+        <icon name="plane-takeoff" size="16" />
+      </row>
+      <row class="justify-between items-end">
+        <col>
+          <text class="text-3xl font-bold tracking-tight">OSL</text>
+          <text class="text-xs opacity-80">Oslo</text>
+        </col>
+        <text class="text-lg opacity-80">→</text>
+        <col class="items-end">
+          <text class="text-3xl font-bold tracking-tight">BGO</text>
+          <text class="text-xs opacity-80">Bergen</text>
+        </col>
+      </row>
+      <row class="justify-between text-xs">
+        <col><text class="opacity-70">Seat</text><text class="font-semibold">14A</text></col>
+        <col><text class="opacity-70">Gate</text><text class="font-semibold">D7</text></col>
+        <col class="items-end"><text class="opacity-70">Boards</text><text class="font-semibold">07:40</text></col>
+      </row>
+    </col>
+  </box>
 </view>
 "#)
     }

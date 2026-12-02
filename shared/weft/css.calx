@@ -140,6 +140,12 @@ fn transform(f: mut Flat, v: String) -> bool {
             if name != "translateY" { set(mut f, "tx", length(args[0].copy()) ?? Json.Int(0)) }
             if name == "translateY" { set(mut f, "ty", length(args[0].copy()) ?? Json.Int(0)) }
             if name == "translate" and args.len() > 1 { set(mut f, "ty", length(args[1].copy()) ?? Json.Int(0)) }
+        } else if name == "rotateX" or name == "rotateY" {
+            let n = f64.parse(args[0].trim_suffix("deg")) else return false
+            set(mut f, if name == "rotateX" { "rx" } else { "ry" }, num(n))
+        } else if name == "translateZ" {
+            let px = css_px(args[0].copy()) else return false
+            set(mut f, "tz", num(px))
         } else {
             return false
         }
@@ -339,6 +345,17 @@ fn declaration(f: mut Flat, prop: String, v: String) -> bool {
         return true
     }
     if p == "transform" { return transform(mut f, value) }
+    if p == "perspective" {
+        let px = if value == "none" { some(0.0) } else { css_px(value.copy()) }
+        let n = px else return false
+        set(mut f, "persp", num(n))
+        return true
+    }
+    if p == "backface-visibility" {
+        if value != "hidden" and value != "visible" { return false }
+        set(mut f, "backface", Json.Bool(value == "visible"))
+        return true
+    }
     if p == "transition" {
         set(mut f, "trprops", Json.Array([Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))]))
         return true

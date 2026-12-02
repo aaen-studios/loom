@@ -145,6 +145,8 @@ struct WCtx {
     var files: [String: String]
     var picked: WeftPicked?
     var still: Bool
+    /// The perspective the box it's in gives what turns in 3D in it, in pixels, 0 for none.
+    var persp: Double = 0
 
     /// A node's style as it holds now: its own, with what loom draws a kind with where it
     /// says nothing, and the variants that hold (the theme's, the view's width, and
@@ -239,6 +241,7 @@ struct WCtx {
     func inner(_ n: WNode, _ s: WStyle) -> WCtx {
         var c = self
         c.text = text.with(s, theme)
+        c.persp = s.tf?.persp ?? 0
         let grid = s.display == "grid"
         let row = s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil)
         c.column = !(grid || row)
@@ -388,7 +391,7 @@ struct WFace: View {
         let leaf: Bool
         if case .box = node.kind { leaf = false } else { leaf = true }
         return WContent(node: node, s: s, ctx: inner)
-            .modifier(WChrome(s: s, theme: ctx.theme, fg: inner.text.fg, padded: leaf, id: node.id, tip: node.tip, ui: ctx.ui))
+            .modifier(WChrome(s: s, theme: ctx.theme, fg: inner.text.fg, padded: leaf, id: node.id, tip: node.tip, ui: ctx.ui, persp: ctx.persp))
     }
 
     /// A node's style at `p` through an animation's keyframes, eased by `e`.
@@ -472,6 +475,8 @@ struct WChrome: ViewModifier {
     var id: String
     var tip: String?
     var ui: WeftUi
+    /// The perspective the box it's in gives it, in pixels, 0 for none.
+    var persp: Double = 0
 
     func body(content: Content) -> some View {
         let shape = WShape(r: s.r ?? [0, 0, 0, 0])
@@ -498,7 +503,7 @@ struct WChrome: ViewModifier {
             .grayscale(s.filter?.grayscale ?? 0)
             .brightness((s.filter?.brightness ?? 1) - 1)
             .modifier(WInvert(on: (s.filter?.invert ?? 0) >= 0.5))
-            .modifier(WTransformEffect(tf: s.tf ?? WTf()))
+            .modifier(WTransformEffect(tf: s.tf ?? WTf(), persp: persp))
             .modifier(WTipModifier(id: id, tip: tip, ui: ui))
     }
 }
@@ -512,9 +517,13 @@ struct WInvert: ViewModifier {
 }
 
 /// A node's transform, as CSS draws it: moved, turned, scaled and skewed about its
-/// origin, laid out where it was.
+/// origin, laid out where it was. In 3D as the desktop draws it: moved (toward the eye
+/// too), turned about x, then y, then in the plane, scaled and skewed, seen with the
+/// perspective of the box it's in (`persp`) from in front of its middle, and none of it
+/// shown when its back is toward the eye and it hides its back.
 struct WTransformEffect: GeometryEffect {
     var tf: WTf
+    var persp: Double = 0
 
     var animatableData: EmptyAnimatableData {
         get { EmptyAnimatableData() }
@@ -522,13 +531,34 @@ struct WTransformEffect: GeometryEffect {
     }
 
     func effectValue(size: CGSize) -> ProjectionTransform {
-        if tf.isIdentity { return ProjectionTransform() }
+        if tf.isIdentity && !tf.turns3D { return ProjectionTransform() }
         let (dx, dy) = tf.offset(size.width, size.height)
         var t = CGAffineTransform.identity
         if let m = tf.matrix(size.width, size.height) {
             t = CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
         }
-        return ProjectionTransform(t.concatenating(CGAffineTransform(translationX: dx, y: dy)))
+        if !tf.turns3D { return ProjectionTransform(t.concatenating(CGAffineTransform(translationX: dx, y: dy))) }
+        if !tf.backface && cos(tf.rx * .pi / 180) * cos(tf.ry * .pi / 180) < 0 {
+            return ProjectionTransform(CGAffineTransform(scaleX: 0.0001, y: 0.0001))
+        }
+        // Each step after the one before: the turn, scale and skew in the plane, then
+        // about y and x, then the move.
+        let (ox, oy) = (tf.origin[0] * size.width, tf.origin[1] * size.height)
+        var m = CATransform3DMakeAffineTransform(t)
+        m = CATransform3DConcat(m, CATransform3DMakeTranslation(-ox, -oy, 0))
+        m = CATransform3DConcat(m, CATransform3DMakeRotation(tf.ry * .pi / 180, 0, 1, 0))
+        m = CATransform3DConcat(m, CATransform3DMakeRotation(tf.rx * .pi / 180, 1, 0, 0))
+        m = CATransform3DConcat(m, CATransform3DMakeTranslation(ox, oy, 0))
+        m = CATransform3DConcat(m, CATransform3DMakeTranslation(dx, dy, tf.tz))
+        if persp > 0 {
+            let (cx, cy) = (size.width / 2, size.height / 2)
+            var p = CATransform3DIdentity
+            p.m34 = -1 / persp
+            m = CATransform3DConcat(m, CATransform3DMakeTranslation(-cx, -cy, 0))
+            m = CATransform3DConcat(m, p)
+            m = CATransform3DConcat(m, CATransform3DMakeTranslation(cx, cy, 0))
+        }
+        return ProjectionTransform(m)
     }
 }
 

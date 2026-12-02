@@ -3022,6 +3022,19 @@ fn at_path(tree: Json, p: str) -> Json {
 }
 
 @test
+fn turns_in_3d_build_into_the_tree() {
+    let b = build(String("<view><box class=\"perspective-near\"><box class=\"rotate-y-12 -rotate-x-[8deg] translate-z-4 backface-hidden\" /></box><box class=\"perspective-[800px]\" /><box style=\"perspective: 500px; transform: rotateY(30deg) translateZ(10px); backface-visibility: hidden\" /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"tf\":\{\"persp\":300\}"), t)
+    assert(t.contains("\"tf\":\{\"rx\":-8,\"ry\":12,\"tz\":16,\"backface\":false\}"), t)
+    assert(t.contains("\"tf\":\{\"persp\":800\}"), t)
+    assert(t.contains("\"tf\":\{\"ry\":30,\"tz\":10,\"persp\":500,\"backface\":false\}"), t)
+    let bad = build(String("<view><box class=\"perspective-far rotate-x-big\" /></view>"), Json.Null, Json.Null)
+    assert(bad.problems.len() == 2, "{bad.problems}")
+}
+
+@test
 fn an_installed_packages_components_do_only_what_it_says() {
     // Pill, from a package that can only draw; Ask, from one that can reply.
     let pill = Obj.new().s("source", String(#"<component name="Pill" props="x"><button action="reply" value="{x}">{x}</button></component>"#)).s("package", String("acme/pills")).j("actions", Json.Array(List<Json>())).s("data", String("none")).done()
