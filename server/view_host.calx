@@ -377,13 +377,13 @@ function stopView(key, why) {
 function start(m) {
   stopView(m.view);
   const w = new Worker(VIEW_URL, { type: "module", deno: { permissions: "none" } });
-  const v = { w, since: Date.now(), limit: START_MS };
+  const v = { w, busy: true, spent: 0, limit: START_MS };
   views.set(m.view, v);
   w.onmessage = (e) => {
     const d = e.data;
     if (views.get(m.view) !== v) return;
-    if (d.t === "busy") { if (!v.since) v.since = Date.now(); return; }
-    if (d.t === "idle") { v.since = 0; v.limit = LIMIT_MS; return; }
+    if (d.t === "busy") { if (!v.busy) { v.busy = true; v.spent = 0; } return; }
+    if (d.t === "idle") { v.busy = false; v.limit = LIMIT_MS; return; }
     if (d.t === "stop") { stopView(m.view, d.why); return; }
     send({ ...d, view: m.view });
   };
@@ -399,10 +399,18 @@ function start(m) {
 // A view whose code runs past its time is stopped. A Worker stopped in the
 // middle of a loop can keep its thread busy, so the host ends too, once it's
 // said so, and the instance starts it again for the views still wanted.
+// Its time is counted in the host's own ticks, each at most 30 ms, so a host
+// held up writing to the instance, or a computer too busy to run it, doesn't
+// count against the view.
+let checked = Date.now();
 setInterval(() => {
   const now = Date.now();
+  const step = Math.min(now - checked, 30);
+  checked = now;
   for (const [key, v] of views) {
-    if (v.since && now - v.since > v.limit) {
+    if (!v.busy) continue;
+    v.spent += step;
+    if (v.spent > v.limit) {
       stopView(key, v.limit === START_MS ? "it took too long to start" : "it took too long");
       send({ t: "restart" });
       Deno.exit(0);

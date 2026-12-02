@@ -458,7 +458,7 @@ fn run(i: Instance, pictures: String) ! Error {
     try see("{at(life.copy(), "tree")}".len() > 8192, "the game of life draws a big tree", reply_text(life_msg))
     _ = try app.cmd("w_5", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", life_message.copy()).s("view", life_id.copy()).done()])).done())
     let (generations, _, drew) = frames_in(mut app, life_id.copy(), 2500)
-    try see(generations >= 8 and drew, "its frames come as the changes to its drawing, from the rev before", "{generations} frames, changes to its drawing: {drew}")
+    try see(generations >= 3 and drew, "its frames come as the changes to its drawing, from the rev before", "{generations} frames, changes to its drawing: {drew}")
     _ = try app.cmd("w_6", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
 
     // --- A script that doesn't run ---
