@@ -246,7 +246,7 @@ fn run(i: Instance, pictures: String) ! Error {
     if browser {
         let light = at(pictured.copy(), "picture")
         let dark = at(pictured.copy(), "picture_dark")
-        try see((int_at(light.copy(), "width") ?? 0) > 0 and int_at(light.copy(), "page_width") == some(682) and str_at(light.copy(), "file") != str_at(dark, "file"), "with its pictures, light and dark, laid out at the chat's width", "{pictured}")
+        try see((int_at(light.copy(), "width") ?? 0) > 0 and int_at(light.copy(), "page_width") == some(708) and str_at(light.copy(), "file") != str_at(dark, "file"), "with its pictures, light and dark, laid out at the chat's width", "{pictured}")
     }
 
     // A view's pictures have the pictures it draws in them, though the browser

@@ -28729,8 +28729,9 @@ impl ReplyDraw<'_> {
     /// things go in a reply"): one bubble across the reply holding them all in order,
     /// each page or view in it with its own rounded corners. Its sources under it.
     fn held(&self, run: &[usize]) -> AnyElement {
-        // What's in it is as wide as the bubble less its sides.
-        let inner = self.show.room - 2 * space::L as i32;
+        // What's in it is as wide as the bubble less its sides, the bubble as wide as the
+        // reply's column, the chat's less its sides.
+        let inner = self.show.room - 4 * space::L as i32;
         let mut held = div().flex().flex_col().gap(px(space::M));
         for &i in run {
             let b = &self.m.blocks[i];
@@ -29638,7 +29639,8 @@ impl ReplyDraw<'_> {
                 .into_any_element(),
                 None => div().into_any_element(),
             },
-            "view" => self.view_of(i, show.room as f32),
+            // Across the reply's column: the chat's less its sides (LOO-600).
+            "view" => self.view_of(i, (show.room - 2 * space::L as i32) as f32),
             _ => div().into_any_element(),
         }
     }
@@ -29908,19 +29910,27 @@ fn reply(
         (false, false, true) => 16.0,
         (false, false, false) => first_line,
     };
+    // The body spans the column, edge to edge, as the person's messages do, and what's
+    // across the reply with it; the thread hangs out left of it. A negative margin
+    // would take the body's right edge in with it (LOO-600).
     div()
         .w_full()
-        .ml(px(-REPLY_HANG))
+        .relative()
         .flex()
-        .gap(px(space::M))
-        .child(div().pt(px(thread_at)).child(thread(
-            format!("msg-{}", m.id),
-            mood,
-            tint,
-            REPLY_THREAD_W,
-            REPLY_THREAD,
-            None,
-        )))
+        .child(
+            div()
+                .absolute()
+                .left(px(-REPLY_HANG))
+                .top(px(thread_at))
+                .child(thread(
+                    format!("msg-{}", m.id),
+                    mood,
+                    tint,
+                    REPLY_THREAD_W,
+                    REPLY_THREAD,
+                    None,
+                )),
+        )
         .child(body)
 }
 

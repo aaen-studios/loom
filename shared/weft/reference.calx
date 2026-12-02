@@ -10,7 +10,7 @@ pub const REFERENCE: str = #"
 - Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS.
 - Text collapses its spaces as HTML does, except in `pre` and `code`. Entities (`&amp;`, `&#…;`) and `<!-- comments -->` work.
 - Every mistake comes back with its line and what to write instead. Unknown elements, attributes and classes are mistakes, never dropped.
-- A view is as tall as what's in it and never scrolls as a whole; a `scroll` in it does. Its place is about 682 px wide on the desktop, 644 inside your words, 320 beside them, and about 350 on a phone.
+- A view is as tall as what's in it and never scrolls as a whole; a `scroll` in it does. Its place is about 708 px wide on the desktop, 670 inside your words, 320 beside them, and about 350 on a phone.
 
 ## Elements
 
