@@ -454,6 +454,38 @@ pub fn cant_update(bundle: &Path) -> Option<&'static str> {
     None
 }
 
+/// The Dock's icon while loom runs: the light or the dark one from loom's bundle
+/// (scripts/mac.calx), or, with `by_system` on macOS 26 and later, the bundle's own,
+/// which follows the system's appearance and its tint. A build from source has no
+/// bundle, and keeps the Dock's.
+pub fn set_dock_icon(dark: bool, by_system: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let version = NSProcessInfo::processInfo().operatingSystemVersion();
+    if by_system && version.majorVersion >= 26 {
+        // SAFETY: on the main thread, as AppKit asks.
+        unsafe { app.setApplicationIconImage(None) };
+        return;
+    }
+    let Some(bundle) = bundle() else {
+        return;
+    };
+    let name = if dark {
+        "loom-dark.icns"
+    } else {
+        "loom-light.icns"
+    };
+    let file = bundle.join("Contents/Resources").join(name);
+    let path = NSString::from_str(&file.to_string_lossy());
+    let Some(image) = NSImage::initWithContentsOfFile(NSImage::alloc(), &path) else {
+        return;
+    };
+    // SAFETY: on the main thread, as AppKit asks.
+    unsafe { app.setApplicationIconImage(Some(&image)) };
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -513,36 +545,4 @@ mod tests {
         let temp = std::env::temp_dir().join("loom.app");
         assert_eq!(super::cant_update(&temp), None);
     }
-}
-
-/// The Dock's icon while loom runs: the light or the dark one from loom's bundle
-/// (scripts/mac.calx), or, with `by_system` on macOS 26 and later, the bundle's own,
-/// which follows the system's appearance and its tint. A build from source has no
-/// bundle, and keeps the Dock's.
-pub fn set_dock_icon(dark: bool, by_system: bool) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let app = NSApplication::sharedApplication(mtm);
-    let version = NSProcessInfo::processInfo().operatingSystemVersion();
-    if by_system && version.majorVersion >= 26 {
-        // SAFETY: on the main thread, as AppKit asks.
-        unsafe { app.setApplicationIconImage(None) };
-        return;
-    }
-    let Some(bundle) = bundle() else {
-        return;
-    };
-    let name = if dark {
-        "loom-dark.icns"
-    } else {
-        "loom-light.icns"
-    };
-    let file = bundle.join("Contents/Resources").join(name);
-    let path = NSString::from_str(&file.to_string_lossy());
-    let Some(image) = NSImage::initWithContentsOfFile(NSImage::alloc(), &path) else {
-        return;
-    };
-    // SAFETY: on the main thread, as AppKit asks.
-    unsafe { app.setApplicationIconImage(Some(&image)) };
 }
