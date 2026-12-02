@@ -880,6 +880,78 @@ pub(super) fn play(frame: &serde_json::Value) {
     crate::sound::play(file, volume);
 }
 
+/// The pictures App icon picks from (design/logo/png): Automatic's, the light and the
+/// dark icon cut corner to corner, then the light and the dark.
+static APP_ICONS: std::sync::LazyLock<[(AppIcon, &str, Arc<gpui::Image>); 3]> =
+    std::sync::LazyLock::new(|| {
+        let png = |bytes: &[u8]| {
+            Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                bytes.to_vec(),
+            ))
+        };
+        [
+            (
+                AppIcon::Automatic,
+                "Automatic",
+                png(include_bytes!("../../design/logo/png/app-auto-128.png")),
+            ),
+            (
+                AppIcon::Light,
+                "Light",
+                png(include_bytes!("../../design/logo/png/app-light-128.png")),
+            ),
+            (
+                AppIcon::Dark,
+                "Dark",
+                png(include_bytes!("../../design/logo/png/app-128.png")),
+            ),
+        ]
+    });
+
+impl Loom {
+    /// App icon's choice: each icon as a picture with its name under it, the one in use
+    /// ringed in ink.
+    fn app_icon_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let now = self.prefs.app_icon;
+        let mut tiles = Vec::new();
+        for (value, label, image) in APP_ICONS.iter() {
+            let (value, on) = (*value, now == *value);
+            tiles.push(
+                div()
+                    .id(SharedString::from(format!("app-icon-{label}")))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .text_size(px(size::CAPTION))
+                    .when(on, |d| d.text_color(p.ink).font_weight(FontWeight::MEDIUM))
+                    .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
+                    .child(
+                        div()
+                            .p(px(3.0))
+                            .rounded(px(12.0))
+                            .border_2()
+                            .border_color(if on { p.ink } else { gpui::transparent_black() })
+                            .child(img(image.clone()).size(px(44.0))),
+                    )
+                    .child(label.to_string())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_prefs(|p| p.app_icon = value, window, cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .gap(px(14.0))
+            .py(px(4.0))
+            .children(tiles)
+            .into_any_element()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{page_kind, settings_found, settings_groups, Screen};
@@ -963,77 +1035,5 @@ mod tests {
         assert!(screens("mcp") == vec![Screen::Spools]);
         assert!(screens("MCP servers") == vec![Screen::Spools]);
         assert!(screens("add by hand") == vec![Screen::Spools]);
-    }
-}
-
-/// The pictures App icon picks from (design/logo/png): Automatic's, the light and the
-/// dark icon cut corner to corner, then the light and the dark.
-static APP_ICONS: std::sync::LazyLock<[(AppIcon, &str, Arc<gpui::Image>); 3]> =
-    std::sync::LazyLock::new(|| {
-        let png = |bytes: &[u8]| {
-            Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                bytes.to_vec(),
-            ))
-        };
-        [
-            (
-                AppIcon::Automatic,
-                "Automatic",
-                png(include_bytes!("../../design/logo/png/app-auto-128.png")),
-            ),
-            (
-                AppIcon::Light,
-                "Light",
-                png(include_bytes!("../../design/logo/png/app-light-128.png")),
-            ),
-            (
-                AppIcon::Dark,
-                "Dark",
-                png(include_bytes!("../../design/logo/png/app-128.png")),
-            ),
-        ]
-    });
-
-impl Loom {
-    /// App icon's choice: each icon as a picture with its name under it, the one in use
-    /// ringed in ink.
-    fn app_icon_choice(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
-        let now = self.prefs.app_icon;
-        let mut tiles = Vec::new();
-        for (value, label, image) in APP_ICONS.iter() {
-            let (value, on) = (*value, now == *value);
-            tiles.push(
-                div()
-                    .id(SharedString::from(format!("app-icon-{label}")))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.0))
-                    .cursor_pointer()
-                    .text_size(px(size::CAPTION))
-                    .when(on, |d| d.text_color(p.ink).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
-                    .child(
-                        div()
-                            .p(px(3.0))
-                            .rounded(px(12.0))
-                            .border_2()
-                            .border_color(if on { p.ink } else { gpui::transparent_black() })
-                            .child(img(image.clone()).size(px(44.0))),
-                    )
-                    .child(label.to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_prefs(|p| p.app_icon = value, window, cx);
-                    })),
-            );
-        }
-        div()
-            .flex()
-            .gap(px(14.0))
-            .py(px(4.0))
-            .children(tiles)
-            .into_any_element()
     }
 }
