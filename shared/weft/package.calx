@@ -1,0 +1,1000 @@
+module shared.weft.package
+
+// A package of Weft components, as the shop keeps it and loom installs it
+// (docs/weft-spec.md, "The component shop"): a folder with a `weft.toml`, its
+// components and their examples.
+//
+//     weft.toml               the manifest (below)
+//     components/Budget.weft  one <component name="Budget" …>, named as its file
+//     examples/budget.weft    a <view> that uses them, drawn as a live preview
+//     pictures/coins.png      pictures its components show, as src="pictures/coins.png"
+//     README.md               its docs
+//
+//     name = "acme/finance-cards"        # author/name
+//     version = "1.2.0"                  # semver
+//     license = "MIT"
+//     description = "Cards for budgets, invoices and cash flow"
+//     categories = ["finance", "dashboards"]
+//     components = ["Budget", "Invoice", "CashFlow"]
+//     requires = { weft = "1", "loom/charts" = "^1" }
+//
+//     [capabilities]
+//     logic = false                      # has scripts
+//     actions = ["reply"]                # the actions any of its components can call
+//     data = "read"                      # binds the person's tables: none, read or write
+//
+//     [[examples]]
+//     name = "A month's budget"
+//     file = "examples/budget.weft"
+//
+// A version travels as a `.tar.zst` of its folder (`pack`, the same bytes for
+// the same files), signed by its author's Ed25519 key and countersigned by the
+// shop once it's live (`sign`, `countersign`). `check` is what the shop and
+// loom both hold a package to: every component and example builds, and what
+// its components call and bind is no more than its capabilities say. `sources`
+// gives its components as a view's build takes them, with the package and its
+// capabilities beside each, so the build refuses anything more at runtime too.
+import std.bytes.{base64, from_base64, hex}
+import std.crypto.{Ed25519Key, Ed25519PublicKey}
+import std.hash.{sha256}
+import std.json.{Json}
+import std.tar.{Kind, Tar, Writer}
+import std.toml
+import std.toml.{Toml}
+import std.zstd
+import shared.obj.{Obj, at, bool_at, str_at}
+import shared.weft.parse.{parse}
+import shared.weft.tree.{build, is_element, ACTIONS}
+import shared.weft.templates
+
+// The most bytes a package's archive may be.
+pub const MOST_BYTES: usize = 2000000
+// The most its files may be, unpacked, all together.
+pub const MOST_UNPACKED: usize = 4000000
+// The most one picture may be.
+pub const PICTURE_MOST: usize = 1000000
+// The most a component, an example or the README may be.
+pub const TEXT_MOST: usize = 64000
+// The most files a package may have.
+pub const MOST_FILES: usize = 100
+// The categories the shop lists.
+pub const CATEGORIES: str = "dashboards charts finance travel forms work health home fun"
+// The Weft version a package can require: the one loom draws.
+pub const WEFT: str = "1"
+// What the shop signs with, by its public keys (base64): a package version
+// is installed only when one of these countersigned it. Tests and a shop of
+// one's own add theirs with LOOM_SHOP_KEYS.
+pub const SHOP_KEYS: str = ""
+
+const PICTURE_KINDS: str = "png jpg jpeg webp gif"
+
+// What a package can do: whether it has logic, the actions it can call, and
+// what it does with the person's tables: "none", "read" or "write".
+pub struct Caps {
+    pub logic: bool
+    pub actions: List<String>
+    pub data: String
+}
+
+pub fn nothing() -> Caps {
+    return Caps { logic: false, actions: List<String>(), data: String("none") }
+}
+
+pub struct Example {
+    pub name: String
+    pub file: String
+}
+
+pub struct Manifest {
+    pub name: String
+    pub version: String
+    pub license: String
+    pub description: String
+    pub categories: List<String>
+    pub components: List<String>
+    // Other packages, each by name with the versions it takes ("^1").
+    pub requires: List<(String, String)>
+    pub caps: Caps
+    pub examples: List<Example>
+}
+
+pub struct Package {
+    pub manifest: Manifest
+    // Its files, by path, in order.
+    pub files: List<(String, List<u8>)>
+}
+
+// --- Names and versions ---
+
+fn handle_ok(part: String, least: usize, most: usize) -> bool {
+    if part.len() < least or part.len() > most { return false }
+    if part.starts_with("-") or part.ends_with("-") or part.contains("--") { return false }
+    for b in part.to_bytes() {
+        if not ((b >= b'a' and b <= b'z') or (b >= b'0' and b <= b'9') or b == b'-') { return false }
+    }
+    return true
+}
+
+// Whether `handle` is an author's: 2 to 39 lowercase letters, digits and
+// single hyphens, as GitHub's logins are.
+pub fn author_ok(handle: String) -> bool {
+    return handle_ok(handle, 2, 39)
+}
+
+// Whether `name` is a package's: `author/name`, the name 2 to 64 of the same.
+pub fn name_ok(name: String) -> bool {
+    let (author, short) = name.split_once("/") else return false
+    return author_ok(author) and handle_ok(short, 2, 64)
+}
+
+pub fn author_of(name: String) -> String {
+    let (author, _) = name.split_once("/") else return String()
+    return author
+}
+
+pub fn short_of(name: String) -> String {
+    let (_, short) = name.split_once("/") else return name.copy()
+    return short
+}
+
+// A version's numbers, from "1.2.0".
+pub fn version_of(text: String) -> (i64, i64, i64)? {
+    let parts = text.trim().split(".")
+    if parts.len() != 3 { return none }
+    var nums = List<i64>()
+    for p in parts {
+        if p.len() == 0 or p.len() > 9 or (p.len() > 1 and p.starts_with("0")) { return none }
+        let n = i64.parse(p.copy()) else return none
+        if n < 0 { return none }
+        nums.push(n)
+    }
+    return some((nums[0], nums[1], nums[2]))
+}
+
+// -1, 0 or 1 as `a` is older than, the same as, or newer than `b`. A version
+// that isn't one is older than any that is.
+pub fn compare(a: String, b: String) -> i64 {
+    let x = version_of(a) else return if version_of(b) == none { 0 } else { -1 }
+    let y = version_of(b) else return 1
+    let (a1, a2, a3) = x
+    let (b1, b2, b3) = y
+    if a1 != b1 { return if a1 < b1 { -1 } else { 1 } }
+    if a2 != b2 { return if a2 < b2 { -1 } else { 1 } }
+    if a3 != b3 { return if a3 < b3 { -1 } else { 1 } }
+    return 0
+}
+
+pub fn major_of(version: String) -> i64 {
+    let (m, _, _) = version_of(version) ?? (-1i64, 0i64, 0i64)
+    return m
+}
+
+// Whether `range` is one `satisfies` reads: "*", "1.2.3", "^1", "^1.2",
+// "^1.2.3", "~1.2" or "~1.2.3".
+pub fn range_ok(range: String) -> bool {
+    let r = range.trim().copy()
+    if r == "*" { return true }
+    if r.starts_with("^") or r.starts_with("~") { return low_of(r[1..].copy()) != none }
+    return version_of(r) != none
+}
+
+fn low_of(text: String) -> (i64, i64, i64, usize)? {
+    let parts = text.split(".")
+    if parts.len() == 0 or parts.len() > 3 { return none }
+    var nums = List<i64>()
+    for p in parts {
+        let n = i64.parse(p.copy()) else return none
+        if n < 0 { return none }
+        nums.push(n)
+    }
+    while nums.len() < 3 { nums.push(0) }
+    return some((nums[0], nums[1], nums[2], parts.len()))
+}
+
+// Whether `version` is in `range`: "*" any; "^1.2" from 1.2.0 up to 2.0.0
+// (from 0.2.0 up to 0.3.0 for a 0 major, as npm reads it); "~1.2" from 1.2.0
+// up to 1.3.0; and a version itself, that one.
+pub fn satisfies(version: String, range: String) -> bool {
+    let v = version_of(version) else return false
+    let (major, minor, patch) = v
+    let r = range.trim().copy()
+    if r == "*" { return true }
+    if r.starts_with("^") or r.starts_with("~") {
+        let (m1, m2, m3, given) = low_of(r[1..].copy()) else return false
+        if compare(version.copy(), "{m1}.{m2}.{m3}") < 0 { return false }
+        if r.starts_with("~") {
+            if given == 1 { return major == m1 }
+            return major == m1 and minor == m2
+        }
+        if m1 > 0 or given == 1 { return major == m1 }
+        if m2 > 0 or given == 2 { return major == 0 and minor == m2 }
+        return major == 0 and minor == 0 and patch == m3
+    }
+    return compare(version, r) == 0
+}
+
+// --- The manifest ---
+
+fn text_of(doc: Toml, key: str) -> String? {
+    let v = doc.get(String(key)) else return none
+    return v.as_str()
+}
+
+fn words_of(doc: Toml, key: str) -> List<String> ! Error {
+    var out = List<String>()
+    let v = doc.get(String(key)) else return out
+    if v.as_str() != none { fail "{key} is a list, as {key} = [\"…\"]" }
+    var i: usize = 0
+    while i < v.len() {
+        let item = v.at(i) ?? Toml.Bool(false)
+        let s = item.as_str() else { fail "{key} is a list of words, and item {i + 1} isn't one" }
+        out.push(s.trim().copy())
+        i += 1
+    }
+    return out
+}
+
+fn component_named(name: String) -> bool {
+    if name.len() == 0 or name.len() > 40 { return false }
+    for (i, b) in name.to_bytes().enumerate() {
+        let upper = b >= b'A' and b <= b'Z'
+        let lower = b >= b'a' and b <= b'z'
+        let digit = b >= b'0' and b <= b'9'
+        if i == 0 and not upper { return false }
+        if not upper and not lower and not digit { return false }
+    }
+    return true
+}
+
+// The manifest in `text`, or what's wrong with it, as its author fixes it.
+pub fn read_manifest(text: String) -> Manifest ! Error {
+    let doc = match toml.parse(text) {
+        ok(d) => d,
+        err(e) => fail "weft.toml isn't TOML: {e}",
+    }
+    let name = (text_of(doc.copy(), "name") ?? String()).trim().copy()
+    if not name_ok(name.copy()) { fail "weft.toml's name is author/name, each lowercase letters, digits and hyphens, as \"acme/finance-cards\", not \"{name}\"" }
+    let version = (text_of(doc.copy(), "version") ?? String()).trim().copy()
+    if version_of(version.copy()) == none { fail "weft.toml's version is three numbers, as \"1.0.0\", not \"{version}\"" }
+    let license = (text_of(doc.copy(), "license") ?? String()).trim().copy()
+    if license.len() == 0 or license.len() > 64 { fail "weft.toml needs a license, as \"MIT\"" }
+    let description = (text_of(doc.copy(), "description") ?? String()).trim().copy()
+    if description.len() == 0 or description.len() > 200 { fail "weft.toml needs a description, one line of 200 characters at most" }
+    if description.contains("\n") { fail "weft.toml's description is one line" }
+    let categories = try words_of(doc.copy(), "categories")
+    if categories.len() > 3 { fail "weft.toml has 3 categories at most" }
+    for c in categories.copy() {
+        if not CATEGORIES.split(" ").contains(c.copy()) { fail "\"{c}\" isn't one of the shop's categories: {CATEGORIES.split(" ").join(", ")}" }
+    }
+    let components = try words_of(doc.copy(), "components")
+    if components.len() == 0 { fail "weft.toml lists its components, as components = [\"Budget\"]" }
+    if components.len() > 40 { fail "a package has 40 components at most" }
+    for c in components.copy() {
+        if not component_named(c.copy()) { fail "\"{c}\" isn't a component's name: a capital first, then letters and digits" }
+        if templates.NAMES.split(" ").contains(c.copy()) { fail "{c} is one of loom's templates: call it something else" }
+        if is_element(c.to_lower_root()) { fail "{c} is the name of Weft's <{c.to_lower_root()}> element: call it something else" }
+    }
+    var requires = List<(String, String)>()
+    if let r = doc.get(String("requires")) {
+        for k in r.keys() {
+            let range = (r.get(k.copy()) ?? Toml.Bool(false)).as_str() else { fail "requires.{k} is a version range, as \"^1\"" }
+            if k == "weft" {
+                if range.trim() != WEFT { fail "requires.weft is \"{WEFT}\", the Weft loom draws" }
+                continue
+            }
+            if not name_ok(k.copy()) { fail "requires has \"{k}\", which isn't a package's name" }
+            if k == name { fail "a package can't require itself" }
+            if not range_ok(range.copy()) { fail "requires.\"{k}\" is \"{range}\": give \"^1\", \"~1.2\", \"1.2.3\" or \"*\"" }
+            requires.push((k.copy(), range.trim().copy()))
+        }
+    }
+    var caps = nothing()
+    if let c = doc.get(String("capabilities")) {
+        caps.logic = (c.get(String("logic")) ?? Toml.Bool(false)).as_bool() ?? false
+        caps.actions = try words_of(c.copy(), "actions")
+        for a in caps.actions.copy() {
+            if not ACTIONS.split(" ").contains(a.copy()) { fail "capabilities.actions has \"{a}\", which isn't one: {ACTIONS.split(" ").join(", ")}" }
+        }
+        let data = (text_of(c, "data") ?? String("none")).trim().copy()
+        if data != "none" and data != "read" and data != "write" { fail "capabilities.data is \"none\", \"read\" or \"write\", not \"{data}\"" }
+        caps.data = data
+    }
+    var examples = List<Example>()
+    if let list = doc.get(String("examples")) {
+        var i: usize = 0
+        while i < list.len() {
+            let e = list.at(i) ?? Toml.Bool(false)
+            let ename = (text_of(e.copy(), "name") ?? String()).trim().copy()
+            let file = (text_of(e, "file") ?? String()).trim().copy()
+            if ename.len() == 0 or ename.len() > 60 { fail "each [[examples]] has a name of 60 characters at most" }
+            if not file.starts_with("examples/") or not file.ends_with(".weft") { fail "examples' file is examples/NAME.weft, not \"{file}\"" }
+            examples.push(Example { name: ename, file: file })
+            i += 1
+        }
+    }
+    if examples.len() == 0 { fail "weft.toml needs an example, [[examples]] with a name and a file: the shop draws it as the package's preview" }
+    if examples.len() > 12 { fail "a package has 12 examples at most" }
+    return Manifest { name: name, version: version, license: license, description: description, categories: categories, components: components, requires: requires, caps: caps, examples: examples }
+}
+
+fn toml_words(words: List<String>) -> Toml {
+    var out = List<Toml>()
+    for w in words { out.push(Toml.Str(w.copy())) }
+    return Toml.Array(out)
+}
+
+// `m` as weft.toml says it.
+pub fn write_manifest(m: Manifest) -> String {
+    var doc = LinkedMap<String, Toml>()
+    doc.insert(String("name"), Toml.Str(m.name.copy()))
+    doc.insert(String("version"), Toml.Str(m.version.copy()))
+    doc.insert(String("license"), Toml.Str(m.license.copy()))
+    doc.insert(String("description"), Toml.Str(m.description.copy()))
+    if m.categories.len() > 0 { doc.insert(String("categories"), toml_words(m.categories.copy())) }
+    doc.insert(String("components"), toml_words(m.components.copy()))
+    var req = LinkedMap<String, Toml>()
+    req.insert(String("weft"), Toml.Str(String(WEFT)))
+    for (n, r) in m.requires { req.insert(n.copy(), Toml.Str(r.copy())) }
+    doc.insert(String("requires"), Toml.Table(req))
+    var caps = LinkedMap<String, Toml>()
+    caps.insert(String("logic"), Toml.Bool(m.caps.logic))
+    caps.insert(String("actions"), toml_words(m.caps.actions.copy()))
+    caps.insert(String("data"), Toml.Str(m.caps.data.copy()))
+    doc.insert(String("capabilities"), Toml.Table(caps))
+    var examples = List<Toml>()
+    for e in m.examples {
+        var t = LinkedMap<String, Toml>()
+        t.insert(String("name"), Toml.Str(e.name.copy()))
+        t.insert(String("file"), Toml.Str(e.file.copy()))
+        examples.push(Toml.Table(t))
+    }
+    doc.insert(String("examples"), Toml.Array(examples))
+    return toml.write(Toml.Table(doc))
+}
+
+fn words_json(words: List<String>) -> Json {
+    var out = List<Json>()
+    for w in words { out.push(Json.Str(w.copy())) }
+    return Json.Array(out)
+}
+
+fn json_words(j: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(xs) = j {
+        for x in xs {
+            if let s = x.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+pub fn caps_json(c: Caps) -> Json {
+    return Obj.new().b("logic", c.logic).j("actions", words_json(c.actions.copy())).s("data", c.data.copy()).done()
+}
+
+pub fn caps_of(j: Json) -> Caps {
+    var data = str_at(j.copy(), "data") ?? String("none")
+    if data != "read" and data != "write" { data = String("none") }
+    return Caps { logic: bool_at(j.copy(), "logic") ?? false, actions: json_words(at(j, "actions")), data: data }
+}
+
+// The manifest as the protocol and the shop's API give it.
+pub fn manifest_json(m: Manifest) -> Json {
+    var req = Obj.new()
+    for (n, r) in m.requires { req.m.insert(n.copy(), Json.Str(r.copy())) }
+    var examples = List<Json>()
+    for e in m.examples { examples.push(Obj.new().s("name", e.name.copy()).s("file", e.file.copy()).done()) }
+    return Obj.new().s("name", m.name.copy()).s("author", author_of(m.name.copy())).s("version", m.version.copy()).s("license", m.license.copy()).s("description", m.description.copy()).j("categories", words_json(m.categories.copy())).j("components", words_json(m.components.copy())).j("requires", req.done()).j("capabilities", caps_json(m.caps.copy())).j("examples", Json.Array(examples)).done()
+}
+
+// --- Capabilities ---
+
+fn data_rank(d: String) -> i64 {
+    if d == "write" { return 2 }
+    if d == "read" { return 1 }
+    return 0
+}
+
+// What `c` lets a package do, a line each, as the person reads it before
+// they install it.
+pub fn can_do(c: Caps) -> List<String> {
+    var out = List<String>()
+    if c.data == "write" { out.push(String("Can read and change your tables")) } else if c.data == "read" { out.push(String("Can read your tables")) }
+    for a in c.actions.copy() {
+        if a == "reply" { out.push(String("Can answer as you when you press its buttons")) }
+        if a == "agent" { out.push(String("Can wake your agent when you press its buttons")) }
+        if a == "rows" and c.data != "write" { out.push(String("Can change your tables when you press its buttons")) }
+        if a == "routine" { out.push(String("Can run your agents' routines when you press its buttons")) }
+        if a == "open" { out.push(String("Can open web pages when you press its links")) }
+        if a == "copy" { out.push(String("Can copy to your clipboard when you press its buttons")) }
+    }
+    if c.logic { out.push(String("Runs logic of its own, in a sandbox")) }
+    if out.len() == 0 { out.push(String("Only draws: no actions, no data")) }
+    return out
+}
+
+// Whether installing it waits for the person's yes: anything but a package
+// that only draws.
+pub fn needs_yes(c: Caps) -> bool {
+    return c.logic or c.actions.len() > 0 or c.data != "none"
+}
+
+// What `now` can do that `before` couldn't, each as can_do says it: empty
+// when it asks for nothing more.
+pub fn more(now: Caps, before: Caps) -> List<String> {
+    var extra = nothing()
+    var any = false
+    if now.logic and not before.logic {
+        extra.logic = true
+        any = true
+    }
+    for a in now.actions.copy() {
+        if not before.actions.contains(a.copy()) {
+            extra.actions.push(a.copy())
+            any = true
+        }
+    }
+    if data_rank(now.data.copy()) > data_rank(before.data.copy()) {
+        extra.data = now.data.copy()
+        any = true
+    }
+    if not any { return List<String>() }
+    return can_do(extra)
+}
+
+// Both packages' capabilities as one: what installing them together lets.
+pub fn union(a: Caps, b: Caps) -> Caps {
+    var out = a.copy()
+    out.logic = a.logic or b.logic
+    for x in b.actions.copy() {
+        if not out.actions.contains(x.copy()) { out.actions.push(x.copy()) }
+    }
+    if data_rank(b.data.copy()) > data_rank(a.data.copy()) { out.data = b.data.copy() }
+    return out
+}
+
+// --- Files ---
+
+fn kind_of_picture(path: String) -> bool {
+    let parts = path.split(".")
+    if parts.len() < 2 { return false }
+    return PICTURE_KINDS.split(" ").contains(parts[parts.len() - 1].to_lower_root())
+}
+
+fn slug_ok(part: String) -> bool {
+    if part.len() == 0 or part.len() > 64 or part.starts_with(".") or part.starts_with("-") { return false }
+    for b in part.to_bytes() {
+        if not ((b >= b'a' and b <= b'z') or (b >= b'A' and b <= b'Z') or (b >= b'0' and b <= b'9') or b == b'-' or b == b'_' or b == b'.') { return false }
+    }
+    return not part.contains("..")
+}
+
+// Why `path` can't be one of a package's files, or none when it can.
+fn path_problem(path: String) -> String? {
+    if path == "weft.toml" or path == "README.md" { return none }
+    let (folder, file) = path.split_once("/") else return some("{path} isn't a file a package has: weft.toml, README.md, components/, examples/ and pictures/")
+    if not slug_ok(file.copy()) { return some("{path}: a file's name is letters, digits, '-', '_' and '.'") }
+    if folder == "components" {
+        if not file.ends_with(".weft") { return some("{path}: components/ holds NAME.weft") }
+        return none
+    }
+    if folder == "examples" {
+        if not file.ends_with(".weft") { return some("{path}: examples/ holds NAME.weft") }
+        return none
+    }
+    if folder == "pictures" {
+        if not kind_of_picture(file.copy()) { return some("{path}: pictures are {PICTURE_KINDS.split(" ").join(", ")}") }
+        return none
+    }
+    return some("{path} isn't a file a package has: weft.toml, README.md, components/, examples/ and pictures/")
+}
+
+impl Package {
+    // A file's bytes.
+    pub fn file(self, path: String) -> List<u8>? {
+        for (p, bytes) in self.files {
+            if p == path { return some(bytes.copy()) }
+        }
+        return none
+    }
+
+    // A file's text.
+    pub fn text(self, path: String) -> String? {
+        let bytes = self.file(path) else return none
+        return String.from_utf8(bytes)
+    }
+
+    // Its components' sources, by name.
+    pub fn components(self) -> List<(String, String)> {
+        var out = List<(String, String)>()
+        for c in self.manifest.components.copy() {
+            if let s = self.text("components/{c}.weft") { out.push((c.copy(), s)) }
+        }
+        return out
+    }
+
+    pub fn pictures(self) -> List<String> {
+        var out = List<String>()
+        for (p, _) in self.files {
+            if p.starts_with("pictures/") { out.push(p.copy()) }
+        }
+        return out
+    }
+}
+
+// A package from its files, each a path in it and its bytes: read, with
+// what's in it checked against what a package may hold. What its components
+// do is `check`'s.
+pub fn from_files(given: List<(String, List<u8>)>) -> Package ! Error {
+    if given.len() > MOST_FILES { fail "a package has {MOST_FILES} files at most" }
+    var files = List<(String, List<u8>)>()
+    var total: usize = 0
+    for (path, bytes) in given {
+        let p = path.replace("\\", "/")
+        if let why = path_problem(p.copy()) { fail why }
+        total += bytes.len()
+        if p.starts_with("pictures/") {
+            if bytes.len() > PICTURE_MOST { fail "{p} is {bytes.len() / 1000} KB: a picture is {PICTURE_MOST / 1000000} MB at most" }
+        } else {
+            if bytes.len() > TEXT_MOST { fail "{p} is {bytes.len() / 1000} KB: {TEXT_MOST / 1000} KB at most" }
+            if String.from_utf8(bytes.copy()) == none { fail "{p} isn't UTF-8 text" }
+        }
+        for (q, _) in files {
+            if q == p { fail "{p} is in the package twice" }
+        }
+        files.push((p, bytes.copy()))
+    }
+    if total > MOST_UNPACKED { fail "the package's files are {total / 1000} KB: {MOST_UNPACKED / 1000000} MB at most" }
+    files.sort_by(|a, b| a.0.cmp(b.0))
+    var manifest_text = String()
+    for (p, bytes) in files {
+        if p == "weft.toml" { manifest_text = String.from_utf8(bytes.copy()) ?? String() }
+    }
+    if manifest_text.len() == 0 { fail "a package needs weft.toml, its manifest" }
+    let manifest = try read_manifest(manifest_text)
+    var p = Package { manifest: manifest, files: files }
+    for c in p.manifest.components.copy() {
+        if p.file("components/{c}.weft") == none { fail "weft.toml lists {c}, but components/{c}.weft isn't there" }
+    }
+    for (path, _) in p.files.copy() {
+        if path.starts_with("components/") {
+            let named = path[11..path.len() - 5].copy()
+            if not p.manifest.components.contains(named.copy()) { fail "{path} isn't listed in weft.toml's components" }
+        }
+    }
+    for e in p.manifest.examples.copy() {
+        if p.file(e.file.copy()) == none { fail "the example {e.name} is {e.file}, which isn't there" }
+    }
+    p.files = p.files
+    return p
+}
+
+// The package as its archive: a .tar.zst of its files in order, the same
+// bytes for the same files.
+pub fn pack(p: Package) -> List<u8> {
+    var w = Writer.new()
+    for (path, bytes) in p.files {
+        w.add(path.copy(), bytes.copy())
+    }
+    return w.finish_zst(19)
+}
+
+// A package from its archive, or why it isn't one. Nothing in it is written
+// anywhere: a path that isn't a package's, a link, or more than
+// MOST_UNPACKED bytes unpacked is refused.
+pub fn unpack(archive: List<u8>) -> Package ! Error {
+    if archive.len() > MOST_BYTES { fail "the package is {archive.len() / 1000} KB: {MOST_BYTES / 1000000} MB at most" }
+    if not zstd.is_zstd(archive.copy()) { fail "the package isn't a .tar.zst" }
+    let plain = match zstd.decompress(archive, u64(MOST_UNPACKED + 1024 * 1024)) {
+        ok(b) => b,
+        err(e) => fail "the package can't be unpacked: {e}",
+    }
+    let t = match Tar.open(plain) {
+        ok(t) => t,
+        err(e) => fail "the package isn't a tar: {e}",
+    }
+    var files = List<(String, List<u8>)>()
+    for (i, e) in t.entries().enumerate() {
+        if e.kind == Kind.Dir { continue }
+        if e.kind != Kind.File { fail "{e.name} is a link or a device: a package holds only files" }
+        files.push((e.name.copy(), t.read(i)))
+    }
+    return try from_files(files)
+}
+
+// --- What it does ---
+
+// What a package's components were found to do, and the problems with them.
+pub struct Report {
+    // What the author has to fix before it's taken.
+    pub problems: List<String>
+    // What sends it to a person's review, whoever it's from.
+    pub flags: List<String>
+    // What its components call and bind, found by reading them.
+    pub found: Caps
+    // Each example, built: (its name, the view, or null where it didn't build).
+    pub examples: List<(String, Json)>
+}
+
+struct Scan {
+    found: Caps
+    flags: List<String>
+    problems: List<String>
+}
+
+fn add_action(s: mut Scan, a: String) {
+    if not s.found.actions.contains(a.copy()) { s.found.actions.push(a.copy()) }
+}
+
+fn line_of(el: Json) -> i64 {
+    return (el.pointer(String("/at/0")) ?? Json.Null).as_i64() ?? 0
+}
+
+fn has_key(a: Json, k: str) -> bool {
+    return a.get(String(k)) != none
+}
+
+fn kids(el: Json) -> List<Json> {
+    if let Json.Array(xs) = el.get(String("k")) ?? Json.Null { return xs }
+    return List<Json>()
+}
+
+// What one element of a component, and everything in it, calls and binds.
+fn scan_el(s: mut Scan, el: Json, file: String) {
+    for k in kids(el) {
+        let name = (k.get(String("el")) ?? Json.Null).as_str() else continue
+        let a = k.get(String("a")) ?? Json.Null
+        let where_ = "{file}: line {line_of(k.copy())}"
+        if name == "script" {
+            s.found.logic = true
+            s.problems.push("{where_}: a component can't have logic yet: draw it from its props")
+        }
+        if name == "form" {
+            let action = (a.get(String("action")) ?? Json.Str(String("reply"))).as_str() ?? String("reply")
+            if action.contains("\{") { s.flags.push("{where_}: the form's action comes from a prop, \"{action}\"") } else { add_action(mut s, action) }
+        } else if let action = (a.get(String("action")) ?? Json.Null).as_str() {
+            if action.contains("\{") { s.flags.push("{where_}: an action comes from a prop, \"{action}\"") } else { add_action(mut s, action) }
+        } else if has_key(a.copy(), "action") {
+            s.flags.push("{where_}: an action is worked out, {a.get(String("action")) ?? Json.Null}")
+        }
+        if name == "a" and has_key(a.copy(), "href") { add_action(mut s, String("open")) }
+        if name == "data" and has_key(a.copy(), "table") {
+            let write = has_key(a.copy(), "write")
+            if write { s.found.data = String("write") } else if s.found.data == "none" { s.found.data = String("read") }
+        }
+        scan_el(mut s, k, file.copy())
+    }
+}
+
+// The components of a package as a view's build takes them: each name's
+// {source, package, actions, data}, with src="pictures/…" pointing at the
+// shop's copy under `base` (its files' address, as
+// "https://shop.loom.rip/api/packages/acme/finance-cards/1.2.0/files").
+pub fn sources(p: Package, base: String) -> Json {
+    var o = Obj.new()
+    let caps = p.manifest.caps.copy()
+    for (name, src) in p.components() {
+        let fixed = if base.len() > 0 { src.replace("src=\"pictures/", "src=\"{base}/pictures/") } else { src.copy() }
+        o.m.insert(name.copy(), Obj.new().s("source", fixed).s("package", p.manifest.name.copy()).j("actions", words_json(caps.actions.copy())).s("data", caps.data.copy()).b("logic", caps.logic).done())
+    }
+    return o.done()
+}
+
+fn merged(a: Json, b: Json) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = a {
+        for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+    }
+    if let Json.Object(m) = b {
+        for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+    }
+    return o.done()
+}
+
+// What `p` does, and whether it's right: each component is one
+// <component name="…"> named as its file and builds; each example builds with
+// them and `deps` (the components of the packages it requires, as `sources`
+// gives them); and what its components call and bind is no more than its
+// capabilities say. `base` is where its pictures are, as `sources` takes it.
+pub fn check(p: Package, deps: Json, base: String) -> Report {
+    var s = Scan { found: nothing(), flags: List<String>(), problems: List<String>() }
+    for (name, src) in p.components() {
+        let file = "components/{name}.weft"
+        let parsed = parse(src.copy())
+        for problem in parsed.problems { s.problems.push("{file}: {problem}") }
+        var found = List<Json>()
+        var others = 0
+        for k in kids(parsed.root.copy()) {
+            if let el = (k.get(String("el")) ?? Json.Null).as_str() {
+                if el == "component" { found.push(k.copy()) } else { others += 1 }
+            } else if ((k.get(String("text")) ?? Json.Null).as_str() ?? String()).trim().len() > 0 {
+                others += 1
+            }
+        }
+        if found.len() != 1 or others > 0 {
+            s.problems.push("{file} is one <component name=\"{name}\" props=\"…\">…</component> and nothing else")
+            continue
+        }
+        let named = (found[0].pointer(String("/a/name")) ?? Json.Null).as_str() ?? String()
+        if named != name { s.problems.push("{file}'s component is named \"{named}\": name it {name}, as its file is") }
+        scan_el(mut s, found[0].copy(), file.copy())
+    }
+    let declared = p.manifest.caps.copy()
+    for a in s.found.actions.copy() {
+        if not declared.actions.contains(a.copy()) { s.problems.push("its components call {a}, which weft.toml's capabilities.actions doesn't list") }
+    }
+    if data_rank(s.found.data.copy()) > data_rank(declared.data.copy()) { s.problems.push("its components {if s.found.data == "write" { "write" } else { "read" }} the person's tables, which weft.toml's capabilities.data = \"{declared.data}\" doesn't say") }
+    if s.found.logic and not declared.logic { s.problems.push(String("its components have logic, which weft.toml's capabilities.logic doesn't say")) }
+    // Every example builds, with these components and the ones it requires,
+    // held to their packages' capabilities as an installed one is.
+    let all = merged(deps, sources(p.copy(), base.copy()))
+    var examples = List<(String, Json)>()
+    for e in p.manifest.examples.copy() {
+        let src = p.text(e.file.copy()) ?? String()
+        let b = build(src, all.copy(), Json.Null)
+        if b.problems.len() > 0 {
+            for problem in b.problems { s.problems.push("{e.file}: {problem}") }
+            examples.push((e.name.copy(), Json.Null))
+        } else {
+            examples.push((e.name.copy(), b.view))
+        }
+    }
+    if p.pictures().len() > 0 { s.flags.push("it has {p.pictures().len()} pictures, which a person looks at") }
+    return Report { problems: s.problems, flags: s.flags, found: s.found, examples: examples }
+}
+
+// --- Signing ---
+
+// The archive's SHA-256, in hex.
+pub fn digest(archive: List<u8>) -> String {
+    return hex(sha256(archive))
+}
+
+// What an author signs: the package, its version and its archive's digest.
+fn author_text(name: String, version: String, archive_digest: String) -> List<u8> {
+    return "loom-weft-package/1\n{name}\n{version}\n{archive_digest}\n".to_bytes()
+}
+
+// What the shop countersigns: that, and the author's key it checked.
+fn shop_text(name: String, version: String, archive_digest: String, author_key: String) -> List<u8> {
+    return "loom-weft-shop/1\n{name}\n{version}\n{archive_digest}\n{author_key}\n".to_bytes()
+}
+
+// A public key as the shop and loom write it.
+pub fn key_text(k: Ed25519PublicKey) -> String {
+    return base64(k.bytes())
+}
+
+fn public_of(text: String) -> Ed25519PublicKey? {
+    let bytes = from_base64(text.trim()) else return none
+    return Ed25519PublicKey.from_bytes(bytes)
+}
+
+// The author's signature of a version, in base64.
+pub fn sign(key: Ed25519Key, name: String, version: String, archive: List<u8>) -> String {
+    return base64(key.sign(author_text(name, version, digest(archive))))
+}
+
+// Whether `signature` is `author_key`'s of that version.
+pub fn signed_by(author_key: String, name: String, version: String, archive: List<u8>, signature: String) -> bool {
+    let k = public_of(author_key) else return false
+    let sig = from_base64(signature.trim()) else return false
+    return k.verify(author_text(name, version, digest(archive)), sig)
+}
+
+// The shop's countersignature of a version its author signed with `author_key`.
+pub fn countersign(key: Ed25519Key, name: String, version: String, archive: List<u8>, author_key: String) -> String {
+    return base64(key.sign(shop_text(name, version, digest(archive), author_key)))
+}
+
+// Whether one of `shop_keys` countersigned the version, signed by `author_key`.
+pub fn countersigned(keys: List<String>, name: String, version: String, archive: List<u8>, author_key: String, signature: String) -> bool {
+    let sig = from_base64(signature.trim()) else return false
+    let text = shop_text(name, version, digest(archive), author_key)
+    for k in keys {
+        if let pk = public_of(k.copy()) {
+            if pk.verify(text.copy(), sig.copy()) { return true }
+        }
+    }
+    return false
+}
+
+// Both signatures checked: the author's, and the shop's over it.
+pub fn trusted(keys: List<String>, name: String, version: String, archive: List<u8>, author_key: String, author_sig: String, shop_sig: String) -> bool {
+    return signed_by(author_key.copy(), name.copy(), version.copy(), archive.copy(), author_sig) and countersigned(keys, name, version, archive, author_key, shop_sig)
+}
+
+// What the shop signs of the versions it took down: the list, as JSON
+// text, and when.
+fn removed_text(list: String, at_ms: i64) -> List<u8> {
+    return "loom-weft-removed/1\n{at_ms}\n{list}\n".to_bytes()
+}
+
+pub fn sign_removed(key: Ed25519Key, list: String, at_ms: i64) -> String {
+    return base64(key.sign(removed_text(list, at_ms)))
+}
+
+pub fn removed_signed(keys: List<String>, list: String, at_ms: i64, signature: String) -> bool {
+    let sig = from_base64(signature.trim()) else return false
+    let text = removed_text(list, at_ms)
+    for k in keys {
+        if let pk = public_of(k.copy()) {
+            if pk.verify(text.copy(), sig.copy()) { return true }
+        }
+    }
+    return false
+}
+
+// The shop keys loom trusts: SHOP_KEYS, and those `extra` adds (LOOM_SHOP_KEYS,
+// split by spaces or commas).
+pub fn shop_keys(extra: String) -> List<String> {
+    var out = List<String>()
+    for k in "{SHOP_KEYS} {extra.replace(",", " ")}".split_whitespace() {
+        if not out.contains(k.copy()) { out.push(k.copy()) }
+    }
+    return out
+}
+
+// --- Tests ---
+
+fn three(manifest: String, budget: String) -> List<(String, List<u8>)> {
+    return [(String("weft.toml"), manifest.to_bytes()), (String("components/Budget.weft"), budget.to_bytes()), (String("examples/budget.weft"), String(EXAMPLE).to_bytes())]
+}
+
+fn files_of(list: List<(str, str)>) -> List<(String, List<u8>)> {
+    var out = List<(String, List<u8>)>()
+    for (p, t) in list { out.push((String(p), String(t).to_bytes())) }
+    return out
+}
+
+const TOML_OK: str = #"
+name = "acme/finance-cards"
+version = "1.2.0"
+license = "MIT"
+description = "Cards for budgets"
+categories = ["finance"]
+components = ["Budget"]
+requires = { weft = "1" }
+
+[capabilities]
+actions = ["reply"]
+data = "read"
+
+[[examples]]
+name = "A month's budget"
+file = "examples/budget.weft"
+"#
+
+const BUDGET: str = #"
+<component name="Budget" props="title data?">
+  <col class="gap-2 p-4 rounded-card bg-raised">
+    <text class="text-sm text-ink-3">{title}</text>
+    <button action="reply" value="Show more">More</button>
+  </col>
+</component>
+"#
+
+const EXAMPLE: str = #"<view title="Budget" actions="reply"><Budget title="December" /></view>"#
+
+fn good() -> Package {
+    return from_files(files_of([("weft.toml", TOML_OK), ("components/Budget.weft", BUDGET), ("examples/budget.weft", EXAMPLE), ("README.md", "# Budget")]))!
+}
+
+@test
+fn versions_and_ranges() {
+    assert(version_of(String("1.2.3")) == some((1i64, 2i64, 3i64)))
+    assert(version_of(String("1.2")) == none and version_of(String("01.2.3")) == none and version_of(String("1.2.x")) == none)
+    assert(compare(String("1.10.0"), String("1.9.9")) == 1 and compare(String("1.0.0"), String("1.0.0")) == 0 and compare(String("0.9.0"), String("1.0.0")) == -1)
+    assert(satisfies(String("1.4.0"), String("^1")) and satisfies(String("1.4.0"), String("^1.2")) and not satisfies(String("2.0.0"), String("^1")))
+    assert(not satisfies(String("1.1.9"), String("^1.2")))
+    assert(satisfies(String("0.2.5"), String("^0.2")) and not satisfies(String("0.3.0"), String("^0.2")))
+    assert(satisfies(String("1.2.9"), String("~1.2")) and not satisfies(String("1.3.0"), String("~1.2")))
+    assert(satisfies(String("3.0.0"), String("*")) and satisfies(String("1.2.3"), String("1.2.3")) and not satisfies(String("1.2.4"), String("1.2.3")))
+    assert(range_ok(String("^1")) and range_ok(String("~1.2.3")) and not range_ok(String(">=1")) and not range_ok(String("^x")))
+    assert(name_ok(String("acme/finance-cards")) and not name_ok(String("Acme/x1")) and not name_ok(String("acme")) and not name_ok(String("a/bb")) and not name_ok(String("acme/-x")))
+}
+
+@test
+fn a_manifest_is_read_or_refused_with_why() {
+    let m = read_manifest(String(TOML_OK))!
+    assert(m.name == "acme/finance-cards" and m.caps.data == "read" and m.caps.actions == [String("reply")] and m.examples.len() == 1)
+    let back = read_manifest(write_manifest(m.copy()))!
+    assert(back.name == m.name and back.caps.actions == m.caps.actions and back.examples[0].file == m.examples[0].file and back.description == m.description)
+    let bad = match read_manifest(String(TOML_OK).replace("data = \"read\"", "data = \"all\"")) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(bad.contains("capabilities.data"), bad)
+    let tmpl = match read_manifest(String(TOML_OK).replace("[\"Budget\"]", "[\"Kanban\"]")) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(tmpl.contains("template"), tmpl)
+}
+
+@test
+fn a_package_packs_the_same_and_unpacks_safely() {
+    let p = good()
+    let a = pack(p.copy())
+    assert(a == pack(p.copy()))
+    let back = unpack(a.copy())!
+    assert(back.files.len() == 4 and back.text("components/Budget.weft") == some(String(BUDGET)))
+    // A path a package doesn't have, or a link, is refused.
+    var w = Writer.new()
+    w.add(String("weft.toml"), String(TOML_OK).to_bytes())
+    w.add(String("../evil.weft"), String("x").to_bytes())
+    let bad = match unpack(w.finish_zst(3)) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(bad.contains("isn't a file a package has"), bad)
+    var l = Writer.new()
+    l.add(String("weft.toml"), String(TOML_OK).to_bytes())
+    l.add_symlink(String("README.md"), String("/etc/passwd"))
+    let link = match unpack(l.finish_zst(3)) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(link.contains("link"), link)
+    // A bomb: more unpacked than a package may be.
+    var big = Writer.new()
+    big.add(String("weft.toml"), String(TOML_OK).to_bytes())
+    big.add(String("README.md"), "a".repeat(MOST_UNPACKED + 2 * 1024 * 1024).to_bytes())
+    let bomb = match unpack(big.finish_zst(19)) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(bomb.contains("unpacked"), bomb)
+}
+
+@test
+fn a_package_is_held_to_its_capabilities() {
+    let r = check(good(), Json.Null, String())
+    assert(r.problems.len() == 0, "{r.problems}")
+    assert(r.found.actions == [String("reply")] and r.examples.len() == 1 and r.examples[0].1 != Json.Null)
+    // Calling an action it didn't declare is a problem.
+    let toml_none = String(TOML_OK).replace("actions = [\"reply\"]", "actions = []")
+    let p = from_files(three(toml_none, String(BUDGET)))!
+    let r2 = check(p, Json.Null, String())
+    assert(r2.problems.any(|x| x.contains("call reply")), "{r2.problems}")
+    // An action from a prop goes to review.
+    let dynamic = String(BUDGET).replace("action=\"reply\"", "action=\"\{title\}\"")
+    let p3 = from_files(three(String(TOML_OK), dynamic))!
+    assert(check(p3, Json.Null, String()).flags.any(|x| x.contains("from a prop")))
+    // A component named for another file is a problem.
+    let p4 = from_files(three(String(TOML_OK), String(BUDGET).replace("name=\"Budget\"", "name=\"Other\"")))!
+    assert(check(p4, Json.Null, String()).problems.any(|x| x.contains("name it Budget")))
+}
+
+@test
+fn what_it_can_do_is_said_in_words() {
+    assert(can_do(nothing()) == [String("Only draws: no actions, no data")] and not needs_yes(nothing()))
+    let c = caps_of(Obj.new().j("actions", Json.Array([Json.Str(String("reply"))])).s("data", String("read")).done())
+    assert(needs_yes(c.copy()) and can_do(c.copy()).len() == 2)
+    assert(more(c.copy(), c.copy()).len() == 0)
+    var w = c.copy()
+    w.data = String("write")
+    assert(more(w.copy(), c.copy()) == [String("Can read and change your tables")])
+    assert(union(nothing(), w).data == "write")
+}
+
+@test
+fn signatures_bind_the_name_the_version_and_the_bytes() {
+    let author = Ed25519Key.generate()
+    let shop = Ed25519Key.generate()
+    let a = pack(good())
+    let ak = key_text(author.public_key())
+    let sig = sign(author.copy(), String("acme/finance-cards"), String("1.2.0"), a.copy())
+    assert(signed_by(ak.copy(), String("acme/finance-cards"), String("1.2.0"), a.copy(), sig.copy()))
+    assert(not signed_by(ak.copy(), String("acme/finance-cards"), String("1.2.1"), a.copy(), sig.copy()))
+    var changed = a.copy()
+    changed[changed.len() - 1] = changed[changed.len() - 1] ^ 1
+    assert(not signed_by(ak.copy(), String("acme/finance-cards"), String("1.2.0"), changed, sig.copy()))
+    let cs = countersign(shop.copy(), String("acme/finance-cards"), String("1.2.0"), a.copy(), ak.copy())
+    let keys = shop_keys(key_text(shop.public_key()))
+    assert(trusted(keys.copy(), String("acme/finance-cards"), String("1.2.0"), a.copy(), ak.copy(), sig.copy(), cs.copy()))
+    assert(not trusted(shop_keys(key_text(author.public_key())), String("acme/finance-cards"), String("1.2.0"), a.copy(), ak.copy(), sig, cs))
+    let list = String("[\{\"name\":\"acme/finance-cards\",\"version\":\"1.2.0\"\}]")
+    let rs = sign_removed(shop, list.copy(), 5)
+    assert(removed_signed(keys.copy(), list.copy(), 5, rs.copy()) and not removed_signed(keys, list, 6, rs))
+}

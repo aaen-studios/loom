@@ -480,26 +480,28 @@ A package is a folder with a `weft.toml` and its Weft:
 
 ```toml
 name = "acme/finance-cards"        # author/name
-version = "1.2.0"                  # semver
+version = "1.2.0"                  # semver: three numbers
 license = "MIT"
 description = "Cards for budgets, invoices and cash flow"
-categories = ["finance", "dashboard"]
+categories = ["finance", "dashboards"]
 components = ["Budget", "Invoice", "CashFlow"]
 requires = { weft = "1", "loom/charts" = "^1" }   # Weft version, and other packages
 
 [capabilities]
-logic = true                       # has scripts
+logic = false                      # has scripts
 actions = ["reply"]                # actions any of its components can call
-data = ["read"]                    # binds the person's tables: none, read, or read and write
+data = "read"                      # binds the person's tables: "none", "read" or "write"
 
-[[examples]]                       # each drawn as a live preview, and its picture kept
+[[examples]]                       # each drawn as a live preview
 name = "A month's budget"
 file = "examples/budget.weft"
 ```
 
-- One component is a package of one. `components/Budget.weft` and so on hold each, `examples/` their examples, and `README.md` its docs.
-- **The capability list is the most it can do**, and the shop and loom both hold it to that: a component that calls an action or binds data its package didn't declare is refused at runtime, as an undeclared view action is.
+- One component is a package of one. `components/Budget.weft` and so on hold each, one `<component name="Budget">` named as its file; `examples/` their examples, each a `<view>` that uses them, at least one; `pictures/` the pictures its components show (`src="pictures/coins.png"`, PNG, JPEG, WebP or GIF), which loom fetches from the shop as it fetches any picture; and `README.md` its docs. Nothing else goes in a package. The name's author is the shop account's handle, and both parts are lowercase letters, digits and hyphens. The categories are the shop's: dashboards, charts, finance, travel, forms, work, health, home and fun, three at most. A range is `^1`, `^1.2`, `~1.2`, an exact version or `*`, as npm reads them.
+- **The capability list is the most it can do**, and the shop and loom both hold it to that (`shared/weft/package.calx`): the checks read each component and refuse a package whose components call an action, or bind or write a table, that it didn't declare; and when a view is built, each element of an installed package's component carries its package, so a button there that calls an undeclared action, or a `<data table>` it may not bind, is a mistake in the view, as an undeclared view action is. What a view puts in such a component's slot is the view's own, held to the view's actions alone; a template used inside a package's component is held to the package. A component can't have logic yet ([Components](#components)), so a component with a `<script>` is refused, and `logic` is kept for when it can.
 - **Versions** are semver. An installed library updates by itself within its major version, unless the update asks for more capabilities, which waits for the person's yes; a new major waits for the agent or the person to take it.
+- **The archive** is a `.tar.zst` of the package's files in order, the same bytes for the same files, at most 2 MB, and 4 MB unpacked: a picture 1 MB at most, and a component, an example or the README 64 KB. Unpacking writes nothing anywhere; a link, a device or a path that isn't a package's refuses it.
+- **Signatures** are Ed25519, over text that binds the name, the version and the archive's SHA-256: the author signs `loom-weft-package/1\nNAME\nVERSION\nSHA256\n`, and the shop countersigns `loom-weft-shop/1\nNAME\nVERSION\nSHA256\nAUTHOR_KEY\n`, the author's key in base64. Loom trusts the shop keys it's built with (`SHOP_KEYS`), and those `LOOM_SHOP_KEYS` in the instance's environment adds, for a shop of one's own or a test.
 
 ### The registry
 
