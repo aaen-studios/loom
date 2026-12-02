@@ -6,7 +6,8 @@
 //     calx scripts/calx_pin.calx          says whether the Calx here is the pinned one
 //     calx scripts/calx_pin.calx bump     pins the Calx here: checks its release has it,
 //                                         and the toolchain it builds with, for every
-//                                         system, and writes .calx-version
+//                                         system, and writes .calx-version and the
+//                                         same pin in server/calx_kit.calx
 //
 // Run it from the repository's root. bump needs gh signed in.
 import std.bytes.{hex}
@@ -19,6 +20,8 @@ import std.tar.{Tar}
 import std.zip.{Zip}
 
 const PIN: str = ".calx-version"
+// The Calx loom gives its agents, pinned to the same one (PLAN.md, "Calx for agents").
+const KIT: str = "server/calx_kit.calx"
 const UPSTREAM: str = "ellipog/calx"
 // Each system a Calx release is built for, and its archive's extension.
 const PLATFORMS: str = "linux-x64.tar.gz linux-arm64.tar.gz macos-arm64.tar.gz windows-x64.zip windows-arm64.zip"
@@ -120,6 +123,7 @@ fn bump() ! Error {
     }
 
     var pin = "{version}\n"
+    var kit = List<String>()
     var toolchains = Map<String, String>()
     for platform in PLATFORMS.split(" ") {
         let file = "calx-{version}-{platform}"
@@ -132,6 +136,7 @@ fn bump() ! Error {
         let said = (try fs.read_text("{path}.sha256") ?? String()).split_whitespace()
         if said.len() == 0 or said[0] != got { fail "{file} has SHA-256 {got}, not what its .sha256 says" }
         pin = "{pin}{got}  {file}\n"
+        kit.push("        (\"{file}\", \"{got}\"),")
         let (tc_file, tc_sum) = try toolchain_of(file.copy(), bytes)
         toolchains.insert(tc_file.copy(), tc_sum.copy())
         println("  {file}  {got}")
@@ -144,10 +149,25 @@ fn bump() ! Error {
     }
     try fs.write_text(String(PIN), pin)
     println("wrote {PIN}: loom builds with Calx {version}")
+    try pin_kit(version.copy(), kit)
+    println("wrote {KIT}: loom gives its agents Calx {version}")
     match fs.remove_dir_all(dir) {
         ok => {},
         err(_) => {},
     }
+}
+
+/// Writes the pin into server/calx_kit.calx too, between its `// pin: start` and
+/// `// pin: end`: the Calx loom gives its agents is the one it builds with.
+/// `archives` are its lines, each a tuple of a file and its SHA-256.
+fn pin_kit(version: String, archives: List<String>) ! Error {
+    let text = try fs.read_text(String(KIT)) ?? String()
+    let start = text.find("// pin: start\n") else { fail "{KIT} has no // pin: start" }
+    let end = text.find("// pin: end\n") else { fail "{KIT} has no // pin: end" }
+    var block = "// pin: start\npub const VERSION: str = \"{version}\"\n\nfn pinned() -> List<(str, str)> \{\n    return [\n"
+    for line in archives { block = "{block}{line}\n" }
+    block = "{block}    ]\n\}\n"
+    try fs.write_text(String(KIT), "{text[..start]}{block}{text[end..]}")
 }
 
 fn main() ! Error {

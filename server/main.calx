@@ -40,6 +40,7 @@ import shared.obj.{Obj, at, bool_at, merge, str_at}
 import shared.protocol
 import shared.release.{newer}
 import server.instance.{Config, EventLife, Instance, SCRIPT_GRANT_MS, account_link_code, owner_link_code}
+import server.calx_kit
 import server.fetch
 import server.mcp
 import server.egress
@@ -389,6 +390,24 @@ fn open_store(a: Args) -> Store ! Error {
     return try Store.open("{a.data}/loom.db", hasher(a))
 }
 
+// The calx agents and gates get on the instance in `data`, for `loom status`
+// (PLAN.md, "Calx for agents"): its path, when there is one; else loom's
+// version it fetches the first time it's needed, or "" where Calx has no
+// release for this computer; and what the computer lacks for it.
+fn calx_status(data: String) -> (String, String, List<String>) {
+    var gaps = calx_kit.missing()
+    if let found = calx_kit.on_path() { return (found, String(), gaps) }
+    let platform = installer.platform()
+    if calx_kit.system_of(platform.copy()) == none {
+        gaps.push("a Calx release for {platform}")
+        return (String(), String(), gaps)
+    }
+    let root = calx_kit.folder("{data}/acp")
+    let windows = env.os() == "windows"
+    if calx_kit.fetched(root.copy(), windows) { return (calx_kit.program(root, windows), String(), gaps) }
+    return (String(), String(calx_kit.VERSION), gaps)
+}
+
 // Who the instance runs as, for `loom status`.
 fn runs_as() -> String {
     let name = env.user_name() ?? String("an unnamed user")
@@ -484,6 +503,8 @@ fn main() ! Error {
     if given.len() > 0 and mcp.is_gate_command(given[0].copy()) { exit(mcp.gate_command(given)) }
     // The call fetch_with_secrets makes, where an agent's commands run (PLAN.md, "Secrets").
     if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
+    // The calx loom gives its agents and gates, fetched the first time (PLAN.md, "Calx for agents").
+    if given.len() > 0 and given[0] == "calx" { exit(calx_kit.calx_command(given)) }
     let a = try read_args(env.args())
     if a.words.len() == 0 {
         if a.json { println("{failure("usage", String("Give a command, such as status."))}") } else { eprint(usage()) }
@@ -805,8 +826,14 @@ fn run(a: Args) -> Said ! Error {
         var gap_list = List<Json>()
         for g in gaps { gap_list.push(Json.Str(g.copy())) }
         let browser_line = if gaps.len() > 0 { "{if browser_exe.len() > 0 { browser_exe.copy() } else { String("none") }}, lacking {gaps.join(", ")}" } else if browser_exe.len() > 0 { browser_exe.copy() } else { String("none") }
-        let text = "{version_line()}\ndata: {a.data}\naccounts: {accounts}\nACP agents: {programs.len()}\nruns as: {runs_as()}\npush: {pushing}\nbrowser: {browser_line}"
-        return said(text, Obj.new().s("version", String(VERSION)).s("data", a.data.copy()).i("accounts", accounts).i("acp_agents", i64.wrap(programs.len())).s("user", env.user_name() ?? String()).b("elevated", env.is_elevated()).j("push", if apns != none { Obj.new().s("topic", topic).done() } else { Json.Null }).j("browser", Obj.new().s("path", browser_exe).j("missing", Json.Array(gap_list)).done()).done())
+        // The calx agents and gates get, and what this computer lacks for it.
+        let (calx_path, calx_fetch, calx_gaps) = calx_status(try fs.absolute(a.data.copy()))
+        var calx_gap_list = List<Json>()
+        for g in calx_gaps.copy() { calx_gap_list.push(Json.Str(g.copy())) }
+        let calx_found = if calx_path.len() > 0 { calx_path.copy() } else if calx_fetch.len() > 0 { "loom's Calx {calx_fetch}, fetched the first time an agent or a gate runs calx" } else { String("none") }
+        let calx_line = if calx_gaps.len() > 0 { "{calx_found}, lacking {calx_gaps.join(", ")}" } else { calx_found }
+        let text = "{version_line()}\ndata: {a.data}\naccounts: {accounts}\nACP agents: {programs.len()}\nruns as: {runs_as()}\npush: {pushing}\nbrowser: {browser_line}\ncalx: {calx_line}"
+        return said(text, Obj.new().s("version", String(VERSION)).s("data", a.data.copy()).i("accounts", accounts).i("acp_agents", i64.wrap(programs.len())).s("user", env.user_name() ?? String()).b("elevated", env.is_elevated()).j("push", if apns != none { Obj.new().s("topic", topic).done() } else { Json.Null }).j("browser", Obj.new().s("path", browser_exe).j("missing", Json.Array(gap_list)).done()).j("calx", Obj.new().s("path", calx_path).s("fetch", calx_fetch).j("missing", Json.Array(calx_gap_list)).done()).done())
     }
     fail "unknown command: {a.words.join(" ")}"
 }

@@ -37,6 +37,7 @@ import server.acp
 import server.acp.{Line, Out}
 import server.announce
 import server.browser
+import server.calx_kit
 import server.cards
 import server.drafts
 import server.failed as turn_failed
@@ -1452,6 +1453,7 @@ struct GateWait {
     test: Waiter?    // for a test run (routine.test): who hears how it went; it posts and keeps nothing
     wrote: List<String>    // a test run's loom state writes, which aren't kept
     tried: Json    // a test run's routine, as it was tried: its gate and script_only may not be kept yet
+    hide: List<String>    // for a gate given secrets, every value of its person's, hidden in what it prints, posts and keeps
 }
 
 // What a gate's first line chose for its run, as its routine lets it
@@ -1468,6 +1470,20 @@ struct GateChoice {
 
 fn no_choice() -> GateChoice {
     return GateChoice { agent: String(), model: String(), effort: String(), refused: List<String>(), words: String() }
+}
+
+// A calx of this computer's own, for a gate in Calx outside a sandbox
+// (routines.calx_run): one on loom's PATH, as loom's Docker image has it, or
+// else the one Calx's own installer put in the home folder of the user loom
+// runs as, which a service's PATH leaves out; none where there's neither, and
+// loom's own runs it (Instance.calx_run_here).
+fn calx_program() -> String? {
+    if calx_kit.on_path() != none { return some(String("calx")) }
+    let home = variable(String("HOME")) ?? variable(String("USERPROFILE")) ?? String()
+    if home.len() == 0 { return none }
+    let found = routines.home_calx(home.replace("\\", "/"), os() == "windows")
+    if fs.exists(found.copy()) { return some(found) }
+    return none
 }
 
 // What runs a routine in a session of its own needs, beside the routine's
@@ -1735,6 +1751,8 @@ const TASK_RESTARTED: str = "[loom: The instance restarted while you worked on t
 const TASK_UPDATE_FAILED: str = "[loom: loom stopped your turn on this task for an update, which then didn't go in. Carry on from where you were.]"
 const TASK_RESUMED: str = "[loom: Your person paused this task, and has resumed it now. Carry on from where you stopped.]"
 const SECRETS_TOLD: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, fill in one they keep with browser_fill_secret, or ask with browser_ask_secret: they type it on a card in your reply, it goes into the page without you seeing it, and they can keep it for next time. The same goes for a key or a token: list_secrets gives the names of the ones they keep, run_with_secrets and fetch_with_secrets use one by its name, and ask_secret asks them for a new one on a card.]"
+// What an agent is told of the calx in its shell (PLAN.md, "Calx for agents"), once a session.
+const CALX_TOLD: str = "[loom: `calx` in your shell runs Calx scripts (https://calxlang.com, every page as Markdown from https://calxlang.com/llms.txt). loom gives you it, so don't install it: the first run on a computer that had none can take a minute while loom fetches it.]"
 const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, ask with browser_ask_secret: they type it on a card in your reply, and it goes into the page without you seeing it.]"
 const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
@@ -5937,13 +5955,17 @@ impl Instance {
 
     // The person said yes to secrets' first use (secret.use): each is kept for the
     // agent there (or with `every`, for every agent), unless it's `once`, and the
-    // command or the call runs.
+    // command or the call runs. For a routine's gate (from schedule), each is kept
+    // for the routine's agent, `for`, and the routine is made or changed; a gate
+    // uses them at every run, so a yes for once keeps nothing and makes nothing.
     fn use_allowed(i: mut Instance, user: String, a: Approval, by: String, once: bool, every: bool) ! Error {
         let args = at(a.action.copy(), "args")
+        let scheduling = str_at(args.copy(), "tool") == some(String("schedule"))
+        let for_agent = str_at(args.copy(), "for") ?? a.agent.copy()
         if not once {
             if let Json.Array(asking) = at(args.copy(), "asking") {
                 for n in asking {
-                    let u = vault.use_of(if every { String() } else { a.agent.copy() }, str_at(n.copy(), "how") ?? String(), str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String())
+                    let u = vault.use_of(if every { String() } else { for_agent.copy() }, str_at(n.copy(), "how") ?? String(), str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String())
                     try i.allow_secret_use(user.copy(), str_at(n, "secret") ?? String(), u)
                 }
             }
@@ -5951,7 +5973,74 @@ impl Instance {
         i.log(user.copy(), a.agent.copy(), "approval", if once { "Allowed once: {a.title}" } else if every { "Allowed every agent: {a.title}" } else { "Allowed: {a.title}" }, by.copy())
         try i.event(user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", true).b("always", not once).s("by", by).done())
         try i.event(user.copy(), "tool.finished", Obj.new().s("call", a.call.copy()).s("status", String("done")).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", String("Allowed.")).done()])).done())
+        if scheduling {
+            if once {
+                i.answer_call(a.call, tool_error(String("Your person allowed it once, and a gate uses its secrets at every run, so nothing was kept and the routine wasn't made or changed. If they want the routine, ask them to choose Allow.")))
+                return
+            }
+            let answer = try i.schedule_put(user, a.agent.copy(), a.run.copy(), at(args, "arguments"))
+            i.answer_call(a.call, answer)
+            return
+        }
         if let why = try i.start_secret_run(user, a.agent.copy(), a.call.copy(), args) { i.answer_call(a.call, tool_error(why)) }
+    }
+
+    // schedule's gate names secrets (`a`, schedule's arguments, with its agent):
+    // each one the person keeps, with a value, that the routine's agent may use in
+    // commands as the variable named, as run_with_secrets is let without asking.
+    // The first that isn't asks the person, once for all of them, with the gate's
+    // command or script as what it goes into (secret.use, use_allowed). Gives
+    // whether it answered the call itself, and with what: none while it asks.
+    // What else is wrong with the gate is routine.put's to say.
+    fn schedule_asks(i: mut Instance, req: Request, g: Grant, a: Json) -> (bool, Json?) ! Error {
+        let given = at(a.copy(), "gate")
+        if given == Json.Null { return (false, none) }
+        let (kept, why) = routines.read_gate(given)
+        if why.len() > 0 { return (false, none) }
+        let secrets = routines.secrets_of(at(kept.copy(), "secrets"))
+        if secrets.len() == 0 { return (false, none) }
+        let agent = try i.find_agent(g.user.copy(), str_at(a.copy(), "agent") ?? g.agent.copy()) else return (false, none)
+        let agent_id = str_at(agent.copy(), "id") ?? String()
+        var needs = List<Json>()
+        var asking = List<Json>()
+        var asked_names = List<String>()
+        var kind = String()
+        for (var_name, s) in secrets {
+            let row = try i.store.secret_row(g.user.copy(), s.copy()) else return (true, some(tool_error("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one.")))
+            if try i.secret(g.user.copy(), s.copy()) == none { return (true, some(tool_error("{s} has no value yet: your person adds it in Settings › Secrets."))) }
+            let n = Obj.new().s("secret", s.copy()).s("how", String("env")).s("place", String()).s("as", var_name.copy()).done()
+            needs.push(n.copy())
+            if vault.allowed(row.uses, agent_id.copy(), String("env"), String(), var_name.copy()) { continue }
+            if kind.len() == 0 { kind = row.kind.copy() }
+            if not asked_names.contains(s.copy()) { asked_names.push(s.copy()) }
+            asking.push(n)
+        }
+        if asking.len() == 0 { return (false, none) }
+        let script = str_at(kept.copy(), "calx") ?? String()
+        let shown = if script.len() > 0 { routines.cut(script, 4000) } else { str_at(kept, "command") ?? String() }
+        let names = asked_names.join(" and ")
+        let rname = (str_at(a.copy(), "name") ?? String()).trim().copy()
+        let title = if rname.len() > 0 { "Use {names} in the routine {rname}'s gate?" } else { "Use {names} in a routine's gate?" }
+        let detail = vault.first_use(names, kind, String("env"), String(), str_at(asking[0].copy(), "as") ?? String(), shown)
+        let action = Obj.new().s("name", String("secret.use")).j("args", Obj.new().s("tool", String("schedule")).j("arguments", a).j("needs", Json.Array(needs)).j("asking", Json.Array(asking)).s("for", agent_id).done()).done()
+        return (true, try i.ask_person_with(req, g, title, "execute", action, String(), Obj.new().j("secret", detail).done()))
+    }
+
+    // routine.put with schedule's arguments `a`, from `caller`'s call in run
+    // `run_id`: the routine's card goes in that reply, when the person sees it,
+    // and the call is answered with what was kept, or why not.
+    fn schedule_put(i: mut Instance, user: String, caller: String, run_id: String, a: Json) -> Json ! Error {
+        return match try i.command(user.copy(), caller, String("routine.put"), a) {
+            Answer.Value(v) => {
+                // Its card in the reply: when it runs, what wakes its agent, and what a day costs.
+                let r = at(v, "routine")
+                let server = str_at(at(r.copy(), "gate"), "server") ?? String()
+                let (icon, dark) = if server.len() > 0 { i.icon_of(user.copy(), server) } else { (String(), String()) }
+                let shown = run_id.len() > 0 and not i.quiet_turns.contains(run_id.copy()) and i.put_own_card(run_id, cards.routine_card(r.copy(), icon, dark))
+                tool_text(scheduled(r, shown))
+            },
+            Answer.Refused(_, message) => tool_error(message),
+        }
     }
 
     // The program loom fetches with, where it isn't in a sandbox: the desktop
@@ -8780,7 +8869,10 @@ impl Instance {
             return json_response(200, Obj.new().j("value", Json.Null).done())
         }
         if op != "set" and op != "delete" { return http_error(400, "bad_request", String("op is get, set, delete or list.")) }
-        let value = if op == "set" { str_at(body, "value") } else { none }
+        var value: String? = none
+        if op == "set" {
+            if let v = str_at(body, "value") { value = some(vault.hidden(v, i.gate_hide(g.gate.copy()))) }
+        }
         if op == "set" and value == none { return http_error(400, "bad_request", String("set takes a value, as text.")) }
         let why = try i.state_fits(g.user.copy(), routine.copy(), key.copy(), value.copy())
         if why.len() > 0 { return http_error(400, "bad_request", why) }
@@ -8790,6 +8882,13 @@ impl Instance {
         }
         try i.store.set_routine_state(g.user, routine, key, value)
         return json_response(200, Obj.new().b("kept", true).done())
+    }
+
+    // The values a running gate `run` has hidden in what it posts and keeps: all
+    // its person's, for one given secrets; none otherwise.
+    fn gate_hide(i: Instance, run: String) -> List<String> {
+        if let w = i.routine_work.gates.find(run) { return w.hide.copy() }
+        return List<String>()
     }
 
     // `loom post` from a routine's gate: `text` in the chat where the routine
@@ -8802,7 +8901,7 @@ impl Instance {
             none => return http_error(410, "gone", String("The routine's script has finished.")),
         }
         var conversation = given_conversation
-        let text = (str_at(body.copy(), "text") ?? String()).trim().copy()
+        let text = vault.hidden((str_at(body.copy(), "text") ?? String()).trim().copy(), i.gate_hide(g.gate.copy()))
         if text.len() == 0 or text.len() > POST_MOST { return http_error(400, "bad_request", "Give text, what your person should read, of up to {POST_MOST} bytes.") }
         if let t = mut i.routine_work.gates.find(g.gate.copy()) { t.posted.push(text.copy()) }
         if testing { return json_response(200, Obj.new().b("posted", false).done()) }
@@ -9208,18 +9307,12 @@ impl Instance {
                     if str_at(a.copy(), "agent") == some(g.agent.copy()) { a = merge(a, Obj.new().s("agent", str_at(old, "agent") ?? String()).done()) }
                 }
             }
-            return some(match try i.command(g.user.copy(), g.agent.copy(), String("routine.put"), a) {
-                Answer.Value(v) => {
-                    // Its card in the reply: when it runs, what wakes its agent, and what a day costs.
-                    let r = at(v, "routine")
-                    let run_id = i.calling_run(g.copy())
-                    let server = str_at(at(r.copy(), "gate"), "server") ?? String()
-                    let (icon, dark) = if server.len() > 0 { i.icon_of(g.user.copy(), server) } else { (String(), String()) }
-                    let shown = run_id.len() > 0 and not i.quiet_turns.contains(run_id.copy()) and i.put_own_card(run_id, cards.routine_card(r.copy(), icon, dark))
-                    tool_text(scheduled(r, shown))
-                },
-                Answer.Refused(_, message) => tool_error(message),
-            })
+            // Secrets its gate names that its agent may not use in commands yet: the
+            // person is asked first, as run_with_secrets asks (schedule_asks).
+            let (asked, answer) = try i.schedule_asks(req, g.copy(), a.copy())
+            if asked { return answer }
+            let run_id = i.calling_run(g.copy())
+            return some(try i.schedule_put(g.user.copy(), g.agent.copy(), run_id, a))
         }
         if name == "list_routines" {
             return some(answer_text(try i.command(g.user, g.agent, String("routine.list"), Obj.new().done())))
@@ -12009,11 +12102,13 @@ impl Instance {
         }
         let given = at(args.copy(), "gate")
         if given != Json.Null {
-            let (kept, why) = routines.read_gate(given)
+            let (read, why) = routines.read_gate(given.copy())
             if why.len() > 0 {
                 i.answer_cmd(w, Answer.Refused(String("bad_request"), why))
                 return
             }
+            // As routine.put would keep it: with the routine's secrets, unless it names its own.
+            let kept = if routines.says_no_secrets(given) { routines.with_secrets(read, at(at(r.copy(), "gate"), "secrets")) } else { read }
             r = merge(r, Obj.new().j("gate", kept).done())
         }
         // A routine not kept yet runs as the agent it names would, or the caller.
@@ -12028,6 +12123,12 @@ impl Instance {
         if let alone = bool_at(args, "script_only") { r = merge(r, Obj.new().b("script_only", alone).done()) }
         let checks = routines.gate_of(r.copy()) else {
             i.answer_cmd(w, Answer.Refused(String("bad_request"), String("There's no script to test: give gate, a command or a Calx script.")))
+            return
+        }
+        // A gate in Calx is refused up front where loom has no Calx to run it.
+        let tested_agent = try i.store.agent(user.copy(), str_at(r.copy(), "agent") ?? String()) ?? Json.Null
+        if try i.calx_missing(at(r.copy(), "gate"), tested_agent != Json.Null and i.place(user.copy(), tested_agent.copy()) != none) {
+            i.answer_cmd(w, Answer.Refused(String("bad_request"), String(routines.NO_CALX)))
             return
         }
         let run_id = try i.store.new_id("test")
@@ -12051,7 +12152,13 @@ impl Instance {
         }
         let token = bytes.hex(random_bytes(24))
         i.grants.insert(token.copy(), Grant { user: user.copy(), agent: agent_id.copy(), conversation: String(), gate: run_id.copy() })
-        i.routine_work.gates.insert(run_id.copy(), GateWait { user: user.copy(), routine: id.copy(), conversation: conversation.copy(), by: by.copy(), came: came.copy(), at: t, seconds: checks.seconds, token: token.copy(), posted: List<String>(), test: test.copy(), wrote: List<String>(), tried: if test == none { Json.Null } else { r.copy() } })
+        // A gate given secrets has every value of the person's hidden in what it
+        // prints, posts and keeps, as run_with_secrets does.
+        var hide = List<String>()
+        if checks.secrets.len() > 0 {
+            for (_, v) in i.secret_values(user.copy()) { hide.push(v.copy()) }
+        }
+        i.routine_work.gates.insert(run_id.copy(), GateWait { user: user.copy(), routine: id.copy(), conversation: conversation.copy(), by: by.copy(), came: came.copy(), at: t, seconds: checks.seconds, token: token.copy(), posted: List<String>(), test: test.copy(), wrote: List<String>(), tried: if test == none { Json.Null } else { r.copy() }, hide: hide })
         i.log(user.copy(), agent_id.copy(), "routine", if testing { "Tested the script of the routine {name}" } else { "Checked the routine {name}'s gate" }, by)
         let job = match i.gate_job(user.copy(), agent_id, run_id.copy(), id, checks, token) {
             ok(j) => j,
@@ -12089,12 +12196,92 @@ impl Instance {
         return folder
     }
 
+    // --- The Calx loom gives its agents and gates (PLAN.md, "Calx for agents") ---
+
+    // Where loom's own Calx goes on this computer (server/calx_kit.calx), or
+    // none where Calx has no release for it.
+    fn calx_root(i: Instance) -> String? ! Error {
+        if calx_kit.system_of(installer.platform()) == none { return none }
+        return some(calx_kit.folder("{try fs.absolute(i.data.copy())}/acp"))
+    }
+
+    // The folder that goes first on the PATH of agents and gates outside a
+    // sandbox, with a `calx` that runs loom's own (calx_kit.shim), where this
+    // computer has no calx on loom's PATH: none where it has one, or where Calx
+    // has no release for it. On Windows it's `calx.cmd`, for PowerShell and cmd,
+    // and `calx` too, for Git Bash, which doesn't look for .cmd.
+    fn calx_bin(i: Instance) -> String? ! Error {
+        if calx_kit.on_path() != none { return none }
+        let root = try i.calx_root() else return none
+        let folder = "{try fs.absolute(i.data.copy())}/calx-bin"
+        try fs.make_dir_all(folder.copy())
+        let windows = os() == "windows"
+        let shims: List<bool> = if windows { [true, false] } else { [false] }
+        for as_cmd in shims {
+            let path = "{folder}/{calx_kit.shim_name(as_cmd)}"
+            let exe = if as_cmd { i.loom_exe() } else { i.loom_exe().replace("\\", "/") }
+            let wanted = calx_kit.shim(exe, root.copy(), as_cmd)
+            let had = if fs.exists(path.copy()) { try fs.read_text(path.copy()) } else { none }
+            if had != some(wanted.copy()) {
+                try fs.write_text(path.copy(), wanted)
+                if not windows { try fs.set_mode(path, 0o755) }
+            }
+        }
+        return some(folder)
+    }
+
+    // How a gate in Calx outside a sandbox runs its script `file`: with the calx
+    // on loom's PATH, else the one Calx's own installer put in the home folder,
+    // else loom's own, as `loom calx` with its folder in LOOM_CALX_HOME. none
+    // where there's none of them.
+    fn calx_run_here(i: Instance, file: String) -> (String, List<String>, List<(String, String)>)? ! Error {
+        if let p = calx_program() {
+            let (c, a) = routines.calx_run(p, file)
+            return some((c, a, List<(String, String)>()))
+        }
+        let root = try i.calx_root() else return none
+        return some((i.loom_exe(), [String("calx"), file.copy()], [(String("LOOM_CALX_HOME"), root)]))
+    }
+
+    // Whether a gate in Calx (`gate`, as routine.put keeps it) can't run for an
+    // agent outside a sandbox (`sandboxed`), where loom has no Calx at all. A
+    // sandbox runs loom's image, which carries it. One that can starts loom's
+    // own on its way here, so its first run finds it.
+    fn calx_missing(i: Instance, kept: Json, sandboxed: bool) -> bool ! Error {
+        if sandboxed or (str_at(kept, "calx") ?? String()).trim().len() == 0 { return false }
+        if calx_program() != none { return false }
+        let root = try i.calx_root() else return true
+        calx_kit.fetch_soon(root, calx_kit.system_of(installer.platform()) ?? String())
+        return false
+    }
+
+    // The values of the person's secrets a gate names (`secrets`, each variable
+    // and the secret in it), for its environment. Each is one they keep, with a
+    // value, that they've let `agent_id`, the routine's agent, use in commands as
+    // that variable, as run_with_secrets uses one without asking: a gate runs
+    // with no one to ask. Each use counts as the secret's last.
+    fn gate_secrets(i: Instance, user: String, agent_id: String, secrets: List<(String, String)>) -> List<(String, String)> ! Error {
+        var out = List<(String, String)>()
+        for (var_name, name) in secrets.copy() {
+            let row = try i.store.secret_row(user.copy(), name.copy()) else { fail "it uses the secret {name}, which your person doesn't keep any more" }
+            let value = try i.secret(user.copy(), name.copy()) else { fail "it uses the secret {name}, which has no value yet" }
+            if not vault.allowed(row.uses, agent_id.copy(), String("env"), String(), var_name.copy()) {
+                let who = i.agent_name(user.copy(), agent_id.copy())
+                fail "it uses the secret {name} as {var_name}, which your person hasn't let {who} use in commands, and a gate has no one to ask. They're asked when an agent keeps the routine with schedule, or uses {name} with run_with_secrets."
+            }
+            out.push((var_name.copy(), value))
+        }
+        for (_, name) in secrets { try i.store.secret_used(user.copy(), name, now()) }
+        return out
+    }
+
     // How routine `routine`'s gate runs for its run `run`: where its agent's own
     // commands run, in its folder, and in its sandbox when it has one (PLAN.md,
     // "Sandboxes"), with the environment its program has, so the gate can do no
     // more than its agent could; with LOOM_URL and LOOM_MCP_TOKEN, its grant, for
-    // loom tool, loom state and loom post. A Calx script is written into the
-    // agent's folder and run with the person's calx.
+    // loom tool, loom state and loom post; and with the person's secrets it
+    // names (gate_secrets). A Calx script is written into the agent's folder and
+    // run with the Calx loom has there (routines.calx_run).
     fn gate_job(i: mut Instance, user: String, agent_id: String, run: String, routine: String, checks: routines.Gate, token: String) -> routine_gate.Job ! Error {
         let agent = try i.store.agent(user.copy(), agent_id.copy()) else { fail "its agent was deleted" }
         let program = str_at(agent.copy(), "acp_agent") ?? String()
@@ -12118,6 +12305,13 @@ impl Instance {
         env.push((String("LOOM_MCP_TOKEN"), token.copy()))
         env.push((String("LOOM_ROUTINE"), routine.copy()))
         for n in ["LOOM_URL", "LOOM_MCP_TOKEN", "LOOM_ROUTINE"] { names.push(String(n)) }
+        // The person's secrets it names, each in its variable, where they've let
+        // its agent use that secret in commands, as run_with_secrets is let.
+        let used = try i.gate_secrets(user.copy(), agent_id.copy(), checks.secrets.copy())
+        for (var_name, value) in used {
+            env.push((var_name.copy(), value.copy()))
+            if not names.contains(var_name.copy()) { names.push(var_name.copy()) }
+        }
         let ms = u64.wrap(checks.seconds) * 1000
         try fs.make_dir_all(folder.copy())
         // A ready-made gate is `loom gate` itself, with what it checks in
@@ -12146,15 +12340,20 @@ impl Instance {
             let b = i.boxes.copy() else { fail "its agent runs in a sandbox, and this instance has none" }
             try b.ready(p.copy())
             if p.closed { _ = try i.door(user.copy(), agent.copy()) }
-            let (shell, args) = if calx_file.len() > 0 { routines.calx_run(calx_file.copy()) } else { routines.gate_shell(command, false) }
+            // The image's own Calx (Dockerfile), on its PATH.
+            let (shell, args) = if calx_file.len() > 0 { routines.calx_run(String("calx"), calx_file.copy()) } else { routines.gate_shell(command, false) }
             let (c, a) = b.wrap(p, folder.copy(), names, shell, args)
             return routine_gate.Job { run: run.copy(), program: c, args: a, env: env, dir: folder, ms: ms }
         }
         let bin = try i.gate_bin()
         let sep = if os() == "windows" { ";" } else { ":" }
-        env.push((String("PATH"), "{bin}{sep}{variable(String("PATH")) ?? String()}"))
+        // `loom` first, then loom's own `calx` where this computer has none.
+        let calx_dir = if let d = try i.calx_bin() { "{sep}{d}" } else { String() }
+        env.push((String("PATH"), "{bin}{calx_dir}{sep}{variable(String("PATH")) ?? String()}"))
         if calx_file.len() > 0 {
-            return routine_gate.Job { run: run.copy(), program: String("calx"), args: routines.calx_run(calx_file.copy()).1, env: env, dir: folder, ms: ms }
+            let (c, a, more) = try i.calx_run_here(calx_file.copy()) else { fail "{routines.NO_CALX}" }
+            env.extend(more)
+            return routine_gate.Job { run: run.copy(), program: c, args: a, env: env, dir: folder, ms: ms }
         }
         let (shell, args) = routines.gate_shell(command, os() == "windows")
         return routine_gate.Job { run: run.copy(), program: shell, args: args, env: env, dir: folder, ms: ms }
@@ -12171,9 +12370,12 @@ impl Instance {
         if let err(e) = i.gate_done_in(d) { eprintln("loom: a routine's gate: {e}") }
     }
 
-    fn gate_done_in(i: mut Instance, d: routine_gate.Done) ! Error {
-        let w = i.routine_work.gates.remove(d.run.copy()) else return
+    fn gate_done_in(i: mut Instance, ended: routine_gate.Done) ! Error {
+        let w = i.routine_work.gates.remove(ended.run.copy()) else return
         _ = i.grants.remove(w.token.copy())
+        // What a gate given secrets printed, with every value of its person's
+        // hidden, before its agent, its run or its tester sees any of it.
+        let d = routine_gate.Done { run: ended.run.copy(), code: ended.code, out: vault.hidden(ended.out.copy(), w.hide.copy()), errors: vault.hidden(ended.errors.copy(), w.hide.copy()), timed_out: ended.timed_out, broke: ended.broke.copy() }
         // A test run: whoever asked hears how it went, and nothing is kept.
         if let tester = w.test.copy() {
             let r = w.tried.copy()
@@ -12199,7 +12401,7 @@ impl Instance {
             }
             // Handed to another agent, the run goes in that agent's chat.
             let conversation = if choice.agent.len() > 0 { try i.agent_chat(w.user.copy(), run_agent, str_at(r.copy(), "name") ?? String()) } else { try i.routine_chat(w.user.copy(), r.copy()) }
-            let note = if steer.given { routines.steered_note(routines.gate_words(routines.gate_of(r.copy()) ?? routines.Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0 }), steer) } else { said }
+            let note = if steer.given { routines.steered_note(routines.gate_words(routines.gate_of(r.copy()) ?? routines.no_gate()), steer) } else { said }
             try i.start_routine(w.user, r, conversation, d.run, w.by, w.came, note, w.at, choice, w.posted)
             return
         }
@@ -12787,9 +12989,15 @@ impl Instance {
         let agent_id = str_at(agent.copy(), "id") ?? String()
         // A command that says whether anything is new before its agent wakes, and
         // a model and effort of its own, from those its agent's program offers.
-        let (gate_kept, gate_why) = routines.read_gate(at(m.copy(), "gate"))
+        let (gate_read, gate_why) = routines.read_gate(at(m.copy(), "gate"))
         if gate_why.len() > 0 { return Answer.Refused(String("bad_request"), gate_why) }
+        // A changed gate that says nothing of its secrets keeps the ones it had:
+        // the apps edit a gate's command and send no secrets.
+        let gate_given = at(args.copy(), "gate")
+        let gate_kept = if routines.says_no_secrets(gate_given.copy()) { routines.with_secrets(gate_read, at(at(old.copy(), "gate"), "secrets")) } else { gate_read }
         if script_only and gate_kept == Json.Null { return Answer.Refused(String("bad_request"), String("A routine that runs its script only needs its script: gate, with a command or a Calx script.")) }
+        // A gate in Calx is refused up front where loom has no Calx to run it.
+        if gate_given != Json.Null and try i.calx_missing(gate_kept.copy(), i.place(user.copy(), agent.copy()) != none) { return Answer.Refused(String("bad_request"), String(routines.NO_CALX)) }
         // What its gate may choose for a run: models and efforts its agent's
         // program offers, kept as their values, and agents, kept by id.
         let (may_given, may_why) = routines.read_may(at(m.copy(), "gate_may"))
@@ -19855,6 +20063,14 @@ impl Instance {
         // On the login the person picked, or the only one there is, which its
         // settings can still name themselves (server/logins.calx).
         if not boxed and not confined { settings = merge(try i.login_env(acp_agent.copy()), settings) }
+        // Loom's own `calx` on its PATH, where this computer has none (PLAN.md,
+        // "Calx for agents"); in a sandbox, loom's image has one.
+        if not boxed and not confined {
+            if let d = try i.calx_bin() {
+                let sep = if os() == "windows" { ";" } else { ":" }
+                settings = merge(Obj.new().s("PATH", "{d}{sep}{variable(String("PATH")) ?? String()}").done(), settings)
+            }
+        }
         var ender: Command? = none
         if let p = place.copy() {
             let b = i.boxes.copy() else {
@@ -20511,6 +20727,13 @@ impl Instance {
         if str_at(told.copy(), "secrets") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { SECRETS_TOLD_PRIVATE } else { SECRETS_TOLD })).done())
             told = merge(told, Obj.new().s("secrets", String("1")).done())
+        }
+        // That `calx` is in its shell, with nothing to install (PLAN.md, "Calx for
+        // agents"), once a session: not a routine's run, a session of its own each
+        // time, which would pay for it at every run.
+        if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "calx") == none {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(CALX_TOLD)).done())
+            told = merge(told, Obj.new().s("calx", String("1")).done())
         }
         // That each step's line is the agent's own (PLAN.md, "Steps in plain
         // words"), once a session: a session from before it was said is told too.
@@ -22245,7 +22468,8 @@ impl Instance {
         if name == "secret.use" {
             i.log(user.copy(), a.agent.copy(), "approval", "Denied: {a.title}", by.copy())
             try i.event(user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", false).b("always", false).s("by", by).done())
-            let refused = rule_refusal("person-said-no", String("Your person said no, so it didn't run."))
+            let for_gate = str_at(at(a.action.copy(), "args"), "tool") == some(String("schedule"))
+            let refused = rule_refusal("person-said-no", String(if for_gate { "Your person said no to its gate's secrets, so the routine wasn't made or changed." } else { "Your person said no, so it didn't run." }))
             i.answer_call(a.call.copy(), refused.copy())
             try i.tool_done(user, a.call, some(String("denied")), refused)
             return

@@ -19,6 +19,7 @@ import std.thread.{sleep}
 import shared.client
 import shared.obj.{Obj, at, bool_at, str_at}
 import server.browser
+import server.calx_kit
 
 pub const USER: str = "loom"
 pub const HOME: str = "/var/lib/loom"
@@ -384,6 +385,29 @@ fn browser_for_loom(steps: mut List<String>) {
     steps.push("the agents' browser lacks {left.join(", ")}: {how}")
 }
 
+/// Sets up what the Calx loom gives its agents needs here (PLAN.md, "Calx for
+/// agents"): the C library's files the programs it builds link with. Calx
+/// itself comes the first time an agent or a gate runs calx. Says what it did,
+/// or what's still missing, as a step; it doesn't stop the install.
+fn calx_for_loom(steps: mut List<String>) {
+    let gaps = calx_kit.missing()
+    if gaps.len() == 0 {
+        steps.push(if let found = calx_kit.on_path() { "the agents' Calx: {found}" } else { "the agents' Calx: loom's {calx_kit.VERSION}, fetched the first time an agent runs calx" })
+        return
+    }
+    if which(String("apt-get")) != none {
+        var args = words(["install", "-y", "--no-install-recommends"])
+        args.extend(gaps.copy())
+        if let err(e) = sh("apt-get", args) { steps.push("the agents' Calx lacks {gaps.join(", ")}, which didn't install: {e}") }
+    }
+    let left = calx_kit.missing()
+    if left.len() == 0 {
+        steps.push("installed what the agents' Calx needs: {gaps.join(", ")}")
+        return
+    }
+    steps.push("the agents' Calx lacks {left.join(", ")}: install it with the system's package manager, then run loom install again")
+}
+
 fn browser_install(plan: BrowserPlan) ! Error {
     _ = try sh("apt-get", words(["update"]))
     if plan.chrome {
@@ -475,6 +499,8 @@ pub fn install(plan: Plan) -> Done ! Error {
 
     // The agents' browser, before the service starts and looks for it.
     browser_for_loom(mut steps)
+    // What the agents' Calx needs to build a script.
+    calx_for_loom(mut steps)
 
     // The service.
     let existing = if fs.exists(String(UNIT)) { try fs.read_text(String(UNIT)) ?? String() } else { String() }
