@@ -79,6 +79,16 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             let name = i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil
             messages["c_1", default: []] += Sample.weftTurns(name)
         }
+        // `-many` lists seven agents, as a person with that many has them (SampleList.swift).
+        if args.contains("-many") { Sample.many(agents: &agents, conversations: &conversations, messages: &messages, groups: &groups) }
+        // `-empty` has no agents yet, for the list's empty state.
+        if args.contains("-empty") {
+            agents = []
+            conversations = []
+            groups = []
+            runs = []
+            approvals = []
+        }
         queue.async { [self] in
             if self.signedIn {
                 connect()
@@ -728,7 +738,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         var items: [JSON] = []
         switch what {
         case "agents": items = agents
-        case "conversations": items = conversations
+        case "conversations": items = conversations.map { Sample.withNewest($0, messages[$0["id"].text] ?? []) }
         case "runs": items = runs
         case "tools": items = tools
         case "approvals": items = approvals

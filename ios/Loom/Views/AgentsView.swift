@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The agents and group chats, as the desktop's sidebar lists them (PLAN.md, "The
-/// sidebar"): the pinned agents as tiles, who's waiting on the person, then one list of
+/// sidebar"): the pinned agents as cards, who's waiting on the person, then one list of
 /// agents and group chats in the person's order with the folders in it, which a long
 /// press and a drag rearranges, and the hidden agents.
 struct AgentsView: View {
@@ -17,7 +17,7 @@ struct AgentsView: View {
     /// The agent Make secluded asks about, saying what it loses, in the system's dialog.
     @State private var makingPrivate: Agent?
 
-    private static let insets = EdgeInsets(top: 0, leading: Tokens.PhoneSpace.gutter, bottom: 0, trailing: Tokens.Space.l)
+    private static let insets = EdgeInsets(top: 0, leading: Tokens.PhoneSpace.gutter, bottom: 0, trailing: Tokens.PhoneSpace.gutter)
 
     var body: some View {
         let model = session.model
@@ -28,13 +28,16 @@ struct AgentsView: View {
         NavigationStack(path: $path) {
             List {
                 if !pinned.isEmpty {
-                    tiles(pinned)
+                    pinRow(pinned)
                 }
                 if !waiting.isEmpty {
                     Section {
-                        ForEach(waiting) { agentLink($0) }
-                    } header: {
                         GroupHead(title: "Waiting on you")
+                            .padding(.top, pinned.isEmpty ? 0 : Tokens.Space.s)
+                            .listRowBackground(P.bg)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(Self.insets)
+                        ForEach(waiting) { agentLink($0) }
                     }
                 }
                 Section {
@@ -54,7 +57,6 @@ struct AgentsView: View {
                                 }
                             }
                         }
-                    newRow
                 }
                 if !hidden.isEmpty {
                     Section {
@@ -93,16 +95,22 @@ struct AgentsView: View {
             }
 
             .listStyle(.plain)
+            .environment(\.defaultMinListHeaderHeight, 0)
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
             .background(P.bg)
             .overlay {
                 if model.agents.isEmpty && model.synced {
-                    VStack(spacing: Tokens.Space.s) {
-                        Text("No agents yet").font(Fonts.ui(Tokens.PhoneSize.body, .medium)).foregroundStyle(P.ink)
-                        Text("Make one in loom on your computer")
-                            .font(Fonts.small).foregroundStyle(P.ink3).multilineTextAlignment(.center)
+                    ContentUnavailableView {
+                        VStack(spacing: Tokens.Space.m) {
+                            ThreadView(mood: .idle, color: P.ink3)
+                                .frame(width: 64, height: 22)
+                            Text("No agents yet").font(Fonts.ui(Tokens.PhoneSize.body + 2, .semibold)).foregroundStyle(P.ink)
+                        }
+                    } description: {
+                        Text("Make one in loom on your computer.")
+                            .font(Fonts.small).foregroundStyle(P.ink3)
                     }
-                    .padding(Tokens.Space.xxl)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -115,13 +123,17 @@ struct AgentsView: View {
             }
             .navigationTitle("Agents")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Settings", systemImage: "gearshape") {
                         settings = true
-                    } label: {
-                        Image(systemName: "gearshape")
                     }
-                    .accessibilityLabel("Settings")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        newItems
+                    } label: {
+                        Label("New", systemImage: "square.and.pencil")
+                    }
                 }
             }
             .navigationDestination(for: String.self) { id in
@@ -166,35 +178,49 @@ struct AgentsView: View {
         (sections.first { $0.part == part }?.agents ?? []).compactMap { model.agent($0) }
     }
 
-    /// The pinned agents as tiles, four to a row, each row centred. A tap opens its chat,
-    /// a long press has its menu, and a long press and a drag moves it among the tiles.
-    private func tiles(_ agents: [Agent]) -> some View {
+    /// The pinned agents as cards in one row over the list, from its start: two across,
+    /// or with three or more, two and a half, scrolling sideways card by card. A tap opens
+    /// its chat, a long press has its menu, and a long press and a drag moves it among the
+    /// pins.
+    private func pinRow(_ agents: [Agent]) -> some View {
         let model = session.model
-        return CentredRows(columns: 4, spacing: Tokens.Space.s) {
-            ForEach(agents) { agent in
-                Button {
-                    path = [agent.id]
-                } label: {
-                    AgentTile(agent: agent)
-                }
-                .buttonStyle(.plain)
-                .contextMenu { agentMenu(agent) }
-                .draggable(agent.id) {
-                    AgentTile(agent: agent).frame(width: 80)
-                }
-                .dropDestination(for: String.self) { ids, _ in
-                    guard let id = ids.first else { return false }
-                    let sent = model.drop(id, model.onto(id, agent.id))
-                    for c in sent { session.send(c) }
-                    return !sent.isEmpty
+        let more = agents.count > 2
+        return ScrollView(.horizontal) {
+            HStack(spacing: Self.pinGap) {
+                ForEach(agents) { agent in
+                    Button {
+                        path = [agent.id]
+                    } label: {
+                        PinCard(agent: agent)
+                    }
+                    .buttonStyle(.plain)
+                    .containerRelativeFrame(.horizontal, count: more ? 5 : 2, span: more ? 2 : 1, spacing: Self.pinGap)
+                    .contextMenu { agentMenu(agent) }
+                    .draggable(agent.id) {
+                        PinCard(agent: agent).frame(width: 170)
+                    }
+                    .dropDestination(for: String.self) { ids, _ in
+                        guard let id = ids.first else { return false }
+                        let sent = model.drop(id, model.onto(id, agent.id))
+                        for c in sent { session.send(c) }
+                        return !sent.isEmpty
+                    }
                 }
             }
+            .scrollTargetLayout()
         }
-        .padding(.vertical, Tokens.Space.m)
+        .contentMargins(.horizontal, Tokens.PhoneSpace.gutter, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .padding(.top, Tokens.Space.xs)
+        .padding(.bottom, Tokens.Space.s)
         .listRowBackground(P.bg)
-        .listRowSeparatorTint(P.line)
-        .listRowInsets(EdgeInsets(top: 0, leading: Tokens.PhoneSpace.gutter, bottom: 0, trailing: Tokens.PhoneSpace.gutter))
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets())
     }
+
+    private static let pinGap: CGFloat = 10
 
     /// A row of the list: an agent, a group chat, or a folder's name.
     @ViewBuilder
@@ -210,34 +236,36 @@ struct AgentsView: View {
         }
     }
 
-    /// An agent's row, which opens its chat, with a long press for its folder and
-    /// whether it's hidden.
-    private func agentLink(_ agent: Agent) -> some View {
-        NavigationLink(value: agent.id) {
-            AgentRow(agent: agent)
+    /// A row that opens `value`'s chat as a navigation link does, lit while it's pressed,
+    /// without the link's chevron.
+    private func link<Row: View>(_ value: String, @ViewBuilder _ row: () -> Row) -> some View {
+        ZStack {
+            NavigationLink(value: value) { EmptyView() }.opacity(0).accessibilityHidden(true)
+            row()
         }
         .listRowBackground(P.bg)
         .listRowSeparatorTint(P.line)
         .listRowInsets(Self.insets)
-        .contextMenu { agentMenu(agent) }
+    }
+
+    /// An agent's row, which opens its chat, with a long press for its folder and
+    /// whether it's hidden.
+    private func agentLink(_ agent: Agent) -> some View {
+        link(agent.id) { AgentRow(agent: agent) }
+            .contextMenu { agentMenu(agent) }
     }
 
     /// A group chat's row, which opens it, with a long press for its folder, and to delete
     /// it.
     private func roomLink(_ room: Room) -> some View {
         let model = session.model
-        return NavigationLink(value: "room:" + room.id) {
-            RoomRow(room: room)
-        }
-        .listRowBackground(P.bg)
-        .listRowSeparatorTint(P.line)
-        .listRowInsets(Self.insets)
-        .contextMenu {
-            folderMenu(room.id)
-            Button("Delete group chat", systemImage: "trash", role: .destructive) {
-                session.send(model.deleteRoom(room.id))
+        return link("room:" + room.id) { RoomRow(room: room) }
+            .contextMenu {
+                folderMenu(room.id)
+                Button("Delete group chat", systemImage: "trash", role: .destructive) {
+                    session.send(model.deleteRoom(room.id))
+                }
             }
-        }
     }
 
     /// A folder's name in the list, which a tap opens and shuts, and a long press renames
@@ -270,28 +298,6 @@ struct AgentsView: View {
                 session.send(model.deleteFolder(id))
             }
         }
-    }
-
-    /// The list's last row: what can be made from here.
-    private var newRow: some View {
-        Menu {
-            newItems
-        } label: {
-            HStack(spacing: Tokens.Space.m + 2) {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 26, height: 22)
-                Text("New").font(Fonts.ui(Tokens.PhoneSize.body))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(P.ink3)
-            .padding(.vertical, Tokens.Space.m)
-            .contentShape(Rectangle())
-        }
-        .listRowBackground(P.bg)
-        .listRowSeparator(.hidden)
-        .listRowInsets(Self.insets)
-        .moveDisabled(true)
     }
 
     @ViewBuilder
@@ -378,82 +384,6 @@ private struct Naming {
     var name: String
 }
 
-/// Square tiles, `columns` to a row at the size that fills one, each row centred, so a
-/// row of fewer has them in the middle.
-private struct CentredRows: Layout {
-    var columns: Int
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions().width
-        let rows = (subviews.count + columns - 1) / columns
-        let height = rows == 0 ? 0 : CGFloat(rows) * side(width) + CGFloat(rows - 1) * spacing
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let s = side(bounds.width)
-        for (i, v) in subviews.enumerated() {
-            let row = i / columns
-            let inRow = CGFloat(min(columns, subviews.count - row * columns))
-            let left = (bounds.width - inRow * s - (inRow - 1) * spacing) / 2
-            let x = bounds.minX + left + CGFloat(i % columns) * (s + spacing)
-            let y = bounds.minY + CGFloat(row) * (s + spacing)
-            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: s, height: s))
-        }
-    }
-
-    private func side(_ width: CGFloat) -> CGFloat {
-        max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-    }
-}
-
-/// A pinned agent's tile: its thread drawn large in its shape, moving as the agent works,
-/// and its name under it.
-private struct AgentTile: View {
-    @Environment(Session.self) private var session
-    var agent: Agent
-
-    var body: some View {
-        let model = session.model
-        let mood = model.mood(agent.id)
-        RoundedRectangle(cornerRadius: Tokens.Radius.card)
-            .fill(P.raised)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                VStack(spacing: Tokens.Space.xs) {
-                    Group {
-                        if let outline = agent.outline {
-                            ShapeView(points: outline, mood: mood, color: P.thread(agent.color), snapped: model.finished[agent.id])
-                        } else {
-                            ThreadView(mood: mood, color: P.thread(agent.color), snapped: model.finished[agent.id])
-                                .frame(height: 22)
-                        }
-                    }
-                    .frame(width: 48, height: 32)
-                    HStack(spacing: Tokens.Space.xs) {
-                        Text(agent.name)
-                            .font(Fonts.ui(Tokens.PhoneSize.caption, .medium))
-                            .foregroundStyle(P.ink)
-                            .lineLimit(1)
-                        if agent.isPrivate { LockMark() }
-                    }
-                }
-                .padding(.horizontal, Tokens.Space.xs)
-            }
-            // A reply not read: the desktop tile's ink dot in its corner.
-            .overlay(alignment: .topTrailing) {
-                if model.unread(agent: agent.id) {
-                    UnreadDot().padding(Tokens.Space.s)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.card))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(agent.name)
-            .accessibilityValue(model.preview(agent))
-    }
-}
-
 /// A group's head in the agent list: its name, small and quiet, with a chevron when it
 /// opens and shuts.
 private struct GroupHead: View {
@@ -533,74 +463,6 @@ private struct Warmup: View {
             try? await Task.sleep(for: .milliseconds(500))
             drawing = nil
         }
-    }
-}
-
-struct AgentRow: View {
-    @Environment(Session.self) private var session
-    var agent: Agent
-
-    var body: some View {
-        let model = session.model
-        let mood = model.mood(agent.id)
-        HStack(spacing: Tokens.Space.m + 2) {
-            Group {
-                if let outline = agent.outline {
-                    ShapeView(points: outline, mood: mood, color: P.thread(agent.color), snapped: model.finished[agent.id])
-                } else {
-                    ThreadView(mood: mood, color: P.thread(agent.color), snapped: model.finished[agent.id])
-                        .frame(height: 14)
-                }
-            }
-            .frame(width: 26, height: 22)
-            let unread = model.unread(agent: agent.id)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: Tokens.Space.s) {
-                    Text(agent.name)
-                        .font(Fonts.ui(Tokens.PhoneSize.body, unread ? .semibold : .medium))
-                        .foregroundStyle(P.ink)
-                    if agent.isPrivate { LockMark() }
-                }
-                Text(model.preview(agent))
-                    .font(Fonts.small)
-                    .foregroundStyle(mood == .failed ? P.bad : unread ? P.ink : P.ink3)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            // Waiting on the person: a warm dot, with what it asks under its name. Else a
-            // reply not read: an ink dot, or for one in another agent's thread with it, a
-            // dot in the asker's colour (PLAN.md, "The sidebar").
-            if mood == .waiting {
-                Circle().fill(P.warn).frame(width: 6, height: 6)
-            } else if unread {
-                UnreadDot()
-            } else if let asker = model.askUnread(agent.id) {
-                UnreadDot(color: model.agent(asker).map { P.thread($0.color) } ?? P.ink)
-            }
-        }
-        .padding(.vertical, Tokens.Space.m + 2)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A secluded agent's lock, small and quiet after its name (PLAN.md, "Secluded agents").
-struct LockMark: View {
-    var body: some View {
-        Image(systemName: "lock")
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(P.ink3)
-            .accessibilityLabel("Secluded")
-    }
-}
-
-/// The dot on an agent, a group chat or a thread with a reply the person hasn't read: ink,
-/// or the asker's colour for another agent's thread.
-struct UnreadDot: View {
-    var color: Color = P.ink
-
-    var body: some View {
-        Circle().fill(color).frame(width: 6, height: 6)
-            .accessibilityLabel("Unread")
     }
 }
 
