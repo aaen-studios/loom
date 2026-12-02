@@ -638,7 +638,7 @@ fn a_views_page_has_the_pictures_it_draws() {
     let sha = String("ab").repeat(32)
     let canvas = #"<canvas class="w-10 h-10" viewBox="0 0 40 40" draw={[{"op": "image", "file": "loom:file/"#
     let source = "<view><img src=\"loom:file/{sha}\" alt=\"Mine\" /><img src=\"https://example.org/a.jpg\" alt=\"Away\" />{canvas}{String("cd").repeat(32)}\", \"x\": 0, \"y\": 0, \"w\": 40, \"h\": 40\}]\} /></view>"
-    let m = made(Obj.new().s("source", source).done(), String("v"), 0)
+    let m = made(Obj.new().s("source", source).done(), String("v"), 0, Json.Null)
     assert(m.problems.len() == 0, "{m.problems}")
     let found = picture_files(m.view.copy())
     assert(found.len() == 2 and found[0] == sha and found[1] == String("cd").repeat(32), "{found}")
