@@ -19472,6 +19472,9 @@ impl Instance {
             i.shop_reply(ask, Answer.Value(Obj.new().s("state", String("declined")).done()), String())
             return
         }
+        // Edit… on the card: the person's own changes, as shop.prepare takes them.
+        var edited = false
+        if let Json.Object(_) = at(ask.args.copy(), "package") { edited = true }
         var a = ask
         let w = a.waiter.copy()
         // The device hears at once; the card follows what happens.
@@ -19482,17 +19485,33 @@ impl Instance {
             try i.shop_install(a, str_at(card.copy(), "name") ?? String(), str_at(card, "version") ?? String())
         } else {
             let author = try i.store.shop_author(user.copy()) ?? String()
-            let pkg = at(card, "package")
+            let pkg = if edited { at(a.args.copy(), "package") } else { at(card, "package") }
             let fields = Obj.new().s("name", str_at(pkg.copy(), "name") ?? String()).s("version", str_at(pkg.copy(), "version") ?? String()).s("license", str_at(pkg.copy(), "license") ?? String()).s("description", str_at(pkg.copy(), "description") ?? String()).j("categories", at(pkg.copy(), "categories")).j("examples", at(pkg.copy(), "examples")).done()
             let p = match shop.made(author, try i.store.weft_components(user.copy()), shop.words(at(pkg, "components")), shop.fields_of(fields.copy())) {
                 ok(p) => p,
                 err(e) => {
-                    try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("failed")).s("said", "{e}").done())
+                    // An edit that can't be published leaves the card asking.
+                    if not edited { try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("failed")).s("said", "{e}").done()) }
                     if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), "{e}")) }
                     return
                 },
             }
-            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("publishing")).done())
+            var publishing = Obj.new().s("state", String("publishing")).done()
+            if edited {
+                let problems = try i.shop_problems(user.copy(), p.copy())
+                if problems.len() > 0 {
+                    if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), problems.join(" "))) }
+                    return
+                }
+                // The card shows what's published, as edited.
+                let sum = try i.shop_prepared(user.copy(), p.copy(), problems)
+                var previews = List<Json>()
+                for e in catalog.list(at(sum.copy(), "examples")) {
+                    if previews.len() < 2 { previews.push(e.copy()) }
+                }
+                publishing = merge(publishing, Obj.new().j("package", sum).j("previews", Json.Array(previews)).done())
+            }
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), publishing)
             i.log(user.copy(), String(), "approval", "Published {p.manifest.name} {p.manifest.version} to the shop", device)
             try i.shop_publish(a, p)
         }

@@ -118,6 +118,15 @@ fn say(app: mut Session, conversation: String, cid: String, text: String) -> Jso
     return try reply_in(mut app, conversation)
 }
 
+// The newest message in `conversation`, as the instance keeps it now.
+fn newest(app: mut Session, conversation: String, id: str) -> Json ! Error {
+    let r = try app.cmd(id, "messages.list", Obj.new().s("conversation", conversation).i("limit", 1).done())
+    if let Json.Array(ms) = at(value_of(r), "messages") {
+        if ms.len() > 0 { return ms[ms.len() - 1].copy() }
+    }
+    return Json.Null
+}
+
 // The card of `kind` in a kept reply.
 fn card_of(message: Json, kind: str) -> Json {
     if let Json.Array(blocks) = at(message, "blocks") {
@@ -200,6 +209,22 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
         n += 1
     }
     try check(at(value_of(pressed), "ok") == Json.Bool(true) and live, "Publish on the card publishes it, live at once now ada has one approved")
+
+    // --- Edit… on a card ---
+    let again = try say(mut app, chat.copy(), String("m_3"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.2.0","description":"A budget card"}"#)
+    let second = card_of(again.copy(), "shop_publish")
+    let bad = try app.cmd("q_10", "shop.publish_answer", Obj.new().s("message", str_at(again.copy(), "id") ?? String()).s("card", str_at(second.copy(), "id") ?? String()).s("answer", String("publish")).j("package", Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("Budget Cards!")).s("version", String("1.2.1")).s("description", String("A budget card")).done()).done())
+    try check(code_of(bad) == "bad_request" and str_at(card_of(try newest(mut app, chat.copy(), "q_12"), "shop_publish"), "state") == some(String("asking")), "an edit that can't be published is refused, and the card still asks")
+    let edited = try app.cmd("q_11", "shop.publish_answer", Obj.new().s("message", str_at(again.copy(), "id") ?? String()).s("card", str_at(second, "id") ?? String()).s("answer", String("publish")).j("package", Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("budget-cards")).s("version", String("1.2.1")).s("description", String("A month's budget, at a glance")).done()).done())
+    live = false
+    n = 0
+    while n < 60 and not live {
+        live = try live_version(base.copy(), "ada/budget-cards") == "1.2.1"
+        if not live { unsafe { sleep(1000000000) } }
+        n += 1
+    }
+    let shown = at(card_of(try newest(mut app, chat.copy(), "q_13"), "shop_publish"), "package")
+    try check(at(value_of(edited), "ok") == Json.Bool(true) and live and str_at(shown, "version") == some(String("1.2.1")), "Edit… publishes the person's changes, and the card shows them")
 
     // --- loom shop publish ---
     let tok = str_at(value_of(try app.cmd("q_9", "scripts.on", Obj.new().done())), "token") ?? String()
