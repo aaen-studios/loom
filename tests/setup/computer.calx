@@ -2,13 +2,16 @@ module tests.setup.computer
 
 // An agent's computer, for real (PLAN.md, "Agent computers"): on the runtime
 // that's here, Podman or Docker, server/computer.calx makes a computer from the
-// image (built here the first time, a few minutes), and drives it as an agent
-// would: a picture of the screen, a command, LibreOffice Writer started, words
-// typed into it and the document saved with its keys into the agent's folder,
-// which is checked from outside. Its network reaches the internet but none of
-// the server's own addresses or networks, made and started again (server/
-// fence.calx). Then it's paused, woken, stopped, woken again, and removed with
-// its disk.
+// image of the system LOOM_TEST_SYSTEM names (debian, ubuntu or fedora; Debian's
+// if it's left out), built here the first time, a few minutes, with the options
+// loom makes every computer with (computer.run_args), and drives it as an agent
+// would: a picture of the screen, a command, Firefox on heavy pages (LOO-577),
+// LibreOffice Writer started, words typed into it and the document saved with its
+// keys into the agent's folder, which is checked from outside, then a document
+// opened, the terminal and the file manager. Its network reaches the internet but
+// none of the server's own addresses or networks, made and started again
+// (server/fence.calx). Then it's paused, woken, stopped, woken again, and removed
+// with its disk.
 //
 //     calx tests/setup/computer.calx [OUT]
 //
@@ -17,14 +20,16 @@ module tests.setup.computer
 import std.bytes
 import std.env
 import std.fs
+import std.io.{flush}
 import std.json.{Json}
 import std.net.{Net}
 
 import shared.obj.{Obj, at, str_at}
 import server.computer
 import server.systems
+import server.systems.{System}
 import server.store.{now}
-import server.computer.{Back, BackTo, In, Op, Spec}
+import server.computer.{Back, BackTo, In, Op, Runtime, Spec}
 import tests.kit.{Fenced, check, fenced}
 
 // How long a call may take: the first builds the image.
@@ -61,15 +66,35 @@ impl Rig {
                     }
                     let said = text_in(result.copy())
                     println("      {name}: {if said.len() > 300 { said[..300].copy() } else { said }}")
+                    // Each line as it comes, so CI shows where a slow step is.
+                    flush()
                     return result
                 },
-                some(Back.Note(_, note)) => println("      {note}"),
-                some(Back.State(_, state)) => println("      now {state}"),
+                some(Back.Note(_, note)) => {
+                    println("      {note}")
+                    flush()
+                },
+                some(Back.State(_, state)) => {
+                    println("      now {state}")
+                    flush()
+                },
                 some(_) => {},
                 none => {},
             }
             if computer_now() > until { fail "{name} took longer than {wait_ms / 1000} s" }
         }
+    }
+
+    // Runs `command` in the computer's shell, waiting up to `secs`, and gives what it printed.
+    fn sh(self: mut Rig, command: String, secs: i64) -> String ! Error {
+        let ran = try self.call("run", Obj.new().s("command", command).i("timeout", secs).done(), (secs + 60) * 1000)
+        return text_in(ran)
+    }
+
+    // Starts `command` in the computer, on its own.
+    fn start(self: mut Rig, command: String) ! Error {
+        let started = try self.call("run", Obj.new().s("command", command).b("background", true).done(), CALL_MS)
+        if failed(started.copy()) { fail "failed: {command} didn't start: {text_in(started)}" }
     }
 
     // Waits for the computer to say it's `state`.
@@ -102,6 +127,13 @@ fn failed(result: Json) -> bool {
     return "{result}".contains("\"isError\":true")
 }
 
+// As tests.kit's check, with what was found in what it says.
+fn check_said(passed: bool, what: String) ! Error {
+    if not passed { fail "failed: {what}" }
+    println("ok    {what}")
+    flush()
+}
+
 fn main() ! Error {
     let args = env.args()
     let out = if args.len() > 0 { try fs.absolute(args[0].copy()) } else { String() }
@@ -123,7 +155,8 @@ fn main() ! Error {
         println("skipped: {found.why}")
         return
     }
-    println("ok    runtime: {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}{if rt.host.len() > 0 { ", {rt.host}" } else { "" }}")
+    let system = systems.system(env.variable(String("LOOM_TEST_SYSTEM")))
+    println("ok    runtime: {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}{if rt.host.len() > 0 { ", {rt.host}" } else { "" }}, system: {system.name}")
     // What its fence keeps it from, set up before it's made.
     let f = try fenced()
     var kept = if rt.host == "wsl" { computer.keep_distro(computer.distro()) } else { none }
@@ -132,7 +165,7 @@ fn main() ! Error {
     let user = "t{computer_now() % 100000}"
     // Docker's `agent` takes the instance's own user id, so it can write the folder.
     let uid = if let id = env.user_id() { "{id}" } else { String("1000") }
-    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: uid.copy(), data: data.copy() }
+    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system.copy(), uid: uid.copy(), data: data.copy() }
     let net = try Net.new()
     let back = Receiver<Back>()
     let (to, thread) = computer.start(1, "{user}/a_test", rt.copy(), spec, List<Thread>(), BackTo { to: back.sender(), waker: try net.waker() })
@@ -144,8 +177,10 @@ fn main() ! Error {
     println("      {text_in(ran.copy())}")
     try check(text_in(ran.copy()).contains("hello from agent in /home/agent") and text_in(ran.copy()).contains("exit code 0"), "a command runs as agent in its home")
     try fence_holds(mut rig, f, "made")
-    let started = try rig.call("run", Obj.new().s("command", String("libreoffice --writer --norestore")).b("background", true).done(), CALL_MS)
-    try check(not failed(started.copy()), "LibreOffice starts in the background")
+    try browser_holds(mut rig)
+    if system.id == "debian" { try chromium_holds(mut rig) }
+    try crash_watch_holds(mut rig)
+    try rig.start(String("libreoffice --writer --norestore"))
     // Writer's window, once it's up.
     var up = false
     var n = 0
@@ -179,6 +214,7 @@ fn main() ! Error {
     // Every word typed is in it, the first ones too, which a fresh LibreOffice lost (LOO-515).
     let words = try rig.call("run", Obj.new().s("command", String("unzip -p ~/loom/agent-note.odt content.xml | grep -o 'Written by an agent on its own computer.'")).done(), CALL_MS)
     try check(text_in(words).contains("Written by an agent on its own computer."), "with every word typed, the first ones too")
+    try apps_open(mut rig)
     let read = try rig.call("read_file", Obj.new().s("path", String("loom/agent-note.odt")).b("base64", true).done(), CALL_MS)
     try check(text_in(read).starts_with("UEsDB"), "computer_read_file reads it back, a zip as an .odt is")
     let wrote = try rig.call("write_file", Obj.new().s("path", String("notes/hi.txt")).s("content", String("hi")).done(), CALL_MS)
@@ -196,15 +232,57 @@ fn main() ! Error {
     try rig.until_state("stopped")
     thread.join()
     let back2 = Receiver<Back>()
-    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: uid.copy(), data: data.copy() }
+    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system.copy(), uid: uid.copy(), data: data.copy() }
     let (to2, thread2) = computer.start(2, "{user}/a_test", rt.copy(), spec2, List<Thread>(), BackTo { to: back2.sender(), waker: try net.waker() })
     var rig2 = Rig { to: to2, back: back2, out: rig.out.copy(), shots: rig.shots, next: 100 }
     let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)
     try check(text_in(again.copy()).contains("had stopped") and text_in(again.copy()).contains("hi") and text_in(again.copy()).contains("agent-note.odt"), "a stopped computer starts again with its disk as it was")
     try fence_holds(mut rig2, f, "started again")
-    rig2.to.send(In.Remove)
-    try rig2.until_state("removed")
+    // The crash watch turned Firefox's user namespaces off for good: its start
+    // gives the desktop that too, and Firefox holds with them off.
+    let session = try rig2.sh(String("tr '\\0' '\\n' < /proc/$(pgrep -o -u agent -x xfce4-session)/environ | grep MOZ_ASSUME_USER_NS"), 60)
+    try check_said(session.starts_with("MOZ_ASSUME_USER_NS=0"), "started again, its desktop has Firefox's user namespaces off, as the crash watch left them: {session}")
+    try browser_holds(mut rig2)
+    // A crash report left from before, which the next start clears.
+    _ = try rig2.sh(String("d=\"$HOME/.config/mozilla/firefox/Crash Reports/pending\"; mkdir -p \"$d\" && head -c 512 /dev/urandom > \"$d/left-from-before.dmp\""), 60)
+    rig2.to.send(In.Stop)
+    try rig2.until_state("stopped")
     thread2.join()
+    let box = computer.box_name(user.copy(), String("a_test"))
+    let image = computer.images_for(String("0.0.0-test"), system.id.copy())[0].copy()
+
+    // Made by a loom before SYS_CHROOT, with neither it nor the options label
+    // (LOO-577): made again from its image as it wakes, its home kept.
+    try make_as(rt.copy(), box.copy(), user.copy(), image.copy(), folder.copy(), uid.copy(), true)
+    let back_for3 = Receiver<Back>()
+    let (to3, thread3) = computer.start(3, "{user}/a_test", rt.copy(), spec_of(user.copy(), system.copy(), folder.copy(), uid.copy(), data.copy()), List<Thread>(), BackTo { to: back_for3.sender(), waker: try net.waker() })
+    var rig3 = Rig { to: to3, back: back_for3, out: rig2.out.copy(), shots: rig2.shots, next: 300 }
+    let remade = try rig3.sh(String("cat ~/notes/hi.txt; echo; ls ~/loom; echo \"reports: $(ls \"$HOME/.config/mozilla/firefox/Crash Reports/pending\" 2>/dev/null | wc -l)\"; test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
+    try check_said(remade.contains("made again from loom's image") and remade.contains("hi\n") and remade.contains("agent-note.odt"), "one made by an older loom is made again as it wakes, with its home as it was:\n{remade}")
+    try check_said(remade.contains("reports: 0") and remade.contains("namespaces on"), "with the crash reports from before cleared, and Firefox's sandbox whole again:\n{remade}")
+    // SYS_CHROOT is bit 18 of the computer's bounding set. Podman's inspect
+    // leaves out of CapAdd what's among its own defaults, SYS_CHROOT too, so the
+    // computer's own set is read.
+    let chroot = try rig3.sh(String("b=$(awk '/^CapBnd/ \{print $2\}' /proc/self/status); [ $(( 0x$b >> 18 & 1 )) = 1 ] && echo 'chroot: yes' || echo \"chroot: no ($b)\""), 60)
+    let label = try rt.command().args([String("container"), String("inspect"), String("--format"), String(#"{{index .Config.Labels "loom.computer.options"}}"#), box.copy()]).output()
+    try check_said(chroot.contains("chroot: yes") and label.text().contains(computer.options_tag(rt.kind.copy(), rt.oci.copy(), rt.host.copy())), "made with SYS_CHROOT and labelled with its options: {chroot.trim()} {label.text().trim()}")
+    rig3.to.send(In.Stop)
+    try rig3.until_state("stopped")
+    thread3.join()
+
+    // Where the runtime won't let Firefox chroot though it can make a user
+    // namespace, as without SYS_CHROOT on Podman: the start turns Firefox's user
+    // namespaces off, and Firefox holds.
+    try make_as(rt.copy(), box.copy(), user.copy(), image.copy(), folder.copy(), uid.copy(), false)
+    let back_for4 = Receiver<Back>()
+    let (to4, thread4) = computer.start(4, "{user}/a_test", rt.copy(), spec_of(user.copy(), system.copy(), folder.copy(), uid.copy(), data.copy()), List<Thread>(), BackTo { to: back_for4.sender(), waker: try net.waker() })
+    var rig4 = Rig { to: to4, back: back_for4, out: rig3.out.copy(), shots: rig3.shots, next: 400 }
+    let without = try rig4.sh(String("test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
+    try check_said(without.contains("had stopped") and without.contains(if rt.kind == "podman" { "namespaces off" } else { "namespaces on" }), "without SYS_CHROOT, its start turns Firefox's user namespaces off where it could make them ({rt.kind}):\n{without}")
+    try browser_holds(mut rig4)
+    rig4.to.send(In.Remove)
+    try rig4.until_state("removed")
+    thread4.join()
     let inspected = try rt.command().args([String("volume"), String("inspect"), computer.box_name(user.copy(), String("a_test"))]).output()
     try check(not inspected.status.success(), "removing it removes its disk")
     if let c = kept.take() {
@@ -215,6 +293,55 @@ fn main() ! Error {
     try fs.remove_dir_all(data)
     f.end()
     println("all passed")
+}
+
+// The test's computer, for `user`'s agent a_test, on `system`.
+fn spec_of(user: own String, system: own System, folder: own String, uid: own String, data: own String) -> Spec {
+    return Spec { user: user, agent: String("a_test"), folder: folder, images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system, uid: uid, data: data }
+}
+
+// Makes the stopped computer `box` again from `image`, as computer.run_args would,
+// but without SYS_CHROOT, as a loom before LOO-577 made it, or a runtime that
+// won't let Firefox's sandbox chroot would; and with `older`, without the label
+// of the options it was made with either. It's made, not started.
+fn make_as(rt: Runtime, box: String, user: String, image: String, folder: String, uid: String, older: bool) ! Error {
+    _ = try rt.command().args([String("rm"), String("-f"), box.copy()]).output()
+    let args = computer.run_args(rt.kind.copy(), rt.oci.copy(), box.copy(), user, String("a_test"), image, folder, uid, rt.host.copy())
+    var out: List<String> = [String("create")]
+    var k: usize = if args[0] == "run" { 2 } else { 1 }
+    while k < args.len() {
+        let next = if k + 1 < args.len() { args[k + 1].copy() } else { String() }
+        if args[k] == "--cap-add" and next == "SYS_CHROOT" {
+            k += 2
+        } else if older and args[k] == "--label" and next.starts_with("loom.computer.options=") {
+            k += 2
+        } else {
+            out.push(args[k].copy())
+            k += 1
+        }
+    }
+    let made = try rt.command().args(out).output()
+    if not made.status.success() { fail "failed: making {box} as an older loom would: {made.error_text()}" }
+}
+
+// The crash watch (LOO-577): crash reports that come while Firefox runs are told
+// to the agent in its next call, and Firefox is started again with its sandbox's
+// user namespaces off, which every start of the computer keeps from then on.
+fn crash_watch_holds(rig: mut Rig) ! Error {
+    let whole = try rig.sh(String("test -e /etc/profile.d/loom-browser.sh && echo 'namespaces off' || echo 'namespaces on'"), 60)
+    try check_said(whole.contains("namespaces on"), "Firefox's sandbox is whole, its user namespaces on: {whole}")
+    try rig.start("b=$(command -v firefox || command -v firefox-esr); exec \"$b\" file://{PAGES}/heavy.html > {FIREFOX_LOG} 2>&1")
+    let (up, up_said) = try window_shows(mut rig, "firefox", [String("Heavy page 5")], 120)
+    try check_said(up, "Firefox runs again: {up_said}")
+    // Two crash reports, as Firefox leaves them, then a while for the watch.
+    _ = try rig.sh(String("d=\"$HOME/.config/mozilla/firefox/Crash Reports/pending\"; mkdir -p \"$d\" && for i in 1 2; do head -c 512 /dev/urandom > \"$d/loom-test-$i.dmp\"; done; sleep 11"), 60)
+    let told = try rig.sh(String("echo looked"), 60)
+    try check_said(told.contains("Firefox crashed in your computer since your last call (2 of its processes)") and told.contains("started Firefox again"), "the agent's next call says Firefox crashed, and that loom started it again with part of its sandbox off:\n{told}")
+    let firefox_env = try rig.sh(String("cat /etc/profile.d/loom-browser.sh; p=; for i in $(seq 1 30); do p=$(pgrep -o -u agent -x 'firefox|firefox-esr|firefox-bin') && break; sleep 1; done; tr '\\0' '\\n' < /proc/$p/environ | grep MOZ_ASSUME_USER_NS"), 90)
+    try check_said(firefox_env.starts_with("export MOZ_ASSUME_USER_NS=0\n") and firefox_env.contains("\nMOZ_ASSUME_USER_NS=0\n"), "every login shell has its user namespaces off, and Firefox, started again, runs so:\n{firefox_env}")
+    let (back_up, back_said) = try window_shows(mut rig, "firefox", List<String>(), 90)
+    try check_said(back_up, "and its window is back: {back_said}")
+    _ = try rig.sh(String("rm -f \"$HOME/.config/mozilla/firefox/Crash Reports/pending\"/loom-test-*.dmp; pkill -u agent -x 'firefox|firefox-esr|firefox-bin'; sleep 2; true"), 60)
 }
 
 // Its fence (server/fence.calx), once it's `when`: from its own shell, the
@@ -238,4 +365,282 @@ fn fence_holds(rig: mut Rig, f: Fenced, when: str) ! Error {
     let undone = text_in(try rig.call("run", Obj.new().s("command", String("sudo -n ip rule del priority 1001; ip rule show | grep -c '^1001:'")).done(), CALL_MS))
     println("      its root, taking a rule away: {undone.replace("\n", " ")}")
     try check(not undone.starts_with("0\n") and not undone.contains("\n0\n"), "and its root can't take the fence down")
+}
+
+// --- Firefox and the other apps (LOO-577) ---
+
+// Where the test's pages go in the computer, and Firefox's own log.
+const PAGES: str = "/home/agent/pages"
+const FIREFOX_LOG: str = "/tmp/loom-test-firefox.log"
+
+// A page that works the browser hard: a big DOM, a long loop, WebAssembly, a
+// worker, a canvas drawn each frame and WebGL where there is one. Its title says
+// once the WebAssembly ran.
+const HEAVY_PAGE: str = #"
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Heavy page</title>
+<style>body{font-family:sans-serif}.c{display:inline-block;width:6px;height:6px;margin:1px}</style></head>
+<body><h1 id="h">Heavy page</h1><canvas id="cv" width="600" height="240"></canvas><div id="grid"></div>
+<script>
+const g = document.getElementById('grid');
+for (let i = 0; i < 20000; i++) { const d = document.createElement('span'); d.className = 'c'; d.style.background = 'hsl(' + (i % 360) + ',70%,50%)'; g.appendChild(d); }
+let x = 0; for (let i = 0; i < 30000000; i++) { x = (x + i * 31) % 1000003; }
+const wasm = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);
+WebAssembly.instantiate(wasm).then(r => { document.title = 'Heavy page ' + r.instance.exports.add(2, 3) + ' ' + x; });
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(['let s = 0; for (let i = 0; i < 50000000; i++) { s += i % 7 } postMessage(s)'], {type: 'text/javascript'})));
+  w.onmessage = e => { document.getElementById('h').textContent = 'Heavy page, its worker said ' + e.data; };
+} catch (e) { document.getElementById('h').textContent = 'Heavy page, no worker: ' + e; }
+const cx = document.getElementById('cv').getContext('2d'); let t = 0;
+(function frame() { t++; cx.fillStyle = 'hsl(' + (t % 360) + ',60%,50%)'; cx.fillRect((t * 7) % 600, (t * 3) % 240, 40, 40); requestAnimationFrame(frame); })();
+try { const gl = document.createElement('canvas').getContext('webgl'); if (gl) { gl.clearColor(0, 0.5, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); } } catch (e) {}
+</script></body></html>
+"#
+
+// A video, made in the computer by its ffmpeg, which says in its title once it plays.
+const VIDEO_PAGE: str = #"
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Video page</title></head><body>
+<video id="v" src="video.webm" autoplay muted loop controls width="640"></video><p id="s">waiting</p>
+<script>
+const v = document.getElementById('v');
+v.addEventListener('playing', () => { document.title = 'Video playing'; });
+v.addEventListener('error', () => { document.title = 'Video failed ' + (v.error && v.error.code); });
+setInterval(() => { document.getElementById('s').textContent = 'at ' + v.currentTime.toFixed(1) + ' s'; }, 500);
+</script></body></html>
+"#
+
+// A login form with a password field, which goes to WELCOME_PAGE.
+const LOGIN_PAGE: str = #"
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head><body>
+<form action="welcome.html" method="get">
+<p><label>User <input id="u" name="u" autocomplete="username" autofocus></label></p>
+<p><label>Password <input id="p" name="p" type="password" autocomplete="current-password"></label></p>
+<p><button>Sign in</button></p></form>
+<script>window.addEventListener('load', () => document.getElementById('u').focus());</script>
+</body></html>
+"#
+
+const WELCOME_PAGE: str = #"
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Signed in</title></head><body><h1>Signed in</h1></body></html>
+"#
+
+// Makes the video: VP8 and Opus in WebM, or Theora and Vorbis in Ogg where this
+// system's ffmpeg has no VP8.
+const MAKE_VIDEO: str = #"cd ~/pages && { ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=30:duration=8 -f lavfi -i sine=frequency=440:duration=8 -c:v libvpx -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus -shortest video.webm || { ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=30:duration=8 -f lavfi -i sine=frequency=440:duration=8 -c:v libtheora -q:v 6 -c:a libvorbis -shortest video.ogv && sed -i 's/video.webm/video.ogv/' video.html; }; } && ls -l video.*"#
+
+// What says Firefox crashed: each line of its log that says a process died of a
+// signal or its sandbox was refused something, each crash report waiting to be
+// sent, each Firefox window's title, and whether Firefox is still running.
+const CRASH_SIGNS: str = #"
+log=$1
+[ -f "$log" ] && grep -aE 'exited on signal|Sandbox: ' "$log" | head -40 | sed 's/^/log: /'
+for p in "$HOME/.mozilla/firefox/Crash Reports/pending" "$HOME/.config/mozilla/firefox/Crash Reports/pending" "$HOME/.config/chromium/Crash Reports/pending"; do
+  [ -d "$p" ] && find "$p" -maxdepth 1 -name '*.dmp' | sed 's/^/dump: /'
+done
+xdotool search --onlyvisible --class firefox 2>/dev/null | while read -r w; do echo "window: $(xdotool getwindowname "$w" 2>/dev/null)"; done
+pgrep -u "$(id -u)" -x 'firefox|firefox-esr|firefox-bin' >/dev/null && echo 'firefox: running'
+true
+"#
+
+// The crash signs in what CRASH_SIGNS printed: a process of Firefox's that died of
+// a signal but a kill, its sandbox refused something, a crash report, or a tab's
+// crash page.
+pub fn crash_signs(said: String) -> List<String> {
+    var out = List<String>()
+    for line in said.lines() {
+        let l = line.trim().copy()
+        if l.starts_with("dump: ") {
+            out.push(l)
+        } else if l.starts_with("window: ") {
+            if l.to_lower_root().contains("crash") { out.push(l) }
+        } else if l.starts_with("log: ") {
+            // Firefox's own look at whether it can make a user namespace, as on
+            // Docker, which won't let it, isn't a crash: it does without.
+            if l.contains("Sandbox: ") and (l.contains("EPERM") or l.contains("chroot") or l.contains("not permitted")) and not l.contains("CanCreateUserNamespace") {
+                out.push(l)
+            } else if let said_at = l.find("exited on signal ") {
+                let rest = l[said_at + 17..].copy()
+                let (number, _) = rest.split_once(":") ?? (rest.copy(), String())
+                let signal = i64.parse(number.trim().copy()) ?? 0
+                if signal != 9 and signal != 15 { out.push(l) }
+            }
+        }
+    }
+    return out
+}
+
+@test
+fn a_crashed_firefox_is_told_from_a_quiet_one() {
+    let crashed = String("log: Sandbox: chroot: EPERM\nlog: [Parent 77, IPC I/O Parent] WARNING: process 912 exited on signal 11: file ipc/chromium/src/base/process_util_posix.cc:265\ndump: /home/agent/.config/mozilla/firefox/Crash Reports/pending/0b.dmp\nwindow: Gah. Your tab just crashed. — Mozilla Firefox\nfirefox: running")
+    assert(crash_signs(crashed).len() == 4)
+    let quiet = String("log: [Parent 77, IPC I/O Parent] WARNING: process 913 exited on signal 9: file x.cc:1\nlog: Sandbox: Unexpected EOF\nlog: [373] Sandbox: CanCreateUserNamespace() clone() failure: EPERM\nwindow: Heavy page 5 — Mozilla Firefox\nfirefox: running")
+    assert(crash_signs(quiet).len() == 0)
+}
+
+// Waits up to `secs` for a window of `class` whose title has one of `wants`, or
+// any of its windows when `wants` is empty. Gives whether it came, and the titles.
+fn window_shows(rig: mut Rig, class: str, wants: List<String>, secs: i64) -> (bool, String) ! Error {
+    var cases = List<String>()
+    for w in wants { cases.push("*'{w}'*") }
+    let pattern = if cases.len() > 0 { cases.join("|") } else { String("?*") }
+    return try window_titled(mut rig, class, pattern, secs)
+}
+
+// Waits up to `secs` for a window of `class` whose titles, a line each, match
+// `pattern`, a shell case pattern. Gives whether it came, and the titles.
+fn window_titled(rig: mut Rig, class: str, pattern: String, secs: i64) -> (bool, String) ! Error {
+    let command = #"n=; for i in $(seq 1 #{secs}); do n=$(xdotool search --onlyvisible --class '#{class}' 2>/dev/null | while read -r w; do xdotool getwindowname "$w" 2>/dev/null; done); case "$n" in #{pattern}) echo "found: $n"; exit 0 ;; esac; sleep 1; done; echo "missing: $n""#
+    let said = try rig.sh(command, secs + 30)
+    return (said.contains("found: "), said)
+}
+
+// Opens a new tab in Firefox, as an agent does: a click below the page's top, for
+// its window to have the keys, then ctrl+t. On its first start Mozilla's own
+// Firefox, as Ubuntu's is, puts its terms in front, which take no keys; an agent
+// clicks Continue, at the screen's middle, as here, only while no new tab opened,
+// since on a new tab's page the middle is a shortcut to a site. A new tab has no
+// title of its own, so its window is titled Firefox's name alone (older ones say
+// New Tab). Gives whether it opened, and the window's titles.
+fn new_tab(rig: mut Rig) -> (bool, String) ! Error {
+    var said = String()
+    for _ in 0..3 {
+        _ = try rig.call("click", Obj.new().i("x", 640).i("y", 700).i("wait", 300).b("look", false).done(), CALL_MS)
+        _ = try rig.call("key", Obj.new().s("key", String("ctrl+t")).i("wait", 800).b("look", false).done(), CALL_MS)
+        let (opened, titles) = try window_titled(mut rig, "firefox", String("'Mozilla Firefox'|*'New Tab'*"), 8)
+        if opened { return (true, titles) }
+        said = titles
+        _ = try rig.call("click", Obj.new().i("x", 640).i("y", 376).i("wait", 1500).done(), CALL_MS)
+    }
+    return (false, said)
+}
+
+// Firefox, as an agent starts it from its shell, on a heavy page, a video, a PDF
+// in its own viewer and a login form, each in a tab of its own: each page shows,
+// and no process of Firefox's crashes (LOO-577).
+fn browser_holds(rig: mut Rig) ! Error {
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/heavy.html")).s("content", String(HEAVY_PAGE)).done(), CALL_MS)
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/video.html")).s("content", String(VIDEO_PAGE)).done(), CALL_MS)
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/login.html")).s("content", String(LOGIN_PAGE)).done(), CALL_MS)
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/welcome.html")).s("content", String(WELCOME_PAGE)).done(), CALL_MS)
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/doc.pdf")).s("content", test_pdf()).done(), CALL_MS)
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/crash-signs.sh")).s("content", String(CRASH_SIGNS)).done(), CALL_MS)
+    let made = try rig.sh(String(MAKE_VIDEO), 120)
+    try check(made.contains("video."), "its ffmpeg makes a video for the browser")
+    let version = try rig.sh(String("b=$(command -v firefox || command -v firefox-esr); \"$b\" --version 2>/dev/null"), 60)
+    println("      {version.split("\n")[0]}")
+    // Started as the agent starts it, from its shell, Firefox's log kept apart.
+    try rig.start("pkill -u agent -x 'firefox|firefox-esr|firefox-bin'; sleep 1; rm -f {FIREFOX_LOG}; b=$(command -v firefox || command -v firefox-esr); exec \"$b\" file://{PAGES}/heavy.html > {FIREFOX_LOG} 2>&1")
+    var problems = List<String>()
+    let (heavy, heavy_said) = try window_shows(mut rig, "firefox", [String("Heavy page 5")], 120)
+    if not heavy { problems.push("the heavy page never ran its WebAssembly: {heavy_said}") }
+    _ = try rig.call("screenshot", Obj.new().done(), CALL_MS)
+    let pages: List<(str, List<String>)> = [("video.html", [String("Video playing")]), ("doc.pdf", [String("Loom test PDF")]), ("login.html", [String("Sign in")])]
+    for (page, wants) in pages {
+        let (opened, titles) = try new_tab(mut rig)
+        if not opened {
+            problems.push("Firefox never opened a tab for {page}: {titles}")
+            continue
+        }
+        _ = try rig.call("type", Obj.new().s("text", "file://{PAGES}/{page}").b("look", false).done(), CALL_MS)
+        _ = try rig.call("key", Obj.new().s("key", String("Return")).i("wait", 2500).done(), CALL_MS)
+        let (shown, said) = try window_shows(mut rig, "firefox", wants.copy(), 60)
+        if not shown { problems.push("{page} never showed {wants.join(" or ")}: {said}") }
+    }
+    // Signed in, with the password typed.
+    _ = try rig.call("type", Obj.new().s("text", String("agent")).b("look", false).done(), CALL_MS)
+    _ = try rig.call("key", Obj.new().s("key", String("Tab")).b("look", false).done(), CALL_MS)
+    _ = try rig.call("type", Obj.new().s("text", String("correct-horse-battery")).b("look", false).done(), CALL_MS)
+    _ = try rig.call("key", Obj.new().s("key", String("Return")).i("wait", 2000).done(), CALL_MS)
+    let (signed, signed_said) = try window_shows(mut rig, "firefox", [String("Signed in")], 60)
+    if not signed { problems.push("the login form never signed in: {signed_said}") }
+    // Each tab looked at again, a while later.
+    for _ in 0..4 {
+        _ = try rig.call("key", Obj.new().s("key", String("ctrl+Page_Down")).i("wait", 2500).done(), CALL_MS)
+    }
+    let signs_said = try rig.sh("sh {PAGES}/crash-signs.sh {FIREFOX_LOG}", 60)
+    let signs = crash_signs(signs_said.copy())
+    for s in signs.copy() { problems.push("it crashed: {s}") }
+    if not signs_said.contains("firefox: running") { problems.push(String("Firefox isn't running any more")) }
+    if problems.len() > 0 {
+        let log = try rig.sh("tail -60 {FIREFOX_LOG}", 60)
+        fail "failed: Firefox on the heavy pages:\n  {problems.join("\n  ")}\nIts log's end:\n{log}"
+    }
+    try check(true, "Firefox shows a heavy page, a video, a PDF and a login form, and none of its processes crashes")
+    // Closed, for what comes next.
+    _ = try rig.sh(String("pkill -u agent -x 'firefox|firefox-esr|firefox-bin'; sleep 2; true"), 60)
+}
+
+// Chromium, as an agent installs it with sudo where its system has it: its own
+// sandbox works in the computer, as Firefox's does.
+fn chromium_holds(rig: mut Rig) ! Error {
+    let installed = try rig.sh(String("sudo -n env DEBIAN_FRONTEND=noninteractive sh -c 'apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends chromium >/dev/null' && chromium --version"), 600)
+    if not installed.contains("Chromium") {
+        println("      skipped Chromium: it couldn't be installed here: {installed}")
+        return
+    }
+    println("      {installed.split("\n")[0]}")
+    let said = try rig.sh("timeout 90 chromium --headless=new --disable-gpu --no-first-run --dump-dom file://{PAGES}/heavy.html 2>/tmp/loom-test-chromium.log | grep -c 'Heavy page'; grep -aiE 'sandbox|zygote|FATAL' /tmp/loom-test-chromium.log | head -20", 150)
+    try check_said(not said.starts_with("0") and said.contains("exit code 0") and not said.contains("FATAL") and not said.contains("No usable sandbox"), "Chromium, installed with sudo, shows the heavy page in its own sandbox:\n{said}")
+}
+
+// LibreOffice opens a document, and the terminal and the file manager open.
+fn apps_open(rig: mut Rig) ! Error {
+    _ = try rig.call("write_file", Obj.new().s("path", String("pages/report.fodt")).s("content", String(REPORT)).done(), CALL_MS)
+    try rig.start("libreoffice --norestore {PAGES}/report.fodt")
+    let (doc, doc_said) = try window_shows(mut rig, "libreoffice", [String("report")], 90)
+    _ = try rig.call("screenshot", Obj.new().done(), CALL_MS)
+    try check_said(doc, "LibreOffice opens a document: {doc_said}")
+    try rig.start(String("xfce4-terminal"))
+    let (term, term_said) = try window_shows(mut rig, "xfce4-terminal", List<String>(), 60)
+    _ = try rig.call("screenshot", Obj.new().done(), CALL_MS)
+    try check_said(term, "the terminal opens: {term_said}")
+    try rig.start(String("thunar ~/loom"))
+    let (files, files_said) = try window_shows(mut rig, "thunar", [String("loom")], 60)
+    _ = try rig.call("screenshot", Obj.new().done(), CALL_MS)
+    try check_said(files, "the file manager opens the agent's folder: {files_said}")
+}
+
+// A document LibreOffice opens as it is, in one XML file.
+const REPORT: str = #"
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.text">
+<office:body><office:text><text:h text:outline-level="1">Quarterly report</text:h><text:p>Opened by loom's computer test.</text:p></office:text></office:body></office:document>
+"#
+
+// A PDF of three pages, with text and shapes, titled "Loom test PDF", which
+// Firefox's own viewer shows with that title.
+fn test_pdf() -> String {
+    var objects: List<String> = [String("<< /Type /Catalog /Pages 2 0 R >>"), String("<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>")]
+    for page in 1..4 {
+        let stream = "BT /F1 28 Tf 72 720 Td (Page {page} of loom's test PDF) Tj ET\n0.{page} 0.4 0.8 rg 72 360 {page * 120} 240 re f\n0 0 0 RG 4 w 72 300 m 540 {300 - page * 60} l S\n"
+        objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> /Contents {page * 2 + 2} 0 R >>")
+        objects.push("<< /Length {stream.len()} >>\nstream\n{stream}endstream")
+    }
+    objects.push(String("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
+    objects.push(String("<< /Title (Loom test PDF) /Producer (loom) >>"))
+    var out = String("%PDF-1.4\n")
+    var offsets = List<usize>()
+    var n = 0
+    for o in objects.copy() {
+        n += 1
+        offsets.push(out.len())
+        out = "{out}{n} 0 obj\n{o}\nendobj\n"
+    }
+    let xref = out.len()
+    out = "{out}xref\n0 {n + 1}\n0000000000 65535 f \n"
+    for at_byte in offsets { out = "{out}{at_byte:010} 00000 n \n" }
+    return "{out}trailer\n<< /Size {n + 1} /Root 1 0 R /Info {n} 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+}
+
+@test
+fn the_test_pdf_points_at_each_object() {
+    let pdf = test_pdf()
+    assert(pdf.starts_with("%PDF-1.4\n") and pdf.ends_with("%%EOF\n") and pdf.contains("/Title (Loom test PDF)"))
+    // The cross-reference table's first object is where the file says it is.
+    let at_free = (pdf.find("65535 f \n") ?? 0) + 9
+    let offset = usize.parse(pdf[at_free..at_free + 10].copy()) ?? 0
+    assert(offset == 9 and pdf[offset..].starts_with("1 0 obj"))
 }

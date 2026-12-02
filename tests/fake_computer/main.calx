@@ -52,6 +52,13 @@ fn main() ! Error {
             println("{(try fs.read_text(made)) ?? String()}")
             return
         }
+        // The options it was made with (computer.options_tag), as its label says.
+        if line.contains("loom.computer.options") {
+            let made = "{dir}/{last}.options"
+            if not fs.exists(made.copy()) { exit(1) }
+            println("{(try fs.read_text(made)) ?? String()}")
+            return
+        }
         let state = "{dir}/{last}"
         if not fs.exists(state.copy()) { exit(1) }
         println("{(try fs.read_text(state)) ?? String()}")
@@ -72,14 +79,17 @@ fn main() ! Error {
     if verb == "run" or verb == "create" {
         var name = String()
         var image = String()
+        var options = String()
         var n: usize = 0
         while n + 1 < args.len() {
             if args[n] == "--name" { name = args[n + 1].copy() }
             if args[n] == "--entrypoint" and n + 2 < args.len() { image = args[n + 2].copy() }
+            if args[n] == "--label" and args[n + 1].starts_with("loom.computer.options=") { options = args[n + 1]["loom.computer.options=".len()..].copy() }
             n += 1
         }
         try fs.write_text("{dir}/{name}", String(if verb == "run" { "running" } else { "created" }))
         try fs.write_text("{dir}/{name}.image", image)
+        try fs.write_text("{dir}/{name}.options", options)
         return
     }
     if verb == "start" or verb == "unpause" {
@@ -97,6 +107,7 @@ fn main() ! Error {
     if verb == "rm" {
         if fs.exists("{dir}/{last}") { try fs.remove_file("{dir}/{last}") }
         if fs.exists("{dir}/{last}.image") { try fs.remove_file("{dir}/{last}.image") }
+        if fs.exists("{dir}/{last}.options") { try fs.remove_file("{dir}/{last}.options") }
         return
     }
     if verb == "volume" or verb == "ps" or verb == "logs" { return }

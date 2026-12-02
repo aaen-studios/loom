@@ -4,11 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Each night, agents' computers only: each system's image built fresh, with its
+  # distro's newest Firefox, so an update that breaks it fails here before a release
+  # does (LOO-577).
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 # A pull request's newer push stops its older run. On main, each push waits for the
 # one before, and only the newest waiting one runs.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'schedule' && 'nightly' || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -80,6 +86,7 @@ jobs:
 
       - id: pick
         env:
+          NIGHTLY: ${{ github.event_name == 'schedule' }}
           ALL: ${{ github.event_name != 'pull_request' || steps.filter.outputs.ci == 'true' }}
           CALX: ${{ steps.filter.outputs.calx }}
           SITE: ${{ steps.filter.outputs.site }}
@@ -89,6 +96,11 @@ jobs:
           COMPUTER: ${{ steps.filter.outputs.computer }}
         run: |
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
+          # The nightly run checks agents' computers alone.
+          if [ "$NIGHTLY" = true ]; then
+            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ncomputer=true\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           {
             pick calx "$CALX"
             pick site "$SITE"
@@ -184,44 +196,52 @@ jobs:
         with:
           version: 0.0.0-dry
 
-  # An agent's computer, for real, in rootless Podman and then in Docker: its image
-  # built from server/computer/Containerfile, its network fenced off the runner's
-  # own addresses and networks (server/fence.calx), a document made in LibreOffice
-  # and saved, then paused, woken, stopped and removed. Its pictures are kept as an
-  # artifact.
+  # An agent's computer, for real, on each system (Debian, Ubuntu, Fedora), in
+  # rootless Podman and in Docker, made with the options loom makes every computer
+  # with (computer.run_args): its image built from its Containerfile in
+  # server/computer/, its network fenced off the runner's own addresses and networks
+  # (server/fence.calx), Firefox on a heavy page, a video, a PDF and a login form
+  # with none of its processes crashing (LOO-577), Chromium installed with sudo on
+  # Debian, a document made in LibreOffice and saved, a document opened, the
+  # terminal and the file manager, then paused, woken, stopped and removed. Its
+  # pictures are kept as an artifact.
   computer:
-    name: computer (ubuntu-latest)
+    name: computer, Firefox and apps (${{ matrix.system }} on ${{ matrix.runtime }})
     needs: changes
     if: needs.changes.outputs.computer == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu, fedora]
+        runtime: [podman, docker]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/calx
 
       - name: Podman and pasta
+        if: matrix.runtime == 'podman'
         run: |
           sudo apt-get update
           sudo apt-get install -y passt
           podman --version
 
-      - name: A computer, for real
-        run: calx tests/setup/computer.calx "$RUNNER_TEMP/computer"
-
       # Docker has no step between a container's namespace and its start, so its
       # computer is fenced from a container of its own once it runs, while its start
       # waits.
-      - name: A computer on Docker, for real
+      - name: A computer, for real
         env:
-          LOOM_COMPUTER_RUNTIME: docker
-          LOOM_COMPUTER_KIND: docker
-        run: calx tests/setup/computer.calx "$RUNNER_TEMP/computer/docker"
+          LOOM_TEST_SYSTEM: ${{ matrix.system }}
+          LOOM_COMPUTER_RUNTIME: ${{ matrix.runtime == 'docker' && 'docker' || '' }}
+          LOOM_COMPUTER_KIND: ${{ matrix.runtime == 'docker' && 'docker' || '' }}
+        run: calx tests/setup/computer.calx "$RUNNER_TEMP/computer"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: computer-screens
+          name: computer-screens-${{ matrix.system }}-${{ matrix.runtime }}
           path: ${{ runner.temp }}/computer
           if-no-files-found: ignore
 
