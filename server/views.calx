@@ -15,6 +15,7 @@ import shared.weft.web
 import server.view_host
 import server.pages.{themed}
 import shared.protocol
+import shared.files.{is_sha}
 
 // The most bytes of Weft a view's source may be.
 const SOURCE_MOST: usize = 200000
@@ -413,11 +414,70 @@ pub fn unbuilt(problems: List<String>) -> String {
     return problems_told("The view doesn't build. Fix these and preview it again:", problems)
 }
 
+// `view` as the instance's browser draws it, which fetches nothing: an `img`
+// still by its address loses it, and is drawn as a picture that didn't load.
+pub fn offline(view: Json) -> Json {
+    return merge(view.copy(), Obj.new().j("tree", without_urls(at(view, "tree"))).done())
+}
+
+fn without_urls(j: Json) -> Json {
+    match j {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "url") != none { return without(j.copy(), "url") }
+            var o = Obj.new()
+            for (key, v) in m {
+                o.m.insert(key.copy(), without_urls(v.copy()))
+            }
+            return o.done()
+        },
+        Json.Array(list) => {
+            var out = List<Json>()
+            for v in list {
+                out.push(without_urls(v.copy()))
+            }
+            return Json.Array(out)
+        },
+        _ => return j.copy(),
+    }
+}
+
+// The person's files `view` draws: each `img`'s `file` and each drawing's
+// `image` (docs/weft-ir.md), by SHA-256, once each.
+pub fn picture_files(view: Json) -> List<String> {
+    var out = List<String>()
+    gather_files(at(view, "tree"), mut out)
+    return out
+}
+
+fn gather_files(j: Json, out: mut List<String>) {
+    match j {
+        Json.Object(m) => {
+            let kind = str_at(j.copy(), if str_at(j.copy(), "op") != none { "op" } else { "t" }) ?? String()
+            if kind == "img" or kind == "image" {
+                if let f = str_at(j.copy(), "file") {
+                    if is_sha(f.copy()) and not out.contains(f.copy()) { out.push(f) }
+                }
+            }
+            for (_, v) in m {
+                gather_files(v.copy(), mut out)
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                gather_files(v.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
 // A page that draws `view` with Weft's web renderer (design/weft.js), with
 // loom's look, as the chat shows it: what the instance's browser takes a
 // picture of, and lints (preview_view). window.weft.lint(root) gives the
-// lint's findings once it's drawn.
-pub fn page(view: Json) -> String {
+// lint's findings once it's drawn. The browser fetches nothing for it, so
+// the person's files the view draws are in `files`, each a `data:` address
+// by its SHA; one not there is drawn as a picture that didn't load.
+pub fn page(view: Json, files: Map<String, String>) -> String {
     // The tree as a script's literal: JSON is one, but for a `</` that would end the script.
     let tree = "{without(view.copy(), "log")}".replace("</", "<\\/")
     // A view's log, from its logic, as what the page's console said, which
@@ -428,7 +488,11 @@ pub fn page(view: Json) -> String {
             said.push_str("console.log({"{l}".replace("</", "<\\/")});")
         }
     }
-    let html = "<!doctype html><html><head><style>body \{ margin: 0; background: var(--bg); \} #weft \{ padding: 0; \}</style></head><body><div id=\"weft\"></div>\n<script>\n{web.SCRIPT}\n</script>\n<script>{said}window.weft.render({tree}, document.getElementById(\"weft\"));</script></body></html>"
+    var given = Obj.new()
+    for (sha, address) in files {
+        given.m.insert(sha.copy(), Json.Str(address.copy()))
+    }
+    let html = "<!doctype html><html><head><style>body \{ margin: 0; background: var(--bg); \} #weft \{ padding: 0; \}</style></head><body><div id=\"weft\"></div>\n<script>\n{web.SCRIPT}\n</script>\n<script>{said}window.weft.render({tree}, document.getElementById(\"weft\"), \{ files: {given.done()} \});</script></body></html>"
     return themed(html, String("loom"))
 }
 
@@ -559,6 +623,24 @@ fn fetched_pictures_take_their_addresses_place() {
     assert(picture_urls(p.view.copy()).len() == 1)
     // Nothing kept for it: the view as it was.
     assert(int_at(pictured(m.view, Map<String, Json>()).view, "rev") == some(0))
+}
+
+@test
+fn a_views_page_has_the_pictures_it_draws() {
+    let sha = String("ab").repeat(32)
+    let canvas = #"<canvas class="w-10 h-10" viewBox="0 0 40 40" draw={[{"op": "image", "file": "loom:file/"#
+    let source = "<view><img src=\"loom:file/{sha}\" alt=\"Mine\" /><img src=\"https://example.org/a.jpg\" alt=\"Away\" />{canvas}{String("cd").repeat(32)}\", \"x\": 0, \"y\": 0, \"w\": 40, \"h\": 40\}]\} /></view>"
+    let m = made(Obj.new().s("source", source).done(), String("v"), 0)
+    assert(m.problems.len() == 0, "{m.problems}")
+    let found = picture_files(m.view.copy())
+    assert(found.len() == 2 and found[0] == sha and found[1] == String("cd").repeat(32), "{found}")
+    // The browser fetches nothing: an address not fetched yet is dropped.
+    let off = offline(m.view.copy())
+    assert(not "{at(off.copy(), "tree")}".contains("example.org") and "{at(off.copy(), "tree")}".contains(sha.copy()))
+    var given = Map<String, String>()
+    given.insert(sha.copy(), String("data:image/png;base64,AAAA"))
+    let html = page(off, given)
+    assert(html.contains("\{ files: \{\"{sha}\":\"data:image/png;base64,AAAA\"\} \}"))
 }
 
 @test

@@ -13,6 +13,8 @@ pub const SCRIPT: str = ###"
 //       new value). Return false to leave it to the page: `confirm` is then asked with
 //       window.confirm, `open` opens and `copy` copies.
 //     opts.accent  the agent's colour, for @accent: "#rrggbb", "@mint" or "mint".
+//     opts.files  where a person's file is drawn from, by its SHA, for a page that can't
+//       fetch /files/ (the instance's pictures of a view): {sha: "data:image/png;base64,…"}.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
 (() => {
   "use strict";
@@ -454,11 +456,19 @@ pub const SCRIPT: str = ###"
     return el;
   }
 
+  // Where the person's file `file` is drawn from: the page's own copy of it, where
+  // opts.files has one, else /files/.
+  function fileSrc(file, cx) {
+    const sha = file.replace(/[^0-9a-f]/gi, "");
+    const given = cx && cx.opts && cx.opts.files ? cx.opts.files[sha] : undefined;
+    return typeof given === "string" ? given : "/files/" + sha;
+  }
+
   function img(n, s, cx) {
     const el = div();
     el.style.display = "block";
     el.style.overflow = "hidden";
-    const src = typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? "/files/" + n.file : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
+    const src = typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? fileSrc(n.file, cx) : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
     const placeholder = () => {
       el.replaceChildren();
       el.style.display = "flex";
@@ -578,7 +588,7 @@ pub const SCRIPT: str = ###"
         at.appendChild(e);
       } else if (o.op === "image") {
         if (typeof o.file !== "string") continue;
-        at.appendChild(svgEl("image", { href: "/files/" + o.file.replace(/[^0-9a-f]/gi, ""), x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0, preserveAspectRatio: "xMidYMid slice" }));
+        at.appendChild(svgEl("image", { href: fileSrc(o.file, cx), x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0, preserveAspectRatio: "xMidYMid slice" }));
       } else if (o.op === "push") {
         const g = svgEl("g");
         if (Array.isArray(o.m) && o.m.length === 6) g.setAttribute("transform", `matrix(${o.m.join(" ")})`);
