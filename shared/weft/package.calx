@@ -64,7 +64,7 @@ pub const WEFT: str = "1"
 // What the shop signs with, by its public keys (base64): a package version
 // is installed only when one of these countersigned it. Tests and a shop of
 // one's own add theirs with LOOM_SHOP_KEYS.
-pub const SHOP_KEYS: str = ""
+pub const SHOP_KEYS: str = "KkqPOeMzEB2PQtZmuBp9PuXDCa72F95h3Wwcip0vxV8="
 
 const PICTURE_KINDS: str = "png jpg jpeg webp gif"
 

@@ -25,7 +25,7 @@ import std.fs
 import std.process.{Command, Output, output_all, exit, processors}
 
 // The folders that hold Calx code. core/ joins when it has some.
-const FOLDERS: str = "shared server core tests scripts"
+const FOLDERS: str = "shared server core shop tests scripts"
 // How long one protocol test may take before it's stopped, in milliseconds. The
 // slowest take under a minute.
 const TEST_LIMIT_MS: u64 = 600000
