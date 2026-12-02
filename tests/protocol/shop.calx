@@ -8,15 +8,27 @@ module tests.protocol.shop
 // at once; a takedown is in the shop's signed list, and a version the key
 // didn't sign, or one already there, is refused.
 //
+// Signing in and linking a loom (shop/accounts.calx) run against a GitHub
+// and a mail service the test serves itself: a loom asks for a link code and
+// waits on it, an email's link is sent, GitHub's sign-in is sent there with
+// its state, and a loom unlinks itself with a signature.
+//
 //     calx tests/protocol/shop.calx
+import std.bytes.{base64}
 import std.crypto.{Ed25519Key}
 import std.fs
+import std.http
 import std.http.{Header, get, post}
+import std.http.server.{Server}
+import std.http.server as web
 import std.json.{Json, parse}
 import std.http.{Response}
 import std.process.{Command, Stdio, exit}
+import std.time.{Timestamp}
+import std.url.{encode}
 import shared.obj.{Obj, at, str_at}
 import shared.weft.package
+import shop.accounts
 import tests.kit.{calx, check, end, remove_scratch}
 
 const WAIT: u64 = 180000    // the first start builds the shop
@@ -78,21 +90,130 @@ fn run(data: String) ! Error {
     let author = Ed25519Key.generate()
     _ = try ran(data.copy(), ["author", "acme", "--name", "Acme"])
     _ = try shop(data.copy(), ["add-key", "acme"]).arg(package.key_text(author.public_key())).arg(String("--label")).arg(String("Laptop")).output()
-    let server = try shop(data.copy(), ["serve", "--port", "0"]).stdout(Stdio.Pipe).own_group().spawn()
+    // GitHub, the mail service and loom.rip's pages are the test's own server.
+    var fake = try Server.listen(0, String("127.0.0.1"))
+    fake.log = false
+    let site = "http://127.0.0.1:{fake.port}"
+    try fs.write_text("{data}/github.json", "{Obj.new().s("client_id", String("shop-id")).s("client_secret", String("shop-secret")).s("site", site.copy()).s("api", site.copy()).done()}")
+    try fs.write_text("{data}/mail.json", "{Obj.new().s("url", "{site}/mail").s("key", String("mail-key")).s("from", String("shop@loom.rip")).done()}")
+    let server = try shop(data.copy(), ["serve", "--port", "0"]).arg(String("--site")).arg(site.copy()).stdout(Stdio.Pipe).own_group().spawn()
     let line = server.wait_for_line(String("loom-shop: serving on"), WAIT) else {
         server.kill()
         fail "the shop didn't start"
     }
     let base = line.split(" ")[3].trim_suffix("/").trim_suffix(",").copy()
-    match steps(data.copy(), base, author, shop_key) {
+    match all_steps(data.copy(), base, site, author, shop_key, mut fake) {
         ok => {
+            fake.shutdown()
             _ = end(server)
         },
         err(e) => {
+            fake.shutdown()
             _ = end(server)
             fail "{e}"
         },
     }
+}
+
+fn all_steps(data: String, base: String, site: String, author: Ed25519Key, shop_key: String, fake: mut Server) ! Error {
+    try steps(data, base.copy(), author, shop_key)
+    try accounts_steps(base, site, mut fake)
+}
+
+// What the fake GitHub, mail service and loom.rip were asked, as "what detail".
+struct Seen {
+    asked: List<String>
+}
+
+// Waits for `call` to the shop, answering the shop's own calls to the fake meanwhile.
+fn ask(fake: mut Server, seen: mut Seen, call: own http.Request) -> Response ! Error {
+    var c = call
+    c.wake_on(try fake.waker())
+    while not c.done() {
+        let Request(req) = fake.next_event(100) else continue
+        let p = req.path.copy()
+        if p == "/login/oauth/access_token" {
+            let body = req.text() ?? String()
+            seen.asked.push("token {body}")
+            let answer = if body.contains("code=good") { Obj.new().s("access_token", String("gho_test")).done() } else { Obj.new().s("error", String("bad_verification_code")).done() }
+            fake.respond(req, web.Response.json("{answer}", 200))
+        } else if p == "/user" {
+            let authorized = req.header(String("Authorization")) == some(String("Bearer gho_test"))
+            seen.asked.push("user {authorized}")
+            fake.respond(req, web.Response.json("{Obj.new().i("id", 4242).s("login", String("Acme-Dev")).s("name", String("Acme Dev")).s("avatar_url", String("https://example.com/a.png")).done()}", if authorized { 200 } else { 401 }))
+        } else if p == "/mail" {
+            let authorized = req.header(String("Authorization")) == some(String("Bearer mail-key"))
+            seen.asked.push("mail {authorized} {req.text() ?? String()}")
+            fake.respond(req, web.Response.json("{Obj.new().s("id", String("m1")).done()}", 200))
+        } else {
+            seen.asked.push("page {p}?{req.query}")
+            fake.respond(req, web.Response.text(String("a page")))
+        }
+    }
+    return try c.wait()
+}
+
+fn json_header() -> Header {
+    return Header { name: String("Content-Type"), value: String("application/json") }
+}
+
+fn now() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+fn last(seen: Seen, kind: str) -> String {
+    var found = String()
+    for a in seen.asked {
+        if a.starts_with("{kind} ") { found = a.copy() }
+    }
+    return found
+}
+
+fn accounts_steps(base: String, site: String, fake: mut Server) ! Error {
+    var seen = Seen { asked: List<String>() }
+    // Signed out, the page hears how it can sign in.
+    let me = json_of(try ask(mut fake, mut seen, get("{base}/shop/api/me", List<Header>(), 20000, 65536)))
+    try check("{me}".contains("\"signed_in\":false") and "{me}".contains("\"github\":true") and "{me}".contains("\"email\":true"), "signed out, /shop/api/me says GitHub and email sign in")
+    // A loom asks for a link code and waits on it.
+    let loom_key = Ed25519Key.generate()
+    let key = package.key_text(loom_key.public_key())
+    let started = json_of(try ask(mut fake, mut seen, post("{base}/api/link", [json_header()], "{Obj.new().s("key", key.copy()).s("label", String("Laptop")).done()}".to_bytes(), 20000, 65536)))
+    let code = str_at(started.copy(), "code") ?? String()
+    try check(code.len() == 8 and str_at(started.copy(), "url") == some("{site}/shop/link?code={code}") and str_at(started, "state") == some(String("waiting")), "a loom gets a link code and the page to say yes on")
+    let waiting = json_of(try ask(mut fake, mut seen, get("{base}/api/link/{code}?key={http_encode(key.copy())}", List<Header>(), 20000, 65536)))
+    try check(str_at(waiting, "state") == some(String("waiting")), "the loom hears its code is waiting")
+    let other = try ask(mut fake, mut seen, get("{base}/api/link/{code}?key=AAAA", List<Header>(), 20000, 65536))
+    try check(other.status == 404, "only the loom that asked hears about its code")
+    let not_signed_in = try ask(mut fake, mut seen, get("{base}/shop/api/me/link/{code}", List<Header>(), 20000, 65536))
+    try check(not_signed_in.status == 401, "the link page needs someone signed in")
+    // An email's link: from loom.rip only, sent by the mail service.
+    let origin = Header { name: String("Origin"), value: site.copy() }
+    let elsewhere = try ask(mut fake, mut seen, post("{base}/shop/api/sign-in/email", [json_header(), Header { name: String("Origin"), value: String("https://evil.example") }], "{Obj.new().s("email", String("ada@example.com")).done()}".to_bytes(), 20000, 65536))
+    try check(elsewhere.status == 403, "a sign-in email is only asked for from loom.rip")
+    let sent = try ask(mut fake, mut seen, post("{base}/shop/api/sign-in/email", [json_header(), origin.copy()], "{Obj.new().s("email", String("Ada@Example.com")).s("next", "/shop/link?code={code}").done()}".to_bytes(), 20000, 65536))
+    let mail = last(seen, "mail")
+    try check(sent.status == 200 and mail.starts_with("mail true") and mail.contains("ada@example.com") and mail.contains("{site}/shop/auth/email?token="), "a sign-in email goes to the address with its link")
+    let bad = try ask(mut fake, mut seen, post("{base}/shop/api/sign-in/email", [json_header(), origin], "{Obj.new().s("email", String("not an address")).done()}".to_bytes(), 20000, 65536))
+    try check(bad.status == 400, "an address that isn't one is refused")
+    // GitHub: the shop sends the browser there with a state and where to come back.
+    _ = try ask(mut fake, mut seen, get("{base}/shop/auth/github?next=/shop/account", List<Header>(), 20000, 65536))
+    let asked = last(seen, "page")
+    try check(asked.starts_with("page /login/oauth/authorize?") and asked.contains("client_id=shop-id") and asked.contains("state=") and asked.contains(http_encode("{site}/shop/auth/github/done")), "signing in with GitHub goes to GitHub with a state and the way back")
+    let unstated = try ask(mut fake, mut seen, get("{base}/shop/auth/github/done?code=good&state=forged", List<Header>(), 20000, 65536))
+    try check(unstated.status == 200 and last(seen, "page").starts_with("page /shop/sign-in?error=github") and last(seen, "token").len() == 0, "GitHub's answer without the browser's state signs no one in")
+    // A loom unlinks itself with a signature; a stale one is refused.
+    let when = now()
+    let sig = base64(loom_key.sign(accounts.unlink_text(key.copy(), when).to_bytes()))
+    let headers: List<Header> = [Header { name: String("X-Loom-Key"), value: key.copy() }, Header { name: String("X-Loom-Signature"), value: sig }, Header { name: String("X-Loom-At"), value: "{when}" }]
+    let unlinked = try ask(mut fake, mut seen, post("{base}/api/unlink", headers, List<u8>(), 20000, 65536))
+    try check(unlinked.status == 200, "a loom unlinks itself with its key's signature")
+    let stale = base64(loom_key.sign(accounts.unlink_text(key.copy(), when - 3600000).to_bytes()))
+    let old: List<Header> = [Header { name: String("X-Loom-Key"), value: key }, Header { name: String("X-Loom-Signature"), value: stale }, Header { name: String("X-Loom-At"), value: "{when - 3600000}" }]
+    try check((try ask(mut fake, mut seen, post("{base}/api/unlink", old, List<u8>(), 20000, 65536))).status == 401, "an hour-old unlink is refused")
+}
+
+fn http_encode(text: String) -> String {
+    return encode(text, safe: "")
 }
 
 fn steps(data: String, base: String, author: Ed25519Key, shop_key: String) ! Error {
