@@ -1,0 +1,575 @@
+import SwiftUI
+import UIKit
+
+// What a view paints itself, inside its boxes: loom's colours for its tokens, backgrounds,
+// borders and shadows, drawings (SVG, canvas and icons), rings and charts. Everything
+// here was worked out by the instance; this only scales it to the box and paints it, as
+// desktop/src/weft/paint.rs does (docs/weft-ir.md, "Drawings" and "Charts").
+
+/// loom's colours and the agent's, for a view's tokens. Each of loom's follows the light
+/// or dark the app shows by itself.
+struct WTheme {
+    var dark: Bool
+    /// The agent's colour, `accent`.
+    var tint: Color
+
+    /// The chart colours, in order: `chart-1` is periwinkle.
+    static let chart = ["periwinkle", "mint", "apricot", "pink", "sky", "gold", "lavender", "coral"]
+
+    func token(_ name: String) -> Color {
+        switch name {
+        case "bg": return P.bg
+        case "side": return P.side
+        case "raised": return P.raised
+        case "raised-2": return P.raised2
+        case "hover": return P.hover
+        case "active": return P.active
+        case "line": return P.line
+        case "line-strong": return P.lineStrong
+        case "ink": return P.ink
+        case "ink-2": return P.ink2
+        case "ink-3": return P.ink3
+        case "button": return P.button
+        case "button-ink": return P.buttonInk
+        case "bubble": return P.bubble
+        case "ok": return P.ok
+        case "bad": return P.bad
+        case "warn": return P.warn
+        case "accent": return tint
+        case "white": return .white
+        case "black": return .black
+        default:
+            if name.hasPrefix("chart-"), let k = Int(name.dropFirst(6)) {
+                return P.thread(Self.chart[min(max(k, 1), 8) - 1])
+            }
+            return P.thread(name)
+        }
+    }
+
+    /// A colour as it shows, with `current` for the text's.
+    func color(_ c: WColor, _ current: Color) -> Color {
+        switch c {
+        case .token(let name, let a): return a >= 1 ? token(name) : token(name).opacity(a)
+        case .rgba(let n):
+            return Color(.sRGB, red: Double((n >> 24) & 0xff) / 255, green: Double((n >> 16) & 0xff) / 255, blue: Double((n >> 8) & 0xff) / 255, opacity: Double(n & 0xff) / 255)
+        case .transparent: return .clear
+        case .current: return current
+        }
+    }
+
+    /// Series `i`'s colour in a chart.
+    func series(_ ch: WChart, _ i: Int) -> Color {
+        if i < ch.series.count, let c = ch.series[i].color { return color(c, P.ink) }
+        return token("chart-\(i % 8 + 1)")
+    }
+}
+
+// MARK: Boxes
+
+/// A box's outline, each corner rounded as its radii say, as CSS draws them: radii that
+/// don't fit the box are scaled down together.
+struct WShape: InsettableShape {
+    var r: [Double]
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let b = rect.insetBy(dx: inset, dy: inset)
+        guard b.width > 0, b.height > 0 else { return Path() }
+        var rr = r.map { max(CGFloat($0) - inset, 0) }
+        // CSS: when two radii on a side add to more than the side, all shrink alike.
+        let f = min(1,
+                    b.width / max(rr[0] + rr[1], 0.0001), b.width / max(rr[3] + rr[2], 0.0001),
+                    b.height / max(rr[0] + rr[3], 0.0001), b.height / max(rr[1] + rr[2], 0.0001))
+        rr = rr.map { $0 * f }
+        if rr.allSatisfy({ $0 == 0 }) { return Path(b) }
+        return UnevenRoundedRectangle(topLeadingRadius: rr[0], bottomLeadingRadius: rr[3], bottomTrailingRadius: rr[2], topTrailingRadius: rr[1], style: .circular).path(in: b)
+    }
+
+    func inset(by amount: CGFloat) -> WShape {
+        var s = self
+        s.inset += amount
+        return s
+    }
+}
+
+/// What's behind a box: its shadows, its paint and its border.
+struct WBackdrop: View {
+    var s: WStyle
+    var theme: WTheme
+    var fg: Color
+
+    var body: some View {
+        let shape = WShape(r: s.r ?? [0, 0, 0, 0])
+        ZStack {
+            ForEach(Array((s.shadow ?? []).enumerated()), id: \.offset) { _, sh in
+                shape.inset(by: -CGFloat(sh.spread))
+                    .fill(theme.color(sh.color, fg))
+                    .offset(x: sh.x, y: sh.y)
+                    .blur(radius: sh.blur / 2)
+            }
+            Canvas { g, size in
+                let rect = CGRect(origin: .zero, size: size)
+                if let bg = s.bg {
+                    g.fill(shape.path(in: rect), with: shading(bg, size))
+                }
+                if let bw = s.bw, bw.contains(where: { $0 > 0 }) {
+                    let c = theme.color(s.bc ?? .current, fg)
+                    let uniform = bw.allSatisfy { $0 == bw[0] }
+                    if uniform && s.bs != nil && s.bs != "solid" {
+                        let w = CGFloat(bw[0])
+                        let dash: [CGFloat] = s.bs == "dotted" ? [w, w * 2] : [w * 3, w * 2]
+                        g.stroke(shape.inset(by: w / 2).path(in: rect), with: .color(c), style: StrokeStyle(lineWidth: w, lineCap: s.bs == "dotted" ? .round : .butt, dash: dash))
+                    } else {
+                        // The border is the box less what's inside it, each side as wide as
+                        // it says, its inner corners rounded less.
+                        var p = shape.path(in: rect)
+                        let inner = rect.inset(by: UIEdgeInsets(top: bw[0], left: bw[3], bottom: bw[2], right: bw[1]))
+                        let r = s.r ?? [0, 0, 0, 0]
+                        let ir = [max(r[0] - max(bw[0], bw[3]), 0), max(r[1] - max(bw[0], bw[1]), 0), max(r[2] - max(bw[2], bw[1]), 0), max(r[3] - max(bw[2], bw[3]), 0)]
+                        p.addPath(WShape(r: ir).path(in: inner))
+                        g.fill(p, with: .color(c), style: FillStyle(eoFill: true))
+                    }
+                }
+            }
+        }
+    }
+
+    private func shading(_ p: WPaint, _ size: CGSize) -> GraphicsContext.Shading {
+        switch p {
+        case .color(let c): return .color(theme.color(c, fg))
+        case .linear(let angle, let stops):
+            // CSS's angle: 0 is up, and it turns clockwise; its line is as long as the
+            // box is across that way.
+            let a = angle * .pi / 180
+            let (dx, dy) = (sin(a), -cos(a))
+            let len = abs(size.width * dx) + abs(size.height * dy)
+            let mid = CGPoint(x: size.width / 2, y: size.height / 2)
+            let from = CGPoint(x: mid.x - dx * len / 2, y: mid.y - dy * len / 2)
+            let to = CGPoint(x: mid.x + dx * len / 2, y: mid.y + dy * len / 2)
+            return .linearGradient(gradient(stops), startPoint: from, endPoint: to)
+        case .radial(let cx, let cy, let stops):
+            let c = CGPoint(x: size.width * cx, y: size.height * cy)
+            // CSS's `farthest-corner`.
+            let r = [CGPoint.zero, CGPoint(x: size.width, y: 0), CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max() ?? 1
+            return .radialGradient(gradient(stops), center: c, startRadius: 0, endRadius: r)
+        }
+    }
+
+    private func gradient(_ stops: [WStop]) -> Gradient {
+        Gradient(stops: stops.map { Gradient.Stop(color: theme.color($0.color, fg), location: $0.at) })
+    }
+}
+
+// MARK: Drawings
+
+extension WSeg {
+    static func path(_ d: [WSeg]) -> Path {
+        var p = Path()
+        for s in d {
+            switch s {
+            case .m(let x, let y): p.move(to: CGPoint(x: x, y: y))
+            case .l(let x, let y): p.addLine(to: CGPoint(x: x, y: y))
+            case .c(let x1, let y1, let x2, let y2, let x, let y): p.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+            case .q(let x1, let y1, let x, let y): p.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: x1, y: y1))
+            case .z: p.closeSubpath()
+            }
+        }
+        return p
+    }
+}
+
+private func affine(_ m: [Double]) -> CGAffineTransform {
+    CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
+}
+
+/// loom's type at a size and weight, for words painted in a drawing or a chart.
+func weftFont(_ size: Double, _ weight: Double = 400, mono: Bool = false) -> Font {
+    .custom(mono ? Tokens.Font.mono : Tokens.Font.ui, fixedSize: size).weight(fontWeight(weight))
+}
+
+func fontWeight(_ w: Double) -> Font.Weight {
+    switch w {
+    case ..<350: return .light
+    case ..<450: return .regular
+    case ..<550: return .medium
+    case ..<650: return .semibold
+    case ..<750: return .bold
+    default: return .heavy
+    }
+}
+
+/// The same type as UIKit has it, to measure words with.
+func weftUIFont(_ size: Double, _ weight: Double = 400, mono: Bool = false) -> UIFont {
+    let name: String
+    if mono {
+        name = weight >= 450 ? "GeistMono-Medium" : "GeistMono-Regular"
+    } else {
+        name = weight >= 550 ? "Geist-SemiBold" : weight >= 450 ? "Geist-Medium" : "Geist-Regular"
+    }
+    return UIFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: weight >= 550 ? .semibold : weight >= 450 ? .medium : .regular)
+}
+
+/// loom's type slanted, as a browser draws italic in a face with no italic of its own.
+func weftItalic(_ size: Double, _ weight: Double = 400, mono: Bool = false) -> Font {
+    let base = weftUIFont(size, weight, mono: mono)
+    let slanted = base.fontDescriptor.withMatrix(CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0))
+    return Font(UIFont(descriptor: slanted, size: size) as CTFont)
+}
+
+/// How wide `text` is, in loom's type at `size`.
+func weftWidth(_ text: String, _ size: Double, _ weight: Double = 400, mono: Bool = false) -> Double {
+    if text.isEmpty { return 0 }
+    return Double((text as NSString).size(withAttributes: [.font: weftUIFont(size, weight, mono: mono)]).width)
+}
+
+/// A drawing's ops, its `vb` scaled into the box, keeping its shape unless `fill`.
+struct WDrawing: View {
+    var d: WDraw
+    var theme: WTheme
+    var fg: Color
+    var files: [String: String]
+
+    var body: some View {
+        Canvas { g, size in
+            let (vw, vh) = (max(d.vb[2], 0.001), max(d.vb[3], 0.001))
+            var (sx, sy) = (size.width / vw, size.height / vh)
+            if !d.fill { sx = min(sx, sy); sy = sx }
+            let ox = (size.width - vw * sx) / 2 - d.vb[0] * sx
+            let oy = (size.height - vh * sy) / 2 - d.vb[1] * sy
+            var base = g
+            base.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: ox, ty: oy))
+            var stack = [base]
+            for op in d.ops {
+                switch op {
+                case .push(let m, let clip, let alpha):
+                    var c = stack[stack.count - 1]
+                    c.concatenate(affine(m))
+                    c.opacity *= alpha
+                    if let clip { c.clip(to: WSeg.path(clip)) }
+                    stack.append(c)
+                case .pop:
+                    if stack.count > 1 { stack.removeLast() }
+                case .path(let segs, let look):
+                    var c = stack[stack.count - 1]
+                    c.opacity *= look.alpha
+                    let p = WSeg.path(segs)
+                    if let fill = look.fill {
+                        c.fill(p, with: shading(fill), style: FillStyle(eoFill: look.evenOdd))
+                    }
+                    if let stroke = look.stroke {
+                        let cap: CGLineCap = look.cap == "round" ? .round : look.cap == "square" ? .square : .butt
+                        let join: CGLineJoin = look.join == "round" ? .round : look.join == "bevel" ? .bevel : .miter
+                        c.stroke(p, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
+                    }
+                case .text(let words, let t):
+                    var c = stack[stack.count - 1]
+                    c.opacity *= t.alpha
+                    let color: Color
+                    if case .color(let col)? = t.fill { color = theme.color(col, fg) } else { color = fg }
+                    let text = c.resolve(Text(words.replacingOccurrences(of: "\n", with: " ")).font(weftFont(t.size, t.weight, mono: t.mono)).foregroundStyle(color))
+                    let m = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
+                    let ax: CGFloat = t.anchor == "middle" ? 0.5 : t.anchor == "end" ? 1 : 0
+                    let baseline = text.firstBaseline(in: m)
+                    let y: CGFloat
+                    switch t.base {
+                    case "middle": y = t.y - m.height / 2
+                    case "hanging": y = t.y
+                    default: y = t.y - baseline
+                    }
+                    c.draw(text, in: CGRect(x: t.x - m.width * ax, y: y, width: m.width, height: m.height))
+                case .image(let file, let r):
+                    guard let path = files[file], let ui = UIImage(contentsOfFile: path) else { continue }
+                    let c = stack[stack.count - 1]
+                    c.draw(Image(uiImage: ui), in: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
+                }
+            }
+        }
+    }
+
+    private func shading(_ ink: WInk) -> GraphicsContext.Shading {
+        switch ink {
+        case .color(let c): return .color(theme.color(c, fg))
+        case .linear(let l, let stops):
+            return .linearGradient(Gradient(stops: stops.map { .init(color: theme.color($0.color, fg), location: $0.at) }), startPoint: CGPoint(x: l[0], y: l[1]), endPoint: CGPoint(x: l[2], y: l[3]))
+        case .radial(let r, let stops):
+            return .radialGradient(Gradient(stops: stops.map { .init(color: theme.color($0.color, fg), location: $0.at) }), center: CGPoint(x: r[0], y: r[1]), startRadius: 0, endRadius: r[2])
+        }
+    }
+}
+
+/// A ring's track and how far along it is, as the web renderer draws it.
+struct WRingDrawing: View {
+    var value: Double
+    var width: Double
+    var color: Color
+
+    var body: some View {
+        Canvas { g, size in
+            let r = (min(size.width, size.height) - width) / 2
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            var track = Path()
+            track.addArc(center: c, radius: r, startAngle: .zero, endAngle: .degrees(360), clockwise: false)
+            g.stroke(track, with: .color(P.raised2), lineWidth: width)
+            if value > 0 {
+                var arc = Path()
+                arc.addArc(center: c, radius: r, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * value), clockwise: false)
+                g.stroke(arc, with: .color(color), lineWidth: width)
+            }
+        }
+    }
+}
+
+// MARK: Charts
+
+enum WPlot {
+    /// Where a chart's plot goes in a box `size`, with room for its ticks' words.
+    static func rect(_ ch: WChart, _ size: CGSize) -> CGRect {
+        if ch.round { return CGRect(origin: .zero, size: size) }
+        if ch.kind == "sparkline" { return CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2) }
+        let left = ch.yLabels && !ch.y.isEmpty ? (ch.y.map { weftWidth($0.label, 11) }.max() ?? 0) + 8 : 4
+        let bottom: Double = ch.xLabels && !ch.x.isEmpty ? 20 : 4
+        return CGRect(x: left, y: 6, width: max(size.width - left - 6, 1), height: max(size.height - 6 - bottom, 1))
+    }
+
+    /// Which tip is nearest `fx`, a fraction across the plot, or for a pie the slice at
+    /// the point `(fx, fy)` from its middle, in its radius.
+    static func tip(_ ch: WChart, _ fx: Double, _ fy: Double) -> Int? {
+        if ch.tips.isEmpty { return nil }
+        if ch.round {
+            let r = (fx * fx + fy * fy).squareRoot()
+            if r > 1 || r < ch.hole { return nil }
+            var turn = atan2(fx, -fy) / (2 * .pi)
+            if turn < 0 { turn += 1 }
+            return ch.series.first?.slices.firstIndex { turn >= $0[0] && turn < $0[1] }
+        }
+        if !(0...1).contains(fx) { return nil }
+        return ch.tips.enumerated().compactMap { i, t in t.at.map { (i, abs($0 - fx)) } }.min { $0.1 < $1.1 }?.0
+    }
+
+    /// Where on the chart a touch at `p` in a box `size` is, for `tip`.
+    static func fractions(_ ch: WChart, _ p: CGPoint, _ size: CGSize) -> (Double, Double) {
+        let plot = rect(ch, size)
+        if ch.round {
+            let r = max(min(plot.width, plot.height) / 2 - 2, 1)
+            return ((p.x - plot.midX) / r, (p.y - plot.midY) / r)
+        }
+        return ((p.x - plot.minX) / max(plot.width, 1), 1 - (p.y - plot.minY) / max(plot.height, 1))
+    }
+}
+
+/// A chart's plot, with the tip `hover` shown.
+struct WChartPlot: View {
+    var ch: WChart
+    var theme: WTheme
+    var hover: Int?
+
+    var body: some View {
+        Canvas { g, size in
+            let plot = WPlot.rect(ch, size)
+            let (x0, y0, w, h) = (plot.minX, plot.minY, plot.width, plot.height)
+            func fx(_ f: Double) -> Double { x0 + f * w }
+            func fy(_ f: Double) -> Double { y0 + h - f * h }
+            func words(_ s: String, _ x: Double, _ y: Double, _ size: Double, _ weight: Double, _ color: Color, _ anchor: Double) {
+                let t = g.resolve(Text(s.replacingOccurrences(of: "\n", with: " ")).font(weftFont(size, weight)).foregroundStyle(color))
+                let m = t.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
+                g.draw(t, in: CGRect(x: x - m.width * anchor, y: y - m.height / 2, width: m.width, height: m.height))
+            }
+            if !ch.round && ch.kind != "sparkline" {
+                // The grid, under everything.
+                if ch.grid == "y" || ch.grid == "both" {
+                    for t in ch.y { g.fill(Path(CGRect(x: x0, y: fy(t.at), width: w, height: 1)), with: .color(P.line.opacity(0.8))) }
+                }
+                if ch.grid == "x" || ch.grid == "both" {
+                    for t in ch.x { g.fill(Path(CGRect(x: fx(t.at), y: y0, width: 1, height: h)), with: .color(P.line.opacity(0.8))) }
+                }
+                if ch.yLabels {
+                    for t in ch.y { words(t.label, x0 - 8, fy(t.at), 11, 400, P.ink3, 1) }
+                }
+                if ch.xLabels {
+                    let n = ch.x.count
+                    for (i, t) in ch.x.enumerated() {
+                        // The first and last keep inside the plot.
+                        let anchor = n > 1 && i == 0 && t.at < 0.02 ? 0 : n > 1 && i == n - 1 && t.at > 0.98 ? 1 : 0.5
+                        words(t.label, fx(t.at), y0 + h + 12, 11, 400, P.ink3, anchor)
+                    }
+                }
+            }
+            for (i, s) in ch.series.enumerated() {
+                let color = theme.series(ch, i)
+                switch s.mark {
+                case "line", "area":
+                    let pts = s.points.map { CGPoint(x: fx($0[0]), y: fy($0[1])) }
+                    if pts.count < 2 { continue }
+                    if s.mark == "area" {
+                        var area = line(pts, s)
+                        if s.points.contains(where: { $0[2] != 0 }) {
+                            for q in s.points.reversed() { area.addLine(to: CGPoint(x: fx(q[0]), y: fy(q[2]))) }
+                        } else {
+                            area.addLine(to: CGPoint(x: pts[pts.count - 1].x, y: fy(0)))
+                            area.addLine(to: CGPoint(x: pts[0].x, y: fy(0)))
+                        }
+                        area.closeSubpath()
+                        g.fill(area, with: .color(color.opacity(0.18)))
+                    }
+                    g.stroke(line(pts, s), with: .color(color), style: StrokeStyle(lineWidth: ch.kind == "sparkline" ? 1.5 : 2, lineCap: .round, lineJoin: .round))
+                case "bar":
+                    for q in s.bars {
+                        let (l, r) = (fx(q[0]), fx(q[1]))
+                        let (top, bottom) = (fy(q[3]), fy(q[2]))
+                        let radius = min((r - l) / 4, 3)
+                        let rect = CGRect(x: l, y: top, width: max(r - l, 1), height: max(bottom - top, 0))
+                        g.fill(UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: radius).path(in: rect), with: .color(color))
+                    }
+                case "dot":
+                    for q in s.points {
+                        let r = q[2] > 0 ? q[2] : 3.5
+                        g.fill(Path(ellipseIn: CGRect(x: fx(q[0]) - r, y: fy(q[1]) - r, width: 2 * r, height: 2 * r)), with: .color(color.opacity(0.85)))
+                    }
+                case "slices":
+                    let c = CGPoint(x: x0 + w / 2, y: y0 + h / 2)
+                    let r = min(w, h) / 2 - 2
+                    for (k, sl) in s.slices.enumerated() {
+                        let col = k < s.colors.count ? theme.color(s.colors[k], P.ink) : theme.series(ch, k)
+                        let lift: Double = hover == k ? 3 : 0
+                        var p = Path()
+                        p.addArc(center: c, radius: r + lift, startAngle: .degrees(sl[0] * 360 - 90), endAngle: .degrees(sl[1] * 360 - 90), clockwise: false)
+                        if ch.hole > 0 {
+                            p.addArc(center: c, radius: r * ch.hole, startAngle: .degrees(sl[1] * 360 - 90), endAngle: .degrees(sl[0] * 360 - 90), clockwise: true)
+                        } else {
+                            p.addLine(to: c)
+                        }
+                        p.closeSubpath()
+                        g.fill(p, with: .color(col))
+                        // A thin gap between slices, in the chat's own colour.
+                        let a = (sl[0] * 360 - 90) * .pi / 180
+                        var gap = Path()
+                        gap.move(to: c)
+                        gap.addLine(to: CGPoint(x: c.x + (r + lift) * cos(a), y: c.y + (r + lift) * sin(a)))
+                        g.stroke(gap, with: .color(P.bg), lineWidth: 1.5)
+                    }
+                    if ch.hole > 0 {
+                        let hole = r * ch.hole
+                        g.fill(Path(ellipseIn: CGRect(x: c.x - hole, y: c.y - hole, width: 2 * hole, height: 2 * hole)), with: .color(P.bg))
+                    }
+                case "cells":
+                    let from = s.colors.first.map { theme.color($0, P.ink) } ?? P.raised2
+                    let to = s.colors.count > 1 ? theme.color(s.colors[1], P.ink) : color
+                    let (rf, rt) = (from.resolve(in: g.environment), to.resolve(in: g.environment))
+                    for q in s.cells {
+                        let (l, r) = (fx(q[0]), fx(q[1]))
+                        let (top, bottom) = (fy(q[3]), fy(q[2]))
+                        let rect = CGRect(x: l + 1, y: top + 1, width: max(r - l - 2, 1), height: max(bottom - top - 2, 1))
+                        let k = Float(q[4])
+                        let mixed = Color.Resolved(red: rf.red + (rt.red - rf.red) * k, green: rf.green + (rt.green - rf.green) * k, blue: rf.blue + (rt.blue - rf.blue) * k, opacity: rf.opacity + (rt.opacity - rf.opacity) * k)
+                        g.fill(RoundedRectangle(cornerRadius: 3).path(in: rect), with: .color(Color(mixed)))
+                    }
+                default: break
+                }
+            }
+            if let goal = ch.goal {
+                let y = fy(goal.at)
+                var p = Path()
+                p.move(to: CGPoint(x: x0, y: y))
+                p.addLine(to: CGPoint(x: x0 + w, y: y))
+                g.stroke(p, with: .color(P.ink3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                words(goal.label, x0 + w - 2, y - 8, 11, 500, P.ink2, 1)
+            }
+            // What's under the finger.
+            guard let k = hover, k < ch.tips.count else { return }
+            let tip = ch.tips[k]
+            var anchorX = x0 + w / 2
+            if !ch.round, let at = tip.at {
+                anchorX = fx(at)
+                g.fill(Path(CGRect(x: anchorX, y: y0, width: 1, height: h)), with: .color(P.ink3.opacity(0.6)))
+                for (i, s) in ch.series.enumerated() where s.mark == "line" || s.mark == "area" {
+                    if let q = s.points.first(where: { abs($0[0] - at) < 0.0001 }) {
+                        let dot = CGRect(x: fx(q[0]) - 4, y: fy(q[1]) - 4, width: 8, height: 8)
+                        g.fill(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(P.bg))
+                        g.fill(Path(ellipseIn: dot), with: .color(theme.series(ch, i)))
+                    }
+                }
+            }
+            // Its box: the title, then each value with its series' colour.
+            var lines: [(String, Color?)] = [(tip.title, nil)]
+            for (i, v) in tip.values.enumerated() {
+                let c: Color? = ch.round ? (ch.series.first.flatMap { k < $0.colors.count ? theme.color($0.colors[k], P.ink) : nil }) : theme.series(ch, i)
+                var name = v
+                if !ch.round && ch.series.count >= 2, i < ch.series.count, !ch.series[i].name.isEmpty { name = "\(ch.series[i].name)  \(v)" }
+                lines.append((name, c))
+            }
+            let widest = lines.map { weftWidth($0.0, 12, 600) + ($0.1 != nil ? 14 : 0) }.max() ?? 0
+            let (bw, bh) = (widest + 20, Double(lines.count) * 18 + 12)
+            var left = anchorX + 10
+            if left + bw > size.width { left = anchorX - 10 - bw }
+            left = max(left, 0)
+            let box = CGRect(x: left, y: 2, width: bw, height: bh)
+            g.fill(RoundedRectangle(cornerRadius: 8).path(in: box), with: .color(P.raised))
+            g.stroke(RoundedRectangle(cornerRadius: 8).path(in: box.insetBy(dx: 0.5, dy: 0.5)), with: .color(P.line), lineWidth: 1)
+            for (i, (line, c)) in lines.enumerated() {
+                let y = 2 + 6 + 9 + Double(i) * 18
+                var x = left + 10
+                if let c {
+                    g.fill(RoundedRectangle(cornerRadius: 2).path(in: CGRect(x: x, y: y - 4, width: 8, height: 8)), with: .color(c))
+                    x += 14
+                }
+                words(line, x, y, 12, i == 0 ? 600 : 400, i == 0 ? P.ink : P.ink2, 0)
+            }
+        }
+    }
+
+    /// A line through `pts`, curved through them when smooth (Catmull-Rom), or in steps.
+    private func line(_ pts: [CGPoint], _ s: WSeries) -> Path {
+        var p = Path()
+        guard let first = pts.first else { return p }
+        p.move(to: first)
+        if s.step {
+            for i in 1..<pts.count {
+                p.addLine(to: CGPoint(x: pts[i].x, y: pts[i - 1].y))
+                p.addLine(to: pts[i])
+            }
+            return p
+        }
+        if !s.smooth || pts.count < 3 {
+            for q in pts.dropFirst() { p.addLine(to: q) }
+            return p
+        }
+        for i in 0..<(pts.count - 1) {
+            let p0 = pts[max(i - 1, 0)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(i + 2, pts.count - 1)]
+            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
+            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
+            p.addCurve(to: p2, control1: c1, control2: c2)
+        }
+        return p
+    }
+}
+
+/// The system's symbol for a Lucide icon, where it has one plainly the same, as the
+/// iPhone draws its icons (docs/weft-spec.md, `icon`); nil draws the icon's own ops.
+func weftSymbol(_ lucide: String) -> String? {
+    guard let name = lucideSymbols[lucide], UIImage(systemName: name) != nil else { return nil }
+    return name
+}
+
+private let lucideSymbols: [String: String] = [
+    "check": "checkmark", "x": "xmark", "plus": "plus", "minus": "minus",
+    "circle-check": "checkmark.circle", "circle-x": "xmark.circle", "info": "info.circle",
+    "triangle-alert": "exclamationmark.triangle", "alert-triangle": "exclamationmark.triangle",
+    "clock": "clock", "timer": "timer", "calendar": "calendar", "bell": "bell",
+    "user": "person", "users": "person.2", "heart": "heart", "star": "star",
+    "flame": "flame", "zap": "bolt", "sun": "sun.max", "moon": "moon", "cloud": "cloud",
+    "cloud-rain": "cloud.rain", "cloud-snow": "cloud.snow", "cloud-sun": "cloud.sun",
+    "trending-up": "chart.line.uptrend.xyaxis", "trending-down": "chart.line.downtrend.xyaxis",
+    "chart-bar": "chart.bar", "bar-chart": "chart.bar", "activity": "waveform.path.ecg",
+    "wallet": "wallet.bifold", "credit-card": "creditcard", "shopping-cart": "cart",
+    "package": "shippingbox", "gift": "gift", "tag": "tag", "bookmark": "bookmark",
+    "search": "magnifyingglass", "settings": "gearshape", "mail": "envelope", "phone": "phone",
+    "house": "house", "home": "house", "map-pin": "mappin", "globe": "globe", "lock": "lock",
+    "trash": "trash", "trash-2": "trash", "pencil": "pencil", "copy": "doc.on.doc",
+    "link": "link", "external-link": "arrow.up.right.square", "eye": "eye",
+    "file": "doc", "folder": "folder", "image": "photo", "camera": "camera", "music": "music.note",
+    "download": "arrow.down.to.line", "upload": "arrow.up.to.line", "refresh-cw": "arrow.clockwise",
+    "arrow-right": "arrow.right", "arrow-left": "arrow.left", "arrow-up": "arrow.up", "arrow-down": "arrow.down",
+    "chevron-right": "chevron.right", "chevron-left": "chevron.left", "chevron-up": "chevron.up", "chevron-down": "chevron.down",
+    "play": "play", "pause": "pause", "server": "server.rack", "database": "cylinder",
+    "terminal": "terminal", "cpu": "cpu", "code": "chevron.left.forwardslash.chevron.right",
+]

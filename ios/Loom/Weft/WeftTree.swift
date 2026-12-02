@@ -1,0 +1,1372 @@
+import Foundation
+
+// Weft's tree, as the instance sends it for a view (docs/weft-ir.md), read once when the
+// message comes, and drawn by `WeftDraw.swift` (PLAN.md, "Weft"). Nothing here decides
+// anything: the instance built, checked and resolved the view, and this only holds it in
+// types the renderer reads fast, as desktop/src/weft/mod.rs does for the desktop.
+
+enum Weft {
+    /// The newest Weft version this app draws, which `hello` says (the core's `weft`).
+    static let version = 1
+    /// The most nodes, depth, ops in a drawing, series and points in a chart, and
+    /// pictures an app draws (docs/weft-ir.md, "Limits").
+    static let mostNodes = 5000
+    static let mostDepth = 64
+    static let mostOps = 5000
+    static let mostSeries = 12
+    static let mostPoints = 2000
+    static let mostPictures = 30
+}
+
+/// A view, as its block in a message keeps it.
+struct WeftView: Equatable, Sendable {
+    var id: String
+    var title: String
+    var width: Width
+    var tree: WNode
+    /// The tree as it came, for a change sent as ops (`view.changed`'s `ops`).
+    var raw: JSON
+    /// Its own keyframes, by name, for `anim`.
+    var keyframes: [String: [WKey]]
+    /// How many times it has changed.
+    var rev: Int
+    /// Whether it has a script on the instance, which wants to know it's on screen.
+    var logic: Bool
+    /// Why its script stopped, when it has: it shows its last tree with this under it.
+    var stopped: String?
+    /// The actions it declared.
+    var actions: [String]
+
+    enum Width: Equatable, Sendable {
+        case fill, fit
+        case px(Double)
+    }
+
+    /// The view a block's `view` holds, or none when it isn't one an app can draw.
+    init?(_ v: JSON) {
+        guard case .object = v["tree"], let tree = WNode.read(v["tree"]) else { return nil }
+        id = v["id"].text
+        title = v["title"].text
+        switch v["width"] {
+        case .string("fit"): width = .fit
+        case .number(let n): width = .px(n)
+        default: width = .fill
+        }
+        self.tree = tree
+        raw = v["tree"]
+        keyframes = WKey.all(v["keyframes"])
+        rev = v["rev"].int ?? 0
+        logic = v["logic"].bool == true
+        stopped = Self.stopped(v)
+        actions = v["actions"].array.map(\.text)
+    }
+
+    private static func stopped(_ v: JSON) -> String? {
+        guard let s = v["stopped"].string, !s.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return s
+    }
+
+    /// The view after `view.changed` (protocol.md, "Views"): its new tree where one came,
+    /// whole or as ops, at its new `rev`. None for a change older than what it shows, or
+    /// a tree that can't be drawn. Its `state` and `data` are the instance's: the tree
+    /// has them.
+    func changed(_ f: JSON) -> WeftView? {
+        let rev = f["rev"].int ?? self.rev
+        if rev < self.rev { return nil }
+        var out = self
+        out.rev = rev
+        if case .object = f["tree"] {
+            guard let t = WNode.read(f["tree"]) else { return nil }
+            out.tree = t
+            out.raw = f["tree"]
+        } else if case .array(let ops) = f["ops"] {
+            let raw = WNode.apply(ops, to: self.raw)
+            guard let t = WNode.read(raw) else { return nil }
+            out.tree = t
+            out.raw = raw
+        }
+        if case .object = f["keyframes"] { out.keyframes = WKey.all(f["keyframes"]) }
+        if !f["stopped"].isNull { out.stopped = Self.stopped(f) }
+        return out
+    }
+
+    /// This view with the tree the instance gave for the person's filters and sorts
+    /// (`view.filter`), or none when it can't be drawn.
+    func with(tree: JSON) -> WeftView? {
+        guard let t = WNode.read(tree) else { return nil }
+        var out = self
+        out.tree = t
+        out.raw = tree
+        return out
+    }
+
+    /// The files its pictures show, by SHA-256.
+    var pictures: [String] {
+        var out: [String] = []
+        tree.walk { n in
+            if case .img(let i) = n.kind, !i.file.isEmpty { out.append(i.file) }
+            if case .draw(let d) = n.kind {
+                for op in d.ops { if case .image(let file, _) = op { out.append(file) } }
+            }
+        }
+        return out
+    }
+}
+
+// MARK: Values
+
+/// A length: pixels, a fraction of the box it's in, as big as what's in it, `auto`, or
+/// all of it.
+enum WLen: Equatable, Sendable {
+    case px(Double)
+    case pct(Double)
+    case fit, auto, full
+
+    init?(_ v: JSON) {
+        switch v {
+        case .number(let n): self = .px(n)
+        case .string(let s):
+            switch s {
+            case "fit": self = .fit
+            case "auto": self = .auto
+            case "full": self = .full
+            default:
+                guard s.hasSuffix("%"), let p = Double(s.dropLast()) else { return nil }
+                self = .pct(p / 100)
+            }
+        default: return nil
+        }
+    }
+
+    /// Its pixels in a box `of` wide (or tall), when it says a size there.
+    func resolve(_ of: Double?) -> Double? {
+        switch self {
+        case .px(let p): return p
+        case .pct(let f): return of.map { $0 * f }
+        case .full: return of
+        case .fit, .auto: return nil
+        }
+    }
+}
+
+/// A colour: one of loom's tokens with how opaque, a fixed one, none, or the text's.
+enum WColor: Equatable, Sendable {
+    case token(String, Double)
+    case rgba(UInt32)
+    case transparent
+    case current
+
+    init?(_ v: JSON) {
+        guard let s = v.string else { return nil }
+        if s == "transparent" { self = .transparent; return }
+        if s == "current" || s == "currentColor" { self = .current; return }
+        if s.hasPrefix("@") {
+            let t = s.dropFirst()
+            if let slash = t.firstIndex(of: "/") {
+                self = .token(String(t[..<slash]), Double(t[t.index(after: slash)...]) ?? 1)
+            } else {
+                self = .token(String(t), 1)
+            }
+            return
+        }
+        guard s.hasPrefix("#"), let n = UInt32(s.dropFirst(), radix: 16) else { return nil }
+        switch s.count - 1 {
+        case 6: self = .rgba((n << 8) | 0xff)
+        case 8: self = .rgba(n)
+        default: return nil
+        }
+    }
+}
+
+struct WStop: Equatable, Sendable {
+    var at: Double
+    var color: WColor
+
+    static func all(_ v: JSON) -> [WStop] {
+        v.array.compactMap { s in
+            let a = s.array
+            guard a.count > 1, let at = a[0].double, let c = WColor(a[1]) else { return nil }
+            return WStop(at: at, color: c)
+        }
+    }
+}
+
+/// A box's paint: a colour or a gradient across it.
+enum WPaint: Equatable, Sendable {
+    case color(WColor)
+    /// A gradient at an angle in degrees, as CSS's (90 is to the right).
+    case linear(Double, [WStop])
+    /// A gradient from a middle, as fractions of the box.
+    case radial(Double, Double, [WStop])
+
+    init?(_ v: JSON) {
+        if v.string != nil {
+            guard let c = WColor(v) else { return nil }
+            self = .color(c)
+            return
+        }
+        let stops = WStop.all(v["stops"])
+        if let a = v["linear"].double {
+            self = .linear(a, stops)
+            return
+        }
+        let r = v["radial"].array.compactMap(\.double)
+        if r.count >= 2 {
+            self = .radial(r[0], r[1], stops)
+            return
+        }
+        return nil
+    }
+}
+
+/// A paint in a drawing, in the drawing's own space.
+enum WInk: Equatable, Sendable {
+    case color(WColor)
+    case linear([Double], [WStop])
+    case radial([Double], [WStop])
+
+    init?(_ v: JSON) {
+        if v.string != nil {
+            guard let c = WColor(v) else { return nil }
+            self = .color(c)
+            return
+        }
+        let stops = WStop.all(v["stops"])
+        let l = v["linear"].array.compactMap(\.double)
+        if l.count == 4 { self = .linear(l, stops); return }
+        let r = v["radial"].array.compactMap(\.double)
+        if r.count == 3 { self = .radial(r, stops); return }
+        return nil
+    }
+}
+
+struct WShadow: Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var blur: Double
+    var spread: Double
+    var color: WColor
+}
+
+/// A grid's track.
+indirect enum WTrack: Equatable, Sendable {
+    case px(Double)
+    case fr(Double)
+    case auto
+    /// `min`, as small as what's in it.
+    case min
+    /// `max`, as big as what's in it.
+    case max
+    /// `minmax(a, b)`: at least `a` pixels (nil for what's in it), at most `b`.
+    case minmax(Double?, WTrack)
+
+    init(_ v: JSON) {
+        switch v {
+        case .number(let n): self = .px(n)
+        case .string(let s):
+            if s.hasSuffix("fr"), let f = Double(s.dropLast(2)) { self = .fr(f); return }
+            if s == "min" || s == "min-content" { self = .min; return }
+            if s == "max" || s == "max-content" { self = .max; return }
+            if s.hasSuffix("px"), let p = Double(s.dropLast(2)) { self = .px(p); return }
+            self = .auto
+        case .object:
+            let m = v["minmax"].array
+            guard m.count == 2 else { self = .auto; return }
+            self = .minmax(m[0].double, WTrack(m[1]))
+        default: self = .auto
+        }
+    }
+}
+
+/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`.
+struct WEase: Equatable, Sendable {
+    var x1, y1, x2, y2: Double
+
+    static let linear = WEase(x1: 0, y1: 0, x2: 1, y2: 1)
+    /// CSS's `ease`, what a transition or an animation without one has.
+    static let ease = WEase(x1: 0.25, y1: 0.1, x2: 0.25, y2: 1)
+    static let easeOut = WEase(x1: 0, y1: 0, x2: 0.58, y2: 1)
+
+    /// An easing by its name in the tree (docs/weft-ir.md, "Style"), or `or`.
+    static func of(_ v: JSON, or: WEase) -> WEase {
+        switch v["ease"].string {
+        case "linear": return .linear
+        case "in", "ease-in": return WEase(x1: 0.42, y1: 0, x2: 1, y2: 1)
+        case "out", "ease-out": return .easeOut
+        case "in-out", "ease-in-out": return WEase(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
+        case "spring": return WEase(x1: 0.34, y1: 1.56, x2: 0.64, y2: 1)
+        case "ease": return .ease
+        default: return or
+        }
+    }
+
+    /// How far it has got at `t`, from 0 to 1 (more or less, for a spring), as
+    /// desktop/src/weft/mod.rs's `eased`.
+    func at(_ t: Double) -> Double {
+        if t <= 0 { return 0 }
+        if t >= 1 { return 1 }
+        if self == .linear { return t }
+        func curve(_ a: Double, _ b: Double, _ s: Double) -> Double {
+            let r = 1 - s
+            return 3 * r * r * s * a + 3 * r * s * s * b + s * s * s
+        }
+        // The point along the curve whose x is t: Newton's steps, then halving.
+        var s = t
+        for _ in 0..<8 {
+            let x = curve(x1, x2, s) - t
+            if abs(x) < 1e-5 { return curve(y1, y2, s) }
+            let r = 1 - s
+            let dx = 3 * r * r * x1 + 6 * r * s * (x2 - x1) + 3 * s * s * (1 - x2)
+            if abs(dx) < 1e-6 { break }
+            s -= x / dx
+        }
+        var lo = 0.0, hi = 1.0
+        s = t
+        for _ in 0..<30 {
+            let x = curve(x1, x2, s)
+            if abs(x - t) < 1e-5 { break }
+            if x < t { lo = s } else { hi = s }
+            s = (lo + hi) / 2
+        }
+        return curve(y1, y2, s)
+    }
+}
+
+func lerp(_ a: Double, _ b: Double, _ k: Double) -> Double { a + (b - a) * k }
+
+func lerpPair(_ a: [Double], _ b: [Double], _ k: Double) -> [Double] {
+    [lerp(a[0], b[0], k), lerp(a[1], b[1], k)]
+}
+
+/// A move along one axis: pixels, and a fraction of the node's own size.
+private func shift(_ v: JSON) -> [Double]? {
+    switch WLen(v) {
+    case .px(let p)?: return [p, 0]
+    case .pct(let f)?: return [0, f]
+    case .full?: return [0, 1]
+    case .fit?, .auto?: return [0, 0]
+    case nil: return nil
+    }
+}
+
+private func pairOrOne(_ v: JSON) -> [Double]? {
+    if let n = v.double { return [n, n] }
+    let a = v.array.compactMap(\.double)
+    return a.count == 2 ? a : nil
+}
+
+/// A transform: moved by `tx` and `ty`, turned `rotate` degrees, scaled and skewed
+/// (degrees), about `origin`, fractions of its box.
+struct WTf: Equatable, Sendable {
+    var tx: [Double] = [0, 0]
+    var ty: [Double] = [0, 0]
+    var rotate: Double = 0
+    var scale: [Double] = [1, 1]
+    var skew: [Double] = [0, 0]
+    var origin: [Double] = [0.5, 0.5]
+
+    init() {}
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        read(v)
+        if let o = pairOrOne(v["origin"]) { origin = o }
+    }
+
+    /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
+    mutating func read(_ v: JSON) {
+        if let x = shift(v["tx"]) { tx = x }
+        if let y = shift(v["ty"]) { ty = y }
+        if let r = v["rotate"].double { rotate = r }
+        if let s = pairOrOne(v["scale"]) { scale = s }
+        if let s = pairOrOne(v["skew"]) { skew = s }
+    }
+
+    var movesOnly: Bool { rotate == 0 && scale == [1, 1] && skew == [0, 0] }
+    var isIdentity: Bool { movesOnly && tx == [0, 0] && ty == [0, 0] }
+
+    /// How far it moves a node `w` by `h`.
+    func offset(_ w: Double, _ h: Double) -> (Double, Double) {
+        (tx[0] + tx[1] * w, ty[0] + ty[1] * h)
+    }
+
+    /// Its turn, scale and skew about its origin in a box `w` by `h` at the origin, as
+    /// a matrix as SVG's `[a, b, c, d, e, f]`, or none when it has none.
+    func matrix(_ w: Double, _ h: Double) -> [Double]? {
+        if movesOnly { return nil }
+        let (ox, oy) = (origin[0] * w, origin[1] * h)
+        let r = rotate * .pi / 180
+        let (sn, cs) = (sin(r), cos(r))
+        let (sx, sy) = (scale[0], scale[1])
+        let (kx, ky) = (tan(skew[0] * .pi / 180), tan(skew[1] * .pi / 180))
+        // rotate · scale · skew, as CSS's transform list says them.
+        let rs = [cs * sx, sn * sx, -sn * sy, cs * sy]
+        let a = rs[0] + rs[2] * ky
+        let b = rs[1] + rs[3] * ky
+        let c = rs[0] * kx + rs[2]
+        let d = rs[1] * kx + rs[3]
+        return [a, b, c, d, ox - (a * ox + c * oy), oy - (b * ox + d * oy)]
+    }
+
+    /// This one `k` of the way to `b`.
+    func mix(_ b: WTf, _ k: Double) -> WTf {
+        var o = WTf()
+        o.tx = lerpPair(tx, b.tx, k)
+        o.ty = lerpPair(ty, b.ty, k)
+        o.rotate = lerp(rotate, b.rotate, k)
+        o.scale = lerpPair(scale, b.scale, k)
+        o.skew = lerpPair(skew, b.skew, k)
+        o.origin = b.origin
+        return o
+    }
+}
+
+/// A transition: what eases between a node's styles, how long it takes and after what.
+struct WTr: Equatable, Sendable {
+    var colors: Bool
+    var opacity: Bool
+    var transform: Bool
+    var ms: Double
+    var ease: WEase
+    var delay: Double
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        let props = v["props"].isNull ? ["colors"] : v["props"].array.map(\.text)
+        colors = props.contains("colors")
+        opacity = props.contains("opacity")
+        transform = props.contains("transform")
+        ms = max(v["ms"].double ?? 150, 0)
+        ease = WEase.of(v, or: .ease)
+        delay = max(v["delay"].double ?? 0, 0)
+    }
+}
+
+/// An animation: one of the view's keyframes, or loom's own, played `iter` times (as
+/// often as it likes when infinite), each `ms` long, after `delay`.
+struct WAnim: Equatable, Sendable {
+    var name: String
+    var ms: Double
+    var ease: WEase
+    var delay: Double
+    var iter: Double
+    var dir: String
+
+    init?(_ v: JSON) {
+        guard let n = v["name"].string else { return nil }
+        name = n
+        ms = max(v["ms"].double ?? 1000, 0)
+        ease = WEase.of(v, or: .ease)
+        delay = v["delay"].double ?? 0
+        switch v["iter"] {
+        case .string("inf"): iter = .infinity
+        case .number(let n): iter = max(n, 0)
+        default: iter = 1
+        }
+        dir = v["dir"].text
+    }
+
+    /// Where it is `at` ms after it started, as a fraction of its keyframes, or none
+    /// while it waits out its delay and once it's done.
+    func phase(_ at: Double) -> Double? {
+        let t = at - delay
+        if t < 0 || ms <= 0 { return nil }
+        let n = t / ms
+        if n >= iter { return nil }
+        let k = n.rounded(.down), f = n - k
+        let odd = Int(k) % 2 == 1
+        switch dir {
+        case "reverse": return 1 - f
+        case "alternate" where odd: return 1 - f
+        case "alternate-reverse" where !odd: return 1 - f
+        default: return f
+        }
+    }
+
+    /// Whether it's still to play, or playing, `at` ms after it started.
+    func going(_ at: Double) -> Bool {
+        iter.isInfinite || at - delay < ms * iter
+    }
+}
+
+/// An entrance, played once when the node first shows: from these to its own style.
+struct WEnter: Equatable, Sendable {
+    var fade: Double
+    var x: Double
+    var y: Double
+    var scale: Double
+    var ms: Double
+    var ease: WEase
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        fade = min(max(v["fade"].double ?? 1, 0), 1)
+        x = v["x"].double ?? 0
+        y = v["y"].double ?? 0
+        scale = v["scale"].double ?? 1
+        ms = max(v["ms"].double ?? 200, 0)
+        ease = WEase.of(v, or: .easeOut)
+    }
+}
+
+/// A keyframe: at what fraction of the animation, what it says, and how the stretch after
+/// it eases, when not as the animation does.
+struct WKey: Equatable, Sendable {
+    var at: Double
+    var opacity: Double?
+    var tx: [Double]?
+    var ty: [Double]?
+    var rotate: Double?
+    var scale: [Double]?
+    var skew: [Double]?
+    var bg: WColor?
+    var fg: WColor?
+    var bc: WColor?
+    var ease: WEase?
+
+    init(at: Double, opacity: Double? = nil, ty: [Double]? = nil, rotate: Double? = nil, scale: [Double]? = nil, ease: WEase? = nil) {
+        self.at = at
+        self.opacity = opacity
+        self.ty = ty
+        self.rotate = rotate
+        self.scale = scale
+        self.ease = ease
+    }
+
+    init?(_ v: JSON) {
+        let a = v.array
+        guard a.count == 2, let at = a[0].double else { return nil }
+        let s = a[1]
+        var tf = WTf()
+        tf.read(s)
+        let inner = s["tf"]
+        if case .object = inner { tf.read(inner) }
+        func has(_ k: String) -> Bool { !s[k].isNull || !inner[k].isNull }
+        self.at = min(max(at, 0), 1)
+        opacity = s["opacity"].double
+        tx = has("tx") ? tf.tx : nil
+        ty = has("ty") ? tf.ty : nil
+        rotate = has("rotate") ? tf.rotate : nil
+        scale = has("scale") ? tf.scale : nil
+        skew = has("skew") ? tf.skew : nil
+        bg = WColor(s["bg"])
+        fg = WColor(s["fg"])
+        bc = WColor(s["bc"])
+        ease = nil
+    }
+
+    /// The view's own keyframes, by name, each in order.
+    static func all(_ v: JSON) -> [String: [WKey]] {
+        guard case .object(let o) = v else { return [:] }
+        var out: [String: [WKey]] = [:]
+        for (name, frames) in o {
+            out[name] = frames.array.compactMap(WKey.init).sorted { $0.at < $1.at }
+        }
+        return out
+    }
+
+    /// loom's own animations, as Weft's web renderer has them (design/weft.js).
+    static func own(_ name: String) -> [WKey]? {
+        switch name {
+        case "spin": return [WKey(at: 1, rotate: 360)]
+        case "pulse": return [WKey(at: 0.5, opacity: 0.5)]
+        case "bounce":
+            return [WKey(at: 0, ty: [0, -0.25], ease: WEase(x1: 0.8, y1: 0, x2: 1, y2: 1)),
+                    WKey(at: 0.5, ty: [0, 0], ease: WEase(x1: 0, y1: 0, x2: 0.2, y2: 1)),
+                    WKey(at: 1, ty: [0, -0.25], ease: WEase(x1: 0.8, y1: 0, x2: 1, y2: 1))]
+        case "ping": return [WKey(at: 0.75, opacity: 0, scale: [2, 2]), WKey(at: 1, opacity: 0, scale: [2, 2])]
+        case "shimmer": return [WKey(at: 0, opacity: 1), WKey(at: 0.5, opacity: 0.55), WKey(at: 1, opacity: 1)]
+        default: return nil
+        }
+    }
+}
+
+/// A property through an animation's keyframes at `p`, from 0 to 1: from frame to frame,
+/// each stretch eased as its first frame says or as the animation does, with the node's
+/// own value (`own`) at the start and end where no frame says it. None when no frame says
+/// it. As desktop/src/weft/mod.rs's `track`.
+func keyTrack<T>(_ keys: [WKey], _ get: (WKey) -> T?, own: T?, _ p: Double, _ ease: WEase, _ mix: (T, T, Double) -> T) -> T? {
+    var pts: [(Double, T, WEase)] = keys.compactMap { k in get(k).map { (k.at, $0, k.ease ?? ease) } }
+    guard let first = pts.first?.0, let last = pts.last?.0 else { return nil }
+    if let o = own {
+        if first > 0 { pts.insert((0, o, ease), at: 0) }
+        if last < 1 { pts.append((1, o, ease)) }
+    }
+    if p <= pts[0].0 { return pts[0].1 }
+    for i in 0..<(pts.count - 1) {
+        let (aAt, a, e) = pts[i]
+        let (bAt, b, _) = pts[i + 1]
+        if p <= bAt {
+            let span = bAt - aAt
+            let t = span > 0 ? (p - aAt) / span : 1
+            return mix(a, b, e.at(t))
+        }
+    }
+    return pts.last?.1
+}
+
+// MARK: Style
+
+/// A node's style: only what it sets (docs/weft-ir.md, "Style").
+struct WStyle: Equatable, Sendable {
+    var display: String?
+    var dir: String?
+    var wrap: Bool?
+    var gap: [Double]?
+    var align: String?
+    var justify: String?
+    var alignSelf: String?
+    var content: String?
+    var grow: Double?
+    var shrink: Double?
+    var basis: WLen?
+    var cols: [WTrack]?
+    var rows: [WTrack]?
+    var flow: String?
+    var col: [Int]?
+    var row: [Int]?
+    var abs: Bool?
+    var inset: [WLen?]?
+    var z: Double?
+    var w: WLen?
+    var h: WLen?
+    var minw: WLen?
+    var minh: WLen?
+    var maxw: WLen?
+    var maxh: WLen?
+    var aspect: Double?
+    var p: [Double]?
+    /// Margins, nil for `auto`.
+    var m: [Double?]?
+    var overflow: String?
+    var bg: WPaint?
+    var fg: WColor?
+    var bw: [Double]?
+    var bc: WColor?
+    var bs: String?
+    var r: [Double]?
+    var ring: WRing?
+    var shadow: [WShadow]?
+    var opacity: Double?
+    var blur: Double?
+    var bblur: Double?
+    var filter: WFilter?
+    var tf: WTf?
+    var tr: WTr?
+    var anim: WAnim?
+    var enter: WEnter?
+    var size: Double?
+    var weight: Double?
+    var mono: Bool?
+    var italic: Bool?
+    var lh: Double?
+    var lhpx: Double?
+    var track: Double?
+    var talign: String?
+    var textCase: String?
+    var deco: String?
+    var tabular: Bool?
+    var clamp: Int?
+    var ws: String?
+    var wbreak: String?
+    var select: Bool?
+    var group: Bool?
+
+    init() {}
+
+    init(_ v: JSON) {
+        guard case .object = v else { return }
+        func s(_ k: String) -> String? { v[k].string }
+        func len(_ k: String) -> WLen? { WLen(v[k]) }
+        func nums(_ k: String, _ n: Int) -> [Double]? {
+            let a = v[k].array.compactMap(\.double)
+            return a.count == n ? a : nil
+        }
+        func tracks(_ k: String) -> [WTrack]? {
+            guard case .array(let a) = v[k] else { return nil }
+            return a.map(WTrack.init)
+        }
+        display = s("display")
+        dir = s("dir")
+        wrap = v["wrap"].bool
+        gap = nums("gap", 2) ?? v["gap"].double.map { [$0, $0] }
+        align = s("align")
+        justify = s("justify")
+        alignSelf = s("self")
+        content = s("content")
+        grow = v["grow"].double
+        shrink = v["shrink"].double
+        basis = len("basis")
+        cols = tracks("cols")
+        rows = tracks("rows")
+        flow = s("flow")
+        col = nums("col", 2)?.map { Int($0) }
+        row = nums("row", 2)?.map { Int($0) }
+        abs = s("pos").map { $0 == "abs" }
+        if case .array(let a) = v["inset"], a.count == 4 { inset = a.map { WLen($0) } }
+        z = v["z"].double
+        w = len("w")
+        h = len("h")
+        minw = len("minw")
+        minh = len("minh")
+        maxw = len("maxw")
+        maxh = len("maxh")
+        aspect = v["aspect"].double
+        p = nums("p", 4)
+        if case .array(let a) = v["m"], a.count == 4 { m = a.map(\.double) }
+        overflow = s("overflow")
+        bg = WPaint(v["bg"])
+        fg = WColor(v["fg"])
+        bw = nums("bw", 4)
+        bc = WColor(v["bc"])
+        bs = s("bs")
+        r = nums("r", 4)
+        if let c = WColor(v["ring"]["color"]) {
+            ring = WRing(w: v["ring"]["w"].double ?? 1, color: c, offset: v["ring"]["offset"].double ?? 0)
+        }
+        if case .array(let a) = v["shadow"] {
+            shadow = a.compactMap { x in
+                WColor(x["color"]).map { WShadow(x: x["x"].double ?? 0, y: x["y"].double ?? 0, blur: x["blur"].double ?? 0, spread: x["spread"].double ?? 0, color: $0) }
+            }
+        }
+        opacity = v["opacity"].double
+        blur = v["blur"].double
+        bblur = v["bblur"].double
+        if case .object = v["filter"] {
+            filter = WFilter(grayscale: v["filter"]["grayscale"].double, brightness: v["filter"]["brightness"].double, invert: v["filter"]["invert"].double)
+        }
+        tf = WTf(v["tf"])
+        tr = WTr(v["tr"])
+        anim = WAnim(v["anim"])
+        enter = WEnter(v["enter"])
+        size = v["size"].double
+        weight = v["weight"].double
+        mono = s("font").map { $0 == "mono" }
+        italic = v["italic"].bool
+        lh = v["lh"].double
+        lhpx = v["lhpx"].double
+        track = v["track"].double
+        talign = s("talign")
+        textCase = s("case")
+        deco = s("deco")
+        tabular = s("num").map { $0 == "tabular" }
+        clamp = v["clamp"].int
+        ws = s("ws")
+        wbreak = s("wbreak")
+        select = v["select"].bool
+        group = v["group"].bool
+    }
+
+    /// This style with `b`'s over it, where `b` says something.
+    func with(_ b: WStyle) -> WStyle {
+        var a = self
+        func over<T>(_ k: WritableKeyPath<WStyle, T?>) {
+            if let x = b[keyPath: k] { a[keyPath: k] = x }
+        }
+        over(\.display); over(\.dir); over(\.wrap); over(\.gap); over(\.align); over(\.justify)
+        over(\.alignSelf); over(\.content); over(\.grow); over(\.shrink); over(\.basis); over(\.cols)
+        over(\.rows); over(\.flow); over(\.col); over(\.row); over(\.abs); over(\.inset); over(\.z)
+        over(\.w); over(\.h); over(\.minw); over(\.minh); over(\.maxw); over(\.maxh); over(\.aspect)
+        over(\.p); over(\.m); over(\.overflow); over(\.bg); over(\.fg); over(\.bw); over(\.bc)
+        over(\.bs); over(\.r); over(\.ring); over(\.shadow); over(\.opacity); over(\.blur)
+        over(\.bblur); over(\.filter); over(\.tf); over(\.tr); over(\.anim); over(\.enter)
+        over(\.size); over(\.weight); over(\.mono); over(\.italic); over(\.lh); over(\.lhpx)
+        over(\.track); over(\.talign); over(\.textCase); over(\.deco); over(\.tabular)
+        over(\.clamp); over(\.ws); over(\.wbreak); over(\.select); over(\.group)
+        return a
+    }
+}
+
+struct WRing: Equatable, Sendable {
+    var w: Double
+    var color: WColor
+    var offset: Double
+}
+
+struct WFilter: Equatable, Sendable {
+    var grayscale: Double?
+    var brightness: Double?
+    var invert: Double?
+}
+
+// MARK: Text, presses and forms
+
+/// A piece of a text, and what's different about it.
+struct WRun: Equatable, Sendable {
+    var text: String
+    var bold: Double?
+    var italic = false
+    var underline = false
+    var strike = false
+    var code = false
+    var mark = false
+    var sub = false
+    var sup = false
+    var mono = false
+    var fg: WColor?
+    var bg: WColor?
+    var size: Double?
+    var href: URL?
+
+    static func all(_ v: JSON) -> [WRun] {
+        v.array.map { r in
+            func flag(_ k: String) -> Bool { r[k].bool == true }
+            var run = WRun(text: r["text"].text)
+            switch r["b"] {
+            case .bool(true): run.bold = 700
+            case .number(let n): run.bold = n
+            default: break
+            }
+            run.italic = flag("i")
+            run.underline = flag("u")
+            run.strike = flag("strike") || flag("s")
+            run.code = flag("code") || flag("kbd")
+            run.mark = flag("mark")
+            run.sub = flag("sub")
+            run.sup = flag("sup")
+            run.mono = r["font"].string == "mono"
+            run.fg = WColor(r["fg"])
+            run.bg = WColor(r["bg"])
+            run.size = r["size"].double
+            if let h = r["href"].string, h.hasPrefix("https://") || h.hasPrefix("http://") { run.href = URL(string: h) }
+            return run
+        }
+    }
+}
+
+/// What pressing a node does.
+enum WPress: Equatable, Sendable {
+    /// One of the view's actions, with its value, asked first when `confirm` says so.
+    case action(String, JSON, confirm: String?)
+    /// A handler of the view's logic.
+    case handler(String)
+    /// Sends the form it's in.
+    case submit
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        if v["submit"].bool == true { self = .submit; return }
+        if let h = v["handler"].string { self = .handler(h); return }
+        guard let a = v["action"].string else { return nil }
+        self = .action(a, v["value"], confirm: v["confirm"].string)
+    }
+}
+
+/// A field of a form: its node, the name its value goes back by, and what it starts as.
+struct WField: Equatable, Sendable {
+    var node: String
+    var name: String
+    var start: JSON
+}
+
+/// A form: what sending it does, and its fields, in order.
+struct WForm: Equatable, Sendable {
+    /// Its box, the node a handler hears it from.
+    var node: String
+    var press: WPress
+    var fields: [WField]
+}
+
+// MARK: Drawings
+
+/// A path's command, in absolute coordinates.
+enum WSeg: Equatable, Sendable {
+    case m(Double, Double)
+    case l(Double, Double)
+    case c(Double, Double, Double, Double, Double, Double)
+    case q(Double, Double, Double, Double)
+    case z
+
+    static func all(_ v: JSON) -> [WSeg] {
+        v.array.compactMap { c in
+            let a = c.array
+            func n(_ i: Int) -> Double { i < a.count ? a[i].double ?? 0 : 0 }
+            switch a.first?.string {
+            case "M": return .m(n(1), n(2))
+            case "L": return .l(n(1), n(2))
+            case "C": return .c(n(1), n(2), n(3), n(4), n(5), n(6))
+            case "Q": return .q(n(1), n(2), n(3), n(4))
+            case "Z": return .z
+            default: return nil
+            }
+        }
+    }
+}
+
+/// A path op's look.
+struct WPathLook: Equatable, Sendable {
+    var fill: WInk?
+    var stroke: WInk?
+    var sw: Double
+    var dash: [Double]
+    var cap: String
+    var join: String
+    var evenOdd: Bool
+    var alpha: Double
+}
+
+/// A text op's look.
+struct WTextLook: Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var size: Double
+    var weight: Double
+    var mono: Bool
+    var fill: WInk?
+    var anchor: String
+    var base: String
+    var alpha: Double
+}
+
+/// A drawing's op, in the drawing's space.
+enum WOp: Equatable, Sendable {
+    case path([WSeg], WPathLook)
+    case text(String, WTextLook)
+    case image(String, [Double])
+    case push(m: [Double], clip: [WSeg]?, alpha: Double)
+    case pop
+
+    /// A drawing's ops, or none past the limit.
+    static func all(_ v: JSON) -> [WOp]? {
+        let a = v.array
+        if a.count > Weft.mostOps { return nil }
+        return a.compactMap { o in
+            let alpha = o["alpha"].double ?? 1
+            switch o["op"].string {
+            case "path":
+                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha))
+            case "text":
+                return .text(o["text"].text, WTextLook(x: o["x"].double ?? 0, y: o["y"].double ?? 0, size: o["size"].double ?? 12, weight: o["weight"].double ?? 400, mono: o["font"].string == "mono", fill: WInk(o["fill"]), anchor: o["anchor"].text, base: o["base"].text, alpha: alpha))
+            case "image":
+                guard let f = o["file"].string else { return nil }
+                return .image(f, [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0])
+            case "push":
+                let m = o["m"].array.compactMap(\.double)
+                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha)
+            case "pop": return .pop
+            default: return nil
+            }
+        }
+    }
+}
+
+struct WDraw: Equatable, Sendable {
+    var vb: [Double]
+    var fill: Bool
+    var ops: [WOp]
+    var icon: Bool
+    var size: Double?
+    /// An icon's Lucide name, which the iPhone draws as the system's symbol for it where
+    /// it has one.
+    var name = ""
+}
+
+// MARK: Charts
+
+struct WTick: Equatable, Sendable {
+    var at: Double
+    var label: String
+}
+
+/// A chart, worked out by the instance to fractions of its plot.
+struct WChart: Equatable, Sendable {
+    var kind: String
+    var series: [WSeries]
+    var x: [WTick]
+    var y: [WTick]
+    var xLabels: Bool
+    var yLabels: Bool
+    var grid: String
+    var legend: String
+    var legendItems: [WLegend]
+    var goal: WTick?
+    var tips: [WTip]
+    var hole: Double
+
+    private static func ticks(_ v: JSON) -> ([WTick], Bool) {
+        guard case .object = v else { return ([], false) }
+        return (v["ticks"].array.map { WTick(at: $0["at"].double ?? 0, label: $0["label"].text) }, v["labels"].bool != false)
+    }
+
+    /// The chart, or none past its limits.
+    init?(_ v: JSON) {
+        kind = v["kind"].text
+        let s = v["series"].array
+        if s.count > Weft.mostSeries { return nil }
+        series = s.map(WSeries.init)
+        if series.contains(where: { $0.count > Weft.mostPoints }) { return nil }
+        (x, xLabels) = Self.ticks(v["x"])
+        (y, yLabels) = Self.ticks(v["y"])
+        grid = v["grid"].text
+        legend = v["legend"].text
+        legendItems = v["legend_items"].array.compactMap { l in WColor(l["color"]).map { WLegend(name: l["name"].text, color: $0) } }
+        if let at = v["goal"]["at"].double { goal = WTick(at: at, label: v["goal"]["label"].text) }
+        tips = v["tips"].array.map { WTip(at: $0["at"].double, title: $0["title"].text, values: $0["values"].array.map(\.text)) }
+        hole = v["hole"].double ?? 0
+    }
+
+    var round: Bool { kind == "pie" || kind == "donut" }
+}
+
+struct WLegend: Equatable, Sendable {
+    var name: String
+    var color: WColor
+}
+
+struct WSeries: Equatable, Sendable {
+    var name: String
+    var color: WColor?
+    var mark: String
+    var smooth: Bool
+    var step: Bool
+    var points: [[Double]]
+    var bars: [[Double]]
+    var slices: [[Double]]
+    var cells: [[Double]]
+    var colors: [WColor]
+    var labels: [String]
+
+    init(_ s: JSON) {
+        func rows(_ k: String, _ n: Int) -> [[Double]] {
+            s[k].array.map { p in
+                let a = p.array.map { $0.double ?? 0 }
+                return (0..<n).map { $0 < a.count ? a[$0] : 0 }
+            }
+        }
+        name = s["name"].text
+        color = WColor(s["color"])
+        mark = s["mark"].text
+        smooth = s["curve"].string == "smooth"
+        step = s["curve"].string == "step"
+        points = rows("points", 3)
+        bars = rows("bars", 4)
+        slices = rows("slices", 2)
+        cells = rows("cells", 5)
+        colors = s["colors"].array.compactMap(WColor.init)
+        labels = s["labels"].array.map(\.text)
+    }
+
+    var count: Int { points.count + bars.count + slices.count + cells.count }
+}
+
+struct WTip: Equatable, Sendable {
+    var at: Double?
+    var title: String
+    var values: [String]
+}
+
+// MARK: Nodes
+
+/// A table's cell, with what's in it.
+struct WCell: Equatable, Sendable {
+    var c: [WNode]
+    var s: WStyle
+    var span: Int
+    var rowspan: Int
+    var head: Bool
+    var align: String?
+    /// A head cell's column, which a press sorts its table by.
+    var sort: String?
+}
+
+struct WRow: Equatable, Sendable {
+    var cells: [WCell]
+    var head: Bool
+}
+
+struct WImg: Equatable, Sendable {
+    var file: String
+    var url: String
+    var iw: Double?
+    var ih: Double?
+    var alt: String
+    var fit: String
+}
+
+struct WInput: Equatable, Sendable {
+    var kind: String
+    var name: String
+    var value: String
+    var placeholder: String
+    var min: Double?
+    var max: Double?
+    var step: Double?
+    var rows: Int
+}
+
+struct WOption: Equatable, Sendable {
+    /// Its value as words, to show and compare.
+    var value: String
+    var label: String
+    /// Its value as it came, a number or words, which a handler is sent.
+    var raw: JSON
+}
+
+struct WSelect: Equatable, Sendable {
+    var name: String
+    var value: String
+    var options: [WOption]
+    var segmented: Bool
+}
+
+/// What a node is, with what's its own.
+enum WKind: Equatable, Sendable {
+    case box(heading: Int, role: String, form: WForm?)
+    case text([WRun], heading: Int)
+    case img(WImg)
+    case draw(WDraw)
+    case chart(WChart)
+    case table(cols: Int, rows: [WRow], sticky: Bool)
+    case input(WInput)
+    case select(WSelect)
+    case toggle(name: String, value: Bool, runs: [WRun])
+    case tabs(titles: [String], picked: Int)
+    case details(open: Bool, summary: [WRun])
+    case progress(Double, WColor?)
+    case ring(value: Double, size: Double, width: Double, color: WColor?)
+    case md(String)
+    case code(String, lang: String)
+    /// A web page in a view, which isn't on yet: drawn as its box.
+    case web
+    /// What this app doesn't know.
+    case other
+}
+
+/// A style under a variant, by the variant's name (`pressed`, `dark+hover`).
+struct WVariant: Equatable, Sendable {
+    var name: String
+    var s: WStyle
+}
+
+struct WNode: Equatable, Sendable, Identifiable {
+    var id: String
+    var kind: WKind
+    var s: WStyle
+    var v: [WVariant]
+    var c: [WNode]
+    var tip: String?
+    var press: WPress?
+    /// A field's handler, which hears its new value as it changes.
+    var on: String?
+    /// The data a `select`, `segmented` or search field filters, as `name.field`.
+    var filter: String?
+    /// What a screen reader says.
+    var label: String?
+
+    /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
+    /// "Limits"), when the app says "This view couldn't be drawn".
+    static func read(_ v: JSON) -> WNode? {
+        var count = 0
+        var pictures = 0
+        return of(v, depth: 0, count: &count, pictures: &pictures)
+    }
+
+    private static func of(_ v: JSON, depth: Int, count: inout Int, pictures: inout Int) -> WNode? {
+        count += 1
+        if count > Weft.mostNodes || depth > Weft.mostDepth { return nil }
+        func kids(_ v: JSON, count: inout Int, pictures: inout Int) -> [WNode]? {
+            var out: [WNode] = []
+            for c in v.array {
+                guard let n = of(c, depth: depth + 1, count: &count, pictures: &pictures) else { return nil }
+                out.append(n)
+            }
+            return out
+        }
+        guard let c = kids(v["c"], count: &count, pictures: &pictures) else { return nil }
+        let kind: WKind
+        switch v["t"].string ?? "box" {
+        case "box":
+            var form: WForm?
+            if let press = WPress(v["form"]) {
+                var fields: [WField] = []
+                for k in c { k.fields(&fields) }
+                form = WForm(node: v["id"].text, press: press, fields: fields)
+            }
+            kind = .box(heading: v["heading"].int ?? 0, role: v["role"].text, form: form)
+        case "text":
+            kind = .text(WRun.all(v["runs"]), heading: v["heading"].int ?? 0)
+        case "img":
+            pictures += 1
+            if pictures > Weft.mostPictures { return nil }
+            kind = .img(WImg(file: v["file"].text, url: v["url"].text, iw: v["iw"].double, ih: v["ih"].double, alt: v["alt"].text, fit: v["fit"].string ?? "cover"))
+        case "icon":
+            guard let ops = WOp.all(v["ops"]) else { return nil }
+            kind = .draw(WDraw(vb: [0, 0, 24, 24], fill: false, ops: ops, icon: true, size: v["size"].double, name: v["name"].text))
+        case "draw":
+            guard let ops = WOp.all(v["ops"]) else { return nil }
+            let vb = v["vb"].array.compactMap(\.double)
+            kind = .draw(WDraw(vb: vb.count == 4 ? vb : [0, 0, 100, 100], fill: v["fit"].string == "fill", ops: ops, icon: false, size: nil))
+        case "chart":
+            guard let ch = WChart(v) else { return nil }
+            kind = .chart(ch)
+        case "table":
+            var rows: [WRow] = []
+            for r in v["rows"].array {
+                var cells: [WCell] = []
+                for cell in r["cells"].array {
+                    guard let ck = kids(cell["c"], count: &count, pictures: &pictures) else { return nil }
+                    cells.append(WCell(c: ck, s: WStyle(cell["s"]), span: max(cell["span"].int ?? 1, 1), rowspan: max(cell["rowspan"].int ?? 1, 1), head: cell["head"].bool == true || r["head"].bool == true, align: cell["align"].string, sort: cell["sort"].string.flatMap { $0.isEmpty ? nil : $0 }))
+                }
+                rows.append(WRow(cells: cells, head: r["head"].bool == true))
+            }
+            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true)
+        case "input":
+            kind = .input(WInput(kind: v["kind"].string ?? "text", name: v["name"].text, value: plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1)))
+        case "select":
+            let options = v["options"].array.map { WOption(value: plain($0["value"]), label: $0["label"].string ?? plain($0["value"]), raw: $0["value"]) }
+            kind = .select(WSelect(name: v["name"].text, value: plain(v["value"]), options: options, segmented: v["style"].string == "segmented"))
+        case "toggle":
+            kind = .toggle(name: v["name"].text, value: v["value"].bool == true, runs: WRun.all(v["runs"]))
+        case "tabs":
+            kind = .tabs(titles: v["titles"].array.map(\.text), picked: max(v["picked"].int ?? 0, 0))
+        case "details":
+            kind = .details(open: v["open"].bool == true, summary: WRun.all(v["summary"]))
+        case "progress":
+            kind = .progress(min(max(v["value"].double ?? 0, 0), 1), WColor(v["color"]))
+        case "ring":
+            kind = .ring(value: min(max(v["value"].double ?? 0, 0), 1), size: v["size"].double ?? 64, width: v["width"].double ?? 6, color: WColor(v["color"]))
+        case "md":
+            kind = .md(v["text"].text)
+        case "code":
+            kind = .code(v["text"].text, lang: v["lang"].text)
+        case "web":
+            kind = .web
+        default:
+            kind = .other
+        }
+        var variants: [WVariant] = []
+        if case .object(let o) = v["v"] {
+            for k in o.keys.sorted(by: variantOrder) { variants.append(WVariant(name: k, s: WStyle(o[k] ?? .null))) }
+        }
+        return WNode(id: v["id"].text, kind: kind, s: WStyle(v["s"]), v: variants, c: c, tip: v["tip"].string, press: WPress(v["press"]),
+                     on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string)
+    }
+
+    /// The fields in this node and inside it, in order, for the form it's in.
+    func fields(_ out: inout [WField]) {
+        switch kind {
+        case .input(let i) where !i.name.isEmpty: out.append(WField(node: id, name: i.name, start: .string(i.value)))
+        case .select(let s) where !s.name.isEmpty: out.append(WField(node: id, name: s.name, start: .string(s.value)))
+        case .toggle(let name, let value, _) where !name.isEmpty: out.append(WField(node: id, name: name, start: .bool(value)))
+        case .table(_, let rows, _):
+            for k in rows.flatMap(\.cells).flatMap(\.c) { k.fields(&out) }
+        default: break
+        }
+        for k in c { k.fields(&out) }
+    }
+
+    /// Calls `see` with this node and each inside it, cells' too.
+    func walk(_ see: (WNode) -> Void) {
+        see(self)
+        if case .table(_, let rows, _) = kind {
+            for k in rows.flatMap(\.cells).flatMap(\.c) { k.walk(see) }
+        }
+        for k in c { k.walk(see) }
+    }
+
+    /// The words in it and the nodes in it, as a button's label.
+    var words: String {
+        var out = ""
+        walk { n in
+            if case .text(let runs, _) = n.kind { out += runs.map(\.text).joined() }
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `view.changed`'s `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as
+    /// it came: `set` replaces the node with that id and all inside it, `style` its style
+    /// only, `runs` a text's words only.
+    static func apply(_ ops: [JSON], to tree: JSON) -> JSON {
+        var t = tree
+        for op in ops {
+            let id = op["id"].text
+            t = change(t, id) { n in
+                guard case .object(var o) = n else { return n }
+                switch op["op"].text {
+                case "set": return op["node"]
+                case "style":
+                    o["s"] = op["s"]
+                    if !op["v"].isNull { o["v"] = op["v"] }
+                case "runs": o["runs"] = op["runs"]
+                default: break
+                }
+                return .object(o)
+            }
+        }
+        return t
+    }
+
+    private static func change(_ n: JSON, _ id: String, _ f: (JSON) -> JSON) -> JSON {
+        guard case .object(var o) = n else { return n }
+        if o["id"]?.string == id { return f(n) }
+        if case .array(let kids)? = o["c"] { o["c"] = .array(kids.map { change($0, id, f) }) }
+        if case .array(let rows)? = o["rows"] {
+            o["rows"] = .array(rows.map { r in
+                guard case .object(var ro) = r, case .array(let cells)? = ro["cells"] else { return r }
+                ro["cells"] = .array(cells.map { cell in
+                    guard case .object(var co) = cell, case .array(let ck)? = co["c"] else { return cell }
+                    co["c"] = .array(ck.map { change($0, id, f) })
+                    return .object(co)
+                })
+                return .object(ro)
+            })
+        }
+        return .object(o)
+    }
+}
+
+/// The order variants apply in: `sm`, `md`, `lg`, `dark`, `light`, then the states, and
+/// a joined one after its parts (docs/weft-ir.md, "Variants").
+private func variantOrder(_ a: String, _ b: String) -> Bool {
+    func rank(_ k: String) -> [Int] {
+        let order = ["sm", "md", "lg", "dark", "light"]
+        let parts = k.split(separator: "+").map(String.init)
+        let at = parts.map { order.firstIndex(of: $0) ?? order.count }.max() ?? 0
+        return [parts.count, at]
+    }
+    let (x, y) = (rank(a), rank(b))
+    return x != y ? x.lexicographicallyPrecedes(y) : a < b
+}
+
+/// A value as words, to compare and to show: a number or a truth as JSON writes it.
+func plain(_ v: JSON) -> String {
+    switch v {
+    case .string(let s): return s
+    case .null: return ""
+    case .number(let n): return Int(exactly: n).map(String.init) ?? String(n)
+    case .bool(let b): return b ? "true" : "false"
+    default: return String(decoding: v.encoded, as: UTF8.self)
+    }
+}
+
+/// What a form that replies sends: its fields as lines, `Name: value`, in order.
+func replyLines(_ fields: [(String, JSON)]) -> String {
+    fields.map { name, v in
+        let said: String
+        switch v {
+        case .string(let s): said = s
+        case .bool(true): said = "yes"
+        case .bool(false): said = "no"
+        case .null: said = ""
+        default: said = plain(v)
+        }
+        return "\(name): \(said)"
+    }.joined(separator: "\n")
+}
+
+/// The line under a stopped view, from the words why (docs/weft-spec.md, "Logic").
+func stoppedWords(_ why: String) -> String {
+    let w = why.trimmingCharacters(in: .whitespacesAndNewlines)
+    return w.hasPrefix("This view stopped") ? w : "This view stopped: \(w)"
+}
+
+/// What a field of `kind` sends for `text` typed in it: a number for a number or a
+/// range, nil while what's typed isn't one yet; the words for the rest.
+func typedValue(_ kind: String, _ text: String) -> JSON? {
+    if kind != "number" && kind != "range" { return .string(text) }
+    let t = text.trimmingCharacters(in: .whitespaces)
+    if t.isEmpty { return .null }
+    if let i = Int(t) { return JSON(i) }
+    guard let d = Double(t), d.isFinite else { return nil }
+    return .number(d)
+}
