@@ -55,6 +55,15 @@ fn pictures_in(n: &Node, out: &mut Vec<String>) {
             out.push(file.clone());
         }
     }
+    if let Kind::Draw { ops, .. } = &n.kind {
+        for op in ops.iter() {
+            if let Op::Image { file, .. } = op {
+                if !out.contains(file) {
+                    out.push(file.clone());
+                }
+            }
+        }
+    }
     if let Kind::Table { rows, .. } = &n.kind {
         for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
             pictures_in(c, out);
@@ -1198,6 +1207,12 @@ pub enum Op {
         base: String,
         alpha: f32,
     },
+    /// A canvas's picture: one of the person's files, by SHA-256, in the rect
+    /// `x, y, w, h`.
+    Image {
+        file: String,
+        r: [f32; 4],
+    },
     Push {
         m: [f32; 6],
         alpha: f32,
@@ -1269,6 +1284,21 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         base: text(o, "base"),
                         alpha,
                     },
+                    "image" => {
+                        let file = text(o, "file");
+                        if file.is_empty() {
+                            return None;
+                        }
+                        Op::Image {
+                            file,
+                            r: [
+                                num(o, "x").unwrap_or(0.0),
+                                num(o, "y").unwrap_or(0.0),
+                                num(o, "w").unwrap_or(0.0),
+                                num(o, "h").unwrap_or(0.0),
+                            ],
+                        }
+                    }
                     "push" => {
                         let m = nums(o.get("m"));
                         Op::Push {
