@@ -423,17 +423,29 @@ pub fn plot_of(ch: &Chart, b: Bounds<Pixels>, window: &mut Window) -> Bounds<Pix
         4.0
     };
     let right = 6.0;
+    let top = goal_room(ch);
     Bounds::new(
-        point(b.origin.x + px(left), b.origin.y + px(6.0)),
+        point(b.origin.x + px(left), b.origin.y + px(top)),
         size(
             (b.size.width - px(left + right)).max(px(1.0)),
-            (b.size.height - px(6.0 + bottom)).max(px(1.0)),
+            (b.size.height - px(top + bottom)).max(px(1.0)),
         ),
     )
 }
 
-/// Which tip is nearest `x`, a fraction across the plot, or for a pie the slice at
-/// the point `(fx, fy)` from its middle.
+/// The room over a chart's plot: more for bars across with a goal, whose words go
+/// over the plot, at the top of their line down it.
+fn goal_room(ch: &Chart) -> f32 {
+    if ch.kind == "hbar" && ch.goal.is_some() {
+        20.0
+    } else {
+        6.0
+    }
+}
+
+/// Which tip is nearest `x`, a fraction across the plot (for bars across, `y`, a
+/// fraction up it: their rows), or for a pie the slice at the point `(fx, fy)` from
+/// its middle.
 pub fn tip_at(ch: &Chart, fx: f32, fy: f32) -> Option<usize> {
     if ch.tips.is_empty() {
         return None;
@@ -450,10 +462,11 @@ pub fn tip_at(ch: &Chart, fx: f32, fy: f32) -> Option<usize> {
     if !(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy) {
         return None;
     }
+    let along = if ch.kind == "hbar" { fy } else { fx };
     ch.tips
         .iter()
         .enumerate()
-        .filter_map(|(i, t)| t.at.map(|a| (i, (a - fx).abs())))
+        .filter_map(|(i, t)| t.at.map(|a| (i, (a - along).abs())))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
@@ -515,6 +528,8 @@ pub fn chart(
             .unwrap_or_else(|| t.color(&Color::Token(format!("chart-{}", i % 8 + 1), 1.0), p.ink))
     };
     let round = ch.kind == "pie" || ch.kind == "donut";
+    // Bars across: the instance placed them, value along x and rows along y.
+    let across = ch.kind == "hbar";
     if !round && ch.kind != "sparkline" {
         // The grid, under everything.
         if ch.grid == "y" || ch.grid == "both" {
@@ -624,13 +639,25 @@ pub fn chart(
                         point(px(l), px(top)),
                         size(px((r - l).max(1.0)), px((bottom - top).max(0.0))),
                     );
-                    let radius = ((r - l) / 4.0).min(3.0);
-                    window.paint_quad(fill(bounds, color).corner_radii(Corners {
-                        top_left: px(radius),
-                        top_right: px(radius),
-                        bottom_right: px(0.0),
-                        bottom_left: px(0.0),
-                    }));
+                    // Its end rounded: a column's top, or a bar across's right.
+                    let corners = if across {
+                        let radius = px(((bottom - top) / 4.0).min(3.0));
+                        Corners {
+                            top_left: px(0.0),
+                            top_right: radius,
+                            bottom_right: radius,
+                            bottom_left: px(0.0),
+                        }
+                    } else {
+                        let radius = px(((r - l) / 4.0).min(3.0));
+                        Corners {
+                            top_left: radius,
+                            top_right: radius,
+                            bottom_right: px(0.0),
+                            bottom_left: px(0.0),
+                        }
+                    };
+                    window.paint_quad(fill(bounds, color).corner_radii(corners));
                 }
             }
             "dot" => {
@@ -724,25 +751,29 @@ pub fn chart(
         }
     }
     if let Some((at, label)) = &ch.goal {
-        let y = fy(*at);
+        // A line at its value: across a chart of columns, down one of bars across, its
+        // words at the top, on the side with room.
         let mut line = PathBuilder::stroke(px(1.0)).dash_array(&[px(4.0), px(3.0)]);
-        line.move_to(point(px(x0), px(y)));
-        line.line_to(point(px(x0 + w), px(y)));
+        let (lx, ly, anchor) = if across {
+            let x = fx(*at);
+            line.move_to(point(px(x), px(y0 - 4.0)));
+            line.line_to(point(px(x), px(y0 + h)));
+            if *at > 0.7 {
+                (x - 4.0, y0 - 8.0, 1.0)
+            } else {
+                (x + 4.0, y0 - 8.0, 0.0)
+            }
+        } else {
+            let y = fy(*at);
+            line.move_to(point(px(x0), px(y)));
+            line.line_to(point(px(x0 + w), px(y)));
+            (x0 + w - 2.0, y - 8.0, 1.0)
+        };
         if let Ok(path) = line.build() {
             window.paint_path(path, p.ink_3);
         }
         words(
-            label,
-            x0 + w - 2.0,
-            y - 8.0,
-            11.0,
-            500.0,
-            false,
-            p.ink_2,
-            1.0,
-            false,
-            window,
-            cx,
+            label, lx, ly, 11.0, 500.0, false, p.ink_2, anchor, false, window, cx,
         );
     }
     // What's under the pointer.
@@ -753,7 +784,19 @@ pub fn chart(
         return;
     };
     let mut anchor_x = x0 + w / 2.0;
-    if !round {
+    // Its box at the top, or for bars across just under the row.
+    let mut tip_top = b.origin.y.f() + 2.0;
+    if across {
+        if let Some(at) = tip.at {
+            let y = fy(at);
+            window.paint_quad(fill(
+                Bounds::new(point(px(x0), px(y)), size(px(w), px(1.0))),
+                with_alpha(p.ink_3, 0.6),
+            ));
+            let rows = (tip.values.len() + 1) as f32 * 18.0 + 12.0;
+            tip_top = (y + 10.0).min(y0 + h - rows).max(b.origin.y.f() + 2.0);
+        }
+    } else if !round {
         if let Some(at) = tip.at {
             anchor_x = fx(at);
             window.paint_quad(fill(
@@ -813,7 +856,7 @@ pub fn chart(
         left = anchor_x - 10.0 - bw;
     }
     let left = left.max(b.origin.x.f());
-    let top = b.origin.y.f() + 2.0;
+    let top = tip_top;
     window.paint_quad(
         fill(
             Bounds::new(point(px(left), px(top)), size(px(bw), px(bh))),

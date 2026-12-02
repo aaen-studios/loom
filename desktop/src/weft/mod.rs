@@ -1812,6 +1812,23 @@ mod tests {
     }
 
     #[test]
+    fn hovering_bars_across_finds_the_row() {
+        // Two steps' bars across, the first at the top (shared/weft/chart.calx): a tip
+        // is found by how far up the plot the pointer is, whatever it is across.
+        let ch = Chart::of(&json!({"t": "chart", "id": "n1", "kind": "hbar",
+            "series": [{"name": "s", "mark": "bar", "bars": [[0, 0.78, 0.57, 0.93], [0, 0.31, 0.07, 0.43]]}],
+            "tips": [{"at": 0.75, "title": "Before today", "values": ["235 s"]},
+                     {"at": 0.25, "title": "+ vanilla cache", "values": ["31 s"]}]}));
+        assert_eq!(super::paint::tip_at(&ch, 0.1, 0.8), Some(0));
+        assert_eq!(super::paint::tip_at(&ch, 0.9, 0.8), Some(0));
+        assert_eq!(super::paint::tip_at(&ch, 0.1, 0.2), Some(1));
+        // A chart of columns still goes by how far across.
+        let cols = Chart::of(&json!({"t": "chart", "id": "n2", "kind": "bar",
+            "tips": [{"at": 0.25, "title": "a", "values": []}, {"at": 0.75, "title": "b", "values": []}]}));
+        assert_eq!(super::paint::tip_at(&cols, 0.1, 0.8), Some(0));
+    }
+
+    #[test]
     fn a_form_knows_its_fields() {
         let v = View::of(&json!({"tree": {"t": "box", "id": "n0", "form": {"action": "reply"}, "c": [
             {"t": "input", "id": "n1", "name": "From", "value": "Oslo"},
