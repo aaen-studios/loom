@@ -138,6 +138,7 @@ extension SampleCore {
             }
             var o = objectOf(listed(p))
             o["examples"] = p["examples"]
+            o["license"] = p["license"]
             o["readme"] = JSON("# \(p["name"].text)\n\n\(p["description"].text).")
             o["versions"] = [["version": p["version"], "created": p["updated"], "capabilities": p["capabilities"]]]
             let answer = JSON.object(o)

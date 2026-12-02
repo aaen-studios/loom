@@ -349,6 +349,7 @@ struct ShopPackageSheet: View {
                 } label: {
                     Text(going ? "Removing…" : "Remove")
                         .font(Fonts.ui(Tokens.PhoneSize.body, .medium))
+                        .foregroundStyle(P.bad)
                         .padding(.horizontal, Tokens.Space.s)
                 }
                 .buttonStyle(.bordered)
@@ -360,7 +361,7 @@ struct ShopPackageSheet: View {
     }
 }
 
-/// A package's examples, a page each, each drawn as a chat would draw it.
+/// A package's examples, a page each, each drawn small, as on the shop's page on loom.rip.
 private struct ShopPager: View {
     var examples: [ShopExample]
     @Binding var page: Int
@@ -374,7 +375,7 @@ private struct ShopPager: View {
                 ForEach(Array(examples.enumerated()), id: \.offset) { i, e in
                     Group {
                         if let v = e.view {
-                            ShopExampleView(view: v)
+                            WeftMiniature(view: v, drawn: 480)
                         } else {
                             Text("This example couldn't be drawn").font(Fonts.small).foregroundStyle(P.ink3)
                         }
@@ -388,16 +389,6 @@ private struct ShopPager: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: max(heights.values.max() ?? 0, 120))
         }
-    }
-}
-
-/// One example on a package's sheet: the view, drawn whole.
-private struct ShopExampleView: View {
-    @Environment(Session.self) private var session
-    var view: WeftView
-
-    var body: some View {
-        WeftBlock(view: view, tint: P.ink2, files: session.model.files) { _ in }
     }
 }
 
