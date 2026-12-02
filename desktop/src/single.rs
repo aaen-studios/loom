@@ -118,11 +118,30 @@ fn link_file(data: &Path) -> std::path::PathBuf {
     data.join("open-link")
 }
 
-/// The `loom://` link loom was started with, if it was: a link that adds this device.
+/// The `loom://` link loom was started with, if it was: a link that adds this device, or
+/// a package's from loom.rip's shop.
 pub fn link_in_args() -> Option<String> {
-    std::env::args()
-        .skip(1)
-        .find(|a| a.starts_with("loom://add?") || a.starts_with("loom://link?"))
+    std::env::args().skip(1).find(|a| is_link(a))
+}
+
+/// Whether `text` is a `loom://` link loom takes: one that adds this device, or
+/// `loom://shop/AUTHOR/NAME`, a package to open in Spools' Shop tab.
+pub fn is_link(text: &str) -> bool {
+    text.starts_with("loom://add?") || text.starts_with("loom://link?") || shop_link(text).is_some()
+}
+
+/// The package a `loom://shop/AUTHOR/NAME` link names: AUTHOR/NAME, each lowercase
+/// letters, digits and hyphens, as the shop's names are.
+pub fn shop_link(text: &str) -> Option<String> {
+    let name = text.strip_prefix("loom://shop/")?.trim_end_matches('/');
+    let parts: Vec<&str> = name.split('/').collect();
+    let ok = |w: &str| {
+        !w.is_empty()
+            && w.len() <= 64
+            && w.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    (parts.len() == 2 && parts.iter().all(|w| ok(w))).then(|| name.to_string())
 }
 
 /// Keeps `link` for the loom running, or this one once it runs, to take.
@@ -373,6 +392,24 @@ mod tests {
         let d = std::env::temp_dir().join(format!("loom-single-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_shop_link_names_one_package() {
+        assert_eq!(
+            shop_link("loom://shop/acme/finance-cards").as_deref(),
+            Some("acme/finance-cards")
+        );
+        assert_eq!(
+            shop_link("loom://shop/acme/finance-cards/").as_deref(),
+            Some("acme/finance-cards")
+        );
+        assert!(shop_link("loom://shop/acme").is_none());
+        assert!(shop_link("loom://shop/acme/cards/../x").is_none());
+        assert!(shop_link("loom://shop/Acme/Cards").is_none());
+        assert!(is_link("loom://shop/acme/cards"));
+        assert!(is_link("loom://add?a=1"));
+        assert!(!is_link("loom://nothing"));
     }
 
     #[test]

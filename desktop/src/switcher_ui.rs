@@ -88,7 +88,8 @@ pub(super) enum SwitchKey {
 impl Loom {
     /// The perf build's look at them without the keys, which can't be sent to a window
     /// that isn't focused (`LOOM_OPEN=switcher` or `shortcuts`): opened once, as soon as
-    /// a chat shows.
+    /// a chat shows. `shop` opens Spools' Shop tab, `shop:AUTHOR/NAME` that package in it
+    /// and `publish` Publish… over it, as their clicks would.
     pub(super) fn sample_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !cfg!(feature = "perf") || self.keys_sampled || !self.keys_work() {
             return;
@@ -103,7 +104,16 @@ impl Loom {
         match open.as_str() {
             "switcher" => self.toggle_switcher(window, cx),
             "shortcuts" => self.toggle_keys(window, cx),
-            _ => {}
+            "shop" => self.open(Screen::Shop, cx),
+            "publish" => {
+                self.open(Screen::Shop, cx);
+                self.open_publish(cx);
+            }
+            other => {
+                if let Some(name) = other.strip_prefix("shop:") {
+                    self.open_shop_package(name, cx);
+                }
+            }
         }
     }
 

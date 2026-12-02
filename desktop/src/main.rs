@@ -201,10 +201,7 @@ fn main() {
     {
         let folder = data.clone();
         application.on_open_urls(move |urls| {
-            if let Some(link) = urls
-                .iter()
-                .find(|u| u.starts_with("loom://add?") || u.starts_with("loom://link?"))
-            {
+            if let Some(link) = urls.iter().find(|u| single::is_link(u)) {
                 single::opened_link(std::path::Path::new(&folder), link);
             }
         });
@@ -472,7 +469,15 @@ gpui_kit::assets::icon_assets!(
         Wrench,
         // A routine's card in the chat (routine_card_view.rs).
         Repeat,
-        Funnel
+        Funnel,
+        // The Shop tab and the shop's cards: Publish…, Verified's mark, what a package can
+        // do, and the tab's empty state (shop_ui.rs, shop_card_view.rs).
+        Upload,
+        BadgeCheck,
+        Brush,
+        MousePointerClick,
+        Table,
+        Store
     ]
 );
 

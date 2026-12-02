@@ -152,8 +152,8 @@ impl Loom {
         self.spools_ui.made_for = Some(key);
     }
 
-    /// Spools' title with its tabs beside it: Find, and Installed with how many.
-    fn spools_head(&self, installed: bool, cx: &mut Context<Self>) -> Div {
+    /// Spools' title with its tabs beside it: Find, Shop, and Installed with how many.
+    pub(super) fn spools_head(&self, on: Screen, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let tab = |id: &'static str, label: String, on: bool| {
             div()
@@ -198,11 +198,17 @@ impl Loom {
                     .flex()
                     .items_center()
                     .gap(px(space::XS))
-                    .child(tab("spools-find", "Find".into(), !installed).on_click(
-                        cx.listener(|this, _, _, cx| this.spools_tab(Screen::Spools, cx)),
-                    ))
                     .child(
-                        tab("spools-installed", installed_label, installed).on_click(
+                        tab("spools-find", "Find".into(), on == Screen::Spools).on_click(
+                            cx.listener(|this, _, _, cx| this.spools_tab(Screen::Spools, cx)),
+                        ),
+                    )
+                    .child(
+                        tab("spools-shop", "Shop".into(), on == Screen::Shop)
+                            .on_click(cx.listener(|this, _, _, cx| this.open(Screen::Shop, cx))),
+                    )
+                    .child(
+                        tab("spools-installed", installed_label, on == Screen::Installed).on_click(
                             cx.listener(|this, _, _, cx| this.spools_tab(Screen::Installed, cx)),
                         ),
                     ),
@@ -213,7 +219,7 @@ impl Loom {
     /// as tiles, four to a row; and the pane of the one opened, over the grid's right.
     pub(super) fn spools_page(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
-        let head = self.spools_head(false, cx);
+        let head = self.spools_head(Screen::Spools, cx);
         let search = div().text_size(px(size::SMALL)).child(
             Input::new(&self.spools_ui.search)
                 .prefix(Icon::new(IconName::Search).small().text_color(p.ink_3))
@@ -1463,7 +1469,7 @@ impl Loom {
     /// orders them, each with its dot, Add by hand… beside the find field, and the one
     /// picked beside them, or a new one's form.
     pub(super) fn installed_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let head = self.spools_head(true, cx).into_any_element();
+        let head = self.spools_head(Screen::Installed, cx).into_any_element();
         let rows = self.model.installed_rows();
         if rows.is_empty() && self.mcp_open.is_none() {
             let find = self
@@ -1685,6 +1691,12 @@ pub(super) fn spool_link(
     name: &str,
     taut: bool,
 ) -> Div {
+    tied(p, key, taut, mark_ink(p, id, mark, name, BADGE))
+}
+
+/// loom's knot tied to `mark` as `spool_link` ties it: a spool's logo, or a shop
+/// package's mark on an install card.
+pub(super) fn tied(p: Palette, key: &str, taut: bool, mark: Div) -> Div {
     let knot = div()
         .size(px(BADGE))
         .flex_none()
@@ -1707,5 +1719,5 @@ pub(super) fn spool_link(
             if taut { p.ink } else { p.ink_3 },
             MARK_H * 2.0,
         ))
-        .child(mark_ink(p, id, mark, name, BADGE))
+        .child(mark)
 }

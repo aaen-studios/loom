@@ -62,13 +62,13 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
 }
 
 /// How a page lays out in the popup (PLAN.md, "The settings popup"): the pages of things
-/// to pick from as a list beside the one picked, Spools' Find across the whole width,
+/// to pick from as a list beside the one picked, Spools' Find and Shop across the whole width,
 /// and every other page as a column of rows.
 pub(super) fn page_kind(screen: Screen) -> crate::model::popup::Kind {
     use crate::model::popup::Kind;
     match screen {
         Screen::Skills | Screen::Secrets | Screen::Routines | Screen::Installed => Kind::List,
-        Screen::Spools => Kind::Grid,
+        Screen::Spools | Screen::Shop => Kind::Grid,
         _ => Kind::Column,
     }
 }
@@ -98,7 +98,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
             "skills how to proposals proposed suggestions suggested keep drop fixes learn teach recorded"
         }
         Screen::Spools => {
-            "spools integrations catalog connect installed mcp servers tools connectors add by hand command url address headers env client acta t3 github notion linear vercel cloudflare playwright home assistant"
+            "spools integrations catalog connect installed mcp servers tools connectors add by hand command url address headers env client acta t3 github notion linear vercel cloudflare playwright home assistant shop components weft packages publish install"
         }
         Screen::Secrets => "secrets keys passwords sites bank sealed",
         Screen::Plugins => "plugins panels",
@@ -1019,8 +1019,9 @@ mod tests {
         assert_eq!(page_kind(Screen::Server), Kind::Column);
         // Brains is one column, each brain opening in place.
         assert_eq!(page_kind(Screen::Programs), Kind::Column);
-        // Spools' Installed tab is a list.
+        // Spools' Installed tab is a list, and its Shop tab a grid as Find is.
         assert_eq!(page_kind(Screen::Installed), Kind::List);
+        assert_eq!(page_kind(Screen::Shop), Kind::Grid);
     }
 
     #[test]
