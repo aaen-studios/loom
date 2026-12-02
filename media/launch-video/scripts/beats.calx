@@ -1,0 +1,218 @@
+// Finds the music's beat, so the video can be cut to it: its tempo, where each beat and bar falls,
+// how loud each bar is (to find where the drums come in), and which sixteenths the kick, snare and
+// hats hit (for the drum machine's pattern). It hears the track through ffmpeg, in three bands.
+//
+//     calx media/launch-video/scripts/beats.calx public/music/cheese-puffs-and-caviar.mp3 [from] [to]
+//
+// from and to are the seconds to find the tempo in (a part where the drums play), 32 and 100 if
+// left out. What it prints goes into src/beat.ts by hand.
+import std.env.{args}
+import std.fs.{make_dir_all, temp_dir}
+import std.process.{Command}
+import std.wave.{Wave}
+
+const RATE: u32 = 22050
+const HOP: usize = 256
+
+/// The track's mono samples in one band, through an ffmpeg filter ("" for all of it).
+fn band(src: String, dir: String, name: str, filter: str) -> List<f64> ! Error {
+    let out = "{dir}/{name}.wav"
+    var a: List<String> = [String("-v"), String("error"), String("-y"), String("-t"), String("160"), String("-i"), src.copy(), String("-ac"), String("1"), String("-ar"), "{RATE}"]
+    if filter.len() > 0 {
+        a.push(String("-af"))
+        a.push(String(filter))
+    }
+    a.push(out.copy())
+    try Command.new(String("ffmpeg")).args(a).run()
+    let w = try Wave.open(out)
+    var xs: List<f64> = []
+    for s in w.samples_f32() {
+        xs.push(f64(s))
+    }
+    return xs
+}
+
+/// How loud each hop is, and how much louder than the hop before (0 when quieter): the onsets.
+fn onsets(xs: List<f64>) -> (List<f64>, List<f64>) {
+    var env: List<f64> = []
+    var on: List<f64> = []
+    var i: usize = 0
+    var last = 0.0
+    while i + HOP <= xs.len() {
+        var sum = 0.0
+        for j in i..i + HOP {
+            sum += xs[j] * xs[j]
+        }
+        let e = (sum / f64.nearest(HOP)).sqrt()
+        env.push(e)
+        on.push(if e > last { e - last } else { 0.0 })
+        last = e
+        i += HOP
+    }
+    return (env, on)
+}
+
+fn seconds_of(hop: f64) -> f64 {
+    return hop * f64.nearest(HOP) / f64(RATE)
+}
+
+fn hop_of(s: f64) -> usize {
+    return usize.wrap(i64.round(s * f64(RATE) / f64.nearest(HOP)))
+}
+
+/// x[at] between hops, by straight lines.
+fn at(x: List<f64>, p: f64) -> f64 {
+    if p < 0.0 { return 0.0 }
+    let i = usize.wrap(i64.saturate(p.floor()))
+    if i + 1 >= x.len() { return 0.0 }
+    let k = p - p.floor()
+    return x[i] * (1.0 - k) + x[i + 1] * k
+}
+
+fn main() ! Error {
+    let a = args()
+    if a.len() < 1 {
+        println("give the track's path")
+        return
+    }
+    let from = if a.len() > 1 { f64.parse(a[1]) ?? 32.0 } else { 32.0 }
+    let to = if a.len() > 2 { f64.parse(a[2]) ?? 100.0 } else { 100.0 }
+    let dir = "{try temp_dir()}/loom-beats"
+    try make_dir_all(dir.copy())
+    let (env, on) = onsets(try band(a[0].copy(), dir.copy(), "full", ""))
+    let (lenv, low) = onsets(try band(a[0].copy(), dir.copy(), "low", "lowpass=f=120,lowpass=f=120"))
+    let (_, mid) = onsets(try band(a[0].copy(), dir.copy(), "mid", "bandpass=f=1800:width_type=o:w=1.2"))
+    let (_, high) = onsets(try band(a[0].copy(), dir.copy(), "high", "highpass=f=6000,highpass=f=6000"))
+
+    // The tempo: where the onsets line up best with themselves, from 70 to 180 a minute.
+    let h0 = hop_of(from)
+    let h1 = hop_of(to).min(on.len() - 1)
+    let shortest = hop_of(60.0 / 180.0)
+    let longest = hop_of(60.0 / 70.0)
+    var best = 0.0
+    var lag = 0.0
+    var scores: List<f64> = []
+    for l in shortest..longest + 2 {
+        var s = 0.0
+        for i in h0..h1 - l {
+            s += on[i] * on[i + l] + low[i] * low[i + l]
+        }
+        scores.push(s)
+    }
+    for k in 1..scores.len() - 1 {
+        let s = scores[k]
+        if s > scores[k - 1] and s >= scores[k + 1] and s > best {
+            best = s
+            // Between hops: the peak of the parabola through the three.
+            let d = scores[k - 1] - 2.0 * s + scores[k + 1]
+            let shift = if d != 0.0 { 0.5 * (scores[k - 1] - scores[k + 1]) / d } else { 0.0 }
+            lag = f64.nearest(shortest + k) + shift
+        }
+    }
+    // Fine: the period in hops whose comb of beats over the part gathers the most onset.
+    var period = lag
+    var phase = 0.0
+    var top = 0.0
+    var p = lag - 0.6
+    while p <= lag + 0.6 {
+        var ph = 0.0
+        while ph < p {
+            var s = 0.0
+            var t = f64.nearest(h0) + ph
+            while t < f64.nearest(h1) {
+                s += at(on, t) + at(low, t)
+                t += p
+            }
+            if s > top {
+                top = s
+                period = p
+                phase = ph
+            }
+            ph += 0.25
+        }
+        p += 0.02
+    }
+    let beat = seconds_of(period)
+    let first = seconds_of(f64.nearest(h0) + phase)
+    println("tempo: {60.0 / beat:.3} a minute, a beat every {beat:.5} s")
+    // The beats back to the track's start.
+    var start = first
+    while start - beat >= 0.0 {
+        start -= beat
+    }
+    println("a beat at {first:.4} s, and the first in the track at {start:.4} s")
+
+    // Which of the four beats is the bar's first: the one with the most kick.
+    var strongest: usize = 0
+    var kick = 0.0
+    for q in 0usize..4 {
+        var s = 0.0
+        var t = f64.nearest(h0) + phase + f64.nearest(q) * period
+        while t < f64.nearest(h1) {
+            s += at(low, t)
+            t += period * 4.0
+        }
+        println("  beat {q} of 4: kick {s:.3}")
+        if s > kick {
+            kick = s
+            strongest = q
+        }
+    }
+    let bar_start = first + f64.nearest(strongest) * beat
+    var downbeat = bar_start
+    while downbeat - 4.0 * beat >= 0.0 {
+        downbeat -= 4.0 * beat
+    }
+    println("bars start on {bar_start:.4} s; the first in the track at {downbeat:.4} s")
+
+    // How loud each bar is, all of it and its low end, to find where the drums come in.
+    println("\nbar  start s   loud   low")
+    var b = 0
+    var t = downbeat
+    while seconds_of(f64.nearest(env.len())) > t + 4.0 * beat {
+        let i0 = hop_of(t)
+        let i1 = hop_of(t + 4.0 * beat)
+        var e = 0.0
+        var l = 0.0
+        for i in i0..i1 {
+            e += env[i]
+            l += lenv[i]
+        }
+        let n = f64.nearest(i1 - i0)
+        println("{b:3}  {t:7.3}  {e / n:.4}  {l / n:.4}")
+        b += 1
+        t += 4.0 * beat
+    }
+
+    // The sixteenths of a bar each band hits on, over the part, strongest as 9.
+    println("\nsixteenth  1 . . . 2 . . . 3 . . . 4 . . .")
+    let names = ["low ", "mid ", "high", "all "]
+    for (r, xs) in [low.copy(), mid.copy(), high.copy(), on.copy()].enumerate() {
+        var sums: List<f64> = []
+        for s in 0usize..16 {
+            var sum = 0.0
+            var u = f64.nearest(hop_of(bar_start)) + f64.nearest(s) * period / 4.0
+            while u < f64.nearest(h1) {
+                // The most onset within a 32nd of the sixteenth.
+                var m = 0.0
+                var d = -period / 8.0
+                while d <= period / 8.0 {
+                    m = m.max(at(xs, u + d))
+                    d += 0.5
+                }
+                if u >= f64.nearest(h0) { sum += m }
+                u += period * 4.0
+            }
+            sums.push(sum)
+        }
+        var most = 0.0001
+        for s in sums.copy() { most = most.max(s) }
+        var row = String()
+        var raw = String()
+        for s in sums {
+            row.push_str("{i64.round(9.0 * s / most)} ")
+            raw.push_str("{i64.round(1000.0 * s)} ")
+        }
+        println("{names[r]}       {row}   ({raw})")
+    }
+}

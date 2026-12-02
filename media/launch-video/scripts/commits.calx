@@ -1,0 +1,39 @@
+// loom's commits on main, counted by day, for the chart Pip makes in the video: real numbers, read
+// from git each time, never typed in. Run it before a render to bring them up to date:
+//
+//     calx media/launch-video/scripts/commits.calx
+//
+// It writes media/launch-video/data/commits.json: each day with commits, oldest first, with its
+// count, and the total.
+import std.fs.{write_text}
+import std.process.{Command}
+
+fn main() ! Error {
+    let root = try Command.new(String("git")).args([String("rev-parse"), String("--show-toplevel")]).read()
+    let log = try Command.new(String("git")).args([String("-C"), root.copy(), String("log"), String("origin/main"), String("--format=%ad"), String("--date=short")]).read()
+    var counts = Map<String, i64>()
+    for line in log.split("\n") {
+        let day = line.trim()
+        if day.len() == 0 { continue }
+        if counts.contains(day) {
+            counts[day] = counts[day] + 1
+        } else {
+            counts.insert(day, 1)
+        }
+    }
+    var days: List<String> = []
+    for (day, _) in counts {
+        days.push(day.copy())
+    }
+    days.sort()
+    var out = String("\{\n  \"days\": [\n")
+    var total: i64 = 0
+    for (i, day) in days.enumerate() {
+        total = total + counts[day]
+        let comma = if i + 1 < days.len() { "," } else { "" }
+        out.push_str("    [\"{day}\", {counts[day]}]{comma}\n")
+    }
+    out.push_str("  ],\n  \"total\": {total}\n\}\n")
+    try write_text("{root}/media/launch-video/data/commits.json", out)
+    println("{total} commits on {days.len()} days, {days[0]} to {days[days.len() - 1]}")
+}
