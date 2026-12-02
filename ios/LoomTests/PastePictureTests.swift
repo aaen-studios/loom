@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
     }
 
     /// The field, and the pictures it hands the composer.
-    final class Field {
+    @MainActor final class Field {
         let box = ComposerBox()
         let view = PieceTextView()
         var pictures: [Data] = []
