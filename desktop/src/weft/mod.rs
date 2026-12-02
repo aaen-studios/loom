@@ -44,7 +44,7 @@ pub struct View {
     /// Its tree as it came, which a frame's changes apply to.
     raw: Arc<Value>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
-    sum: u64,
+    pub(crate) sum: u64,
 }
 
 impl PartialEq for View {
@@ -146,9 +146,13 @@ impl View {
             }
             None => self.tree.clone(),
         };
+        // Each change is told by its rev; one with no tree, as a stop, by what it says.
         let mut h = DefaultHasher::new();
         self.sum.hash(&mut h);
-        f.to_string().hash(&mut h);
+        rev.hash(&mut h);
+        if raw.is_none() {
+            f.to_string().hash(&mut h);
+        }
         Some(View {
             raw: raw.unwrap_or_else(|| self.raw.clone()),
             id: self.id.clone(),

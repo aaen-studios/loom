@@ -100,7 +100,7 @@ function view() {
   let nextFrame = 0;
   let frameTimer = null;
   let frameAt = -Infinity;
-  let owed = false;
+  let owed = 0;    // drawings from frames and timers the instance has yet to take
   const FRAME_MS = 1000 / 60;
 
   // JSX as Weft's elements, {el, a, k}, with each function a handler {"$h": id}.
@@ -230,7 +230,7 @@ function view() {
     const text = JSON.stringify(tree) + "\n" + s;
     if (id === undefined && text === last) return;
     last = text;
-    if (tick) owed = true;
+    if (tick) owed++;
     post({ t: "tree", tree, state: JSON.parse(s), id: id ?? null, ...(tick ? { tick: true } : {}) });
   }
   function stop(why) {
@@ -261,12 +261,12 @@ function view() {
   // The next frame, at most 60 a second, while someone has the view on screen,
   // once the instance has taken the last drawing.
   function frameSoon() {
-    if (frameTimer !== null || owed || !watched || stopped || frames.size === 0) return;
+    if (frameTimer !== null || owed > 0 || !watched || stopped || frames.size === 0) return;
     frameTimer = realSetTimeout(frame, Math.max(0, frameAt + FRAME_MS - performance.now()));
   }
   function frame() {
     frameTimer = null;
-    if (owed || !watched || stopped || frames.size === 0) return;
+    if (owed > 0 || !watched || stopped || frames.size === 0) return;
     frameAt = performance.now();
     const due = [...frames.values()];
     frames.clear();
@@ -345,7 +345,7 @@ function view() {
       if (watched) frameSoon();
       else if (frameTimer !== null) { realClearTimeout(frameTimer); frameTimer = null; }
     } else if (m.t === "took") {
-      owed = false;
+      owed = Math.max(0, owed - 1);
       frameSoon();
     } else if (m.t === "data") {
       // Its bound tables changed: it draws again with their rows.
@@ -597,6 +597,7 @@ pub struct Out {
     pub rev: i64
     pub tree: Json
     pub due: bool    // a newer drawing waits for its turn to go
+    pub gap: i64    // the time between its frames, FRAME_HERE_MS or FRAME_AWAY_MS
 }
 
 impl Live {
