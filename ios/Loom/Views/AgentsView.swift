@@ -160,6 +160,11 @@ struct AgentsView: View {
             Warmup(agent: model.synced && path.isEmpty ? model.shownAgents.first?.id : nil)
         }
         .onAppear(perform: openFromLaunch)
+        // A `loom://shop/AUTHOR/NAME` link opens Settings, on the way to Spools' Shop, unless
+        // Spools is on screen already, which opens it there.
+        .onChange(of: model.shop.link, initial: true) { _, name in
+            if name != nil, !model.shop.spoolsShowing { settings = true }
+        }
         // Back at the list, the chat is left, though its agent stays selected.
         .onChange(of: path) { _, now in
             if now.isEmpty { model.leaveChat() }

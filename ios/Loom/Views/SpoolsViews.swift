@@ -1,10 +1,11 @@
 import SwiftUI
 
 // Spools on the phone (PLAN.md, "The integrations catalog"): a screen in Settings with
-// Find, loom's own as wide cards, the category pills and a grid of tiles, and Installed,
-// the person's servers, each pushing its detail. An entry opens its detail in a sheet,
-// where it's connected step by step. The model (Spools.swift) says what each shows and
-// what to send; desktop/src/spools.rs draws the same on the desktop.
+// Find, loom's own as wide cards, the category pills and a grid of tiles; Shop, the
+// component shop (ShopViews.swift); and Installed, the person's servers, each pushing its
+// detail. An entry opens its detail in a sheet, where it's connected step by step. The
+// model (Spools.swift) says what each shows and what to send; desktop/src/spools.rs draws
+// the same on the desktop.
 
 extension StandingDot {
     var color: Color {
@@ -17,32 +18,37 @@ extension StandingDot {
     }
 }
 
-/// Spools, from Settings: Find and Installed.
+/// Spools' tabs: Find, the component shop, and what the person has.
+enum SpoolsTab: Hashable {
+    case find, shop, installed
+}
+
+/// Spools, from Settings: Find, Shop and Installed.
 struct SpoolsView: View {
     @Environment(Session.self) private var session
-    @State private var installedTab: Bool
+    @State private var tab: SpoolsTab
     @State private var query = ""
-    @FocusState private var searching: Bool
 
     /// Opened on Installed, as a server card's Change… opens it.
     init(installed: Bool = false) {
-        _installedTab = State(initialValue: installed)
+        _tab = State(initialValue: installed ? .installed : .find)
     }
 
     var body: some View {
         let model = session.model
         Group {
-            if installedTab {
-                installed
-            } else {
-                find
+            switch tab {
+            case .find: find
+            case .shop: ShopGrid()
+            case .installed: installed
             }
         }
         .background(P.side)
         .safeAreaInset(edge: .top, spacing: 0) {
-            Picker("Spools", selection: $installedTab) {
-                Text("Find").tag(false)
-                Text("Installed").tag(true)
+            Picker("Spools", selection: $tab) {
+                Text("Find").tag(SpoolsTab.find)
+                Text("Shop").tag(SpoolsTab.shop)
+                Text("Installed").tag(SpoolsTab.installed)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, Tokens.PhoneSpace.gutter)
@@ -51,6 +57,11 @@ struct SpoolsView: View {
         }
         .navigationTitle("Spools")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if tab == .shop {
+                ToolbarItem(placement: .topBarTrailing) { ShopFilter() }
+            }
+        }
         .task(id: query) {
             // Once typing pauses.
             try? await Task.sleep(for: .milliseconds(350))
@@ -58,16 +69,32 @@ struct SpoolsView: View {
             session.send(model.spoolSearch(query))
         }
         .onAppear {
+            model.shop.spoolsShowing = true
             for f in model.openSpools() { session.send(f) }
             session.flush()
-            // `-installed` at launch opens Installed, and `-spool <id>` that entry's
-            // detail, for screenshots (ios/README.md).
+            // `-installed` at launch opens Installed, `-shop` Shop, and `-spool <id>` that
+            // entry's detail or `-shopPackage AUTHOR/NAME` that package's, for screenshots
+            // (ios/README.md).
             let args = ProcessInfo.processInfo.arguments
-            if args.contains("-installed") { installedTab = true }
+            if args.contains("-installed") { tab = .installed }
+            if args.contains("-shop") || args.contains("-shopPackage") { tab = .shop }
             if let i = args.firstIndex(of: "-spool"), i + 1 < args.count {
                 let id = args[i + 1]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { model.spoolOpen(id) }
             }
+            if let i = args.firstIndex(of: "-shopPackage"), i + 1 < args.count {
+                let name = args[i + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { session.send(model.shopOpen(name)) }
+            }
+        }
+        .onDisappear { model.shop.spoolsShowing = false }
+        // A `loom://shop/AUTHOR/NAME` link opens Shop with that package's sheet.
+        .onChange(of: model.shop.link, initial: true) { _, name in
+            guard let name else { return }
+            model.shop.link = nil
+            model.spoolClose()
+            tab = .shop
+            session.send(model.shopOpen(name))
         }
         .sheet(item: Binding(get: { model.spools.flow }, set: { if $0 == nil { model.spoolClose() } })) { _ in
             SpoolDetailSheet()
@@ -116,27 +143,7 @@ struct SpoolsView: View {
     }
 
     private var search: some View {
-        HStack(spacing: Tokens.Space.s) {
-            Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
-            TextField("Search", text: $query)
-                .font(Fonts.ui(Tokens.PhoneSize.small))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($searching)
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(P.ink3)
-                }
-                .accessibilityLabel("Clear")
-            }
-        }
-        .padding(.horizontal, Tokens.Space.m)
-        .frame(height: 40)
-        .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).strokeBorder(P.line, lineWidth: 1))
+        SpoolsSearch(prompt: "Search", text: $query)
     }
 
     /// All, then each category, the one picked filled.
@@ -179,7 +186,7 @@ struct SpoolsView: View {
             VStack(spacing: Tokens.Space.m) {
                 Text("Nothing connected yet").font(Fonts.body).foregroundStyle(P.ink3)
                 HStack(spacing: Tokens.Space.s) {
-                    Button("Find one") { installedTab = false }.buttonStyle(.loom)
+                    Button("Find one") { tab = .find }.buttonStyle(.loom)
                     NavigationLink("Add by hand…") { ServerForm(server: nil) }
                         .buttonStyle(CardButtonStyle(primary: false))
                 }
@@ -216,6 +223,35 @@ struct SpoolsView: View {
             .contentMargins(.top, Tokens.Space.xs, for: .scrollContent)
             .scrollContentBackground(.hidden)
         }
+    }
+}
+
+/// Find's search field, and Shop's: a magnifying glass, what's typed, and a clear button.
+struct SpoolsSearch: View {
+    var prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s) {
+            Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
+            TextField(prompt, text: $text)
+                .font(Fonts.ui(Tokens.PhoneSize.small))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(P.ink3)
+                }
+                .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, Tokens.Space.m)
+        .frame(height: 40)
+        .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).strokeBorder(P.line, lineWidth: 1))
     }
 }
 
