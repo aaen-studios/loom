@@ -4,6 +4,8 @@ import Knot from './Knot.astro';
 import { GITHUB } from '../lib/site.mjs';
 
 const here = Astro.url.pathname;
+// The shop's pages show who's signed in to it at the end, or Sign in (src/scripts/shop.ts fills it).
+const shop = here.startsWith('/shop');
 const links = [
 	{ href: '/download/', label: 'Download' },
 	{ href: '/changelog/', label: 'Changelog' },
@@ -16,10 +18,10 @@ const links = [
 			<Knot size={25} />
 			<span class="word">loom</span>
 		</a>
-		<nav aria-label="Main">
+		<nav aria-label="Main" class:list={{ shop }}>
 			{
 				links.map((l) => (
-					<a href={l.href} aria-current={here.startsWith(l.href) ? 'page' : undefined}>
+					<a href={l.href} data-link={l.label} aria-current={here.startsWith(l.href) ? 'page' : undefined}>
 						{l.label}
 					</a>
 				))
@@ -32,6 +34,7 @@ const links = [
 				</svg>
 				<span>GitHub</span>
 			</a>
+			{shop && <a class="account" data-account href="/shop/sign-in" hidden></a>}
 		</nav>
 	</div>
 </header>
@@ -95,11 +98,31 @@ const links = [
 	nav a[aria-current='page'] {
 		color: var(--ink);
 	}
+	.account[hidden] {
+		display: none;
+	}
+	.account.out {
+		margin-left: 6px;
+		color: var(--ink);
+		border: 1px solid var(--line-strong);
+	}
+	.account :global(img) {
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: var(--raised);
+	}
 	@media (max-width: 420px) {
 		nav a {
 			padding: 0 9px;
 		}
 		.gh span {
+			display: none;
+		}
+	}
+	/* The shop's pages have the account at the end too, so the changelog makes room for it. */
+	@media (max-width: 480px) {
+		nav.shop a[data-link='Changelog'] {
 			display: none;
 		}
 	}
