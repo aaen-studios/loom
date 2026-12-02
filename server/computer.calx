@@ -104,13 +104,29 @@ fn computers_come_with_0_6_0() {
 // --- Where computers run ---
 
 // What runs containers here: a program, and the words before its own, as
-// `wsl.exe -d loom -- podman` would be.
+// `wsl.exe -d loom -u loom -e podman` is.
 pub struct Runtime {
     pub program: String
     pub before: List<String>
     pub kind: String    // podman or docker: how their options differ
     pub oci: String     // a stronger OCI runtime to run computers with, kata or runsc, or ""
     pub tmp: String     // where rootless Podman keeps its temporary files, as sandboxes have it (LOO-468), or ""
+    pub host: String    // where it runs: "" on this Linux, "desktop" for an engine in a VM of its own (Docker Desktop, Podman Desktop, OrbStack), or "wsl" for loom's own WSL distro
+}
+
+// The WSL distro loom runs computers in on Windows where there's no Docker or
+// Podman Desktop (PLAN.md, "Desktop instances"). LOOM_COMPUTER_DISTRO names
+// another, for a test.
+pub fn distro() -> String {
+    if let d = env.variable(String("LOOM_COMPUTER_DISTRO")) {
+        if d.trim().len() > 0 { return d.trim().copy() }
+    }
+    return String("loom")
+}
+
+// The runtime in loom's WSL distro, `d`.
+fn in_distro(d: String) -> Runtime {
+    return Runtime { program: String("wsl.exe"), before: [String("-d"), d.copy(), String("-u"), String("loom"), String("-e"), String("podman")], kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
 }
 
 impl Runtime {
@@ -139,24 +155,37 @@ impl Runtime {
 pub struct Found {
     pub runtime: Runtime?
     pub why: String
+    pub setup: String    // what computer.setup does where there's none: "wsl" installs WSL, "distro" makes loom's own WSL distro; "" for nothing
 }
 
-// Looks for a runtime for computers. `sandboxes` is the instance's own
-// (`--sandboxes`), which computers share with its Podman temporary files in
-// `tmp`; otherwise Podman or Docker on the PATH, on Linux. LOOM_COMPUTER_RUNTIME
-// names another program, as the tests' fake one, of the kind LOOM_COMPUTER_KIND
-// says (podman if left out).
+fn none_here(why: str, setup: str) -> Found {
+    return Found { runtime: none, why: String(why), setup: String(setup) }
+}
+
+// Whether `rt` answers, as Podman's and Docker's `info` do.
+fn answers(rt: Runtime) -> bool {
+    let (works, _, _) = rt.output([String("info"), String("--format"), String(#"{{.Host.Arch}}"#)])
+    if works or rt.kind != "docker" { return works }
+    let (docker_works, _, _) = rt.output([String("info"), String("--format"), String(#"{{.Architecture}}"#)])
+    return docker_works
+}
+
+// Looks for a runtime for computers (PLAN.md, "Desktop instances").
+// LOOM_COMPUTER_RUNTIME names another program, as the tests' fake one, of the
+// kind LOOM_COMPUTER_KIND says (podman if left out). On a server, `sandboxes` is
+// the instance's own (`--sandboxes`), which computers share with its Podman
+// temporary files in `tmp`; otherwise Podman or Docker on the PATH.
 pub fn find(sandboxes: String, tmp: String) -> Found {
     if let set = env.variable(String("LOOM_COMPUTER_RUNTIME")) {
         if set.trim().len() > 0 {
             let kind = env.variable(String("LOOM_COMPUTER_KIND")) ?? String("podman")
-            return Found { runtime: some(Runtime { program: set.trim().copy(), before: List<String>(), kind: kind.trim().copy(), oci: String(), tmp: String() }), why: String() }
+            return Found { runtime: some(Runtime { program: set.trim().copy(), before: List<String>(), kind: kind.trim().copy(), oci: String(), tmp: String(), host: String() }), why: String(), setup: String() }
         }
     }
     let os = env.os()
-    if os == "windows" { return Found { runtime: none, why: String("Computers need WSL, Docker Desktop or Podman Desktop on this PC, which loom doesn't use yet. An agent on your server can have one.") } }
-    if os == "macos" { return Found { runtime: none, why: String("Computers need Apple's container tool, Docker or OrbStack on this Mac, which loom doesn't use yet. An agent on your server can have one.") } }
-    if env.variable(String("LOOM_SERVICE")) == some(String("docker")) { return Found { runtime: none, why: String("Loom's Docker image can't run computers inside it. Loom installed with its install script can.") } }
+    if os == "windows" { return find_on_windows() }
+    if os == "macos" { return find_on_mac() }
+    if env.variable(String("LOOM_SERVICE")) == some(String("docker")) { return none_here("Loom's Docker image can't run computers inside it. Loom installed with its install script can.", "") }
     var kinds = List<String>()
     if sandboxes.len() > 0 { kinds.push(sandboxes.copy()) }
     for k in ["podman", "docker"] {
@@ -164,13 +193,118 @@ pub fn find(sandboxes: String, tmp: String) -> Found {
     }
     for kind in kinds {
         if which(kind.copy()) == none { continue }
-        let rt = Runtime { program: kind.copy(), before: List<String>(), kind: kind.copy(), oci: String(), tmp: if kind == "podman" { tmp.copy() } else { String() } }
-        let (works, _, _) = rt.output([String("info"), String("--format"), String(#"{{.Host.Arch}}"#)])
-        let (docker_works, _, _) = if works or kind != "docker" { (works, String(), String()) } else { rt.output([String("info"), String("--format"), String(#"{{.Architecture}}"#)]) }
-        if not works and not docker_works { continue }
-        return Found { runtime: some(Runtime { program: rt.program.copy(), before: rt.before.copy(), kind: rt.kind.copy(), oci: stronger(rt.copy()), tmp: rt.tmp.copy() }), why: String() }
+        let rt = Runtime { program: kind.copy(), before: List<String>(), kind: kind.copy(), oci: String(), tmp: if kind == "podman" { tmp.copy() } else { String() }, host: String() }
+        if not answers(rt.copy()) { continue }
+        return Found { runtime: some(Runtime { program: rt.program.copy(), before: rt.before.copy(), kind: rt.kind.copy(), oci: stronger(rt.copy()), tmp: rt.tmp.copy(), host: String() }), why: String(), setup: String() }
     }
-    return Found { runtime: none, why: String("Computers need Podman or Docker on this server: sudo loom install sets up Podman.") }
+    return none_here("Computers need Podman or Docker on this server: sudo loom install sets up Podman.", "")
+}
+
+// On Windows: Docker Desktop's or Podman Desktop's engine, each in a VM of its
+// own, or loom's own WSL distro; or what would make one.
+fn find_on_windows() -> Found {
+    for kind in ["docker", "podman"] {
+        if which(String(kind)) == none { continue }
+        let rt = Runtime { program: String(kind), before: List<String>(), kind: String(kind), oci: String(), tmp: String(), host: String("desktop") }
+        if answers(rt.copy()) { return Found { runtime: some(rt), why: String(), setup: String() } }
+    }
+    if which(String("wsl.exe")) == none { return none_here("Computers on this PC need WSL. Set up installs it, which asks for an administrator's yes and may restart the PC.", "wsl") }
+    let d = distro()
+    let rt = in_distro(d.copy())
+    let (there, _, _) = Runtime { program: String("wsl.exe"), before: [String("-d"), d, String("-u"), String("root"), String("-e")], kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }.output([String("true")])
+    if not there {
+        // WSL itself: `--status` answers once it's installed and on.
+        let (wsl_on, _, _) = Runtime { program: String("wsl.exe"), before: List<String>(), kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }.output([String("--status")])
+        if not wsl_on { return none_here("Computers on this PC need WSL. Set up installs it, which asks for an administrator's yes and may restart the PC.", "wsl") }
+        return none_here("Computers on this PC run in a Linux of loom's own, in WSL. Set up makes it, a few minutes the first time.", "distro")
+    }
+    if answers(rt.copy()) { return Found { runtime: some(rt), why: String(), setup: String() } }
+    return none_here("Loom's Linux for computers isn't answering. Set up makes it again.", "distro")
+}
+
+// On a Mac: Docker Desktop's, OrbStack's or Podman's engine, wherever they put
+// their program, since an app started from the Finder has a short PATH.
+fn find_on_mac() -> Found {
+    let home = env.variable(String("HOME")) ?? String()
+    let places: List<String> = [String(), String("/usr/local/bin/"), String("/opt/homebrew/bin/"), "{home}/.orbstack/bin/", String("/Applications/Docker.app/Contents/Resources/bin/"), String("/opt/podman/bin/")]
+    for kind in ["docker", "podman"] {
+        for place in places.copy() {
+            let program = "{place}{kind}"
+            if place.len() == 0 {
+                if which(program.copy()) == none { continue }
+            } else if not fs.exists(program.copy()) {
+                continue
+            }
+            let rt = Runtime { program: program, before: List<String>(), kind: String(kind), oci: String(), tmp: String(), host: String("desktop") }
+            if answers(rt.copy()) { return Found { runtime: some(rt), why: String(), setup: String() } }
+        }
+    }
+    return none_here("Computers on this Mac need Docker Desktop, OrbStack or Podman, running.", "")
+}
+
+// What makes loom's WSL distro for computers, as root in it, once WSL has
+// installed it: its user, Podman, and WSL's settings, so that none of Windows'
+// drives are mounted in it and it runs no Windows program. It runs systemd, with
+// loom's user lingering, so Podman has cgroups of its own to hold a computer to
+// its CPU and memory and to pause it. Its mounts are shared from boot, so an
+// agent's folder, mounted once Podman is running, reaches Podman's own
+// namespace, and so the computer.
+pub const DISTRO_SETUP: str = #"
+set -eu
+id -u loom >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash loom
+grep -q '^loom:' /etc/subuid || echo 'loom:100000:65536' >> /etc/subuid
+grep -q '^loom:' /etc/subgid || echo 'loom:100000:65536' >> /etc/subgid
+mkdir -p /var/lib/systemd/linger
+touch /var/lib/systemd/linger/loom
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q podman passt uidmap fuse-overlayfs >/dev/null
+printf '[automount]\nenabled=false\nmountFsTab=false\n[interop]\nenabled=false\nappendWindowsPath=false\n[user]\ndefault=loom\n[boot]\nsystemd=true\ncommand=mount --make-rshared /\n' > /etc/wsl.conf
+mkdir -p /mnt/loom
+echo ready
+"#
+
+// Makes loom's WSL distro for computers, waiting for it: WSL's own Ubuntu 24.04,
+// under `data`, then DISTRO_SETUP in it, and the distro started again with its
+// settings. Gives why it couldn't, or "".
+pub fn make_distro(data: String) -> String {
+    let d = distro()
+    let place = "{data}/computers/wsl"
+    match fs.make_dir_all(place.copy()) {
+        ok => {},
+        err(e) => return "making {place}: {e}",
+    }
+    let wsl = Runtime { program: String("wsl.exe"), before: List<String>(), kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
+    let (there, _, _) = wsl.output([String("-d"), d.copy(), String("-u"), String("root"), String("-e"), String("true")])
+    if not there {
+        let (installed, said, why) = wsl.output([String("--install"), String("Ubuntu-24.04"), String("--name"), d.copy(), String("--location"), place, String("--no-launch")])
+        if not installed { return "WSL couldn't install it: {cut(utf16_text(why.copy()), 500)}{cut(utf16_text(said), 500)}" }
+    }
+    let (set, out, why) = wsl.output([String("-d"), d.copy(), String("-u"), String("root"), String("-e"), String("sh"), String("-c"), String(DISTRO_SETUP)])
+    if not set or not out.contains("ready") { return "setting it up failed: {cut(why, 1000)}" }
+    _ = wsl.output([String("--terminate"), d])
+    return String()
+}
+
+// Installs WSL itself, which asks for an administrator's yes and may need the PC
+// restarted. Gives why it couldn't, or "".
+pub fn install_wsl() -> String {
+    let wsl = Runtime { program: String("wsl.exe"), before: List<String>(), kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
+    let (installed, said, why) = wsl.output([String("--install"), String("--no-distribution")])
+    if not installed { return "WSL couldn't be installed: {cut(utf16_text(why.copy()), 500)}{cut(utf16_text(said), 500)}" }
+    return String()
+}
+
+// wsl.exe's own words come in UTF-16, which read as UTF-8 have a NUL after each
+// letter.
+fn utf16_text(s: String) -> String {
+    return s.replace(String("\u{0}"), String())
+}
+
+// Where a computer's folder is mounted in loom's WSL distro, which mounts each
+// agent's folder alone, none of the rest of Windows.
+fn distro_mount(box: String) -> String {
+    return "/mnt/loom/{box}"
 }
 
 // The strongest OCI runtime `rt` has for computers past a plain container: Kata,
@@ -286,7 +420,9 @@ done
 // docker) runs one, with `oci` as its OCI runtime unless that's "", its home on its
 // own volume and the agent's `folder` at ~/loom unless that's "". `uid` is the
 // instance's own user's, which Docker's `agent` takes. `user` and `agent` label it.
-pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String) -> List<String> {
+// `host` is where the runtime runs (Runtime's): an engine in a VM of its own takes
+// the folder as this computer names it, and no SELinux label.
+pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String) -> List<String> {
     var out: List<String> = [String("run"), String("-d"), String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}", String("--init")]
     if oci.len() > 0 {
         out.push(String("--runtime"))
@@ -313,8 +449,14 @@ pub fn run_args(kind: String, oci: String, name: String, user: String, agent: St
     }
     out.extend([String("-v"), "{name}:/home/agent"])
     if folder.len() > 0 {
-        out.push(String("-v"))
-        out.push("{folder}:/home/agent/loom:z")
+        if host == "desktop" {
+            // A Windows path has a colon of its own, which -v would split at.
+            out.push(String("--mount"))
+            out.push("type=bind,source={folder},target=/home/agent/loom")
+        } else {
+            out.push(String("-v"))
+            out.push(if host == "wsl" { "{folder}:/home/agent/loom" } else { "{folder}:/home/agent/loom:z" })
+        }
     }
     out.extend([String("--entrypoint"), String("sh"), image.copy(), String("-c"), String(START)])
     return out
@@ -322,7 +464,7 @@ pub fn run_args(kind: String, oci: String, name: String, user: String, agent: St
 
 @test
 fn a_computer_is_kept_to_its_own() {
-    let podman = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"))
+    let podman = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"), String())
     let line = podman.join(" ")
     assert(line.starts_with("run -d --name loom-computer-u_1-a_2 "))
     assert(line.contains("--memory 3g --cpus 2 --pids-limit 1024 --shm-size 512m"))
@@ -333,9 +475,15 @@ fn a_computer_is_kept_to_its_own() {
     // Never the label sandboxes are pruned by.
     assert(not line.contains("loom.user="))
     assert(podman[podman.len() - 1] == START and podman[podman.len() - 3] == "localhost/loom-computer:abc")
-    let docker = run_args(String("docker"), String("runsc"), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("img"), String(), String("993")).join(" ")
+    let docker = run_args(String("docker"), String("runsc"), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("img"), String(), String("993"), String()).join(" ")
     assert(docker.contains("--runtime runsc") and docker.contains("no-new-privileges") and docker.contains("LOOM_UID=993") and docker.contains("LOOM_SUDO=0"))
     assert(not docker.contains("--userns") and not docker.contains(":/home/agent/loom"))
+    // Docker Desktop on Windows, with its drive letter's colon.
+    let desktop = run_args(String("docker"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String("C:\\Users\\Ann\\loom\\agents\\a_2"), String("1000"), String("desktop")).join(" ")
+    assert(desktop.contains("--mount type=bind,source=C:\\Users\\Ann\\loom\\agents\\a_2,target=/home/agent/loom") and not desktop.contains(":z"))
+    // Loom's WSL distro, with the folder it mounted on its own.
+    let wsl = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), distro_mount(String("b")), String("1000"), String("wsl")).join(" ")
+    assert(wsl.contains("-v /mnt/loom/b:/home/agent/loom ") and wsl.contains("--network pasta"))
 }
 
 // --- Checking what an agent asks for ---
@@ -407,6 +555,7 @@ pub enum Back {
     State(String, String)    // how it is now: running, paused, stopped or removed
     Note(String, String)    // something for the person's activity: it was made, or the image built
     Used(String, i64)    // the bytes its disk holds, its home and its own layer, measured as it's paused
+    SetUp(String)    // what runs computers here was set up, or why it couldn't be
     Ended(u64)    // the thread numbered so is ending, for the loop to join
 }
 
@@ -528,13 +677,15 @@ impl Worker {
             if not ok_un { fail "your computer didn't wake: {why}" }
         } else if was == "stopped" {
             self.close_helper()
+            _ = try self.mount_folder()
             let (ok_start, _, why) = self.rt.output([String("start"), self.box.copy()])
             if not ok_start { fail "your computer didn't start: {why}" }
             try self.wait_ready()
             told = String("[loom: Your computer had stopped since you last used it, so it started again: its files and apps are as they were, but the windows it had open are gone.]")
         } else {
             let image = try self.image()
-            let args = run_args(self.rt.kind.copy(), self.rt.oci.copy(), self.box.copy(), self.spec.user.copy(), self.spec.agent.copy(), image.copy(), self.spec.folder.copy(), self.spec.uid.copy())
+            let folder = try self.mount_folder()
+            let args = run_args(self.rt.kind.copy(), self.rt.oci.copy(), self.box.copy(), self.spec.user.copy(), self.spec.agent.copy(), image.copy(), folder, self.spec.uid.copy(), self.rt.host.copy())
             let (made, _, why) = self.rt.output(args)
             if not made {
                 _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
@@ -547,6 +698,20 @@ impl Worker {
         try self.ensure_helper()
         self.back.send(Back.State(self.key.copy(), String("running")))
         return told
+    }
+
+    // The agent's folder as the runtime names it, for ~/loom, or "" for none. In
+    // loom's WSL distro, which mounts none of Windows' drives, it mounts the
+    // folder alone first (drvfs), each time the distro may have started again.
+    fn mount_folder(self) -> String ! Error {
+        let folder = self.spec.folder.copy()
+        if folder.len() == 0 or self.rt.host != "wsl" { return folder }
+        let at_path = distro_mount(self.box.copy())
+        let script = #"mkdir -p "$1" && { mountpoint -q "$1" || mount -t drvfs -o metadata,uid=1000,gid=1000 "$2" "$1"; }"#
+        let wsl = Runtime { program: String("wsl.exe"), before: [String("-d"), distro(), String("-u"), String("root"), String("-e")], kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
+        let (mounted, _, why) = wsl.output([String("sh"), String("-c"), String(script), String("loom"), at_path.copy(), folder.replace(String("/"), String("\\"))])
+        if not mounted { fail "your folder couldn't be put in your computer: {why}" }
+        return at_path
     }
 
     // The image to make it from: one the runtime has, or fetched, or built here.
@@ -563,11 +728,25 @@ impl Worker {
         }
         let tag = images[images.len() - 1].copy()
         self.back.send(Back.Note(self.key.copy(), String("Building the image for computers, once")))
-        let context = "{self.spec.data}/computers/.build"
-        try fs.make_dir_all(context.copy())
+        // An empty folder the runtime sees: in loom's WSL distro, one of its own.
+        var context = "{self.spec.data}/computers/.build"
         var file = List<u8>()
         for b in CONTAINERFILE { file.push(b) }
-        let built = try self.rt.command().args([String("build"), String("-q"), String("-t"), tag.copy(), String("-f"), String("-"), context]).input(file).output()
+        var from = String("-")
+        if self.rt.host == "wsl" {
+            // Through wsl.exe, Podman can't open /dev/stdin; the Containerfile is
+            // written into the distro first, by tee, which reads its input as is.
+            context = String("/home/loom/.computer-build")
+            from = "{context}/Containerfile"
+            let wsl = Runtime { program: String("wsl.exe"), before: [String("-d"), distro(), String("-u"), String("loom"), String("-e")], kind: String("podman"), oci: String(), tmp: String(), host: String("wsl") }
+            let (made, _, why) = wsl.output([String("mkdir"), String("-p"), context.copy()])
+            if not made { fail "the image for computers couldn't be built: {why}" }
+            let wrote = try wsl.command().args([String("tee"), from.copy()]).input(file.copy()).output()
+            if not wrote.status.success() { fail "the image for computers couldn't be built: {cut(wrote.error_text(), 2000)}" }
+        } else {
+            try fs.make_dir_all(context.copy())
+        }
+        let built = try self.rt.command().args([String("build"), String("-q"), String("-t"), tag.copy(), String("-f"), from, context]).input(file).output()
         if not built.status.success() { fail "the image for computers couldn't be built: {cut(built.error_text(), 2000)}" }
         return tag
     }
@@ -960,6 +1139,41 @@ impl Task for Leftovers {
     }
 }
 
+// Sets up what runs computers on Windows (Found's `setup`): WSL itself, or loom's
+// own distro, on a thread of its own numbered `n`, which takes minutes; it says
+// how it went with Back.SetUp, "" when it did, then Ended.
+pub fn set_up_on_thread(n: u64, what: String, data: String, back: BackTo) -> Thread {
+    return unsafe { Thread.spawn(SetUp { n: n, what: what.copy(), data: data.copy(), back: back.copy() }) }
+}
+
+struct SetUp {
+    n: u64
+    what: String
+    data: String
+    back: BackTo
+}
+
+impl Task for SetUp {
+    fn run(own self) {
+        var s = self
+        let why = if s.what == "wsl" { install_wsl() } else { make_distro(s.data.copy()) }
+        s.back.send(Back.SetUp(why))
+        s.back.send(Back.Ended(s.n))
+    }
+}
+
+// Keeps loom's WSL distro `d` running: WSL stops a distro a little while after
+// its last wsl.exe ends, and its computers with it.
+pub fn keep_distro(d: String) -> Child? {
+    return match Command.new(String("wsl.exe")).args([String("-d"), d.copy(), String("-u"), String("loom"), String("-e"), String("sleep"), String("infinity")]).stdin(Stdio.Null).stdout(Stdio.Null).stderr(Stdio.Null).spawn() {
+        ok(c) => some(c),
+        err(e) => {
+            eprintln("loom: keeping loom's WSL distro running: {e}")
+            none
+        },
+    }
+}
+
 // --- The instance's computers ---
 
 // What the instance keeps of its agents' computers, on its loop.
@@ -976,6 +1190,8 @@ pub struct Fleet {
     pub next_sweep: i64
     pub disk: Map<String, i64>    // "user/agent" -> the bytes its computer's disk held when last measured
     pub leftovers: Thread?
+    pub keep: Child?    // in loom's WSL distro, a wsl.exe kept running while it has computers, so WSL doesn't stop it
+    pub setting_up: bool
 }
 
 // A computer whose thread is running.
@@ -995,7 +1211,7 @@ pub struct Machine {
 pub fn fleet(version: String) -> Fleet {
     let done = Receiver<Back>()
     let to = done.sender()
-    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String() }, images: images_for(version), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, next_sweep: 0, disk: Map<String, i64>(), leftovers: none }
+    return Fleet { on: ready_in(version.copy()), looked: false, found: Found { runtime: none, why: String(), setup: String() }, images: images_for(version), machines: LinkedMap<String, Machine>(), done: done, to: to, ending: Map<u64, Thread>(), next: 0, next_sweep: 0, disk: Map<String, i64>(), leftovers: none, keep: none, setting_up: false }
 }
 
 // What the loop does with an idle computer now, if anything: "pause", "stop" or "".

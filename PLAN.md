@@ -770,11 +770,13 @@ The same computer, in whatever runs containers on the PC or the Mac. Loom looks 
 |---|---|---|
 | A server (Linux) | Rootless Podman, as `loom install` sets up for sandboxes, or Docker | Nothing |
 | Windows, with Docker Desktop or Podman Desktop | Its engine, in its own WSL2 VM | Nothing |
-| Windows, with WSL2 and neither | Loom's own WSL distro, `loom`, with Podman in it, made by loom once (`wsl --import` of Debian's image, then `apt install podman`), with Windows' drives not mounted in it and no Windows programs run from it, which only loom uses | Turns it on; a few minutes the first time |
-| Windows without WSL2 | Nothing yet | **Set up WSL** runs `wsl --install --no-distribution`, which asks for an administrator's yes and may restart the PC |
-| Mac on macOS 26 or later, Apple silicon | Apple's `container`, which runs each container in a small VM of its own with Virtualization.framework | Installs Apple's container tool once (loom offers its installer, which asks for the Mac's password) |
-| Mac with Docker Desktop, OrbStack or Podman | Its engine | Nothing |
+| Windows, with WSL2 and neither | Loom's own WSL distro, `loom`, with rootless Podman and pasta in it, made by loom once: WSL's own Ubuntu 24.04 (`wsl --install Ubuntu-24.04 --name loom --location <data>/computers/wsl --no-launch`, for Podman 4.9 with pasta), then a user `loom` and Podman, as root in it. Its `wsl.conf` mounts none of Windows' drives and runs no Windows program, and runs systemd with `loom` lingering, so Podman has cgroups to hold a computer to its CPU and memory and to pause it, with `/` a shared mount from boot, so a folder mounted while Podman runs reaches it; each computer's agent folder alone is mounted (drvfs) at `/mnt/loom/<computer>` as it wakes. While it has a computer, a `wsl.exe ... sleep infinity` keeps it running, since WSL stops a distro soon after its last `wsl.exe` ends | **Set up**, beside the switch; a few minutes the first time |
+| Windows without WSL2 | Nothing yet | **Set up** runs `wsl --install --no-distribution`, which asks for an administrator's yes and may restart the PC |
+| Mac with Docker Desktop, OrbStack or Podman | Its engine, found where each puts its program, since an app started from the Finder has a short PATH | Nothing |
+| Mac on macOS 26 or later, Apple silicon, with none of those | Later: Apple's `container`, which runs each container in a small VM of its own with Virtualization.framework, and whose commands and output differ from Docker's (LOO-516) | For now, installs one of those |
 | Linux desktop | Podman or Docker | Nothing |
+
+An engine in a VM of its own (Docker Desktop, Podman Desktop, OrbStack) takes the agent's folder by its own path, with `--mount`, since a Windows path's drive letter has a colon `-v` would split at. `acp.list`'s `computer_setup` says what **Set up** would do, `wsl` or `distro`, and `computer.setup` does it on a thread of its own, then looks again.
 
 - **What isn't possible.** Windows 11 Home has no Hyper-V Manager, so a VM of loom's own there would be WSL's anyway. On an Intel Mac without Docker, OrbStack or Podman, nothing; with one, its engine. A desktop instance's computers sleep with the PC and wake with it, stopped, as after 30 minutes.
 - **Or the server's.** A person with a server instance gives an agent there a computer, and watches it from the desktop or the phone as any other: the desktop's view doesn't care where the computer runs.
