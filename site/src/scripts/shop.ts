@@ -158,5 +158,15 @@ export async function shop() {
 		const { admin } = await import('./shop-admin');
 		return admin(show('admin'), me.handle ?? '');
 	}
+	// A package's page: /shop/AUTHOR/NAME.
+	const parts = path.split('/').slice(2);
+	if (parts.length === 2 && parts.every((p) => /^[a-z0-9-]+$/.test(p))) {
+		const { packagePage } = await import('./shop-package');
+		const failed = await packagePage(document.querySelector<HTMLElement>('[data-view="package"]')!, parts.join('/'));
+		if (failed) return say(show('gone'), failed);
+		document.querySelector('.wrap.shop')?.classList.add('wide');
+		show('package').dispatchEvent(new Event('shown'));
+		return;
+	}
 	say(show('gone'), "There's no page here yet.");
 }
