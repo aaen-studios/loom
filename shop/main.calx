@@ -674,6 +674,7 @@ fn run(a: Args, cmd: String) ! Error {
         try need(a.copy(), 2, "author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]")
         let handle = a.words[1].copy()
         if not package.author_ok(handle.copy()) { fail "{handle} isn't a handle: lowercase letters, digits and hyphens" }
+        if accounts.reserved(handle.copy()) { fail "{handle} is the address of one of the shop's pages: pick another" }
         let had = try shop.store.author(handle.copy())
         var x = had ?? Author { handle: handle.copy(), name: handle.copy(), picture: String(), github: String(), github_id: 0, email: String(), verified: false, banned: false, admin: false, created: t }
         if a.name.len() > 0 { x.name = a.name.copy() }
