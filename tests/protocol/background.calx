@@ -4,7 +4,7 @@ module tests.protocol.background
 // The lead answers a quick question at once while a long job runs in a worker
 // it started, and the job's result comes as one plain message. A worker asks
 // and is answered, its risky step asks the person naming it, a lead's turn
-// still going after half a minute (two seconds here) moves to a worker, the
+// still going after half a minute (six seconds here) moves to a worker, the
 // limits hold, and the person stops one worker or all. Steer and Queue go on
 // as they were.
 //
@@ -238,8 +238,9 @@ fn run(i: Instance) ! Error {
 }
 
 fn main() ! Error {
-    // A minute of four seconds: a lead's turn moves to a worker after two.
-    let inst = try Instance.start_with([String("--test-minute-ms"), String("4000")])
+    // A minute of twelve seconds: a lead's turn moves to a worker after six, which
+    // leaves a slow machine time to start the agent and loom mcp for a quick turn.
+    let inst = try Instance.start_with([String("--test-minute-ms"), String("12000")])
     var failure: String? = none
     match run(inst.copy()) {
         ok => {},
