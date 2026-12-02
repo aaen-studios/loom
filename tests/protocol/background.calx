@@ -1,0 +1,254 @@
+module tests.protocol.background
+
+// Background mode (PLAN.md, "Background mode"): an agent that's never busy.
+// The lead answers a quick question at once while a long job runs in a worker
+// it started, and the job's result comes as one plain message. A worker asks
+// and is answered, its risky step asks the person naming it, a lead's turn
+// still going after half a minute (two seconds here) moves to a worker, the
+// limits hold, and the person stops one worker or all. Steer and Queue go on
+// as they were.
+//
+//     calx tests/protocol/background.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+const SOCKS: str = #"/mcp start_worker {"job":"Count the socks","prompt":"/nap 3000\n/mcp report {\"kind\":\"done\",\"text\":\"42 socks, all paired\"}\ncounted"}"#
+const PAINTER: str = #"/mcp start_worker {"job":"Paint the fence","prompt":"/mcp report {\"kind\":\"ask\",\"text\":\"Blue or red?\"}\nasked"}"#
+const SHED: str = #"/mcp start_worker {"job":"Tidy the shed","prompt":"/ask Move the rake\ntidied"}"#
+const SLEEPER: str = #"/mcp start_worker {"job":"Sleep on it","prompt":"/nap 60000\nnever"}"#
+const ANOTHER: str = #"/mcp start_worker {"job":"Another","prompt":"never"}"#
+const SPENDER: str = #"/mcp start_worker {"job":"Spend","prompt":"/tokens 20000\nspent"}"#
+const MORE: str = #"/mcp start_worker {"job":"More","prompt":"more"}"#
+
+fn send(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+    loop {
+        let ack = try app.until("ack", "")
+        if str_at(ack.copy(), "cid") == some(String(cid)) { return ack }
+    }
+}
+
+// The agent's next finished reply in `conversation`, from the frames read
+// since `mark` on, or the next to come.
+fn reply_in(app: mut Session, mark: usize, conversation: String) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+            let m = at(f, "message")
+            if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+        }
+        _ = try app.until("event", "message.created", 60000)
+    }
+}
+
+// The text of the first reply in `conversation` since `mark` that says `words`.
+fn reply_saying(app: mut Session, mark: usize, conversation: String, words: str) -> String ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+            let m = at(f, "message")
+            if str_at(m.copy(), "role") != some(String("agent")) or str_at(m.copy(), "conversation") != some(conversation.copy()) { continue }
+            let said = reply_text(m)
+            if said.contains(words) { return said }
+        }
+        _ = try app.until("event", "message.created", 60000)
+    }
+}
+
+// The first worker.updated since `mark` for a worker in `state` (with id `id`,
+// unless it's "").
+fn wait_worker(app: mut Session, mark: usize, id: String, state: str) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("worker.updated")) { continue }
+            let w = at(f, "worker")
+            if (id.len() == 0 or str_at(w.copy(), "id") == some(id.copy())) and str_at(w.copy(), "state") == some(String(state)) { return w }
+        }
+        _ = try app.until("event", "worker.updated", 60000)
+    }
+}
+
+// Whether a worker.updated in `state` came since `mark`.
+fn came(app: Session, mark: usize, state: str) -> bool {
+    var n = mark
+    while n < app.frames.len() {
+        let f = app.frames[n].copy()
+        n += 1
+        if str_at(f.copy(), "kind") == some(String("worker.updated")) and str_at(at(f, "worker"), "state") == some(String(state)) { return true }
+    }
+    return false
+}
+
+// The first run.started since `mark` that says it's worker `id`'s.
+fn worker_run(app: mut Session, mark: usize, id: String) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") == some(String("run.started")) and str_at(f.copy(), "worker") == some(id.copy()) { return f }
+        }
+        _ = try app.until("event", "run.started", 60000)
+    }
+}
+
+fn agent(app: mut Session, id: str, chat_id: str, name: str, busy: str) -> (String, String) ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).s("busy", String(busy)).s("permission", String("ask")).done())
+    let agent_id = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd(chat_id, "conversation.create", Obj.new().s("agent", agent_id.copy()).done())
+    return (agent_id, str_at(at(c, "value"), "conversation") ?? String())
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let (lead, chat) = try agent(mut app, "t_1", "t_1c", "Juniper", "background")
+
+    // --- The lead has its tools in its chat ---
+    var mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_1", String("/mcp list"))
+    let listed = reply_text(try reply_in(mut app, mark, chat.copy()))
+    try check(listed.contains("start_worker") and listed.contains("tell_worker") and not listed.contains("report"), "a lead in Background mode has the lead's tools in its chat, and not a worker's")
+
+    // --- A long job runs in a worker while a quick question is answered ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_2", "{SOCKS}\nI'll count them now.")
+    let started = reply_text(try reply_in(mut app, mark, chat.copy()))
+    try check(started.contains("Started w_"), "start_worker starts a worker and returns at once")
+    let socks = try wait_worker(mut app, mark, String(), "running")
+    let socks_id = str_at(socks.copy(), "id") ?? String()
+    try check(str_at(socks.copy(), "job") == some(String("Count the socks")) and str_at(socks.copy(), "lead") == some(chat.copy()) and str_at(at(socks.copy(), "place"), "path") == some("workers/{socks_id}"), "it's a worker of the lead's chat, in a folder of its own")
+    let its_run = try worker_run(mut app, mark, socks_id.copy())
+    try check(str_at(its_run, "conversation") != some(chat.copy()), "and its turns say they're the worker's, so the apps keep them out of sight")
+    mark = app.frames.len()
+    let ack = try send(mut app, chat.copy(), "m_3", String("two and two is four"))
+    try check(str_at(ack, "run") != none, "a message while a worker runs goes at once")
+    let quick = reply_text(try reply_in(mut app, mark, chat.copy()))
+    try check(quick == "two and two is four" and not came(app, mark, "done"), "and is answered while the job still runs")
+    let tasks = at(at(try app.cmd("t_2", "task.list", Obj.new().done()), "value"), "tasks")
+    try check(tasks.len() == 0, "a worker is a hidden task, never in task.list")
+    let done = try wait_worker(mut app, mark, socks_id.copy(), "done")
+    try check(str_at(done, "conversation") != some(chat.copy()), "the worker ends done, in a conversation of its own")
+    let result = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+    try check(result.contains("42 socks, all paired") and result.contains("is done"), "its report comes to the lead, which tells the person in one message")
+    let after = at(try app.cmd("t_3", "worker.list", Obj.new().s("agent", lead.copy()).done()), "value")
+    try check(at(after.copy(), "workers").len() == 1 and int_at(after.copy(), "most") == some(3) and int_at(after, "budget") == some(1000000), "worker.list lists it, with the most at once and the day's budget")
+
+    // --- A worker asks, and its lead answers it ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_4", String(PAINTER))
+    let painter = try wait_worker(mut app, mark, String(), "waiting")
+    let painter_id = str_at(painter.copy(), "id") ?? String()
+    try check(str_at(painter, "asked") == some(String("Blue or red?")), "a worker that asks waits on its lead, with its question")
+    let question = try reply_saying(mut app, mark, chat.copy(), "Blue or red?")
+    try check(question.contains("needs a decision: Blue or red?"), "and the lead hears the question")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_5", "/mcp tell_worker \{\"worker\":\"{painter_id}\",\"text\":\"blue, please\"\}")
+    _ = try wait_worker(mut app, mark, painter_id.copy(), "running")
+    _ = try wait_worker(mut app, mark, painter_id.copy(), "done")
+    let told = try reply_saying(mut app, mark, chat.copy(), "blue, please")
+    try check(told.contains("is done: blue, please"), "tell_worker answers it, and it carries on to the end")
+
+    // --- A worker's risky step asks the person, naming it ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_6", String(SHED))
+    let needed = try app.until("event", "approval.needed", 60000)
+    try check(str_at(at(needed.copy(), "worker"), "job") == some(String("Tidy the shed")) and str_at(at(needed.copy(), "worker"), "lead") == some(chat.copy()), "a worker's question to the person names the worker and its lead's chat")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(needed, "call") ?? String()).b("allow", true).done())
+    _ = try wait_worker(mut app, mark, String(), "done")
+
+    // --- At most so many at once, and the person stops them ---
+    _ = try app.cmd("t_4", "agent.update", Obj.new().s("agent", lead.copy()).i("workers", 1).done())
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_7", "{SLEEPER}\n{ANOTHER}")
+    let refused = try reply_saying(mut app, mark, chat.copy(), "start_worker")
+    try check(refused.contains("Started w_") and refused.contains("start_worker failed") and refused.contains("the most at once"), "a worker past the most at once is refused")
+    let sleeper = try wait_worker(mut app, mark, String(), "running")
+    let sleeper_id = str_at(sleeper, "id") ?? String()
+    let peeked = at(try app.cmd("t_4p", "worker.peek", Obj.new().s("worker", sleeper_id.copy()).done()), "value")
+    try check(str_at(at(peeked.copy(), "worker"), "job") == some(String("Sleep on it")) and at(peeked, "steps") != Json.Null, "worker.peek gives a worker's steps")
+    let not_now = try app.cmd("t_4s", "worker.stop", Obj.new().s("worker", socks_id.copy()).done())
+    try check(str_at(at(not_now, "error"), "code") == some(String("not_now")), "worker.stop refuses one that's done")
+    mark = app.frames.len()
+    let stopped = try app.cmd("t_5", "worker.stop_all", Obj.new().s("agent", lead.copy()).done())
+    try check(at(stopped, "error") == Json.Null, "worker.stop_all stops them")
+    _ = try wait_worker(mut app, mark, sleeper_id, "stopped")
+    let heard = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+    try check(heard.contains("was stopped by your person"), "and the lead hears its person stopped one")
+
+    // --- The day's budget ---
+    _ = try app.cmd("t_6", "agent.update", Obj.new().s("agent", lead.copy()).i("workers", 3).i("worker_budget", 10000).done())
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_8", String(SPENDER))
+    _ = try wait_worker(mut app, mark, String(), "done")
+    _ = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_9", String(MORE))
+    let broke = try reply_saying(mut app, mark, chat.copy(), "start_worker")
+    try check(broke.contains("used today's 10000 tokens"), "past the day's budget, no worker starts")
+    _ = try app.cmd("t_7", "agent.update", Obj.new().s("agent", lead.copy()).j("worker_budget", Json.Null).j("workers", Json.Null).done())
+
+    // --- A lead's turn past half a minute moves to a worker ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_10", String("/nap 8000\nthe long way round"))
+    let moved = try reply_in(mut app, mark, chat.copy())
+    var notice = false
+    if let Json.Array(blocks) = at(moved.copy(), "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("notice")) and str_at(b, "text") == some(String("Carrying on with this in the background.")) { notice = true }
+        }
+    }
+    try check(notice and str_at(moved, "status") == some(String("done")), "a lead's long turn ends with a line saying it goes on in the background")
+    let carried = try wait_worker(mut app, mark, String(), "running")
+    try check(str_at(carried, "job") == some(String("/nap 8000")), "and goes on in a worker, with what it was asked")
+    let free = try send(mut app, chat.copy(), "m_11", String("meanwhile"))
+    try check(str_at(free, "run") != none, "the lead's chat is free at once")
+    let back = try reply_saying(mut app, mark, chat.copy(), "the long way round")
+    try check(back.contains("is done: the long way round"), "and the worker's answer comes back as one message")
+
+    // --- Steer and Queue are as they were; Background waits behind a short turn ---
+    let (_, steer_chat) = try agent(mut app, "t_8", "t_8c", "Steerer", "steer")
+    _ = try send(mut app, steer_chat.copy(), "m_12", String("/sleep 20000\nslow"))
+    _ = try app.until("event", "run.started")
+    let steered = try send(mut app, steer_chat.copy(), "m_13", String("now"))
+    try check(bool_at(steered, "steered") == some(true), "Steer stops the turn for the message")
+    let (_, queue_chat) = try agent(mut app, "t_9", "t_9c", "Queuer", "queue")
+    _ = try send(mut app, queue_chat.copy(), "m_14", String("/sleep 3000\nslow"))
+    _ = try app.until("event", "run.started")
+    let queued = try send(mut app, queue_chat.copy(), "m_15", String("later"))
+    try check(bool_at(queued.copy(), "queued") == some(true) and bool_at(queued, "steered") == none, "Queue keeps the message for after it")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_16", String("/sleep 400\nshort"))
+    _ = try app.until("event", "run.started")
+    let waits = try send(mut app, chat.copy(), "m_17", String("after it"))
+    try check(bool_at(waits.copy(), "queued") == some(true) and bool_at(waits, "steered") == none, "Background never steers: a message waits only for the lead's short answer")
+    _ = try reply_saying(mut app, mark, chat.copy(), "after it")
+    try check(true, "and goes right after it")
+}
+
+fn main() ! Error {
+    // A minute of four seconds: a lead's turn moves to a worker after two.
+    let inst = try Instance.start_with([String("--test-minute-ms"), String("4000")])
+    var failure: String? = none
+    match run(inst.copy()) {
+        ok => {},
+        err(e) => failure = some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nbackground: all good")
+}

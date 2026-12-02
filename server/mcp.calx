@@ -1248,6 +1248,7 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
                 listed.extend(tools.weft_tools())
             }
             if let s = computer_on() { listed.extend(systems.tools_on(s)) }
+            listed.extend(worker_tools_here())
             reply_as(id, Obj.new().j("tools", Json.Array(listed)).done(), modern, true)
             return
         }
@@ -1612,9 +1613,22 @@ fn has_computer() -> bool {
     return computer_on() != none
 }
 
+// Background mode's tools this session has directly in Code Mode (PLAN.md,
+// "Background mode"): the lead's in its chat, a worker's in its conversation,
+// as LOOM_WORKERS says, lead or worker.
+fn worker_tools_here() -> List<Json> {
+    let role = env.variable(String("LOOM_WORKERS")) ?? String()
+    if role == "lead" { return tools.lead_tools() }
+    if role == "worker" { return tools.worker_tools() }
+    return List<Json>()
+}
+
 // The names of loom's tools this session has directly in Code Mode.
 fn direct_here(routine: bool) -> String {
-    let direct = tools.direct_names(routine)
-    if has_computer() { return "{direct} {tools.COMPUTER_TOOLS}" }
+    var direct = tools.direct_names(routine)
+    if has_computer() { direct = "{direct} {tools.COMPUTER_TOOLS}" }
+    let role = env.variable(String("LOOM_WORKERS")) ?? String()
+    if role == "lead" { direct = "{direct} {tools.LEAD_TOOLS}" }
+    if role == "worker" { direct = "{direct} {tools.WORKER_TOOLS}" }
     return direct
 }

@@ -832,32 +832,33 @@ An engine in a VM of its own (Docker Desktop, Podman Desktop, OrbStack) takes th
 
 ## Background mode
 
-In loom 0.6.0, an agent can be an assistant that's never busy (LOO-512). Background is a third choice for a message that comes while the agent answers, beside Steer and Queue ([Work that waits its turn](#work-that-waits-its-turn)). Steer stays the default, since it's kinder on usage. Background is turned on for one agent or as the person's default ([Agent defaults](#agent-defaults)).
+In loom 0.6.1, an agent can be an assistant that's never busy (LOO-512). Background is a third choice for a message that comes while the agent answers, beside Steer and Queue ([Work that waits its turn](#work-that-waits-its-turn)). Steer stays the default, since it's kinder on usage. Background is turned on for one agent or as the person's default ([Agent defaults](#agent-defaults)).
 
 ### The lead and its workers
 
 - **The agent is the lead.** It answers each message right away. Anything that takes more than a few seconds goes to a **worker**, which the lead starts itself (`start_worker`), and the lead goes back to listening. A new message never waits for a long job and never interrupts one.
 - **The lead decides** what becomes a worker and what each is told. A worker runs on the lead's program and model unless the lead names another model or effort for it, from what the program offers.
 - **A worker is a hidden task**: a conversation of its own, made by the lead, in a session of its own, which survives a restart of the instance as a task does ([Tasks](protocol/protocol.md#tasks)). Its steps and output never go into the lead's session.
-- **A lead's turn stays short.** A message that comes while the lead answers waits only for that answer. A lead turn still running after 30 s is handed on by loom: the turn stops, a worker starts with what it was asked and loom's summary of what the lead had done so far (as [a backup brain](#a-backup-brain) is given one), and the lead answers the new message.
+- **A lead's turn stays short.** A message that comes while the lead answers waits only for that answer. A lead turn still running after 30 s is handed on by loom: a worker starts with what it was asked, the steps the lead had taken and what it had said so far, the turn stops, its reply ends with the line "Carrying on with this in the background.", and the lead's next turn is told which worker has it. A quiet turn, a compaction, or a turn waiting on the person's approval isn't handed on.
+- **It talks as one person.** The lead never mentions workers, a team or handing work off: it says what it's doing ("I'll count them now") and, later, what it found, as its own work.
 
 ### What workers tell the lead
 
 - **Only short notes.** A worker reports when it's done, stuck or needs a decision (`report`, with `done`, `stuck` or `ask` and up to 2,000 characters, and files it made). A worker that ends without one reports its last reply, cut to the same length. Nothing else it does reaches the lead, so the lead's context stays small.
-- **The notes go to the lead's inbox**, and the lead gets them as one prompt, `[loom: From your workers: …]`: at once when it's idle, or after its turn when it's answering. Notes that come within a few seconds of each other, or during one turn, go together, so several finished workers make one message to the person.
+- **The notes go to the lead's inbox**, and the lead gets them as one prompt, `[loom: From your workers: …]`: at once when it's idle, or after its turn when it's answering. Notes go after 2.5 s with no newer one, or 10 s after the first, and all that came during one turn go together, so several finished workers make one message to the person. A message from the person stops that turn quietly, with no "you were stopped" note, and its notes go back to the inbox for the next.
 - **The lead decides what it can**, tells the person in plain words, and asks them with a card only for a real choice. A worker's question the lead can't answer becomes that card in the chat, and the answer goes back to the worker (`tell_worker`).
 - **The lead can look and steer**: `list_workers` gives each one's job, state and time, `read_worker` its newest steps on request, `tell_worker` sends it a message, and `stop_worker` stops it.
 
 ### Where workers work
 
-- **Each worker gets a place of its own**, which the lead names when it starts it: a folder under the agent's (`workers/<id>/`), a git worktree of a repository in the agent's folder, on a branch of its own, or the agent's computer ([Agent computers](#agent-computers)).
+- **Each worker gets a place of its own**, which the lead names when it starts it: a folder under the agent's (`workers/<id>/`), a git worktree of a repository in the agent's folder, on a branch of its own, or the agent's computer ([Agent computers](#agent-computers)). An agent in a sandbox gets folders and its computer, not worktrees.
 - **The lead splits work so it doesn't overlap.** loom refuses a second worker in a folder or worktree that one is working in, and the computer's screen, mouse and keys are one worker's at a time, while `computer_run` and the files are anyone's.
 - A worktree or folder a worker made is kept after it ends, for the lead to use, merge or remove.
 
 ### Limits
 
 - **At most 3 workers at once** for an agent, which the person can set from 1 to 5. A `start_worker` past it is refused, saying so, and the lead waits or stops one.
-- **A daily budget** of tokens across an agent's workers, which the person sets. Past it, no worker starts until the next day, and the lead says so. A member's workers count toward what the owner shares with them, as their turns do.
+- **A daily budget** of tokens across an agent's workers, 1,000,000 until the person sets another (10,000 to 1,000,000,000), counted from the start of the day in UTC. Past it, no worker starts until the next day, and the lead says so. A member's workers count toward what the owner shares with them, as their turns do.
 - **Workers follow the lead's permission mode and the person's rules.** A risky action still comes to the person as a card, in the lead's chat, naming the worker.
 
 ### What the person sees
