@@ -197,10 +197,17 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The release's notes: release-notes/X.Y.Z.md where there is one, and the tag's
+      # message otherwise, as scripts/notes.calx reads them for What's new.
       - name: Notes
         run: |
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          notes="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          file="release-notes/${GITHUB_REF_NAME#v}.md"
+          if [ -s "$file" ]; then
+            notes="$(cat "$file")"
+          else
+            notes="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          fi
           if [ -z "$notes" ]; then notes="loom ${GITHUB_REF_NAME#v}"; fi
           printf '%s\n' "$notes" > notes.md
 

@@ -91,16 +91,152 @@ fn item_text(line: String) -> String {
     return t.trim().copy()
 }
 
-/// Notes as the apps draw them: the words before the first list, if any (`intro`, Markdown),
-/// and each list under the line just above it, its title: "New", "Fixes", "Server", or empty
-/// for a list with none. An item's lines that follow it, indented, are part of it.
+/// A Markdown heading: how deep it is (`##` is 2) and its words.
+struct Heading {
+    level: usize
+    words: String
+}
+
+/// The heading a line is, if it's one.
+fn heading_of(line: String) -> Heading? {
+    let t = line.trim()
+    var level: usize = 0
+    for c in t.runes() {
+        if c != '#' { break }
+        level += 1
+    }
+    if level == 0 or level > 6 or t.len() <= level or not t[level..].starts_with(" ") { return none }
+    var words = t[level..].trim().copy()
+    // A closing run of #s, as `## Views ##` may have.
+    while words.ends_with("#") {
+        words = words[..words.len() - 1].trim_end().copy()
+    }
+    return some(Heading { level: level, words: words })
+}
+
+/// Whether a line opens or closes a code block.
+fn fence_line(line: String) -> bool {
+    let t = line.trim()
+    return t.starts_with("```") or t.starts_with("~~~")
+}
+
+/// Whether notes are split into areas by `#` or `##` headings, as release-notes/ has them.
+fn has_areas(notes: String) -> bool {
+    var fenced = false
+    for line in notes.split("\n") {
+        if fence_line(line.copy()) {
+            fenced = not fenced
+            continue
+        }
+        if fenced { continue }
+        if let h = heading_of(line.copy()) {
+            if h.level <= 2 { return true }
+        }
+    }
+    return false
+}
+
+/// Lines as Markdown: joined, without the blank ones at either end.
+fn markdown_of(lines: List<String>) -> String {
+    return lines.join("\n").trim().copy()
+}
+
+/// A line one step less indented: two spaces or a tab fewer.
+fn dedent(line: String) -> String {
+    if line.starts_with("\t") { return line[1..].copy() }
+    if line.starts_with("  ") { return line[2..].copy() }
+    return line.trim_start().copy()
+}
+
+/// The items of a section's lists, each Markdown. An item's own items stay a list under its
+/// words, and its other indented lines join its words.
+fn items_of(lines: List<String>) -> List<Json> {
+    var items = List<Json>()
+    var item = String()
+    var nested = false    // whether the item has items of its own yet
+    for line in lines {
+        if line.trim().len() == 0 { continue }
+        let indented = line.starts_with("  ") or line.starts_with("\t")
+        if not indented and item_start(line.copy()) {
+            if item.len() > 0 { items.push(Json.Str(item.copy())) }
+            item = item_text(line.copy())
+            nested = false
+            continue
+        }
+        if item.len() == 0 { continue }
+        if indented {
+            let inner = dedent(line.copy())
+            if nested or item_start(inner.copy()) {
+                item = "{item}\n{inner}"
+                nested = true
+            } else {
+                item = "{item} {line.trim()}"
+            }
+            continue
+        }
+        // Words that aren't part of a list end the item.
+        items.push(Json.Str(item.copy()))
+        item = String()
+    }
+    if item.len() > 0 { items.push(Json.Str(item)) }
+    return items
+}
+
+/// A section as the apps get it: its `title`, its list's `items` and `markdown`, everything
+/// under its title as written.
+fn section_json(title: String, lines: List<String>) -> Json {
+    return Obj.new().s("title", title).j("items", Json.Array(items_of(lines.copy()))).s("markdown", markdown_of(lines)).done()
+}
+
+/// Notes as the apps draw them: the words before the first section (`intro`, Markdown, the
+/// line under the version) and the sections. Notes written with `##` headings, as
+/// release-notes/ has them, have a section for each, titled with its words, holding
+/// everything under it till the next. Older notes have each list under the line just above
+/// it, its title ("New", "Fixes"), or empty for a list with none.
 pub fn sections(notes: String) -> Json {
-    let lines = notes.replace("\r\n", "\n").split("\n")
+    let text = notes.replace("\r\n", "\n")
+    if has_areas(text.copy()) { return areas(text) }
+    return lists(text)
+}
+
+/// `sections` for notes with `##` headings.
+fn areas(notes: String) -> Json {
     var intro = List<String>()
     var out = List<Json>()
     var title = String()
-    var items = List<Json>()
-    var item = String()
+    var under = List<String>()
+    var started = false
+    var fenced = false
+    for line in notes.split("\n") {
+        if fence_line(line.copy()) { fenced = not fenced }
+        if not fenced {
+            if let h = heading_of(line.copy()) {
+                if h.level <= 2 {
+                    if started { out.push(section_json(title.copy(), under.copy())) }
+                    title = h.words.copy()
+                    under = List<String>()
+                    started = true
+                    continue
+                }
+            }
+        }
+        if started {
+            under.push(line.copy())
+        } else {
+            intro.push(line.copy())
+        }
+    }
+    if started { out.push(section_json(title, under)) }
+    return Obj.new().s("intro", markdown_of(intro)).j("sections", Json.Array(out)).done()
+}
+
+/// `sections` for older notes, a list under each title line.
+fn lists(notes: String) -> Json {
+    let lines = notes.split("\n")
+    var intro = List<String>()
+    var out = List<Json>()
+    var title = String()
+    var list = List<String>()    // the list's lines as written
     var in_list = false
     var held = List<String>()    // lines since the last list, not yet known as a title or words
     for i in 0..lines.len() {
@@ -118,27 +254,23 @@ pub fn sections(notes: String) -> Json {
                 held = List<String>()
                 in_list = true
             }
-            if item.len() > 0 { items.push(Json.Str(item.copy())) }
-            item = item_text(line)
+            list.push(line)
             continue
         }
-        if in_list and line.len() > 0 and (line.starts_with(" ") or line.starts_with("\t")) and item.len() > 0 {
-            item = "{item} {line.trim()}"
+        if in_list and line.len() > 0 and (line.starts_with(" ") or line.starts_with("\t")) {
+            list.push(line)
             continue
         }
         if in_list {
-            if item.len() > 0 { items.push(Json.Str(item.copy())) }
-            item = String()
-            out.push(Obj.new().s("title", title.copy()).j("items", Json.Array(items.copy())).done())
-            items = List<Json>()
+            out.push(section_json(title.copy(), list.copy()))
+            list = List<String>()
             title = String()
             in_list = false
         }
         if line.trim().len() > 0 { held.push(line.trim().copy()) }
     }
     if in_list {
-        if item.len() > 0 { items.push(Json.Str(item.copy())) }
-        out.push(Obj.new().s("title", title.copy()).j("items", Json.Array(items.copy())).done())
+        out.push(section_json(title.copy(), list.copy()))
     } else if out.len() == 0 {
         for h in held {
             intro.push(h.copy())
@@ -149,13 +281,14 @@ pub fn sections(notes: String) -> Json {
         for h in held {
             tail.push(Json.Str(h.copy()))
         }
-        out.push(Obj.new().s("title", String()).j("items", Json.Array(tail)).b("words", true).done())
+        out.push(Obj.new().s("title", String()).j("items", Json.Array(tail)).s("markdown", markdown_of(held.copy())).b("words", true).done())
     }
     return Obj.new().s("intro", intro.join("\n")).j("sections", Json.Array(out)).done()
 }
 
 /// A release as the apps get it: `version`, `date`, `url` (its page on GitHub), `notes`
-/// (the Markdown as written) and `intro` and `sections` (`sections`).
+/// (the Markdown as written) and `intro` and `sections` (`sections`), each section with
+/// its `title`, `items` and `markdown`.
 pub fn json_of(r: Release) -> Json {
     let s = sections(r.notes.copy())
     return Obj.new().s("version", r.version.copy()).i("date", r.date).s("url", "{PAGE}{r.version}").s("notes", r.notes.copy()).s("intro", str_at(s.copy(), "intro") ?? String()).j("sections", match s {
@@ -268,6 +401,26 @@ fn notes_split_into_their_sections() {
 }
 
 @test
+fn notes_with_headings_split_into_areas() {
+    let s = sections(String("Agents have computers now.\n\n## Views\n\n- **Charts in chat.** Agents show them.\n- **Live tables.** They\n  update by themselves.\n\n### More\n\nWords.\n\n## Agent computers ##\n\n- **Every agent has one.** A container.\n  - Watch it.\n  - Reset it.\n\n```\n## not a heading\n```\n"))
+    assert(str_at(s.copy(), "intro") == some(String("Agents have computers now.")))
+    let text = "{s}"
+    assert(text.contains(#""title":"Views","items":["**Charts in chat.** Agents show them.","**Live tables.** They update by themselves."]"#))
+    assert(text.contains(#"\n\n### More\n\nWords.""#))
+    assert(text.contains(#""title":"Agent computers","items":["**Every agent has one.** A container.\n- Watch it.\n- Reset it."]"#))
+    assert(text.contains(#"## not a heading"#) and not text.contains(#""title":"not a heading""#))
+}
+
+@test
+fn older_notes_keep_their_markdown() {
+    let s = sections(String("New\n- One\n- Two\n  - under it\n\nFixes\n- A fix.\n\nThanks."))
+    let text = "{s}"
+    assert(text.contains(#""title":"New","items":["One","Two\n- under it"],"markdown":"- One\n- Two\n  - under it""#))
+    assert(text.contains(#""title":"Fixes","items":["A fix."],"markdown":"- A fix.""#))
+    assert(text.contains(#""markdown":"Thanks.","words":true"#))
+}
+
+@test
 fn notes_without_lists_are_words() {
     let s = sections(String("loom 0.2.1 fixes the installer."))
     assert(str_at(s.copy(), "intro") == some(String("loom 0.2.1 fixes the installer.")))
@@ -310,5 +463,11 @@ fn a_fetched_release_goes_in_its_place() {
 fn the_carried_notes_read() {
     let all = carried()
     assert(all.len() > 0)
-    assert(has(all, String("0.5.8")))
+    assert(has(all.copy(), String("0.5.8")))
+    // 0.6.0's come from release-notes/, in areas, the biggest first.
+    for r in all {
+        if r.version == "0.6.0" {
+            assert("{sections(r.notes.copy())}".contains(#""sections":[{"title":"Views""#))
+        }
+    }
 }

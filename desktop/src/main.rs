@@ -108,7 +108,15 @@ pub fn theme(cx: &mut App, dark: bool) {
 /// its bubble once they don't fit, rather than squeezing them till words break letter by
 /// letter (LOO-534). In place of the one `Theme::change` installs, made the same way.
 fn tables_scroll(cx: &mut App) {
-    use gpui_kit::base::{TextViewDefaults, TextViewStyle};
+    use gpui_kit::base::TextViewDefaults;
+    let style = markdown_style(cx);
+    TextViewDefaults::global(cx).with_style(style).install(cx);
+}
+
+/// The style every text view's Markdown has (`tables_scroll`), for a view that changes a
+/// little of it, as What's new does.
+pub(crate) fn markdown_style(cx: &App) -> gpui_kit::base::TextViewStyle {
+    use gpui_kit::base::TextViewStyle;
     let t = Theme::global(cx).clone();
     let radius = t.semantic_tokens().radius.md;
     let mut table = StyleRefinement::default();
@@ -122,7 +130,7 @@ fn tables_scroll(cx: &mut App) {
     };
     table.overflow.x = Some(Overflow::Scroll);
     let c = &t.colors;
-    let style = TextViewStyle::default()
+    TextViewStyle::default()
         .with_foreground(c.foreground)
         .with_muted_foreground(c.muted_foreground)
         .with_link(c.link)
@@ -141,8 +149,7 @@ fn tables_scroll(cx: &mut App) {
             background_color: Some(c.accent),
             ..Default::default()
         })
-        .with_dark(t.is_dark());
-    TextViewDefaults::global(cx).with_style(style).install(cx);
+        .with_dark(t.is_dark())
 }
 
 /// This build's version: the release's, when CI builds one, and Cargo's otherwise.

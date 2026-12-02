@@ -38,6 +38,8 @@ pub struct TextViewStyle {
     /// The background of a hovered table body row, or no hover highlight
     /// when `None`.
     table_row_hover: Option<Hsla>,
+    /// loom: the color of bold text, or the body text's when `None`.
+    strong: Option<Hsla>,
     is_dark: bool,
 }
 
@@ -62,6 +64,7 @@ impl PartialEq for TextViewStyle {
             && self.blockquote_style == other.blockquote_style
             && self.table_background == other.table_background
             && self.table_row_hover == other.table_row_hover
+            && self.strong == other.strong
             && self.is_dark == other.is_dark
     }
 }
@@ -109,6 +112,7 @@ impl TextViewStyle {
             blockquote_style: StyleRefinement::default(),
             table_background: None,
             table_row_hover: None,
+            strong: None,
             is_dark,
         }
     }
@@ -268,6 +272,17 @@ impl TextViewStyle {
         self
     }
 
+    /// loom: sets the color of bold text, which otherwise takes the body text's.
+    pub fn with_strong(mut self, color: Hsla) -> Self {
+        self.strong = Some(color);
+        self
+    }
+
+    /// loom: the color of bold text, when it isn't the body text's.
+    pub fn strong(&self) -> Option<Hsla> {
+        self.strong
+    }
+
     /// Sets whether content-specific assets should use their dark variant.
     pub fn with_dark(mut self, is_dark: bool) -> Self {
         self.is_dark = is_dark;
@@ -412,6 +427,8 @@ impl TextViewStyle {
             .with_dark(!self.is_dark);
         style.table_background = Some(gpui::transparent_black());
         style.table_row_hover = self.table_row_hover.map(|_| color.opacity(0.08));
+        // loom: bold text takes the surface's text color too.
+        style.strong = None;
         style
     }
 

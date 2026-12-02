@@ -37,6 +37,19 @@ import Testing
         #expect(m.whatsNew.open && m.whatsNew.shown.count == 1)
     }
 
+    @Test func sectionsAreMarkdownUnderTheirTitles() {
+        let r = Release(["version": "0.6.1", "date": 2, "url": "", "intro": "Agents have computers.", "sections": [
+            ["title": "Views", "items": ["**Live tables.** They update."], "markdown": "- **Live tables.** They update.\n\n### More"],
+            // From an instance before `markdown`: its items as a list, its words as words.
+            ["title": "Agent computers", "items": ["**One each.** A container.\n- Watch it."]],
+            ["title": "", "items": ["Thanks."], "words": true],
+        ]])
+        #expect(r.intro == "Agents have computers.")
+        #expect(r.sections[0].markdown == "- **Live tables.** They update.\n\n### More")
+        #expect(r.sections[1].markdown == "- **One each.** A container.\n  - Watch it.")
+        #expect(r.sections[2].markdown == "Thanks.")
+    }
+
     @Test func hiddenOnAnotherDeviceBeforeTheNotesCame() {
         let m = Model()
         m.take(["t": "event", "kind": "whatsnew.hidden", "version": "0.6.0"])

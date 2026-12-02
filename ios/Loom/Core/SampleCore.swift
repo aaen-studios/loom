@@ -857,8 +857,18 @@ final class SampleCore: CoreLink, @unchecked Sendable {
 enum Sample {
     static func now() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
 
-    /// Two releases' notes, newest first, as the instance gives them for What's new.
+    /// Three releases' notes, newest first, as the instance gives them for What's new: 0.6.0's
+    /// in areas, as release-notes/0.6.0.md has them, and the two before it as their tags were.
     static let releases: [JSON] = [
+        ["version": "0.6.0", "date": JSON(now() - 600_000), "url": "https://github.com/aaen-studios/loom/releases/tag/v0.6.0",
+         "intro": "Your agents now have their own computers, and can show you views in the chat.",
+         "sections": [
+            ["title": "Views", "markdown": "- **Charts, tables, forms and more.** Agents show charts, tables, forms, dashboards, checklists, drawings and small tools as views in the chat, drawn natively on the desktop, the iPhone and the web, in light and dark.\n- **Written in Weft.** Views are written in Weft, loom's own UI language, and an agent can see how a view looks before it shows it.\n- **Views with their own logic.** A view can run a calculator, a game or a countdown, walled off with no access to anything.\n- **Live tables.** A view bound to a table updates by itself when its rows change, such as when a routine adds to it. Its filters and sorting are your own on each device.\n- **Templates and components.** Stat, Dashboard, Report, Kanban, Calendar, Timeline, Compare, Form, Gallery, Receipt and more. Agents can save components of their own for all your agents to use."],
+            ["title": "Agent computers", "markdown": "- **Every agent has a computer.** A container of its own, running Debian, Ubuntu or Fedora.\n  - It runs on a server, or on a desktop with Docker or Podman Desktop, loom's WSL distro on Windows, or the Mac's own engine.\n  - Watch it and take control from the desktop or the iPhone.\n  - Reset or remove it from the chat's header. The owner sets how many computers each person can have."],
+            ["title": "iPhone", "markdown": "- **A new Agents list.** The Agents list is a chat list, and the + menu is a native sheet.\n- **Pasted pictures attach.** A picture pasted into the composer is attached, and opens big on a tap."],
+            ["title": "Also", "markdown": "- **Safer defaults.** New agents and instances start on Asks when it's risky.\n- **The app icon follows the theme.** On macOS and the iPhone, with an App icon setting.\n- **Older apps show a picture.** An app too old to draw a view shows a picture of it instead."],
+            ["title": "Fixes", "markdown": "- **Wide tables in views.** A table in a view keeps its words whole and scrolls sideways when it doesn't fit.\n- **Voice on the iPhone.** Dictation and live voice no longer crash the iPhone app."],
+         ]],
         ["version": "0.5.9", "date": JSON(now() - 3_600_000), "url": "https://github.com/aaen-studios/loom/releases/tag/v0.5.9", "intro": "",
          "sections": [
             ["title": "New", "items": ["After an update, **What's new** shows the release's notes until you hide them. Hiding them on one device hides them on all of them.", "Open it again from Settings, or from `Ctrl+K` on a computer.", "Brains show each program's plan limits beside its usage."]],

@@ -1,8 +1,8 @@
-// Every release's notes, for What's new (PLAN.md, "What's new"): the message of each
-// release tag `vX.Y.Z`, which is what the release's page on GitHub says, with when the
-// tag was made, newest first, into server/release_notes.calx, which the server carries.
-// The release runs it before it builds, with the tags fetched, so a release carries its
-// own notes and every one before it with nothing done by hand.
+// Every release's notes, for What's new (PLAN.md, "What's new"): for each release tag
+// `vX.Y.Z`, release-notes/X.Y.Z.md where there is one, and the tag's message otherwise,
+// with when the tag was made, newest first, into server/release_notes.calx, which the
+// server carries. The release runs it before it builds, with the tags fetched, so a
+// release carries its own notes and every one before it with nothing done by hand.
 //
 //     calx scripts/notes.calx           writes server/release_notes.calx from the tags here
 //     calx scripts/notes.calx --check   fails when it isn't what the tags here make
@@ -17,6 +17,8 @@ import std.json.{Json}
 import std.process.{Command, exit}
 
 const OUT: str = "server/release_notes.calx"
+/// Where a release's notes are kept when they're more than its tag says (release-notes/README.md).
+const FILES: str = "release-notes"
 
 /// A version as a release's tag has it: digits and dots, three parts, nothing after.
 fn plain_version(v: String) -> bool {
@@ -31,15 +33,29 @@ fn plain_version(v: String) -> bool {
     return true
 }
 
-/// A tag's message without its first line when that's only the release's name,
-/// "loom 0.5.8", which What's new shows anyway.
+/// A release's notes without their first line when that's only the release's name,
+/// "loom 0.5.8" or "# loom 0.5.8", which What's new shows anyway.
 fn body_of(message: String, version: String) -> String {
     let text = message.replace("\r\n", "\n").trim().copy()
     let lines = text.split("\n")
-    if lines.len() > 0 and lines[0].trim() == "loom {version}" {
-        return lines[1..].join("\n").trim().copy()
+    if lines.len() > 0 {
+        let first = lines[0].trim()
+        if first == "loom {version}" or first == "# loom {version}" {
+            return lines[1..].join("\n").trim().copy()
+        }
     }
     return text
+}
+
+/// A release's notes: its file in release-notes/ where there is one, and its tag's
+/// message otherwise.
+fn notes_of(message: String, version: String) -> String ! Error {
+    let path = "{FILES}/{version}.md"
+    if fs.is_file(path.copy()) {
+        let text = try fs.read_text(path.copy()) ?? String()
+        if text.trim().len() > 0 { return body_of(text, version) }
+    }
+    return body_of(message, version)
 }
 
 /// Text as a Calx string literal: quotes, backslashes and braces escaped.
@@ -83,7 +99,7 @@ fn module_text() -> (String, List<String>) ! Error {
         let version = tag[1..].copy()
         if not plain_version(version.copy()) { continue }
         let secs = i64.parse(fields[1].trim()) ?? 0
-        var notes = body_of(fields[2].copy(), version.copy())
+        var notes = try notes_of(fields[2].copy(), version.copy())
         if notes.len() == 0 { notes = "loom {version}" }
         var m = LinkedMap<String, Json>()
         versions.push(version.copy())
@@ -93,7 +109,7 @@ fn module_text() -> (String, List<String>) ! Error {
         list.push(Json.Object(m))
     }
     let json = "{Json.Array(list)}"
-    return ("module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown. Made by `calx scripts/notes.calx` from the release tags, which\n// the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n", versions)
+    return ("module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown. Made by `calx scripts/notes.calx` from the release tags and\n// release-notes/, which the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n", versions)
 }
 
 fn main() ! Error {
