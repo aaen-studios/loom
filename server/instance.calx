@@ -16502,13 +16502,16 @@ impl Instance {
         i.fetch_live_pictures(key.copy(), l.user.copy(), made.view.copy())
         let drawn = views.with_pictures(made.view.copy(), i.view_pictures_of(l.user.copy(), l.agent.copy()))
         if at(drawn.copy(), "tree") == at(had.copy(), "tree") and at(drawn.copy(), "state") == at(had.copy(), "state") { return }
-        try i.live_changed(key, had, drawn)
+        try i.live_changed(key, had, drawn, event, tick)
     }
 
     // A view with logic, `had`, as it's drawn now: one rev on, kept, its
-    // pictures taken again, and sent, at most every view_host.SEND_MS
+    // pictures taken again, and sent: what the person did (`event`) at once,
+    // what frames and timers drew (`tick`) as view.frame and as view.changed
+    // at most every tick_gap, the rest at most every view_host.SEND_MS
     // (views_due sends one held back).
-    fn live_changed(i: mut Instance, key: String, had: Json, drawn: Json) ! Error {
+    fn live_changed(i: mut Instance, key: String, had: Json, drawn: Json, event: bool, tick: bool) ! Error {
+        let l = i.live_of(key.copy()) else return
         let t = now()
         let gap = i.tick_gap(l.watchers)
         var send = false
@@ -16614,7 +16617,7 @@ impl Instance {
         let had = l.view.copy()
         let drawn = views.with_pictures(had.copy(), i.view_pictures_of(l.user.copy(), l.agent.copy()))
         if drawn == had { return }
-        try i.live_changed(key, had, drawn)
+        try i.live_changed(key, had, drawn, false, false)
     }
 
     // The run whose reply is the message `message`, while it's being written.
