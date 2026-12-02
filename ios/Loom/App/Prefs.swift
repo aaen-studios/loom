@@ -21,4 +21,7 @@ enum Prefs {
     /// Settings › Voice → Hold to talk: the composer's mic records while it's held (off),
     /// kept on the phone as a keyboard's shortcut is.
     static let holdToTalk = "loom.hold_to_talk"
+    /// The + sheet's Camera → Save to Photos: what's taken is saved to the phone's Photos
+    /// too (off), as the person last left it.
+    static let saveTaken = "loom.save_taken"
 }
