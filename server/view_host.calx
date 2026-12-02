@@ -310,17 +310,19 @@ setInterval(() => {
 })();
 "##
 
-// Starts the host in `folder`, the instance's own for views, with Deno's cache
-// in it. Deno is given no permission, and asked for none: it reads only the
-// host and the scripts it's given, and nothing from the network or npm. Each
-// isolate has MEMORY_MB of heap at most; a view past it ends the host, which
-// the instance hears as its end. Its output wakes the instance's loop.
-pub fn start(deno: String, folder: String, waker: Waker) -> Child ! Error {
+// Starts the host in `folder`, the instance's own for views, with `cache` as
+// Deno's cache: the instance's deno/ folder, which Code Mode's scripts share.
+// Deno is given no permission, and asked for none: it reads only the host and
+// the scripts it's given, and nothing from the network or npm. Each isolate has
+// MEMORY_MB of heap at most; a view past it ends the host, which the instance
+// hears as its end. Its output wakes the instance's loop.
+pub fn start(deno: String, folder: String, cache: String, waker: Waker) -> Child ! Error {
     try fs.make_dir_all(folder.copy())
+    try fs.make_dir_all(cache.copy())
     let host = "{folder}/host.js"
     try fs.write_text(host.copy(), String(HOST))
     let args: List<String> = [String("run"), String("--quiet"), String("--no-prompt"), String("--no-remote"), String("--no-npm"), String("--no-config"), String("--no-lock"), String("--no-check"), String("--unstable-worker-options"), "--v8-flags=--max-old-space-size={MEMORY_MB}", host]
-    var c = Command.new(deno).args(args).dir(folder.copy()).env_clear().env(String("DENO_DIR"), "{folder}/deno").env(String("NO_COLOR"), String("1")).env(String("DENO_NO_UPDATE_CHECK"), String("1"))
+    var c = Command.new(deno).args(args).dir(folder.copy()).env_clear().env(String("DENO_DIR"), cache).env(String("NO_COLOR"), String("1")).env(String("DENO_NO_UPDATE_CHECK"), String("1"))
     // Windows's own folder, which programs there need to start.
     for name in ["SystemRoot", "SYSTEMROOT", "TEMP", "TMP"] {
         if let v = env.variable(String(name)) { c = c.env(String(name), v) }

@@ -133,17 +133,27 @@ fn bearer(code: String, kind: str) -> List<Header> {
 fn send(j: Job) -> String ! Error {
     let s = try sealer(j.code.copy())
     let to = j.to.trim_suffix("/").copy()
-    let file = "{try fs.temp_dir()}/loom-move-{bytes.hex(random_bytes(8))}.tar.zst"
-    _ = try backup.export(j.data.copy(), file.copy(), j.version.copy())
-    let id = match send_file(s, to, j.code.copy(), file.copy()) {
+    // In a temporary folder of its own, which goes whole however the move ends.
+    let dir = try fs.temp_dir()
+    let id = match export_and_send(j, s, to, "{dir}/loom-move.tar.zst") {
         ok(id) => id,
         err(e) => {
-            if fs.exists(file.copy()) { try fs.remove_file(file) }
+            drop_dir(dir.copy())
             fail "{e}"
         },
     }
-    if fs.exists(file.copy()) { try fs.remove_file(file) }
+    drop_dir(dir)
     return id
+}
+
+fn export_and_send(j: Job, s: XChaCha20Poly1305, to: String, file: String) -> String ! Error {
+    _ = try backup.export(j.data.copy(), file.copy(), j.version.copy())
+    return try send_file(s, to, j.code.copy(), file)
+}
+
+// Removes a temporary folder a move made, with everything in it.
+fn drop_dir(dir: String) {
+    if let err(e) = fs.remove_dir_all(dir) { eprintln("loom: removing a move's temporary folder: {e}") }
 }
 
 fn send_file(s: XChaCha20Poly1305, to: String, code: String, file: String) -> String ! Error {
@@ -199,8 +209,21 @@ const EMPTY: [str; 4] = ["loom.db", "loom.db-wal", "loom.db-shm", "secret.key"]
 // one comes and can't be restored.
 pub fn receive(server: mut Server, data: String, code: String) -> Json ! Error {
     let s = try sealer(code.copy())
+    // In a temporary folder of its own, which goes whole however the move ends.
+    let dir = try fs.temp_dir()
+    let m = match take(mut server, data, code, s, "{dir}/loom-receive.tar.zst") {
+        ok(m) => m,
+        err(e) => {
+            drop_dir(dir.copy())
+            fail "{e}"
+        },
+    }
+    drop_dir(dir)
+    return m
+}
+
+fn take(server: mut Server, data: String, code: String, s: XChaCha20Poly1305, file: String) -> Json ! Error {
     let expect = "Bearer {token(code)}"
-    let file = "{try fs.temp_dir()}/loom-receive-{bytes.hex(random_bytes(8))}.tar.zst"
     var next: i64 = 0
     loop {
         let req = server.next(-1) else { continue }
@@ -244,12 +267,10 @@ pub fn receive(server: mut Server, data: String, code: String) -> Json ! Error {
             match restore(file.copy(), data.copy()) {
                 ok(m) => {
                     server.respond(req, Response.json("{Obj.new().s("instance", str_at(m.copy(), "instance") ?? String()).done()}"))
-                    if fs.exists(file.copy()) { try fs.remove_file(file) }
                     return m
                 },
                 err(e) => {
                     server.respond(req, refusal(500, "restore_failed", "{e}"))
-                    if fs.exists(file.copy()) { try fs.remove_file(file) }
                     fail "the move came, but couldn't be restored: {e}"
                 },
             }

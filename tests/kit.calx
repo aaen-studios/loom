@@ -58,9 +58,10 @@ impl Instance {
     }
 
     /// An instance `cmd` serves on `data`, a `loom serve` the test put together, with its
-    /// owner set up.
+    /// owner set up. It ends with the test, with all it started, however the test ends, so
+    /// one that panics or is stopped at its time limit leaves nothing running.
     pub fn launch(data: own String, cmd: own Command) -> Instance ! Error {
-        let server = try cmd.own_group().stdout(Stdio.Pipe).spawn()
+        let server = try cmd.own_group().ends_with_this().stdout(Stdio.Pipe).spawn()
         let serving = server.wait_for_line(String("loom: serving"), WAIT) else {
             server.kill_tree()
             fail "the server didn't start"
@@ -131,7 +132,7 @@ impl Stopped {
     pub fn start_with(own self, extra: List<String>) -> Instance ! Error {
         var args: List<String> = [String("serve"), String("--port"), String("0"), String("--allow-root")]
         args.extend(extra)
-        let server = try loom(self.data.copy(), args).own_group().stdout(Stdio.Pipe).spawn()
+        let server = try loom(self.data.copy(), args).own_group().ends_with_this().stdout(Stdio.Pipe).spawn()
         let serving = server.wait_for_line(String("loom: serving"), WAIT) else {
             server.kill_tree()
             fail "the server didn't start again"
@@ -165,7 +166,9 @@ pub fn end(server: Child) -> bool {
 
 /// Removes the folder of the system's temporary folder that `data` is in, when it's one
 /// `fs.temp_dir` made (a `calx-` folder there), as a test's instance folders are. Anything
-/// else, and a folder something still holds open, is left as it is.
+/// else is left as it is. On Windows a program that has just ended can hold its files a
+/// moment longer, so it's tried again for up to 10 s; one still held then is left, and
+/// said. In a run of scripts/check.calx, the run's temporary folder goes with it anyway.
 pub fn remove_scratch(data: String) {
     let probe = match fs.temp_dir() {
         ok(p) => p,
@@ -183,9 +186,26 @@ pub fn remove_scratch(data: String) {
     let rest = path[root.len() + 1..].copy()
     let name = rest[..(rest.find("/") ?? rest.len())].copy()
     if name.len() <= 5 { return }
-    match fs.remove_dir_all("{root}/{name}") {
-        ok => {},
-        err(_) => {},
+    remove_all("{root}/{name}")
+}
+
+/// Removes `dir` with everything in it, trying again for up to 10 s, as
+/// `remove_scratch` says. One still there then is said.
+pub fn remove_all(dir: String) {
+    var tries: usize = 0
+    loop {
+        if not fs.exists(dir.copy()) { return }
+        match fs.remove_dir_all(dir.copy()) {
+            ok => return,
+            err(e) => {
+                tries += 1
+                if tries >= 40 {
+                    eprintln("      couldn't remove {dir}: {e}")
+                    return
+                }
+            },
+        }
+        unsafe { sleep(250000000) }
     }
 }
 

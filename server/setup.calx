@@ -411,15 +411,10 @@ fn calx_for_loom(steps: mut List<String>) {
 fn browser_install(plan: BrowserPlan) ! Error {
     _ = try sh("apt-get", words(["update"]))
     if plan.chrome {
+        // In a temporary folder of its own, which goes whole however it ends.
         let dir = try fs.temp_dir()
-        let deb = "{dir}/google-chrome-stable_current_amd64.deb"
-        var req = get(String(CHROME_DEB), List<Header>(), 600000, 400000000)
-        let got = try req.wait()
-        if got.status != 200 { fail "Chrome's package didn't download ({got.status})" }
-        try fs.write(deb.copy(), got.body)
-        // Its own apt source comes with it, so it's updated as the system is.
-        let installed: String? = match sh("apt-get", [String("install"), String("-y"), deb]) {
-            ok(_) => none,
+        let installed: String? = match chrome_install("{dir}/google-chrome-stable_current_amd64.deb") {
+            ok => none,
             err(e) => some("{e}"),
         }
         if let err(e) = fs.remove_dir_all(dir) { eprintln("loom: {e}") }
@@ -430,6 +425,16 @@ fn browser_install(plan: BrowserPlan) ! Error {
         args.extend(plan.packages.copy())
         _ = try sh("apt-get", args)
     }
+}
+
+// Downloads Chrome's package to `deb` and installs it. Its own apt source comes
+// with it, so it's updated as the system is.
+fn chrome_install(deb: String) ! Error {
+    var req = get(String(CHROME_DEB), List<Header>(), 600000, 400000000)
+    let got = try req.wait()
+    if got.status != 200 { fail "Chrome's package didn't download ({got.status})" }
+    try fs.write(deb.copy(), got.body)
+    _ = try sh("apt-get", [String("install"), String("-y"), deb.copy()])
 }
 
 const CHROME_DEB: str = "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"

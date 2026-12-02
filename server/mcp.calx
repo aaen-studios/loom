@@ -22,7 +22,6 @@ module server.mcp
 // asks for, or 2025-11-25.
 import std.bytes
 import std.env
-import std.fs
 import std.http.{Header, Request, get, post}
 import std.io
 import std.json.{Json, parse}
@@ -217,7 +216,7 @@ struct Code {
     tried: List<String>    // the servers it has started, or tried to, each as it was given then
     runs: i64
     warm: Request?    // loom's own tools, asked for as the session starts
-    folder: String    // the session's prelude and Deno's cache, made at the first
+    cache: String    // Deno's cache, which every session shares (codemode.cache_dir), found at the first script
     spare: Child?    // a Deno waiting for the next script (codemode.wait)
     spare_at: Instant?    // when it started
     done: Child?    // the last script's Deno, ended once its result has gone
@@ -834,7 +833,7 @@ impl Code {
             ok(d) => d,
             err(e) => return failed("Scripts can't run here: Deno couldn't be fetched ({e}). Use the tools some other way."),
         }
-        if let err(e) = self.make_folder() { return failed("Scripts can't run here: there's no folder for them ({e}).") }
+        if let err(e) = self.find_cache() { return failed("Scripts can't run here: there's no folder for Deno's cache ({e}).") }
         self.load(link)
         let wrong = self.not_tools(script.copy())
         if wrong.len() > 0 { return failed("The script wasn't run. {wrong.join(" ")}") }
@@ -843,7 +842,7 @@ impl Code {
         // The Deno waiting already, or one started now.
         var c = match self.take_spare() {
             some(waiting) => waiting,
-            none => match codemode.wait(deno, self.folder.copy()) {
+            none => match codemode.wait(deno, self.cache.copy()) {
                 ok(child) => child,
                 err(e) => return failed("Deno didn't start: {e}"),
             },
@@ -875,10 +874,11 @@ impl Code {
         self.ready_spare(link)
     }
 
-    // One folder for the session, so Deno's cache carries over from one
-    // script to the next. It goes when the session ends.
-    fn make_folder(self: mut Code) ! Error {
-        if self.folder.len() == 0 { self.folder = try fs.temp_dir() }
+    // Deno's cache, which carries over from one script to the next, and from one
+    // session to the next. The session has no folder of its own to leave behind
+    // when it's killed, as it is when its agent program stops (LOO-586).
+    fn find_cache(self: mut Code) ! Error {
+        if self.cache.len() == 0 { self.cache = try codemode.cache_dir() }
     }
 
     // Starts a Deno waiting for the next script, unless one is, where Deno
@@ -893,8 +893,8 @@ impl Code {
             let path = str_at(got, "path") else return
             self.deno = path
         }
-        if let err(_) = self.make_folder() { return }
-        match codemode.wait(self.deno.copy(), self.folder.copy()) {
+        if let err(_) = self.find_cache() { return }
+        match codemode.wait(self.deno.copy(), self.cache.copy()) {
             ok(child) => {
                 self.spare = some(child)
                 self.spare_at = some(unsafe { Instant.now() })
@@ -1092,9 +1092,6 @@ impl Code {
                 left.kill_tree()
                 _ = left.wait()
             }
-        }
-        if self.folder.len() > 0 {
-            if let err(e) = fs.remove_dir_all(self.folder) { eprintln("loom mcp: {e}") }
         }
     }
 }
@@ -1492,7 +1489,7 @@ fn opened(link: Link, name: String) -> Code ! Error {
         let has = if names.len() == 0 { String("none") } else { names.join(", ") }
         fail "this routine's agent has no MCP server {name}. It has: {has}"
     }
-    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
+    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, cache: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
     c.take_in(link, [spec])
     if c.signing.contains(name.copy()) {
         c.stop()
@@ -1567,7 +1564,7 @@ pub fn serve() ! Error {
     let base = env.variable(String("LOOM_URL")) else { fail "LOOM_URL isn't set: loom mcp is started by loom's instance" }
     let token = env.variable(String("LOOM_MCP_TOKEN")) else { fail "LOOM_MCP_TOKEN isn't set: loom mcp is started by loom's instance" }
     let link = Link { base: base, token: token }
-    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
+    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, cache: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
     var input = io.Lines()
     while let line = input.next() {
         if line.trim().len() == 0 { continue }
