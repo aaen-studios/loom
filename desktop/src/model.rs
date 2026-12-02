@@ -9121,6 +9121,7 @@ impl Model {
             "delta" => self.delta(f),
             "card" => self.card(f),
             "view" => self.view_frame(f),
+            "view.frame" => self.view_changed(f),
             "event" => self.event(f),
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
@@ -13699,13 +13700,22 @@ impl Model {
     /// data in the message it's in, kept as it is, open or still being written.
     fn view_changed(&mut self, f: &Value) {
         let (message, view) = (s(f, "message"), s(f, "view"));
-        let change = |blocks: &mut [Block]| {
+        // The message's copies (the chat, pins, a reply being written) that show the
+        // same view get the same new one, built once.
+        let mut made: Vec<(u64, std::sync::Arc<crate::weft::View>)> = Vec::new();
+        let mut change = |blocks: &mut [Block]| {
             for b in blocks.iter_mut() {
                 let Some(v) = b.view.as_ref().filter(|v| v.id == view) else {
                     continue;
                 };
+                if let Some((_, new)) = made.iter().find(|(sum, _)| *sum == v.sum) {
+                    b.view = Some(new.clone());
+                    continue;
+                }
                 if let Some(new) = v.changed(f) {
-                    b.view = Some(std::sync::Arc::new(new));
+                    let new = std::sync::Arc::new(new);
+                    made.push((v.sum, new.clone()));
+                    b.view = Some(new);
                 }
             }
         };

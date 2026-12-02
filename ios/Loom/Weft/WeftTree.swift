@@ -66,10 +66,10 @@ struct WeftView: Equatable, Sendable {
         return s
     }
 
-    /// The view after `view.changed` (protocol.md, "Views"): its new tree where one came,
-    /// whole or as ops, at its new `rev`. None for a change older than what it shows, or
-    /// a tree that can't be drawn. Its `state` and `data` are the instance's: the tree
-    /// has them.
+    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"): its new tree
+    /// where one came, whole or as ops to the tree at `base`, at its new `rev`. None for a
+    /// change older than what it shows, ops to a tree it doesn't have, or a tree that
+    /// can't be drawn. Its `state` and `data` are the instance's: the tree has them.
     func changed(_ f: JSON) -> WeftView? {
         let rev = f["rev"].int ?? self.rev
         if rev < self.rev { return nil }
@@ -80,6 +80,7 @@ struct WeftView: Equatable, Sendable {
             out.tree = t
             out.raw = f["tree"]
         } else if case .array(let ops) = f["ops"] {
+            if let base = f["base"].int, base != self.rev { return nil }
             let raw = WNode.apply(ops, to: self.raw)
             guard let t = WNode.read(raw) else { return nil }
             out.tree = t
@@ -429,6 +430,18 @@ struct WTf: Equatable, Sendable {
     var scale: [Double] = [1, 1]
     var skew: [Double] = [0, 0]
     var origin: [Double] = [0.5, 0.5]
+    /// In 3D: turned about x and y (degrees), moved toward the eye (pixels), the
+    /// perspective its box gives its children (pixels, 0 for none), and whether its back
+    /// shows.
+    var rx: Double = 0
+    var ry: Double = 0
+    var tz: Double = 0
+    var persp: Double = 0
+    var backface = true
+    /// Whether the tree said its perspective and its back, which a state's transform
+    /// keeps from the node's own when it doesn't.
+    var saysPersp = false
+    var saysBackface = false
 
     init() {}
 
@@ -436,6 +449,14 @@ struct WTf: Equatable, Sendable {
         guard case .object = v else { return nil }
         read(v)
         if let o = pairOrOne(v["origin"]) { origin = o }
+        if let p = v["persp"].double {
+            persp = max(p, 0)
+            saysPersp = true
+        }
+        if case .bool(let b) = v["backface"] {
+            backface = b
+            saysBackface = true
+        }
     }
 
     /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
@@ -445,7 +466,13 @@ struct WTf: Equatable, Sendable {
         if let r = v["rotate"].double { rotate = r }
         if let s = pairOrOne(v["scale"]) { scale = s }
         if let s = pairOrOne(v["skew"]) { skew = s }
+        if let r = v["rx"].double { rx = r }
+        if let r = v["ry"].double { ry = r }
+        if let z = v["tz"].double { tz = z }
     }
+
+    /// Whether it turns in 3D.
+    var turns3D: Bool { rx != 0 || ry != 0 || tz != 0 }
 
     var movesOnly: Bool { rotate == 0 && scale == [1, 1] && skew == [0, 0] }
     var isIdentity: Bool { movesOnly && tx == [0, 0] && ty == [0, 0] }
@@ -482,6 +509,11 @@ struct WTf: Equatable, Sendable {
         o.scale = lerpPair(scale, b.scale, k)
         o.skew = lerpPair(skew, b.skew, k)
         o.origin = b.origin
+        o.rx = lerp(rx, b.rx, k)
+        o.ry = lerp(ry, b.ry, k)
+        o.tz = lerp(tz, b.tz, k)
+        o.persp = b.persp
+        o.backface = b.backface
         return o
     }
 }
@@ -584,6 +616,9 @@ struct WKey: Equatable, Sendable {
     var rotate: Double?
     var scale: [Double]?
     var skew: [Double]?
+    var rx: Double?
+    var ry: Double?
+    var tz: Double?
     var bg: WColor?
     var fg: WColor?
     var bc: WColor?
@@ -614,6 +649,9 @@ struct WKey: Equatable, Sendable {
         rotate = has("rotate") ? tf.rotate : nil
         scale = has("scale") ? tf.scale : nil
         skew = has("skew") ? tf.skew : nil
+        rx = has("rx") ? tf.rx : nil
+        ry = has("ry") ? tf.ry : nil
+        tz = has("tz") ? tf.tz : nil
         bg = WColor(s["bg"])
         fg = WColor(s["fg"])
         bc = WColor(s["bc"])
@@ -838,6 +876,13 @@ struct WStyle: Equatable, Sendable {
         over(\.size); over(\.weight); over(\.mono); over(\.italic); over(\.lh); over(\.lhpx)
         over(\.track); over(\.talign); over(\.textCase); over(\.deco); over(\.tabular)
         over(\.clamp); over(\.ws); over(\.wbreak); over(\.select); over(\.group)
+        // A state's transform keeps the perspective and back it doesn't set, as CSS's
+        // separate properties do.
+        if var t = b.tf, let base = tf {
+            if !t.saysPersp { t.persp = base.persp }
+            if !t.saysBackface { t.backface = base.backface }
+            a.tf = t
+        }
         return a
     }
 }
@@ -1398,9 +1443,9 @@ struct WNode: Equatable, Sendable, Identifiable {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// `view.changed`'s `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as
-    /// it came: `set` replaces the node with that id and all inside it, `style` its style
-    /// only, `runs` a text's words only.
+    /// A frame's `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as it came:
+    /// `set` replaces the node with that id and all inside it, `style` its style and
+    /// variants, `runs` a text's words, `draw` a drawing's ops.
     static func apply(_ ops: [JSON], to tree: JSON) -> JSON {
         var t = tree
         for op in ops {
@@ -1410,9 +1455,10 @@ struct WNode: Equatable, Sendable, Identifiable {
                 switch op["op"].text {
                 case "set": return op["node"]
                 case "style":
-                    o["s"] = op["s"]
-                    if !op["v"].isNull { o["v"] = op["v"] }
+                    o["s"] = op["s"].isNull ? nil : op["s"]
+                    o["v"] = op["v"].isNull ? nil : op["v"]
                 case "runs": o["runs"] = op["runs"]
+                case "draw": o["ops"] = op["ops"]
                 default: break
                 }
                 return .object(o)

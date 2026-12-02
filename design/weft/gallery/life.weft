@@ -1,0 +1,62 @@
+<view title="Game of life" width="fit">
+<script>
+  const SIDE = 18
+  // An R-pentomino in the middle, and a glider and a blinker beside it.
+  const SEED = [[9, 7], [10, 7], [8, 8], [9, 8], [9, 9], [3, 2], [4, 3], [2, 4], [3, 4], [4, 4], [13, 13], [14, 13], [15, 13]]
+  const first = () => {
+    const cells = Array(SIDE * SIDE).fill(0)
+    for (const [x, y] of SEED) cells[y * SIDE + x] = 1
+    return cells
+  }
+  export const state = { cells: first(), gen: 0 }
+
+  // It starts again once the board has settled (as it was two generations
+  // before) for a second, or after 400 generations.
+  let before = "", previous = "", settled = 0
+  function step() {
+    const was = state.cells
+    state.cells = was.map((alive, i) => {
+      const x = i % SIDE, y = Math.floor(i / SIDE)
+      let near = 0
+      for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) {
+        if ((dx || dy) && was[((y + dy + SIDE) % SIDE) * SIDE + ((x + dx + SIDE) % SIDE)]) near++
+      }
+      return near === 3 || (alive && near === 2) ? 1 : 0
+    })
+    state.gen += 1
+    const now = state.cells.join("")
+    settled = now === before ? settled + 1 : 0
+    before = previous
+    previous = now
+    if (settled >= 8 || state.gen >= 400) {
+      state.cells = first()
+      state.gen = 0
+      before = previous = ""
+      settled = 0
+    }
+  }
+
+  // A generation every 120 ms, by the display's frames.
+  let last = 0
+  function frame(t: number) {
+    if (t - last >= 120) {
+      step()
+      last = t
+    }
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  export default function View() {
+    return (
+      <box class="w-fit p-[15px] rounded-2xl bg-raised border-[1.5px] border-line">
+        <svg viewBox="0 0 270 270" class="size-[270px]">
+          {state.cells.map((alive, i) => (
+            <rect x={(i % SIDE) * 15} y={Math.floor(i / SIDE) * 15} width="14" height="14" rx="3.5" fill={alive ? "var(--accent)" : "var(--raised-2)"} />
+          ))}
+        </svg>
+      </box>
+    )
+  }
+</script>
+</view>

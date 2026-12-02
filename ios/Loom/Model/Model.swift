@@ -2766,6 +2766,8 @@ final class Model {
             delta(f)
         case "view":
             viewFrame(f)
+        case "view.frame":
+            viewChanged(f)
         case "card":
             // A card in a reply still being written, new or changed: it takes its
             // block's place whole.

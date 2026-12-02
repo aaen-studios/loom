@@ -93,6 +93,18 @@ fn named_width(v: String) -> f64? {
     return none
 }
 
+// How far a viewer is from what turns in 3D, as `perspective-` names it, in
+// pixels; `none` is 0, none at all.
+fn named_perspective(v: String) -> f64? {
+    let names = "none 0 dramatic 100 near 300 normal 500 midrange 800 distant 1200".split(" ")
+    var k = 0usize
+    while k + 1 < names.len() {
+        if names[k] == v { return f64.parse(names[k + 1]) }
+        k += 2
+    }
+    return none
+}
+
 // Text sizes, in pixels, with their line heights as multiples.
 fn text_size(v: String) -> (f64, f64)? {
     let sizes = "xs 12 1.4 sm 13 1.45 base 14 1.55 lg 16 1.5 xl 18 1.4 2xl 22 1.3 3xl 26 1.25 4xl 30 1.2 5xl 36 1.1 6xl 48 1.05 7xl 60 1".split(" ")
@@ -863,7 +875,30 @@ pub fn utility(class: String, f: mut Flat) -> bool {
     }
     if u.starts_with("mix-blend-") { return true }
 
-    // Transforms.
+    // Transforms, and turns in 3D.
+    if u.starts_with("rotate-x-") or u.starts_with("rotate-y-") {
+        let rest = u[9..]
+        let parsed = if rest.starts_with("[") and rest.ends_with("]") { f64.parse(rest[1..rest.len() - 1].trim_suffix("deg")) } else { f64.parse(rest) }
+        let n = parsed else return false
+        set(mut f, if u.starts_with("rotate-x") { "rx" } else { "ry" }, num(n * sign))
+        return true
+    }
+    if u.starts_with("translate-z-") {
+        let px = spacing(u[12..]) else return false
+        set(mut f, "tz", num(px * sign))
+        return true
+    }
+    if u.starts_with("perspective-") {
+        let v = u[12..]
+        let px = if v.starts_with("[") and v.ends_with("]") { css_px(v[1..v.len() - 1]) } else { named_perspective(v) }
+        let n = px else return false
+        set(mut f, "persp", num(n))
+        return true
+    }
+    if u == "backface-hidden" or u == "backface-visible" {
+        set(mut f, "backface", Json.Bool(u == "backface-visible"))
+        return true
+    }
     if u.starts_with("rotate-") {
         let parsed = if u.starts_with("rotate-[") { f64.parse(u[8..u.len() - 1].trim_suffix("deg")) } else { f64.parse(u[7..]) }
         let n = parsed else return false
@@ -1221,7 +1256,11 @@ pub fn finish(f: Flat) -> Json {
         }
         out = out.j("filter", fl.done())
     }
-    if f.contains("rotate") or f.contains("scalex") or f.contains("scaley") or f.contains("tx") or f.contains("ty") or f.contains("skewx") or f.contains("skewy") or f.contains("origin") {
+    var turns = false
+    for k in ["rotate", "scalex", "scaley", "tx", "ty", "skewx", "skewy", "origin", "rx", "ry", "tz", "persp", "backface"] {
+        if f.contains(k) { turns = true }
+    }
+    if turns {
         var tf = Obj.new()
         if let v = val(f, "rotate") { tf = tf.j("rotate", v) }
         if f.contains("scalex") or f.contains("scaley") { tf = tf.j("scale", Json.Array([val(f, "scalex") ?? Json.Int(1), val(f, "scaley") ?? Json.Int(1)])) }
@@ -1229,6 +1268,11 @@ pub fn finish(f: Flat) -> Json {
         if let v = val(f, "ty") { tf = tf.j("ty", v) }
         if f.contains("skewx") or f.contains("skewy") { tf = tf.j("skew", Json.Array([val(f, "skewx") ?? Json.Int(0), val(f, "skewy") ?? Json.Int(0)])) }
         if let v = val(f, "origin") { tf = tf.j("origin", v) }
+        // In 3D: turned about x and y, moved towards the viewer, the perspective
+        // its children turn in, and whether its back shows.
+        for k in ["rx", "ry", "tz", "persp", "backface"] {
+            if let v = val(f, k) { tf = tf.j(k, v) }
+        }
         out = out.j("tf", tf.done())
     }
     if f.contains("trprops") or f.contains("trms") or f.contains("trease") {

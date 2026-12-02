@@ -120,7 +120,7 @@ A `select` or `input` (`search`) with `filter` (`"sales.region"`, a binding's na
 | `opacity` | 0 to 1 |
 | `blur`, `bblur` | A blur of the box, or of what's behind it, in pixels |
 | `filter` | `{"grayscale", "brightness", "invert"}`, each 0 to 1 (brightness to 2) |
-| `tf` | A transform: `{"rotate"` (degrees), `"scale": [x, y]`, `"tx"`, `"ty"`, `"skew": [x, y]`, `"origin": [x, y]` (fractions of the box)`}` |
+| `tf` | A transform: `{"rotate"` (degrees), `"scale": [x, y]`, `"tx"`, `"ty"`, `"skew": [x, y]`, `"origin": [x, y]` (fractions of the box), in 3D `"rx"`, `"ry"` (degrees), `"tz"` (pixels toward the eye), `"persp"` (the perspective a box gives its children, in pixels, 0 for none) and `"backface": false` (its back hidden)`}`. In order: moved (with `tz`), turned about x, then y, then in the plane, scaled and skewed, all about `origin`; `persp` is seen from in front of the box's middle |
 | `tr` | A transition: `{"props": ["colors", "opacity", "transform", "size"], "ms", "ease", "delay"}` |
 | `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `pulse`, `bounce`, `ping`, `shimmer` |
 | `enter` | Played once when the node first shows: `{"fade": 0 to 1, "y", "x", "scale", "ms", "ease"}`, from those to its own |
@@ -195,7 +195,7 @@ The app draws the plot inside its node, leaving room on the left for the y ticks
 
 ## Changes
 
-`view.changed`'s `tree` is the whole tree. Once a change is bigger than 8 KB, it's `ops` instead: each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced, or `{"op": "style", "id", "s", "v"}`, its style only, or `{"op": "runs", "id", "runs"}`, a text's words only, applied in order.
+`view.changed`'s `tree` is the whole tree. A `view.frame` bigger than 8 KB has `ops` instead, the changes to the tree the app had at `base` (its `rev`): each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced; `{"op": "style", "id", "s", "v"}`, its style and its variants (null for none); `{"op": "runs", "id", "runs"}`, a text's words; or `{"op": "draw", "id", "ops"}`, a drawing's ops, so a canvas drawn again each frame doesn't send the tree around it; applied in order. An app whose view isn't at `base` leaves the frame and draws the next whole one.
 
 ## Limits
 

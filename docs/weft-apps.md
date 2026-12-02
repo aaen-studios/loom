@@ -23,18 +23,13 @@ Contents:
 ## How it fits
 
 - **The apps still hold no logic.** A view's script runs on the instance. What has to be smooth or exact runs in the apps as data they play, the way they already play keyframes: transitions, springs, keyframes, particles, a sequencer's clock and its sounds. The apps never run a view's code.
-- **Logic can tick at the display's rate** (`requestAnimationFrame`), for what's a simulation rather than an animation: a game's physics, Life. Its drawings go out as deltas that aren't kept ([Frames](#frames)).
+- **Logic can tick at the display's rate** (`requestAnimationFrame`), for what's a simulation rather than an animation: a game's physics, Life. Its drawings go out as deltas that aren't kept ([weft-spec.md, "Logic"](weft-spec.md#logic)).
 - **Weft 2** ([weft-ir.md, "The view"](weft-ir.md#the-view)). A view with a new kind of node (`particles`, `media`) is `v: 2` too, as one with `dots`, `rects` or `pixels` is. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
 - **Desktop, iPhone and web alike.** Every area lands in `desktop/src/weft/`, `ios/Loom/Weft/` and `design/weft.js` together, with a gallery example in `design/weft/gallery/` that recreates its scene from the video.
 
 ## Motion
 
-### Frames
-
-- **`requestAnimationFrame(fn)`** in a view's script calls `fn(t)` before the next drawing, `t` in ms since the view's Worker started, and `cancelAnimationFrame(id)` stops it. Frames run only while someone has the view on screen, at most 60 a second, and the next waits until the instance has taken the last drawing, so a slow view runs slower rather than queueing. Each frame has the 100 ms an event has.
-- **What frames and timers draw goes out as `view.frame`**, a delta, not an event: `{message, view, rev, tree | ops, state?}` as `view.changed` has them, sent to the sessions watching the view, at most 60 a second to a session on the same machine (the desktop's own instance) and 30 to others, the newest always. The core hands it to the app without keeping it. The message keeps the view as it is at most once a second, and `view.changed` (an event) goes out at most once a second with the newest, so a device that was away catches up and a ticking view stores one event a second, not one a tick (LOO-538).
-- **A drawing only part of which changed** goes as `ops` once it's bigger than 8 KB, as now, plus a new op, `{"op": "draw", "id", "ops"}`, a drawing's ops only, so a canvas redrawn each frame doesn't send its tree.
-- What the person does (a press, a field) still goes out as `view.changed` at once.
+Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [protocol.md, "Views"](../protocol/protocol.md#views).
 
 ### Transitions on every change
 
@@ -188,7 +183,6 @@ A view still has no network. The instance fetches for it, on its declared terms.
 
 | | |
 |---|---|
-| Frames from logic | 60 a second to the same machine, 30 to others, 100 ms each |
 | Particles | 2,000 alive a view, `spill` 240 px |
 | Sounds | 32 a view, 32 voices at once; a sample 10 MB and 60 s; 8 tracks of 64 steps a sequencer, 4 sequencers |
 | Pointer moves | 60 a second, a frame each |

@@ -135,24 +135,30 @@ impl Session {
     /// Gives the session once it's synced.
     /// It draws the newest Weft, as the desktop does.
     pub fn connect(address: String, token: String, after: i64) -> Session ! Error {
-        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT)
+        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, true)
     }
 
     /// The same, speaking only `versions` (a JSON list), as an older app would.
     pub fn connect_speaking(address: String, token: String, after: i64, versions: Json) -> Session ! Error {
-        return try Session.open(address, token, after, versions, 0)
+        return try Session.open(address, token, after, versions, 0, false)
     }
 
     /// The same, as an app that draws no Weft, which gets each view as its picture.
     pub fn connect_without_weft(address: String, token: String, after: i64) -> Session ! Error {
-        return try Session.open(address, token, after, protocol.versions(), 0)
+        return try Session.open(address, token, after, protocol.versions(), 0, false)
     }
 
-    fn open(address: String, token: String, after: i64, versions: Json, weft: i64) -> Session ! Error {
+    /// The same, as an app from before view.frame, which has view.changed alone.
+    pub fn connect_without_frames(address: String, token: String, after: i64) -> Session ! Error {
+        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, false)
+    }
+
+    fn open(address: String, token: String, after: i64, versions: Json, weft: i64, frames: bool) -> Session ! Error {
         let ws = try connect(ws_url(address))
         var s = Session { ws: ws, seq: after, frames: List<Json>(), body: List<u8>(), binary: false }
         var hello = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions).i("after", after)
         if weft > 0 { hello = hello.i("weft", weft) }
+        if frames { hello = hello.b("view_frames", true) }
         try s.send(hello.done())
         _ = try s.until("synced", "")
         return s

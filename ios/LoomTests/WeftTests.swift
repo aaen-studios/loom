@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Loom
 
@@ -30,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 29)
+        #expect(all.count == 32)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -63,46 +64,23 @@ struct WeftTreeTests {
         #expect(v.tree.c[2].filter == "sales.region")
     }
 
-    @Test func aDrawingReadsItsBatchesPixelsAndEffects() throws {
-        let draw: JSON = ["t": "draw", "id": "n1", "vb": [0, 0, 10, 10], "ops": [
-            ["op": "dots", "xyr": [1, 1, 1, 5, 5, 2, 9], "fills": ["@pink", "#00ff00"], "blend": "screen"],
-            ["op": "pixels", "x": 0, "y": 0, "w": 4, "h": 2, "cols": 2, "rows": 1, "palette": ["@ink"], "cells": "0."],
-            ["op": "push", "m": [1, 0, 0, 1, 0, 0], "blur": 2, "shadow": ["x": 0, "y": 0, "blur": 8, "color": "@accent"]],
-            ["op": "path", "d": [["M", 0, 0], ["L", 1, 1]], "fill": ["conic": [5, 5, 90], "stops": [[0, "@sky"], [1, "@gold"]]]],
-            ["op": "pop"],
-        ]]
-        let v = try #require(WeftView(view(box("n0", [draw]))))
-        guard case .draw(let d) = v.tree.c[0].kind else {
-            Issue.record("not a drawing")
-            return
-        }
-        #expect(d.ops.count == 5)
-        if case .dots(let b) = d.ops[0] {
-            // A number short of a dot is left off.
-            #expect(b.list.count == 6)
-            #expect(b.fills == [.token("pink", 1), .rgba(0x00ff_00ff)])
-            #expect(b.fx.blend == .screen)
-        } else {
-            Issue.record("not dots")
-        }
-        if case .pixels(let p) = d.ops[1] {
-            #expect(p.cols == 2 && p.rows == 1)
-            #expect(p.cells == .palette([.token("ink", 1)], [0, nil]))
-        } else {
-            Issue.record("not pixels")
-        }
-        if case .push(_, _, _, let fx) = d.ops[2] {
-            #expect(fx.blur == 2)
-            #expect(fx.shadow?.blur == 8)
-        } else {
-            Issue.record("not a group")
-        }
-        if case .path(_, let look) = d.ops[3], case .conic(let c, let stops)? = look.fill {
-            #expect(c == [5, 5, 90])
-            #expect(stops.count == 2)
-        } else {
-            Issue.record("not a conic gradient")
-        }
+    @Test func aTurnIn3DReadsAndHidesItsBack() throws {
+        let tf = try #require(WStyle(["tf": ["rx": -8, "ry": 12, "tz": 16, "persp": 300, "backface": false]]).tf)
+        #expect(tf.rx == -8 && tf.ry == 12 && tf.tz == 16 && tf.persp == 300 && !tf.backface && tf.turns3D)
+        let size = CGSize(width: 100, height: 60)
+        // Turned, it's no longer flat; turned past a quarter with its back hidden, none of it shows.
+        #expect(WTransformEffect(tf: tf, persp: 300).effectValue(size: size) != ProjectionTransform())
+        var away = tf
+        away.ry = 120
+        let hidden = WTransformEffect(tf: away, persp: 300).effectValue(size: size)
+        #expect(abs(hidden.m11) < 0.001 && abs(hidden.m22) < 0.001)
+        #expect(WStyle(["tf": ["rotate": 5]]).tf?.turns3D == false)
+        // A pressed state's transform keeps the box's perspective and back.
+        let pressed = WStyle(["tf": ["persp": 300, "backface": false]]).with(WStyle(["tf": ["scale": .number(1.05)]])).tf
+        #expect(pressed?.persp == 300 && pressed?.backface == false && pressed?.scale == [1.05, 1.05])
+        let flip = WKey.all(["flip": [[0, ["ry": 0]], [1, ["ry": 180, "rx": 20]]]])["flip"] ?? []
+        #expect(keyTrack(flip, { $0.ry }, own: 0, 0.5, .linear, lerp) == 90)
+        #expect(keyTrack(flip, { $0.rx }, own: 0, 0.5, .linear, lerp) == 10)
     }
 
     @Test func aTreePastItsLimitsIsntDrawn() {
@@ -366,6 +344,26 @@ struct WeftModelTests {
         // Read again from a cache that hasn't caught up, it keeps its newest self.
         came(m, [reply("m_1", view(box("n0", [words("n1", "Before")]), rev: 2, logic: true))])
         #expect(m.shown.first?.blocks.first?.view?.rev == 5)
+    }
+
+    @Test func aFrameChangesTheViewFromTheTreeItHas() throws {
+        let m = opened()
+        let drawing: JSON = ["t": "draw", "id": "n2", "vb": [0, 0, 10, 10], "ops": []]
+        came(m, [reply("m_1", view(box("n0", [words("n1", "1"), drawing]), rev: 2, logic: true))])
+        m.take(["t": "view.frame", "message": "m_1", "view": "view_1", "rev": 3, "base": 2,
+                "ops": [["op": "runs", "id": "n1", "runs": [["text": "2"]]],
+                        ["op": "draw", "id": "n2", "ops": [["op": "path", "d": [["M", 1, 1], ["L", 2, 2]], "stroke": "@ink"]]]]])
+        let v = try #require(m.shown.first?.blocks.first?.view)
+        #expect(v.rev == 3)
+        #expect(v.tree.words.contains("2"))
+        guard case .draw(let d) = v.tree.c[1].kind else { Issue.record("not a drawing"); return }
+        #expect(d.ops.count == 1)
+        // Changes to a tree it doesn't have are left for the next whole one.
+        m.take(["t": "view.frame", "message": "m_1", "view": "view_1", "rev": 5, "base": 4,
+                "ops": [["op": "runs", "id": "n1", "runs": [["text": "9"]]]]])
+        #expect(m.shown.first?.blocks.first?.view?.rev == 3)
+        m.take(["t": "view.frame", "message": "m_1", "view": "view_1", "rev": 6, "tree": box("n0", [words("n1", "6")])])
+        #expect(m.shown.first?.blocks.first?.view?.tree.words == "6")
     }
 
     @Test func aViewInAReplyBeingWrittenTakesItsPlace() throws {

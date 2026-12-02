@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "aurora budget calculator calendar canvas compare countdown dashboard diagram form-card form gallery game heatmap html kanban line-chart live pipeline receipt recipe report services stat stats-row support-dashboard timeline weather week-report"
+pub const NAMES: str = "aurora budget calculator calendar canvas clock compare countdown dashboard diagram form-card form gallery game heatmap html kanban life line-chart live pipeline receipt recipe report services stat stats-row support-dashboard tilt timeline weather week-report"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -156,6 +156,47 @@ pub fn source(name: String) -> str? {
   ]} />
 </view>
 "##)
+    }
+    if name == "clock" {
+        return some(#"
+<view title="Clock" width="fit">
+<script>
+  // Drawn again on every frame of the display's: the second hand jumps to each second
+  // and settles, and the view goes out only while it moves.
+  function frame() {
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  const end = (deg: number, d: number) => [130 + Math.sin((deg * Math.PI) / 180) * d, 130 - Math.cos((deg * Math.PI) / 180) * d]
+  const round = (n: number) => Math.round(n * 10) / 10
+
+  export default function View() {
+    const now = new Date()
+    const s = now.getSeconds(), ms = now.getMilliseconds()
+    const second = round((s + (1 - Math.exp(-ms / 1000 * 9))) * 6)
+    const minute = (now.getMinutes() + s / 60) * 6
+    const hour = ((now.getHours() % 12) + now.getMinutes() / 60) * 30
+    const [hx, hy] = end(hour, 52), [mx, my] = end(minute, 78)
+    const [ax, ay] = end(second + 180, 18), [bx, by] = end(second, 90)
+    return (
+      <box class="w-fit rounded-2xl bg-raised border-[1.5px] border-line">
+        <svg viewBox="0 0 260 260" class="size-[260px]" stroke-linecap="round">
+          {Array.from({ length: 12 }, (_, i) => {
+            const [x0, y0] = end(i * 30, i % 3 === 0 ? 86 : 92), [x1, y1] = end(i * 30, 100)
+            return <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={i % 3 === 0 ? "var(--ink)" : "var(--ink-3)"} stroke-width={i % 3 === 0 ? 3.5 : 2} />
+          })}
+          <line x1="130" y1="130" x2={hx} y2={hy} stroke="var(--ink)" stroke-width="6" />
+          <line x1="130" y1="130" x2={mx} y2={my} stroke="var(--ink)" stroke-width="4.5" />
+          <line x1={ax} y1={ay} x2={bx} y2={by} stroke="var(--accent)" stroke-width="2.6" />
+          <circle cx="130" cy="130" r="6" fill="var(--accent)" />
+        </svg>
+      </box>
+    )
+  }
+</script>
+</view>
+"#)
     }
     if name == "compare" {
         return some(#"
@@ -363,6 +404,72 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "life" {
+        return some(#"
+<view title="Game of life" width="fit">
+<script>
+  const SIDE = 18
+  // An R-pentomino in the middle, and a glider and a blinker beside it.
+  const SEED = [[9, 7], [10, 7], [8, 8], [9, 8], [9, 9], [3, 2], [4, 3], [2, 4], [3, 4], [4, 4], [13, 13], [14, 13], [15, 13]]
+  const first = () => {
+    const cells = Array(SIDE * SIDE).fill(0)
+    for (const [x, y] of SEED) cells[y * SIDE + x] = 1
+    return cells
+  }
+  export const state = { cells: first(), gen: 0 }
+
+  // It starts again once the board has settled (as it was two generations
+  // before) for a second, or after 400 generations.
+  let before = "", previous = "", settled = 0
+  function step() {
+    const was = state.cells
+    state.cells = was.map((alive, i) => {
+      const x = i % SIDE, y = Math.floor(i / SIDE)
+      let near = 0
+      for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) {
+        if ((dx || dy) && was[((y + dy + SIDE) % SIDE) * SIDE + ((x + dx + SIDE) % SIDE)]) near++
+      }
+      return near === 3 || (alive && near === 2) ? 1 : 0
+    })
+    state.gen += 1
+    const now = state.cells.join("")
+    settled = now === before ? settled + 1 : 0
+    before = previous
+    previous = now
+    if (settled >= 8 || state.gen >= 400) {
+      state.cells = first()
+      state.gen = 0
+      before = previous = ""
+      settled = 0
+    }
+  }
+
+  // A generation every 120 ms, by the display's frames.
+  let last = 0
+  function frame(t: number) {
+    if (t - last >= 120) {
+      step()
+      last = t
+    }
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  export default function View() {
+    return (
+      <box class="w-fit p-[15px] rounded-2xl bg-raised border-[1.5px] border-line">
+        <svg viewBox="0 0 270 270" class="size-[270px]">
+          {state.cells.map((alive, i) => (
+            <rect x={(i % SIDE) * 15} y={Math.floor(i / SIDE) * 15} width="14" height="14" rx="3.5" fill={alive ? "var(--accent)" : "var(--raised-2)"} />
+          ))}
+        </svg>
+      </box>
+    )
+  }
+</script>
+</view>
+"#)
+    }
     if name == "line-chart" {
         return some(#"
 <view title="Latency">
@@ -522,6 +629,36 @@ pub fn source(name: String) -> str? {
     <chart type="bar" class="h-48" data="tickets" x="day" y="opened" series="team" stacked />
     <chart type="line" class="h-48" data="tickets" x="day" y="hours" series="team" unit="h" />
   </Dashboard>
+</view>
+"#)
+    }
+    if name == "tilt" {
+        return some(#"
+<view title="Boarding pass" width="fit">
+  <box class="w-fit p-6 perspective-near">
+    <col class="w-[300px] gap-4 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-600 to-indigo-700 shadow-lg rotate-y-[-14deg] rotate-x-[6deg]">
+      <row class="justify-between items-center">
+        <text class="text-xs font-semibold tracking-widest uppercase opacity-80">Boarding pass</text>
+        <icon name="plane-takeoff" size="16" />
+      </row>
+      <row class="justify-between items-end">
+        <col>
+          <text class="text-3xl font-bold tracking-tight">OSL</text>
+          <text class="text-xs opacity-80">Oslo</text>
+        </col>
+        <text class="text-lg opacity-80">→</text>
+        <col class="items-end">
+          <text class="text-3xl font-bold tracking-tight">BGO</text>
+          <text class="text-xs opacity-80">Bergen</text>
+        </col>
+      </row>
+      <row class="justify-between text-xs">
+        <col><text class="opacity-70">Seat</text><text class="font-semibold">14A</text></col>
+        <col><text class="opacity-70">Gate</text><text class="font-semibold">D7</text></col>
+        <col class="items-end"><text class="opacity-70">Boards</text><text class="font-semibold">07:40</text></col>
+      </row>
+    </col>
+  </box>
 </view>
 "#)
     }

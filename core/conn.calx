@@ -537,7 +537,8 @@ impl Conn {
         // after 45 s with nothing from the instance, and the core reconnects.
         let ws = open(url, ping_interval_ms: APP_QUIET_MS, ping_timeout_ms: APP_WAIT_MS)
         var said = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).done())
-        if self.weft > 0 { said = said.i("weft", self.weft) }
+        // It passes view.frame on to the app, which applies it (protocol.md, "Views").
+        if self.weft > 0 { said = said.i("weft", self.weft).b("view_frames", true) }
         let hello = said.done()
         match ws.send_text("{hello}") {
             ok => {},
@@ -1026,6 +1027,12 @@ impl Conn {
     /// A frame from the instance. What changes the cache is applied before the app hears
     /// of it, so a crash between the two loses nothing.
     fn frame(mut self, text: own String) {
+        // A view's frame (protocol.md, "Views") goes to the app as it came: the cache
+        // keeps nothing of it, and it may come sixty times a second.
+        if text.starts_with("\{\"t\":\"view.frame\"") {
+            self.to_app.send(ToApp.Text(text))
+            return
+        }
         let f = match parse(text) {
             ok(j) => j,
             err(_) => return,

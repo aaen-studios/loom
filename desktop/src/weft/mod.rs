@@ -41,8 +41,10 @@ pub struct View {
     pub logic: bool,
     /// Why its script stopped, when it has: it shows its last tree with this under it.
     pub stopped: Option<String>,
+    /// Its tree as it came, which a frame's changes apply to.
+    raw: Arc<Value>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
-    sum: u64,
+    pub(crate) sum: u64,
 }
 
 impl PartialEq for View {
@@ -95,12 +97,13 @@ impl View {
 
     /// The view a block's `view` holds, or none when it isn't one an app can draw.
     pub fn of(v: &Value) -> Option<View> {
-        let tree = v.get("tree")?;
+        let raw = v.get("tree")?;
         let mut count = 0;
-        let tree = Node::of(tree, 0, &mut count)?;
+        let tree = Node::of(raw, 0, &mut count)?;
         let mut h = DefaultHasher::new();
         v.to_string().hash(&mut h);
         Some(View {
+            raw: Arc::new(raw.clone()),
             id: text(v, "id"),
             width: match v.get("width") {
                 Some(Value::String(s)) if s == "fit" => Width::Fit,
@@ -116,25 +119,42 @@ impl View {
         })
     }
 
-    /// The view after `view.changed` (protocol.md, "Views"): its new tree where one came,
-    /// at its new `rev`. None for a change older than what it shows, or a tree that
-    /// can't be drawn. Its `state` and `data` are the instance's: the tree has them.
+    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"): its new tree
+    /// where one came, whole or as changes (`ops`) to the tree at `base`, at its new
+    /// `rev`. None for a change older than what it shows, changes to a tree it doesn't
+    /// have, or a tree that can't be drawn. Its `state` and `data` are the instance's:
+    /// the tree has them.
     pub fn changed(&self, f: &Value) -> Option<View> {
         let rev = f.get("rev").and_then(Value::as_i64).unwrap_or(self.rev);
         if rev < self.rev {
             return None;
         }
-        let tree = match f.get("tree") {
+        let raw = match (f.get("tree"), f.get("ops")) {
+            (Some(t), _) => Some(Arc::new(t.clone())),
+            (None, Some(Value::Array(ops))) => {
+                if f.get("base").and_then(Value::as_i64) != Some(self.rev) {
+                    return None;
+                }
+                Some(Arc::new(apply(&self.raw, ops)))
+            }
+            _ => None,
+        };
+        let tree = match &raw {
             Some(t) => {
                 let mut count = 0;
                 Node::of(t, 0, &mut count)?
             }
             None => self.tree.clone(),
         };
+        // Each change is told by its rev; one with no tree, as a stop, by what it says.
         let mut h = DefaultHasher::new();
         self.sum.hash(&mut h);
-        f.to_string().hash(&mut h);
+        rev.hash(&mut h);
+        if raw.is_none() {
+            f.to_string().hash(&mut h);
+        }
         Some(View {
+            raw: raw.unwrap_or_else(|| self.raw.clone()),
             id: self.id.clone(),
             width: self.width,
             tree,
@@ -162,6 +182,7 @@ impl View {
         self.sum.hash(&mut h);
         tree.to_string().hash(&mut h);
         Some(View {
+            raw: Arc::new(tree.clone()),
             id: self.id.clone(),
             width: self.width,
             tree: node,
@@ -172,6 +193,69 @@ impl View {
             sum: h.finish(),
         })
     }
+}
+
+/// A frame's `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as it came:
+/// `set` replaces the node with that id and all inside it, `style` its style, `runs` a
+/// text's words, `draw` a drawing's ops.
+pub fn apply(tree: &Value, ops: &[Value]) -> Value {
+    let mut t = tree.clone();
+    for op in ops {
+        let Some(id) = op.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(n) = node_by_id(&mut t, id) {
+            match op.get("op").and_then(Value::as_str) {
+                Some("set") => *n = op.get("node").cloned().unwrap_or(Value::Null),
+                Some("style") => {
+                    if let Some(o) = n.as_object_mut() {
+                        for k in ["s", "v"] {
+                            match op.get(k) {
+                                Some(Value::Null) | None => o.remove(k),
+                                Some(x) => o.insert(k.to_string(), x.clone()),
+                            };
+                        }
+                    }
+                }
+                Some(k @ ("runs" | "draw")) => {
+                    let field = if k == "runs" { "runs" } else { "ops" };
+                    if let (Some(o), Some(x)) = (n.as_object_mut(), op.get(field)) {
+                        o.insert(field.to_string(), x.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    t
+}
+
+/// The node with `id` in a tree as it came, in its children and its table's cells.
+fn node_by_id<'a>(n: &'a mut Value, id: &str) -> Option<&'a mut Value> {
+    if n.get("id").and_then(Value::as_str) == Some(id) {
+        return Some(n);
+    }
+    let mut inside: Vec<&'a mut Value> = Vec::new();
+    if let Some(o) = n.as_object_mut() {
+        for (k, v) in o.iter_mut() {
+            match (k.as_str(), v) {
+                ("c", Value::Array(kids)) => inside.extend(kids.iter_mut()),
+                ("rows", Value::Array(rows)) => {
+                    for r in rows.iter_mut() {
+                        if let Some(Value::Array(cells)) = r.get_mut("cells") {
+                            for cell in cells.iter_mut() {
+                                if let Some(Value::Array(kids)) = cell.get_mut("c") {
+                                    inside.extend(kids.iter_mut());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    inside.into_iter().find_map(|k| node_by_id(k, id))
 }
 
 fn stopped(v: &Value) -> Option<String> {
@@ -2356,6 +2440,45 @@ mod tests {
             .changed(&json!({"rev": 4, "tree": {"t": "box", "id": "n0"}, "data": {"sales": [{"day": 1}]}}))
             .unwrap();
         assert_eq!((c.rev, c.tree.c.len()), (4, 0));
+    }
+
+    #[test]
+    fn a_frame_changes_what_it_says() {
+        let v = View::of(
+            &json!({"id": "v1", "rev": 3, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "text", "id": "n1", "runs": [{"text": "3"}]},
+            {"t": "draw", "id": "n2", "vb": [0, 0, 10, 10], "ops": []},
+            {"t": "box", "id": "n3", "s": {"opacity": 0.5}, "v": {"hover": {"opacity": 1}}}]}}),
+        )
+        .unwrap();
+        let f = json!({"t": "view.frame", "rev": 5, "base": 3, "ops": [
+            {"op": "runs", "id": "n1", "runs": [{"text": "4"}]},
+            {"op": "draw", "id": "n2", "ops": [{"op": "path", "d": [["M", 1, 1], ["L", 2, 2]], "stroke": "@ink"}]},
+            {"op": "style", "id": "n3", "s": {"opacity": 1}, "v": null}]});
+        let c = v.changed(&f).unwrap();
+        assert_eq!(c.rev, 5);
+        let Kind::Text { runs, .. } = &c.tree.c[0].kind else {
+            panic!("not a text")
+        };
+        assert_eq!(runs[0].text, "4");
+        let Kind::Draw { ops, .. } = &c.tree.c[1].kind else {
+            panic!("not a drawing")
+        };
+        assert_eq!(ops.len(), 1);
+        assert_eq!(c.tree.c[2].s.opacity, Some(1.0));
+        assert!(c.tree.c[2].v.is_empty());
+        // Changes to a tree it doesn't have are left for the next whole one.
+        assert!(c
+            .changed(&json!({"rev": 6, "base": 4, "ops": []}))
+            .is_none());
+        // And the next frame's changes are from the tree they made.
+        let d = c
+            .changed(&json!({"rev": 6, "base": 5, "ops": [{"op": "set", "id": "n1", "node": {"t": "text", "id": "n1", "runs": [{"text": "5"}]}}]}))
+            .unwrap();
+        let Kind::Text { runs, .. } = &d.tree.c[0].kind else {
+            panic!("not a text")
+        };
+        assert_eq!(runs[0].text, "5");
     }
 
     #[test]

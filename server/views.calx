@@ -127,6 +127,85 @@ pub fn with_live(kept: Json, now: Json) -> Json {
     return o.done()
 }
 
+// The changes that make `had`, a tree an app has, into `now`, in order
+// (docs/weft-ir.md, "Changes"): a node the same but for its style is `style`,
+// its words `runs`, its drawing's ops `draw`, and one changed otherwise, or
+// whose children changed in number or order, is `set` whole. None when the
+// root isn't the same node, so the tree goes whole.
+pub fn changes(had: Json, now: Json) -> List<Json>? {
+    var out = List<Json>()
+    if not node_changes(had, now, mut out) { return none }
+    return some(out)
+}
+
+// What a node has that changes by an op of its own, or by its children's.
+const OWN_OPS: str = " id t s v c runs ops "
+
+// Adds what changes `had` into `now` to `out`, or false when they aren't the
+// same node, or it changed past what its own ops say, so it's set whole.
+fn node_changes(had: Json, now: Json, out: mut List<Json>) -> bool {
+    if had == now { return true }
+    let id = str_at(now.copy(), "id") else return false
+    if str_at(had.copy(), "id") != some(id.copy()) or str_at(had.copy(), "t") != str_at(now.copy(), "t") { return false }
+    var keys = List<String>()
+    if let Json.Object(a) = had.copy() {
+        for (k, _) in a { keys.push(k.copy()) }
+    }
+    if let Json.Object(b) = now.copy() {
+        for (k, _) in b {
+            if not keys.contains(k.copy()) { keys.push(k.copy()) }
+        }
+    }
+    for k in keys {
+        if OWN_OPS.contains(" {k} ") { continue }
+        if had.get(k.copy()) != now.get(k.copy()) { return false }
+    }
+    let s = now.get(String("s"))
+    let v = now.get(String("v"))
+    if s != had.get(String("s")) or v != had.get(String("v")) {
+        // A style or variants taken away go with the node whole.
+        if s == none or (v == none and had.get(String("v")) != none) { return false }
+        out.push(Obj.new().s("op", String("style")).s("id", id.copy()).j("s", s ?? Json.Null).j("v", v ?? Json.Null).done())
+    }
+    let runs = now.get(String("runs"))
+    if runs != had.get(String("runs")) {
+        let r = runs else return false
+        out.push(Obj.new().s("op", String("runs")).s("id", id.copy()).j("runs", r).done())
+    }
+    let ops = now.get(String("ops"))
+    if ops != had.get(String("ops")) {
+        let o = ops else return false
+        if str_at(now.copy(), "t") != some(String("draw")) { return false }
+        out.push(Obj.new().s("op", String("draw")).s("id", id.copy()).j("ops", o).done())
+    }
+    let had_kids = match had.get(String("c")) {
+        some(Json.Array(l)) => l,
+        _ => List<Json>(),
+    }
+    let now_kids = match now.get(String("c")) {
+        some(Json.Array(l)) => l,
+        _ => List<Json>(),
+    }
+    if had_kids.len() != now_kids.len() { return false }
+    var k: usize = 0
+    while k < now_kids.len() {
+        if str_at(had_kids[k].copy(), "id") != str_at(now_kids[k].copy(), "id") { return false }
+        k += 1
+    }
+    k = 0
+    while k < now_kids.len() {
+        var theirs = List<Json>()
+        if node_changes(had_kids[k].copy(), now_kids[k].copy(), mut theirs) {
+            for op in theirs { out.push(op.copy()) }
+        } else {
+            let kid_id = str_at(now_kids[k].copy(), "id") else return false
+            out.push(Obj.new().s("op", String("set")).s("id", kid_id).j("node", now_kids[k].copy()).done())
+        }
+        k += 1
+    }
+    return true
+}
+
 // `view` stopped, saying why, one rev on: it keeps its last tree.
 pub fn stopped(view: Json, why: String) -> Json {
     return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
@@ -1205,4 +1284,19 @@ fn a_view_uses_its_persons_saved_components() {
     assert(m.problems.len() == 0 and "{at(m.view.copy(), "tree")}".contains("To Voss"), "{m.problems}")
     assert(made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null).problems.len() == 1)
     assert(names_of(m.view, saved).contains(String("TripCard")))
+}
+
+@test
+fn a_frame_sends_only_what_changed() {
+    let had = parse(String(#"{"t":"box","id":"n0","c":[{"t":"text","id":"n1","s":{"size":14},"runs":[{"text":"3"}]},{"t":"draw","id":"n2","vb":[0,0,10,10],"ops":[{"op":"path","d":[["M",0,0]]}]},{"t":"box","id":"n3","c":[{"t":"text","id":"n4","runs":[{"text":"a"}]}]}]}"#))!
+    let now = parse(String(#"{"t":"box","id":"n0","c":[{"t":"text","id":"n1","s":{"size":16},"runs":[{"text":"4"}]},{"t":"draw","id":"n2","vb":[0,0,10,10],"ops":[{"op":"path","d":[["M",1,1]]}]},{"t":"box","id":"n3","c":[{"t":"text","id":"n4","runs":[{"text":"a"}]},{"t":"text","id":"n5","runs":[{"text":"b"}]}]}]}"#))!
+    let ops = changes(had.copy(), now.copy()) ?? List<Json>()
+    assert(ops.len() == 4, "{Json.Array(ops.copy())}")
+    assert(str_at(ops[0].copy(), "op") == some(String("style")) and str_at(ops[0].copy(), "id") == some(String("n1")))
+    assert(str_at(ops[1].copy(), "op") == some(String("runs")) and str_at(ops[2].copy(), "op") == some(String("draw")) and str_at(ops[2].copy(), "id") == some(String("n2")))
+    // A box whose children changed in number goes whole.
+    assert(str_at(ops[3].copy(), "op") == some(String("set")) and str_at(ops[3].copy(), "id") == some(String("n3")))
+    assert(changes(now.copy(), now.copy()) == some(List<Json>()))
+    // Another root goes as the tree.
+    assert(changes(had, parse(String(#"{"t":"box","id":"n9"}"#))!) == none)
 }

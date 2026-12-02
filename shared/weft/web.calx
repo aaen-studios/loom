@@ -150,6 +150,10 @@ pub const SCRIPT: str = ###"
     if (!t || typeof t !== "object") return null;
     const out = [];
     if (t.tx || t.ty) out.push(`translate(${t.tx || 0}px, ${t.ty || 0}px)`);
+    // In 3D as the desktop has them: toward the eye, about x, then y, then in the plane.
+    if (t.tz) out.push(`translateZ(${t.tz}px)`);
+    if (t.rx) out.push(`rotateX(${t.rx}deg)`);
+    if (t.ry) out.push(`rotateY(${t.ry}deg)`);
     if (t.rotate) out.push(`rotate(${t.rotate}deg)`);
     if (Array.isArray(t.scale)) out.push(`scale(${t.scale[0]}, ${t.scale[1]})`);
     else if (typeof t.scale === "number") out.push(`scale(${t.scale})`);
@@ -222,6 +226,9 @@ pub const SCRIPT: str = ###"
     if (s.tf) {
       put("transform", transform(s.tf));
       if (Array.isArray(s.tf.origin)) put("transform-origin", `${s.tf.origin[0] * 100}% ${s.tf.origin[1] * 100}%`);
+      // A box's perspective is its children's, as CSS's.
+      if (typeof s.tf.persp === "number" && s.tf.persp > 0) put("perspective", s.tf.persp + "px");
+      if (s.tf.backface === false) put("backface-visibility", "hidden");
     }
     if (s.tr && typeof s.tr === "object") {
       const props = { colors: "color, background-color, border-color, outline-color, fill, stroke, box-shadow", opacity: "opacity", transform: "transform", size: "width, height" };
