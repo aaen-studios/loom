@@ -27,7 +27,7 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 |---|---|---|
 | `box` | `heading` (1–6), `role` (`list`, `listitem`, `form`, `group`), `form` (what sending it does, below) | Any nodes |
 | `text` | `runs`, `heading` (1–6) for a heading | None |
-| `img` | `file` (a person's file, by SHA-256), or `url` while the instance hasn't taken it in (an http or https address, a `data:` one, or a path in the agent's folder), `iw`, `ih` (its size in pixels), `alt`, `fit` (`cover`, `contain`, `fill`). An app draws only `file`, and an `img` without one as a picture that didn't load. In the page the instance's browser draws (`preview_view`, a view's pictures), one that couldn't be had has `missing`, `{src, why}`, which the lint reports | None |
+| `img` | `file` (a person's file, by SHA-256), or `url` while the instance hasn't taken it in (an http or https address, a `data:` one, or a path in the agent's folder), `iw`, `ih` (its size in pixels), `alt`, `fit` (`cover`, `contain`, `fill`). An app draws only `file`, and an `img` without one as a grey box with a picture icon, its `alt` under it when the box is 64 px or more both ways. In the page the instance's browser draws (`preview_view`, a view's pictures), one that couldn't be had has `missing`, `{src, why}`, which the lint reports | None |
 | `icon` | `name` (Lucide's), `size`, `ops` (its drawing, in a 24 × 24 space, as a `draw`'s) | None |
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |

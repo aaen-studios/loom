@@ -47,7 +47,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
   - a path in your folder or the shared folder (`src="pictures/avatar.jpg"`, or an absolute path in one), read by loom (10 MB at most): for a picture you made or downloaded, save it there and give its path. A reply's link to your file (`loom:file/<your id>/<path>`) works too;
   - a `data:` URI in base64, 150 KB at most;
   - a loom file, `loom:file/<sha256>`: one of your person's files, such as one `attach_files` put in a reply. Copying a file into your folder doesn't make it one; give its path instead.
-  A picture that can't be had is drawn as an empty picture: show_view tells you of one in your folder or a file that isn't there, and preview_view's lint names each that didn't load and why.
+  A picture that can't be had is drawn as a grey box with a picture icon: show_view tells you of one in your folder or a file that isn't there, and preview_view's lint names each that didn't load and why.
 - `icon`: a Lucide icon by name (`name="check"`), sized by `size` or its text, coloured by its text colour.
 - `badge`: a pill of text; `tone` is `neutral`, `ok`, `bad`, `warn`, `accent` or a colour.
 - `avatar`: a round picture (`src`) or initials (`name`).

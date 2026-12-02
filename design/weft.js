@@ -1683,7 +1683,7 @@
       for (const el of view.querySelectorAll("[data-weft-missing]")) {
         const src = el.getAttribute("data-weft-src") || "";
         const shown = src.length > 120 ? src.slice(0, 117) + "…" : src;
-        add("picture", el.getAttribute("data-weft"), `img src="${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. The person sees an empty picture there.`);
+        add("picture", el.getAttribute("data-weft"), `img src="${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. The person sees a grey box with a picture icon there.`);
       }
       // The view wider than what holds it.
       const room = contentWidth(root);
