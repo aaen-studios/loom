@@ -135,6 +135,43 @@ pub fn typed(kind: &str, text: &str) -> Option<Value> {
     serde_json::Number::from_f64(f).map(Value::Number)
 }
 
+/// A range's least, most and step.
+pub type Range = (f64, f64, f64);
+
+/// What a range holds with its knob at `at`, from 0 at its start to 1 at its end:
+/// the step nearest, counted from its least and never past its most, as words with
+/// no more places than its least and its step have.
+pub fn range_at(at: f32, (min, most, step): Range) -> String {
+    let span = (most - min).max(0.0);
+    let n = (at.clamp(0.0, 1.0) as f64 * span / step)
+        .round()
+        .min((span / step).floor());
+    let places = places(step).max(places(min));
+    let words = format!("{:.*}", places, min + n * step);
+    if words.trim_start_matches(['-', '0', '.']).is_empty() {
+        return format!("{:.*}", places, 0.0);
+    }
+    words
+}
+
+/// Where a range holding `value` has its knob, from 0 to 1: halfway, as on the web,
+/// while it holds no number.
+pub fn range_place(value: &str, (min, most, _): Range) -> f32 {
+    if most <= min {
+        return 0.0;
+    }
+    let v = value.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    v.map_or(0.5, |v| ((v - min) / (most - min)).clamp(0.0, 1.0) as f32)
+}
+
+/// How many places after the point `x` is written with, at most 6.
+fn places(x: f64) -> usize {
+    let words = format!("{x}");
+    words
+        .split_once('.')
+        .map_or(0, |(_, after)| after.len().min(6))
+}
+
 /// A view on screen, by its message and its id.
 pub type Shown = (String, String);
 
@@ -231,6 +268,35 @@ mod tests {
             Push::Wait(Duration::from_millis(50))
         );
         assert_eq!(s.due(ms(150)), Some(json!("eu")));
+    }
+
+    #[test]
+    fn a_range_holds_its_steps_and_no_more() {
+        let pct = (0.0, 100.0, 1.0);
+        assert_eq!(range_at(0.0, pct), "0");
+        assert_eq!(range_at(0.374, pct), "37");
+        assert_eq!(range_at(1.0, pct), "100");
+        // Past its ends, it holds its ends.
+        assert_eq!(range_at(-0.3, pct), "0");
+        assert_eq!(range_at(1.4, pct), "100");
+        // Its steps count from its least, and its most is the last step under it.
+        assert_eq!(range_at(1.0, (1.0, 10.0, 4.0)), "9");
+        assert_eq!(range_at(0.5, (1.0, 10.0, 4.0)), "5");
+        // A step of a tenth holds tenths, written as they are.
+        assert_eq!(range_at(0.3, (0.0, 1.0, 0.1)), "0.3");
+        assert_eq!(range_at(0.5, (-1.0, 1.0, 0.25)), "0.00");
+        assert_eq!(range_at(0.5, (0.5, 2.5, 1.0)), "1.5");
+        assert_eq!(range_at(0.5, (2.0, 2.0, 1.0)), "2");
+
+        assert_eq!(range_place("25", pct), 0.25);
+        assert_eq!(range_place("250", pct), 1.0);
+        assert_eq!(range_place("", pct), 0.5);
+        assert_eq!(range_place("3", (3.0, 3.0, 1.0)), 0.0);
+        // What it holds, it sends as a number.
+        assert_eq!(
+            typed("range", &range_at(0.3, (0.0, 1.0, 0.1))),
+            Some(json!(0.3))
+        );
     }
 
     #[test]

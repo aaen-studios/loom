@@ -878,6 +878,98 @@ fn as_text(kids: List<Json>) -> Json? {
 
 // A node of kind `t` with the element's style, and its children `kids`; text alone
 // becomes the node's runs when it's a text node.
+fn is_field(n: Json) -> bool {
+    let t = (n.get(String("t")) ?? Json.Null).as_str() ?? String()
+    return t == "input" or t == "select"
+}
+
+fn says_any(classes: String, starts: List<str>) -> bool {
+    for c in classes.split_whitespace() {
+        for s in starts {
+            if c.starts_with(s) { return true }
+        }
+    }
+    return false
+}
+
+// A label with something after its field (`Rate <input/> %`) is a row: its words
+// first, at the width the longest words of the labels beside it take, so their
+// fields line up (finish_tree); then a slider, a field of words or a select taking
+// the room, or a number, a date or a time at its own width; then what's after it.
+// A label with nothing after its field keeps its words over it.
+fn label_row(el: Json, sty: Sty, kids: List<Json>) -> Json? {
+    var fields = 0usize
+    var first = 0usize
+    var last = 0usize
+    var grows = false
+    for (i, k) in kids.enumerate() {
+        if not is_field(k.copy()) { continue }
+        if fields == 0 { first = i }
+        fields += 1
+        last = i
+        let kind = (k.get(String("kind")) ?? Json.Null).as_str() ?? String()
+        if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area ".contains(" {kind} ") { grows = true }
+    }
+    if fields == 0 or last + 1 >= kids.len() { return none }
+    let classes = "{a_str(el.copy(), "class") ?? String()} {a_str(el.copy(), "className") ?? String()}"
+    var s = sty.s.copy()
+    if not says_any(classes.copy(), ["flex-col", "flex-row", "grid", "block"]) { s = set_field(set_field(s, "display", Json.Str(String("flex"))), "dir", Json.Str(String("row"))) }
+    if not says_any(classes.copy(), ["items-"]) { s = set_field(s, "align", Json.Str(String("center"))) }
+    if not says_any(classes.copy(), ["gap-"]) { s = set_field(s, "gap", Json.Array([Json.Int(8), Json.Int(8)])) }
+    var laid = List<Json>()
+    var lead = 0i64
+    for (i, k) in kids.enumerate() {
+        if is_field(k.copy()) {
+            let kind = (k.get(String("kind")) ?? Json.Null).as_str() ?? String()
+            let wide = if kind == "number" or kind == "time" { 96i64 } else if kind == "date" { 128i64 } else { 0i64 }
+            if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area ".contains(" {kind} ") {
+                laid.push(with_style(k.copy(), Obj.new().i("grow", 1).i("minw", 0).done()))
+            } else if wide > 0 {
+                laid.push(with_style(k.copy(), Obj.new().i("w", wide).i("shrink", 0).done()))
+            } else {
+                laid.push(k.copy())
+            }
+        } else if i > last and grows {
+            // Beside a field that takes the room, what's after it keeps its own.
+            laid.push(with_style(k.copy(), Obj.new().i("shrink", 0).done()))
+        } else if i == 0 and first == 1 and (k.get(String("t")) ?? Json.Null).as_str() == some(String("text")) and (k.get(String("s")) ?? Json.Null).get(String("w")) == none {
+            if let Json.Array(runs) = k.get(String("runs")) ?? Json.Null {
+                for r in runs {
+                    for _ in ((r.get(String("text")) ?? Json.Null).as_str() ?? String()).runes() { lead += 1 }
+                }
+            }
+            laid.push(k.copy())
+        } else {
+            laid.push(k.copy())
+        }
+    }
+    let row = container(Sty { s: s, v: sty.v.copy(), flat: sty.flat.copy() }, laid)
+    return some(if lead > 0 { set_field(row, "_lead", Json.Int(lead)) } else { row })
+}
+
+// The width of the words of labels laid in a row, beside each other (label_row):
+// enough for the longest, at 7.5 pixels a letter of a small text, from 52 to 160.
+fn lead_width(kids: List<Json>) -> i64 {
+    var most = 0i64
+    for k in kids {
+        let n = (k.get(String("_lead")) ?? Json.Null).as_i64() ?? 0
+        if n > most { most = n }
+    }
+    if most == 0 { return 0 }
+    return ((most * 15 / 2 + 3) / 4 * 4).max(52).min(160)
+}
+
+// A label laid in a row with its words at `w`, where it has words to set.
+fn lined(n: own Json, w: i64) -> Json {
+    if w == 0 or n.get(String("_lead")) == none { return n }
+    let Json.Array(kids) = n.get(String("c")) ?? Json.Null else return n
+    var out = List<Json>()
+    for (i, k) in kids.enumerate() {
+        out.push(if i == 0 { with_style(k.copy(), Obj.new().i("w", w).i("shrink", 0).done()) } else { k.copy() })
+    }
+    return set_field(n, "c", Json.Array(out))
+}
+
 fn container(sty: Sty, kids: own List<Json>) -> Json {
     return node("box", sty).j("c", Json.Array(kids)).done()
 }
@@ -1026,7 +1118,8 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             let row_sty = if sty.s.get(String("display")) == none { Sty { s: set_field(set_field(set_field(sty.s.copy(), "display", Json.Str(String("flex"))), "dir", Json.Str(String("row"))), "align", Json.Str(String("center"))), v: sty.v.copy(), flat: sty.flat.copy() } } else { sty.copy_sty() }
             let row_sty2 = if row_sty.s.get(String("gap")) == none { Sty { s: set_field(row_sty.s.copy(), "gap", Json.Array([Json.Int(4), Json.Int(4)])), v: row_sty.v.copy(), flat: row_sty.flat.copy() } } else { row_sty }
             let kids = build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("row"), pre: inner.pre })
-            built = container(row_sty2, kids)
+            let laid: Json? = if name == "label" { label_row(el.copy(), sty.copy_sty(), kids) } else { none }
+            built = laid ?? container(row_sty2, kids)
         } else {
             // The element itself is a paragraph of its runs.
             var wrapper = Obj.new().s("el", String("span")).j("a", Json.Object(LinkedMap<String, Json>())).j("k", Json.Array(kids_of(el.copy()))).j("at", el.get(String("at")) ?? Json.Null).done()
@@ -2266,12 +2359,14 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
     next += 1
     if let Json.Object(m) = n.copy() {
         for (k, v) in m {
-            if k == "t" or k == "id" or k == "_view" or k == "_id" { continue }
+            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" { continue }
             if k == "c" {
                 var kids = List<Json>()
                 if let Json.Array(xs) = v.copy() {
+                    // The labels laid in rows here line their fields up.
+                    let lead = lead_width(xs)
                     for x in xs {
-                        let f = finish_tree(x, mut next, depth + 1, mut b)
+                        let f = if lead > 0 { finish_tree(lined(x.copy(), lead), mut next, depth + 1, mut b) } else { finish_tree(x, mut next, depth + 1, mut b) }
                         if f != Json.Null { kids.push(f) }
                     }
                 }
@@ -2720,4 +2815,31 @@ fn gather_cells(j: Json, out: mut List<Json>) {
         },
         _ => {},
     }
+}
+
+@test
+fn a_label_with_something_after_its_field_is_a_row() {
+    let src = String(#"<view><label>Loan<input type="range" min="0" max="10" value="3" /><text>3 kr</text></label><label>Interest rate<input type="number" value="5.4" /> %</label><label>Name<input /></label><label class="flex-col">Tip<input type="number" /> %</label></view>"#)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+
+    // A row, its words as wide as the longest beside it, so the fields line up.
+    assert(at_path(tree, "/c/0/s/dir") == Json.Str(String("row")) and at_path(tree, "/c/0/s/align") == Json.Str(String("center")), "{tree}")
+    assert(at_path(tree, "/c/0/c/0/s/w") == Json.Int(100) and at_path(tree, "/c/1/c/0/s/w") == Json.Int(100), "{tree}")
+    // The slider takes the room, and what's after it keeps its own.
+    assert(at_path(tree, "/c/0/c/1/s/grow") == Json.Int(1) and at_path(tree, "/c/0/c/2/s/shrink") == Json.Int(0), "{tree}")
+    // A number keeps its own width.
+    assert(at_path(tree, "/c/1/c/1/s/w") == Json.Int(96) and at_path(tree, "/c/1/c/1/s/grow") == Json.Null, "{tree}")
+    // With nothing after its field, or told to, its words stay over it.
+    assert(at_path(tree, "/c/2/s/dir") == Json.Str(String("col")) and at_path(tree, "/c/2/c/0/s/w") == Json.Null, "{tree}")
+    assert(at_path(tree, "/c/3/s/dir") == Json.Str(String("col")), "{tree}")
+    assert(not "{tree}".contains("_lead"), "{tree}")
+    // Short words take the least width.
+    let short = build(String(#"<view><label>Rate<input type="number" /> %</label></view>"#), Json.Null, Json.Null)
+    assert((short.view.get(String("tree")) ?? Json.Null).pointer(String("/c/0/c/0/s/w")) == some(Json.Int(52)), "{short.view}")
+}
+
+fn at_path(tree: Json, p: str) -> Json {
+    return tree.pointer(String(p)) ?? Json.Null
 }

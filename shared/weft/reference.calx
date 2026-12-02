@@ -59,13 +59,13 @@ pub const REFERENCE: str = #"
 ### Controls
 
 - `button`: `variant` is `primary`, `secondary` (the default), `ghost` or `danger`; `action` and `value` say what it does; `confirm="…"` asks first; `disabled`.
-- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`.
+- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says.
 - `textarea`: `name`, `value`, `rows`.
 - `select`, `option`: a choice from a list; `name`, `value`.
 - `toggle`: a switch; `name`, `on`.
 - `segmented`: a few choices side by side; `name`, `value`, `option`s.
 - `form`: fields sent together; `action` (`reply` or `agent`) and a `button type="submit"`.
-- `label`: a field's label, with the field in it.
+- `label`: a field's label, with the field in it, its words over the field. With something after the field (`<label>Rate<input type="number" /> %</label>`) it's one row, and the labels beside each other line their fields up.
 - `tabs`, `tab`: each `tab`'s `title` is its tab; only the picked one shows.
 - `details`, `summary`: a part that opens and closes.
 - `tooltip`: `text` shown over its children under the pointer.
