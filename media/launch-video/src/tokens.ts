@@ -96,3 +96,8 @@ export const motion = {
 	pluck: t['thread.motion.pluck'] as Record<string, number>,
 	handoff: t['thread.motion.handoff'] as Record<string, number>,
 };
+
+/** The app's sizes, in its own pixels. */
+export const layout = t.layout as Record<string, number>;
+export const control = t.control as Record<string, number>;
+export const size = t.size as Record<string, number>;

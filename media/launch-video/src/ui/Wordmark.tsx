@@ -1,6 +1,5 @@
 // loom's wordmark: "loom" in Geist SemiBold at its tracking (design/logo/wordmark.svg). The knot
-// beside it is drawn by the video's own thread (src/scenes/Launch.tsx), from design/logo/knot.svg's
-// strokes in src/ui/morph.ts.
+// beside it at the end is the thread the video flew along (src/scenes/Launch.tsx).
 
 import React from 'react';
 import { ui } from './type';

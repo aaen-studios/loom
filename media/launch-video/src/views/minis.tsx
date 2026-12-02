@@ -311,7 +311,7 @@ function life(n: number): boolean[] {
 	return generations[n];
 }
 export const Life: React.FC<MiniProps> = ({ c, since, color }) => {
-	const cells = life(Math.round(clamp(since * 16, 0, 22)));
+	const cells = life(Math.round(clamp(since * 16, 0, 10)));
 	const size = 14;
 	return (
 		<div style={{ ...card(c, LIFE.w, LIFE.h), padding: 15 }}>

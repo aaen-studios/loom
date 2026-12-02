@@ -1,0 +1,30 @@
+// Fetches the icon of the brain the window's chip names into media/launch-video/public/brains/,
+// where the render reads it. It's the program's icon in the ACP Registry, which is where the app
+// gets it too, and it isn't kept in the repository: it's the program's mark, not loom's
+// (LICENCES.md).
+//
+//     calx media/launch-video/scripts/brain.calx
+import std.fs.{exists, make_dir_all, write}
+import std.http.{fetch}
+import std.process.{Command}
+
+const ID: str = "claude-acp"
+const URL: str = "https://cdn.agentclientprotocol.com/registry/v1/latest/claude-acp.svg"
+
+fn main() ! Error {
+    let root = try Command.new(String("git")).args([String("rev-parse"), String("--show-toplevel")]).read()
+    let dir = "{root}/media/launch-video/public/brains"
+    let path = "{dir}/{ID}.svg"
+    if exists(path.copy()) {
+        println("{ID}.svg is there already")
+        return
+    }
+    let resp = try fetch(String(URL))
+    if resp.status != 200 {
+        println("the registry answered {resp.status}; put the icon at {path}")
+        return
+    }
+    try make_dir_all(dir)
+    try write(path.copy(), resp.body.copy())
+    println("fetched {ID}.svg, {resp.body.len()} bytes")
+}

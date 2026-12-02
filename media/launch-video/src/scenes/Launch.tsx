@@ -1,9 +1,10 @@
-// The whole video: one flight along a thread.
+// The whole video: a chat in loom's window, then one flight along a thread.
 //
-// The world is loom's knot drawn very large (32 × G pixels across), and the agents' answers sit
-// beside it as stations. The camera starts on Biscuit at the thread's left end, flies along it from
-// answer to answer, each stop shorter than the last, and pulls back when the music stops: the
-// thread it flew along is the logo.
+// The world is loom's knot drawn very large (32 × G pixels across), and the agents' answers hang
+// from it as stations. It starts in the desktop app, in Biscuit's chat at the thread's left end:
+// a message is typed and sent, Biscuit starts weaving its answer, and the window falls away. The
+// camera then flies along the thread from answer to answer, each stop shorter than the last, and
+// pulls back when the music stops: the thread it flew along is the logo.
 //
 // Everything is placed in beats (src/beat.ts): the cues are in CUE, each station's beat in
 // STATIONS, and the camera's stops are made from them in stopsFor.
@@ -11,16 +12,17 @@
 import React, { useId, useMemo } from 'react';
 import { AbsoluteFill, Audio, interpolate, staticFile, useCurrentFrame } from 'remotion';
 import { beatAt, beatSeconds, FPS, TRACK } from '../beat';
-import { colors, Palette, ThreadColor } from '../tokens';
-import { PersonBubble } from '../ui/Chat';
-import { Wordmark } from '../ui/Knot';
-import { between, knotPts, knotStrokes, lengthOf, line, Pts, resample, shapePts, toPath } from '../ui/morph';
+import { colors, layout, Palette, size, ThreadColor } from '../tokens';
+import { PersonBubble, ReplyThread, ROWS, Said, TimeLine, Who } from '../ui/Chat';
+import { Wordmark } from '../ui/Wordmark';
+import { knotStrokes, lengthOf, resample, toPath } from '../ui/line';
 import { ease, Mood, Shape, Thread } from '../ui/thread';
 import { mono, ui } from '../ui/type';
 import { Weave } from '../ui/Weave';
+import { CHAT_SIDE, Composer, COMPOSER, Icon, ICONS, Rail, ROW_SIDE, Sidebar, Titlebar, WindowAgent } from '../ui/Window';
 import { Aurora } from '../views/Aurora';
 import { Commits, COMMIT_DAYS } from '../views/Commits';
-import { DRUM_H, DRUM_W, DrumMachine } from '../views/DrumMachine';
+import { DRUM_H, DRUM_W, DrumMachine, ROWS as DRUM_ROWS, rowRinging } from '../views/DrumMachine';
 import { Checklist, CHECKLIST, Clock, CLOCK, Confetti, CONFETTI, Cube, CUBE, Life, LIFE, Orbit, ORBIT, PaletteView, PALETTE, Pixel, PIXEL, Weather, WEATHER, Wheel, WHEEL } from '../views/minis';
 import { GAME, Noughts } from '../views/Noughts';
 
@@ -29,17 +31,27 @@ import { GAME, Noughts } from '../views/Noughts';
  * the drums in on 11, the groove starts on 12, the drums stop at 42.79 and one hit lands on 44.
  */
 export const CUE = {
-	draw: 0,
-	tie: 2,
-	star: 4,
-	world: 5,
-	ask: 5.2,
+	/**
+	 * The first letter of the message, its sending, and Biscuit's row under it, as the app draws
+	 * one. Then its thread ties itself into Biscuit's shape, and weaves.
+	 */
+	type: 0.75,
+	send: 4,
+	answer: 4.45,
+	tie: 5.05,
 	weave: 6,
+	/** The window falls away from the chat, and the thread the chat hangs from draws in. */
+	open: 6.45,
+	thread: 6.9,
+	/** The snare that brings the drums in, and the groove. */
+	pickup: 10.98,
 	play: 12,
 	restyle: 16,
 	save: 19,
 	launch: 20,
 
+	/** The drums have played their last hit, the music stops, and the hit the logo lands on. */
+	out: 42.1,
 	silence: 42.79,
 	hit: 44,
 	links: 46,
@@ -107,9 +119,8 @@ interface Station {
 	at: number;
 	/** Beats the camera takes to fly to it. */
 	hop: number;
-	/** Where it is along the thread, and on which side: 1 is to the left of the way the thread runs. */
+	/** Where it hangs along the thread, 0 to 1. */
 	s: number;
-	side: 1 | -1;
 	w: number;
 	h: number;
 	ask: string;
@@ -121,53 +132,168 @@ interface Station {
 }
 
 const STATIONS: Station[] = [
-	{ id: 'drum', agent: 'biscuit', at: CUE.weave, hop: 0, s: 0.035, side: 1, w: DRUM_W * 1.3, h: DRUM_H * 1.3, ask: 'make me a drum machine', weave: 6 },
-	{ id: 'aurora', agent: 'otto', at: 21, hop: 1, s: 0.115, side: -1, w: 704, h: 352, ask: 'draw the northern lights over a fjord', weave: 1.5 },
-	{ id: 'noughts', agent: 'moss', at: 24, hop: 0.8, s: 0.27, side: -1, w: 360, h: 438, ask: 'play noughts and crosses with juniper', weave: 0.25, early: 0.35 },
-	{ id: 'commits', agent: 'pip', at: 28, hop: 0.45, s: 0.345, side: 1, w: 560, h: 330, ask: 'hows loom going', weave: 0.25 },
-	{ id: 'phone', agent: 'juniper', at: 30, hop: 0.6, s: 0.42, side: -1, w: 344, h: 704, ask: '', weave: 0, bare: true },
-	{ id: 'weather', agent: 'otto', at: 32, hop: 0.6, s: 0.48, side: 1, ...WEATHER, ask: 'do i need a jacket in voss', weave: 0.5 },
-	{ id: 'confetti', agent: 'biscuit', at: 34, hop: 0.6, s: 0.535, side: -1, ...CONFETTI, ask: 'a button that makes confetti', weave: 0.5 },
-	{ id: 'palette', agent: 'pip', at: 36, hop: 0.5, s: 0.59, side: 1, ...PALETTE, ask: 'colours for my room', weave: 0.25, early: 0.2 },
-	{ id: 'wheel', agent: 'moss', at: 37, hop: 0.45, s: 0.635, side: -1, ...WHEEL, ask: 'whats for dinner', weave: 0.25, early: 0.2 },
-	{ id: 'checklist', agent: 'juniper', at: 38, hop: 0.45, s: 0.675, side: 1, ...CHECKLIST, ask: 'packing list for the cabin', weave: 0.25, early: 0.2 },
-	{ id: 'orbit', agent: 'otto', at: 39, hop: 0.45, s: 0.715, side: -1, ...ORBIT, ask: 'a tiny solar system', weave: 0.25, early: 0.2 },
-	// The last four get a quarter of a second each, one on each half beat.
-	{ id: 'cube', agent: 'moss', at: 40, hop: 0.25, s: 0.763, side: -1, ...CUBE, ask: 'spin a cube', weave: 0.2, early: 0.2 },
-	{ id: 'clock', agent: 'pip', at: 40.5, hop: 0.25, s: 0.817, side: 1, ...CLOCK, ask: 'what time is it', weave: 0.2, early: 0.2 },
-	{ id: 'life', agent: 'biscuit', at: 41, hop: 0.25, s: 0.871, side: -1, ...LIFE, ask: 'game of life', weave: 0.2, early: 0.2 },
-	{ id: 'pixel', agent: 'juniper', at: 41.5, hop: 0.25, s: 0.925, side: 1, ...PIXEL, ask: 'pixel art', weave: 0.2, early: 0.2 },
+	{ id: 'drum', agent: 'biscuit', at: CUE.weave, hop: 0, s: 0.035, w: DRUM_W * 1.3, h: DRUM_H * 1.3, ask: 'make me a drum machine', weave: 6 },
+	{ id: 'aurora', agent: 'otto', at: 21, hop: 1, s: 0.115, w: 704, h: 352, ask: 'draw the northern lights over a fjord', weave: 1.5 },
+	{ id: 'noughts', agent: 'moss', at: 24, hop: 0.8, s: 0.27, w: 360, h: 438, ask: 'play noughts and crosses with juniper', weave: 0.25, early: 0.35 },
+	{ id: 'commits', agent: 'pip', at: 28, hop: 0.45, s: 0.345, w: 560, h: 330, ask: 'hows loom going', weave: 0.25 },
+	{ id: 'phone', agent: 'juniper', at: 30, hop: 0.6, s: 0.42, w: 344, h: 704, ask: '', weave: 0, bare: true },
+	{ id: 'weather', agent: 'otto', at: 32, hop: 0.6, s: 0.48, ...WEATHER, ask: 'do i need a jacket in voss', weave: 0.5 },
+	{ id: 'confetti', agent: 'biscuit', at: 34, hop: 0.6, s: 0.535, ...CONFETTI, ask: 'a button that makes confetti', weave: 0.5 },
+	{ id: 'palette', agent: 'pip', at: 36, hop: 0.5, s: 0.585, ...PALETTE, ask: 'colours for my room', weave: 0.25, early: 0.2 },
+	{ id: 'wheel', agent: 'moss', at: 37, hop: 0.45, s: 0.625, ...WHEEL, ask: 'whats for dinner', weave: 0.25, early: 0.2 },
+	{ id: 'checklist', agent: 'juniper', at: 38, hop: 0.45, s: 0.665, ...CHECKLIST, ask: 'packing list for the cabin', weave: 0.25, early: 0.2 },
+	{ id: 'orbit', agent: 'otto', at: 39, hop: 0.45, s: 0.705, ...ORBIT, ask: 'a tiny solar system', weave: 0.25, early: 0.2 },
+	// Across the knot to its last straight, where four get a quarter of a second each, one on each half beat.
+	{ id: 'cube', agent: 'moss', at: 40, hop: 0.45, s: 0.85, ...CUBE, ask: 'spin a cube', weave: 0.2, early: 0.2 },
+	{ id: 'clock', agent: 'pip', at: 40.5, hop: 0.25, s: 0.89, ...CLOCK, ask: 'what time is it', weave: 0.2, early: 0.2 },
+	{ id: 'life', agent: 'biscuit', at: 41, hop: 0.25, s: 0.93, ...LIFE, ask: 'game of life', weave: 0.2, early: 0.2 },
+	{ id: 'pixel', agent: 'juniper', at: 41.5, hop: 0.25, s: 0.97, ...PIXEL, ask: 'pixel art', weave: 0.2, early: 0.2 },
+];
+
+/** The window's sidebar: the agents in the app's order, Biscuit and Pip pinned as on loom.rip. */
+const IN_WINDOW: WindowAgent[] = [AGENTS.biscuit, AGENTS.pip, AGENTS.juniper, AGENTS.moss, AGENTS.otto].map((a) => ({ ...a, pinned: a === AGENTS.biscuit || a === AGENTS.pip }));
+
+/** The brain's chip and the mode's in the window's title bar, in the app's words. */
+const BRAIN = { icon: 'brains/claude-acp.svg', model: 'Opus 5.6', effort: 'Medium' };
+const MODE = 'Asks first';
+
+/**
+ * Biscuit's chat before the video starts, oldest first. Biscuit looks after the mail, as on
+ * loom.rip. A reply's lines are broken where the app breaks them at this width, and the first
+ * reply after a time line has Biscuit's name over it. A tall window has room for all of it. A
+ * wide one starts with the last of it, so nothing is cut off under its title bar.
+ */
+type Row = { time: string } | { you: string } | { said: string[]; named?: boolean };
+const HISTORY: Row[] = [
+	{ time: 'Yesterday 16:12' },
+	{ you: 'any mail i need to care about' },
+	{ said: ['Two. Your landlord about a plumber, and the gym is raising', 'its price in January.'], named: true },
+	{ you: 'what did the landlord want' },
+	{ said: ['A plumber in on Thursday at 10. I drafted a yes.'] },
+	{ time: 'Today 08:40' },
+	{ you: 'send it' },
+	{ said: ['Sent.'], named: true },
+];
+const HISTORY_SHORT: Row[] = [{ time: 'Today 08:40' }, HISTORY[1], HISTORY[2]];
+
+/** The rows of a chat, each with how far down its top is and its name's, in the app's pixels, and how tall it all is. */
+function laid(rows: Row[]) {
+	let y = 0;
+	const out = rows.map((row, i) => {
+		const before = rows[i - 1];
+		if ('time' in row) {
+			y += before ? ROWS.beforeTime : 0;
+			const at = { row, y, who: 0 };
+			y += ROWS.time;
+			return at;
+		}
+		if ('you' in row) {
+			y += !before ? 0 : 'time' in before ? ROWS.afterTime : ROWS.gap;
+			const at = { row, y, who: 0 };
+			y += ROWS.bubble();
+			return at;
+		}
+		const who = y + ROWS.beforeWho;
+		y += row.named ? ROWS.beforeWho + ROWS.who + ROWS.afterWho : ROWS.gap;
+		const at = { row, y, who };
+		y += ROWS.bubble(row.said.length);
+		return at;
+	});
+	return { rows: out, h: y };
+}
+
+/** What the person asks of the drum machine, and when. The first is typed in the composer and sent. */
+const DRUM_ASKS = [
+	{ at: CUE.send, text: 'make me a drum machine' },
+	{ at: 16, text: 'make it light' },
+	{ at: 17, text: 'round pads' },
+	{ at: 18, text: 'all pink' },
+	{ at: CUE.save, text: 'save it' },
 ];
 
 /** A station in the world: its view's top left corner, and the block of it with what's over it. */
 interface Placed extends Station {
 	x: number;
 	y: number;
-	/** How big its agent's thread is drawn, and how much room the ask and the agent's row take over it. */
+	/** How big its agent's thread is drawn, how wide its line is, and how much room the ask and the agent's row take over the view. */
 	icon: number;
+	line: number;
 	head: number;
+	/** The block's middle and size, the ask's bubble with it. */
 	cx: number;
 	cy: number;
 	bw: number;
 	bh: number;
 	/** The thread's point it hangs from. */
 	p: [number, number];
+	/** The agent's own thread from there down to just over its shape, and where its thread leaves for the weaving, by the view's corner. */
+	strand: string;
+	out: [number, number];
 }
+
+/**
+ * How near a station comes to the thread, how far on along the thread its agent's shape is from
+ * where its own thread leaves, how far a thread stops short of a shape, and where the ask's bubble
+ * starts, past the shape.
+ */
+const CLEAR = 96;
+const LEAD = 64;
+const PORT = 5;
+const ASK_FROM = 24;
+/** How wide the bubble of an ask is, near enough to keep things clear of it. */
+const bubbleWidth = (text: string) => text.length * 13 + 56;
+/** The chat's words, in the world's pixels, and how many of the world's pixels one of the app's is. */
+const WORDS = 24;
+const K = WORDS / size.reply;
+/**
+ * How far over a view its ask's bubble ends, as the app has them: the agent's name between, with
+ * its gaps. The chat before the ask ends a bubble and a gap higher.
+ */
+const ASK_OVER = (ROWS.afterWho + ROWS.who + ROWS.beforeWho) * K;
+const HISTORY_OVER = ASK_OVER + (ROWS.bubble() + ROWS.gap) * K;
 
 const PLACED: Placed[] = STATIONS.map((st) => {
 	const icon = st.id === 'drum' ? 56 : 40;
+	const line = icon / 13;
 	const head = st.bare ? 0 : icon + 92;
 	const { p, dir } = pathAt(st.s);
-	const n = [dir[1] * st.side, -dir[0] * st.side];
-	const [bw, bh] = [st.w, st.h + head];
-	const reach = (Math.abs(n[0]) * bw + Math.abs(n[1]) * bh) / 2 + 120;
-	const [cx, cy] = [p[0] + n[0] * reach, p[1] + n[1] * reach];
-	return { ...st, icon, head, p, cx, cy, bw, bh, x: cx - bw / 2, y: cy - bh / 2 + head };
+	// It hangs on the side that leaves the thread over it or to its left, where its agent's thread is.
+	const side = dir[1] - dir[0] >= 0 ? 1 : -1;
+	const n = [dir[1] * side, -dir[0] * side];
+	const bh = st.h + head;
+	if (st.bare) {
+		const reach = (Math.abs(n[0]) * st.w + Math.abs(n[1]) * bh) / 2 + 120;
+		const [cx, cy] = [p[0] + n[0] * reach, p[1] + n[1] * reach];
+		return { ...st, icon, line, head, p, cx, cy, bw: st.w, bh, x: cx - st.w / 2, y: cy - bh / 2, strand: '', out: [0, 0] };
+	}
+	// A long ask runs out past the view's right side, never over the agent's thread.
+	const asks = st.id === 'drum' ? DRUM_ASKS.map((ask) => ask.text) : [st.ask];
+	const bw = Math.max(st.w, icon + ASK_FROM + Math.max(...asks.map(bubbleWidth)));
+	// The agent's shape sits a little on along the thread from its point, so its own thread peels
+	// off the way the thread runs, and the block goes as near as leaves the main thread clear of
+	// it all the way round.
+	const mid = [icon / 2, -10 - icon / 2];
+	const along = LEAD - (mid[0] * dir[0] + mid[1] * dir[1]);
+	let [x, y] = [0, 0];
+	for (let out = 40; out < 900; out += 8) {
+		[x, y] = [p[0] + n[0] * out + dir[0] * along, p[1] + n[1] * out + dir[1] * along];
+		const [x0, x1, y0, y1] = [x - 40, x + bw + 10, y - head - 10, y + st.h + 20];
+		let near = Infinity;
+		for (let i = 0; i < N; i += 3) near = Math.min(near, Math.hypot(Math.max(x0 - PATH[i][0], 0, PATH[i][0] - x1), Math.max(y0 - PATH[i][1], 0, PATH[i][1] - y1)));
+		if (near >= CLEAR) break;
+	}
+	// Its own thread leaves the main one along it, and comes down into the shape from over it.
+	const glyph = AGENTS[st.agent].shape ? icon : icon * 0.46;
+	const to = [x + mid[0], y + mid[1] - glyph / 2 - PORT];
+	const k = clamp(Math.hypot(to[0] - p[0], to[1] - p[1]) * 0.5, 50, 200);
+	// Whichever way along the main thread heads more for it, and away from the ask when it's neither.
+	const lean = dir[0] * (to[0] - p[0]) + dir[1] * (to[1] - k - p[1]);
+	const way = Math.abs(lean) > 8 ? Math.sign(lean) : -Math.sign(dir[0]) || 1;
+	const strand = `M${p[0].toFixed(1)} ${p[1].toFixed(1)} C ${(p[0] + dir[0] * way * k).toFixed(1)} ${(p[1] + dir[1] * way * k).toFixed(1)}, ${to[0].toFixed(1)} ${(to[1] - k).toFixed(1)}, ${to[0].toFixed(1)} ${to[1].toFixed(1)}`;
+	return { ...st, icon, line, head, p, cx: x + bw / 2, cy: y + (st.h - head) / 2, bw, bh, x, y, strand, out: [-PORT, mid[1]] };
 });
 const DRUM = PLACED[0];
 const PHONE = PLACED.find((st) => st.id === 'phone')!;
-/** The middle of a station's agent's thread, in the world. */
-const iconOf = (st: Placed): [number, number] => [st.x + st.icon / 2, st.y - 10 - st.icon / 2];
 
 /** The moves of Moss's game with Juniper land on these beats, the first as the camera does, each drawn over the third of a beat before. */
 const MOVES = [24, 24.5, 25, 25.5, 26, 26.5, 27];
@@ -180,15 +306,6 @@ function movesAt(b: number) {
 
 /** When the drum machine, folded into its component, leaves for the thread. */
 const PILL_OFF = 19.85;
-
-/** What the person asks of the drum machine, and when. */
-const DRUM_ASKS = [
-	{ at: CUE.ask, text: 'make me a drum machine' },
-	{ at: 16, text: 'make it light' },
-	{ at: 17, text: 'round pads' },
-	{ at: 18, text: 'all pink' },
-	{ at: CUE.save, text: 'save it' },
-];
 
 // ---------------------------------------------------------------------------------------------
 // The camera: where it looks (the world's point at the frame's middle), how close, and its tilt.
@@ -203,8 +320,9 @@ interface Stop extends Cam {
 	at: number;
 	/** Beats of flying before it lands on `at`. */
 	hop: number;
-	/** How much it pushes in while it stays, as a part of its zoom. */
+	/** How much it pushes in while it stays, as a part of its zoom, and how far it sinks meanwhile. */
 	push?: number;
+	fall?: number;
 	/** How far it pulls back mid-flight, as a part of its zoom, and how much it banks, in degrees. */
 	dip?: number;
 	bank?: number;
@@ -224,39 +342,106 @@ function endCard(W: number, H: number) {
 	return { em, size: em * 1.3, x: W / 2 - em * 1.25, y: H / 2 - em * 0.2 };
 }
 
+/**
+ * The window the video starts in, on a frame. It's as wide as puts the drum machine's view across
+ * the chat's column, laid out as the app lays a window that size out, so a tall frame has the
+ * rail for a sidebar, as a narrow window has. `u` is how many of the frame's pixels one of the
+ * app's is, `z` how near the camera is for that, and `side`, `bar` and `foot` how much of the
+ * frame the sidebar, the title bar and what's under the chat take. `history` is the chat before
+ * the video, with how tall it is, and `top` where it starts in the world.
+ */
+function windowOn(W: number, H: number) {
+	const tall = H > W;
+	const side = tall ? layout.rail : layout.sidebar;
+	const u = W / (DRUM.w / K + side + 2 * ROW_SIDE);
+	const history = laid(tall ? HISTORY : HISTORY_SHORT);
+	return { tall, u, z: u / K, side: side * u, bar: layout.titlebar * u, foot: (COMPOSER.h + COMPOSER.under + 8) * u, history, top: DRUM.y - HISTORY_OVER - history.h * K };
+}
+
+/** A station's block in the world, with its ask and its agent's row: left, top, right and bottom. */
+const boxOf = (st: Placed) => (st.bare ? [st.x, st.y, st.x + st.bw, st.y + st.bh] : [st.x, st.y - st.head, st.x + st.bw, st.y + st.h]);
+
+/** How much nearer than where it lands the camera gets while it stays: its push, its punch and the drums. */
+const NEARER = 1.15;
+
+/**
+ * Where the camera stops for station `self`, wanting (x, y) at zoom z: moved just far enough that
+ * the frame's edge cuts through none of the stations before it, which are still there. Each is
+ * all on the frame or all off it, and the station's own block (bw by bh) stays on it at `near`,
+ * the nearest the camera comes while it's there.
+ */
+function clearOf(W: number, H: number, self: number, x: number, y: number, z: number, near: number, bw: number, bh: number): [number, number] {
+	const edge = 28;
+	const [hw, hh, iw, ih] = [W / 2 / z, H / 2 / z, W / 2 / near, H / 2 / near];
+	const room = [Math.max(0, iw - bw / 2 - edge), Math.max(0, ih - bh / 2 - edge)];
+	let [dx, dy] = [0, 0];
+	for (let pass = 0; pass < 3; pass++) {
+		for (let j = 1; j < self; j++) {
+			const [x0, y0, x1, y1] = boxOf(PLACED[j]);
+			const [cx, cy] = [x + dx, y + dy];
+			const off = x1 <= cx - hw - edge || x0 >= cx + hw + edge || y1 <= cy - hh - edge || y0 >= cy + hh + edge;
+			const on = x0 >= cx - iw + edge && x1 <= cx + iw - edge && y0 >= cy - ih + edge && y1 <= cy + ih - edge;
+			if (off || on) continue;
+			// The smallest move that puts it off the frame and keeps this station's block on it.
+			const moves = [
+				[0, y1 + edge - (cy - hh)],
+				[0, y0 - edge - (cy + hh)],
+				[x1 + edge - (cx - hw), 0],
+				[x0 - edge - (cx + hw), 0],
+			].filter((m) => Math.abs(dx + m[0]) <= room[0] && Math.abs(dy + m[1]) <= room[1]);
+			if (!moves.length) continue;
+			const least = moves.reduce((a, m) => (Math.abs(m[0]) + Math.abs(m[1]) < Math.abs(a[0]) + Math.abs(a[1]) ? m : a));
+			[dx, dy] = [dx + least[0], dy + least[1]];
+		}
+	}
+	return [x + dx, y + dy];
+}
+
 function stopsFor(W: number, H: number): Stop[] {
 	const fit = (bw: number, bh: number, most = 2.1) => Math.min(most, (W * 0.84) / bw, (H * 0.86) / bh);
 	const d = DRUM;
 	const zd = fit(d.bw + 110, d.bh + 70);
-	const mid = d.y + d.h / 2;
-	const [ix, iy] = iconOf(d);
-	// As near as the drum machine goes with all of it still on the frame.
-	const near = Math.min(zd * 1.24, (W * 0.9) / d.w);
+	// As near as the drum machine goes with its ask and all of it still on the frame, the punch of landing counted in.
+	const near = Math.min(zd * 1.15, (W * 0.9) / d.w);
+	// In the window the chat is a chat: its column in the middle of what the sidebar leaves. While
+	// it's shorter than the window it starts under the title bar, and once it's longer its newest
+	// row is just over the composer, so each new one scrolls the rest up.
+	const win = windowOn(W, H);
+	const x = d.x + d.w / 2 - win.side / 2 / win.z;
+	const least = win.top + (H / 2 - win.bar - 16 * win.u) / win.z;
+	const over = (H / 2 - (COMPOSER.h + COMPOSER.under + COMPOSER.over) * win.u) / win.z;
+	const row = (at: number, hop: number, bottom: number, top?: number): Stop => {
+		// Scrolled, it stops with a gap between two rows at the title bar, not through a row.
+		const y = bottom - over <= least ? least : top === undefined ? bottom - over : top + (H / 2 - win.bar) / win.z;
+		return { at, hop, x, y, z: win.z, r: 0, push: 0, kick: 0 };
+	};
 	const stops: Stop[] = [
-		// On Biscuit, where the knot comes loose into its star.
-		{ at: 0, hop: 0, x: ix, y: iy, z: 2.6, r: 0, push: 0.08 },
-		// The ask, then back for the weave.
-		{ at: 5.5, hop: 0.9, x: d.cx, y: d.y - d.head / 2, z: fit(d.bw + 70, d.head + 150, 2.3), r: 0, push: 0.03 },
-		{ at: 7, hop: 1.1, x: d.cx, y: d.cy, z: zd * 0.9, r: 0, push: 0.16 },
-		// The drums come in: onto the pads, round a little two beats on, and a punch for each restyle.
-		{ at: CUE.play, hop: 0.3, x: d.cx, y: mid, z: near, r: 0, push: 0.04, kick: 0.09 },
-		{ at: 14, hop: 0.3, x: d.cx, y: mid - 24, z: near * 0.84, r: 2.2, push: 0.1, kick: 0.07 },
-		{ at: 16, hop: 0.25, x: d.cx, y: mid - 40, z: near * 0.86, r: -1.6, kick: 0.08 },
-		{ at: 17, hop: 0.25, x: d.cx, y: mid, z: near * 0.97, r: 1.6, kick: 0.08 },
-		{ at: 18, hop: 0.25, x: d.cx, y: mid - 10, z: near * 0.9, r: -1.1, kick: 0.08 },
+		row(0, 0, d.y - HISTORY_OVER),
+		row(CUE.send + 0.1, 0.3, d.y - ASK_OVER),
+		row(CUE.answer + 0.15, 0.3, d.y + ROWS.step * K),
+		row(CUE.weave, 0.4, d.y + d.h, d.y - HISTORY_OVER + (ROWS.gap / 2) * K),
+		// The window falls away: back to all of the weave, with the thread it hangs from over it, then
+		// slowly nearer and lower until that thread is off the frame's top.
+		{ at: CUE.open + 1.1, hop: 1.1, x: d.cx, y: d.y + 58, z: zd * 0.9, r: 0, push: 0.16, fall: 27 },
+		// The drums come in: nearer, round a little two beats on, and a punch for each restyle.
+		{ at: CUE.play, hop: 0.3, x: d.cx, y: d.cy, z: near, r: 0, push: 0.03, kick: 0.09 },
+		{ at: 14, hop: 0.3, x: d.cx, y: d.cy + 10, z: near * 0.86, r: 2.2, push: 0.1, kick: 0.07 },
+		{ at: 16, hop: 0.25, x: d.cx, y: d.cy - 8, z: near * 0.88, r: -1.6, kick: 0.08 },
+		{ at: 17, hop: 0.25, x: d.cx, y: d.cy + 6, z: near * 0.95, r: 1.6, kick: 0.08 },
+		{ at: 18, hop: 0.25, x: d.cx, y: d.cy, z: near * 0.91, r: -1.1, kick: 0.08 },
 		{ at: CUE.save, hop: 0.25, x: d.cx, y: d.cy, z: zd * 0.95, r: 0, kick: 0.05 },
 	];
 	PLACED.forEach((st, i) => {
 		if (i === 0) return;
 		// The phone is tall: the camera goes for its top half, where the component lands.
-		const [y, z] = st.bare ? [st.y + 240, fit(st.bw + 150, 470, 2.2)] : [st.cy, fit(st.bw + 150, st.bh + 70)];
-		stops.push({ at: st.at, hop: st.hop, x: st.cx, y, z, r: i % 2 ? 1.2 : -1.2, push: 0.06, dip: st.hop > 0.7 ? 0.38 : st.hop > 0.35 ? 0.26 : 0.14, bank: 4.5, kick: 0.06 });
-		// The game: nearer on every bar of it, and onto the board for the win.
-		if (st.id === 'noughts') {
-			const board = st.cy + st.head / 2;
-			const most = Math.min(z * 1.42, (H * 0.84) / st.h, (W * 0.94) / (st.w + 170));
-			[25, 26, WON].forEach((at, n) => stops.push({ at, hop: 0.2, x: st.cx, y: st.cy + ((board - st.cy) * (n + 1)) / 3, z: z + ((most - z) * (n + 1)) / 3, r: n === 2 ? 0 : n % 2 ? -1.4 : 1.4, push: 0.04, kick: n === 2 ? 0.1 : 0.06 }));
-		}
+		const [mid, z, tall] = st.bare ? [st.y + 240, fit(st.bw + 150, 470, 2.2), 470] : [st.cy, fit(st.bw + 150, st.bh + 70), st.bh];
+		// The game: a little nearer and a tilt on every bar of it, and level for the win, with its ask
+		// and Moss's name on the frame all the while.
+		const most = st.id === 'noughts' ? Math.min(z * 1.3, (H * 0.86) / st.bh) : z;
+		const [x, y] = clearOf(W, H, i, st.cx, mid, z, most * NEARER, st.bw, tall);
+		stops.push({ at: st.at, hop: st.hop, x, y, z, r: i % 2 ? 1.2 : -1.2, push: 0.06, dip: st.hop > 0.7 ? 0.38 : st.hop > 0.35 ? 0.26 : 0.14, bank: 4.5, kick: 0.06 });
+		if (st.id === 'noughts')
+			[25, 26, WON].forEach((at, n) => stops.push({ at, hop: 0.2, x, y, z: z + ((most - z) * (n + 1)) / 3, r: n === 2 ? 0 : n % 2 ? -1.6 : 1.6, push: 0.03, kick: n === 2 ? 0.07 : 0.05 }));
 	});
 	// The music stops: all of it at once. Then it falls away into the hit, and the thread is the logo.
 	const end = endCard(W, H);
@@ -273,7 +458,7 @@ function cameraAt(stops: Stop[], b: number): Cam {
 	const next = stops[i + 1];
 	const leave = next ? next.at - next.hop : cur.at + 8;
 	const stay = clamp((Math.min(b, leave) - cur.at) / Math.max(leave - cur.at, 0.001));
-	let cam: Cam = { x: cur.x, y: cur.y, z: cur.z * (1 + (cur.push ?? 0.04) * stay), r: cur.r };
+	let cam: Cam = { x: cur.x, y: cur.y + (cur.fall ?? 0) * stay, z: cur.z * (1 + (cur.push ?? 0.04) * stay), r: cur.r };
 	if (next && b > leave) {
 		const v = (b - leave) / next.hop;
 		const k = next.how === 'in' ? v ** 3 : next.how === 'out' ? 1 - (1 - v) ** 4 : inOut(v);
@@ -285,8 +470,9 @@ function cameraAt(stops: Stop[], b: number): Cam {
 			r: cam.r + (next.r - cam.r) * k + (next.bank ?? 0) * arc * Math.sign(next.x - cam.x),
 		};
 	} else cam.z *= 1 + (cur.kick ?? 0) * Math.exp(-(b - cur.at) * 7);
-	// A small bounce on every beat while the drums play.
-	if (b >= CUE.play && b < CUE.silence) cam.z *= 1 + 0.012 * Math.exp(-frac(b) * 7);
+	// It moves with the drums: in a little on each kick, and more on each snare.
+	const hit = b < CUE.hit ? drums(b) : { kick: 0, snare: 0 };
+	cam.z *= 1 + 0.009 * hit.kick + 0.017 * hit.snare;
 	return cam;
 }
 
@@ -321,7 +507,9 @@ const Ground: React.FC<{ cam: Cam; W: number; H: number; b: number; c: Palette }
 	const deep = { x: cam.x * 0.5, y: cam.y * 0.5, z: 0.45 + cam.z * 0.3 };
 	const far = Math.hypot(W, H) / 2 / deep.z;
 	const specks: React.ReactNode[] = [];
-	const gone = 1 - span(b, 43.4, CUE.hit);
+	// Neither is there while the chat is in its window, nor once the thread is the logo.
+	const out = span(b, CUE.open + 0.2, CUE.open + 1.3);
+	const gone = out * (1 - span(b, 43.4, CUE.hit));
 	if (gone > 0)
 		for (let i = Math.floor((deep.x - far) / 240); i <= (deep.x + far) / 240; i++)
 			for (let j = Math.floor((deep.y - far) / 240); j <= (deep.y + far) / 240; j++)
@@ -332,7 +520,7 @@ const Ground: React.FC<{ cam: Cam; W: number; H: number; b: number; c: Palette }
 				{specks}
 			</g>
 			<g transform={groupOf(cam, W, H)}>
-				<path d={lines.join(' ')} stroke={c.ink} strokeOpacity={0.055 * fine} strokeWidth={1.4 / cam.z} fill="none" />
+				<path d={lines.join(' ')} stroke={c.ink} strokeOpacity={0.055 * fine * out} strokeWidth={1.4 / cam.z} fill="none" />
 			</g>
 		</svg>
 	);
@@ -382,9 +570,16 @@ const MainThread: React.FC<{ cam: Cam; W: number; H: number; b: number; c: Palet
 		const agent = Object.values(AGENTS)[Math.floor(since) % Object.keys(AGENTS).length];
 		return <path d={toPath(PATH.slice(Math.floor(a * (N - 1)), Math.ceil(z * (N - 1)) + 1))} stroke={c.thread[agent.color]} strokeWidth={weight} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
 	};
+	// It isn't there while the chat is in its window. Once that's gone it draws in from its start,
+	// along its first straight, which is all of it the frame holds then.
+	const reach = span(b, CUE.thread, CUE.thread + 0.9);
+	if (reach <= 0) return null;
 	return (
 		<svg width={W} height={H} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
 			<defs>
+				<clipPath id={`${id}in`}>
+					<rect x={PATH[0][0] - G} y={-G} width={G + reach * 12 * G} height={40 * G} />
+				</clipPath>
 				{PARTS.map((part) => (
 					<linearGradient key={part.a} id={`${id}${Math.round(part.a * 1e4)}`} gradientUnits="userSpaceOnUse" x1={part.from[0]} y1={part.from[1]} x2={part.to[0]} y2={part.to[1]}>
 						<stop offset="0" stopColor={mixHex(colourAt(c, part.a), c.ink, ink)} />
@@ -397,20 +592,22 @@ const MainThread: React.FC<{ cam: Cam; W: number; H: number; b: number; c: Palet
 				</mask>
 			</defs>
 			<g transform={groupOf(cam, W, H)}>
-				<g mask={gap > 0 ? `url(#${id}gap)` : undefined}>
-					{draw(true)}
-					{run(true)}
-				</g>
-				{draw(false)}
-				{run(false)}
-				{/* Each agent's own thread, tied onto it. */}
+				{/* Each agent's own thread, under the main one it leaves, as wide as its shape's line (and never under two pixels from far off). */}
 				{PLACED.map((st) => {
 					if (st.bare || !inView(cam, st.cx, st.cy, W, H, 900)) return null;
-					const drawn = st === DRUM ? span(b, CUE.world, CUE.world + 0.5) : span(b, st.at - 0.6, st.at - 0.15);
-					const [ix, iy] = iconOf(st);
-					if (drawn <= 0 || b > 43.9) return null;
-					return <path key={st.id} d={`M${st.p[0]} ${st.p[1]} Q ${ix - 84} ${st.p[1]}, ${ix - 84} ${(st.p[1] + iy) / 2} T ${ix - 4} ${iy}`} stroke={c.thread[AGENTS[st.agent].color]} strokeWidth={Math.max(3.4, 3 / cam.z)} strokeOpacity={0.7} fill="none" strokeLinecap="round" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - drawn} />;
+					const drawn = st === DRUM ? span(b, CUE.thread + 0.45, CUE.thread + 1) : span(b, st.at - 0.6, st.at - 0.15);
+					const left = 1 - span(b, 43.5, 43.95);
+					if (drawn <= 0 || left <= 0) return null;
+					return <path key={st.id} d={st.strand} stroke={c.thread[AGENTS[st.agent].color]} strokeWidth={Math.max(st.line, 2 / cam.z)} strokeOpacity={left} fill="none" strokeLinecap="round" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - drawn} />;
 				})}
+				<g clipPath={reach < 1 ? `url(#${id}in)` : undefined}>
+					<g mask={gap > 0 ? `url(#${id}gap)` : undefined}>
+						{draw(true)}
+						{run(true)}
+					</g>
+					{draw(false)}
+					{run(false)}
+				</g>
 			</g>
 		</svg>
 	);
@@ -419,11 +616,28 @@ const MainThread: React.FC<{ cam: Cam; W: number; H: number; b: number; c: Palet
 // ---------------------------------------------------------------------------------------------
 // The drum machine, and it folded into a component.
 
-const Drum: React.FC<{ b: number; u: number; done?: boolean }> = ({ b, u, done = false }) => {
+/** Where beat b is in its bar, in sixteenths. The video's bars start on every fourth beat. */
+const inBar = (b: number) => (((b % 4) + 4) % 4) * 4;
+
+/**
+ * How hard the track's kick and snare ring at beat b, 0 to 1 each, while its drums play: from the
+ * snare that brings them in to their last hit, and again from the hit the logo lands on.
+ */
+function drums(b: number): { kick: number; snare: number } {
+	const from = b >= CUE.hit ? CUE.hit : CUE.pickup;
+	if (b < from || (b >= CUE.out && b < CUE.hit)) return { kick: 0, snare: 0 };
+	const [at, since, sixteenth] = [inBar(b), (b - from) * 4 + 0.01, beatSeconds() / 4];
+	return { kick: rowRinging(DRUM_ROWS[0], at, since, sixteenth), snare: rowRinging(DRUM_ROWS[1], at, since, sixteenth) };
+}
+
+/** The drum machine at beat b, playing from beat `from`: on the snare that brings the drums in, unless it's told another. */
+const Drum: React.FC<{ b: number; u: number; done?: boolean; from?: number }> = ({ b, u, done = false, from = CUE.pickup }) => {
 	const at = done ? 99 : b;
 	const c = at >= 16 ? colors.light : colors.dark;
-	const step = b >= CUE.play ? ((b - CUE.play) * 4) % 16 : -1;
-	return <DrumMachine u={u} c={c} bpm={Math.round(TRACK.bpm)} step={step} round={at >= 17 ? 2 : 1} dots={at >= 17} tint={at >= 18 ? 'pink' : undefined} />;
+	const playing = b >= from;
+	return (
+		<DrumMachine u={u} c={c} bpm={Math.round(TRACK.bpm)} at={playing ? inBar(b) : -1} since={(b - from) * 4 + 0.01} sixteenth={beatSeconds() / 4} round={at >= 17 ? 2 : 1} dots={at >= 17} tint={at >= 18 ? 'pink' : undefined} />
+	);
 };
 
 const PILL = { w: 300, h: 64 };
@@ -500,7 +714,7 @@ const Phone: React.FC<{ b: number; t: number; c: Palette }> = ({ b, t, c }) => {
 			{since >= 0.3 ? (
 				<div style={{ position: 'absolute', left: (PHONE.w - 6 - dw) / 2, top: PHONE_DRUM_Y - 20 }}>
 					<Fold k={1 - snap((since - 0.35) / 0.5)} w={dw} h={dh}>
-						<Drum b={b} u={dw / DRUM_W} done />
+						<Drum b={b} u={dw / DRUM_W} done from={PHONE.at + 0.5} />
 					</Fold>
 				</div>
 			) : null}
@@ -563,7 +777,21 @@ const StationBlock: React.FC<{ st: Placed; b: number; t: number; c: Palette }> =
 	const mood: Mood = b < from ? 'thinking' : progress < 1 ? 'writing' : 'idle';
 	const asks = drum ? DRUM_ASKS : [{ at: st.at - 0.45, text: st.ask }];
 	const ask = [...asks].reverse().find((a) => b >= a.at);
-	const here = drum ? (b >= CUE.world ? 1 : 0) : span(b, st.at - 0.55, st.at - 0.2);
+	// The one typed in the composer comes up from it. The rest pop in where they are.
+	const sent = ask === DRUM_ASKS[0];
+	const come = !ask ? 0 : sent ? 1 - (1 - clamp((b - ask.at) / 0.4)) ** 3 : snap((b - ask.at) / 0.55);
+	const here = drum ? 1 - (1 - clamp((b - CUE.answer) / 0.3)) ** 3 : span(b, st.at - 0.55, st.at - 0.2);
+	// Biscuit's row is the app's at first: its plain thread hung left of the column, its name, and
+	// "Thinking…" under them. On CUE.tie the thread ties itself into Biscuit's shape and the name
+	// grows beside it, which is how every answer along the thread has them.
+	const tying = drum ? clamp((b - CUE.tie) / 0.5) : 1;
+	// The name makes room first, then the shape draws itself where the thread was.
+	const tie = 1 - (1 - tying) ** 3.5;
+	const drawn = ease((tying - 0.22) / 0.78);
+	const glyph = agent.shape ? st.icon : st.icon * 0.46;
+	const [whoMid, iconMid] = [-(ROWS.afterWho + ROWS.who / 2) * K, -10 - st.icon / 2];
+	const mid = whoMid + (iconMid - whoMid) * tie;
+	const thinking = drum ? clamp((b - CUE.answer - 0.1) * 5) * (1 - span(b, CUE.tie - 0.1, CUE.tie + 0.15)) : 0;
 	// Each agent's thread twangs on the beat while the drums play.
 	const pluck = b >= CUE.play && b < CUE.silence ? st.icon * 0.2 * Math.exp(-frac(b) * 5) * Math.sin(frac(b) * 21) : 0;
 	const fold = drum ? span(b, 19.12, 19.5) : 0;
@@ -571,16 +799,28 @@ const StationBlock: React.FC<{ st: Placed; b: number; t: number; c: Palette }> =
 	const bounce = !drum ? 1 : b >= 19.5 ? 1 + 0.14 * Math.exp(-(b - 19.5) * 9) : b >= CUE.restyle && b < CUE.save ? 1 + 0.045 * Math.exp(-frac(b) * 8) : 1;
 	return (
 		<div style={wrap}>
-			<div style={{ position: 'absolute', right: 0, top: -st.head, height: 70, display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end' }}>
+			{/* The ask: at the view's right side, or from past the agent's thread on when it's wider than that. */}
+			<div style={{ position: 'absolute', left: st.icon + ASK_FROM, minWidth: st.w - st.icon - ASK_FROM, top: -(drum ? ASK_OVER : st.icon + 22) - 90, height: 90, display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end' }}>
 				{ask ? (
-					<div key={ask.text} style={{ transform: `scale(${0.5 + 0.5 * snap((b - ask.at) / 0.55)})`, transformOrigin: '100% 100%', opacity: clamp((b - ask.at) * 6), flexShrink: 0 }}>
-						<PersonBubble text={ask.text} agent={col} c={c} u={1.6} style={{ whiteSpace: 'nowrap', maxWidth: 'none' }} />
+					<div key={ask.text} style={{ transform: sent ? `translateY(${(1 - come) * 120}px) scale(${0.94 + 0.06 * come})` : `scale(${0.5 + 0.5 * come})`, transformOrigin: '100% 100%', opacity: clamp((b - ask.at) * 6), flexShrink: 0 }}>
+						<PersonBubble text={ask.text} agent={col} c={c} u={K} />
 					</div>
 				) : null}
 			</div>
-			<div style={{ position: 'absolute', left: 0, top: -10 - st.icon, height: st.icon, display: 'flex', alignItems: 'center', gap: st.icon * 0.3, fontFamily: ui, fontSize: st.icon * 0.56, fontWeight: 500, color: c.ink2, opacity: here }}>
-				<Thread w={st.icon} h={agent.shape ? st.icon : st.icon * 0.46} color={col} t={t} shape={agent.shape} stroke={st.icon / 13} mood={mood} pluck={pluck} />
-				<span>{agent.name}</span>
+			<div style={{ position: 'absolute', left: 0, top: 0, fontFamily: ui, opacity: clamp(here * 3), transform: drum ? `translateY(${(1 - here) * 10}px)` : undefined }}>
+				{tying < 0.3 ? (
+					<Thread w={ROWS.thread * K} h={10 * K} color={col} t={t} stroke={1.6 * K} mood="thinking" style={{ position: 'absolute', left: -ROWS.hang * K + ((st.icon - ROWS.thread * K) / 2 + ROWS.hang * K) * (tying / 0.3), top: mid - 5 * K, opacity: 1 - tying / 0.3 }} />
+				) : null}
+				{tying > 0.22 ? (
+					<Thread w={st.icon} h={glyph} color={col} t={t} shape={agent.shape} stroke={st.line} mood={mood} pluck={pluck} drawn={tying < 1 ? drawn : undefined} style={{ position: 'absolute', left: 0, top: iconMid - glyph / 2, opacity: clamp((tying - 0.22) * 8) }} />
+				) : null}
+				<span style={{ position: 'absolute', left: st.icon * 1.3 * tie, top: mid, transform: 'translateY(-50%)', fontSize: size.small * K + (st.icon * 0.56 - size.small * K) * tie, lineHeight: 1.2, fontWeight: 500, color: mixHex(c.ink, c.ink2, tie), whiteSpace: 'nowrap' }}>{agent.name}</span>
+				{thinking > 0 ? (
+					<div style={{ position: 'absolute', left: 0, top: 0, height: ROWS.step * K, display: 'flex', alignItems: 'center', gap: 8 * K, fontSize: size.small * K, color: c.ink2, whiteSpace: 'nowrap', opacity: thinking }}>
+						<Icon d={ICONS.brain} size={12 * K} color={c.ink3} />
+						Thinking…
+					</div>
+				) : null}
 			</div>
 			{b >= from && !(drum && b >= PILL_OFF) ? (
 				<div style={{ transform: `scale(${bounce})`, transformOrigin: '50% 50%' }}>
@@ -589,7 +829,7 @@ const StationBlock: React.FC<{ st: Placed; b: number; t: number; c: Palette }> =
 							<Drum b={b} u={1.3} />
 						</Fold>
 					) : (
-						<Weave w={st.w} h={st.h} progress={progress} color={col} warp={c.ink3} pitch={st.h / rows} band={band} from={[2, -10 - st.icon / 2]} radius={16}>
+						<Weave w={st.w} h={st.h} progress={progress} enter={clamp((b - from) / (st.weave < 0.4 ? 0.08 : 0.3))} color={col} warp={c.ink3} pitch={st.h / rows} band={band} from={st.out} thread={st.line} radius={16}>
 							{drum ? <Drum b={b} u={1.3} /> : viewOf(st, b, t, c)}
 						</Weave>
 					)}
@@ -600,33 +840,75 @@ const StationBlock: React.FC<{ st: Placed; b: number; t: number; c: Palette }> =
 };
 
 // ---------------------------------------------------------------------------------------------
-// The first bars: one thread draws in, ties loom's knot, and comes loose into Biscuit's star.
+// Where it starts: Biscuit's chat in loom's window.
 
-const Opening: React.FC<{ b: number; c: Palette; cam: Cam; W: number; H: number }> = ({ b, c, cam, W, H }) => {
-	if (b > CUE.world + 0.3) return null;
-	const mid: [number, number] = [W / 2, H / 2];
-	const len = Math.min(W * 0.5, 900);
-	const drawn = span(b, CUE.draw, CUE.draw + 1.6);
-	const straight = line([mid[0] - len / 2, mid[1]], [mid[0] - len / 2 + len * Math.max(drawn, 0.001), mid[1]]);
-	// It comes a little nearer all the while, so nothing ever stands still.
-	const knot = knotPts(mid[0], mid[1] - 20, Math.min(W, H) * 0.42 * (1 + 0.07 * clamp(b / CUE.star)));
-	const [ix, iy] = iconOf(DRUM);
-	const [sx, sy] = toFrame(cam, ix, iy, W, H);
-	const star = shapePts('star', sx, sy, (DRUM.icon / 2 - DRUM.icon / 9) * cam.z);
-	const tie = span(b, CUE.tie, CUE.tie + 1);
-	const loose = span(b, CUE.star, CUE.star + 1);
-	let p: Pts = loose > 0 ? between(knot, star, loose) : tie > 0 ? between(straight, knot, tie) : straight;
-	// A twang once it's tied.
-	const since = b - (CUE.tie + 1);
-	if (since > 0 && loose === 0) {
-		const amp = 12 * Math.exp(-since * 4) * Math.sin(since * 30);
-		p = p.map(([x, y], i) => [x, y + amp * Math.sin((i / p.length) * Math.PI)]);
-	}
-	const weight = 13 + ((DRUM.icon / 13) * cam.z - 13) * loose;
+/** Biscuit's chat as it was, in the chat's column over the ask, each row where the app puts it. It goes as the window does. */
+const History: React.FC<{ b: number; t: number; c: Palette; W: number; H: number }> = ({ b, t, c, W, H }) => {
+	const left = 1 - span(b, CUE.open, CUE.open + 0.6);
+	if (left <= 0) return null;
+	const d = DRUM;
+	const agent = AGENTS[d.agent];
+	const col = c.thread[agent.color];
+	const win = windowOn(W, H);
 	return (
-		<svg width={W} height={H} style={{ position: 'absolute', inset: 0, opacity: 1 - span(b, CUE.world, CUE.world + 0.3) }}>
-			<path d={toPath(p)} stroke={mixHex(c.ink, c.thread.apricot, loose)} strokeWidth={weight} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-		</svg>
+		<div style={{ position: 'absolute', left: d.x, width: d.w, top: win.top, opacity: left }}>
+			{win.history.rows.map(({ row, y, who }, i) =>
+				'time' in row ? (
+					<div key={i} style={{ position: 'absolute', left: 0, right: 0, top: y * K }}>
+						<TimeLine text={row.time} c={c} u={K} />
+					</div>
+				) : 'you' in row ? (
+					<div key={i} style={{ position: 'absolute', right: 0, top: y * K }}>
+						<PersonBubble text={row.you} agent={col} c={c} u={K} />
+					</div>
+				) : (
+					<div key={i} style={{ position: 'absolute', left: 0, top: y * K }}>
+						{row.named ? (
+							<div style={{ position: 'absolute', left: 0, top: (who - y) * K }}>
+								<Who name={agent.name} c={c} u={K} />
+							</div>
+						) : null}
+						<ReplyThread y={row.named ? who - y + ROWS.who / 2 : ROWS.bubble() / 2} color={col} t={t} u={K} />
+						<Said lines={row.said} c={c} u={K} />
+					</div>
+				),
+			)}
+		</div>
+	);
+};
+
+/** Letters typed a beat. */
+const TYPING = 7;
+
+/**
+ * loom's window round the chat: the sidebar, the title bar and the composer, over the world and
+ * still while the chat scrolls under them. The message is typed in the composer and sent on
+ * CUE.send. On CUE.open it comes nearer with the camera and its pieces leave, each its own way.
+ */
+const Chrome: React.FC<{ b: number; t: number; c: Palette; cam: Cam; W: number; H: number }> = ({ b, t, c, cam, W, H }) => {
+	const away = span(b, CUE.open, CUE.open + 0.85);
+	if (away >= 1) return null;
+	const win = windowOn(W, H);
+	const text = DRUM_ASKS[0].text;
+	// A letter at a time, each a little early or late, as fingers are.
+	let typed = 0;
+	if (b < CUE.send) for (let i = 0; i < text.length; i++) if (b >= CUE.type + (i + 0.6 * (hash(i, 3) - 0.5)) / TYPING) typed++;
+	const typing = b >= CUE.type - 0.2 && b < CUE.send;
+	const mood: Mood = b < CUE.answer ? 'idle' : b < CUE.weave ? 'thinking' : 'writing';
+	const chat = W - win.side;
+	const Side = win.tall ? Rail : Sidebar;
+	return (
+		<AbsoluteFill style={{ transform: `scale(${Math.max(1, cam.z / win.z)})` }}>
+			<div style={{ position: 'absolute', left: win.side, top: 0, transform: `translateY(${-away * (win.bar + 40)}px)` }}>
+				<Titlebar u={win.u} c={c} t={t} w={chat} agent={IN_WINDOW[0]} mood={mood} brain={BRAIN} mode={MODE} />
+			</div>
+			<div style={{ position: 'absolute', left: win.side, bottom: 0, width: chat, height: win.foot, boxSizing: 'border-box', paddingBottom: COMPOSER.under * win.u, display: 'flex', justifyContent: 'center', alignItems: 'flex-end', background: c.bg, transform: `translateY(${away * (win.foot + 60)}px)` }}>
+				<Composer u={win.u} c={c} w={Math.min(740 * win.u, chat - 2 * CHAT_SIDE * win.u)} typed={text.slice(0, typed)} caret={typing || frac(t * 1.1) < 0.55} agent={IN_WINDOW[0].name} main={b >= CUE.send ? 'stop' : typed > 0 ? 'send' : 'live'} press={b >= CUE.send ? Math.exp(-(b - CUE.send) * 9) : 0} />
+			</div>
+			<div style={{ position: 'absolute', left: 0, top: 0, transform: `translateX(${-away * (win.side + 60)}px)` }}>
+				<Side u={win.u} c={c} t={t} h={H} agents={IN_WINDOW} open={IN_WINDOW[0].name} mood={mood} />
+			</div>
+		</AbsoluteFill>
 	);
 };
 
@@ -693,32 +975,29 @@ const Scene: React.FC<{ vertical: boolean; blur: boolean }> = ({ vertical, blur 
 	const [W, H] = vertical ? [1080, 1920] : [1920, 1080];
 	const stops = useMemo(() => stopsFor(W, H), [W, H]);
 	const cam = cameraAt(stops, b);
-	const world = span(b, CUE.star + 0.2, CUE.world);
 	const pill = pillAt(b);
-	// After the hit the logo keeps time with the music: a small bounce on every beat.
-	const bounce = b >= CUE.hit && b < CUE.end - 0.5 ? 1 + 0.016 * Math.exp(-frac(b) * 6) : 1;
+	// After the hit the logo keeps time with the music: a small bounce on each kick, and more on each snare.
+	const beat = b >= CUE.hit && b < CUE.end - 0.5 ? drums(b) : { kick: 0, snare: 0 };
+	const bounce = 1 + 0.011 * beat.kick + 0.018 * beat.snare;
 	return (
 		<AbsoluteFill style={{ background: c.bg, overflow: 'hidden' }}>
 			<AbsoluteFill style={{ transform: bounce === 1 ? undefined : `scale(${bounce})` }}>
-				{world > 0 ? (
-					<AbsoluteFill style={{ opacity: world }}>
-						<Flight stops={stops} b={b} cam={cam} W={W} H={H} blur={blur}>
-							<Ground cam={cam} W={W} H={H} b={b} c={c} />
-							<MainThread cam={cam} W={W} H={H} b={b} c={c} />
-							{b < CUE.hit + 0.1 ? (
-								<div style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, transformOrigin: '0 0', transform: `translate(${W / 2}px, ${H / 2}px) rotate(${cam.r}deg) scale(${cam.z}) translate(${-cam.x}px, ${-cam.y}px)` }}>
-									{PLACED.map((st) => (b >= st.at - 0.75 && inView(cam, st.cx, st.cy, W, H, 700) ? <StationBlock key={st.id} st={st} b={b} t={t} c={c} /> : null))}
-									{pill && inView(cam, pill.x, pill.y, W, H, 300) ? (
-										<div style={{ ...pillBox, position: 'absolute', left: pill.x - PILL.w / 2, top: pill.y - PILL.h / 2, width: PILL.w, height: PILL.h, borderRadius: 32, opacity: pill.shown }}>
-											<PillLabel />
-										</div>
-									) : null}
+				<Flight stops={stops} b={b} cam={cam} W={W} H={H} blur={blur}>
+					<Ground cam={cam} W={W} H={H} b={b} c={c} />
+					<MainThread cam={cam} W={W} H={H} b={b} c={c} />
+					{b < CUE.hit + 0.1 ? (
+						<div style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, transformOrigin: '0 0', transform: `translate(${W / 2}px, ${H / 2}px) rotate(${cam.r}deg) scale(${cam.z}) translate(${-cam.x}px, ${-cam.y}px)` }}>
+							<History b={b} t={t} c={c} W={W} H={H} />
+							{PLACED.map((st) => (b >= (st === DRUM ? CUE.send : st.at - 0.75) && inView(cam, st.cx, st.cy, W, H, 700) ? <StationBlock key={st.id} st={st} b={b} t={t} c={c} /> : null))}
+							{pill && inView(cam, pill.x, pill.y, W, H, 300) ? (
+								<div style={{ ...pillBox, position: 'absolute', left: pill.x - PILL.w / 2, top: pill.y - PILL.h / 2, width: PILL.w, height: PILL.h, borderRadius: 32, opacity: pill.shown }}>
+									<PillLabel />
 								</div>
 							) : null}
-						</Flight>
-					</AbsoluteFill>
-				) : null}
-				<Opening b={b} c={c} cam={cam} W={W} H={H} />
+						</div>
+					) : null}
+				</Flight>
+				<Chrome b={b} t={t} c={c} cam={cam} W={W} H={H} />
 				<EndCard b={b} c={c} W={W} H={H} />
 			</AbsoluteFill>
 		</AbsoluteFill>

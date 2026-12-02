@@ -19,6 +19,11 @@ None.
 
 - **Geist** and **Geist Mono**, by Vercel, under the [SIL Open Font License 1.1](https://github.com/vercel/geist-font/blob/main/LICENSE.TXT), loaded from Google Fonts by `@remotion/google-fonts`.
 
+## Icons
+
+- **Lucide**, the window's icons as the desktop app has them, under the [ISC licence](https://lucide.dev/license). Their paths are in `src/ui/Window.tsx`.
+- **The brain's icon** in the title bar's chip is Claude's mark, from the [ACP Registry](https://agentclientprotocol.com/registry) (`claude-acp`), which is where the app gets it. It's Anthropic's, shown here as the app shows it, to say which brain the agent runs on. **The file** isn't in this repository: `calx scripts/brain.calx` fetches it.
+
 ## Tools
 
 - **Remotion**, under the [Remotion License](https://www.remotion.dev/docs/license/pricing): free for individuals and companies of up to 3 people, which aaen studios is. A bigger company would need a company licence to render it.
