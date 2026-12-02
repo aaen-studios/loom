@@ -382,13 +382,37 @@ fn boxes(sigma: f32) -> [usize; 3] {
 /// One box blur of radius `r` along rows (or, with `down`, columns) of an RGBA buffer
 /// `w` × `h`, from `src` into `dst`, what's past its edges clear.
 fn box_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, down: bool) {
-    let (lines, len, step, stride) = if down {
-        (w, h, w * 4, 4)
-    } else {
-        (h, w, 4, w * 4)
-    };
     let n = (2 * r + 1) as u32;
     let half = n / 2;
+    if down {
+        // Every column at once, a row at a time, so memory is read in order.
+        let row = w * 4;
+        let line = |i: usize| &src[i * row..(i + 1) * row];
+        let mut sum = vec![0u32; row];
+        for i in 0..=r.min(h.saturating_sub(1)) {
+            sum.iter_mut()
+                .zip(line(i))
+                .for_each(|(s, v)| *s += *v as u32);
+        }
+        for i in 0..h {
+            dst[i * row..(i + 1) * row]
+                .iter_mut()
+                .zip(&sum)
+                .for_each(|(d, s)| *d = ((s + half) / n) as u8);
+            if i + r + 1 < h {
+                sum.iter_mut()
+                    .zip(line(i + r + 1))
+                    .for_each(|(s, v)| *s += *v as u32);
+            }
+            if i >= r {
+                sum.iter_mut()
+                    .zip(line(i - r))
+                    .for_each(|(s, v)| *s -= *v as u32);
+            }
+        }
+        return;
+    }
+    let (lines, len, step, stride) = (h, w, 4, w * 4);
     for line in 0..lines {
         let base = line * stride;
         let mut sum = [0u32; 4];

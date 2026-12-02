@@ -1156,7 +1156,6 @@ fn draws_icons() {
     assert(not has_icon(String("not-an-icon")))
 }
 
-
 @test
 fn draws_batches_pixels_and_effects() {
     let cmds = parse_json(String(##"
