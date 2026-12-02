@@ -585,10 +585,14 @@ pub struct Live {
     pub session: u32    // the session its last event came from, which a press's copy and open go to
     pub scheme: String    // the theme that session draws it in, light or dark, from its last event
     pub log: List<String>
+    // A saved app's (server/apps.calx), one Worker wherever it's open: its id,
+    // and `message`, `id`, `agent` and `conversation` say the reply its last
+    // event came from, or the one it was saved in. "" for a view in one message.
+    pub app: String
 }
 
 pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
-    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), session: 0, scheme: String(), log: List<String>() }
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), session: 0, scheme: String(), log: List<String>(), app: String() }
 }
 
 // What a session watching a view was sent last, by frame or by view.changed:
