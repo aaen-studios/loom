@@ -37,6 +37,7 @@ import server.gates
 import server.icons
 import server.mcpclient.{Server}
 import server.mcpclient
+import server.reach
 import server.t3
 
 const CALL_WAIT: u32 = 3600000    // message_agent waits on a whole reply
@@ -289,6 +290,7 @@ impl Task for Starter {
         let n = self.at
         var back = self.back
         let name = str_at(self.spec.copy(), "name") ?? String()
+        let address = str_at(self.spec.copy(), "url") ?? String()
         let done = match mcpclient.start(self.spec) {
             ok(s) => {
                 var server = s
@@ -298,7 +300,7 @@ impl Task for Starter {
                     err(e) => Started { at: n, name: name.copy(), server: some(server), tools: List<Json>(), trouble: "{name}: {e}" },
                 }
             },
-            err(e) => Started { at: n, name: name.copy(), server: none, tools: List<Json>(), trouble: "{name} didn't start: {e}" },
+            err(e) => Started { at: n, name: name.copy(), server: none, tools: List<Json>(), trouble: "{name} didn't start: {why_not_started(address, "{e}")}" },
         }
         back.send(done)
     }
@@ -381,7 +383,11 @@ impl Code {
     // Starts the servers `specs` give, and takes in their tools. They start side
     // by side, each on a thread of its own, and are taken in the order given.
     fn take_in(self: mut Code, link: Link, specs: List<Json>) {
-        for spec in specs.copy() { self.tried.push("{spec}") }
+        for spec in specs.copy() {
+            self.tried.push("{spec}")
+            // Tried again: what it said when it didn't start before is said again only if it still doesn't.
+            self.clear_trouble(str_at(spec, "name") ?? String())
+        }
         var back = Receiver<Started>()
         var n: usize = 0
         for spec in specs {
@@ -464,11 +470,12 @@ impl Code {
     // person is shown Sign in, and the server waits for them.
     fn signed_start(self: mut Code, link: Link, name: String, spec: Json) -> (Server, List<Json>)? {
         if let header = renewed(link, name.copy()) {
+            let address = str_at(spec.copy(), "url") ?? String()
             match start_listed(with_auth(spec, header)) {
                 ok(got) => return some(got),
                 err(e) => {
                     if not mcpclient.asks_sign_in("{e}") {
-                        self.trouble.push("{name} didn't start: {e}")
+                        self.trouble.push("{name} didn't start: {why_not_started(address, "{e}")}")
                         return none
                     }
                 },
@@ -483,30 +490,73 @@ impl Code {
         if not self.signing.contains(name.copy()) { self.signing.push(name.copy()) }
     }
 
-    // Servers that waited for a sign-in, started once the person has.
+    // Servers that waited for a sign-in, started once the person has. One that
+    // still doesn't start says why, as one that didn't start at all does, and
+    // is tried again once it's given otherwise or the instance has reached it
+    // since (`reached`), rather than waiting for a sign-in it has.
     fn signed_since(self: mut Code, link: Link, given: Json) {
         let renamed = at(given.copy(), "renamed")
         let Json.Array(specs) = at(given, "servers") else return
         for spec in specs {
             let name = self.known_as(str_at(spec.copy(), "name") ?? String(), renamed.copy())
             if not self.signing.contains(name.copy()) or auth_of(spec.copy()).len() == 0 { continue }
-            if let ok(got) = start_listed(spec.copy()) {
-                let (server, listed) = got
-                var kept = List<Tool>()
-                for t in self.tools {
-                    if t.server != name { kept.push(t.copy()) }
-                }
-                self.tools = kept
-                self.tools.extend(codemode.tools_of(name.copy(), listed))
-                self.note_icons(link, name.copy(), server.info.copy())
-                self.servers.insert(name.copy(), server)
-                var left = List<String>()
-                for w in self.signing {
-                    if w != name { left.push(w.copy()) }
-                }
-                self.signing = left
+            match start_listed(spec.copy()) {
+                ok(got) => {
+                    let (server, listed) = got
+                    var kept = List<Tool>()
+                    for t in self.tools {
+                        if t.server != name { kept.push(t.copy()) }
+                    }
+                    self.tools = kept
+                    self.tools.extend(codemode.tools_of(name.copy(), listed))
+                    self.note_icons(link, name.copy(), server.info.copy())
+                    self.servers.insert(name.copy(), server)
+                    self.clear_trouble(name.copy())
+                    self.stop_waiting(name.copy())
+                },
+                err(e) => {
+                    let why = "{e}"
+                    // A sign-in it turns away still waits for the person.
+                    if mcpclient.asks_sign_in(why.copy()) { continue }
+                    self.stop_waiting(name.copy())
+                    self.tried.push("{spec}")
+                    self.clear_trouble(name.copy())
+                    self.trouble.push("{name} didn't start: {why_not_started(str_at(spec.copy(), "url") ?? String(), why)}")
+                },
             }
         }
+    }
+
+    fn stop_waiting(self: mut Code, name: String) {
+        var left = List<String>()
+        for w in self.signing {
+            if w != name { left.push(w.copy()) }
+        }
+        self.signing = left
+    }
+
+    // What this session says of the server `name` not starting goes: it's
+    // tried again, or it started.
+    fn clear_trouble(self: mut Code, name: String) {
+        var kept = List<String>()
+        for line in self.trouble {
+            if codemode.trouble_server(line.copy()) != name { kept.push(line.copy()) }
+        }
+        self.trouble = kept
+    }
+
+    // Why a call to `path`, which isn't one of this session's tools, can't go:
+    // its server waits for the person to sign in, or didn't start, and why.
+    // None for a server this session doesn't have.
+    fn held(self, path: String) -> String? {
+        if let name = codemode.server_of_path(path.copy(), self.signing.copy()) { return some(sign_in_text(name)) }
+        var stopped = List<String>()
+        for line in self.trouble { stopped.push(codemode.trouble_server(line.copy())) }
+        let name = codemode.server_of_path(path, stopped) else return none
+        for line in self.trouble {
+            if codemode.trouble_server(line.copy()) == name { return some(line.copy()) }
+        }
+        return none
     }
 
     // The servers this session has that the instance no longer gives the
@@ -545,6 +595,14 @@ impl Code {
         }
         self.signing = waiting
         for w in removed { self.drop_tools(w) }
+        // And what one that didn't start said goes with it, once it's no longer the agent's.
+        var kept = List<String>()
+        for line in self.trouble {
+            let name = codemode.trouble_server(line.copy())
+            let a_server = line.starts_with("{name} didn't start: ") or line.starts_with("{name}: ")
+            if not a_server or now.contains(name) { kept.push(line.copy()) }
+        }
+        self.trouble = kept
     }
 
     // In Code Mode: loom's own tools, once they're a minute old, are asked for
@@ -699,15 +757,7 @@ impl Code {
         var out = List<String>()
         for path in codemode.calls_in(code) {
             if codemode.find(self.tools.copy(), path.copy()) != none { continue }
-            var waits = false
-            for name in self.signing {
-                if path.starts_with("{codemode.space_of(name.copy())}.") { waits = true }
-            }
-            for line in self.trouble {
-                let name = line.split(" ")[0].split(":")[0].copy()
-                if name.len() > 0 and path.starts_with("{codemode.space_of(name.copy())}.") { waits = true }
-            }
-            if not waits { out.push(codemode.missing(self.tools.copy(), path)) }
+            if self.held(path.copy()) == none { out.push(codemode.missing(self.tools.copy(), path)) }
         }
         return out
     }
@@ -935,7 +985,9 @@ impl Code {
 
     // A script's call to the tool at `path`: its value, or why it failed.
     fn call(self: mut Code, link: Link, path: String, args: Json) -> Json ! Error {
-        let t = codemode.find(self.tools.copy(), path.copy()) else { fail "{codemode.missing(self.tools.copy(), path)}" }
+        // A server that waits for a sign-in, or didn't start, says so, rather
+        // than that it isn't one of the agent's.
+        let t = codemode.find(self.tools.copy(), path.copy()) else { fail "{self.held(path.copy()) ?? codemode.missing(self.tools.copy(), path)}" }
         if self.signing.contains(t.server.copy()) { fail "{sign_in_text(t.server.copy())}" }
         // Arguments it doesn't take, or that its schema refuses, go no further.
         let wrong = codemode.check_args(t.copy(), args.copy())
@@ -1047,6 +1099,13 @@ fn sign_in_text(name: String) -> String {
 // What an agent is told of a call its person's sign-in doesn't reach far enough for.
 fn step_up_text(name: String) -> String {
     return "{name} needs your person to sign in again to let you do that. Loom has shown them Sign in in the chat: don't sign in yourself, in your browser or any other way. Try it again once they have."
+}
+
+// Why a server at `address` ("" for a program) didn't start: in plain words
+// when loom got no answer from it at all (server/reach.calx), else `error`.
+fn why_not_started(address: String, error: String) -> String {
+    if address.len() == 0 { return error.copy() }
+    return reach.unreached(address, error.copy(), reach.in_docker()) ?? error.copy()
 }
 
 // The Authorization header a server's spec gives, or "".

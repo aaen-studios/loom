@@ -41,6 +41,8 @@ docker logs loom   # the setup code
 
 Put a proxy with TLS in front of it.
 
+An MCP server you sign in to, such as T3 Code on the same host, must be reached by loom from inside the container at the same address your browser uses, such as its Tailscale HTTPS one. A service that listens only on the host's localhost, or a host firewall that keeps the Docker network from the host's tailnet IP, stops that.
+
 **Your other devices.** **Add a device**, on a device signed in, shows a QR code for a phone and a code to paste on a computer, and the new device joins once you say yes there. A phone reaches your computer over Noise, end to end, on your Wi-Fi or over Tailscale. Push notifications go through an opt-in relay and are sealed end to end. The iPhone app isn't released yet.
 
 **The server on a Mac.** `loom-macos` in each release is the `loom` server for macOS.

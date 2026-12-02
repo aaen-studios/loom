@@ -23,7 +23,7 @@ import std.bytes
 import std.crypto.{random_bytes}
 import std.fs
 import std.hash.{sha256}
-import std.http.{Header, get, post}
+import std.http.{Header, Request, Response, get, post}
 import std.json.{Json, parse}
 import std.thread.{Task}
 import std.time.{Timestamp}
@@ -31,6 +31,7 @@ import std.url
 import std.url.{Url}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
 import server.mcpclient
+import server.reach
 
 const WAIT: u32 = 30000
 const MOST: usize = 1048576
@@ -150,12 +151,23 @@ fn reachable(address: String, https_only: bool) ! Error {
     fail "{address} isn't an https:// address"
 }
 
+// A request's answer, or why loom got none from `address`, in plain words
+// where it's that loom can't reach it from where it runs (server/reach.calx).
+fn answer_from(req: mut Request, address: String) -> Response ! Error {
+    return match req.wait() {
+        ok(r) => r,
+        err(e) => {
+            fail "{reach.unreached(address, "{e}", reach.in_docker()) ?? "{e}"}"
+        },
+    }
+}
+
 // A JSON object at `address`, or none when there's none there. Only not
 // reaching it at all is an error.
 fn object_at(address: String, https_only: bool) -> Json? ! Error {
     try reachable(address.copy(), https_only)
-    var req = get(address, [Header { name: String("Accept"), value: String("application/json") }], WAIT, MOST)
-    let r = try req.wait()
+    var req = get(address.copy(), [Header { name: String("Accept"), value: String("application/json") }], WAIT, MOST)
+    let r = try answer_from(mut req, address)
     if r.status != 200 { return none }
     let found = match parse(String.from_utf8(r.body) ?? String()) {
         ok(j) => j,
@@ -172,8 +184,8 @@ fn probe(address: String, https_only: bool) -> (u32, String) ! Error {
     try reachable(address.copy(), https_only)
     let m = Obj.new().s("jsonrpc", String("2.0")).i("id", 1).s("method", String("server/discover")).j("params", mcpclient.with_meta(Obj.new().done())).done()
     let headers: List<Header> = [Header { name: String("Content-Type"), value: String("application/json") }, Header { name: String("Accept"), value: String("application/json, text/event-stream") }, Header { name: String("MCP-Protocol-Version"), value: String(mcpclient.MODERN) }, Header { name: String("Mcp-Method"), value: String("server/discover") }]
-    var req = post(address, headers, "{m}".to_bytes(), WAIT, MOST)
-    let r = try req.wait()
+    var req = post(address.copy(), headers, "{m}".to_bytes(), WAIT, MOST)
+    let r = try answer_from(mut req, address)
     return (r.status, r.header(String("WWW-Authenticate")) ?? String())
 }
 
@@ -185,6 +197,18 @@ fn strings(list: Json) -> List<String> {
         }
     }
     return out
+}
+
+// Whether the authorization server `issuer`, which the server at `address`
+// named as its own (at the same origin), says in its metadata it's another,
+// `theirs`, at another origin: one reached by two names, such as a T3 Code
+// set up with its Tailscale address and reached by loom at its Docker
+// network's. One at another origin than the server is a hosted service's own,
+// which isn't checked.
+fn issuer_elsewhere(address: String, issuer: String, theirs: String) -> bool {
+    if theirs.len() == 0 { return false }
+    let here = reach.origin_of(address)
+    return here.len() > 0 and reach.origin_of(issuer.copy()) == here and reach.origin_of(theirs) != here
 }
 
 // The resource a server's metadata names for `address`: the same address,
@@ -225,7 +249,12 @@ pub fn discover(address: String, https_only: bool) -> Json ! Error {
     if let s = said.find(String("scope")) { scope = s.copy() }
     if meta != Json.Null {
         let named = str_at(meta.copy(), "resource") ?? String()
-        if not resource_for(address.copy(), named.copy()) { fail "Its metadata is for {named}, not for {address}." }
+        // One that builds its addresses from how it's reached, as T3 Code does,
+        // names the one it was set up with: loom and the browser must use that.
+        if not resource_for(address.copy(), named.copy()) {
+            if named.len() == 0 { fail "Its metadata names no resource, so it can't be told apart from another server." }
+            fail "{reach.same_address(address, named, reach.in_docker())}"
+        }
         resource = named
         let servers = strings(at(meta.copy(), "authorization_servers"))
         if servers.len() == 0 { fail "Its metadata names no place to sign in." }
@@ -245,6 +274,11 @@ pub fn discover(address: String, https_only: bool) -> Json ! Error {
         }
     }
     if server == Json.Null { fail "It asks for a sign-in, but {issuer} says nowhere how." }
+    // A server that signs in at its own address but whose sign-in says it's
+    // at another is one reached by two names (RFC 8414 3.3): the browser
+    // would be sent to the other, and its sign-in wouldn't be loom's.
+    let theirs = str_at(server.copy(), "issuer") ?? String()
+    if issuer_elsewhere(address.copy(), issuer.copy(), theirs.copy()) { fail "{reach.same_address(issuer.copy(), theirs, reach.in_docker())}" }
     let authorize = str_at(server.copy(), "authorization_endpoint") ?? String()
     let token = str_at(server.copy(), "token_endpoint") ?? String()
     if authorize.len() == 0 or token.len() == 0 { fail "{issuer} doesn't say where to sign in and get tokens." }
@@ -303,8 +337,8 @@ fn sign_up(grant: Json, redirect: String) -> Json ! Error {
     for k in grant_types(str_at(grant.copy(), "grants") ?? String()) { kinds.push(Json.Str(k.copy())) }
     let body = Obj.new().s("client_name", String("loom")).j("redirect_uris", Json.Array([Json.Str(redirect.copy())])).j("grant_types", Json.Array(kinds)).j("response_types", Json.Array([Json.Str(String("code"))])).s("token_endpoint_auth_method", String("none")).s("application_type", application_type(redirect.copy())).done()
     let headers: List<Header> = [Header { name: String("Content-Type"), value: String("application/json") }, Header { name: String("Accept"), value: String("application/json") }]
-    var req = post(endpoint, headers, "{body}".to_bytes(), WAIT, MOST)
-    let r = try req.wait()
+    var req = post(endpoint.copy(), headers, "{body}".to_bytes(), WAIT, MOST)
+    let r = try answer_from(mut req, endpoint)
     let answer = match parse(String.from_utf8(r.body) ?? String()) {
         ok(j) => j,
         err(_) => Json.Null,
@@ -450,8 +484,8 @@ fn ask_token(grant: Json, pairs: List<(String, String)>) -> (u32, Json) ! Error 
     all.extend(client)
     var headers: List<Header> = [Header { name: String("Content-Type"), value: String("application/x-www-form-urlencoded") }, Header { name: String("Accept"), value: String("application/json") }]
     if basic.len() > 0 { headers.push(Header { name: String("Authorization"), value: "Basic {basic}" }) }
-    var req = post(endpoint, headers, url.form_encode(all).to_bytes(), WAIT, MOST)
-    let r = try req.wait()
+    var req = post(endpoint.copy(), headers, url.form_encode(all).to_bytes(), WAIT, MOST)
+    let r = try answer_from(mut req, endpoint)
     let answer = match parse(String.from_utf8(r.body) ?? String()) {
         ok(j) => j,
         err(_) => Json.Null,
@@ -664,6 +698,17 @@ fn matches_a_resource() {
     assert(resource_for(String("https://acta.example/api/mcp"), String("https://acta.example")))
     assert(not resource_for(String("https://acta.example/api/mcp"), String("https://other.example")))
     assert(not resource_for(String("https://acta.example.evil/x"), String("https://acta.example")))
+}
+
+@test
+fn spots_a_server_reached_by_two_names() {
+    // T3 set up with its Tailscale address, reached at its Docker network's.
+    assert(issuer_elsewhere(String("http://172.19.0.1:3773/mcp"), String("http://172.19.0.1:3773"), String("https://vps.tail1.ts.net")))
+    assert(not issuer_elsewhere(String("https://vps.tail1.ts.net/mcp"), String("https://vps.tail1.ts.net"), String("https://vps.tail1.ts.net/")))
+    assert(not issuer_elsewhere(String("https://vps.tail1.ts.net:443/mcp"), String("https://vps.tail1.ts.net"), String("https://vps.tail1.ts.net")))
+    // A hosted service's own sign-in, elsewhere, isn't checked.
+    assert(not issuer_elsewhere(String("https://mcp.example.com/mcp"), String("https://auth.example.com"), String("https://login.example.com")))
+    assert(not issuer_elsewhere(String("https://mcp.example.com/mcp"), String("https://mcp.example.com"), String()))
 }
 
 @test

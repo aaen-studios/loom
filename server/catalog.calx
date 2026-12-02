@@ -794,6 +794,111 @@ pub fn list(j: Json) -> List<Json> {
     return List<Json>()
 }
 
+// A name as loom compares what an agent typed: its letters and digits,
+// lowercased, so `T3 Code`, `t3-code` and `t3_code` are one.
+fn plain_name(text: String) -> String {
+    var out = String()
+    for r in text.to_lower_root().runes() {
+        if (r >= 'a' and r <= 'z') or (r >= '0' and r <= '9') { out.push(r) }
+    }
+    return out
+}
+
+// The entry an agent named, by its id or by its name, with case, spaces,
+// hyphens and underscores not counting (`t3-code` and `T3 Code` are `t3`), or none.
+pub fn entry_named(given: String) -> Json? {
+    if let e = find(given.trim().copy()) { return some(e) }
+    let want = plain_name(given)
+    if want.len() == 0 { return none }
+    for e in entries() {
+        if plain_name(str_at(e.copy(), "id") ?? String()) == want or plain_name(str_at(e.copy(), "name") ?? String()) == want { return some(e.copy()) }
+    }
+    return none
+}
+
+// Every entry's id, in the catalog's order.
+pub fn entry_ids() -> List<String> {
+    var out = List<String>()
+    for e in entries() { out.push(str_at(e, "id") ?? String()) }
+    return out
+}
+
+// The fields an agent may fill in for `entry`: its own, then those of a
+// server of the person's own where it offers one (Composio's address).
+fn agent_fields(entry: Json) -> List<Json> {
+    var out = list(at(entry.copy(), "fields"))
+    if let mine = own_of(entry) {
+        for f in list(at(mine, "fields")) {
+            var known = false
+            for had in out.copy() {
+                if str_at(had, "name") == str_at(f.copy(), "name") { known = true }
+            }
+            if not known { out.push(f.copy()) }
+        }
+    }
+    return out
+}
+
+// What an agent is told of the fields `entry` takes: each by its key, with
+// what Spools labels it (`address (Address)`).
+pub fn field_keys(entry: Json) -> String {
+    let name = str_at(entry.copy(), "name") ?? String()
+    var keys = List<String>()
+    for f in agent_fields(entry) {
+        let key = str_at(f.copy(), "name") ?? String()
+        let label = str_at(f, "label") ?? String()
+        keys.push(if label.len() > 0 and label != key { "{key} ({label})" } else { key })
+    }
+    if keys.is_empty() { return "{name} takes no fields." }
+    return "{name}'s fields, by key: {keys.join(", ")}."
+}
+
+// `given`, the fields an agent filled in for `entry`, each under its field's
+// key, whether it gave the key or the label, in any case (`Address` is
+// `address`); or why not: a key that's none of the entry's, said with the
+// keys it takes.
+pub fn fields_named(entry: Json, given: Json) -> (Json, String) {
+    if given == Json.Null { return (Json.Null, String()) }
+    let Json.Object(m) = given else return (Json.Null, "fields is an object of what the entry asks for, by key. {field_keys(entry)}")
+    let fields = agent_fields(entry.copy())
+    var out = Obj.new()
+    var stray = List<String>()
+    for (k, v) in m {
+        let want = plain_name(k.copy())
+        var key = String()
+        for f in fields.copy() {
+            let name = str_at(f.copy(), "name") ?? String()
+            if plain_name(name.copy()) == want or plain_name(str_at(f, "label") ?? String()) == want { key = name }
+        }
+        if key.len() == 0 {
+            stray.push(k.copy())
+            continue
+        }
+        out.m.insert(key, v.copy())
+    }
+    if not stray.is_empty() { return (Json.Null, "{str_at(entry.copy(), "name") ?? String()} has no field {stray.join(" or ")}. {field_keys(entry)}") }
+    return (out.done(), String())
+}
+
+// spool_connect's arguments as an agent gave them, with its entry's id and
+// its fields' keys as loom knows them (entry_named, fields_named); or why
+// not, with the ids or keys it can give.
+pub fn agent_args(args: Json) -> (Json, String) {
+    let asked = (str_at(args.copy(), "entry") ?? String()).trim().copy()
+    let entry = entry_named(asked.copy()) else return (Json.Null, "There's no {asked} in Spools. Name an entry by its id: {entry_ids().join(", ")}.")
+    let (fields, why) = fields_named(entry.copy(), at(args.copy(), "fields"))
+    if why.len() > 0 { return (Json.Null, why) }
+    var out = LinkedMap<String, Json>()
+    if let Json.Object(m) = args {
+        for (k, v) in m {
+            if k != "entry" and k != "fields" { out.insert(k.copy(), v.copy()) }
+        }
+    }
+    out.insert(String("entry"), Json.Str(str_at(entry, "id") ?? String()))
+    if fields != Json.Null { out.insert(String("fields"), fields) }
+    return (Json.Object(out), String())
+}
+
 fn names(j: Json) -> List<String> {
     var out = List<String>()
     for x in list(j) {
@@ -1258,6 +1363,33 @@ fn turns_an_entry_into_a_server() {
     let oci = parse(String(#"{"id":"o","server":"o","package":{"registry":"oci","name":"x"}}"#))!
     let (_, no) = spec_of(oci, Json.Null, String())
     assert(no == "A oci package isn't one loom runs: only npm and pypi.")
+}
+
+@test
+fn takes_what_an_agent_names_its_way() {
+    // An entry by its id, or its name in any case and with any separators.
+    for given in ["t3", " t3 ", "t3-code", "T3 Code", "t3_code", "T3CODE"] {
+        assert(str_at(entry_named(String(given)) ?? Json.Null, "id") == some(String("t3")))
+    }
+    assert(str_at(entry_named(String("Home Assistant")) ?? Json.Null, "id") == some(String("home-assistant")))
+    assert(entry_named(String("nope")) == none and entry_named(String("--")) == none)
+    // A field by its key or its label, in any case.
+    let t3 = find(String("t3"))!
+    for key in ["address", "Address", "ADDRESS"] {
+        let (f, why) = fields_named(t3.copy(), Obj.new().s(key, String("https://pc.tail1.ts.net")).done())
+        assert(why.len() == 0 and "{f}" == #"{"address":"https://pc.tail1.ts.net"}"#)
+    }
+    let (_, stray) = fields_named(t3.copy(), Obj.new().s("url", String("https://pc.tail1.ts.net")).done())
+    assert(stray == "T3 Code has no field url. T3 Code's fields, by key: address (Address).")
+    assert(field_keys(find(String("acta"))!) == "Acta takes no fields.")
+    // Composio's own server's address is one of its fields too.
+    let (c, _) = fields_named(find(String("composio"))!, Obj.new().s("MCP address", String("https://backend.composio.dev/v3/mcp/x")).done())
+    assert(str_at(c, "address") != none)
+    // spool_connect's arguments, as loom knows them.
+    let (args, _) = agent_args(Obj.new().s("entry", String("t3-code")).j("fields", Obj.new().s("Address", String("https://pc.tail1.ts.net")).done()).s("name", String("t3-pc")).done())
+    assert("{args}" == #"{"name":"t3-pc","entry":"t3","fields":{"address":"https://pc.tail1.ts.net"}}"#)
+    let (_, unknown) = agent_args(Obj.new().s("entry", String("t4")).done())
+    assert(unknown.starts_with("There's no t4 in Spools. Name an entry by its id: acta, t3, "))
 }
 
 @test

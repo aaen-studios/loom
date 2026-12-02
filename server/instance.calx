@@ -71,6 +71,7 @@ import server.t3ws
 import server.t3find
 import server.acta_panels
 import server.links
+import server.reach
 import server.servermark
 import server.oauth
 import server.move
@@ -7473,8 +7474,13 @@ impl Instance {
                 i.answer_cmd(t.waiter, Answer.Refused(code, why))
                 return
             }
-            try i.keep_tested(t.user.copy(), t.server.copy(), List<String>(), d.error.copy(), false)
-            i.answer_cmd(t.waiter, Answer.Refused(String("mcp_failed"), d.error.copy()))
+            // One loom got no answer from at all: said as that it can't reach
+            // it from where it runs, and why, rather than "timed out".
+            var address = String()
+            if let ok(some(s)) = i.store.mcp_server(t.user.copy(), t.server.copy()) { address = str_at(s, "url") ?? String() }
+            let why = if address.len() > 0 { reach.unreached(address, d.error.copy(), reach.in_docker()) ?? d.error.copy() } else { d.error.copy() }
+            try i.keep_tested(t.user.copy(), t.server.copy(), List<String>(), why.copy(), false)
+            i.answer_cmd(t.waiter, Answer.Refused(String("mcp_failed"), why))
             return
         }
         try i.keep_tested(t.user.copy(), t.server.copy(), d.tools.copy(), String(), false)
@@ -7807,8 +7813,11 @@ impl Instance {
         }
         // The answer's issuer, when it says one, is the one loom sent the browser to (RFC 9207).
         if let iss = oauth.param(back.copy(), "iss") {
-            if iss != (str_at(p.grant.copy(), "issuer") ?? String()) {
-                let why = "The sign-in came back from {iss}, not from where {p.server} signs in."
+            let expected = str_at(p.grant.copy(), "issuer") ?? String()
+            if iss != expected {
+                // A server reached by two names, such as a T3 whose sign-in page
+                // was opened at another address than loom's.
+                let why = "The sign-in came back from {iss}, not from {expected}, where {p.server} signs in. Loom and your browser must reach it by the same address: connect it at the one your browser uses, and make sure loom reaches that too."
                 try i.mcp_add_signed(user.copy(), p.server.copy(), why.copy())
                 i.answer_cmd(w, Answer.Refused(String("sign_in_failed"), why))
                 return
@@ -7903,7 +7912,8 @@ impl Instance {
         if job.kind == "begin" {
             let w = job.waiter else return
             if d.error.len() > 0 {
-                let why = "{job.server} can't be signed in to: {d.error}"
+                // That loom can't reach it from where it runs says which server itself.
+                let why = if reach.is_unreached(d.error.copy()) { d.error.copy() } else { "{job.server} can't be signed in to: {d.error}" }
                 try i.mcp_add_signed(job.user.copy(), job.server.copy(), why.copy())
                 i.answer_cmd(w, Answer.Refused(String("sign_in_failed"), why))
                 return
@@ -7912,6 +7922,7 @@ impl Instance {
             let had = i.grant_of(job.user.copy(), job.server.copy())
             if not oauth.signed_in(had) { try i.keep_grant(job.user.copy(), job.server.copy(), d.grant.copy()) }
             let grant = i.with_wanted_scopes(job.user.copy(), job.server.copy(), d.grant.copy())
+            i.sign_in_page_at(job.user.copy(), job.server.copy(), str_at(grant.copy(), "authorize") ?? String())
             let pkce = oauth.new_verifier()
             let state = oauth.new_state()
             let address = oauth.authorize_url(grant.copy(), state.copy(), oauth.challenge_of(pkce.copy()))
@@ -8462,17 +8473,25 @@ impl Instance {
             // And the names each had before a rename, so a session from before
             // it keeps the server under the name it knows it by (LOO-408).
             var renamed = LinkedMap<String, Json>()
+            // Each with when the instance last reached it (`reached`), so a
+            // session that couldn't start one tries it again once the instance
+            // has since, as when the address it couldn't reach from where loom
+            // runs is reachable now, with nothing else of it changed.
+            var given = List<Json>()
             for s in servers {
-                let name = str_at(s, "name") ?? String()
+                let name = str_at(s.copy(), "name") ?? String()
                 let old = i.old_names(g.user.copy(), name.copy())
                 if old.len() > 0 {
                     var names = List<Json>()
                     for o in old { names.push(Json.Str(o.copy())) }
                     renamed.insert(name.copy(), Json.Array(names))
                 }
+                let tested = try i.tested_of(g.user.copy(), name.copy())
+                let reached = if bool_at(tested.copy(), "ok") == some(true) { int_at(tested, "at") ?? 0 } else { 0 }
+                given.push(if reached > 0 { merge(s.copy(), Obj.new().i("reached", reached).done()) } else { s.copy() })
                 if let ok(some(had)) = i.store.mcp_icon(g.user.copy(), name.copy()) { known.insert(name, Json.Str(had.0.copy())) }
             }
-            return some(json_response(200, Obj.new().j("servers", Json.Array(servers)).j("icons", Json.Object(known)).j("renamed", Json.Object(renamed)).done()))
+            return some(json_response(200, Obj.new().j("servers", Json.Array(given)).j("icons", Json.Object(known)).j("renamed", Json.Object(renamed)).done()))
         }
         if req.path == "/api/mcp/deno" and req.method == "GET" {
             return try i.deno_for(req)
@@ -9038,15 +9057,19 @@ impl Instance {
             return try i.propose_mcp(req, g, args)
         }
         if name == "spool_connect" {
+            // The entry by its id or name, and its fields by key or label
+            // (`t3-code`, `Address`), or why not, with those it takes.
+            let (asked, wrong) = catalog.agent_args(args)
+            if wrong.len() > 0 { return some(tool_error(wrong)) }
             // T3 with no address: loom looks for it first, and the call waits on that.
-            if try i.finds_t3(g.copy(), args.copy()) and now() - i.t3finds.at > T3_FOUND_MS {
+            if try i.finds_t3(g.copy(), asked.copy()) and now() - i.t3finds.at > T3_FOUND_MS {
                 let call = try i.store.new_id("t3")
                 i.hold_call(call.copy(), req)
-                i.t3finds.waiting.push(T3FindWait { call: call, grant: g.copy(), args: args.copy() })
+                i.t3finds.waiting.push(T3FindWait { call: call, grant: g.copy(), args: asked.copy() })
                 i.look_for_t3()
                 return none
             }
-            return some(try i.propose_spool(g, args))
+            return some(try i.propose_spool(g, asked))
         }
         if name == "voice_settings" {
             return some(tool_text("{try i.voice_listed(g.user.copy())}"))
@@ -16276,6 +16299,8 @@ impl Instance {
         }
         if not looked { return String(" Loom looks for T3 by itself only for the instance's owner, so the card asks your person for its address.") }
         var o = String(" Loom found no T3 it can reach, on its own machine or your person's tailnet.")
+        // In its container, loom has neither T3's files nor Tailscale.
+        if reach.in_docker() { o = "{o} Loom runs in Docker, so it looked only inside its container: a T3 on its host or the tailnet is for you to find, and its address must be one loom's container reaches too." }
         if let port = int_at(i.t3finds.here.copy(), "port") {
             o = "{o} T3 runs on loom's machine, on port {port}, but only that machine reaches it: make it reachable over Tailscale HTTPS yourself, with `tailscale serve --bg --https=8444 http://127.0.0.1:{port}`, then call spool_connect again with no address."
         } else if i.t3finds.installed {
@@ -16329,7 +16354,7 @@ impl Instance {
         var spec = Obj.new().s("name", server.copy()).done()
         if not manual {
             let (made, why) = catalog.spec_of(entry.copy(), fields_given.copy(), server.copy())
-            if why.len() > 0 { return tool_error(why) }
+            if why.len() > 0 { return tool_error("{why} {catalog.field_keys(entry.copy())}") }
             let (checked, bad) = mcp_spec(made)
             if bad.len() > 0 { return tool_error(bad) }
             spec = checked
@@ -16410,7 +16435,29 @@ impl Instance {
         for a in agents { names.push(str_at(a, "name") ?? String()) }
         let entry_name = str_at(listed, "name") ?? id
         let asked = if manual { String("with a field for its address, as a last resort, and Sign in") } else { String("with Sign in") }
-        return tool_text("Your person has a card in your reply to connect {entry_name} as {server} for {names.join(", ")}, {asked}. Nothing is connected until they sign in there, which you never see. You're woken in this chat once it's connected, or if it fails.{t3_words}")
+        // An address only loom's machine reaches, on an instance on a server,
+        // where the person's browser is on another device (PLAN.md, "An agent
+        // connects a spool").
+        let careful = if i.in_app { String() } else { reach.agent_warning(str_at(spec.copy(), "url") ?? String(), reach.in_docker()) }
+        let arrive = try i.tools_arrive(g.user.copy(), g.agent.copy(), server.copy())
+        return tool_text("Your person has a card in your reply to connect {entry_name} as {server} for {names.join(", ")}, {asked}. Nothing is connected until they sign in there, which you never see. You're woken in this chat once it's connected, or if it fails.{arrive}{t3_words}{careful}")
+    }
+
+    // Where an agent finds a server's tools once it's connected: in Code
+    // Mode, in the session it's in, as `loom mcp` asks for its servers before
+    // each search and script; without, in a fresh session, which the turn it's
+    // woken in starts, as a session's servers are those it started with.
+    fn tools_arrive(i: Instance, user: String, agent: String, server: String) -> String ! Error {
+        let a = try i.store.agent(user, agent) ?? Json.Null
+        if bool_at(a, "code_mode") ?? true { return " Once it's connected, its tools are yours in this session: search_tools finds them, under mcp.{codemode.ident(server)}." }
+        return String(" Your tools come with your session, so once it's connected, its tools are yours from the turn you're woken in, which starts a fresh one.")
+    }
+
+    // The same, said once it's connected, in the turn the agent is woken in.
+    fn tools_now(i: Instance, user: String, agent: String, server: String) -> String ! Error {
+        let a = try i.store.agent(user, agent) ?? Json.Null
+        if bool_at(a, "code_mode") ?? true { return " Its tools are yours now, in this session: search_tools finds them, under mcp.{codemode.ident(server)}." }
+        return String(" Your tools come with your session, and this turn starts a fresh one, which has its tools.")
     }
 
     // The spool card `card` in `user`'s reply `message` as it is now, in the
@@ -16602,8 +16649,11 @@ impl Instance {
         if step == "done" { i.log(user.copy(), agent.copy(), "approval", "Connected {name} as {server}, as {i.agent_name(user.copy(), agent.copy())} asked", device) }
         let offered = if offers.len() == 1 { ", with 1 tool: {offers[0]}" } else if offers.len() > 1 { ", with {offers.len()} tools: {offers.join(", ")}" } else { String() }
         let why = if said.ends_with(".") { said.copy() } else { "{said}." }
-        let reach = if str_at(card.copy(), "entry") == some(String("t3")) { String(" Its t3_environment_links lists your person's other computers: pass one's environmentId to T3's tools to work there.") } else { String() }
-        let came = if step == "done" { "Your person signed in on your card, and {name} is connected as {server}{offered}.{reach}" } else { "Connecting {name} as {server} failed: {why} Your person can try again on your card." }
+        let machines = if str_at(card.copy(), "entry") == some(String("t3")) { String(" Its t3_environment_links lists your person's other computers: pass one's environmentId to T3's tools to work there.") } else { String() }
+        // Where its tools are now: in this session in Code Mode, or in the
+        // fresh one this turn starts without it.
+        let now_yours = if step == "done" { try i.tools_now(user.copy(), agent.copy(), server.copy()) } else { String() }
+        let came = if step == "done" { "Your person signed in on your card, and {name} is connected as {server}{offered}.{now_yours}{machines}" } else { "Connecting {name} as {server} failed: {why} Your person can try again on your card." }
         i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String() })
         try i.wakes_waited()
     }
@@ -16962,7 +17012,9 @@ impl Instance {
             },
             Answer.Refused(code, message) => {
                 if code == "sign_in_needed" {
-                    i.connect_to(key, "sign_in", String())
+                    // As the browser opens: whether it can reach the server's address.
+                    let warning = i.connect_warning(key.copy())
+                    i.connect_to(key, "sign_in", warning)
                 } else if code == "key_rejected" {
                     // A new key, or Sign in, on the card (PLAN.md, "A key never goes where a sign-in does").
                     if let c = mut i.connects.find(key.copy()) { c.rekey = true }
@@ -16984,6 +17036,47 @@ impl Instance {
                     i.connect_to(key, "failed", message)
                 }
             },
+        }
+    }
+
+    // What the person is told as their browser opens to sign in at `page`: on
+    // an instance on a server, their browser is on another device, which an
+    // address only loom's machine reaches (its loopback, a Docker network's)
+    // isn't (PLAN.md, "Signing in to MCP servers"). "" for any other.
+    fn browser_warning(i: Instance, page: String) -> String {
+        if i.in_app { return String() }
+        return reach.browser_warning(page, reach.in_docker())
+    }
+
+    // The warning for the server the connect `key` is adding, by its address,
+    // before its sign-in says where its page is.
+    fn connect_warning(i: Instance, key: String) -> String {
+        let (user, server, _, _, _) = i.connect_of(key) else return String()
+        let address = match i.store.mcp_server(user, server) {
+            ok(some(s)) => str_at(s, "url") ?? String(),
+            _ => String(),
+        }
+        return i.browser_warning(address)
+    }
+
+    // A sign-in to `user`'s `server` has found its page, at `page`: a connect
+    // waiting for it says so as the browser opens, when the page is where the
+    // browser likely can't reach, and stops saying the server's address is,
+    // when it isn't.
+    fn sign_in_page_at(i: mut Instance, user: String, server: String, page: String) {
+        let key = "{user}/{server}"
+        var step = String()
+        var said = String()
+        if let c = i.connects.find(key.copy()) {
+            step = c.step.copy()
+            said = c.said.copy()
+        }
+        if step != "sign_in" { return }
+        let warning = i.browser_warning(page)
+        if warning.len() > 0 and warning != said {
+            i.connect_to(key, "sign_in", warning)
+        } else if warning.len() == 0 and said.len() > 0 and said == i.connect_warning(key.copy()) {
+            i.connect_to(key, "sign_in", String())
         }
     }
 
