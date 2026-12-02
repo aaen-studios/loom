@@ -242,9 +242,13 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
     try check(out.status.success() and out.text().contains("Published ada/notes 1.0.0.") and try live_version(base.copy(), "ada/notes") == "1.0.0", "loom shop publish FOLDER publishes a package written by hand")
 
     // --- Unlinking ---
+    let left = try say(mut app, chat.copy(), String("m_4"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.3.0","description":"A budget card"}"#)
+    let waiting = card_of(left.copy(), "shop_publish")
     let unlinked = value_of(try app.cmd("q_10", "shop.unlink", Obj.new().done()))
     try check(at(unlinked, "unlinked") == Json.Bool(true) and str_at(value_of(try app.cmd("q_11", "shop.account", Obj.new().done())), "author") == some(String()), "shop.unlink unlinks the loom")
     try check(code_of(try app.cmd("q_12", "shop.publish", fields)) == "not_linked", "and it can't publish until it's linked again")
+    let late = try app.cmd("q_15", "shop.publish_answer", Obj.new().s("message", str_at(left, "id") ?? String()).s("card", str_at(waiting, "id") ?? String()).s("answer", String("publish")).done())
+    try check(code_of(late) == "not_linked" and str_at(card_of(try newest(mut app, chat.copy(), "q_16"), "shop_publish"), "state") == some(String("asking")), "nor from a card made while it was, which still asks")
     app.close()
 }
 

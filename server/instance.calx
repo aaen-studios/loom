@@ -19483,6 +19483,12 @@ impl Instance {
             i.shop_reply(ask, Answer.Value(Obj.new().s("state", String("declined")).done()), String())
             return
         }
+        // A loom unlinked since the card was made publishes as no one: it asks to be
+        // linked again first, and the card still asks.
+        if want == "shop_publish" and (try i.store.shop_author(user.copy()) ?? String()).len() == 0 {
+            i.shop_reply(ask, Answer.Refused(String("not_linked"), String("Link this loom to your shop account first: shop.link.")), String())
+            return
+        }
         // Edit… on the card: the person's own changes, as shop.prepare takes them.
         var edited = false
         if let Json.Object(_) = at(ask.args.copy(), "package") { edited = true }
