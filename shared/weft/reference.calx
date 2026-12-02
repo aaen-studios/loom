@@ -6,7 +6,7 @@ pub const REFERENCE: str = ##"
 ## Views
 
 - A view is one `<view>` element with Weft in it: markup like HTML or JSX, with Tailwind's classes and loom's tokens. Lowercase names are elements; a name starting with a capital is a component.
-- `<view>` takes `title` (its name in the steps, exports and to a screen reader; its first heading otherwise), `id` (your name for it, which update_view changes it by), `width` (`fill`, the default; `fit`, as wide as what's in it; or pixels), `actions` (what it may call; worked out from its `action` attributes when left out), `keyframes`.
+- `<view>` takes `title` (its name in the steps, exports and to a screen reader; its first heading otherwise), `id` (your name for it, which update_view changes it by), `width` (`fill`, the default; `fit`, as wide as what's in it; or pixels), `actions` (what it may call; worked out from its `action` attributes when left out), `keyframes`, `theme` (`light` or `dark` draws it in that theme whatever the app's; `auto`, the default, follows the app; update_view's `theme` changes it).
 - Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS. `id="art"` on an element names it for an export.
 - export_view keeps a view you showed as your person's file, in your reply: a png, a pdf, or an html page that opens anywhere, in the light or the dark, or one element of it by its `id`.
 - Text collapses its spaces as HTML does, except in `pre` and `code`. Entities (`&amp;`, `&#…;`) and `<!-- comments -->` work.
@@ -65,7 +65,7 @@ pub const REFERENCE: str = ##"
 ### Controls
 
 - `button`: `variant` is `primary`, `secondary` (the default), `ghost` or `danger`; `action` and `value` say what it does; `confirm="…"` asks first; `disabled`.
-- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says.
+- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`.
 - `textarea`: `name`, `value`, `rows`.
 - `select`, `option`: a choice from a list; `name`, `value`.
 - `toggle`: a switch; `name`, `on`.
@@ -120,7 +120,11 @@ Effects on a part or a `g`: `filter="url(#id)"` of a `<filter>` with `feGaussian
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, `palette`, `cells`: a character a cell, `0`–`9a`–`zA`–`Z-_` for the palette's colours, `.` for none; or `rgba` in base64), sharp unless `"smooth": true`;
 - `group` (`ops`), drawn as one layer.
 
-Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}`, `{"conic": [cx, cy, angle], …}`. Any command but `image` takes `alpha`, `blur`, `shadow` (`{"x", "y", "blur", "color"}`, a glow with no offset) and `blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). With logic, `draw={…}` is an expression, or a function that draws by calls, `draw={(g) => { g.fill("accent").circle(40, 40, 12); g.group({ blur: 2, blend: "screen" }, (l) => l.rect(0, 0, 20, 20)) }}`: `g` has each command as a call, `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `dots(xyr, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)`…, with an object of fields last, and `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, which hold for what's drawn after. `onPress` gets `{x, y}`. At most 20,000 commands, 50,000 shapes in `dots` and `rects`, and 262,144 cells (256 × 256 a command).
+Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}`, `{"conic": [cx, cy, angle], …}`. Any command but `image` takes `alpha`, `blur`, `shadow` (`{"x", "y", "blur", "color"}`, a glow with no offset) and `blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). With logic, `draw={…}` is an expression, or a function that draws by calls, `draw={(g) => { g.fill("accent").circle(40, 40, 12); g.group({ blur: 2, blend: "screen" }, (l) => l.rect(0, 0, 20, 20)) }}`: `g` has each command as a call, `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `dots(xyr, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)`…, with an object of fields last, and `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, which hold for what's drawn after. `onPress` gets `{x, y}`, and the pointer handlers get the `viewBox`'s space. At most 20,000 commands, 50,000 shapes in `dots` and `rects`, and 262,144 cells (256 × 256 a command).
+
+### particles
+
+`<particles class="absolute inset-0" name="pop" spill="200" emit={{"count": 140, "speed": [380, 900], "gravity": 1100, "shape": ["rect", "circle"], "colors": ["pink", "gold"]}} />`, in a `relative` box beside what they fly over, throws particles the app moves itself. `emit` takes `count` (a burst's, 80), `rate` (a second, for snow), `x` and `y` (fractions of its box), `angle` (degrees, -90 up), `speed`, `gravity`, `wind`, `drag` (0 to 1), `wobble`, `spin`, `life` (seconds), `size`, `shape` (`rect`, `circle`, `triangle`, `line`, `star`), `colors`, `fade` and `shrink`, each a number or `[from, to]`. A burst comes when `burst={…}` changes, from logic, or at once when an element with `burst="pop"` is pressed. `spill` lets them fly up to 240 px past its box. At most 2,000 alive in a view.
 
 ## Interaction
 
@@ -154,6 +158,7 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 - `state` is its starting state, JSON; the default export draws the view from it, in Weft's elements and components.
 - Handlers `onClick`, `onInput`, `onChange`, `onSubmit`, `onPress`, `onToggle` change `state`, and it draws again. `setInterval` and `setTimeout` (every 50 ms at most) run while someone has it on screen.
 - `requestAnimationFrame(fn)` calls `fn(t)` (ms since it started) before the next drawing, up to 60 a second while someone has it on screen, for a simulation or a game: call it again in `fn` to keep going, and `cancelAnimationFrame(id)` to stop. Motion that only has to look smooth (a hand that eases, a card that turns) is a transition or an animation, which the apps play themselves.
+- Any element takes `onPointerDown`, `onPointerMove` (a drag, while it's pressed), `onPointerUp`, `onHover` (null when the pointer leaves), `onWheel`, `onKeyDown` and `onKeyUp`. A pointer is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`, `x` and `y` in the element's pixels or a `canvas`'s or `svg`'s `viewBox`; a wheel `{x, y, dx, dy, …}`; a key `{key, code, shift, alt, ctrl, meta, repeat}`, as the web names them. Keys come once the person presses in the view. Moves, hovers and wheels come at most once a frame, the newest kept.
 - It has `state`, `data` (its bound data, read-only), `Math`, `Date`, `Intl`, `JSON`, `crypto.randomUUID`, `console.log` (which preview_view shows you) and `act(action, value)`. No network, files or imports.
 - 100 ms an event, timer or frame, 32 MB, state of 256 KB. One that goes past stops and says why.
 
@@ -301,5 +306,5 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; a bound table 10,000 rows; 12 views in a reply; an export 4,096 pixels a side.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; 12 views in a reply; an export 4,096 pixels a side.
 "##

@@ -13,11 +13,10 @@ Contents:
 5. [Sound](#sound)
 6. [Live data from outside](#live-data-from-outside)
 7. [Shared state and agents that play](#shared-state-and-agents-that-play)
-8. [A view's theme](#a-views-theme)
-9. [Saved apps](#saved-apps)
-10. [Limits](#limits)
-11. [The scenes](#the-scenes)
-12. [The pull requests](#the-pull-requests)
+8. [Saved apps](#saved-apps)
+9. [Limits](#limits)
+10. [The scenes](#the-scenes)
+11. [The pull requests](#the-pull-requests)
 
 ## How it fits
 
@@ -68,38 +67,14 @@ Everything above holds still when the system asks for less motion: entrances and
 
 Batches, effects, every gradient and pixels are in [weft-spec.md, "Canvas"](weft-spec.md#canvas) and [weft-ir.md, "Drawings"](weft-ir.md#drawings) now.
 
-### Particles
-
-- **`<particles>`** is a box that emits particles the app moves itself, at the display's rate: confetti, snow, sparks, bubbles.
-
-```html
-<particles class="absolute inset-0" name="pop" spill="200" burst={state.bursts}
-  emit={{"count": 140, "x": 0.5, "y": 0.62, "angle": [-160, -20], "speed": [380, 900],
-         "gravity": 1100, "drag": 0.5, "spin": [-720, 720], "life": [1.4, 2.4], "size": [6, 11],
-         "shape": ["rect", "circle"], "colors": ["pink", "sky", "gold", "mint", "lavender"], "fade": 0.3}} />
-```
-
-- `emit`: `count` (how many a burst throws), `rate` (how many a second it throws while it's on screen, for snow), `x`, `y` (where, as fractions of its box, a number or `[from, to]`), `angle` (degrees, 0 to the right, -90 up), `speed` (pixels a second), `gravity`, `wind` (pixels a second², down and across), `drag` (0 to 1, of speed lost a second), `wobble` (pixels it sways), `spin` (degrees a second), `life` (seconds), `size` (pixels), `shape` (`rect`, `circle`, `triangle`, `line`, `star`), `colors` (tokens or colours), `fade` (the end of its life, as a fraction, over which it fades), `shrink` (true to shrink as it fades). Each `[from, to]` is picked at random for each particle.
-- **A burst** comes when `burst` changes (from logic), or when the person presses a node with `burst="pop"`, at once in the app, without the instance.
-- **`spill`** lets it draw up to that many pixels past its box, at most 240, so confetti flies out of its card; the chat's own edges still cut it.
-- IR: `{"t": "particles", "emit", "burst", "spill", "name"}` (v2), and a press's local effects as `fx: {"burst": "n12"}` on the pressed node (below).
+Particles have landed: [weft-spec.md, "Particles"](weft-spec.md#particles).
 
 ## Input
 
-### Pointers, wheels and keys
+Pointers, wheels and keys, the range, the colour and the check box have landed: [weft-spec.md, "Logic"](weft-spec.md#logic) and [weft-ir.md, "Input"](weft-ir.md#input). What's left:
 
-- **Handlers on any element** in a view with logic: `onPointerDown`, `onPointerMove` (while it's pressed: a drag), `onPointerUp`, `onHover` (the pointer moving over it, not pressed; null when it leaves), `onWheel`, `onKeyDown` and `onKeyUp`.
-- A pointer's value is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`: `x` and `y` in the element's own pixels from its top left, or in a `canvas`'s or an `svg`'s `viewBox` space; `id` tells fingers apart (multi-touch on the iPhone), `kind` is `mouse`, `touch` or `pen`. A wheel's is `{x, y, dx, dy, …}`; a key's `{key, code, shift, alt, ctrl, meta, repeat}`, as the web names them.
-- **A drag keeps its pointer**: once a press lands on an element with `onPointerMove`, its moves go to it until it lets go, and the chat doesn't scroll under a finger that started there.
-- **Keys** go to a view once the person has pressed inside it, until they press elsewhere or press Escape: to the element pressed last with a key handler, or its nearest one above. The app keeps its own shortcuts (Ctrl or ⌘ with a key) and typing in a field.
-- Moves, hovers and wheels are sent at most once a frame, 60 a second, the newest kept and the rest dropped; the other events count against 30 a second as now.
-- IR: `ptr` on a node, `{"down", "move", "up", "hover", "wheel"}`, each a handler; `keys`, `{"down", "up"}`.
-
-### Controls
-
-- `input type="range"` is the app's slider on all three, with `onInput` as it slides.
-- `input type="color"` is a colour picker: the iPhone's own (`ColorPicker`), the browser's on the web, and on the desktop a popover of loom's colours and Tailwind's with a field for any `#rrggbb` (renders first). Its value is `#rrggbb`.
-- `input type="checkbox"` draws on the desktop (LOO-572).
+- **The desktop's colour picker**: a popover above the input, with a shade area, a hue bar, loom's twelve colours and a `#rrggbb` field with an eyedropper (option B2 of its renders, LOO-634). Until then it takes the `#rrggbb` typed, beside a swatch of it.
+- **Drag redraws through frames** (LOO-621): a view with logic sends what a drag's moves draw as `view.frame` deltas, not kept, as it sends what frames and timers draw, rather than as a `view.changed` each.
 
 ## Sound
 
@@ -149,7 +124,7 @@ A view still has no network. The instance fetches for it, on its declared terms.
 ### Agents read and change a view
 
 - **`read_view`** (an agent tool: `id`) gives a view's title, `state`, its data's names and sizes, `data_errors`, its log, `stopped` and `rev`, so an agent can see what the person did.
-- **`update_view`** gains `patch`: fields to set in `state`, the rest kept (`{"patch": {"swing": 0.2}}`), and `theme`.
+- **`update_view`** gains `patch`: fields to set in `state`, the rest kept (`{"patch": {"swing": 0.2}}`). Its `theme` has landed.
 
 ### Agents that play
 
@@ -157,10 +132,6 @@ A view still has no network. The instance fetches for it, on its declared terms.
 - **The view wakes an agent** with `act("agent", value, "Juniper")`: Juniper is woken with a quiet turn, as a watch wakes an agent, in the view's chat when it's in it, otherwise in its own newest, its prompt the view's id, its title, its state and `value`; its reply is kept only if it writes words.
 - **An agent moves** with `view_call` (`id`, `fn`, `args`): the instance calls the script's exported function `fn` with `args` and, last, `{agent: "Juniper"}`, and answers with what it returned and the state after. A view that doesn't name the agent, or a function that isn't exported, is refused.
 - So noughts and crosses between Moss and Juniper is one view in Moss's reply: Moss's script keeps the board and whose turn it is, wakes whoever's turn it is with `act("agent", …)`, and each plays with `view_call(…, "play", [cell])`; the view draws "Juniper is thinking" with a spinner while it waits.
-
-## A view's theme
-
-`<view theme="light">` (or `dark`) draws the view in that theme whatever the app's, its tokens and `dark:` and `light:` taking that theme's; `auto`, the default, follows the app. `update_view({id, theme})` changes it, which is how "make it light" works. IR: the view's `scheme` (`light` or `dark`, none to follow).
 
 ## Saved apps
 
@@ -172,9 +143,7 @@ Saving, the one state, the chip, opening an app on the desktop and the iPhone, a
 
 | | |
 |---|---|
-| Particles | 2,000 alive a view, `spill` 240 px |
 | Sounds | 32 a view, 32 voices at once; a sample 10 MB and 60 s; 8 tracks of 64 steps a sequencer, 4 sequencers |
-| Pointer moves | 60 a second, a frame each |
 | Weather | every 10 minutes at least |
 | An address | every minute at least, 1 MB, 5 s |
 | Apps | 200 a person |

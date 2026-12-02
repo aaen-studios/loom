@@ -21,6 +21,7 @@ struct WeftBlock: View {
 
     @State private var ui = WeftUi()
     @State private var width: Double = 0
+    @FocusState private var keysOn: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -32,7 +33,12 @@ struct WeftBlock: View {
             if stopped && a.action == "event" { return }
             act(a)
         }
-        let ctx = WCtx(theme: WTheme(dark: scheme == .dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
+        // A view with its own theme is drawn in it whatever the app's.
+        let dark = view.dark ?? (scheme == .dark)
+        let keyed = Self.keyed(view.tree)
+        let focus = $keysOn
+        ui.wantKeys = { focus.wrappedValue = true }
+        let ctx = WCtx(theme: WTheme(dark: dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
         var root = WItem(ctx.style(view.tree))
         if case .px(let w) = view.width, root.w == nil { root.maxw = .px(w) }
         return VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
@@ -46,8 +52,37 @@ struct WeftBlock: View {
             }
         }
         .foregroundStyle(P.ink)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .focusable(!keyed.isEmpty)
+        .focusEffectDisabled()
+        .focused($keysOn)
+        .onKeyPress(phases: [.down, .repeat, .up]) { k in keyPressed(k, keyed) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(view.title)
+    }
+
+    /// A key from a keyboard, while the view has its keys: to the node touched last with
+    /// key handlers. Escape lets them go; ⌘ or Ctrl with a key is the app's.
+    private func keyPressed(_ k: KeyPress, _ keyed: [String: WKeys]) -> KeyPress.Result {
+        guard let to = ui.keyTo?.id, let keys = keyed[to] else { return .ignored }
+        if k.modifiers.contains(.command) || k.modifiers.contains(.control) { return .ignored }
+        if k.key == .escape {
+            if k.phase == .down {
+                ui.keyTo = nil
+                keysOn = false
+            }
+            return .handled
+        }
+        guard let h = k.phase == .up ? keys.up : keys.down else { return .ignored }
+        ui.now(to, h, WeftInput.key(k))
+        return .handled
+    }
+
+    /// The nodes with key handlers in a tree, by id.
+    private static func keyed(_ tree: WNode) -> [String: WKeys] {
+        var out: [String: WKeys] = [:]
+        tree.walk { n in if let k = n.keys { out[n.id] = k } }
+        return out
     }
 }
 
@@ -148,6 +183,8 @@ struct WCtx {
     var still: Bool
     /// The perspective the box it's in gives what turns in 3D in it, in pixels, 0 for none.
     var persp: Double = 0
+    /// How deep in the tree the nodes it draws are.
+    var depth = 0
 
     /// A node's style as it holds now: its own, with what loom draws a kind with where it
     /// says nothing, and the variants that hold (the theme's, the view's width, and
@@ -192,6 +229,11 @@ struct WCtx {
                 s.r = [8, 8, 8, 8]
                 s.bg = .color(.token("bg", 1))
                 s.size = 13
+            }
+            // A slider no width or grow is given fills its line, as the desktop's does,
+            // sharing a row with what's beside it.
+            if i.kind == "range" && n.s.w == nil && n.s.grow == nil && n.s.basis == nil {
+                s.w = .full
             }
         case .progress:
             s.h = .px(6)
@@ -243,6 +285,7 @@ struct WCtx {
         var c = self
         c.text = text.with(s, theme)
         c.persp = s.tf?.persp ?? 0
+        c.depth = depth + 1
         let grid = s.display == "grid"
         let row = s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil)
         c.column = !(grid || row)
@@ -262,6 +305,13 @@ struct WCtx {
         return it
     }
 
+    /// A press of `n`: the particles it bursts throw theirs at once, here, and then its
+    /// press.
+    func pressed(_ n: WNode) {
+        if let b = n.burst { ui.burst(b) }
+        if let p = n.press { press(n, p) }
+    }
+
     /// What a press of `n` does: one of the view's actions, asked first where it says; a
     /// handler; or its form sent.
     func press(_ n: WNode, _ p: WPress) {
@@ -273,7 +323,7 @@ struct WCtx {
                 ui.act(WAct(action: a, value: v, node: n.id))
             }
         case .handler(let h):
-            ui.act(.event(n.id, h, .null))
+            ui.now(n.id, h, .null)
         case .submit:
             guard let form else { return }
             let values = form.fields.map { ($0.name, ui.values[$0.node] ?? $0.start) }
@@ -302,8 +352,8 @@ struct WNodeView: View {
     var body: some View {
         if ctx.column, let a = ctx.ui.asking, a.id == node.id {
             WAsking(node: node, words: a.words, ctx: ctx)
-        } else if let press = node.press {
-            Button { ctx.press(node, press) } label: { Color.clear }
+        } else if node.press != nil || node.burst != nil {
+            Button { ctx.pressed(node) } label: { Color.clear }
                 .buttonStyle(WPressStyle(node: node, ctx: ctx))
                 .accessibilityLabel(node.label ?? node.words)
         } else {
@@ -393,6 +443,7 @@ struct WFace: View {
         if case .box = node.kind { leaf = false } else { leaf = true }
         return WContent(node: node, s: s, ctx: inner)
             .modifier(WChrome(s: s, theme: ctx.theme, fg: inner.text.fg, padded: leaf, id: node.id, tip: node.tip, ui: ctx.ui, persp: ctx.persp))
+            .modifier(WPointer(node: node, ctx: ctx))
     }
 
     /// A node's style at `p` through an animation's keyframes, eased by `e`.
@@ -517,6 +568,112 @@ struct WInvert: ViewModifier {
 
     func body(content: Content) -> some View {
         if on { content.colorInvert() } else { content }
+    }
+}
+
+/// A node's pointer and key handlers: its touches, each finger its own, its hover under
+/// an iPad's pointer, and a touch in it sending the view's keys to it.
+struct WPointer: ViewModifier {
+    let node: WNode
+    let ctx: WCtx
+
+    func body(content: Content) -> some View {
+        if node.ptr == nil && node.keys == nil {
+            content
+        } else {
+            let (node, ctx) = (node, ctx)
+            let drawing: WDraw? = { if case .draw(let d) = node.kind { return d } else { return nil } }()
+            let place = { (p: CGPoint, s: CGSize) in WeftInput.local(p, s, drawing: drawing) }
+            let keys = { if node.keys != nil { ctx.ui.keysTo(node.id, depth: ctx.depth) } }
+            let send = { (h: String, v: JSON, soon: Bool) in
+                if soon { ctx.ui.soon(node.id, h, v) } else { ctx.ui.now(node.id, h, v) }
+            }
+            // A node holding presses or fields of its own leaves its touches to them,
+            // and hears one finger beside them.
+            let shared = node.c.contains(where: WPointer.takesTouches)
+            content
+                .overlay {
+                    if let ptr = node.ptr, ptr.holds, !shared {
+                        WTouchPad(ptr: ptr, place: place, send: send, tapped: node.press != nil || node.burst != nil ? { ctx.pressed(node) } : nil, touched: keys)
+                    }
+                }
+                .modifier(WDragPointer(ptr: shared ? node.ptr : nil, place: place, send: send, touched: keys))
+                .modifier(WHover(node: node, ctx: ctx, place: place))
+                .simultaneousGesture(TapGesture().onEnded { keys() }, including: node.keys != nil && node.ptr?.holds != true ? .all : .subviews)
+        }
+    }
+
+    /// Whether `n`, or anything in it, takes a touch itself: a press, a field, a burst or
+    /// pointer handlers of its own.
+    static func takesTouches(_ n: WNode) -> Bool {
+        if n.press != nil || n.burst != nil || n.on != nil || n.ptr != nil { return true }
+        switch n.kind {
+        case .input, .select, .toggle, .tabs, .details: return true
+        default: return n.c.contains(where: takesTouches)
+        }
+    }
+}
+
+/// A node's pointer handlers when what's in it takes touches too: one finger, heard
+/// beside its presses and fields rather than over them.
+struct WDragPointer: ViewModifier {
+    let ptr: WPtr?
+    let place: (CGPoint, CGSize) -> (Double, Double)
+    let send: (String, JSON, Bool) -> Void
+    let touched: () -> Void
+    @State private var size = CGSize.zero
+    @State private var held = false
+
+    func body(content: Content) -> some View {
+        if let ptr, ptr.holds {
+            content
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .onChanged { g in
+                            let v = WeftInput.pointer(place(g.location, size), id: 1, kind: "touch", pressed: true, mods: [])
+                            if !held {
+                                held = true
+                                touched()
+                                if let h = ptr.down { send(h, v, false) }
+                            } else if let h = ptr.move {
+                                send(h, v, true)
+                            }
+                        }
+                        .onEnded { g in
+                            held = false
+                            if let h = ptr.up { send(h, WeftInput.pointer(place(g.location, size), id: 1, kind: "touch", pressed: false, mods: []), false) }
+                        }
+                )
+        } else {
+            content
+        }
+    }
+}
+
+/// A node's hover handler, under an iPad's pointer: where it is over the node, and null
+/// once it leaves.
+struct WHover: ViewModifier {
+    let node: WNode
+    let ctx: WCtx
+    let place: (CGPoint, CGSize) -> (Double, Double)
+    @State private var size = CGSize.zero
+
+    func body(content: Content) -> some View {
+        if let h = node.ptr?.hover {
+            content
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .onContinuousHover(coordinateSpace: .local) { phase in
+                    switch phase {
+                    case .active(let p):
+                        ctx.ui.soon(node.id, h, WeftInput.pointer(place(p, size), id: 1, kind: "mouse", pressed: false, mods: []))
+                    case .ended:
+                        ctx.ui.now(node.id, h, .null)
+                    }
+                }
+        } else {
+            content
+        }
     }
 }
 
@@ -666,6 +823,10 @@ struct WContent: View {
                     Text(text).font(weftFont(12.5, mono: true)).foregroundStyle(ctx.text.fg).fixedSize()
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            }
+        case .particles(let emit, let burst, let spill):
+            WeftLeafLayout(least: 0, flexible: true) {
+                WParticlesView(node: node, emit: emit, burst: burst, spill: spill, ctx: ctx)
             }
         case .web, .other:
             WBoxView(node: node, s: s, ctx: ctx)
@@ -1088,6 +1249,16 @@ struct WInputView: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(on ? "On" : "Off")
+        case "color":
+            // The system's colour picker; its logic hears `#rrggbb` as it's picked.
+            let hex = node.disabled ? input.value : plain(ctx.ui.values[node.id] ?? .string(input.value))
+            ColorPicker(selection: Binding(get: { Self.color(hex) }, set: { c in
+                let h = Self.hex(c)
+                guard h != hex else { return }
+                ctx.ui.typed(node.id, text: h, kind: "color", handler: node.on, filter: nil)
+            }), supportsOpacity: false) { EmptyView() }
+                .labelsHidden()
+                .accessibilityValue(hex)
         case "area":
             WeftLeafLayout(least: 0) {
                 TextField(input.placeholder, text: $text, axis: .vertical)
@@ -1117,6 +1288,20 @@ struct WInputView: View {
                 .frame(maxHeight: .infinity)
             }
         }
+    }
+
+    /// `#rrggbb` as a colour: black where it isn't one.
+    static func color(_ hex: String) -> Color {
+        guard hex.hasPrefix("#"), hex.count == 7, let n = UInt32(hex.dropFirst(), radix: 16) else { return .black }
+        return Color(.sRGB, red: Double((n >> 16) & 0xff) / 255, green: Double((n >> 8) & 0xff) / 255, blue: Double(n & 0xff) / 255)
+    }
+
+    /// A colour as `#rrggbb`, in sRGB.
+    static func hex(_ c: Color) -> String {
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+        let byte = { (v: CGFloat) in Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
     }
 
     private func heard(_ v: String) {

@@ -39,6 +39,9 @@ struct WeftView: Equatable, Sendable {
     /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
     /// shows: `app.changed` changes it wherever it's open.
     var app: WeftAppMark?
+    /// The theme it's drawn in whatever the app's (`scheme`): dark, light, or nil to
+    /// follow the app.
+    var dark: Bool?
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -63,6 +66,11 @@ struct WeftView: Equatable, Sendable {
         stopped = Self.stopped(v)
         actions = v["actions"].array.map(\.text)
         app = WeftAppMark(v["app"])
+        switch v["scheme"].string {
+        case "dark": dark = true
+        case "light": dark = false
+        default: dark = nil
+        }
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -1302,6 +1310,9 @@ enum WKind: Equatable, Sendable {
     case ring(value: Double, size: Double, width: Double, color: WColor?)
     case md(String)
     case code(String, lang: String)
+    /// A box of particles the app moves itself: its `burst` as words, a burst coming
+    /// when it changes, and how far past its box they may fly.
+    case particles(WEmit, burst: String?, spill: Double)
     /// A web page in a view, which isn't on yet: drawn as its box.
     case web
     /// What this app doesn't know.
@@ -1331,6 +1342,12 @@ struct WNode: Equatable, Sendable, Identifiable {
     /// A field locked, as an answered view has it (docs/weft-ir.md): it shows its value
     /// and takes no input.
     var disabled = false
+    /// Its pointer handlers, for its logic.
+    var ptr: WPtr?
+    /// Its key handlers, for its logic.
+    var keys: WKeys?
+    /// The particles node a press of it bursts, at once (`fx.burst`).
+    var burst: String?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1410,6 +1427,8 @@ struct WNode: Equatable, Sendable, Identifiable {
             kind = .md(v["text"].text)
         case "code":
             kind = .code(v["text"].text, lang: v["lang"].text)
+        case "particles":
+            kind = .particles(WEmit(v["emit"]), burst: v["burst"].isNull ? nil : plain(v["burst"]), spill: min(max(v["spill"].double ?? 0, 0), WEmit.spillMost))
         case "web":
             kind = .web
         default:
@@ -1421,12 +1440,14 @@ struct WNode: Equatable, Sendable, Identifiable {
         }
         return WNode(id: v["id"].text, kind: kind, s: WStyle(v["s"]), v: variants, c: c, tip: v["tip"].string, press: WPress(v["press"]),
                      on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
-                     disabled: v["disabled"].bool == true)
+                     disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
+                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.
     func fields(_ out: inout [WField]) {
         switch kind {
+        case .input(let i) where !i.name.isEmpty && i.kind == "checkbox": out.append(WField(node: id, name: i.name, start: .bool(i.value == "true")))
         case .input(let i) where !i.name.isEmpty: out.append(WField(node: id, name: i.name, start: .string(i.value)))
         case .select(let s) where !s.name.isEmpty: out.append(WField(node: id, name: s.name, start: .string(s.value)))
         case .toggle(let name, let value, _) where !name.isEmpty: out.append(WField(node: id, name: name, start: .bool(value)))

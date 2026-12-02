@@ -1,0 +1,9 @@
+<view title="Confetti">
+  <box class="relative flex items-center justify-center h-[250px] rounded-2xl border border-line bg-raised">
+    <button variant="primary" burst="pop" class="h-auto px-8 py-4 rounded-[14px] text-[22px] font-semibold pressed:scale-95">celebrate</button>
+    <particles class="absolute inset-0" name="pop" spill="200"
+      emit={{"count": 140, "x": 0.5, "y": 0.55, "angle": [-160, -20], "speed": [380, 900], "gravity": 1100, "drag": 0.5,
+             "spin": [-720, 720], "life": [1.4, 2.4], "size": [7, 12], "shape": ["rect", "rect", "circle"],
+             "colors": ["pink", "sky", "gold", "mint", "lavender", "coral"], "fade": 0.3}} />
+  </box>
+</view>

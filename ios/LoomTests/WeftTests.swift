@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 32)
+        #expect(all.count == 36)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -476,5 +476,83 @@ struct WeftPaceTests {
         #expect(tree != nil)
         #expect(until == now.addingTimeInterval(WeftPace.keep))
         #expect(k.shown(rev: 2, now: now.addingTimeInterval(0.4)).tree == nil)
+    }
+}
+
+/// Input, a view's theme and particles (docs/weft-ir.md, "Input" and "Particles"), as the
+/// desktop and the web read them.
+@MainActor
+struct WeftInputTests {
+    @Test func pointerAndKeyHandlersReadAsTheyCame() throws {
+        let tree = box("n0", [["t": "draw", "id": "n1", "vb": [0, 0, 262, 238], "ops": [], "ptr": ["down": "h1", "move": "h1"], "keys": ["down": "h2"]]])
+        let v = try #require(WeftView(view(tree)))
+        let n = v.tree.c[0]
+        #expect(n.ptr?.down == "h1")
+        #expect(n.ptr?.move == "h1")
+        #expect(n.ptr?.holds == true)
+        #expect(n.ptr?.hover == nil)
+        #expect(n.keys?.down == "h2")
+        #expect(v.tree.ptr == nil)
+    }
+
+    @Test func aTouchOnADrawingIsInItsViewBox() throws {
+        let tree = box("n0", [["t": "draw", "id": "n1", "vb": [0, 0, 262, 238], "ops": []]])
+        let v = try #require(WeftView(view(tree)))
+        guard case .draw(let d) = v.tree.c[0].kind else { Issue.record("not a drawing"); return }
+        let at = WeftInput.local(CGPoint(x: 48, y: 96), CGSize(width: 524, height: 476), drawing: d)
+        #expect(at.0 == 24 && at.1 == 48)
+        #expect(WeftInput.local(CGPoint(x: 10.333, y: 4), CGSize(width: 100, height: 100), drawing: nil) == (10.33, 4))
+    }
+
+    @Test func valuesAreNamedAsTheWebsAre() {
+        let p = WeftInput.pointer((3, 4), id: 2, kind: "touch", pressed: true, mods: [.shift])
+        #expect(p["id"] == 2)
+        #expect(p["kind"] == "touch")
+        #expect(p["buttons"] == 1)
+        #expect(p["shift"] == true)
+        #expect(WeftInput.names(.leftArrow, "") == ("ArrowLeft", "ArrowLeft"))
+        #expect(WeftInput.names(KeyEquivalent("a"), "A") == ("A", "KeyA"))
+        #expect(WeftInput.names(.space, " ") == (" ", "Space"))
+    }
+
+    @Test func aViewKeepsItsOwnTheme() throws {
+        #expect(WeftView(view(box("n0", [])))?.dark == nil)
+        guard case .object(var o) = view(box("n0", [])) else { Issue.record("not an object"); return }
+        o["scheme"] = "light"
+        #expect(WeftView(.object(o))?.dark == false)
+    }
+
+    @Test func aBurstComesWhenBurstChangesAndFalls() {
+        let e = WEmit(["count": 50, "gravity": 1000, "life": [.number(0.5), .number(0.5)], "shape": ["rect", "blob"]])
+        #expect(e.shape == [WEmit.Shape.rect])
+        #expect(e.colors == [WColor.token("accent", 1)])
+        let s = WParticles("n3")
+        s.saw("0")
+        #expect(!s.due)
+        s.saw("1")
+        #expect(s.due)
+        let t = Date(timeIntervalSince1970: 0)
+        #expect(s.frame(t, e, 200, 100, spill: 0, others: 0, still: false))
+        #expect(s.parts.count == 50)
+        var at = t
+        for _ in 0..<20 {
+            at = at.addingTimeInterval(0.05)
+            _ = s.frame(at, e, 200, 100, spill: 0, others: 0, still: false)
+        }
+        #expect(s.parts.isEmpty)
+    }
+
+    @Test func aViewHoldsTwoThousandAtMostAndNothingMovesHeldStill() {
+        let e = WEmit(["count": 2000])
+        let s = WParticles("n1")
+        s.due = true
+        _ = s.frame(.now, e, 100, 100, spill: 0, others: 1500, still: false)
+        #expect(s.parts.count == 500)
+        let snow = WEmit(["rate": 24, "life": [6, 8], "angle": [80, 100], "speed": [45, 110]])
+        let still = WParticles("n2")
+        still.due = true
+        #expect(!still.frame(.now, snow, 380, 240, spill: 0, others: 0, still: true))
+        #expect(!still.parts.isEmpty)
+        #expect(!still.due)
     }
 }

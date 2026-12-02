@@ -3,7 +3,9 @@ module tests.protocol.views_logic
 // Views with logic (PLAN.md, "Weft"; docs/weft-spec.md, "Logic"): with Weft
 // on, a view whose content is a <script> is drawn by a Worker of its own in
 // the instance's Deno, which it fetches the first time. The calculator and
-// the game from the gallery change with view.event; the countdown ticks with
+// the game from the gallery change with view.event; pixel art paints with a
+// press and a drag, none of its moves dropped, and update_view's theme draws
+// it light; the countdown ticks with
 // view.changed while a session watches it (view.watch), and stops ticking once
 // none does; a handler stuck in a loop is stopped, and the view says why,
 // while the others go on; a script has no network; an act() the view didn't
@@ -333,6 +335,55 @@ fn run(i: Instance, pictures: String) ! Error {
     let board = "{at(played.copy(), "tree")}"
     try see(board.contains("\"X\"") and board.contains("O to play"), "a press plays", board)
 
+    // --- Pixel art: a press and a drag, at a frame's pace ---
+    let pixel_src = try fs.read_text(String("design/weft/gallery/pixel-art.weft")) ?? String()
+    let pixel_msg = try show(mut app, chat.copy(), String("m_20"), pixel_src)
+    let pixel = view_in(pixel_msg.copy())
+    let pixel_id = str_at(pixel.copy(), "id") ?? String()
+    let pixel_message = str_at(pixel_msg, "id") ?? String()
+    let paint = ptr_in(at(pixel.copy(), "tree"), "down")
+    let drag = ptr_in(at(pixel.copy(), "tree"), "move")
+    try see(paint.len() > 0 and drag.len() > 0, "a canvas with pointer handlers has them in its tree, as ptr", "{at(pixel.copy(), "tree")}")
+    let down = try event(mut app, mut n, pixel_message.copy(), pixel_id.copy(), paint.copy(), pointer(30.0, 10.0))
+    try see(at(down.copy(), "error") == Json.Null, "a press is taken", "{down}")
+    let pressed = try changed(mut app, pixel_id.copy(), 10000)
+    let first = match at(at(pressed.copy(), "state"), "cells").at(1) { some(cell) => cell.as_str() == some("#e893c9"), none => false }
+    try see(first, "and paints the cell under it, in the canvas's own space", "{pressed}")
+    // A drag across a row, 70 moves sent as fast as they go, past 60 a second:
+    // none is dropped, the newest is held while one runs or the rate is full, and
+    // the last cell is painted.
+    var k = 0
+    var dropped = 0
+    while k < 70 {
+        let cell = k * 10 / 69
+        let moved = try event(mut app, mut n, pixel_message.copy(), pixel_id.copy(), drag.copy(), pointer(12.0 + 24.0 * f64(cell), 36.0))
+        if at(at(moved, "value"), "dropped") == Json.Bool(true) { dropped += 1 }
+        k += 1
+    }
+    try see(dropped == 0, "a drag's moves aren't dropped", "{dropped} dropped")
+    var last = false
+    var tries = 0
+    while not last and tries < 40 {
+        let drawn = try changed(mut app, pixel_id.copy(), 10000)
+        let row = at(at(drawn, "state"), "cells")
+        last = match row.at(21) { some(cell) => cell.as_str() == some("#e893c9"), none => false }
+        tries += 1
+    }
+    try see(last, "and the drag's last move paints its cell", "{tries} changes")
+
+    // --- A view's theme, from update_view ---
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_21")).s("conversation", chat.copy()).s("text", "/mcp update_view {Obj.new().s("id", pixel_id.copy()).s("theme", String("light")).done()}").done())
+    var themed = Json.Null
+    var answered = String()
+    while themed == Json.Null or answered.len() == 0 {
+        let e = try app.until("event", "", 30000)
+        let kind = str_at(e.copy(), "kind") ?? String()
+        let m = at(e, "message")
+        if kind == "message.created" and str_at(m.copy(), "role") == some(String("agent")) { answered = reply_text(m.copy()) }
+        if kind == "message.updated" and str_at(m.copy(), "id") == some(pixel_message.copy()) and str_at(view_in(m.copy()), "scheme") == some(String("light")) { themed = view_in(m) }
+    }
+    try see(answered.starts_with("update_view: Changed") and "{at(themed, "tree")}".contains("ptr"), "update_view's theme draws the view light, its logic kept", answered)
+
     // --- The countdown: timers while watched ---
     let count_src = try fs.read_text(String("design/weft/gallery/countdown.weft")) ?? String()
     let count_msg = try show(mut app, chat.copy(), String("m_3"), count_src)
@@ -465,6 +516,32 @@ fn run(i: Instance, pictures: String) ! Error {
     let broken = reply_text(try show(mut app, chat.copy(), String("m_7"), String(BROKEN)))
     try see(broken.starts_with("show_view failed: The view wasn't shown. Its script failed.") and broken.contains("line 4"), "a script that doesn't run is refused with its line", broken)
     app.close()
+}
+
+// A pointer's value, as an app sends it: the mouse, pressed, at x, y.
+fn pointer(x: f64, y: f64) -> Json {
+    return Obj.new().j("x", Json.Float(x)).j("y", Json.Float(y)).i("id", 1).s("kind", String("mouse")).i("buttons", 1).b("shift", false).b("alt", false).b("ctrl", false).b("meta", false).done()
+}
+
+// The first pointer handler in `tree` of a `ptr`'s `which`: `down`, `move`.
+fn ptr_in(tree: Json, which: str) -> String {
+    match tree {
+        Json.Object(m) => {
+            if let h = str_at(at(tree.copy(), "ptr"), which) { return h }
+            for (_, v) in m {
+                let h = ptr_in(v.copy(), which)
+                if h.len() > 0 { return h }
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                let h = ptr_in(v.copy(), which)
+                if h.len() > 0 { return h }
+            }
+        },
+        _ => {},
+    }
+    return String()
 }
 
 fn gather_on(tree: Json, out: mut List<String>) {

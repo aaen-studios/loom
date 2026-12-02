@@ -4,8 +4,10 @@
 //! holds it in types the renderer reads fast.
 
 pub mod draw;
+pub mod input;
 pub mod logic;
 mod paint;
+pub mod particles;
 pub mod picks;
 mod raster;
 
@@ -48,6 +50,9 @@ pub struct View {
     /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
     /// shows: `app.changed` changes it wherever it's open.
     pub app: Option<AppOf>,
+    /// The theme it's drawn in whatever the app's (`scheme`): dark, light, or none to
+    /// follow the app.
+    pub dark: Option<bool>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
     pub(crate) sum: u64,
 }
@@ -184,6 +189,11 @@ impl View {
             logic: v.get("logic").and_then(Value::as_bool) == Some(true),
             stopped: stopped(v),
             app: AppOf::of(v),
+            dark: match v.get("scheme").and_then(Value::as_str) {
+                Some("dark") => Some(true),
+                Some("light") => Some(false),
+                _ => None,
+            },
             sum: h.finish(),
         })
     }
@@ -247,6 +257,7 @@ impl View {
                 self.stopped.clone()
             },
             app: self.app.clone(),
+            dark: self.dark,
             sum: h.finish(),
         })
     }
@@ -270,6 +281,7 @@ impl View {
             logic: self.logic,
             stopped: self.stopped.clone(),
             app: self.app.clone(),
+            dark: self.dark,
             sum: h.finish(),
         })
     }
@@ -2119,8 +2131,51 @@ pub enum Kind {
     Code {
         text: String,
     },
+    /// A box of particles the app moves itself (docs/weft-ir.md, "Particles").
+    Particles {
+        emit: Arc<particles::Emit>,
+        /// Its `burst` as words: a burst comes when it changes.
+        burst: Option<String>,
+        /// How far past its box they may fly.
+        spill: f32,
+    },
     /// What this app doesn't draw yet, such as a web page in a view.
     Other,
+}
+
+/// A node's pointer handlers (`ptr`), by what they hear.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ptr {
+    pub down: Option<String>,
+    pub moved: Option<String>,
+    pub up: Option<String>,
+    pub hover: Option<String>,
+    pub wheel: Option<String>,
+}
+
+impl Ptr {
+    fn of(v: &Value) -> Option<Ptr> {
+        let p = Ptr {
+            down: words(v, "down"),
+            moved: words(v, "move"),
+            up: words(v, "up"),
+            hover: words(v, "hover"),
+            wheel: words(v, "wheel"),
+        };
+        (p != Ptr::default()).then_some(p)
+    }
+
+    /// Whether a press on it is held as a drag, its moves and its letting go its own.
+    pub fn holds(&self) -> bool {
+        self.down.is_some() || self.moved.is_some() || self.up.is_some()
+    }
+}
+
+/// A node's key handlers (`keys`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keys {
+    pub down: Option<String>,
+    pub up: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2140,6 +2195,12 @@ pub struct Node {
     /// A field locked, as an answered view has it (docs/weft-ir.md): it shows its value
     /// and takes no input.
     pub disabled: bool,
+    /// Its pointer handlers, for its logic.
+    pub ptr: Option<Arc<Ptr>>,
+    /// Its key handlers, for its logic.
+    pub keys: Option<Arc<Keys>>,
+    /// The particles node a press of it bursts, at once (`fx.burst`).
+    pub burst: Option<String>,
 }
 
 impl Node {
@@ -2233,6 +2294,8 @@ impl Node {
                 value: match v.get("value") {
                     Some(Value::String(s)) => s.clone(),
                     Some(Value::Number(n)) => n.to_string(),
+                    // A checkbox's, as words: "true" or "false".
+                    Some(Value::Bool(b)) => b.to_string(),
                     _ => String::new(),
                 },
                 placeholder: text(v, "placeholder"),
@@ -2295,6 +2358,16 @@ impl Node {
             "code" => Kind::Code {
                 text: text(v, "text"),
             },
+            "particles" => Kind::Particles {
+                emit: Arc::new(particles::Emit::of(v.get("emit").unwrap_or(&Value::Null))),
+                burst: v
+                    .get("burst")
+                    .filter(|b| !b.is_null())
+                    .map(Value::to_string),
+                spill: num(v, "spill")
+                    .unwrap_or(0.0)
+                    .clamp(0.0, particles::SPILL_MOST),
+            },
             _ => Kind::Other,
         };
         let mut variants = Vec::new();
@@ -2314,6 +2387,16 @@ impl Node {
             on: words(v, "on"),
             filter: words(v, "filter"),
             disabled: v.get("disabled") == Some(&Value::Bool(true)),
+            ptr: v.get("ptr").and_then(Ptr::of).map(Arc::new),
+            keys: v
+                .get("keys")
+                .map(|k| Keys {
+                    down: words(k, "down"),
+                    up: words(k, "up"),
+                })
+                .filter(|k| *k != Keys::default())
+                .map(Arc::new),
+            burst: v.get("fx").and_then(|f| words(f, "burst")),
         })
     }
 
@@ -2325,6 +2408,11 @@ impl Node {
             start,
         };
         match &self.kind {
+            Kind::Input {
+                name, value, kind, ..
+            } if !name.is_empty() && kind == "checkbox" => {
+                out.push(field(name, Value::Bool(value == "true")))
+            }
             Kind::Input { name, value, .. } if !name.is_empty() => {
                 out.push(field(name, Value::String(value.clone())))
             }

@@ -13,7 +13,9 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
-`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op or it has `particles`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+
+A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
 
 A view that binds shared tables has `bind`, each `<data>` bound to one by its name: `{"sales": {"table": "sales", "where": {"year": 2026}, "order": "-day", "limit": 400, "fields": ["day", "total"], "write": true}}`, with what it doesn't say left out, and `data`, the rows the instance read of each by the same name, each its fields and its `id`. An app needs neither to draw it: the tree is built from them.
 
@@ -25,7 +27,7 @@ A view with logic has `"logic": true`, and its `tree` is what its script last dr
 
 ## Nodes
 
-Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); and `ref`, the `id` its element was given, which an export names it by.
+Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `fx`, what a press does at once in the app ([Particles](#particles)); `ptr` and `keys`, its pointer and key handlers ([Input](#input)); `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); and `ref`, the `id` its element was given, which an export names it by.
 
 | `t` | Its own fields | Children |
 |---|---|---|
@@ -46,6 +48,7 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `md` | `text` (Markdown, drawn as the chat draws a reply's) | None |
 | `code` | `text`, `lang` | None |
 | `web` | `page` (the page's file), `html` before it's kept | None |
+| `particles` | `emit`, `burst`, `spill`, `name` ([Particles](#particles)). Weft 2 | None |
 
 `badge`, `avatar`, `divider`, `skeleton`, `kbd`, `spacer`, `row`, `col`, `grid`, `stack`, `scroll`, `button`, `form` and every HTML tag that isn't above are turned into these by the instance: a button is a `box` with `press` and the style its variant gives, a badge a `box` with a `text`, and so on.
 
@@ -78,9 +81,22 @@ A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields:
 
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
 
+An `input` with `kind` `range` is the app's slider, its `on` hearing it as it slides, at most every 50 ms and always where it's left. One with `color` has a `#rrggbb` `value`: the iPhone's picker is the system's, the web's the browser's, and the desktop's a field for its `#rrggbb` beside a swatch of it. One with `checkbox` has `true` or `false`, and a form sends it as either.
+
 A field (`input`, `select`, `toggle`) with `disabled: true` is locked, as an answered view has it: the app draws its `value` and takes no input, ignoring what was typed or picked in it before.
 
 A `reply` press or a form that replies goes as the person's answer, `send` with `answer` naming the view, the node pressed (the button, or the form's `box`) and, for a form, its `values` by name; a form sent with `agent` sends `view.action` with `node`, the form's `box`. The instance keeps the answer and locks the view ([protocol.md](../protocol/protocol.md#send)).
+
+### Input
+
+A node in a view with logic may have `ptr`, `{"down", "move", "up", "hover", "wheel"}`, and `keys`, `{"down", "up"}`, each a handler, any of them left out. The app sends `view.event` with the node's id, the handler and what it heard:
+
+- A pointer's value is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`. `x` and `y` are in the node's own pixels from its top left, or in a `draw`'s `vb` space, rounded to hundredths. `id` tells fingers apart on the iPhone (the desktop's mouse is 1), `kind` is `mouse`, `touch` or `pen`, and `buttons` is 1 while it's pressed.
+- `down` is a press on the node. Once pressed, the node keeps the pointer: its `move`s, and its `up` when it's let go, come wherever the pointer goes, and the chat doesn't scroll under it.
+- `hover` is the pointer moving over it unpressed, and `null` once it leaves.
+- `wheel`'s value is `{x, y, dx, dy, shift, alt, ctrl, meta}`, `dy` more than 0 turned towards the person, in pixels. A wheel on the node doesn't scroll the chat.
+- A key's value is `{key, code, shift, alt, ctrl, meta, repeat}`, named as the web names them (`ArrowLeft`, `KeyA`). Keys go to a view once the person has pressed inside it, until they press elsewhere or press Escape: to the node pressed last with `keys`, or its nearest one above. The app keeps its own shortcuts (Ctrl or ⌘ with a key) and typing in a field.
+- Moves, hovers and wheels go at most once a frame, 16 ms, for each pointer, its newest kept and a wheel's turns added up. A press, a letting go or a key goes at once, after the moves before it.
 
 ### Filtering and sorting
 
@@ -171,6 +187,27 @@ A gradient's place in a drawing is in the drawing's space: `{"linear": [x1, y1, 
 
 The **effects** are `blur` (how far, as a Gaussian's σ in the drawing's units), `shadow` (`{"x", "y", "blur", "color"}`, cast under what's drawn, its `blur` a radius as CSS's; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus` or `difference`, with what's under it in the drawing only). What has them is blurred, laid over its shadow, then blended. A `push` with effects draws its ops as one layer and applies them to that; a `push` with only `alpha` is the same as each op inside having it. A batch's shapes are drawn a colour at a time, so where two colours overlap either may be on top.
 
+### Particles
+
+A `particles` node is a box the app throws particles from and moves itself, at the display's rate:
+
+```json
+{ "t": "particles", "id": "n4", "name": "pop", "spill": 200, "burst": 3,
+  "s": { "pos": "abs", "inset": [0, 0, 0, 0] },
+  "emit": { "count": 140, "rate": 0, "x": [0.5, 0.5], "y": [0.55, 0.55], "angle": [-160, -20],
+            "speed": [380, 900], "gravity": [1100, 1100], "wind": [0, 0], "drag": [0.5, 0.5],
+            "wobble": [0, 0], "spin": [-720, 720], "life": [1.4, 2.4], "size": [7, 12],
+            "fade": [0.3, 0.3], "shape": ["rect", "circle"], "colors": ["@pink", "@sky"], "shrink": false } }
+```
+
+- `emit` has every field, the instance filling in what the view left out. Each pair is `[from, to]`, picked from at random for each particle. `x` and `y` are fractions of the box, `angle` degrees (0 to the right, -90 up), `speed` pixels a second, `gravity` and `wind` pixels a second², `drag` the fraction of speed lost a second, `wobble` the pixels it sways, `spin` degrees a second, `life` seconds, `size` pixels, and `fade` the end of its life, as a fraction, over which it fades. `shape` is `rect`, `circle`, `triangle`, `line` or `star`, and `colors` are colours, each particle taking one at random.
+- `count` is how many a burst throws. A burst comes when `burst` changes, not when the app first draws the node. `rate` is how many it throws a second while it's on screen, already falling when it shows.
+- A node with `fx: {"burst": "n4"}` bursts that node at once in the app when it's pressed, before its `press`.
+- `spill` is how many pixels past its box they fly, at most 240; the chat's edges still cut them. The node takes no pointer.
+- At most 2,000 are alive in a view. Each step is at most 50 ms. Particles go once their life is over, or once they're past the bottom or a side beyond `spill` and going away.
+- While the system asks for less motion, nothing bursts and a stream shows still. Off screen, nothing moves.
+- The apps move them alike, from a seed made of the node's id: the desktop with GPUI's quads and paths, the iPhone with a `TimelineView` and a `Canvas`, and the web with a canvas.
+
 ## Charts
 
 The instance works out everything but the pixels:
@@ -201,4 +238,4 @@ The app draws the plot inside its node, leaving room on the left for the y ticks
 
 ## Limits
 
-An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 20,000 ops in a drawing, 50,000 shapes in batches and 262,144 cells a view, 12 series and 2,000 points in a chart, 30 pictures.
+An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 20,000 ops in a drawing, 50,000 shapes in batches and 262,144 cells a view, 12 series and 2,000 points in a chart, 30 pictures. It keeps 2,000 particles alive in a view at most.

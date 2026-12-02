@@ -241,6 +241,18 @@ final class WeftUi {
     @ObservationIgnored var started: [String: Date] = [:]
     /// Where what's pressed goes, as the view drawn last says.
     @ObservationIgnored var act: (WAct) -> Void = { _ in }
+    /// The pointer's moves and hovers, paced by handler and finger, with the node each
+    /// came from.
+    @ObservationIgnored var pacers: [String: (node: String, handler: String, t: WThrottle)] = [:]
+    /// The node with key handlers the keys go to, once it was touched, and how deep in
+    /// the tree it is, so a touch goes to the deepest.
+    @ObservationIgnored var keyTo: (id: String, depth: Int, at: Date)?
+    /// Asks for the keyboard's keys, for a node with key handlers touched.
+    @ObservationIgnored var wantKeys: () -> Void = {}
+    /// Each particles node's particles, by its id.
+    @ObservationIgnored var fx: [String: WParticles] = [:]
+    /// Goes on when a press bursts particles or they stop, so they're drawn again.
+    var fxTurn = 0
 
     func firstSeen(_ key: String, entrance: Bool) -> Date {
         if entrance {
@@ -304,6 +316,65 @@ final class WeftUi {
             }
         case .held: break
         }
+    }
+
+    /// A move or a hover for `handler`: sent at most once a frame for each finger, the
+    /// newest kept.
+    func soon(_ node: String, _ handler: String, _ value: JSON) {
+        let key = "\(handler) \(value["id"].int ?? 1)"
+        var p = pacers[key] ?? (node, handler, WThrottle(every: WeftInput.frame))
+        p.node = node
+        let push = p.t.push(value, .now)
+        pacers[key] = p
+        switch push {
+        case .send(let v): act(.event(node, handler, v))
+        case .wait(let after):
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(after))
+                guard let self, var p = self.pacers[key] else { return }
+                let v = p.t.due(.now)
+                self.pacers[key] = p
+                if let v { self.act(.event(p.node, p.handler, v)) }
+            }
+        case .held: break
+        }
+    }
+
+    /// What goes at once, a press, a letting go or a key, after the moves before it.
+    func now(_ node: String, _ handler: String, _ value: JSON) {
+        for (k, var p) in pacers where p.t.waiting != nil {
+            let v = p.t.due(.now)
+            pacers[k] = p
+            if let v { act(.event(p.node, p.handler, v)) }
+        }
+        act(.event(node, handler, value))
+    }
+
+    /// A touch in node `id`, `depth` deep, which has key handlers: the keys go to it,
+    /// or to a deeper one touched at the same time.
+    func keysTo(_ id: String, depth: Int) {
+        if let k = keyTo, k.depth > depth, Date.now.timeIntervalSince(k.at) < 0.2 { return }
+        keyTo = (id, depth, .now)
+        wantKeys()
+    }
+
+    /// The particles node `id`'s particles, kept while the view is on screen.
+    func particles(_ id: String) -> WParticles {
+        if let s = fx[id] { return s }
+        let s = WParticles(id)
+        fx[id] = s
+        return s
+    }
+
+    /// How many particles are alive in the view's other particles nodes.
+    func alive(except id: String) -> Int {
+        fx.reduce(0) { $0 + ($1.key == id ? 0 : $1.value.parts.count) }
+    }
+
+    /// A press's burst: the particles node `id` throws its burst now.
+    func burst(_ id: String) {
+        particles(id).due = true
+        fxTurn += 1
     }
 
     /// A pick that goes at once (a select's option, a switch): kept, and its logic hears

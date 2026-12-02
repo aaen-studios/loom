@@ -1,0 +1,17 @@
+<view title="Practice" theme="light" width="fit">
+  <col class="gap-4 w-[340px] p-5 rounded-2xl border border-line bg-raised">
+    <row class="justify-between items-start">
+      <col class="gap-0.5">
+        <text class="text-sm text-ink-3">Guitar, this week</text>
+        <text class="text-2xl font-semibold tabular-nums">4 h 20 min</text>
+      </col>
+      <badge tone="ok">+40 min</badge>
+    </row>
+    <chart type="bar" class="h-28" x="day" y="min" grid="none" data={[
+      {"day": "Mon", "min": 30}, {"day": "Tue", "min": 45}, {"day": "Wed", "min": 20}, {"day": "Thu", "min": 60},
+      {"day": "Fri", "min": 35}, {"day": "Sat", "min": 50}, {"day": "Sun", "min": 20}]} />
+    <row class="gap-2">
+      <badge>Scales</badge><badge>Barre chords</badge><badge tone="accent">Blackbird</badge>
+    </row>
+  </col>
+</view>

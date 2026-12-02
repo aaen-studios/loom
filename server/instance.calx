@@ -1211,15 +1211,16 @@ const EXPORT_WIDTH_MOST: i64 = 1600
 
 // What an export's arguments ask of `view` (export_view's, view.export's or
 // act's): its format, theme, width, node, scale and name, or why it can't be.
-// `scheme` is the theme when they don't say; the view's own wins over it.
+// The theme is the view's own when it has one (docs/weft-spec.md, "Export"),
+// else theirs, else `scheme`: an app's menu says the one it draws in.
 fn export_asked(g: own Grant, view: own Json, args: Json, scheme: String, to: own ExportTo) -> Export ! Error {
     let format = (str_at(args.copy(), "format") ?? String("png")).trim().to_lower_root().copy()
     if not exports.is_format(format.copy()) { fail "format is png, pdf or html, not {format}." }
     var theme = scheme.copy()
-    if let given = str_at(args.copy(), "scheme") {
-        theme = given.trim().to_lower_root().copy()
-    } else if let drawn = str_at(view.copy(), "scheme") {
+    if let drawn = str_at(view.copy(), "scheme") {
         theme = drawn
+    } else if let given = str_at(args.copy(), "scheme") {
+        theme = given.trim().to_lower_root().copy()
     }
     if theme != "dark" { theme = String("light") }
     let width = (int_at(args.copy(), "width") ?? PAGE_WIDTH).max(EXPORT_WIDTH_LEAST).min(EXPORT_WIDTH_MOST)
@@ -1231,6 +1232,27 @@ fn export_asked(g: own Grant, view: own Json, args: Json, scheme: String, to: ow
         node = str_at(n, "id") ?? String()
     }
     return Export { g: g, view: view, node: node, format: format, scheme: theme, width: width, scale: int_at(args.copy(), "scale") ?? 0, name: (str_at(args, "name") ?? String()).trim().copy(), to: to }
+}
+
+@test
+fn an_export_is_in_the_view_s_own_theme_whatever_the_app_draws() {
+    let g = Grant { user: String("u"), agent: String("a"), conversation: String("c"), gate: String() }
+    let tree = Obj.new().s("t", String("box")).s("id", String("n0")).done()
+    let dark = Obj.new().s("scheme", String("dark")).done()
+    // "Make it light" in a dark app: its picture is light, as it's drawn.
+    match export_asked(g.copy(), Obj.new().s("scheme", String("light")).j("tree", tree.copy()).done(), dark.copy(), String("dark"), ExportTo.Call(String("x"))) {
+        ok(e) => assert(e.scheme == "light", "{e.scheme}"),
+        err(why) => panic("{why}"),
+    }
+    // One that follows the app is in the theme asked, or the one given.
+    match export_asked(g.copy(), Obj.new().j("tree", tree.copy()).done(), dark, String("light"), ExportTo.Call(String("x"))) {
+        ok(e) => assert(e.scheme == "dark", "{e.scheme}"),
+        err(why) => panic("{why}"),
+    }
+    match export_asked(g, Obj.new().j("tree", tree).done(), Obj.new().done(), String("dark"), ExportTo.Call(String("x"))) {
+        ok(e) => assert(e.scheme == "dark", "{e.scheme}"),
+        err(why) => panic("{why}"),
+    }
 }
 
 // The most pictures fetched for views the instance remembers, for all its people.
@@ -17313,6 +17335,7 @@ impl Instance {
         for l in mut i.views_live.values() {
             l.running = false
             l.waiting = 0
+            l.held = Json.Null
         }
         for key in blamed {
             try i.view_stop(key, String("it used more memory than a view may"))
@@ -17370,9 +17393,12 @@ impl Instance {
         let had = l.view.copy()
         let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"), try i.weft_saved(l.user.copy()))
         let event = at(m.copy(), "id") != Json.Null
+        // Its last event answered, the newest move that waited on it goes now.
         if let x = mut i.views_live.find(key.copy()) {
             if event and x.waiting > 0 { x.waiting -= 1 }
+            if made.problems.len() == 0 { x.fast = view_host.fast_of(at(made.view.copy(), "tree")) }
         }
+        if made.problems.len() == 0 { try i.view_held_go(key.copy(), now()) }
         if made.problems.len() > 0 {
             try i.view_host_line(view_host.stop_line(key.copy()))
             try i.view_stop(key, "what it drew doesn't build: {made.problems[0]}")
@@ -17604,12 +17630,16 @@ impl Instance {
         var keep = List<String>()
         var shoot = List<String>()
         var idle = List<String>()
+        var held = List<String>()
         for (key, l) in i.views_live {
+            if l.held != Json.Null and l.waiting == 0 { held.push(key.copy()) }
             if l.unsent and t - l.sent >= (if l.soon { view_host.SEND_MS } else { i.tick_gap(l.watchers) }) { send.push(key.copy()) }
             if l.dirty and t - l.kept >= view_host.KEEP_MS { keep.push(key.copy()) }
             if l.shot_due and t - l.shot >= view_host.SHOT_MS { shoot.push(key.copy()) }
             if l.watchers.len() == 0 and l.unwatched > 0 and t - l.unwatched >= view_host.IDLE_MS { idle.push(key.copy()) }
         }
+        // A move held past its rate goes once the rate has room.
+        for key in held { try i.view_held_go(key, t) }
         for key in send { try i.view_send(key) }
         for key in keep { try i.view_keep(key) }
         for key in shoot {
@@ -17638,6 +17668,7 @@ impl Instance {
             if str_at(l.view.copy(), "stopped") != none { return }
             l.running = false
             l.waiting = 0
+            l.held = Json.Null
             l.view = views.stopped(l.view.copy(), why.copy())
             l.dirty = true
             l.logged("stopped: {why}")
@@ -17820,7 +17851,9 @@ impl Instance {
             return some(k)
         }
         if view == Json.Null or not views.is_logic(view.copy()) { return none }
-        i.views_live.insert(key.copy(), view_host.live(key.copy(), user.copy(), agent, conversation, message.copy(), id.copy(), view))
+        var l = view_host.live(key.copy(), user.copy(), agent, conversation, message.copy(), id.copy(), view.copy())
+        l.fast = view_host.fast_of(at(view, "tree"))
+        i.views_live.insert(key.copy(), l)
         return some(key)
     }
 
@@ -17908,16 +17941,29 @@ impl Instance {
             if let v = i.app_views.find(view_host.key_of(user.copy(), message.copy(), id.copy())) { place = (message.copy(), id.copy(), v.1.copy(), v.2.copy()) }
         }
         let t = now()
+        let value = at(args.copy(), "value")
+        var held = List<Json>()
         if let l = mut i.views_live.find(key.copy()) {
             if let why = str_at(l.view.copy(), "stopped") { return Answer.Refused(String("stopped"), "That view stopped: {why}.") }
-            // Past its rate, an event is dropped.
-            if not l.takes_event(t) { return Answer.Value(Obj.new().b("dropped", true).done()) }
+            // A pointer move, hover or wheel while the one before it isn't
+            // answered, or past 60 a second, waits, the newest of each pointer
+            // taking the place of its own waiting already (docs/weft-spec.md,
+            // "Input"). Past 30 a second, anything else is dropped.
+            if l.fast.contains(handler.copy()) and (l.waiting > 0 or not l.takes(handler.copy(), t)) {
+                l.device = device.copy()
+                l.held = view_host.with_held(l.held.copy(), handler.copy(), value.copy())
+                return Answer.Value(Obj.new().b("ok", true).done())
+            }
+            if not l.fast.contains(handler.copy()) and not l.takes(handler.copy(), t) { return Answer.Value(Obj.new().b("dropped", true).done()) }
             l.device = device.copy()
             // Where a press's copy and open go, and the theme its export is made in.
             l.session = session
             let drawn_in = str_at(args.copy(), "scheme") ?? String()
             if drawn_in == "light" or drawn_in == "dark" { l.scheme = drawn_in }
-            l.waiting += 1
+            // Anything else goes after the moves waiting, if there are any.
+            if let Json.Array(list) = l.held.copy() { held = list }
+            l.held = Json.Null
+            l.waiting += 1 + i64.wrap(u64(held.len()))
             // An app acts as from where its last event came from.
             if l.app.len() > 0 and place.0.len() > 0 {
                 l.message = place.0.copy()
@@ -17927,10 +17973,36 @@ impl Instance {
             }
         }
         try i.view_running(key.copy())
-        i.next_view_event += 1
-        let line = view_host.event_line(key, handler, at(args, "value"), i.next_view_event)
-        try i.view_host_line(line)
+        for h in held { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h, "value")) }
+        try i.view_event_line(key, handler, value)
         return Answer.Value(Obj.new().b("ok", true).done())
+    }
+
+    // A view's waiting moves, hovers and wheels go to its logic once nothing
+    // before them is unanswered and its rate has room for them.
+    fn view_held_go(i: mut Instance, key: String, t: i64) ! Error {
+        var go = List<Json>()
+        if let x = mut i.views_live.find(key.copy()) {
+            if x.waiting == 0 and x.running {
+                if let Json.Array(list) = x.held.copy() {
+                    var keep = List<Json>()
+                    for h in list {
+                        let handler = str_at(h.copy(), "handler") ?? String()
+                        if x.takes(handler, t) { go.push(h.copy()) } else { keep.push(h.copy()) }
+                    }
+                    x.held = if keep.len() == 0 { Json.Null } else { Json.Array(keep) }
+                    x.waiting += i64.wrap(u64(go.len()))
+                }
+            }
+        }
+        for h in go { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h, "value")) }
+    }
+
+    // Sends a view's Worker what its handler heard.
+    fn view_event_line(i: mut Instance, key: String, handler: String, value: Json) ! Error {
+        i.next_view_event += 1
+        let line = view_host.event_line(key, handler, value, i.next_view_event)
+        try i.view_host_line(line)
     }
 
     // The views with logic `session` has on screen now: their timers run, and
