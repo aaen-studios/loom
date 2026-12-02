@@ -143,7 +143,9 @@ pub type Range = (f64, f64, f64);
 /// no more places than its least and its step have.
 pub fn range_at(at: f32, (min, most, step): Range) -> String {
     let span = (most - min).max(0.0);
-    let n = (at.clamp(0.0, 1.0) as f64 * span / step).round().min((span / step).floor());
+    let n = (at.clamp(0.0, 1.0) as f64 * span / step)
+        .round()
+        .min((span / step).floor());
     let places = places(step).max(places(min));
     let words = format!("{:.*}", places, min + n * step);
     if words.trim_start_matches(['-', '0', '.']).is_empty() {
@@ -165,7 +167,9 @@ pub fn range_place(value: &str, (min, most, _): Range) -> f32 {
 /// How many places after the point `x` is written with, at most 6.
 fn places(x: f64) -> usize {
     let words = format!("{x}");
-    words.split_once('.').map_or(0, |(_, after)| after.len().min(6))
+    words
+        .split_once('.')
+        .map_or(0, |(_, after)| after.len().min(6))
 }
 
 /// A view on screen, by its message and its id.
@@ -289,7 +293,10 @@ mod tests {
         assert_eq!(range_place("", pct), 0.5);
         assert_eq!(range_place("3", (3.0, 3.0, 1.0)), 0.0);
         // What it holds, it sends as a number.
-        assert_eq!(typed("range", &range_at(0.3, (0.0, 1.0, 0.1))), Some(json!(0.3)));
+        assert_eq!(
+            typed("range", &range_at(0.3, (0.0, 1.0, 0.1))),
+            Some(json!(0.3))
+        );
     }
 
     #[test]

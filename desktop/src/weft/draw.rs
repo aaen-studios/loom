@@ -1757,7 +1757,13 @@ impl Draw {
         self.follow(&n.id, value, sliding, cx);
         let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
         let at = logic::range_place(now.as_str().unwrap_or_default(), range);
-        let rail = self.ui.read(cx).rails.get(&n.id).cloned().unwrap_or_default();
+        let rail = self
+            .ui
+            .read(cx)
+            .rails
+            .get(&n.id)
+            .cloned()
+            .unwrap_or_default();
         let id = n.id.clone();
         self.ui.update(cx, |u, _| {
             u.rails.entry(id).or_insert_with(|| rail.clone());
@@ -1790,7 +1796,12 @@ impl Draw {
         )
         .absolute()
         .inset_0();
-        let bar = |d: Div| d.absolute().top(px(7.0 * s)).h(px(4.0 * s)).rounded(px(2.0 * s));
+        let bar = |d: Div| {
+            d.absolute()
+                .top(px(7.0 * s))
+                .h(px(4.0 * s))
+                .rounded(px(2.0 * s))
+        };
         let (ui, id) = (self.ui.clone(), n.id.clone());
         let d = self
             .start(&l)
@@ -1855,7 +1866,11 @@ impl Draw {
         let words = logic::range_at((x.f() - b.origin.x.f() - knob / 2.0) / room, range);
         let (value, every) = {
             let u = ui.read(cx);
-            let shown = u.values.get(id).and_then(Value::as_str).or(u.seen.get(id).map(String::as_str));
+            let shown = u
+                .values
+                .get(id)
+                .and_then(Value::as_str)
+                .or(u.seen.get(id).map(String::as_str));
             if shown == Some(words.as_str()) {
                 return;
             }
