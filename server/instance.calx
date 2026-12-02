@@ -16548,10 +16548,10 @@ impl Instance {
         var text = String()
         var said = Map<i64, String>()
         for o in mut outs {
-            if o.rev == rev {
-                o.due = false
-                continue
-            }
+            // Due again only while it waits for its turn: one that has this rev, has
+            // gone, takes no frames or couldn't be sent to waits for nothing.
+            o.due = false
+            if o.rev == rev { continue }
             // An app from before has its view.changed instead (tick_gap).
             let s = i.sessions.find(o.session) else continue
             if not s.live or s.user != l.user or not s.frames { continue }
@@ -16579,7 +16579,6 @@ impl Instance {
             o.at = t
             o.rev = rev
             o.tree = tree.copy()
-            o.due = false
         }
         if let x = mut i.views_live.find(key) { x.outs = outs }
     }

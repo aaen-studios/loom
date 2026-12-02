@@ -438,6 +438,10 @@ struct WTf: Equatable, Sendable {
     var tz: Double = 0
     var persp: Double = 0
     var backface = true
+    /// Whether the tree said its perspective and its back, which a state's transform
+    /// keeps from the node's own when it doesn't.
+    var saysPersp = false
+    var saysBackface = false
 
     init() {}
 
@@ -445,8 +449,14 @@ struct WTf: Equatable, Sendable {
         guard case .object = v else { return nil }
         read(v)
         if let o = pairOrOne(v["origin"]) { origin = o }
-        if let p = v["persp"].double { persp = max(p, 0) }
-        if case .bool(let b) = v["backface"] { backface = b }
+        if let p = v["persp"].double {
+            persp = max(p, 0)
+            saysPersp = true
+        }
+        if case .bool(let b) = v["backface"] {
+            backface = b
+            saysBackface = true
+        }
     }
 
     /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
@@ -606,6 +616,9 @@ struct WKey: Equatable, Sendable {
     var rotate: Double?
     var scale: [Double]?
     var skew: [Double]?
+    var rx: Double?
+    var ry: Double?
+    var tz: Double?
     var bg: WColor?
     var fg: WColor?
     var bc: WColor?
@@ -636,6 +649,9 @@ struct WKey: Equatable, Sendable {
         rotate = has("rotate") ? tf.rotate : nil
         scale = has("scale") ? tf.scale : nil
         skew = has("skew") ? tf.skew : nil
+        rx = has("rx") ? tf.rx : nil
+        ry = has("ry") ? tf.ry : nil
+        tz = has("tz") ? tf.tz : nil
         bg = WColor(s["bg"])
         fg = WColor(s["fg"])
         bc = WColor(s["bc"])
@@ -860,6 +876,13 @@ struct WStyle: Equatable, Sendable {
         over(\.size); over(\.weight); over(\.mono); over(\.italic); over(\.lh); over(\.lhpx)
         over(\.track); over(\.talign); over(\.textCase); over(\.deco); over(\.tabular)
         over(\.clamp); over(\.ws); over(\.wbreak); over(\.select); over(\.group)
+        // A state's transform keeps the perspective and back it doesn't set, as CSS's
+        // separate properties do.
+        if var t = b.tf, let base = tf {
+            if !t.saysPersp { t.persp = base.persp }
+            if !t.saysBackface { t.backface = base.backface }
+            a.tf = t
+        }
         return a
     }
 }

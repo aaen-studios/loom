@@ -406,6 +406,9 @@ struct WFace: View {
         if let v = keyTrack(keys, { $0.scale }, own: own.scale, p, e, lerpPair) { tf.scale = v; moved = true }
         if let v = keyTrack(keys, { $0.skew }, own: own.skew, p, e, lerpPair) { tf.skew = v; moved = true }
         if let v = keyTrack(keys, { $0.rotate }, own: own.rotate, p, e, lerp) { tf.rotate = v; moved = true }
+        if let v = keyTrack(keys, { $0.rx }, own: own.rx, p, e, lerp) { tf.rx = v; moved = true }
+        if let v = keyTrack(keys, { $0.ry }, own: own.ry, p, e, lerp) { tf.ry = v; moved = true }
+        if let v = keyTrack(keys, { $0.tz }, own: own.tz, p, e, lerp) { tf.tz = v; moved = true }
         if moved { s.tf = tf }
         let ink = { (c: WColor?) -> [Double]? in c.map { rgba(ctx.theme.color($0, ctx.text.fg), dark: ctx.theme.dark) } }
         let ownBg: [Double]? = { if case .color(let c)? = s.bg { return ink(c) } else { return [0, 0, 0, 0] } }()
