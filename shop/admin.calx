@@ -1,0 +1,225 @@
+module shop.admin
+
+// What the admin area on loom.rip shows of a version waiting for review
+// (docs/weft-spec.md, "Moderation"): why it waits, what the checks found,
+// its examples drawn, and its files against the version before, as a line
+// diff in hunks. The routes are shop/main.calx's /api/admin.
+import std.json.{Json}
+import shared.obj.{Obj, at, str_at}
+import shared.weft.package.{Package, can_do, caps_of}
+import shared.weft.tree.{build}
+import shop.store.{Author, Version}
+
+// Past this many lines times lines, a file's diff is all of it gone and all
+// of it new.
+const MOST_CELLS: usize = 4000000
+// The lines kept around a change.
+const CONTEXT: usize = 3
+
+// The lines of `a` and `b` as a diff: each `(" ", line)` that both have,
+// `("-", line)` that only `a` has, and `("+", line)` that only `b` has, by
+// their longest common run of lines.
+pub fn diff(a: List<String>, b: List<String>) -> List<(String, String)> {
+    let n = a.len()
+    let m = b.len()
+    var out = List<(String, String)>()
+    if n * m > MOST_CELLS {
+        for x in a { out.push((String("-"), x.copy())) }
+        for y in b { out.push((String("+"), y.copy())) }
+        return out
+    }
+    // run[i * w + j]: the longest common run of a[i..] and b[j..].
+    let w = m + 1
+    var run: List<u32> = [0u32; (n + 1) * w]
+    var i = n
+    while i > 0 {
+        i -= 1
+        var j = m
+        while j > 0 {
+            j -= 1
+            run[i * w + j] = if a[i] == b[j] { run[(i + 1) * w + j + 1] + 1 } else if run[(i + 1) * w + j] >= run[i * w + j + 1] { run[(i + 1) * w + j] } else { run[i * w + j + 1] }
+        }
+    }
+    var x: usize = 0
+    var y: usize = 0
+    while x < n and y < m {
+        if a[x] == b[y] {
+            out.push((String(" "), a[x].copy()))
+            x += 1
+            y += 1
+        } else if run[(x + 1) * w + y] >= run[x * w + y + 1] {
+            out.push((String("-"), a[x].copy()))
+            x += 1
+        } else {
+            out.push((String("+"), b[y].copy()))
+            y += 1
+        }
+    }
+    while x < n {
+        out.push((String("-"), a[x].copy()))
+        x += 1
+    }
+    while y < m {
+        out.push((String("+"), b[y].copy()))
+        y += 1
+    }
+    return out
+}
+
+// A diff with only the lines near a change: each run of unchanged lines
+// further than CONTEXT from one is `{"k": "@", "t": "12 lines"}`.
+pub fn hunks(lines: List<(String, String)>) -> Json {
+    var near: List<bool> = [false; lines.len()]
+    for (k, (kind, _)) in lines.enumerate() {
+        if kind == " " { continue }
+        let from = if k >= CONTEXT { k - CONTEXT } else { 0 }
+        var to = k + CONTEXT + 1
+        if to > lines.len() { to = lines.len() }
+        for q in from..to { near[q] = true }
+    }
+    var out = List<Json>()
+    var skipped: usize = 0
+    for (k, (kind, text)) in lines.enumerate() {
+        if not near[k] {
+            skipped += 1
+            continue
+        }
+        if skipped > 0 {
+            out.push(Obj.new().s("k", String("@")).s("t", if skipped == 1 { String("1 line") } else { "{skipped} lines" }).done())
+            skipped = 0
+        }
+        out.push(Obj.new().s("k", kind.copy()).s("t", text.copy()).done())
+    }
+    if skipped > 0 { out.push(Obj.new().s("k", String("@")).s("t", if skipped == 1 { String("1 line") } else { "{skipped} lines" }).done()) }
+    return Json.Array(out)
+}
+
+fn text_files(p: Package) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    for (path, bytes) in p.files.copy() {
+        if path.starts_with("pictures/") { continue }
+        out.push((path.copy(), String.from_utf8(bytes.copy()) ?? String()))
+    }
+    return out
+}
+
+fn text_in(files: List<(String, String)>, path: String) -> String? {
+    for (p, t) in files {
+        if p == path { return some(t.copy()) }
+    }
+    return none
+}
+
+fn bytes_in(p: Package, path: String) -> List<u8>? {
+    return p.file(path)
+}
+
+// Each of `now`'s text files, and each of `before`'s that's gone, with what
+// changed since `before`: `{file, state, lines, text}`, `state` `added`,
+// `changed`, `same` or `removed`, `lines` its hunks (all of it, for an added
+// one) and `text` all of it as it is now. Its pictures: `{file, state}` alone.
+pub fn changes(before: Package?, now: Package) -> Json {
+    let theirs = text_files(now.copy())
+    let had = match before.copy() {
+        some(b) => text_files(b),
+        none => List<(String, String)>(),
+    }
+    var out = List<Json>()
+    for (path, text) in theirs.copy() {
+        let (state, lines) = match text_in(had.copy(), path.copy()) {
+            some(old) => if old == text { (String("same"), List<(String, String)>()) } else { (String("changed"), diff(old.lines(), text.lines())) },
+            none => (String("added"), diff(List<String>(), text.lines())),
+        }
+        out.push(Obj.new().s("file", path).s("state", state).j("lines", hunks(lines)).s("text", text).done())
+    }
+    for (path, text) in had {
+        if text_in(theirs.copy(), path.copy()) == none { out.push(Obj.new().s("file", path).s("state", String("removed")).j("lines", hunks(diff(text.lines(), List<String>()))).done()) }
+    }
+    for path in now.pictures() {
+        var state = String("added")
+        if let b = before.copy() {
+            if let old = bytes_in(b, path.copy()) { state = String(if old == (now.file(path.copy()) ?? List<u8>()) { "same" } else { "changed" }) }
+        }
+        out.push(Obj.new().s("file", path).s("state", state).done())
+    }
+    return Json.Array(out)
+}
+
+// The pictures in `now` that `before` didn't have, or had otherwise: what a
+// person looks at before it goes live.
+pub fn new_pictures(before: Package?, now: Package) -> List<String> {
+    var out = List<String>()
+    for path in now.pictures() {
+        var same = false
+        if let b = before.copy() {
+            if let old = bytes_in(b, path.copy()) { same = old == (now.file(path.copy()) ?? List<u8>()) }
+        }
+        if not same { out.push(path.copy()) }
+    }
+    return out
+}
+
+// An example's view, built with `sources` (the package's components and
+// those it requires): null where it doesn't build.
+pub fn view_of(sources: Json, source: String) -> Json {
+    let b = build(source, sources, Json.Null)
+    if b.problems.len() > 0 { return Json.Null }
+    return b.view
+}
+
+fn words(list: List<String>) -> Json {
+    var out = List<Json>()
+    for w in list { out.push(Json.Str(w.copy())) }
+    return Json.Array(out)
+}
+
+// A waiting version as the queue lists it: {name, version, author, why, created}.
+pub fn listed(v: Version) -> Json {
+    let author = (v.name.split_once("/") ?? (String(), String())).0.copy()
+    return Obj.new().s("name", v.name.copy()).s("version", v.version.copy()).s("author", author).j("why", v.why.copy()).i("created", v.created).done()
+}
+
+// A waiting version as the admin area opens it: why it waits, what the checks
+// found, what it can do and could before, its examples drawn, its size, and
+// its files against `before`, the version that went live before it.
+pub fn opened(v: Version, p: Package, before: Version?, had: Package?, author: Author?, packages: i64) -> Json {
+    let caps = caps_of(at(v.manifest.copy(), "capabilities"))
+    var o = Obj.new().s("name", v.name.copy()).s("version", v.version.copy()).s("state", v.state.copy()).j("why", v.why.copy()).j("findings", v.findings.copy()).j("capabilities", at(v.manifest.copy(), "capabilities")).j("can_do", words(can_do(caps))).i("size", v.size).i("created", v.created).i("pictures", i64.wrap(p.pictures().len())).j("components", at(v.manifest.copy(), "components"))
+    var examples = List<Json>()
+    if let Json.Array(xs) = v.examples.copy() {
+        for x in xs { examples.push(Obj.new().s("name", str_at(x.copy(), "name") ?? String()).j("view", at(x, "view")).done()) }
+    }
+    o = o.j("examples", Json.Array(examples))
+    if let b = before {
+        o = o.s("before", b.version.copy()).j("before_can_do", words(can_do(caps_of(at(b.manifest, "capabilities")))))
+    }
+    var who = Obj.new().i("packages", packages)
+    if let a = author {
+        who = who.s("handle", a.handle.copy()).s("name", a.name.copy()).s("picture", a.picture.copy()).b("verified", a.verified).b("banned", a.banned).i("since", a.created)
+    }
+    o = o.j("author", who.done()).j("files", changes(had, p))
+    return o.done()
+}
+
+// --- Tests ---
+
+@test
+fn a_diff_keeps_what_both_have() {
+    let a: List<String> = [String("a"), String("b"), String("c"), String("d")]
+    let b: List<String> = [String("a"), String("c"), String("x"), String("d")]
+    var kinds = List<String>()
+    for (k, t) in diff(a, b) { kinds.push("{k}{t}") }
+    assert(kinds == [String(" a"), String("-b"), String(" c"), String("+x"), String(" d")])
+}
+
+@test
+fn hunks_skip_what_is_far_from_a_change() {
+    var a = List<String>()
+    for k in 0..20 { a.push("line {k}") }
+    var b = a.copy()
+    b[10] = String("changed")
+    let h = "{hunks(diff(a, b))}"
+    assert(h.contains(#"{"k":"-","t":"line 10"},{"k":"+","t":"changed"}"#))
+    assert(h.starts_with(#"[{"k":"@","t":"7 lines"}"#))
+    assert(h.ends_with(#"{"k":"@","t":"6 lines"}]"#))
+}
