@@ -20,6 +20,7 @@ module tests.setup.computer
 import std.bytes
 import std.env
 import std.fs
+import std.io.{flush}
 import std.json.{Json}
 import std.net.{Net}
 
@@ -65,10 +66,18 @@ impl Rig {
                     }
                     let said = text_in(result.copy())
                     println("      {name}: {if said.len() > 300 { said[..300].copy() } else { said }}")
+                    // Each line as it comes, so CI shows where a slow step is.
+                    flush()
                     return result
                 },
-                some(Back.Note(_, note)) => println("      {note}"),
-                some(Back.State(_, state)) => println("      now {state}"),
+                some(Back.Note(_, note)) => {
+                    println("      {note}")
+                    flush()
+                },
+                some(Back.State(_, state)) => {
+                    println("      now {state}")
+                    flush()
+                },
                 some(_) => {},
                 none => {},
             }
@@ -122,6 +131,7 @@ fn failed(result: Json) -> bool {
 fn check_said(passed: bool, what: String) ! Error {
     if not passed { fail "failed: {what}" }
     println("ok    {what}")
+    flush()
 }
 
 fn main() ! Error {
