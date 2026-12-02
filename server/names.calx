@@ -1,0 +1,106 @@
+module server.names
+
+// The ids in what an ask's call is given (LOO-514, protocol.md "Approvals"),
+// for the names the apps show in their place: an agent's `a_4`, a routine's
+// `rt_2`, a conversation's `c_9`, a task's `task_3`, a device's `d_1` or a
+// message's `msg_12`, at any depth, and the MCP server or the secret a member
+// named `server` or `secret` names. The instance looks each up in the person's
+// store and sends what it finds with the ask, as `names`.
+import std.json.{Json, parse}
+
+// The most an ask names, so a call given a long list of ids stays small.
+pub const MOST: usize = 32
+
+// The kinds of id with a name, by what they start with.
+const KINDS: str = "a:agent rt:routine c:conversation task:task d:device msg:message"
+// Members whose value names a thing of the person's by its name, not an id.
+const NAMED: str = "server secret"
+
+// What `id` is the id of, or none for what isn't one of those with a name:
+// `a_4` is an agent's, and `a_` or `ab_4` is nothing.
+pub fn kind_of(id: String) -> String? {
+    let parts = id.split("_")
+    if parts.len() != 2 or parts[1].len() == 0 { return none }
+    for r in parts[1].runes() {
+        if r < '0' or r > '9' { return none }
+    }
+    for k in KINDS.split(" ") {
+        let pair = k.split(":")
+        if pair[0] == parts[0] { return some(pair[1].copy()) }
+    }
+    return none
+}
+
+// Each id in `detail`, once, with the kind of thing it's the id of, in the order
+// they come, at most MOST.
+pub fn ids_in(detail: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    walk(detail, String(), mut out)
+    return out
+}
+
+fn walk(v: Json, key: String, out: mut List<(String, String)>) {
+    if out.len() >= MOST { return }
+    if let s = v.as_str() {
+        var kind = kind_of(s.copy()) ?? String()
+        if kind.len() == 0 {
+            for n in NAMED.split(" ") {
+                if key == n and s.trim().len() > 0 { kind = n.copy() }
+            }
+        }
+        if kind.len() == 0 { return }
+        for (had, _) in out.copy() {
+            if had == s { return }
+        }
+        out.push((s, kind))
+        return
+    }
+    if let Json.Array(xs) = v.copy() {
+        for x in xs {
+            walk(x.copy(), key.copy(), mut out)
+        }
+        return
+    }
+    if let Json.Object(m) = v {
+        for (k, x) in m {
+            walk(x.copy(), k.copy(), mut out)
+        }
+    }
+}
+
+fn found(text: str) -> String {
+    var parts = List<String>()
+    for (id, kind) in ids_in(parse(String(text))!) {
+        parts.push("{id}:{kind}")
+    }
+    return parts.join(" ")
+}
+
+@test
+fn knows_an_id_by_how_it_starts() {
+    assert(kind_of(String("a_4")) == some(String("agent")) and kind_of(String("rt_12")) == some(String("routine")))
+    assert(kind_of(String("c_9")) == some(String("conversation")) and kind_of(String("task_3")) == some(String("task")))
+    assert(kind_of(String("d_1")) == some(String("device")) and kind_of(String("msg_20")) == some(String("message")))
+    for not_one in ["a_", "_4", "ab_4", "a_4x", "a_4_5", "Pip", "run_7", ""] {
+        assert(kind_of(String(not_one)) == none)
+    }
+}
+
+@test
+fn finds_ids_at_any_depth_once_each() {
+    assert(found(#"{"agent": "a_4", "permission": "auto"}"#) == "a_4:agent")
+    assert(found(#"{"id": "rt_2", "flow": [{"agent": "a_1"}, {"agent": "a_4"}], "conversation": "c_9", "also": "a_1"}"#) == "rt_2:routine a_1:agent a_4:agent c_9:conversation")
+    assert(found(#"{"members": ["a_1", "a_2"], "text": "a_3 said hi"}"#) == "a_1:agent a_2:agent")
+    // A server and a secret, by the member that names them; a name elsewhere is words.
+    assert(found(#"{"server": "acta", "secret": "FIKEN_TOKEN", "name": "acta"}"#) == "acta:server FIKEN_TOKEN:secret")
+    assert(found(#""a_4""#) == "a_4:agent" and found("null") == "")
+}
+
+@test
+fn names_no_more_than_most() {
+    var many = List<Json>()
+    for n in 0..(MOST + 8) {
+        many.push(Json.Str("a_{n}"))
+    }
+    assert(ids_in(Json.Array(many)).len() == MOST)
+}

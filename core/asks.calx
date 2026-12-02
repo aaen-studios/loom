@@ -14,10 +14,16 @@ module core.asks
 // - `lines`: what the call is given, at most six, each named in words and cut to
 //   one short line: a long text ends with "…", a list is its items or how many,
 //   and an object its members. What the title says already isn't said again.
+//   An id the event's `names` has is shown by its name (LOO-514): a line that
+//   was one id also has `id`, `kind` (`agent`, `routine`, `conversation`, …)
+//   and, for an agent, its thread's `color`, for the mark the apps draw before
+//   the name and the id they show on hover; a line of `id` is labelled by its
+//   kind ("Routine").
 // - `more`: how many more there were than lines.
 // - `code`: the command or the script it runs, at most six lines.
 // - `raw`: all of it, for the card's Details: the whole script, or what the call
-//   is given as JSON, or empty when the lines and the code show it all.
+//   is given as JSON, with its ids, or empty when the lines and the code show
+//   it all.
 //
 // And what the card's head and steps show (LOO-278), all from the call itself:
 //
@@ -40,6 +46,7 @@ module core.asks
 // - `reason`: why the agent makes the call, in its own words, from an argument
 //   such as `thought` or `reason`, or empty.
 import std.json.{Json, parse, pretty}
+import std.regex.{Regex}
 import shared.obj.{Obj, at, bool_at, str_at}
 import shared.badge
 
@@ -240,19 +247,32 @@ fn plain(v: Json) -> bool {
     }
 }
 
-// A plain value in words: a string as it is, a bool as Yes or No, a number as
-// JSON writes it.
-fn words(v: Json) -> String {
-    if let s = v.as_str() { return s }
+// What `names`, an approval.needed event's, says `id` is: `{name, kind, color?}`,
+// or null for what it doesn't name.
+fn entry_for(id: String, names: Json) -> Json {
+    let n = names.get(id) ?? Json.Null
+    if (str_at(n.copy(), "name") ?? String()).trim().is_empty() { return Json.Null }
+    return n
+}
+
+// `text` by its name when it's an id `names` has, or else as it is.
+fn name_for(text: String, names: Json) -> String {
+    return str_at(entry_for(text.copy(), names), "name") ?? text.copy()
+}
+
+// A plain value in words: a string as it is, or its name when `names` has it as
+// an id, a bool as Yes or No, a number as JSON writes it.
+fn words(v: Json, names: Json) -> String {
+    if let s = v.as_str() { return name_for(s, names) }
     if let b = v.as_bool() { return String(if b { "Yes" } else { "No" }) }
     return "{v}"
 }
 
-// What says which one an object in a list is, by NAMES.
-fn name_of(v: Json) -> String? {
+// What says which one an object in a list is, by NAMES, an id by its name.
+fn name_of(v: Json, names: Json) -> String? {
     for k in NAMES.split(" ") {
         if let s = (v.get(k.copy()) ?? Json.Null).as_str() {
-            if not s.trim().is_empty() { return some(s.trim().copy()) }
+            if not s.trim().is_empty() { return some(name_for(s.trim().copy(), names)) }
         }
     }
     return none
@@ -264,29 +284,29 @@ fn count(n: usize, one: str, many: str) -> String {
     return "{n} {many}"
 }
 
-// A value as one short line, and whether the line is all of it. None for one
-// with nothing in it: null, "", [] or {}.
-fn line_of(v: Json) -> (String, bool)? {
+// A value as one short line, and whether the line is all of it, with the ids
+// `names` has by their names. None for one with nothing in it: null, "", [] or {}.
+fn line_of(v: Json, names: Json) -> (String, bool)? {
     if v == Json.Null { return none }
     if let s = v.as_str() {
         if s.trim().is_empty() { return none }
-        return some(first_line(s, VALUE_MOST))
+        return some(first_line(name_for(s, names), VALUE_MOST))
     }
     if let Json.Array(xs) = v.copy() {
         if xs.len() == 0 { return none }
         // Plain values as themselves, objects by their names, or else how many.
         var parts = List<String>()
-        var named = true
+        var all_named = true
         var all_plain = true
         for x in xs {
             if plain(x.copy()) {
-                parts.push(words(x.copy()))
+                parts.push(words(x.copy(), names.copy()))
             } else {
                 all_plain = false
-                if let n = name_of(x.copy()) { parts.push(n) } else { named = false }
+                if let n = name_of(x.copy(), names.copy()) { parts.push(n) } else { all_named = false }
             }
         }
-        if not named { return some((count(xs.len(), "item", "items"), false)) }
+        if not all_named { return some((count(xs.len(), "item", "items"), false)) }
         let (short, whole) = first_line(parts.join(", "), VALUE_MOST)
         return some((short, whole and all_plain))
     }
@@ -297,7 +317,7 @@ fn line_of(v: Json) -> (String, bool)? {
         for (k, x) in m {
             let name = label(k.copy()).to_lower_root()
             if plain(x.copy()) {
-                parts.push("{name}: {words(x.copy())}")
+                parts.push("{name}: {words(x.copy(), names.copy())}")
             } else if let Json.Array(ys) = x.copy() {
                 parts.push("{name}: {count(ys.len(), "item", "items")}")
             } else if x.len() > 0 {
@@ -308,7 +328,7 @@ fn line_of(v: Json) -> (String, bool)? {
         let (short, _) = first_line(parts.join(", "), VALUE_MOST)
         return some((short, false))
     }
-    return some((words(v), true))
+    return some((words(v, names), true))
 }
 
 // A command as one line of text: a string as it is, or a list of words joined.
@@ -395,7 +415,7 @@ fn steps_key(given: LinkedMap<String, Json>) -> String? {
 
 // A few of what a step is given, each a short chip, and how many more there were.
 // Only plain values and lists of them: an object is in Details.
-fn chips_of(args: Json) -> (List<Json>, i64) {
+fn chips_of(args: Json, names: Json) -> (List<Json>, i64) {
     var chips = List<Json>()
     var more: i64 = 0
     if let Json.Object(m) = args {
@@ -408,7 +428,7 @@ fn chips_of(args: Json) -> (List<Json>, i64) {
                 }
             }
             if not listed { continue }
-            let (value, _) = line_of(v.copy()) else continue
+            let (value, _) = line_of(v.copy(), names.copy()) else continue
             if chips.len() == CHIPS_MOST {
                 more += 1
                 continue
@@ -423,7 +443,7 @@ fn chips_of(args: Json) -> (List<Json>, i64) {
 // The steps of a call that runs the tools in `list`, each with its title, its
 // badge, its chips and how many more it was given; the services they reach,
 // once each, in order; and how many more steps there were than shown.
-fn steps_of(list: Json, server: String, icon: (String, String)) -> (List<Json>, List<String>, i64) {
+fn steps_of(list: Json, server: String, icon: (String, String), names: Json) -> (List<Json>, List<String>, i64) {
     var steps = List<Json>()
     var services = List<String>()
     var more: i64 = 0
@@ -436,7 +456,7 @@ fn steps_of(list: Json, server: String, icon: (String, String)) -> (List<Json>, 
                 more += 1
                 continue
             }
-            let (chips, more_chips) = chips_of(args_of(x.copy()))
+            let (chips, more_chips) = chips_of(args_of(x.copy()), names.copy())
             let title = if service.len() > 0 { "{action} in {service_name(service.copy())}" } else { action }
             let (reached, its_icon, its_dark) = if service.len() > 0 { (service, String(), String()) } else { (server.copy(), icon.0.copy(), icon.1.copy()) }
             steps.push(Obj.new().s("title", title).j("badge", badge.badge(reached, its_icon, its_dark)).j("chips", Json.Array(chips)).i("more", more_chips).done())
@@ -496,6 +516,8 @@ pub fn shown(e: Json) -> Json {
         let (effect, effect_words) = effect_of(kind, String("secret"))
         return Obj.new().s("what", String("secret")).j("lines", Json.Array(List<Json>())).i("more", 0).s("code", shown_code).s("raw", String()).s("title", asked).s("place", String()).j("badges", Json.Array(List<Json>())).j("effect", Obj.new().s("kind", effect).s("words", effect_words).done()).j("steps", Json.Array(List<Json>())).i("steps_more", 0).s("reason", String()).done()
     }
+    // What the instance found the call's ids are called (LOO-514).
+    let names = at(e.copy(), "names")
     let detail = at(e, "detail")
     var code = String()
     var what = String()
@@ -580,7 +602,7 @@ pub fn shown(e: Json) -> Json {
     if what == "mcp" or what == "plugin" {
         if let key = steps_key(given.copy()) {
             if let list = given.find(key.copy()) {
-                let (ss, found, more_steps) = steps_of(list.copy(), server.copy(), (icon.copy(), icon_dark.copy()))
+                let (ss, found, more_steps) = steps_of(list.copy(), server.copy(), (icon.copy(), icon_dark.copy()), names.copy())
                 steps = ss
                 services = found
                 steps_more = more_steps
@@ -624,8 +646,8 @@ pub fn shown(e: Json) -> Json {
     var lines = List<Json>()
     var more: i64 = 0
     for (k, v) in given {
-        let (value, all_of_it) = line_of(v.copy()) else continue
-        // What the title says already.
+        let (value, all_of_it) = line_of(v.copy(), names.copy()) else continue
+        // What the title says already, an id by its name.
         if all_of_it and value.trim().len() >= 3 and (asked.contains(value.trim()) or title.contains(value.trim())) { continue }
         if lines.len() == LINES_MOST {
             more += 1
@@ -633,7 +655,15 @@ pub fn shown(e: Json) -> Json {
             continue
         }
         if not all_of_it { whole = false }
-        lines.push(Obj.new().s("label", label(k.copy())).s("value", value).done())
+        // One id by its name: what it's the id of, for the mark before the name,
+        // and the id, for hover. A secret's or a server's name is its id.
+        let id = v.as_str() ?? String()
+        let n = if id.len() > 0 { entry_for(id.copy(), names.copy()) } else { Json.Null }
+        let its_kind = str_at(n.copy(), "kind") ?? String()
+        let by_name = n != Json.Null and str_at(n.copy(), "name") != some(id.copy())
+        var line = Obj.new().s("label", if k == "id" and by_name and its_kind.len() > 0 { label(its_kind.copy()) } else { label(k.copy()) }).s("value", value)
+        if by_name { line = line.s("id", id).s("kind", its_kind).maybe("color", str_at(n, "color")) }
+        lines.push(line.done())
     }
     var raw = String()
     if not whole {
@@ -832,6 +862,53 @@ fn shows_nothing_for_nothing() {
     assert("{s}" == #"{"what":"","lines":[],"more":0,"code":"","raw":"","title":"Delete the agent Pip","place":"","badges":[],"effect":{"kind":"","words":""},"steps":[],"steps_more":0,"reason":""}"#)
     let text = ask(#"{"title": "Run a command", "detail": "gh run list --branch main"}"#)
     assert(str_at(text, "code") == some(String("gh run list --branch main")))
+}
+
+// Every line's value, id and kind and colour, as "label=value(id,kind,color)".
+fn named_lines(s: Json) -> String {
+    var out = List<String>()
+    if let Json.Array(ls) = at(s, "lines") {
+        for l in ls {
+            let extra = if str_at(l.copy(), "id") == none { String() } else { "({str_at(l.copy(), "id") ?? String()},{str_at(l.copy(), "kind") ?? String()},{str_at(l.copy(), "color") ?? String()})" }
+            out.push("{str_at(l.copy(), "label") ?? String()}={str_at(l, "value") ?? String()}{extra}")
+        }
+    }
+    return out.join("|")
+}
+
+// Whether any line's value is a bare id.
+fn shows_an_id(s: Json) -> bool {
+    var id = Regex.new(String("^(a|rt|c|d|t|msg|run|tc|task)_[0-9]+$"))!
+    if let Json.Array(ls) = at(s, "lines") {
+        for l in ls {
+            if id.is_match(str_at(l, "value") ?? String()) { return true }
+        }
+    }
+    return false
+}
+
+@test
+fn shows_names_not_ids() {
+    // What the title says already, by its name, isn't said again (LOO-514).
+    let mode = ask(#"{"tool": "other", "title": "Set Lunsjkviss Levering's permission mode to auto", "detail": {"agent": "a_4", "permission": "auto"}, "names": {"a_4": {"name": "Lunsjkviss Levering", "kind": "agent", "color": "moss"}}}"#)
+    assert(named_lines(mode.copy()) == "" and not shows_an_id(mode))
+    let gone = ask(#"{"tool": "delete", "title": "Delete the routine Morning brief", "detail": {"id": "rt_2"}, "names": {"rt_2": {"name": "Morning brief", "kind": "routine"}}}"#)
+    assert(named_lines(gone) == "")
+    // Otherwise each id is its name, with what it is and its id, and `id` says its kind.
+    let routine = ask(#"{"tool": "other", "title": "Changes a routine", "detail": {"id": "rt_2", "agent": "a_1", "conversation": "c_9", "notify": true, "after": ["a_1", "a_7"]}, "names": {"rt_2": {"name": "Morning brief", "kind": "routine"}, "a_1": {"name": "Juniper", "kind": "agent", "color": "sky"}, "c_9": {"name": "Trip to Voss", "kind": "conversation"}}}"#)
+    assert(named_lines(routine.copy()) == "Routine=Morning brief(rt_2,routine,)|Agent=Juniper(a_1,agent,sky)|Conversation=Trip to Voss(c_9,conversation,)|Notify=Yes|After=Juniper, a_7")
+    // An id it has no name for stays as it is, and Details keeps the ids.
+    assert(shows_an_id(ask(#"{"title": "Deletes a task", "detail": {"id": "task_3"}, "names": {}}"#)))
+    let raw = ask(#"{"title": "Changes a routine", "detail": {"id": "rt_2", "prompt": "one\ntwo"}, "names": {"rt_2": {"name": "Morning brief", "kind": "routine"}}}"#)
+    assert((str_at(raw.copy(), "raw") ?? String()).contains("\"id\": \"rt_2\"") and not shows_an_id(raw))
+    // A secret's or a server's name is its id: nothing more to show.
+    let secret = ask(#"{"title": "Deletes a secret", "detail": {"secret": "FIKEN_TOKEN"}, "names": {"FIKEN_TOKEN": {"name": "FIKEN_TOKEN", "kind": "secret"}}}"#)
+    assert(named_lines(secret) == "Secret=FIKEN_TOKEN")
+    // A step's chips name them too.
+    let steps = ask(#"{"tool": "other", "title": "x", "detail": {"server": "composio", "tool": "COMPOSIO_MULTI_EXECUTE_TOOL", "arguments": {"tools": [{"tool_slug": "LOOM_DELETE_ROUTINE", "arguments": {"id": "rt_2"}}]}}, "names": {"rt_2": {"name": "Morning brief", "kind": "routine"}}}"#)
+    assert(steps_text(steps) == "Delete routine in Loom: ID=Morning brief")
+    // Without names, as an instance from before them sends it, the ids are as they were.
+    assert(named_lines(ask(#"{"title": "Run a command", "detail": {"agent": "a_4"}}"#)) == "Agent=a_4")
 }
 
 @test

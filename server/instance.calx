@@ -39,6 +39,7 @@ import server.announce
 import server.browser
 import server.calx_kit
 import server.cards
+import server.names as ask_ids
 import server.drafts
 import server.failed as turn_failed
 import server.catalog
@@ -1544,6 +1545,8 @@ const REGISTRY_FRESH_MS: i64 = 600000
 const FOLLOW_MS: i64 = 21600000
 // How long the person's profile may be: it goes into every session.
 const PROFILE_MOST: usize = 4000
+// How many bytes of a message's words name it on an ask (`Instance.named`).
+const MESSAGE_NAME_MOST: usize = 48
 // Side questions: how long one may be, and how much of the chat the agent is given.
 const SIDE_QUESTION_MOST: usize = 4000
 const SIDE_MESSAGES: usize = 40
@@ -7145,7 +7148,9 @@ impl Instance {
 
     fn event(i: Instance, user: String, kind: str, fields: Json) ! Error {
         let pushed = if kind == "notify" or kind == "approval.needed" { fields.copy() } else { Json.Null }
-        let e = try i.store.append_text(user.copy(), kind, fields)
+        // An ask names the ids its call is given, for the apps to show the names (LOO-514).
+        let sent = if kind == "approval.needed" { merge(fields.copy(), Obj.new().j("names", i.ask_names(user.copy(), at(fields.copy(), "detail"))).done()) } else { fields.copy() }
+        let e = try i.store.append_text(user.copy(), kind, sent)
         i.publish_text(user.copy(), e)
         if pushed != Json.Null { i.push_event(user, kind, pushed) }
     }
@@ -7214,6 +7219,58 @@ impl Instance {
             return str_at(a, "name") ?? agent.copy()
         }
         return agent.copy()
+    }
+
+    // The names of the ids an ask's call is given (server/names.calx), for the apps
+    // to show in their place (LOO-514): `{id: {name, kind, color?}}`, `color` an
+    // agent's thread colour. An id with nothing of the person's by it is left out,
+    // and stays as it is; a secret is only ever its name.
+    fn ask_names(i: Instance, user: String, detail: Json) -> Json {
+        var m = LinkedMap<String, Json>()
+        for (id, kind) in ask_ids.ids_in(detail) {
+            match i.named(user.copy(), id.copy(), kind.copy()) {
+                ok(found) => {
+                    if let n = found { m.insert(id.copy(), n) }
+                },
+                err(e) => eprintln("loom: naming {id} on an ask: {e}"),
+            }
+        }
+        return Json.Object(m)
+    }
+
+    // What `id`, of a thing of `kind`, is called, as `ask_names` gives it.
+    fn named(i: Instance, user: String, id: String, kind: String) -> Json? ! Error {
+        var name = String()
+        var color: String? = none
+        if kind == "agent" {
+            let a = try i.store.agent(user, id) else return none
+            name = str_at(a.copy(), "name") ?? String()
+            color = str_at(a, "color")
+        } else if kind == "routine" {
+            name = str_at(try i.store.routine(user, id) ?? Json.Null, "name") ?? String()
+        } else if kind == "conversation" {
+            let c = try i.store.conversation(user.copy(), id) else return none
+            name = str_at(c.copy(), "title") ?? String()
+            // A chat without a title is its agent's, as the apps show it.
+            if name.trim().is_empty() { name = i.agent_name(user, str_at(c, "agent") ?? String()) }
+        } else if kind == "task" {
+            name = str_at(try i.store.task(user, id) ?? Json.Null, "title") ?? String()
+        } else if kind == "device" {
+            let d = try i.store.device(user, id) else return none
+            name = d.name.copy()
+        } else if kind == "message" {
+            let msg = try i.store.message(user, id) else return none
+            let words = cut_short(rooms.words_of(msg), MESSAGE_NAME_MOST)
+            name = if words.len() > 0 { "“{words}”" } else { String("A message") }
+        } else if kind == "server" {
+            if try i.store.mcp_server(user, id.copy()) == none { return none }
+            name = id.copy()
+        } else if kind == "secret" {
+            if try i.store.secret_row(user, id.copy()) == none { return none }
+            name = id.copy()
+        }
+        if name.trim().is_empty() { return none }
+        return some(Obj.new().s("name", name.trim().copy()).s("kind", kind).maybe("color", color).done())
     }
 
     // A notify or an approval.needed, pushed to each of the person's phones

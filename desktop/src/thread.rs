@@ -481,6 +481,40 @@ pub fn tie(key: impl Into<SharedString>, taut: bool, tint: Hsla, h: f32) -> impl
 /// How long a dash of a slack tie is, and its gap, in pixels.
 const DASH: f32 = 4.0;
 
+/// How wide and high the short thread before an agent's name on a card is.
+pub const WISP: (f32, f32) = (14.0, 8.0);
+
+/// A short still thread in `tint`, one wave across `WISP`, as thin as the sidebar's:
+/// what a card draws before an agent's name (LOO-514).
+pub fn wisp(tint: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x0 = bounds.origin.x.as_f32();
+            let width = bounds.size.width.as_f32();
+            let mid = bounds.origin.y.as_f32() + bounds.size.height.as_f32() / 2.0;
+            let room = (bounds.size.height.as_f32() - thread_stroke::SMALL) / 2.0;
+            let steps = 24;
+            let mut pb = PathBuilder::stroke(px(thread_stroke::SMALL));
+            for i in 0..=steps {
+                let u = i as f32 / steps as f32;
+                let p = point(px(x0 + u * width), px(mid - (TAU * u).sin() * room));
+                if i == 0 {
+                    pb.move_to(p)
+                } else {
+                    pb.line_to(p)
+                }
+            }
+            if let Ok(path) = pb.build() {
+                window.paint_path(path, tint);
+            }
+        },
+    )
+    .w(px(WISP.0))
+    .h(px(WISP.1))
+    .flex_none()
+}
+
 fn span_drawn(key: SharedString, taut: bool, tint: Hsla, dashed: bool) -> Canvas<()> {
     canvas(
         |_, _, _| {},

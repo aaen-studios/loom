@@ -24067,6 +24067,65 @@ fn card_lines(p: Palette, lines: &[(String, String)], scale: f32) -> Div {
     out
 }
 
+/// What an ask's call is given, as `card_lines` draws lines (`core/asks.calx`), but a
+/// name the core put in an id's place has a mark before it, the agent's thread, a
+/// routine's clock or a chat's bubble, and its id on hover (LOO-514). `key` is the ask's
+/// call, so each line's hover is its own.
+fn ask_lines(p: Palette, key: &str, lines: &[model::AskLine], scale: f32) -> Div {
+    let mut out = div().flex().flex_col().gap(px(space::XS));
+    for (i, l) in lines.iter().enumerate() {
+        if l.id.is_empty() {
+            out = out.child(card_line(p, l.label.clone(), l.value.clone(), scale));
+            continue;
+        }
+        let mark = match l.kind.as_str() {
+            "agent" => Some(thread::wisp(thread::color(&l.color, p.dark)).into_any_element()),
+            "routine" => Some(
+                Icon::new(Ico::Clock)
+                    .xsmall()
+                    .text_color(p.ink_3)
+                    .into_any_element(),
+            ),
+            "conversation" => Some(
+                Icon::new(Ico::MessageCircle)
+                    .xsmall()
+                    .text_color(p.ink_3)
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
+        out = out.child(
+            div()
+                .flex()
+                .gap(px(space::M))
+                .text_size(px(size::SMALL * scale))
+                .child(
+                    div()
+                        .w(px(layout::FIELD_LABEL))
+                        .flex_none()
+                        .truncate()
+                        .text_color(p.ink_3)
+                        .child(l.label.clone()),
+                )
+                .child(
+                    div().flex_1().min_w_0().flex().child(
+                        div()
+                            .id(SharedString::from(format!("ask-line/{key}/{i}")))
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::XS + 1.0))
+                            .text_color(p.ink)
+                            .children(mark)
+                            .child(div().min_w_0().truncate().child(l.value.clone()))
+                            .tooltip(tip_text(l.id.clone())),
+                    ),
+                ),
+        );
+    }
+    out
+}
+
 /// A command or a script in a card, as it's written, wrapped to the card.
 fn card_code(p: Palette, text: impl Into<SharedString>, scale: f32) -> Div {
     div()
@@ -29016,7 +29075,7 @@ fn approval(
         card = card.row(card_steps(p, &s.steps, s.steps_more, scale));
     }
     if !s.lines.is_empty() {
-        card = card.row(card_lines(p, &s.lines, scale));
+        card = card.row(ask_lines(p, &a.call, &s.lines, scale));
     }
     if !s.code.is_empty() {
         card = card.row(card_code(p, s.code.clone(), scale));

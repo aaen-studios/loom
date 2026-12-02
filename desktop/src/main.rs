@@ -401,6 +401,8 @@ gpui_kit::assets::icon_assets!(
         Reply,
         TextQuote,
         MessageCircleQuestionMark,
+        // A chat's name on an ask's card (app.rs, ask_lines).
+        MessageCircle,
         GitBranch,
         AppWindow,
         Sheet,

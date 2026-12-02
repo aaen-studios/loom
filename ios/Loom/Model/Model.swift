@@ -1646,9 +1646,16 @@ func thoughtLine(_ text: String) -> String {
 /// what kind of call it is, its arguments as labelled lines, how many more there were,
 /// the command or script it runs, and everything for Details.
 struct Shown: Equatable, Sendable {
+    /// One of what a call is given: what it is and its value. A value that was an id the
+    /// instance named (LOO-514) is the name, with the `id`, shown on a long press, what
+    /// it's the id of (`agent`, `routine`, `conversation`, …), for the mark before it,
+    /// and an agent's thread colour.
     struct Line: Equatable, Sendable {
         var label: String
         var value: String
+        var id = ""
+        var kind = ""
+        var color = ""
     }
 
     /// One tool a call runs: what it does, the service it reaches, a few of its arguments
@@ -1693,7 +1700,9 @@ struct Shown: Equatable, Sendable {
             title = a["title"].text
             return
         }
-        func lines(_ j: JSON) -> [Line] { j.array.map { Line(label: $0["label"].text, value: $0["value"].text) } }
+        func lines(_ j: JSON) -> [Line] {
+            j.array.map { Line(label: $0["label"].text, value: $0["value"].text, id: $0["id"].text, kind: $0["kind"].text, color: $0["color"].text) }
+        }
         what = s["what"].text
         self.lines = lines(s["lines"])
         more = s["more"].int ?? 0
