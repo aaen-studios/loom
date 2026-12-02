@@ -135,10 +135,51 @@ fn read_transformation(cursor: ptr<function, InstanceCursor>) -> TransformationM
     );
 }
 
+// loom: a `Projection`, 16 words.
+fn read_projection(cursor: ptr<function, InstanceCursor>) -> Projection {
+    return Projection(
+        array<f32, 9>(
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+            read_f32(cursor),
+        ),
+        read_word(cursor),
+        read_word(cursor),
+        read_word(cursor),
+        read_bounds(cursor),
+    );
+}
+
+// loom: a `Projection` from the four texels it fills.
+fn projection_of_texels(texel0: vec4<u32>, texel1: vec4<u32>, texel2: vec4<u32>, texel3: vec4<u32>) -> Projection {
+    let values0 = bitcast<vec4<f32>>(texel0);
+    let values1 = bitcast<vec4<f32>>(texel1);
+    let values2 = bitcast<vec4<f32>>(texel2);
+    let values3 = bitcast<vec4<f32>>(texel3);
+    return Projection(
+        array<f32, 9>(
+            values0.x, values0.y, values0.z, values0.w,
+            values1.x, values1.y, values1.z, values1.w,
+            values2.x,
+        ),
+        texel2.y,
+        texel2.z,
+        texel2.w,
+        Bounds(values3.xy, values3.zw),
+    );
+}
+
 fn load_quad(instance_id: u32) -> Quad {
     // Keep this fixed-layout decoder explicit. Some WebGL shader compilers fail
     // to optimize the cursor's branches and dynamic vector indexing for quads.
-    let first_texel_index = instance_id * 10u;
+    // loom: 14 texels, the last four its projection.
+    let first_texel_index = instance_id * 14u;
     let width = textureDimensions(t_instances).x;
     let texel0 = fetch_instance_texel(first_texel_index, width);
     let texel1 = fetch_instance_texel(first_texel_index + 1u, width);
@@ -150,6 +191,10 @@ fn load_quad(instance_id: u32) -> Quad {
     let texel7 = fetch_instance_texel(first_texel_index + 7u, width);
     let texel8 = fetch_instance_texel(first_texel_index + 8u, width);
     let texel9 = fetch_instance_texel(first_texel_index + 9u, width);
+    let texel10 = fetch_instance_texel(first_texel_index + 10u, width);
+    let texel11 = fetch_instance_texel(first_texel_index + 11u, width);
+    let texel12 = fetch_instance_texel(first_texel_index + 12u, width);
+    let texel13 = fetch_instance_texel(first_texel_index + 13u, width);
 
     let values0 = bitcast<vec4<f32>>(texel0);
     let values1 = bitcast<vec4<f32>>(texel1);
@@ -187,11 +232,13 @@ fn load_quad(instance_id: u32) -> Quad {
         Hsla(values7.x, values7.y, values7.z, values7.w),
         Corners(values8.x, values8.y, values8.z, values8.w),
         Edges(values9.x, values9.y, values9.z, values9.w),
+        projection_of_texels(texel10, texel11, texel12, texel13),
     );
 }
 
 fn load_shadow(instance_id: u32) -> Shadow {
-    var cursor = instance_cursor(instance_id * 28u);
+    // loom: 44 words, the last 16 its projection.
+    var cursor = instance_cursor(instance_id * 44u);
     return Shadow(
         read_word(&cursor),
         read_f32(&cursor),
@@ -203,6 +250,7 @@ fn load_shadow(instance_id: u32) -> Shadow {
         read_corners(&cursor),
         read_word(&cursor),
         read_word(&cursor),
+        read_projection(&cursor),
     );
 }
 
@@ -222,7 +270,8 @@ fn load_path_sprite(instance_id: u32) -> PathSprite {
 }
 
 fn load_underline(instance_id: u32) -> Underline {
-    var cursor = instance_cursor(instance_id * 16u);
+    // loom: 32 words, the last 16 its projection.
+    var cursor = instance_cursor(instance_id * 32u);
     return Underline(
         read_word(&cursor),
         read_word(&cursor),
@@ -231,11 +280,13 @@ fn load_underline(instance_id: u32) -> Underline {
         read_hsla(&cursor),
         read_f32(&cursor),
         read_word(&cursor),
+        read_projection(&cursor),
     );
 }
 
 fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
-    var cursor = instance_cursor(instance_id * 28u);
+    // loom: 44 words, the last 16 its projection.
+    var cursor = instance_cursor(instance_id * 44u);
     return MonochromeSprite(
         read_word(&cursor),
         read_word(&cursor),
@@ -244,12 +295,13 @@ fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
         read_bounds(&cursor),
         read_hsla(&cursor),
         read_transformation(&cursor),
+        read_projection(&cursor),
     );
 }
 
 fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
-    // loom: 30 words, with the transformation at the end.
-    var cursor = instance_cursor(instance_id * 30u);
+    // loom: 46 words, with the transformation and then the projection at the end.
+    var cursor = instance_cursor(instance_id * 46u);
     return PolychromeSprite(
         read_word(&cursor),
         read_word(&cursor),
@@ -260,5 +312,6 @@ fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
         read_bounds(&cursor),
         read_corners(&cursor),
         read_transformation(&cursor),
+        read_projection(&cursor),
     );
 }

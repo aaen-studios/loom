@@ -167,6 +167,17 @@ struct TransformationMatrix {
     translation: vec2<f32>,
 }
 
+// loom: how a primitive is projected onto the window (`Projection` in GPUI's scene.rs): its
+// own plane taken to the window by a 3 × 3 matrix, row by row, and clipped there by `clip`.
+// One that isn't projected (`projected` is 0) is drawn as before.
+struct Projection {
+    m: array<f32, 9>,
+    projected: u32,
+    pad0: u32,
+    pad1: u32,
+    clip: Bounds,
+}
+
 fn to_device_position_impl(position: vec2<f32>) -> vec4<f32> {
     let device_position = position / globals.viewport_size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
     return vec4<f32>(device_position, 0.0, 1.0);
@@ -204,6 +215,138 @@ fn distance_from_clip_rect_transformed(unit_vertex: vec2<f32>, bounds: Bounds, c
     let position = unit_vertex * vec2<f32>(bounds.size) + bounds.origin;
     let transformed = transpose(transform.rotation_scale) * position + transform.translation;
     return distance_from_clip_rect_impl(transformed, clip_bounds);
+}
+
+// loom: a point of a primitive's plane as it shows on the window, as (x, y, w) before
+// dividing by w.
+fn project_point(projection: Projection, position: vec2<f32>) -> vec3<f32> {
+    let m = projection.m;
+    return vec3<f32>(
+        m[0] * position.x + m[1] * position.y + m[2],
+        m[3] * position.x + m[4] * position.y + m[5],
+        m[6] * position.x + m[7] * position.y + m[8],
+    );
+}
+
+// loom: a projected point in clip space. Its w is kept, so what's drawn between the corners
+// is interpolated in the primitive's own plane, as perspective needs.
+fn to_device_position_projected(shown: vec3<f32>) -> vec4<f32> {
+    let device_position = shown.xy / globals.viewport_size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0) * shown.z;
+    return vec4<f32>(device_position, 0.0, shown.z);
+}
+
+// loom: how far a projected point is inside `clip` on the window, each way, times its w,
+// which keeps the sign however it's interpolated.
+fn distance_from_clip_rect_projected(shown: vec3<f32>, clip: Bounds) -> vec4<f32> {
+    let tl = shown.xy - clip.origin * shown.z;
+    let br = (clip.origin + clip.size) * shown.z - shown.xy;
+    return vec4<f32>(tl.x, br.x, tl.y, br.y);
+}
+
+// loom: how many of the window's pixels one of the plane's covers across at `position`.
+fn projected_scale_at(projection: Projection, position: vec2<f32>) -> f32 {
+    let shown = project_point(projection, position);
+    if (shown.z <= 0.0) {
+        return 1.0;
+    }
+    let m = projection.m;
+    let screen = shown.xy / shown.z;
+    let dx = (vec2<f32>(m[0], m[3]) - screen * m[6]) / shown.z;
+    let dy = (vec2<f32>(m[1], m[4]) - screen * m[7]) / shown.z;
+    return sqrt(abs(dx.x * dy.y - dx.y * dy.x));
+}
+
+// loom: how far a projected primitive's quad reaches past its bounds at a corner, in its own
+// pixels, so the smoothing outside its edges shows: a window's pixel, and at least one of its own.
+fn projected_margin(projection: Projection, corner: vec2<f32>) -> f32 {
+    return clamp(1.0 / max(projected_scale_at(projection, corner), 0.001), 1.0, 32.0);
+}
+
+// loom: how many of the window's pixels one of the plane's covers across where `position`, a
+// point of the plane interpolated across the primitive, is drawn. Distances measured in the
+// plane are multiplied by it to smooth edges over a window's pixel. Derivatives need it
+// called before anything returns early.
+fn projected_scale(position: vec2<f32>) -> f32 {
+    let dx = dpdx(position);
+    let dy = dpdy(position);
+    let area = abs(dx.x * dy.y - dx.y * dy.x);
+    return select(1.0, inverseSqrt(area), area > 0.0);
+}
+
+// loom: a corner of a primitive's quad: where it shows on the window, where it is in its own
+// plane, and how far it is inside the content mask (in its own plane) and inside the
+// projection's clip (on the window). A projected one's quad reaches past its bounds so its
+// smoothing shows; one that isn't is placed exactly as before.
+struct Placed {
+    position: vec4<f32>,
+    local_position: vec2<f32>,
+    clip_distances: vec4<f32>,
+    projected_clip_distances: vec4<f32>,
+}
+
+fn place(unit_vertex: vec2<f32>, bounds: Bounds, content_mask: Bounds, projection: Projection) -> Placed {
+    if (projection.projected != 0u) {
+        let corner = unit_vertex * bounds.size + bounds.origin;
+        let local_position = corner + (unit_vertex * 2.0 - 1.0) * projected_margin(projection, corner);
+        let shown = project_point(projection, local_position);
+        return Placed(
+            to_device_position_projected(shown),
+            local_position,
+            distance_from_clip_rect_impl(local_position, content_mask),
+            distance_from_clip_rect_projected(shown, projection.clip),
+        );
+    }
+    return Placed(
+        to_device_position(unit_vertex, bounds),
+        unit_vertex * bounds.size + bounds.origin,
+        distance_from_clip_rect(unit_vertex, bounds, content_mask),
+        vec4<f32>(1.0),
+    );
+}
+
+// loom: a sprite's corner moved by its transformation and then projected, its quad reaching a
+// window's pixel past its bounds, so its edges are smoothed outside as well as inside.
+// `unit_vertex` comes back moved out with it, for the tile.
+struct PlacedSprite {
+    placed: Placed,
+    unit_vertex: vec2<f32>,
+}
+
+fn place_projected_sprite(unit_vertex: vec2<f32>, bounds: Bounds, content_mask: Bounds, transform: TransformationMatrix, projection: Projection) -> PlacedSprite {
+    let rotation_scale = transpose(transform.rotation_scale);
+    let corner = rotation_scale * (unit_vertex * bounds.size + bounds.origin) + transform.translation;
+    let margin = projected_margin(projection, corner);
+    let moved = (unit_vertex * (bounds.size + 2.0 * margin) - margin) / bounds.size;
+    let local_position = moved * bounds.size + bounds.origin;
+    let transformed = rotation_scale * local_position + transform.translation;
+    let shown = project_point(projection, transformed);
+    return PlacedSprite(
+        Placed(
+            to_device_position_projected(shown),
+            local_position,
+            distance_from_clip_rect_impl(transformed, content_mask),
+            distance_from_clip_rect_projected(shown, projection.clip),
+        ),
+        moved,
+    );
+}
+
+// loom: the texels a projected sprite's tile may be sampled from, so the pixels past its edges
+// sample the tile's edge.
+fn tile_clamp_of(tile: AtlasTile) -> vec4<f32> {
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let tile_origin = vec2<f32>(tile.bounds.origin);
+    let tile_size = max(vec2<f32>(tile.bounds.size), vec2<f32>(1.0));
+    return vec4<f32>(tile_origin + 0.5, tile_origin + tile_size - 0.5) / atlas_size.xyxy;
+}
+
+// loom: how much of a projected sprite shows at a point of its own plane: all of it inside
+// `bounds`, none outside, its edges smoothed over a window's pixel.
+fn projected_coverage(position: vec2<f32>, bounds: Bounds, aa_scale: f32) -> f32 {
+    let half_size = bounds.size * 0.5;
+    let outside = abs(position - bounds.origin - half_size) - half_size;
+    let distance = length(max(outside, vec2<f32>(0.0))) + min(max(outside.x, outside.y), 0.0);
+    return saturate(0.5 - distance * aa_scale);
 }
 
 // https://gamedev.stackexchange.com/questions/92015/optimized-linear-to-srgb-glsl
@@ -525,8 +668,11 @@ struct Quad {
     border_color: Hsla,
     corner_radii: Corners,
     border_widths: Edges,
+    projection: Projection,
 }
 
+// loom: with where it is in its own plane, and how far it is inside the clip on the window
+// when it's projected.
 struct QuadVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) border_color: vec4<f32>,
@@ -536,15 +682,18 @@ struct QuadVarying {
     @location(3) @interpolate(flat) background_solid: vec4<f32>,
     @location(4) @interpolate(flat) background_color0: vec4<f32>,
     @location(5) @interpolate(flat) background_color1: vec4<f32>,
+    @location(6) local_position: vec2<f32>,
+    @location(7) projected_clip_distances: vec4<f32>,
 }
 
 @vertex
 fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> QuadVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let quad = load_quad(instance_id);
+    let placed = place(unit_vertex, quad.bounds, quad.content_mask, quad.projection);
 
     var out = QuadVarying();
-    out.position = to_device_position(unit_vertex, quad.bounds);
+    out.position = placed.position;
 
     let gradient = prepare_gradient_color(
         quad.background.tag,
@@ -557,20 +706,31 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     out.background_color1 = gradient.color1;
     out.border_color = hsla_to_rgba(quad.border_color);
     out.quad_id = instance_id;
-    out.clip_distances = distance_from_clip_rect(unit_vertex, quad.bounds, quad.content_mask);
+    out.clip_distances = placed.clip_distances;
+    out.local_position = placed.local_position;
+    out.projected_clip_distances = placed.projected_clip_distances;
     return out;
 }
 
 @fragment
 fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+    // loom: measured before anything returns early, as derivatives need.
+    let measured_scale = projected_scale(input.local_position);
     // Alpha clip first, since we don't have `clip_distance`.
-    if (any(input.clip_distances < vec4<f32>(0.0))) {
+    if (any(input.clip_distances < vec4<f32>(0.0)) ||
+            any(input.projected_clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
     let quad = load_quad(input.quad_id);
+    // loom: a projected quad is drawn in its own plane, its edges smoothed over a window's
+    // pixel by measuring how many of those one of its own covers. One that isn't is drawn
+    // on the window's pixels, scale 1, exactly as before.
+    let projected = quad.projection.projected != 0u;
+    let position = select(input.position.xy, input.local_position, projected);
+    let aa_scale = select(1.0, measured_scale, projected);
 
-    let background_color = gradient_color(quad.background, input.position.xy, quad.bounds,
+    let background_color = gradient_color(quad.background, position, quad.bounds,
         input.background_solid, input.background_color0, input.background_color1);
 
     let unrounded = quad.corner_radii.top_left == 0.0 &&
@@ -579,7 +739,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
         quad.corner_radii.bottom_right == 0.0;
 
     // Fast path when the quad is not rounded and doesn't have any border
-    if (quad.border_widths.top == 0.0 &&
+    // loom: not for a projected quad, whose edges are smoothed below.
+    if (!projected &&
+            quad.border_widths.top == 0.0 &&
             quad.border_widths.left == 0.0 &&
             quad.border_widths.right == 0.0 &&
             quad.border_widths.bottom == 0.0 &&
@@ -589,12 +751,13 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
 
     let size = quad.bounds.size;
     let half_size = size / 2.0;
-    let point = input.position.xy - quad.bounds.origin;
+    let point = position - quad.bounds.origin;
     let center_to_point = point - half_size;
 
     // Signed distance field threshold for inclusion of pixels. 0.5 is the
     // minimum distance between the center of the pixel and the edge.
-    let antialias_threshold = 0.5;
+    // loom: in the quad's own pixels.
+    let antialias_threshold = 0.5 / aa_scale;
 
     // Radius of the nearest corner
     let corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
@@ -886,10 +1049,10 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
         // between the two as we slide inside the background.
         let blended_border = over(background_color, border_color);
         color = mix(background_color, blended_border,
-                    saturate(antialias_threshold - inner_sdf));
+                    saturate((antialias_threshold - inner_sdf) * aa_scale));
     }
 
-    return blend_color(color, saturate(antialias_threshold - outer_sdf));
+    return blend_color(color, saturate((antialias_threshold - outer_sdf) * aa_scale));
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -962,14 +1125,19 @@ struct Shadow {
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
     pad: u32, // align to 8 bytes
+    projection: Projection,
 }
 
+// loom: with where it is in its own plane, and how far it is inside the clip on the window
+// when it's projected.
 struct ShadowVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) color: vec4<f32>,
     @location(1) @interpolate(flat) shadow_id: u32,
     //TODO: use `clip_distance` once Naga supports it
     @location(3) clip_distances: vec4<f32>,
+    @location(4) local_position: vec2<f32>,
+    @location(5) projected_clip_distances: vec4<f32>,
 }
 
 @vertex
@@ -988,32 +1156,44 @@ fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) ins
         geometry.size += 2.0 * vec2<f32>(margin);
     }
 
+    // loom: placed as a projected quad is.
+    let placed = place(unit_vertex, geometry, shadow.content_mask, shadow.projection);
+
     var out = ShadowVarying();
-    out.position = to_device_position(unit_vertex, geometry);
+    out.position = placed.position;
     out.color = hsla_to_rgba(shadow.color);
     out.shadow_id = instance_id;
-    out.clip_distances = distance_from_clip_rect(unit_vertex, geometry, shadow.content_mask);
+    out.clip_distances = placed.clip_distances;
+    out.local_position = placed.local_position;
+    out.projected_clip_distances = placed.projected_clip_distances;
     return out;
 }
 
 @fragment
 fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
+    // loom: measured before anything returns early, as derivatives need.
+    let measured_scale = projected_scale(input.local_position);
     // Alpha clip first, since we don't have `clip_distance`.
-    if (any(input.clip_distances < vec4<f32>(0.0))) {
+    if (any(input.clip_distances < vec4<f32>(0.0)) ||
+            any(input.projected_clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
     let shadow = load_shadow(input.shadow_id);
+    // loom: a projected shadow is drawn in its own plane, as a projected quad is.
+    let projected = shadow.projection.projected != 0u;
+    let position = select(input.position.xy, input.local_position, projected);
+    let aa_scale = select(1.0, measured_scale, projected);
     let half_size = shadow.bounds.size / 2.0;
     let center = shadow.bounds.origin + half_size;
-    let center_to_point = input.position.xy - center;
+    let center_to_point = position - center;
 
     let corner_radius = pick_corner_radius(center_to_point, shadow.corner_radii);
 
     var alpha: f32;
     if (shadow.blur_radius == 0.0) {
-        let distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
-        alpha = saturate(0.5 - distance);
+        let distance = quad_sdf(position, shadow.bounds, shadow.corner_radii);
+        alpha = saturate(0.5 - distance * aa_scale);
     } else {
         // The signal is only non-zero in a limited range, so don't waste samples
         let low = center_to_point.y - half_size.y;
@@ -1037,9 +1217,9 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
         // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
         alpha = 1.0 - alpha;
-        let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
+        let element_distance = quad_sdf(position, shadow.element_bounds,
                                         shadow.element_corner_radii);
-        alpha *= saturate(0.5 - element_distance);
+        alpha *= saturate(0.5 - element_distance * aa_scale);
     }
 
     return blend_color(input.color, alpha);
@@ -1154,27 +1334,36 @@ struct Underline {
     color: Hsla,
     thickness: f32,
     wavy: u32,
+    projection: Projection,
 }
 
 
+// loom: with where it is in its own plane, and how far it is inside the clip on the window
+// when it's projected.
 struct UnderlineVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) color: vec4<f32>,
     @location(1) @interpolate(flat) underline_id: u32,
     //TODO: use `clip_distance` once Naga supports it
     @location(3) clip_distances: vec4<f32>,
+    @location(4) local_position: vec2<f32>,
+    @location(5) projected_clip_distances: vec4<f32>,
 }
 
 @vertex
 fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> UnderlineVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let underline = load_underline(instance_id);
+    // loom: placed as a projected quad is.
+    let placed = place(unit_vertex, underline.bounds, underline.content_mask, underline.projection);
 
     var out = UnderlineVarying();
-    out.position = to_device_position(unit_vertex, underline.bounds);
+    out.position = placed.position;
     out.color = hsla_to_rgba(underline.color);
     out.underline_id = instance_id;
-    out.clip_distances = distance_from_clip_rect(unit_vertex, underline.bounds, underline.content_mask);
+    out.clip_distances = placed.clip_distances;
+    out.local_position = placed.local_position;
+    out.projected_clip_distances = placed.projected_clip_distances;
     return out;
 }
 
@@ -1183,12 +1372,25 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     const WAVE_FREQUENCY: f32 = 2.0;
     const WAVE_HEIGHT_RATIO: f32 = 0.8;
 
+    // loom: measured before anything returns early, as derivatives need.
+    let measured_scale = projected_scale(input.local_position);
     // Alpha clip first, since we don't have `clip_distance`.
-    if (any(input.clip_distances < vec4<f32>(0.0))) {
+    if (any(input.clip_distances < vec4<f32>(0.0)) ||
+            any(input.projected_clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
     let underline = load_underline(input.underline_id);
+    // loom: a projected underline is drawn in its own plane, as a projected quad is, and a
+    // straight one has its edges smoothed.
+    let projected = underline.projection.projected != 0u;
+    let position = select(input.position.xy, input.local_position, projected);
+    let aa_scale = select(1.0, measured_scale, projected);
+    if (underline.wavy == 0u && projected)
+    {
+        let distance = quad_sdf(position, underline.bounds, Corners(0.0, 0.0, 0.0, 0.0));
+        return blend_color(input.color, saturate(0.5 - distance * aa_scale) * input.color.a);
+    }
     if (underline.wavy == 0u)
     {
         return blend_color(input.color, input.color.a);
@@ -1196,7 +1398,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
 
     let half_thickness = underline.thickness * 0.5;
 
-    let st = (input.position.xy - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
+    let st = (position - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
     let frequency = M_PI_F * WAVE_FREQUENCY * underline.thickness / underline.bounds.size.y;
     let amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.y;
 
@@ -1206,7 +1408,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let distance_in_pixels = distance * underline.bounds.size.y;
     let distance_from_top_border = distance_in_pixels - half_thickness;
     let distance_from_bottom_border = distance_in_pixels + half_thickness;
-    let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border));
+    let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border) * aa_scale);
     return blend_color(input.color, alpha * input.color.a);
 }
 
@@ -1220,40 +1422,75 @@ struct MonochromeSprite {
     content_mask: Bounds,
     color: Hsla,
     transformation: TransformationMatrix,
+    projection: Projection,
 }
 
 
+// loom: with how far it is inside the clip on the window when it's projected, and for a
+// projected one where it is in its own plane, its bounds there and the texels its tile may be
+// sampled from.
 struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
+    @location(4) local_position: vec2<f32>,
+    @location(5) projected_clip_distances: vec4<f32>,
+    @location(6) @interpolate(flat) tile_clamp: vec4<f32>,
+    @location(7) @interpolate(flat) local_bounds: vec4<f32>,
+    @location(8) @interpolate(flat) projected: u32,
 }
 
 @vertex
 fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> MonoSpriteVarying {
-    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    var unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let sprite = load_mono_sprite(instance_id);
 
     var out = MonoSpriteVarying();
-    out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+    out.projected_clip_distances = vec4<f32>(1.0);
+    out.tile_clamp = vec4<f32>(0.0, 0.0, 1.0, 1.0);
+    if (sprite.projection.projected != 0u) {
+        // loom: moved by its transformation, then projected. A glyph's tile ends at its
+        // outermost inked pixels, so its quad reaches a window's pixel past them, as a
+        // projected image's does, and those pixels sample the tile's edge.
+        let placed = place_projected_sprite(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation, sprite.projection);
+        unit_vertex = placed.unit_vertex;
+        out.position = placed.placed.position;
+        out.clip_distances = placed.placed.clip_distances;
+        out.projected_clip_distances = placed.placed.projected_clip_distances;
+        out.tile_clamp = tile_clamp_of(sprite.tile);
+    } else {
+        out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+        out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+    }
 
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
     out.color = hsla_to_rgba(sprite.color);
-    out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+    out.local_position = unit_vertex * sprite.bounds.size + sprite.bounds.origin;
+    out.local_bounds = vec4<f32>(sprite.bounds.origin, sprite.bounds.size);
+    out.projected = sprite.projection.projected;
     return out;
 }
 
 @fragment
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
+    let sample = textureSample(t_sprite, s_sprite, clamp(input.tile_position, input.tile_clamp.xy, input.tile_clamp.zw)).r;
     let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
+    // loom: measured before anything returns early, as derivatives need.
+    let aa_scale = projected_scale(input.local_position);
 
     // Alpha clip after using the derivatives.
-    if (any(input.clip_distances < vec4<f32>(0.0))) {
+    if (any(input.clip_distances < vec4<f32>(0.0)) ||
+            any(input.projected_clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
+    // loom: a projected glyph shows inside its bounds, its edges smoothed over a window's
+    // pixel. One that isn't is drawn exactly as before.
+    if (input.projected != 0u) {
+        let bounds = Bounds(input.local_bounds.xy, input.local_bounds.zw);
+        return blend_color(input.color, alpha_corrected * projected_coverage(input.local_position, bounds, aa_scale));
+    }
     return blend_color(input.color, alpha_corrected);
 }
 
@@ -1270,11 +1507,14 @@ struct PolychromeSprite {
     corner_radii: Corners,
     // loom: where the image is moved to, as for a monochrome sprite.
     transformation: TransformationMatrix,
+    // loom: how it's projected onto the window, after it's moved.
+    projection: Projection,
 }
 
 
 // loom: the image's own position (before it's moved) for the rounded corners, and the
-// texels its tile may be sampled from.
+// texels its tile may be sampled from. And how far it is inside the clip on the window when
+// it's projected.
 struct PolySpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
@@ -1282,6 +1522,7 @@ struct PolySpriteVarying {
     @location(3) clip_distances: vec4<f32>,
     @location(4) local_position: vec2<f32>,
     @location(5) @interpolate(flat) tile_clamp: vec4<f32>,
+    @location(6) projected_clip_distances: vec4<f32>,
 }
 
 // loom: whether a transformation moves anything.
@@ -1309,28 +1550,47 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     }
 
     var out = PolySpriteVarying();
-    // loom: positioned with the transformation, as a monochrome sprite is.
-    out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+    out.projected_clip_distances = vec4<f32>(1.0);
+    if (sprite.projection.projected != 0u) {
+        // loom: moved by its transformation, then projected, its quad reaching a window's
+        // pixel past its bounds, as a projected quad's does.
+        let placed = place_projected_sprite(vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u)), sprite.bounds, sprite.content_mask, sprite.transformation, sprite.projection);
+        unit_vertex = placed.unit_vertex;
+        out.position = placed.placed.position;
+        out.clip_distances = placed.placed.clip_distances;
+        out.projected_clip_distances = placed.placed.projected_clip_distances;
+        out.tile_clamp = tile_clamp_of(sprite.tile);
+    } else {
+        // loom: positioned with the transformation, as a monochrome sprite is.
+        out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+        out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+        out.tile_clamp = tile_clamp;
+    }
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
     out.sprite_id = instance_id;
-    out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
     out.local_position = unit_vertex * sprite.bounds.size + sprite.bounds.origin;
-    out.tile_clamp = tile_clamp;
     return out;
 }
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, clamp(input.tile_position, input.tile_clamp.xy, input.tile_clamp.zw));
+    // loom: measured before anything returns early, as derivatives need.
+    let measured_scale = projected_scale(input.local_position);
     // Alpha clip after using the derivatives.
-    if (any(input.clip_distances < vec4<f32>(0.0))) {
+    if (any(input.clip_distances < vec4<f32>(0.0)) ||
+            any(input.projected_clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
     let sprite = load_poly_sprite(input.sprite_id);
+    // loom: a projected image's edges are smoothed over a window's pixel, as a projected
+    // quad's are.
+    let projected = sprite.projection.projected != 0u;
+    let aa_scale = select(1.0, measured_scale, projected);
     // loom: rounded in the image's own space, so the corners turn with it. An image that
     // isn't moved keeps the screen position, so it's drawn to the bit as before.
-    let sdf_position = select(input.position.xy, input.local_position, is_transformed(sprite.transformation));
+    let sdf_position = select(input.position.xy, input.local_position, is_transformed(sprite.transformation) || projected);
     let distance = quad_sdf(sdf_position, sprite.bounds, sprite.corner_radii);
 
     var color = sample;
@@ -1338,7 +1598,7 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance));
+    return blend_color(color, sprite.opacity * saturate(0.5 - distance * aa_scale));
 }
 
 // --- surfaces --- //
