@@ -58,7 +58,18 @@ fn main() ! Error {
         return
     }
     if verb == "image" { return }
-    if verb == "run" {
+    // Its network namespace and resolv.conf, for the fence (server/fence.calx),
+    // which goes in with `unshare nsenter`, or with Docker from a container of its
+    // own on its network (`run --rm --network container:BOX`).
+    if verb == "inspect" and line.contains("SandboxKey") {
+        if not fs.exists("{dir}/{last}") { exit(1) }
+        println("/run/fake/netns/{last} {dir}/{last}.resolv")
+        return
+    }
+    if verb == "unshare" { return }
+    if verb == "run" and line.contains("--network container:") { return }
+    if verb == "init" { return }
+    if verb == "run" or verb == "create" {
         var name = String()
         var image = String()
         var n: usize = 0
@@ -67,7 +78,7 @@ fn main() ! Error {
             if args[n] == "--entrypoint" and n + 2 < args.len() { image = args[n + 2].copy() }
             n += 1
         }
-        try fs.write_text("{dir}/{name}", String("running"))
+        try fs.write_text("{dir}/{name}", String(if verb == "run" { "running" } else { "created" }))
         try fs.write_text("{dir}/{name}.image", image)
         return
     }

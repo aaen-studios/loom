@@ -12,7 +12,11 @@ module server.sandbox
 // except one port: the gate (server/gate.calx), which passes only `loom mcp`'s
 // calls on to the instance. Podman's reaches it through pasta, at 127.0.0.1;
 // Docker's are on a network of loom's own, `loom`, and reach the gate at its
-// gateway, as loom's own user rather than root, with no capabilities. The
+// gateway, as loom's own user rather than root, with no capabilities. Nor does
+// it reach the server's own addresses, the networks the server is on, a tailnet
+// among them, or anything else private: its network is fenced (server/
+// fence.calx) before anything runs in it, Podman's between `init` and `start`,
+// Docker's once it runs, while it runs only `sleep`. The
 // person's agent programs run in it with `exec`, and loom's own tools reach them
 // through the image's `loom mcp`. It keeps running between agents, so what the
 // person installs in it stays until the instance moves or the person is removed.
@@ -43,6 +47,7 @@ import std.tar.{Kind, StreamReader, StreamWriter}
 import std.thread.{Task}
 import std.time.{Timestamp}
 import server.egress
+import server.fence
 
 // The image a sandbox runs, unless `loom serve --sandbox-image` names another:
 // loom's own, which has Node for the agents that start with npx, git, and `loom`
@@ -99,6 +104,12 @@ const CLOSED: str = "closed"
 
 // What the `loom.runs` label says of a sandbox whose user is loom's own (`isolation`).
 const RUNS_AS: str = "loom"
+
+// What the `loom.fence` label says of a sandbox whose network is fenced each time
+// it starts (server/fence.calx), or of one closed to the network, which has none
+// to fence. One made before the fence, without it, is made again.
+const FENCED: str = "1"
+const UNFENCED: str = "none"
 
 pub struct Sandboxes {
     pub runtime: String    // podman or docker
@@ -541,15 +552,17 @@ impl Sandboxes {
         let closed = place.closed
         let label = if closed { String(CLOSED) } else { self.gate_url() }
         let runs_as = String(RUNS_AS)
+        let fenced = if closed { String(UNFENCED) } else { String(FENCED) }
         // Made for a gate somewhere else, seeing another folder (an agent's own
-        // that was made secluded, or normal again), or by a loom whose sandboxes ran
-        // as another user: made again, keeping the folders.
-        let looked = try self.command().args([String("inspect"), String("--format"), String(#"{{.State.Running}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.sees"}} {{index .Config.Labels "loom.runs"}}"#), box.copy()]).output()
+        // that was made secluded, or normal again), by a loom whose sandboxes ran
+        // as another user, or before the fence: made again, keeping the folders.
+        let looked = try self.command().args([String("inspect"), String("--format"), String(#"{{.State.Running}} {{index .Config.Labels "loom.fence"}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.sees"}} {{index .Config.Labels "loom.runs"}}"#), box.copy()]).output()
         if looked.status.success() {
             let said = looked.text().trim().copy()
-            if said == "true {label} {home} {runs_as}" { return }
-            if said == "false {label} {home} {runs_as}" {
-                try self.run([String("start"), box])
+            if said == "true {fenced} {label} {home} {runs_as}" { return }
+            if said == "false {fenced} {label} {home} {runs_as}" {
+                if self.runtime == "docker" { try self.run([String("start"), box.copy()]) } else { try self.run([String("init"), box.copy()]) }
+                try self.started(box, closed)
                 return
             }
             try self.run([String("rm"), String("-f"), box.copy()])
@@ -557,7 +570,12 @@ impl Sandboxes {
             // their agents wrote is that user's: it becomes loom's, as it now is in them.
             if self.runtime != "docker" and not said.ends_with(" {runs_as}") { self.own_again(home.copy()) }
         }
-        let head: List<String> = [String("run"), String("-d"), String("--name"), box.copy(), String("--label"), "loom.gate={label}", String("--label"), "loom.sees={home}", String("--label"), "loom.user={user}", String("--label"), "loom.runs={runs_as}", String("--init")]
+        // Podman's is made and given its namespace (`init`) without starting, so
+        // its network is fenced before anything runs in it; Docker has no such
+        // step, and its sandbox runs only `sleep` until it's fenced.
+        let verb: List<String> = if self.runtime == "docker" { [String("run"), String("-d")] } else { [String("create")] }
+        var head = verb
+        head.extend([String("--name"), box.copy(), String("--label"), "loom.gate={label}", String("--label"), "loom.sees={home}", String("--label"), "loom.user={user}", String("--label"), "loom.runs={runs_as}", String("--label"), "loom.fence={fenced}", String("--init")])
         let rest: List<String> = [String("-v"), "{home}:{home}:Z", String("-v"), "{self.acp}:{self.acp}:ro,z", String("-e"), "HOME={home}", String("-w"), home.copy(), String("--entrypoint"), String("sleep"), self.image.copy(), String("infinity")]
         // With every limit first. Where the system doesn't let loom set one (no
         // cgroup controllers delegated to its user, or storage without quotas), the
@@ -574,8 +592,14 @@ impl Sandboxes {
                 args.extend([String("--storage-opt"), "size={DISK}"])
             }
             args.extend(rest.copy())
-            let made = try self.command().args(args).output()
-            if made.status.success() { return }
+            var made = try self.command().args(args).output()
+            // Where a limit can't be set, Podman may say so only as it makes the
+            // container's namespaces.
+            if made.status.success() and self.runtime != "docker" { made = try self.command().args([String("init"), box.copy()]).output() }
+            if made.status.success() {
+                try self.started(box, closed)
+                return
+            }
             let why = made.error_text().trim().copy()
             match self.command().args([String("rm"), String("-f"), box.copy()]).output() {
                 ok(_) => {},
@@ -594,6 +618,39 @@ impl Sandboxes {
                 fail "{self.runtime} didn't start the sandbox: {why}"
             }
         }
+    }
+
+    // Lets `box` run, made or stopped before: initialized with Podman, running
+    // with Docker. Its network is fenced first, unless it's closed to the network
+    // and has none (server/fence.calx), and with Podman it starts after. One whose
+    // network can't be fenced is stopped, and doesn't run.
+    fn started(self, box: String, closed: bool) ! Error {
+        if not closed {
+            if let err(e) = self.close_network(box.copy()) {
+                match self.command().args([String("stop"), String("-t"), String("0"), box.copy()]).output() {
+                    ok(_) => {},
+                    err(_) => {},
+                }
+                fail "{box} couldn't be kept off the server's own addresses and networks, so it doesn't run: {e}"
+            }
+        }
+        if self.runtime != "docker" { try self.run([String("start"), box.copy()]) }
+    }
+
+    // Fences `box`'s network: with Podman, in the namespace `init` made, from
+    // outside; with Docker, once it runs, from a container of its own on its
+    // network, which lets the gate through.
+    fn close_network(self, box: String) ! Error {
+        let keep = fence.blocked(fence.own_addresses())
+        if not fence.before_start(self.runtime.copy(), String()) {
+            let out = try self.command().args(fence.helper_args(box, self.image.copy(), self.gate_host.copy(), self.gate, keep)).output()
+            if not out.status.success() { fail "{out.error_text().trim()}{out.text().trim()}" }
+            return
+        }
+        let looked = try self.command().args([String("inspect"), String("--format"), String(fence.INSPECT), box.copy()]).output()
+        let (ns, conf) = fence.namespace(looked.text()) else { fail "it has no network namespace yet: {looked.error_text().trim()}" }
+        let out = try self.command().args(fence.nsenter_args(ns, conf, String(), 0, keep)).output()
+        if not out.status.success() { fail "{out.error_text().trim()}{out.text().trim()}" }
     }
 
     // A Podman command, with its temporary files in the data folder. Rootless

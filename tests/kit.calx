@@ -7,6 +7,7 @@ import std.env
 import std.fs
 import std.http.{Header, get, post}
 import std.json.{Json}
+import std.net.{Net, interfaces}
 import std.process.{Child, Command, Stdio}
 import std.thread.{sleep}
 import shared.client
@@ -228,6 +229,71 @@ pub fn write_program(path: String, data: List<u8>) ! Error {
     if env.os() != "macos" { return }
     let signed = try Command.new(String("codesign")).args([String("--force"), String("--sign"), String("-"), path.copy()]).output()
     if not signed.status.success() { fail "codesign {path}: {signed.error_text()}" }
+}
+
+/// What a sandbox or an agent's computer, run for real, must find closed and open
+/// (PLAN.md, "Sandboxes", "Its network"; server/fence.calx): a listener on every
+/// IPv4 address of this computer's, which each of its own addresses reaches, and
+/// in CI, a dummy interface with a tailnet's address, a home's and a cloud's, and
+/// a public one, as a server has besides its main one. Each is `host:port`.
+pub struct Fenced {
+    pub net: Net    // holds the listener
+    pub closed: List<String>    // the server's loopback and own addresses, its networks, and a cloud's metadata
+    pub open: List<String>    // the internet, by address and by name
+    dummy: bool
+}
+
+/// The dummy interface's name, and what it holds: a tailnet's address (100.64/10),
+/// a home's (192.168/16), a cloud's private networks' (10/8, 172.16/12), and a
+/// public one, which only the server's own addresses' rule keeps a container from.
+const DUMMY: str = "loomfence0"
+const DUMMY_ADDRESSES: str = "100.100.7.1 192.168.250.7 10.250.7.1 172.31.250.7 198.51.100.7"
+
+/// Sets up what `Fenced` says, before any sandbox or computer is made, since their
+/// fence names the server's addresses as they are when each starts. The dummy
+/// interface takes `sudo -n`, so it's added only in CI (CI=true) or with
+/// LOOM_FENCE_DUMMY=1, and left out, saying so, where sudo asks.
+pub fn fenced() -> Fenced ! Error {
+    var dummy = false
+    if env.variable(String("CI")) == some(String("true")) or env.variable(String("LOOM_FENCE_DUMMY")) == some(String("1")) {
+        dummy = sudo_ip([String("link"), String("add"), String(DUMMY), String("type"), String("dummy")])
+        if dummy {
+            for a in DUMMY_ADDRESSES.split(" ") {
+                if not sudo_ip([String("addr"), String("add"), "{a}/32", String("dev"), String(DUMMY)]) { dummy = false }
+            }
+            if not sudo_ip([String("link"), String("set"), String(DUMMY), String("up")]) { dummy = false }
+        }
+        if not dummy { println("      no dummy interface for the fence's test: sudo -n ip didn't work here") }
+    }
+    let net = try Net.new()
+    let port = try net.listen(String("0.0.0.0"), 0)
+    var closed: List<String> = ["127.0.0.1:{port}", String("169.254.169.254:80")]
+    for i in try interfaces() {
+        for a in i.addresses {
+            if a.is_v4() and not a.is_loopback() {
+                let t = "{a.to_string()}:{port}"
+                if not closed.contains(t.copy()) { closed.push(t) }
+            }
+        }
+    }
+    let open: List<String> = [String("1.1.1.1:443"), String("github.com:443")]
+    return Fenced { net: net, closed: closed, open: open, dummy: dummy }
+}
+
+fn sudo_ip(args: List<String>) -> bool {
+    var all: List<String> = [String("-n"), String("ip")]
+    all.extend(args)
+    return match Command.new(String("sudo")).args(all).output() {
+        ok(o) => o.status.success(),
+        err(_) => false,
+    }
+}
+
+impl Fenced {
+    /// Takes the dummy interface away again, if it was added.
+    pub fn end(self) {
+        if self.dummy { _ = sudo_ip([String("link"), String("del"), String(DUMMY)]) }
+    }
 }
 
 /// A device a test signs in, as the command line's would be.

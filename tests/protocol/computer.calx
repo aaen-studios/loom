@@ -154,8 +154,14 @@ fn main() ! Error {
     let shot = try say(mut app, chat.copy(), String("m_5"), String("/mcp computer_screenshot \{\}"))
     try see(shot.contains("made just now") and shot.contains("computer-screenshot-"), "the first call makes the computer, and its picture is kept for attach_files", shot.copy())
     let log = log_of(state.copy())
-    try see(log.contains("run -d --name loom-computer-u_1-{old} ") and log.contains("--memory 3g --cpus 2 --pids-limit 1024") and log.contains("--cap-drop ALL") and log.contains("-v loom-computer-u_1-{old}:/home/agent") and log.contains(":/home/agent/loom:z"), "kept to its own: its limits, its own disk and the agent's folder", log.copy())
+    try see(log.contains("create --name loom-computer-u_1-{old} ") and log.contains("--memory 3g --cpus 2 --pids-limit 1024") and log.contains("--cap-drop ALL") and log.contains("-v loom-computer-u_1-{old}:/home/agent") and log.contains(":/home/agent/loom:z"), "kept to its own: its limits, its own disk and the agent's folder", log.copy())
     try see(not log.contains("--privileged") and not log.contains(".sock"), "and nothing of the server's", log.copy())
+    // Its network is fenced in the namespace `init` made, before it starts (server/fence.calx).
+    let made_at = log.find("create --name loom-computer-u_1-{old} ") ?? 0
+    let init_at = log.find("init loom-computer-u_1-{old}\n") ?? 0
+    let fence_at = log.find("unshare nsenter --net=/run/fake/netns/loom-computer-u_1-{old} sh -c ") ?? 0
+    let start_at = log.find("start loom-computer-u_1-{old}\n") ?? 0
+    try see(made_at < init_at and init_at < fence_at and fence_at < start_at and log.contains("100.64.0.0/10 ") and log.contains("192.168.0.0/16 "), "and its network is fenced off the server's own addresses and networks before it starts", log.copy())
     let clicked = try say(mut app, chat.copy(), String("m_6"), String("/mcp computer_click \{\"x\":100,\"y\":200,\"count\":2\}"))
     try see(clicked.contains("Double-clicked at 100, 200"), "a click goes to its screen", clicked.copy())
     let ran = try say(mut app, chat.copy(), String("m_7"), String("/mcp computer_run \{\"command\":\"echo hi\"\}"))

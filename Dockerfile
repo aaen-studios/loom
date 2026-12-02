@@ -29,13 +29,14 @@ RUN sed -i "s/^const VERSION: str = \".*\"/const VERSION: str = \"$VERSION\"/" s
 
 # What runs: Node, for the ACP agents most people use (they start with npx),
 # libcurl, which std.http uses on Linux, git for agents that work in repos,
-# Chromium with fonts for every script and emoji, for the agents' browsers, and
-# the same Calx, with the C library's files its programs link with (libc6-dev),
-# so `calx` works in the agents' shell and in their routines' gates, here and in
-# every sandbox, which runs this image (PLAN.md, "Calx for agents").
+# Chromium with fonts for every script and emoji, for the agents' browsers,
+# iproute2, whose `ip` fences a sandbox's network on Docker (server/fence.calx),
+# and the same Calx, with the C library's files its programs link with
+# (libc6-dev), so `calx` works in the agents' shell and in their routines' gates,
+# here and in every sandbox, which runs this image (PLAN.md, "Calx for agents").
 FROM node:22-bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libcurl4 libc6-dev git \
+    && apt-get install -y --no-install-recommends ca-certificates libcurl4 libc6-dev git iproute2 \
         chromium fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fontconfig \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir /data \

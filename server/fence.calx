@@ -1,0 +1,271 @@
+module server.fence
+
+// What a sandbox or an agent's computer never reaches (PLAN.md, "Sandboxes:
+// where members' agents run", "Its network"; LOO-504). Both runtimes carry a
+// container's connections out through the server, pasta with the server's own
+// sockets and Docker through its bridge, so a container reaches whatever the
+// server reaches: the server's own addresses, which most of its services listen
+// on, the networks it's on (a home's or an office's, a cloud's, a tailnet's) and
+// its link-local ones, such as a cloud's metadata service. The fence keeps it to
+// the internet.
+//
+// It's policy routing in the container's own network namespace: a rule for each
+// of the ranges below and each of the server's own addresses, which answers
+// "unreachable" before any route is looked at, so it holds whatever routes the
+// namespace has. Before them, the nameservers the runtime gave it keep port 53,
+// and a sandbox on Docker keeps the gate. The container's own processes can't
+// change the rules: the namespace belongs to the runtime's user namespace, or the
+// server's, where they have no CAP_NET_ADMIN.
+//
+// Podman on this Linux, or in loom's WSL distro, closes it between `init`, which
+// makes the namespace, and `start`, with `podman unshare nsenter` and the system's
+// own `ip`, so nothing in the container runs before it holds. Docker, and an
+// engine in a VM of its own, which have no such step, close it as soon as the
+// container runs, from a container of its own on the same network with only
+// CAP_NET_ADMIN, made from the container's image, which has `ip`: a sandbox runs
+// only `sleep` until loom execs in it, and a computer's start waits until loom
+// says its network is closed (`computer.START`).
+import std.net.{Ip, interfaces}
+
+// The networks no sandbox or computer reaches: this network (0/8), the private
+// ones (10/8, 172.16/12, 192.168/16, and IPv6's unique local fc00::/7, which
+// holds Tailscale's fd7a:115c:a1e0::/48), the shared address space carriers and
+// Tailscale use (100.64/10), loopback, link-local (a cloud's metadata service at
+// 169.254.169.254, and Podman's address for the server, 169.254.1.2), the IETF's
+// own (192.0.0.0/24), the benchmarking range OrbStack puts its machines and the
+// Mac in (198.18/15), multicast, and what's reserved, broadcast with it.
+pub fn ranges() -> List<String> {
+    return [
+        String("0.0.0.0/8"), String("10.0.0.0/8"), String("100.64.0.0/10"), String("127.0.0.0/8"),
+        String("169.254.0.0/16"), String("172.16.0.0/12"), String("192.0.0.0/24"), String("192.168.0.0/16"),
+        String("198.18.0.0/15"), String("224.0.0.0/4"), String("240.0.0.0/4"),
+        String("::1/128"), String("fc00::/7"), String("fe80::/10"), String("ff00::/8"),
+    ]
+}
+
+// The bytes of an address, 4 or 16.
+fn bytes_of(ip: Ip) -> List<u8> {
+    var out = List<u8>()
+    match ip {
+        Ip.V4(b) => {
+            for x in b { out.push(x) }
+        },
+        Ip.V6(b, _) => {
+            for x in b { out.push(x) }
+        },
+    }
+    return out
+}
+
+// `ip` as IPv4, when it's IPv4 written as IPv6 (::ffff:a.b.c.d), as a socket
+// on both says the address it reached; otherwise as it is.
+pub fn plain(ip: Ip) -> Ip {
+    if let Ip.V6(b, _) = ip {
+        var mapped = b[10] == 255 and b[11] == 255
+        for k in 0usize..10 {
+            if b[k] != 0 { mapped = false }
+        }
+        if mapped { return Ip.V4([b[12], b[13], b[14], b[15]]) }
+    }
+    return ip
+}
+
+// The masks of a byte's first 0 to 7 bits.
+const MASKS: [u8; 8] = [0, 128, 192, 224, 240, 248, 252, 254]
+
+// Whether `ip` is in the network `net` writes ("10.0.0.0/8", "fc00::/7").
+pub fn within(ip: Ip, net: String) -> bool {
+    let (first, len) = net.split_once("/") ?? (net.copy(), String())
+    let base = Ip.parse(first.copy()) else return false
+    let a = bytes_of(plain(ip))
+    let n = bytes_of(base)
+    if a.len() != n.len() { return false }
+    let bits = usize.parse(len) ?? (n.len() * 8)
+    if bits > n.len() * 8 { return false }
+    for k in 0usize..bits / 8 {
+        if a[k] != n[k] { return false }
+    }
+    let rest = bits % 8
+    if rest == 0 { return true }
+    let m = MASKS[rest]
+    return a[bits / 8] & m == n[bits / 8] & m
+}
+
+// An address the tests write.
+fn addr(text: str) -> Ip {
+    return Ip.parse(String(text)) ?? Ip.V4([0, 0, 0, 0])
+}
+
+@test
+fn networks_hold_their_addresses() {
+    assert(within(addr("100.106.70.96"), String("100.64.0.0/10")))
+    assert(within(addr("100.127.255.255"), String("100.64.0.0/10")) and not within(addr("100.128.0.1"), String("100.64.0.0/10")))
+    assert(not within(addr("100.63.255.255"), String("100.64.0.0/10")))
+    assert(within(addr("172.31.0.1"), String("172.16.0.0/12")) and not within(addr("172.32.0.1"), String("172.16.0.0/12")))
+    assert(within(addr("fd7a:115c:a1e0::e14c:4661"), String("fc00::/7")) and not within(addr("2001:db8::1"), String("fc00::/7")))
+    // IPv4 written as IPv6 is IPv4.
+    assert(within(addr("::ffff:10.1.2.3"), String("10.0.0.0/8")))
+    assert(not within(addr("10.1.2.3"), String("fc00::/7")) and not within(addr("fc00::1"), String("10.0.0.0/8")))
+    assert(within(addr("82.22.146.64"), String("82.22.146.64/32")) and within(addr("82.22.146.64"), String("82.22.146.64")))
+    assert(not within(addr("82.22.146.65"), String("82.22.146.64/32")) and not within(addr("1.2.3.4"), String("nonsense/8")))
+}
+
+// Whether a sandbox or computer is kept from `ip`: it's in one of the ranges, or
+// it's one of `ours`, the server's own addresses.
+pub fn fenced(ip: Ip, ours: List<Ip>) -> bool {
+    let p = plain(ip)
+    for net in ranges() {
+        if within(p, net) { return true }
+    }
+    let a = bytes_of(p)
+    for o in ours {
+        if bytes_of(plain(o)) == a { return true }
+    }
+    return false
+}
+
+// The server's own addresses, but its loopback's: each of its interfaces', as
+// they are now.
+pub fn own_addresses() -> List<Ip> {
+    var out = List<Ip>()
+    let found = match interfaces() {
+        ok(list) => list,
+        err(_) => return out,
+    }
+    for i in found {
+        for a in i.addresses {
+            if not a.is_loopback() { out.push(a) }
+        }
+    }
+    return out
+}
+
+// What the rules keep a container from: the ranges, then each of `ours` that none
+// of them holds, as an address alone (/32 or /128).
+pub fn blocked(ours: List<Ip>) -> List<String> {
+    var out = ranges()
+    for o in ours {
+        let p = plain(o)
+        var held = false
+        for net in ranges() {
+            if within(p, net) { held = true }
+        }
+        if held { continue }
+        let bits = if p.is_v4() { 32 } else { 128 }
+        let text = "{p.to_string()}/{bits}"
+        if not out.contains(text.copy()) { out.push(text) }
+    }
+    return out
+}
+
+@test
+fn the_servers_own_addresses_are_kept_from_too() {
+    let ours: List<Ip> = [addr("82.22.146.64"), addr("100.106.70.96"), addr("10.5.0.2"), addr("2a01:4f8::1"), addr("fe80::9e8f:9c35:cb5b:63db"), addr("82.22.146.64")]
+    let b = blocked(ours.copy())
+    // The ranges, then the public ones alone, once each.
+    assert(b[0] == "0.0.0.0/8" and b.contains(String("100.64.0.0/10")) and b.contains(String("fc00::/7")))
+    assert(b.len() == ranges().len() + 2)
+    assert(b[b.len() - 2] == "82.22.146.64/32" and b[b.len() - 1] == "2a01:4f8::1/128")
+    assert(fenced(addr("82.22.146.64"), ours.copy()) and fenced(addr("100.100.100.100"), List<Ip>()) and fenced(addr("169.254.169.254"), List<Ip>()))
+    assert(fenced(addr("::ffff:192.168.1.1"), List<Ip>()) and fenced(addr("198.19.249.3"), List<Ip>()))
+    assert(not fenced(addr("1.1.1.1"), ours.copy()) and not fenced(addr("2606:4700::1111"), ours))
+}
+
+// The rules, as `sh -c` runs them in the container's network namespace, with
+// what its runtime made its /etc/resolv.conf as $1, the gate's address and port as
+// $2 and $3 (both "" for none), and what's kept from after them. Once they hold,
+// it does nothing again. With no IPv6 in the system, there's nothing of IPv6 to
+// keep from. Protocols go by number, UDP 17 and TCP 6: `ip` looks a name up in
+// /etc/protocols, which a slim image hasn't.
+pub const RULES: str = #"
+set -eu
+conf=$1; gate=$2; port=$3; shift 3
+if ip -4 rule show | grep -q '^1001:'; then exit 0; fi
+v6=; [ -e /proc/net/if_inet6 ] && v6=1
+fam() { case $1 in *:*) echo 6 ;; *) echo 4 ;; esac; }
+add() { f=$1; shift; if [ "$f" = 6 ] && [ -z "$v6" ]; then return 0; fi; ip -"$f" rule add "$@"; }
+for ns in $(sed -n 's/^[[:space:]]*nameserver[[:space:]][[:space:]]*\([0-9A-Fa-f.:]*\).*/\1/p' "$conf"); do
+  add "$(fam "$ns")" to "$ns" ipproto 17 dport 53 lookup main priority 1000
+  add "$(fam "$ns")" to "$ns" ipproto 6 dport 53 lookup main priority 1000
+done
+if [ -n "$gate" ]; then add "$(fam "$gate")" to "$gate" ipproto 6 dport "$port" lookup main priority 1000; fi
+for a in "$@"; do add "$(fam "$a")" to "$a" unreachable priority 1001; done
+"#
+
+// How a container's network is closed on a runtime of `kind` (podman or docker)
+// that runs `host` ("" on this Linux, "wsl" in loom's WSL distro, "desktop" for
+// an engine in a VM of its own): true for Podman here or in WSL, between `init`
+// and `start`, from outside; false for the rest, from a container on its network
+// once it runs.
+pub fn before_start(kind: String, host: String) -> bool {
+    return kind == "podman" and host != "desktop"
+}
+
+// What Podman's `inspect` says of a container's network namespace and the
+// resolv.conf it made for it, for `nsenter_args`.
+pub const INSPECT: str = #"{{.NetworkSettings.SandboxKey}} {{.ResolvConfPath}}"#
+
+// Its namespace and resolv.conf, from what INSPECT said, or none when it has no
+// namespace yet.
+pub fn namespace(said: String) -> (String, String)? {
+    let (ns, conf) = said.trim().split_once(" ") ?? (said.trim().copy(), String())
+    if ns.len() == 0 or ns.starts_with("<") { return none }
+    return some((ns.copy(), conf.trim().copy()))
+}
+
+fn rule_args(conf: String, gate_host: String, gate: u16, keep: List<String>) -> List<String> {
+    var out: List<String> = [String("sh"), String("-c"), String(RULES), String("loom"), conf.copy()]
+    if gate_host.len() > 0 and gate > 0 {
+        out.push(gate_host.copy())
+        out.push("{gate}")
+    } else {
+        out.push(String())
+        out.push(String())
+    }
+    out.extend(keep.copy())
+    return out
+}
+
+// What Podman runs to close the network namespace `ns`, whose resolv.conf is
+// `conf`: the rules, as the runtime's user namespace's root, in that namespace,
+// with the system's own `ip`.
+pub fn nsenter_args(ns: String, conf: String, gate_host: String, gate: u16, keep: List<String>) -> List<String> {
+    var out: List<String> = [String("unshare"), String("nsenter"), "--net={ns}"]
+    out.extend(rule_args(conf, gate_host, gate, keep))
+    return out
+}
+
+// What Docker, or an engine in a VM of its own, runs to close the network of the
+// running container `box`: the rules, in a container of its own from `image` on
+// the same network, with no capability but CAP_NET_ADMIN, and box's resolv.conf,
+// which a container on another's network has.
+pub fn helper_args(box: String, image: String, gate_host: String, gate: u16, keep: List<String>) -> List<String> {
+    var out: List<String> = [String("run"), String("--rm"), String("--network"), "container:{box}", String("--cap-drop"), String("ALL"), String("--cap-add"), String("NET_ADMIN"), String("--security-opt"), String("no-new-privileges"), String("--user"), String("0:0"), String("--entrypoint"), String("sh"), image.copy(), String("-c"), String(RULES), String("loom"), String("/etc/resolv.conf")]
+    let rest = rule_args(String(), gate_host, gate, keep)
+    // After `sh -c RULES loom conf`: the gate, then what's kept from.
+    out.extend(rest[5..].copy())
+    return out
+}
+
+@test
+fn the_rules_go_in_the_containers_own_namespace() {
+    let keep = blocked(List<Ip>())
+    let p = nsenter_args(String("/run/user/993/netns/netns-1"), String("/run/user/993/containers/x/resolv.conf"), String(), 0, keep.copy())
+    assert(p[0] == "unshare" and p[1] == "nsenter" and p[2] == "--net=/run/user/993/netns/netns-1" and p[3] == "sh" and p[4] == "-c" and p[5] == RULES and p[6] == "loom")
+    assert(p[7] == "/run/user/993/containers/x/resolv.conf" and p[8] == "" and p[9] == "" and p[10] == "0.0.0.0/8" and p.len() == 10 + keep.len())
+    let d = helper_args(String("loom-u_2"), String("img"), String("172.18.0.1"), 4000, keep.copy())
+    let line = d.join(" ")
+    assert(line.starts_with("run --rm --network container:loom-u_2 --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges --user 0:0 --entrypoint sh img -c "))
+    // After `sh -c RULES loom /etc/resolv.conf`: the gate's address and port, then what's kept from.
+    let at = d.len() - keep.len()
+    assert(d[at - 4] == "loom" and d[at - 3] == "/etc/resolv.conf" and d[at - 2] == "172.18.0.1" and d[at - 1] == "4000" and d[at] == "0.0.0.0/8")
+    // What's let through comes first (1000), what's kept from after (1001), both
+    // before the main table (32766) and after the local one (0), so a container's
+    // own addresses stay its own.
+    assert(RULES.contains("lookup main priority 1000") and RULES.contains("unreachable priority 1001") and RULES.contains("'^1001:'"))
+    assert(RULES.contains("ipproto 17 dport 53") and RULES.contains("ipproto 6 dport 53") and not RULES.contains("ipproto udp") and not RULES.contains("ipproto tcp"))
+    assert(before_start(String("podman"), String()) and before_start(String("podman"), String("wsl")))
+    assert(not before_start(String("podman"), String("desktop")) and not before_start(String("docker"), String()))
+    assert(namespace(String("/run/user/993/netns/netns-1 /run/user/993/containers/x/resolv.conf\n")) == some((String("/run/user/993/netns/netns-1"), String("/run/user/993/containers/x/resolv.conf"))))
+    assert(namespace(String(" ")) == none and namespace(String("<no value> ")) == none)
+}

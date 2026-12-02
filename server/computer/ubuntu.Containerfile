@@ -16,7 +16,7 @@ RUN apt-get update \
     && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        xvfb x11-utils x11-xserver-utils xdotool xclip ffmpeg dbus-x11 at-spi2-core \
+        xvfb x11-utils x11-xserver-utils xdotool xclip ffmpeg dbus-x11 at-spi2-core iproute2 \
         xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar \
         mousepad ristretto xarchiver tumbler yaru-theme-gtk yaru-theme-icon greybird-gtk-theme \
         firefox libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \
