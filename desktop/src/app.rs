@@ -17422,6 +17422,80 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// The People page, for owners and admins of an instance on a server: invite someone,
     /// with a link to pass on, and see who's in, to make them an admin or remove them.
+    /// The line under a person on People (pick A): "Computers awake at once", how many
+    /// are awake now, and a stepper from 0 to 8.
+    fn computers_line(
+        &self,
+        person: &model::Person,
+        most: i64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let awake = match person.computers_awake {
+            0 => "None awake now".to_string(),
+            n => format!("{n} awake now"),
+        };
+        let step = |label: &'static str, ico: Ico, to: i64, on: bool| {
+            let user = person.id.clone();
+            div()
+                .id(SharedString::from(format!("{label}-{}", person.id)))
+                .role(Role::Button)
+                .aria_label(label)
+                .w(px(24.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(if on { p.ink_2 } else { p.ink_3 })
+                .when(on, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(f) = this.model.set_person_computers(&user, to) {
+                                this.send(f);
+                            }
+                            cx.notify();
+                        }))
+                })
+                .when(!on, |d| d.opacity(0.4))
+                .child(Icon::new(ico).xsmall())
+        };
+        let stepper = div()
+            .flex()
+            .items_center()
+            .h(px(26.0))
+            .rounded(px(radius::ROW))
+            .border_1()
+            .border_color(p.line_strong)
+            .overflow_hidden()
+            .child(step("Fewer", Ico::Minus, most - 1, most > 0))
+            .child(
+                div()
+                    .min_w(px(20.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(size::SMALL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(most.to_string()),
+            )
+            .child(step(
+                "More",
+                Ico::Plus,
+                most + 1,
+                most < model::Model::COMPUTERS_MOST,
+            ));
+        div()
+            .pl(px(control::LEAD + space::M))
+            .bg(p.raised)
+            .child(self.row(
+                None,
+                "Computers awake at once",
+                Some(awake),
+                Some(stepper.into_any_element()),
+            ))
+            .into_any_element()
+    }
+
     fn people_page(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         if let Some(why) = self.model.people_refused.clone() {
@@ -17570,6 +17644,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 )
                 .into_any_element(),
             );
+            // How many computers they may have awake: the owner's to set, where
+            // computers run.
+            if let Some(most) = person
+                .computers
+                .filter(|_| self.model.computers.here && self.model.computers.owner)
+            {
+                everyone.push(self.computers_line(&person, most, cx));
+            }
         }
         if let Some((who, link, expires)) = self.model.reset_made.clone() {
             everyone.push(self.copy_row(

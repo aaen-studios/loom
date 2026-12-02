@@ -958,6 +958,10 @@ pub struct Person {
     pub username: String,
     /// owner, admin or member.
     pub role: String,
+    /// How many computers they may have awake at once, and how many are; None from an
+    /// instance from before computers.
+    pub computers: Option<i64>,
+    pub computers_awake: i64,
 }
 
 /// An invite still open: its id, the role it gives, the uses it has left, and when it
@@ -9910,6 +9914,11 @@ impl Model {
                                 id: s(u, "user"),
                                 username: s(u, "username"),
                                 role: s(u, "role"),
+                                computers: u.get("computers").and_then(Value::as_i64),
+                                computers_awake: u
+                                    .get("computers_awake")
+                                    .and_then(Value::as_i64)
+                                    .unwrap_or(0),
                             })
                             .collect()
                     })
@@ -12628,6 +12637,26 @@ impl Model {
     pub fn set_role(&mut self, user: &str, role: &str) -> Value {
         let id = self.id("app.person");
         json!({"t": "cmd", "id": id, "name": "user.role", "args": {"user": user, "role": role}})
+    }
+
+    /// The most computers anyone may have awake at once.
+    pub const COMPUTERS_MOST: i64 = 8;
+
+    /// Lets `user` have `most` computers awake at once, from 0 to 8: the owner's, on
+    /// People. None where it's already that, or out of range.
+    pub fn set_person_computers(&mut self, user: &str, most: i64) -> Option<Value> {
+        if !(0..=Self::COMPUTERS_MOST).contains(&most) {
+            return None;
+        }
+        let p = self.people.iter_mut().find(|p| p.id == user)?;
+        if p.computers == Some(most) {
+            return None;
+        }
+        p.computers = Some(most);
+        let id = self.id("app.person");
+        Some(
+            json!({"t": "cmd", "id": id, "name": "user.computers", "args": {"user": user, "most": most}}),
+        )
     }
 
     /// Makes a link that sets a new password for `user`, whose name is `username`.
@@ -19096,6 +19125,27 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("Only the owner"));
+    }
+
+    #[test]
+    fn a_persons_computers_limit_is_read_and_stepped_from_0_to_8() {
+        let mut m = Model::new();
+        let [people, _invites, _log] = m.load_people().try_into().unwrap();
+        m.result(&json!({"t": "result", "id": people["id"], "ok": true, "value": {"users": [
+            {"user": "u_1", "username": "elliot", "role": "owner", "computers": 2, "computers_awake": 1},
+            {"user": "u_2", "username": "ann", "role": "member"}]}}));
+        assert_eq!(m.people[0].computers, Some(2));
+        assert_eq!(m.people[0].computers_awake, 1);
+        // Where computers don't run, there's no limit to show.
+        assert_eq!(m.people[1].computers, None);
+        let cmd = m.set_person_computers("u_1", 3).unwrap();
+        assert_eq!(cmd["name"], "user.computers");
+        assert_eq!(cmd["args"], json!({"user": "u_1", "most": 3}));
+        assert_eq!(m.people[0].computers, Some(3));
+        assert!(m.set_person_computers("u_1", 3).is_none());
+        assert!(m.set_person_computers("u_1", -1).is_none());
+        assert!(m.set_person_computers("u_1", 9).is_none());
+        assert!(m.set_person_computers("u_1", 0).is_some());
     }
 
     #[test]

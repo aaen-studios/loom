@@ -55,6 +55,9 @@ pub struct Computers {
     /// "", and whether it's doing it now.
     pub setup: String,
     pub setting_up: bool,
+    /// Whether this person is the instance's owner, as acp.list says, who sets how many
+    /// computers each person may have awake.
+    pub owner: bool,
     /// The agent whose computer this device watches, and whether it only follows it,
     /// in the small window, which shows a computer only while it runs.
     pub watching: Option<String>,
@@ -103,6 +106,7 @@ impl Model {
         self.computers.here = v.get("computers").and_then(Value::as_bool).unwrap_or(false);
         self.computers.why = s(v, "computer_why");
         self.computers.setup = s(v, "computer_setup");
+        self.computers.owner = v.get("owner").and_then(Value::as_bool).unwrap_or(false);
         self.computers.setting_up = v
             .get("computer_setting_up")
             .and_then(Value::as_bool)
