@@ -20544,10 +20544,11 @@ mod tests {
         let mut m = Model::new();
         m.select(Some("a_1".into()));
         let asked = m.edit_agent();
-        assert_eq!(asked.len(), 4);
+        assert_eq!(asked.len(), 5);
         assert_eq!(asked[1]["name"], "agent.summary");
         assert_eq!(asked[2]["name"], "acp.list");
         assert_eq!(asked[3]["name"], "routine.list");
+        assert_eq!(asked[4]["name"], "worker.list");
         assert_eq!(m.summary, None);
         m.result(
             &json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": {
