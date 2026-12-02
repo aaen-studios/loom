@@ -54,12 +54,16 @@ fn run(i: Instance) ! Error {
     let message = str_at(shown, "id") ?? String()
     var old = try Session.connect_without_frames(i.base.copy(), i.token.copy(), app.seq)
     _ = try old.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message).s("view", String("ticks")).done()])).done())
+    // Each view.changed ends a wait, so the 2 s are counted however steadily they come;
+    // a view.frame would be read on the way, and kept in `frames`.
     let from = old.frames.len()
     let began = unsafe { Instant.now() }
-    while ms_since(began) < 2000 {
-        match old.until("view.frame", "", 300) {
+    loop {
+        let spent = ms_since(began)
+        if spent >= 2000 { break }
+        match old.until("event", "view.changed", u32.wrap(2000 - spent)) {
             ok(_) => {},
-            err(_) => {},
+            err(_) => break,
         }
     }
     var frames = 0
