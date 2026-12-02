@@ -13608,12 +13608,18 @@ ACTA_KEY=secret:ACTA_KEY",
                 .w_full(),
             )
             .child(appear(swatches, self.enter(0.45, 0.4)))
+            // A line between the name and colours and the switch, which is for the
+            // whole agent (LOO-494).
+            .child(appear(
+                div().w(px(200.0)).h(px(1.0)).bg(p.line),
+                self.enter(0.48, 0.4),
+            ))
             // Private from the start, cut off from what the other agents share.
             .child(appear(
                 div()
                     .id("make-private")
                     .role(Role::Switch)
-                    .aria_label("Secluded")
+                    .aria_label("Secluded agent")
                     .flex()
                     .items_center()
                     .gap(px(space::S))
@@ -13621,8 +13627,9 @@ ACTA_KEY=secret:ACTA_KEY",
                     .text_color(if self.make.private { p.ink } else { p.ink_2 })
                     .cursor_pointer()
                     .child(Icon::new(Ico::Lock).small())
-                    .child("Secluded")
+                    .child("Secluded agent")
                     .child(self.switch("make-private-switch", self.make.private))
+                    .tooltip(secluded_tip(p))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.make.private = !this.make.private;
                         cx.notify();
@@ -15001,19 +15008,25 @@ ACTA_KEY=secret:ACTA_KEY",
         let private_row = div()
             .flex()
             .flex_col()
+            // Under the pointer, that it's the whole agent and what it loses (LOO-494).
             .child(
-                self.switch_row("edit-private", "Secluded", "", private, cx, |this| {
-                    let Some(agent) = this.model.editing.clone() else {
-                        return;
-                    };
-                    let on = this.model.agent(&agent).is_some_and(|a| a.private);
-                    if on {
-                        let f = this.model.set_private(&agent, false);
-                        this.send(f);
-                    } else if this.model.can_private {
-                        this.private_armed = !this.private_armed;
-                    }
-                }),
+                div()
+                    .id("edit-private-row")
+                    .tooltip(secluded_tip(self.p))
+                    .child(
+                        self.switch_row("edit-private", "Secluded", "", private, cx, |this| {
+                            let Some(agent) = this.model.editing.clone() else {
+                                return;
+                            };
+                            let on = this.model.agent(&agent).is_some_and(|a| a.private);
+                            if on {
+                                let f = this.model.set_private(&agent, false);
+                                this.send(f);
+                            } else if this.model.can_private {
+                                this.private_armed = !this.private_armed;
+                            }
+                        }),
+                    ),
             )
             // Where nothing keeps it to its own folder, it can't be made secluded, and
             // the switch says why (LOO-462). One private already can be made normal.
@@ -29415,6 +29428,29 @@ fn tip_text(words: String) -> impl Fn(&mut Window, &mut App) -> AnyView + 'stati
     move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx)
 }
 
+/// The Secluded switch's tooltip, on New agent's and under Runs: that it's the whole
+/// agent, not its name, and what it loses, in Make secluded's words (LOO-494).
+fn secluded_tip(p: Palette) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
+            div()
+                .max_w(px(280.0))
+                .py(px(3.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.ink)
+                        .child(PRIVATE_WHOLE),
+                )
+                .child(div().text_color(p.ink_2).child(PRIVATE_LOSES))
+        })
+        .build(window, cx)
+    }
+}
+
 /// The dot on the rail at a thread's or a yarn's corner: something said there that
 /// wasn't seen yet.
 fn rail_dot(p: Palette) -> Div {
@@ -31124,6 +31160,10 @@ const PRIVATE_LOSES: &str = "It starts fresh, in a sandbox of its own: only its 
 
 /// Why an agent can't be made secluded on this computer (LOO-462).
 const PRIVATE_NOT_HERE: &str = "This computer can't keep an agent to its own folder yet.";
+
+/// The Secluded switch's tooltip's heading: the switch is for the agent, not the name
+/// beside it (LOO-494).
+const PRIVATE_WHOLE: &str = "The whole agent, not its name";
 
 /// What a new chat offers to ask, under the composer.
 const SUGGESTIONS: [&str; 3] = [
