@@ -223,6 +223,10 @@ struct SettingsView: View {
             }
         }
         .task { notifications = await Notifications.status() }
+        // A `loom://shop/AUTHOR/NAME` link goes on to Spools, which opens Shop with its sheet.
+        .onChange(of: model.shop.link, initial: true) { _, name in
+            if name != nil, !model.shop.spoolsShowing { spoolsOpen = true }
+        }
         .onAppear {
             model.loadDevices()
             model.loadDefaults()

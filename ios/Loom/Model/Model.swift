@@ -470,6 +470,11 @@ struct Card: Equatable, Sendable {
     /// For `routine` (RoutineCard.swift): the routine an agent made or changed, as the
     /// card shows it.
     var routineCard: RoutineCard?
+    /// For `shop_install` and `shop_publish` (Shop.swift): the package to install, or to
+    /// publish as it will be. `call`, `state` and `said` are the card's; `message`,
+    /// `sending` and `error` its answer's.
+    var shopInstall: ShopInstallCard?
+    var shopPublish: ShopPublishCard?
     /// For choices, the answer the card keeps once the person has answered (PLAN.md, "An
     /// answer stays on its card"): the option they picked, or their own words; `sending`
     /// while it's on its way. For choices and forms, when they answered, in ms.
@@ -516,9 +521,11 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
         routineCard = type == "routine" ? RoutineCard(c) : nil
+        shopInstall = type == "shop_install" ? ShopInstallCard(c) : nil
+        shopPublish = type == "shop_publish" ? ShopPublishCard(c) : nil
         ask = type == "secret_new" ? SecretAsk(c) : nil
         voice = type == "voice_setup" ? VoiceCard(c) : nil
         entry = c["entry"].text
@@ -2178,6 +2185,8 @@ final class Model {
     /// Each agent's workers in Background mode, and the one peeked at (Model/Workers.swift).
     var workers = WorkersState()
     var spools = SpoolsState()
+    /// The component shop: Shop's grid, a package's sheet, and the shop's cards (Shop.swift).
+    var shop = ShopState()
     /// The person's MCP servers, as `mcp.list` last gave them, for Spools' Installed.
     var mcpServers: [McpServer] = []
     /// Files the core has fetched, by SHA-256, or SHA-256 and ".thumb": where they are.
@@ -2515,6 +2524,7 @@ final class Model {
                     c.error = routineOnErrors[c.routine] ?? ""
                 }
                 if c.type == "routine" { routineCardNow(&c) }
+                if c.type == "shop_install" || c.type == "shop_publish" { shopCardNow(&c, message: out[i].id) }
                 if c.type == "draft" {
                     let key = "\(out[i].id)/\(c.id)"
                     c.message = out[i].id
@@ -2668,6 +2678,7 @@ final class Model {
             if state != "live" {
                 synced = false
                 weftLost()
+                shopLost()
                 // What was sent on the connection that went is never answered.
                 roomCreateLost(nil)
             }
@@ -2704,6 +2715,7 @@ final class Model {
             dirty.formUnion(CoreList.allCases)
             watchesStale()
             computersSynced()
+            shopSynced()
             programsWanted = true
             workersStale()
             // The core tells what catching up brought here, not an event at a time
@@ -2903,6 +2915,9 @@ final class Model {
         case "routine":
             // A routine made, changed or deleted, here or elsewhere.
             routinesStale = true
+        case "shop":
+            // The person's packages from the shop, or what they published (Shop.swift).
+            if kind == "shop.changed" { shopChanged(f) }
         case "voice":
             // The person's voice settings, changed here or on another device.
             if kind == "voice.updated" { voice.take(f["voice"]) }
@@ -2947,7 +2962,7 @@ final class Model {
     private func result(_ f: JSON) {
         if weftResult(f) { return }
         if whatsNewResult(f) { return }
-        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
+        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
         if f["id"].text == "app.acp" {

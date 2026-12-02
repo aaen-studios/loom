@@ -561,6 +561,8 @@ struct CardView: View {
         case "spool_connect": SpoolConnectCard(card: card)
         case "voice_setup": VoiceSetupCard(card: card)
         case "routine": RoutineCardView(card: card, tint: tint)
+        case "shop_install": ShopInstallCardView(card: card)
+        case "shop_publish": ShopPublishCardView(card: card)
         case "form": FormCard(card: card, tint: tint)
         case "draft": DraftCard(card: card)
         case "run_failed": RunFailedCard(card: card)
