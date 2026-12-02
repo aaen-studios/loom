@@ -137,6 +137,15 @@ final class ChatUITests: XCTestCase {
 
     func testAPicturePastedIsAttached() {
         let app = builder()
+        let attached = pastePicture(app)
+        let came = attached.waitForExistence(timeout: 10)
+        shot(app, "picture pasted")
+        XCTAssertTrue(came, "the picture is attached")
+    }
+
+    /// Puts a picture on the clipboard and pastes it in the composer with Paste. Gives
+    /// the attached picture over the words.
+    private func pastePicture(_ app: XCUIApplication) -> XCUIElement {
         let picture = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80)).image { c in
             UIColor.systemTeal.setFill()
             c.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
@@ -149,10 +158,24 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "Paste is offered for a picture")
         shot(app, "paste offered for a picture")
         paste.tap()
-        let attached = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Picture, Photo")).firstMatch
-        let came = attached.waitForExistence(timeout: 10)
-        shot(app, "picture pasted")
-        XCTAssertTrue(came, "the picture is attached")
+        return app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Picture, Photo")).firstMatch
+    }
+
+    // MARK: A picture attached, tapped (LOO-550)
+
+    func testAPictureAttachedOpensBigWithABin() {
+        let app = builder()
+        let attached = pastePicture(app)
+        XCTAssertTrue(attached.waitForExistence(timeout: 10), "the picture is attached")
+        attached.tap()
+        let bin = app.buttons["Remove"].firstMatch
+        XCTAssertTrue(bin.waitForExistence(timeout: 5), "the viewer, with its bin")
+        XCTAssertTrue(app.buttons["Close"].exists)
+        shot(app, "attached picture big")
+        bin.tap()
+        XCTAssertTrue(bin.waitForNonExistence(timeout: 5), "the viewer closed")
+        XCTAssertTrue(attached.waitForNonExistence(timeout: 5), "the picture is out of the message")
+        shot(app, "attached picture removed")
     }
 
     // MARK: A chat opened the first time (LOO-551)
