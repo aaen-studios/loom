@@ -7,6 +7,7 @@ module tests.fake_computer.main
 // JPEG; the helper answers each line `done 0`; a command prints `ran: COMMAND`.
 //
 //     LOOM_COMPUTER_RUNTIME=fake-computer loom serve ...
+import std.bytes
 import std.env
 import std.fs
 import std.image.{Color, Image, Kind}
@@ -129,18 +130,43 @@ fn main() ! Error {
             return
         }
         if line.contains("while read -r op") {
-            // The helper: each line it's given is done, and kept in the log.
+            // The helper: each line it's given is done, and kept in the log. The
+            // focused window's class is the `window` file's, or Firefox's.
             var lines = io.Lines()
             loop {
                 let got = lines.next() else return
                 try fs.append_text(log.copy(), "helper: {got}\n")
                 if got.starts_with("clipget") { println("") }
+                if got == "winclass" {
+                    let window = if fs.exists("{dir}/window") { (try fs.read_text("{dir}/window")) ?? String() } else { String("firefox-esr") }
+                    println(window.trim())
+                }
                 println("done 0")
                 io.flush()
             }
         }
         if line.contains("du -sk") {
             println("1024\t/home/agent")
+            return
+        }
+        // A command given secrets (server/computer.calx, WITH_SECRETS): each name
+        // and its value in base64 come on its input. It prints the command, then
+        // each variable as the command would see it, as one that printed them
+        // would: the instance hides every value before the agent reads it.
+        if line.contains("while IFS= read -r n") {
+            var given = List<String>()
+            var lines = io.Lines()
+            while let l = lines.next() { given.push(l) }
+            var k: usize = 0
+            var shown = List<String>()
+            while k + 1 < given.len() {
+                let value = String.from_utf8(bytes.from_base64(given[k + 1].copy()) ?? List<u8>()) ?? String()
+                shown.push("{given[k]}={value}")
+                k += 2
+            }
+            if line.contains("setsid") { return }
+            println("ran: {args[args.len() - 2]}")
+            for s in shown { println(s) }
             return
         }
         if line.contains("timeout --kill-after=5") {

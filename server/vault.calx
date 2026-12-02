@@ -12,8 +12,9 @@ module server.vault
 // - `uses`: where an agent may use it without asking, each `agent` (its id, or
 //   "" for every agent), `how` (`site`: filled in on the page's host, `place`;
 //   `env`: in commands, as the variable `as`; `header`: in calls to the host
-//   `place`, as the header `as`). The first use anywhere else asks the person,
-//   and their Allow keeps one.
+//   `place`, as the header `as`; `computer`: typed on the agent's own computer,
+//   where its focus is). The first use anywhere else asks the person, and their
+//   Allow keeps one.
 import std.bytes
 import std.json.{Json, parse}
 import std.url
@@ -171,6 +172,7 @@ pub fn use_words(u: Json) -> String {
     let as_name = str_at(u, "as") ?? String()
     if how == "site" { return "fills it in on {if place.len() > 0 { place.copy() } else { String("files on this computer") }}" }
     if how == "env" { return "in commands, as {as_name}" }
+    if how == "computer" { return String("types it on its computer") }
     return "in calls to {place}, as {as_name}"
 }
 
@@ -255,7 +257,7 @@ pub fn headers_of(given: Json) -> (List<Json>, String) {
 // The forms a value can show in, in what a command prints or a server answers:
 // as it is, in base64 (padded or not, and URL-safe), percent-encoded, and as
 // JSON escapes it.
-fn forms(value: String) -> List<String> {
+fn shown_forms(value: String) -> List<String> {
     let b = value.to_bytes()
     let padded = bytes.base64(b.copy())
     var bare = padded.copy()
@@ -265,54 +267,98 @@ fn forms(value: String) -> List<String> {
     return [value.copy(), padded, bare, bytes.base64_url(b), url.encode(value.copy(), ""), url.encode_plus(value.copy(), ""), escaped]
 }
 
-// `text` with each of `values` hidden in each form it can show in, the longest
-// first, so a value inside another isn't hidden in part. A value shorter than
-// four characters is left, as hiding it would hide half of everything.
-pub fn hidden(text: String, values: List<String>) -> String {
+// Every form each of `values` can show in, the longest first, so a value inside
+// another isn't hidden in part, each once. A value shorter than four characters
+// is left out, as hiding it would hide half of everything.
+pub fn forms_of(values: List<String>) -> List<String> {
     var all = List<String>()
     for v in values {
         var n: usize = 0
         for _ in v.runes() { n += 1 }
         if n < 4 { continue }
-        for f in forms(v.copy()) {
+        for f in shown_forms(v.copy()) {
             if f.len() >= 4 and not all.contains(f.copy()) { all.push(f.copy()) }
         }
     }
-    var out = text.copy()
+    var out = List<String>()
     while all.len() > 0 {
         var longest: usize = 0
         for (k, f) in all.enumerate() {
             if f.len() > all[longest].len() { longest = k }
         }
-        let f = all.remove(longest)
-        if out.contains(f.copy()) { out = out.replace(f, HIDDEN) }
+        out.push(all.remove(longest))
     }
     return out
 }
 
+// `text` with each of `forms` (forms_of's) hidden.
+pub fn hidden_by(text: String, forms: List<String>) -> String {
+    var out = text.copy()
+    for f in forms {
+        if out.contains(f.copy()) { out = out.replace(f.copy(), HIDDEN) }
+    }
+    return out
+}
+
+// `text` with each of `values` hidden in each form it can show in.
+pub fn hidden(text: String, values: List<String>) -> String {
+    return hidden_by(text, forms_of(values))
+}
+
 // `j` with each of `values` hidden in every text in it.
 pub fn hidden_json(j: Json, values: List<String>) -> Json {
+    return hidden_in(j, forms_of(values))
+}
+
+// `j` with each of `forms` hidden in every text in it but a picture's bytes,
+// which are base64 no value is spelled out in: a tool's result as its agent
+// gets it, whatever tool gave it.
+pub fn hidden_in(j: Json, forms: List<String>) -> Json {
+    if forms.len() == 0 { return j.copy() }
     match j {
-        Json.Str(s) => return Json.Str(hidden(s, values)),
+        Json.Str(s) => return Json.Str(hidden_by(s, forms)),
         Json.Array(xs) => {
             var out = List<Json>()
-            for x in xs { out.push(hidden_json(x.copy(), values.copy())) }
+            for x in xs { out.push(hidden_in(x.copy(), forms.copy())) }
             return Json.Array(out)
         },
         Json.Object(m) => {
+            let picture = str_at(Json.Object(m.copy()), "type") == some(String("image")) or m.contains(String("mimeType"))
             var out = LinkedMap<String, Json>()
-            for (k, v) in m { out.insert(k.copy(), hidden_json(v.copy(), values.copy())) }
+            for (k, v) in m {
+                if picture and (k == "data" or k == "blob") {
+                    out.insert(k.copy(), v.copy())
+                    continue
+                }
+                out.insert(k.copy(), hidden_in(v.copy(), forms.copy()))
+            }
             return Json.Object(out)
         },
         _ => return j.copy(),
     }
 }
 
+// Whether a kept secret's value is hidden in everything an agent is given, as a
+// backstop to each tool's own care: every value but a user name or an email
+// address kept as one, which turn up all over (a path, a page, a mail) and
+// aren't secret. `name` is the secret's, such as ntnu-username, as
+// browser_ask_secret keeps a user name.
+pub fn hidden_everywhere(name: String, value: String) -> bool {
+    let lower = name.to_lower_root()
+    for end in ["username", "user", "email", "e-mail", "login"] {
+        if lower.ends_with(end) { return false }
+    }
+    let v = value.trim()
+    if v.contains(" ") or not v.contains("@") { return true }
+    let (_, domain) = v.split_once("@") ?? (String(), String())
+    return not domain.contains(".")
+}
+
 // Where ask_secret offers the agent would use the secret `name`, each `{how,
 // place, as, words}`: from `given`, a list of `{"in": "commands", "as": VAR}`
-// (as `name` when it can be a variable) or `{"in": "calls", "url": URL or
-// "host": HOST, "header": NAME}` (Authorization if left out), up to three. Or
-// why not.
+// (as `name` when it can be a variable), `{"in": "calls", "url": URL or
+// "host": HOST, "header": NAME}` (Authorization if left out) or `{"in":
+// "computer"}` (typed on its computer), up to three. Or why not.
 pub fn offers_of(name: String, given: Json) -> (List<Json>, String) {
     var asked = List<Json>()
     if let Json.Array(xs) = given.copy() { asked = xs } else if given != Json.Null { return (List<Json>(), String("use is a list, each \{\"in\": \"commands\"\} or \{\"in\": \"calls\", \"host\": \"api.example.com\", \"header\": \"Authorization\"\}.")) }
@@ -332,8 +378,10 @@ pub fn offers_of(name: String, given: Json) -> (List<Json>, String) {
             let header = (str_at(a, "header") ?? String("Authorization")).trim().copy()
             if not good_header(header.copy()) { return (List<Json>(), "{header} can't be a header's name.") }
             out.push(merge(use_of(String(), String("header"), host.copy(), header), Obj.new().s("words", "In calls to {host}").done()))
+        } else if where == "computer" {
+            out.push(merge(use_of(String(), String("computer"), String(), String()), Obj.new().s("words", String("On its computer")).done()))
         } else {
-            return (List<Json>(), "use's \"in\" is \"{where}\": it's commands or calls.")
+            return (List<Json>(), "use's \"in\" is \"{where}\": it's commands, calls or computer.")
         }
     }
     return (out, String())
@@ -371,6 +419,7 @@ pub fn first_use(name: String, kind: String, how: String, place: String, as_name
 pub fn first_use_title(name: String, how: String, place: String) -> String {
     if how == "env" { return "Use {name} in a command?" }
     if how == "header" { return "Use {name} in a call to {place}?" }
+    if how == "computer" { return "Type {name} on its computer?" }
     return "Fill your secret {name} on {if place.len() > 0 { place.copy() } else { String("a file on this computer") }}"
 }
 
@@ -442,6 +491,45 @@ fn hides_a_value_in_each_form_it_shows_in() {
     assert(encoded == "?key=•••••")
     let j = hidden_json(parse(String(#"{"out":["x hunter2-wool y"],"n":1}"#))!, [String("hunter2-wool")])
     assert("{j}" == #"{"out":["x ••••• y"],"n":1}"#)
+}
+
+@test
+fn hides_every_value_in_a_tools_result_but_its_pictures() {
+    let forms = forms_of([String("hunter2-wool"), String("abc"), String("hunter2")])
+    // The longest first, so a value inside another is hidden whole.
+    assert(forms[0].len() >= forms[forms.len() - 1].len() and not forms.contains(String("abc")))
+    let result = parse(String(#"{"content":[{"type":"text","text":"pw=hunter2-wool and hunter2"},{"type":"image","data":"aHVudGVyMi13b29s","mimeType":"image/jpeg"}],"isError":false}"#))!
+    let shown = "{hidden_in(result, forms.copy())}"
+    assert(shown.contains("pw=••••• and •••••") and not shown.contains("hunter2"), shown)
+    // A picture's bytes are left as they are, base64 that spells no value out.
+    assert(shown.contains("aHVudGVyMi13b29s"))
+    // Base64 of a value in text is hidden.
+    assert(hidden_by("b64 aHVudGVyMi13b29s", forms.copy()) == "b64 •••••")
+    assert("{hidden_in(Json.Int(3), forms)}" == "3" and "{hidden_in(Json.Str(String("x")), List<String>())}" == "\"x\"")
+}
+
+@test
+fn a_user_name_or_an_email_is_not_hidden_everywhere() {
+    assert(hidden_everywhere(String("ntnu-password"), String("hunter2-wool")))
+    assert(hidden_everywhere(String("FIKEN_TOKEN"), String("fk_live_9f8e")))
+    assert(not hidden_everywhere(String("ntnu-username"), String("elliotaa")))
+    assert(not hidden_everywhere(String("GITHUB_EMAIL"), String("x")))
+    assert(not hidden_everywhere(String("work"), String("me@example.com")))
+    // A recovery code with an @ in it, or a password, still is.
+    assert(hidden_everywhere(String("recovery"), String("ab@cd ef")) and hidden_everywhere(String("pw"), String("p@ss")))
+}
+
+@test
+fn a_secret_typed_on_its_computer_is_a_place_of_its_own() {
+    let typed = use_of(String("a_1"), String("computer"), String(), String())
+    let uses: List<Json> = [typed.copy()]
+    assert(allowed(uses.copy(), String("a_1"), String("computer"), String(), String()))
+    assert(not allowed(uses.copy(), String("a_2"), String("computer"), String(), String()))
+    assert(not allowed(uses, String("a_1"), String("site"), String("github.com"), String()))
+    assert(use_words(typed) == "types it on its computer")
+    assert(first_use_title(String("ntnu-password"), String("computer"), String()) == "Type ntnu-password on its computer?")
+    let (offers, why) = offers_of(String("ntnu-password"), parse(String(#"[{"in":"computer"}]"#))!)
+    assert(why == "" and "{offers[0]}" == #"{"agent":"","how":"computer","place":"","as":"","words":"On its computer"}"#)
 }
 
 @test

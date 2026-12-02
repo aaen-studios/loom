@@ -573,6 +573,12 @@ fn kind_label(kind: String) -> String {
 // one page, each with its `ref`; or why they can't be. `site` is the page's
 // host, which names what each is offered to be kept as.
 pub fn ask_fields(args: Json, site: String) -> (List<Json>, String) {
+    return ask_fields_of(args, site, true)
+}
+
+// The same, with `refs` false for computer_ask_secret's, which go where the
+// focus is on its computer, the next reached with Tab, so have none.
+pub fn ask_fields_of(args: Json, site: String, refs: bool) -> (List<Json>, String) {
     var given = List<Json>()
     var many = false
     if let Json.Array(asked) = at(args.copy(), "fields") {
@@ -586,7 +592,7 @@ pub fn ask_fields(args: Json, site: String) -> (List<Json>, String) {
     var out = List<Json>()
     for g in given {
         let r = (str_at(g.copy(), "ref") ?? String()).trim().copy()
-        if r.len() == 0 { return (List<Json>(), if many { String("Each of fields needs the ref of its field on the page, such as e12.") } else { String("ref is missing: give the field's ref, such as e12, from the page's outline.") }) }
+        if refs and r.len() == 0 { return (List<Json>(), if many { String("Each of fields needs the ref of its field on the page, such as e12.") } else { String("ref is missing: give the field's ref, such as e12, from the page's outline.") }) }
         // Left out, the kind is what the label, or for one field the why, says it is.
         let said = if many { str_at(g.copy(), "label") ?? String() } else { why.copy() }
         let kind = (str_at(g.copy(), "kind") ?? kind_from(said)).trim().copy()
@@ -599,7 +605,7 @@ pub fn ask_fields(args: Json, site: String) -> (List<Json>, String) {
         }
         let label = (str_at(g, "label") ?? String()).trim().copy()
         let f = field(if label.len() > 0 { label } else { kind_label(kind.copy()) }, kind, masked, save)
-        out.push(merge(f, Obj.new().s("ref", r).done()))
+        out.push(if refs { merge(f, Obj.new().s("ref", r).done()) } else { f })
     }
     return (out, String())
 }
@@ -610,11 +616,17 @@ pub fn ask_fields(args: Json, site: String) -> (List<Json>, String) {
 // A site with a name has its badge (`shared/badge.calx`). Agents can't make
 // one with show_card.
 pub fn secret_card(call: String, agent: String, why: String, site: String, fields: List<Json>) -> Json {
+    return secret_card_at(call, agent, why, site, String("a file on this computer"), fields)
+}
+
+// The same, with `elsewhere` said in place of the site when there's none:
+// computer_ask_secret's card says "its computer".
+pub fn secret_card_at(call: String, agent: String, why: String, site: String, elsewhere: String, fields: List<Json>) -> Json {
     var shown = List<Json>()
     for f in fields {
         shown.push(without(f, "ref"))
     }
-    let place = if site.len() > 0 { site.copy() } else { String("a file on this computer") }
+    let place = if site.len() > 0 { site.copy() } else { elsewhere.copy() }
     var card = Obj.new().s("id", "secret_{call}").s("type", String("secret_ask")).s("title", tidy(why, TITLE_MOST)).s("call", call).s("agent", agent).s("site", place)
     let name = site_name(site)
     if name.len() > 0 { card = card.j("badge", badge.badge(name, String(), String())) }
@@ -683,6 +695,17 @@ fn makes_the_secret_card() {
     assert(site_name(String("www.shop.example.co.uk")) == "example" and site_name(String("10.0.0.5:3000")) == "10.0.0.5" and site_name(String("[::1]:80")) == "")
     let (_, why) = card_of(Obj.new().s("type", String("secret_ask")).done(), String("card_1"))
     assert(why.starts_with("type is \"secret_ask\""))
+}
+
+@test
+fn makes_the_secret_card_for_a_computer() {
+    // computer_ask_secret's fields go where the focus is, so have no refs.
+    let (fields, why) = ask_fields_of(Obj.new().s("why", String("Your Feide sign-in")).j("fields", Json.Array([Obj.new().s("label", String("User name")).s("kind", String("username")).done(), Obj.new().s("label", String("Password")).done()])).done(), String("idp.feide.no"), false)
+    assert(why == "" and fields.len() == 2 and at(fields[0].copy(), "ref") == Json.Null and str_at(fields[1].copy(), "save") == some(String("feide-password")))
+    let card = secret_card_at(String("cc_4"), String("a_5"), String("Your Feide sign-in"), String("idp.feide.no"), String("its computer"), fields.copy())
+    assert(str_at(card.copy(), "site") == some(String("idp.feide.no")) and str_at(card.copy(), "type") == some(String("secret_ask")))
+    let bare = secret_card_at(String("cc_5"), String("a_5"), String("A password"), String(), String("its computer"), fields)
+    assert(str_at(bare.copy(), "site") == some(String("its computer")) and at(bare, "badge") == Json.Null)
 }
 
 @test
