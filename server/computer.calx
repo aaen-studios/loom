@@ -58,6 +58,8 @@ pub const STOP_PAUSED_MS: i64 = 900000
 // How many of a person's computers may be awake at once, running or paused.
 pub const OWNER_AWAKE: usize = 4
 pub const MEMBER_AWAKE: usize = 2
+// The most the owner can let anyone have awake.
+pub const MOST_AWAKE: i64 = 8
 
 // How long a computer may take to show its desktop after it starts.
 const READY_MS: i64 = 60000
@@ -548,6 +550,7 @@ pub enum In {
     Input(String)    // a line for the helper from what the person does, checked by input_line
     Pause     // freeze it, keeping its windows
     Stop      // stop it, keeping its disk, and end the thread
+    Reset     // stop it and remove it, keeping its disk, so it's made again from the image, and end the thread
     Remove    // stop it, remove it and its disk, and end the thread
 }
 
@@ -716,6 +719,11 @@ impl Task for Worker {
                 some(In.Pause) => w.pause(),
                 some(In.Stop) => {
                     w.stop()
+                    w.back.send(Back.Ended(w.n))
+                    return
+                },
+                some(In.Reset) => {
+                    w.reset()
                     w.back.send(Back.Ended(w.n))
                     return
                 },
@@ -1267,6 +1275,12 @@ impl Worker {
         if was != "missing" { self.back.send(Back.State(self.key.copy(), String("stopped"))) }
     }
 
+    // Made again from the image on its next call, with its home as it was.
+    fn reset(self: mut Worker) {
+        self.stop()
+        _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
+    }
+
     fn remove(self: mut Worker) {
         self.stop()
         _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
@@ -1495,8 +1509,8 @@ fn a_computer_sleeps_once_nothing_needs_it() {
 // Removes `user`'s computers, or only `agent`'s unless that's "", with their
 // disks, on a thread of its own: an agent is deleted or a person removed. Says
 // Ended with `n` once it's done.
-pub fn remove_on_thread(n: u64, rt: Runtime, user: String, agent: String, back: BackTo) -> Thread {
-    return unsafe { Thread.spawn(Remover { n: n, rt: rt.copy(), user: user.copy(), agent: agent.copy(), back: back.copy() }) }
+pub fn remove_on_thread(n: u64, rt: Runtime, user: String, agent: String, disk: bool, back: BackTo) -> Thread {
+    return unsafe { Thread.spawn(Remover { n: n, rt: rt.copy(), user: user.copy(), agent: agent.copy(), disk: disk, back: back.copy() }) }
 }
 
 struct Remover {
@@ -1504,6 +1518,7 @@ struct Remover {
     rt: Runtime
     user: String
     agent: String
+    disk: bool    // its disk too, or only the computer, for a reset
     back: BackTo
 }
 
@@ -1527,7 +1542,7 @@ impl Task for Remover {
         }
         for box in boxes {
             _ = r.rt.output([String("rm"), String("-f"), box.copy()])
-            _ = r.rt.output([String("volume"), String("rm"), String("-f"), box.copy()])
+            if r.disk { _ = r.rt.output([String("volume"), String("rm"), String("-f"), box.copy()]) }
         }
         r.back.send(Back.Ended(r.n))
     }

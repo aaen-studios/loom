@@ -353,6 +353,17 @@ fn run(i: Instance) ! Error {
     try check(true, "and closes when the turn ends")
     _ = try app.cmd("q_f2", "browser.watch", Obj.new().s("agent", agent.copy()).b("on", false).done())
 
+    // The person opens it from the chat's header, with no turn going: it starts, on
+    // the page it last had, and stays while they watch.
+    _ = try app.cmd("q_h1", "browser.watch", Obj.new().s("agent", agent.copy()).b("on", true).b("open", true).done())
+    try until_open(mut app, agent.copy(), true, START_MS)
+    try check(true, "the person opens the browser themselves")
+    let header_frame = try app.until("browser.frame", "")
+    try check(str_at(header_frame, "agent") == some(agent.copy()), "and sees its page")
+    _ = try app.cmd("q_h2", "browser.watch", Obj.new().s("agent", agent.copy()).b("on", false).done())
+    try until_open(mut app, agent.copy(), false)
+    try check(true, "it closes once they stop watching, with no turn going")
+
     let profile = "{i.data}/browsers"
     try check(fs.is_dir(profile.copy()), "the browser's profile is in the instance's data")
     _ = try app.cmd("q_3", "agent.delete", Obj.new().s("agent", agent).done())

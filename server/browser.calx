@@ -111,6 +111,7 @@ pub enum In {
     Watch(Watching)    // who watches it now
     Input(Json)    // the person's click, wheel, key or text, while they've taken over
     Record(bool)    // start or stop keeping what the person does, as steps
+    Wake    // the person opened it: the browser starts, on the page it last had, if it isn't open
     Stop
 }
 
@@ -164,6 +165,7 @@ struct Worker {
     reopen: String    // the page to open again when the browser starts, where it was before it closed
     told_fonts: bool    // whether the agent's been told the computer has no fonts
     fetched: String    // the browser the instance fetched for itself to start this one, until a call's result says so, or ""
+    woke: String    // what the agent is told on its next call of the person opening the browser, or ""
     ack: i64       // the last frame's session, to answer
     ack_at: i64    // when to answer it, or 0
     navigating: bool    // a new page has been asked for since the act began
@@ -210,6 +212,18 @@ impl Task for Worker {
                     w.back.send(Back.Done(w.key.copy(), op.call.copy(), merge(result, head.s("loom_url", url).s("loom_fetched", fetched).done())))
                 },
                 some(In.Record(on)) => w.record(on),
+                some(In.Wake) => {
+                    if w.page == none {
+                        match w.wake(String("wake")) {
+                            ok(note) => w.woke = note,
+                            err(e) => {
+                                if not w.alive() { w.close() }
+                                eprintln("loom: the browser: {e}")
+                            },
+                        }
+                        w.cast()
+                    }
+                },
                 some(In.Watch(on)) => {
                     w.watch = on
                     w.cast()
@@ -241,7 +255,7 @@ impl Task for Worker {
 pub fn start(n: u64, key: String, data: String, profile: String, guarded: bool, proxy: u16, reopen: String, before: own Thread?, back: BackTo) -> (Sender<In>, Thread) {
     let inbox = Receiver<In>()
     let to = inbox.sender()
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), data: data.copy(), profile: profile.copy(), guarded: guarded, proxy: proxy, inbox: inbox, back: back.copy(), child: none, page: none, port: String(), next_id: 0, refs: Map<String, i64>(), hidden: List<(String, String)>(), watch: unwatched(), casting: false, cast_width: 0, cast_height: 0, fresh: false, recording: false, steps: List<Json>(), last_url: String(), was_on: String(), reopen: reopen.copy(), told_fonts: false, fetched: String(), ack: 0, ack_at: 0, navigating: false, loaded: false, before: before }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), data: data.copy(), profile: profile.copy(), guarded: guarded, proxy: proxy, inbox: inbox, back: back.copy(), child: none, page: none, port: String(), next_id: 0, refs: Map<String, i64>(), hidden: List<(String, String)>(), watch: unwatched(), casting: false, cast_width: 0, cast_height: 0, fresh: false, recording: false, steps: List<Json>(), last_url: String(), was_on: String(), reopen: reopen.copy(), told_fonts: false, fetched: String(), woke: String(), ack: 0, ack_at: 0, navigating: false, loaded: false, before: before }) }
     return (to, t)
 }
 
@@ -1170,29 +1184,12 @@ impl Worker {
         // What the page did before this call isn't what settle waits on.
         w.navigating = false
         w.loaded = false
-        var note = String()
+        // What the agent wasn't told yet of the person opening it.
+        var note = w.woke.copy()
+        w.woke = String()
         if w.page == none {
-            let gaps = try w.open_browser()
-            if env.os() == "linux" and not w.told_fonts {
-                w.told_fonts = true
-                if gaps.len() > 0 { eprintln("loom: {missing_text(gaps)}") }
-                // Without any font, a picture of a page has no words in it, though its outline does.
-                if gaps.len() > 0 and gaps[0] == "fonts" { note = "[loom: {missing_text(gaps)} Until then, pictures of pages show no text: read pages with browser_snapshot.]" }
-            }
-            if w.fetched.len() > 0 {
-                let first = "[loom: There was no Chrome or Edge here, so loom fetched a browser of its own first, {w.fetched}. It's kept for next time.]"
-                note = if note.len() > 0 { "{note}\n{first}" } else { first }
-            }
-            let back_to = w.reopen.copy()
-            w.reopen = String()
-            if name != "open" and name != "preview" and back_to.len() > 0 and refused(back_to.copy(), w.guarded) == none {
-                let r = try w.call("Page.navigate", Obj.new().s("url", back_to.copy()).done())
-                if str_at(r, "errorText") == none {
-                    w.settle()
-                    let again = "[loom: Your browser had closed since you last used it, so it opened {back_to} again, where you were. Refs from before are gone: take them from a new outline.]"
-                    note = if note.len() > 0 { "{note}\n{again}" } else { again }
-                }
-            }
+            let woke = try w.wake(name.copy())
+            note = if note.len() > 0 and woke.len() > 0 { "{note}\n{woke}" } else if woke.len() > 0 { woke } else { note }
         }
         let result = match w.act(name, args) {
             ok(r) => r,
@@ -1202,6 +1199,35 @@ impl Worker {
             },
         }
         return noted(result, note)
+    }
+
+    // Starts the browser, for a call named `name` or the person opening it, and the
+    // page it last had again unless the call opens one. Gives what the agent's told
+    // of it.
+    fn wake(w: mut Worker, name: String) -> String ! Error {
+        var note = String()
+        let gaps = try w.open_browser()
+        if env.os() == "linux" and not w.told_fonts {
+            w.told_fonts = true
+            if gaps.len() > 0 { eprintln("loom: {missing_text(gaps)}") }
+            // Without any font, a picture of a page has no words in it, though its outline does.
+            if gaps.len() > 0 and gaps[0] == "fonts" { note = "[loom: {missing_text(gaps)} Until then, pictures of pages show no text: read pages with browser_snapshot.]" }
+        }
+        if w.fetched.len() > 0 {
+            let first = "[loom: There was no Chrome or Edge here, so loom fetched a browser of its own first, {w.fetched}. It's kept for next time.]"
+            note = if note.len() > 0 { "{note}\n{first}" } else { first }
+        }
+        let back_to = w.reopen.copy()
+        w.reopen = String()
+        if name != "open" and name != "preview" and back_to.len() > 0 and refused(back_to.copy(), w.guarded) == none {
+            let r = try w.call("Page.navigate", Obj.new().s("url", back_to.copy()).done())
+            if str_at(r, "errorText") == none {
+                w.settle()
+                let again = "[loom: Your browser had closed since you last used it, so it opened {back_to} again, where you were. Refs from before are gone: take them from a new outline.]"
+                note = if note.len() > 0 { "{note}\n{again}" } else { again }
+            }
+        }
+        return note
     }
 
     fn act(w: mut Worker, name: String, args: Json) -> Json ! Error {

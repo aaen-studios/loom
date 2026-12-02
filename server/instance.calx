@@ -3809,7 +3809,7 @@ impl Instance {
         let was_private = bool_at(old.copy(), "private") == some(true)
         try i.store.put_agent(user.copy(), agent.copy(), device.copy())
         // A computer turned off, or one whose folder moved, stops; its disk stays.
-        if i.computer_why(agent.copy()) != none or old_place != new_place {
+        if i.computer_why(user.copy(), agent.copy()) != none or old_place != new_place {
             i.stop_computer("{user}/{id}")
         } else if at(agent.copy(), "computer") != at(old.copy(), "computer") {
             // Turned back on: the apps hear it's there again.
@@ -4930,19 +4930,60 @@ impl Instance {
     }
 
     // Why `user`'s `agent` has no computer here, or none when it has one: the
-    // instance can't run one, its person turned it off, or it's held to a network.
-    fn computer_why(i: Instance, agent: Json) -> String? {
+    // instance can't run one, its person may have none awake, its person turned it
+    // off, or it's held to a network.
+    fn computer_why(i: Instance, user: String, agent: Json) -> String? {
         if not i.computers.on { return some(String("This version of loom has no computers.")) }
         if i.computers.found.runtime == none { return some(i.computers.found.why.copy()) }
+        if i.computers_most(user) == 0 { return some(String("Its person may have no computers awake, as set on People.")) }
         if bool_at(agent.copy(), "computer") == some(false) { return some(String("Its computer is turned off in its settings.")) }
         if hosts_of(agent) != none { return some(String("An agent held to a list of sites has no computer yet.")) }
         return none
     }
 
+    // How many computers `user` may have awake at once, running or paused: what the
+    // owner set on People, or their role's.
+    fn computers_most(i: Instance, user: String) -> usize {
+        let set = match i.store.computers_most(user.copy()) { ok(n) => n, err(_) => -1 }
+        if set >= 0 { return usize.wrap(u64.wrap(set)) }
+        return if i.sandboxed(user) { computer.MEMBER_AWAKE } else { computer.OWNER_AWAKE }
+    }
+
+    // How many of `user`'s computers are awake now.
+    fn computers_awake(i: Instance, user: String) -> usize {
+        var n: usize = 0
+        for (k, _) in i.computers.machines {
+            if k.starts_with("{user}/") { n += 1 }
+        }
+        return n
+    }
+
+    // Stops `user`'s computers that nothing holds, the one used longest ago first,
+    // until no more than `keep` are awake. Gives whether that many are.
+    fn trim_computers(i: mut Instance, user: String, keep: usize) -> bool {
+        loop {
+            var awake: usize = 0
+            var oldest = String()
+            var at_time: i64 = 0
+            for (k, m) in i.computers.machines {
+                if not k.starts_with("{user}/") { continue }
+                awake += 1
+                if m.busy > 0 or m.person { continue }
+                if oldest.len() == 0 or m.used < at_time {
+                    oldest = k.copy()
+                    at_time = m.used
+                }
+            }
+            if awake <= keep { return true }
+            if oldest.len() == 0 { return false }
+            i.stop_computer(oldest)
+        }
+    }
+
     // Whether `user`'s agent `id` has a computer here.
     fn has_computer(i: Instance, user: String, id: String) -> bool {
         return match i.store.agent(user.copy(), id) {
-            ok(some(a)) => i.computer_why(a) == none,
+            ok(some(a)) => i.computer_why(user, a) == none,
             _ => false,
         }
     }
@@ -4977,7 +5018,7 @@ impl Instance {
         let op = name.trim_prefix("computer_").copy()
         if not " screenshot click move drag scroll type key run read_file write_file ask_person ".contains(" {op} ") { return some(tool_error("loom has no tool {name}.")) }
         let agent = i.agent_or_id(g.user.copy(), g.agent.copy())
-        if let why = i.computer_why(agent.copy()) { return some(tool_error("You have no computer here. {why}")) }
+        if let why = i.computer_why(g.user.copy(), agent.copy()) { return some(tool_error("You have no computer here. {why}")) }
         if let why = try i.start_computer(g.user.copy(), g.agent.copy(), agent) { return some(tool_error(why)) }
         let key = "{g.user}/{g.agent}"
         let call = try i.store.new_id("cc")
@@ -5016,24 +5057,9 @@ impl Instance {
         if i.computers.machines.contains(key.copy()) { return none }
         let rt = i.computers.found.runtime.copy() else return some(i.computers.found.why.copy())
         let member = i.sandboxed(user.copy())
-        let most = if member { computer.MEMBER_AWAKE } else { computer.OWNER_AWAKE }
-        var awake = List<(String, i64, bool)>()
-        for (k, m) in i.computers.machines {
-            if k.starts_with("{user}/") { awake.push((k.copy(), m.used, m.busy > 0 or m.person)) }
-        }
-        if awake.len() >= most {
-            var oldest = String()
-            var at_time: i64 = 0
-            for (k, used, held) in awake {
-                if held { continue }
-                if oldest.len() == 0 or used < at_time {
-                    oldest = k.copy()
-                    at_time = used
-                }
-            }
-            if oldest.len() == 0 { return some("Your person's other agents' computers are all in use, and they may have {most} awake at once. Try again in a moment.") }
-            i.stop_computer(oldest)
-        }
+        let most = i.computers_most(user.copy())
+        if most == 0 { return some(String("Your person may have no computers awake, as set on People.")) }
+        if not i.trim_computers(user.copy(), most - 1) { return some("Your person's other agents' computers are all in use, and they may have {most} awake at once. Try again in a moment.") }
         // A member's computers count toward their 10 GB, with their folders.
         if member {
             if let p = i.place(user.copy(), agent.copy()) {
@@ -5077,8 +5103,9 @@ impl Instance {
     }
 
     // Removes `user`'s computers, or only `agent`'s, with their disks: the agent
-    // is deleted, or the person removed.
-    fn drop_computers(i: mut Instance, user: String, agent: String?) {
+    // is deleted, the person removed, or Remove computer. Without `disk`, Reset
+    // computer, only the computer goes, made again from the image on its next call.
+    fn drop_computers(i: mut Instance, user: String, agent: String?, disk: bool) {
         let rt = i.computers.found.runtime.copy() else return
         var gone = List<String>()
         for (k, _) in i.computers.machines {
@@ -5091,12 +5118,13 @@ impl Instance {
         for k in gone {
             if let m = i.computers.machines.remove(k) {
                 var removed = m
-                removed.to.send(computer.In.Remove)
+                removed.to.send(if disk { computer.In.Remove } else { computer.In.Reset })
             }
         }
         i.computers.next += 1
         let n = i.computers.next
-        i.computers.ending.insert(n, computer.remove_on_thread(n, rt, user.copy(), agent.copy() ?? String(), computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        i.computers.ending.insert(n, computer.remove_on_thread(n, rt, user.copy(), agent.copy() ?? String(), disk, computer.BackTo { to: i.computers.to.copy(), waker: i.waker }))
+        if not disk { return }
         var disks = List<String>()
         for (k, _) in i.computers.disk {
             let mine = match agent.copy() {
@@ -5258,7 +5286,7 @@ impl Instance {
     fn computer_status(i: Instance, key: String) -> Obj {
         let (user, agent) = key.split_once("/") ?? (String(), String())
         let a = i.agent_or_id(user.copy(), agent.copy())
-        let why = i.computer_why(a) ?? String()
+        let why = i.computer_why(user.copy(), a) ?? String()
         var state = String("off")
         var person = false
         var asked = String()
@@ -5294,7 +5322,7 @@ impl Instance {
         if opened and not i.computers.machines.contains(key.copy()) {
             let (user, agent) = key.split_once("/") ?? (String(), String())
             let a = i.agent_or_id(user.copy(), agent.copy())
-            if i.computer_why(a.copy()) != none { return }
+            if i.computer_why(user.copy(), a.copy()) != none { return }
             if let why = try i.start_computer(user.copy(), agent.copy(), a) {
                 eprintln("loom: opening {key}'s computer: {why}")
                 return
@@ -5354,6 +5382,17 @@ impl Instance {
                 if watching { i.unwatch_computer(s.id()) }
             }
             return Answer.Value(i.computer_status(key).done())
+        }
+        // Reset computer makes it again from the image, keeping its home; Remove
+        // computer deletes it and its disk. Either is the agent's person's, from
+        // its settings, and asks nothing more here: the app asks before Remove.
+        if name == "computer.reset" or name == "computer.remove" {
+            if i.computers.found.runtime == none { return Answer.Refused(String("not_here"), i.computers.found.why.copy()) }
+            let disk = name == "computer.remove"
+            i.drop_computers(user.copy(), some(agent.copy()), disk)
+            i.computer_state(key.copy())
+            i.log(user.copy(), agent.copy(), "computer", String(if disk { "You removed its computer and its disk" } else { "You reset its computer; its home folder is as it was" }), String())
+            return Answer.Value(Obj.new().b("done", true).done())
         }
         if name != "computer.take" and name != "computer.give" and name != "computer.input" { return Answer.Refused(String("unknown_command"), "There's no command {name}.") }
         var line = String()
@@ -6272,8 +6311,21 @@ impl Instance {
                     if let k = had { _ = i.followers.remove(k) }
                 }
                 // The size the app shows the page at: frames come no bigger.
-                if let session = mut i.sessions.find(s.id()) { session.shown = (int_at(args.copy(), "width") ?? 0, int_at(args, "height") ?? 0) }
+                if let session = mut i.sessions.find(s.id()) { session.shown = (int_at(args.copy(), "width") ?? 0, int_at(args.copy(), "height") ?? 0) }
                 i.watchers.insert(s.id(), key.copy())
+                // Opened by the person, from the chat's header: started if it isn't
+                // running, on the page it last had, and kept while they watch it.
+                if not follow and bool_at(args, "open") == some(true) {
+                    let a = i.agent_or_id(user.copy(), agent.copy())
+                    let g = Grant { user: user.copy(), agent: agent.copy(), conversation: String(), gate: String() }
+                    if let why = try i.start_browser(g, a.copy(), hosts_of(a) != none) {
+                        i.unwatch(s.id())
+                        return Answer.Refused(String("not_open"), why)
+                    }
+                    if let b = mut i.browsers.find(key.copy()) {
+                        if not b.open { b.to.send(browser.In.Wake) }
+                    }
+                }
                 i.watch_changed(key.copy())
             } else if i.watched_by(s.id()) == key {
                 i.unwatch(s.id())
@@ -7219,7 +7271,7 @@ impl Instance {
         // it went directly beside Code Mode's (LOO-384).
         if code_mode and routine { env.push(Obj.new().s("name", String("LOOM_ROUTINE")).s("value", String("1")).done()) }
         // An agent with a computer has its tools directly in Code Mode too (PLAN.md, "Agent computers").
-        if i.computer_why(wanted.copy()) == none { env.push(Obj.new().s("name", String("LOOM_COMPUTER")).s("value", String("1")).done()) }
+        if i.computer_why(user.copy(), wanted.copy()) == none { env.push(Obj.new().s("name", String("LOOM_COMPUTER")).s("value", String("1")).done()) }
         let loom = Obj.new().s("name", String("loom")).s("command", exe).j("args", Json.Array([Json.Str(String("mcp"))])).j("env", Json.Array(env)).done()
         if code_mode { return Json.Array([loom]) }
         var out: List<Json> = [loom]
@@ -16070,7 +16122,15 @@ impl Instance {
             return Answer.Value(empty)
         }
         if name == "user.list" {
-            return Answer.Value(Obj.new().j("users", Json.Array(try i.store.people())).done())
+            // With how many computers each may have awake, and has.
+            var users = List<Json>()
+            for p in try i.store.people() {
+                let id = str_at(p.copy(), "user") ?? String()
+                let most = i64.wrap(u64(i.computers_most(id.copy())))
+                let awake = i64.wrap(u64(i.computers_awake(id)))
+                users.push(merge(p, Obj.new().i("computers", most).i("computers_awake", awake).done()))
+            }
+            return Answer.Value(Obj.new().j("users", Json.Array(users)).done())
         }
         if name == "people.log" {
             let limit = int_at(args.copy(), "limit") ?? 50
@@ -16080,6 +16140,21 @@ impl Instance {
         }
         let target = str_at(args.copy(), "user") ?? String()
         let theirs = try i.store.role(target.copy()) else return Answer.Refused(String("not_found"), "There's no one {target} here.")
+        if name == "user.computers" {
+            // How many computers someone, the owner too, may have awake at once.
+            if role != "owner" { return Answer.Refused(String("not_allowed"), String("Only the owner sets how many computers people may have awake.")) }
+            let most = int_at(args, "most") ?? -1
+            if most < 0 or most > computer.MOST_AWAKE { return Answer.Refused(String("bad_request"), "most is from 0 to {computer.MOST_AWAKE}.") }
+            try i.store.set_computers_most(target.copy(), most)
+            // Ones awake past it stop, and their agents' tools follow it.
+            _ = i.trim_computers(target.copy(), usize.wrap(u64.wrap(most)))
+            for a in try i.store.agents(target.copy()) {
+                if let id = str_at(a, "id") { i.computer_state("{target}/{id}") }
+            }
+            let them = try i.store.username(target.copy()) ?? String()
+            try i.people_logged("computers", "Let {them} have {most} {if most == 1 { "computer" } else { "computers" }} awake at once", user)
+            return Answer.Value(empty)
+        }
         if target == user { return Answer.Refused(String("not_allowed"), String("Not your own account: account.delete removes it.")) }
         if theirs == "owner" { return Answer.Refused(String("not_allowed"), String("The owner stays the owner.")) }
         let them = try i.store.username(target.copy()) ?? String()
@@ -16138,7 +16213,7 @@ impl Instance {
         }
         if user.len() > 0 { i.leftovers.push("{i.data}/plugins/{user}") }
         i.drop_browsers(user.copy(), none)
-        i.drop_computers(user.copy(), none)
+        i.drop_computers(user.copy(), none, true)
         i.close_doors(user.copy(), none)
         if let b = i.boxes { b.remove(user.copy()) }
         i.next_sweep = 0
@@ -18386,7 +18461,7 @@ impl Instance {
         let base = if code { "code" } else { "plain" }
         var kind = if private { "{base} private" } else { String(base) }
         // With its computer's tools, or without (PLAN.md, "Agent computers").
-        if i.computer_why(wanted.copy()) == none { kind = "{kind} computer" }
+        if i.computer_why(user.copy(), wanted.copy()) == none { kind = "{kind} computer" }
         if code { return kind }
         return "{kind} {i.servers_mark(user, wanted)}"
     }
@@ -24577,7 +24652,7 @@ impl Instance {
                 if let b = i.boxes { b.drop_place(p) }
             }
             i.drop_browsers(user.copy(), some(id.copy()))
-            i.drop_computers(user.copy(), some(id.copy()))
+            i.drop_computers(user.copy(), some(id.copy()), true)
             i.log(user.copy(), id.copy(), "agent", String("Deleted"), device.copy())
             try i.event(user, "agent.deleted", Obj.new().s("agent", id).done())
             try i.keep_rooms(user.copy())

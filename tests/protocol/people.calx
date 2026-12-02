@@ -90,6 +90,30 @@ fn programs(owner: mut Session, ann: mut Session, ann_id: String, ann_chat: Stri
     try check(at(at(at(everyone, "value"), "program"), "members") == Json.Null, "and gives the program back to everyone")
 }
 
+// Each person's limit on computers awake at once, by role, as user.list gives it.
+fn computers_of(owner: mut Session, id: str) -> Map<String, i64> ! Error {
+    var out = Map<String, i64>()
+    if let Json.Array(list) = at(at(try owner.cmd(id, "user.list", Obj.new().done()), "value"), "users") {
+        for p in list {
+            try check(int_at(p.copy(), "computers_awake") == some(0), "user.list says how many computers each has awake")
+            out.insert(str_at(p.copy(), "role") ?? String(), int_at(p, "computers") ?? -1)
+        }
+    }
+    return out
+}
+
+// How many computers someone may have awake (PLAN.md, "Agent computers"): a
+// member 2 and the owner 4, until the owner sets it for them, from 0 to 8.
+fn computers_most(owner: mut Session, ann: mut Session, ann_id: String) ! Error {
+    let before = try computers_of(mut owner, "c_0")
+    try check(before.get("member") == some(2) and before.get("owner") == some(4), "a member may have 2 computers awake, and the owner 4")
+    try check(refused(try owner.cmd("c_1", "user.computers", Obj.new().s("user", ann_id.copy()).i("most", 9).done())) == "bad_request", "no one may have more than 8")
+    try check(refused(try ann.cmd("c_1", "user.computers", Obj.new().s("user", ann_id.copy()).i("most", 8).done())) == "not_allowed", "a member can't set her own")
+    try check(refused(try owner.cmd("c_2", "user.computers", Obj.new().s("user", ann_id.copy()).i("most", 0).done())) == "", "the owner lets ann have none")
+    let after = try computers_of(mut owner, "c_3")
+    try check(after.get("member") == some(0) and after.get("owner") == some(4), "and only hers changes")
+}
+
 fn run() ! Error {
     let inst = try Instance.start()
     var owner = try Session.connect(inst.base.copy(), inst.token.copy(), 0)
@@ -138,6 +162,7 @@ fn run() ! Error {
     }
     try check(ann_id.len() > 0, "the owner lists people")
     try programs(mut owner, mut ann, ann_id.copy(), ann_chat.copy())
+    try computers_most(mut owner, mut ann, ann_id.copy())
     try check(refused(try owner.cmd("q_4", "user.role", Obj.new().s("user", ann_id.copy()).s("role", String("admin")).done())) == "", "the owner makes ann an admin")
     try check(refused(try ann.cmd("q_3", "invite.create", Obj.new().s("role", String("admin")).done())) == "not_allowed", "an admin can't make admins")
     let ann_invite = try ann.cmd("q_4", "invite.create", Obj.new().i("uses", 2).done())
@@ -177,6 +202,7 @@ fn run() ! Error {
         "elliot: Shared fake's settings with ann, 1000 tokens a day each",
         "elliot: Shared fake's settings with ann, 2000 tokens a day each",
         "elliot: Gave fake to everyone",
+        "elliot: Let ann have 0 computers awake at once",
         "elliot: Made ann an admin",
         "ann: Made an invite for 2 members, for 7 days",
         "bob: bob joined as a member, with an invite from ann",
@@ -197,7 +223,7 @@ fn run() ! Error {
     let Json.Array(page) = at(first_page, "entries") else fail "people.log gave no entries"
     let oldest = int_at(page[1].copy(), "id") ?? 0
     let rest = entries(at(try owner.cmd("q_11", "people.log", Obj.new().i("before", oldest).done()), "value"))
-    try check(page.len() == 2 and rest.len() == 11 and rest[10] == "bob: bob joined as a member, with an invite from ann", "it comes a page at a time")
+    try check(page.len() == 2 and rest.len() == 12 and rest[11] == "bob: bob joined as a member, with an invite from ann", "it comes a page at a time")
     owner.close()
 
     // Through real cores: the owner's gets the link to pass on, and a new one joins from it.

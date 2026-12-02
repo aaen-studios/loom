@@ -631,6 +631,8 @@ pub struct Loom {
     armed: Option<&'static str>,
     /// Start fresh on the agent's edit panel, waiting for its second click.
     fresh_armed: bool,
+    /// Remove computer on the agent's edit panel, waiting for its second click.
+    pub(crate) computer_remove_armed: bool,
     /// Whether the colour wheel for an agent's own colour is open on its edit panel,
     /// and when a click outside last closed it.
     custom_color: bool,
@@ -1996,6 +1998,7 @@ ACTA_KEY=secret:ACTA_KEY",
             viewer_sizes: HashMap::new(),
             armed: None,
             fresh_armed: false,
+            computer_remove_armed: false,
             custom_color: false,
             color_closed_at: None,
             room_name_in,
@@ -9074,10 +9077,16 @@ ACTA_KEY=secret:ACTA_KEY",
             return bar;
         }
         let permission = model::mode_name(agent.mode());
-        // The agent's browser, while it's open: a globe that shows it beside the chat.
+        // The agent's browser and computer, each a button that opens it beside the chat,
+        // in an agent's own chat. The browser's says "Browser" while it's open or shown.
         let browsing = self.model.browser(&agent.id).open;
         let watching =
             self.browser_docked && self.model.watching.as_deref() == Some(agent.id.as_str());
+        let own_chat = self.model.room_open().is_none();
+        let has_computer = own_chat && agent.computer && self.model.computers.here;
+        let computer_awake = self.model.computer(&agent.id).running();
+        let computer_shown =
+            self.cv.docked && self.model.computers.watching.as_deref() == Some(agent.id.as_str());
         let tint = thread::color(&agent.color, p.dark);
         // The chat's pins, while it has some, or they're open in the popover under it:
         // how many the instance says, or of the messages here until it has.
@@ -9092,7 +9101,7 @@ ACTA_KEY=secret:ACTA_KEY",
             &agent,
             group.as_ref(),
             (pinned > 0 || pins_open).then_some(pinned),
-            browsing || watching,
+            (browsing || watching, has_computer),
             window,
         );
         let fit = model::header::fit(&sizes);
@@ -9124,15 +9133,68 @@ ACTA_KEY=secret:ACTA_KEY",
                 None,
             )
             .child(Icon::new(Ico::Globe).small())
-            .when(fit.browser_word, |d| d.child("Browser"))
-            .when(cut.browser, |d| d.tooltip(tip("Browser")))
+            .when(fit.browser_word && (browsing || watching), |d| {
+                d.child("Browser")
+            })
+            .when(cut.browser || !(browsing || watching), |d| {
+                d.tooltip(tip_text(format!("{}'s browser", agent.name)))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = this.model.selected.clone();
                 if this.model.watching == id && this.browser_docked {
                     this.browser_docked = false;
                     cx.notify();
                 } else {
+                    // Opened from here, it starts if it isn't open.
+                    this.model.watch_open = true;
                     this.watch(id, cx);
+                }
+            }));
+        // The computer's button: its monitor, with a dot while it's awake.
+        let monitor = div()
+            .id("computer-toggle")
+            .role(Role::Button)
+            .aria_label(format!("{}'s computer", agent.name))
+            .occlude()
+            .relative()
+            .flex()
+            .items_center()
+            .px(px(space::S))
+            .py(px(space::XS))
+            .rounded(px(radius::ROW))
+            .text_color(if computer_shown { tint } else { p.ink_2 })
+            .when(computer_shown, |d| d.bg(p.hover))
+            .cursor_pointer()
+            .soft_hover(
+                if computer_shown {
+                    p.hover
+                } else {
+                    transparent_black()
+                },
+                p.hover,
+                None,
+            )
+            .child(Icon::new(Ico::Monitor).small())
+            .when(computer_awake, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(3.0))
+                        .right(px(4.0))
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(p.ok),
+                )
+            })
+            .tooltip(tip_text(format!("{}'s computer", agent.name)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(id) = this.model.selected.clone() else {
+                    return;
+                };
+                if this.cv.docked && this.model.computers.watching.as_ref() == Some(&id) {
+                    this.close_computer(cx);
+                } else {
+                    this.open_computer(id, cx);
                 }
             }));
         let pop = self
@@ -9276,7 +9338,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 .items_center()
                 .gap(px(fit.gap))
                 .when(pinned > 0 || pins_open, |d| d.child(pins))
-                .when(browsing || watching, |d| d.child(globe))
+                .when(own_chat, |d| d.child(globe))
+                .when(has_computer, |d| d.child(monitor))
                 .children(self.brain_chip(&agent, fit.brain, cut.brain, cx))
                 .children(context)
                 // Its words cut to nothing, the chip goes rather than stay empty.
@@ -9327,7 +9390,8 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// How wide what the header holds is, in each of its forms, for `model::header::fit`:
     /// the agent's menu or the group chat's head, its pins (`pins`, how many, while
-    /// they show), the browser chip, the brain chip, the context ring and the permission
+    /// they show), the browser chip (`browser`, with its word while it's in use), the
+    /// computer's button (`computer`, while it has one), the brain chip, the context ring and the permission
     /// chip, as `header` lays them out. Words are measured in the app's font.
     fn header_sizes(
         &self,
@@ -9335,7 +9399,7 @@ ACTA_KEY=secret:ACTA_KEY",
         agent: &model::Agent,
         group: Option<&model::Room>,
         pins: Option<usize>,
-        browser: bool,
+        (browser, computer): (bool, bool),
         window: &Window,
     ) -> model::header::Sizes {
         let words = |text: &str| ui_text_width(text, size::CAPTION, FontWeight::NORMAL, window);
@@ -9369,13 +9433,15 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         let name = ui_text_width(&agent.name, size::BODY, FontWeight::MEDIUM, window);
         let head_chevron = space::S + CHEVRON;
+        // The browser's globe is always there in an agent's own chat, with its word
+        // while the browser is open or shown.
         let browser = if browser {
             (
                 chip + ICON_GLYPH + space::XS + words("Browser"),
                 chip + ICON_GLYPH,
             )
         } else {
-            (0.0, 0.0)
+            (chip + ICON_GLYPH, chip + ICON_GLYPH)
         };
         let (whole, model_only) = self.model.brain_words(agent);
         let brain = whole.map_or((0.0, 0.0, 0.0), |picked| {
@@ -9392,6 +9458,7 @@ ACTA_KEY=secret:ACTA_KEY",
             members: 0.0,
             pins,
             browser,
+            computer: if computer { chip + ICON_GLYPH } else { 0.0 },
             brain,
             context,
             permission: chip + permission_words + chevron,
@@ -14613,6 +14680,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .update(cx, |s, cx| s.set_value(instructions, window, cx));
         }
         self.fresh_armed = false;
+        self.computer_remove_armed = false;
         self.private_armed = false;
         self.custom_color = false;
         self.show_side(Screen::EditAgent, cx);
@@ -17354,6 +17422,80 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// The People page, for owners and admins of an instance on a server: invite someone,
     /// with a link to pass on, and see who's in, to make them an admin or remove them.
+    /// The line under a person on People (pick A): "Computers awake at once", how many
+    /// are awake now, and a stepper from 0 to 8.
+    fn computers_line(
+        &self,
+        person: &model::Person,
+        most: i64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let awake = match person.computers_awake {
+            0 => "None awake now".to_string(),
+            n => format!("{n} awake now"),
+        };
+        let step = |label: &'static str, ico: Ico, to: i64, on: bool| {
+            let user = person.id.clone();
+            div()
+                .id(SharedString::from(format!("{label}-{}", person.id)))
+                .role(Role::Button)
+                .aria_label(label)
+                .w(px(24.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(if on { p.ink_2 } else { p.ink_3 })
+                .when(on, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(f) = this.model.set_person_computers(&user, to) {
+                                this.send(f);
+                            }
+                            cx.notify();
+                        }))
+                })
+                .when(!on, |d| d.opacity(0.4))
+                .child(Icon::new(ico).xsmall())
+        };
+        let stepper = div()
+            .flex()
+            .items_center()
+            .h(px(26.0))
+            .rounded(px(radius::ROW))
+            .border_1()
+            .border_color(p.line_strong)
+            .overflow_hidden()
+            .child(step("Fewer", Ico::Minus, most - 1, most > 0))
+            .child(
+                div()
+                    .min_w(px(20.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(size::SMALL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(most.to_string()),
+            )
+            .child(step(
+                "More",
+                Ico::Plus,
+                most + 1,
+                most < model::Model::COMPUTERS_MOST,
+            ));
+        div()
+            .pl(px(control::LEAD + space::M))
+            .bg(p.raised)
+            .child(self.row(
+                None,
+                "Computers awake at once",
+                Some(awake),
+                Some(stepper.into_any_element()),
+            ))
+            .into_any_element()
+    }
+
     fn people_page(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         if let Some(why) = self.model.people_refused.clone() {
@@ -17502,6 +17644,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 )
                 .into_any_element(),
             );
+            // How many computers they may have awake: the owner's to set, where
+            // computers run.
+            if let Some(most) = person
+                .computers
+                .filter(|_| self.model.computers.here && self.model.computers.owner)
+            {
+                everyone.push(self.computers_line(&person, most, cx));
+            }
         }
         if let Some((who, link, expires)) = self.model.reset_made.clone() {
             everyone.push(self.copy_row(

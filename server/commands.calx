@@ -26,7 +26,7 @@ struct Command {
     does: str
 }
 
-const COMMANDS: [Command; 111] = [
+const COMMANDS: [Command; 112] = [
     Command { name: "conversation.create", args: "agent, title?, from? (a chat on a fallback model that this one takes over from)", does: "Makes a conversation with an agent." },
     Command { name: "conversation.rename", args: "conversation, title", does: "Renames a conversation." },
     Command { name: "conversation.branch", args: "message, title?", does: "Branches a chat at a message: a new conversation that goes on from there, apart from the chat." },
@@ -120,6 +120,7 @@ const COMMANDS: [Command; 111] = [
     Command { name: "acp.remove", args: "name", does: "Removes an agent program." },
     Command { name: "user.list", args: "", does: "Everyone with an account here." },
     Command { name: "user.role", args: "user, role (member or admin)", does: "Makes someone an admin or a member." },
+    Command { name: "user.computers", args: "user, most (0 to 8)", does: "Sets how many computers someone may have awake at once." },
     Command { name: "user.remove", args: "user", does: "Removes someone, with everything of theirs." },
     Command { name: "people.log", args: "before?, limit? (up to 200)", does: "What happened to people here, newest first: who joined, was invited, changed role, was removed or reset a password." },
     Command { name: "invite.list", args: "", does: "Invites still open." },
@@ -241,7 +242,8 @@ fn reading_runs_and_harm_asks() {
     for c in COMMANDS {
         if let Access.Never(_) = access(String(c.name)) { panic("{c.name} is listed but never runs") }
     }
-    assert(catalog().len() == 111 and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
+    assert(catalog().len() == 112 and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
+    assert(access(String("user.computers")) == Access.Asks(String("other")))
     assert(access(String("watch.put")) == Access.Runs and access(String("watch.remove")) == Access.Asks(String("delete")))
     assert(access(String("message.delete")) == Access.Asks(String("delete")))
     assert(access(String("device.list")) == Access.Runs)

@@ -2038,6 +2038,8 @@ final class Model {
     /// sheet (T3.swift), and Spools (Spools.swift).
     var acta = ActaState()
     var t3 = T3State()
+    /// Each agent's computer, and the one the computer sheet watches (Model/Computer.swift).
+    var computers = ComputerState()
     var spools = SpoolsState()
     /// The person's MCP servers, as `mcp.list` last gave them, for Spools' Installed.
     var mcpServers: [McpServer] = []
@@ -2497,7 +2499,7 @@ final class Model {
 
     /// Takes a frame from the core.
     func take(_ f: JSON) {
-        if emoji.take(f) || voiceFrame(f) || liveFrame(f) { return }
+        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) { return }
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text
@@ -2542,6 +2544,7 @@ final class Model {
             synced = true
             dirty.formUnion(CoreList.allCases)
             watchesStale()
+            computersSynced()
             programsWanted = true
             // The core tells what catching up brought here, not an event at a time
             // (core/README.md): the text of replies that ended meanwhile goes, and an
@@ -2756,7 +2759,7 @@ final class Model {
 
     private func result(_ f: JSON) {
         if whatsNewResult(f) { return }
-        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) { return }
+        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
         if f["id"].text == "app.acp" {
@@ -2768,6 +2771,7 @@ final class Model {
             programTitles = titles
             sandboxes = f["value"]["sandboxes"].bool ?? false
             canPrivate = f["value"]["private"].bool ?? false
+            computers.here = f["value"]["computers"].bool ?? false
             return
         }
         let error = f["error"].isNull ? nil : f["error"]["message"].string
@@ -3091,6 +3095,7 @@ final class Model {
             programsWanted = false
             out.append(["t": "cmd", "id": "app.acp", "name": "acp.list"])
         }
+        computerFetches(&out)
         for l in CoreList.allCases where lists.contains(l) {
             if l == .messages {
                 guard let conversation else {

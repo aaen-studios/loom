@@ -55,6 +55,9 @@ pub struct Computers {
     /// "", and whether it's doing it now.
     pub setup: String,
     pub setting_up: bool,
+    /// Whether this person is the instance's owner, as acp.list says, who sets how many
+    /// computers each person may have awake.
+    pub owner: bool,
     /// The agent whose computer this device watches, and whether it only follows it,
     /// in the small window, which shows a computer only while it runs.
     pub watching: Option<String>,
@@ -103,6 +106,7 @@ impl Model {
         self.computers.here = v.get("computers").and_then(Value::as_bool).unwrap_or(false);
         self.computers.why = s(v, "computer_why");
         self.computers.setup = s(v, "computer_setup");
+        self.computers.owner = v.get("owner").and_then(Value::as_bool).unwrap_or(false);
         self.computers.setting_up = v
             .get("computer_setting_up")
             .and_then(Value::as_bool)
@@ -296,6 +300,22 @@ impl Model {
         self.computers.asked.remove(agent);
         let id = self.id("app.computer");
         json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "computer": on}})
+    }
+
+    /// Reset computer: made again from loom's image, its home kept. Remove computer
+    /// (`disk`): it and its disk deleted. The instance says how it is after with
+    /// `computer.state`.
+    pub fn reset_computer(&mut self, agent: &str, disk: bool) -> Value {
+        if self.computers.watching.as_deref() == Some(agent) {
+            self.computers.frame = None;
+        }
+        let name = if disk {
+            "computer.remove"
+        } else {
+            "computer.reset"
+        };
+        let id = self.id(name);
+        json!({"t": "cmd", "id": id, "name": name, "args": {"agent": agent}})
     }
 
     /// A command on the watched computer was refused: what the app took it to be is
@@ -526,5 +546,15 @@ mod tests {
                 && n.computers.setup == "wsl"
                 && n.computers.why == "It needs a restart."
         );
+    }
+
+    #[test]
+    fn reset_and_remove_go_to_the_instance() {
+        let mut m = Model::new();
+        let reset = m.reset_computer("a_1", false);
+        assert_eq!(reset["name"], "computer.reset");
+        assert_eq!(reset["args"], json!({"agent": "a_1"}));
+        let removed = m.reset_computer("a_1", true);
+        assert_eq!(removed["name"], "computer.remove");
     }
 }

@@ -958,6 +958,10 @@ pub struct Person {
     pub username: String,
     /// owner, admin or member.
     pub role: String,
+    /// How many computers they may have awake at once, and how many are; None from an
+    /// instance from before computers.
+    pub computers: Option<i64>,
+    pub computers_awake: i64,
 }
 
 /// An invite still open: its id, the role it gives, the uses it has left, and when it
@@ -6909,6 +6913,9 @@ pub struct Model {
     /// Whether it only follows the agent's browsing, in the small window, which
     /// leaves the browser to close when the agent's turn ends.
     pub watch_follows: bool,
+    /// The next watch is the person opening the browser from the chat's header, which
+    /// starts it if it isn't open (`open`); said once.
+    pub watch_open: bool,
     /// The size the window shows the page at, in the screen's pixels, as the
     /// instance was last told: its frames come no bigger.
     pub watch_size: Option<(u32, u32)>,
@@ -9041,6 +9048,7 @@ impl Model {
     /// past the agent's turn, as the person watching it does.
     pub fn watch(&mut self, agent: Option<String>, follow: bool) -> Option<Value> {
         if self.watching == agent && (agent.is_none() || self.watch_follows == follow) {
+            self.watch_open = false;
             return None;
         }
         // The same browser, from following to watching or back, keeps its frame.
@@ -9064,6 +9072,9 @@ impl Model {
     fn watch_frame(&mut self, agent: &str) -> Value {
         let id = self.id("browser.watch");
         let mut args = json!({"agent": agent, "on": true, "follow": self.watch_follows});
+        if std::mem::take(&mut self.watch_open) && !self.watch_follows {
+            args["open"] = json!(true);
+        }
         if let Some((w, h)) = self.watch_size {
             args["width"] = json!(w);
             args["height"] = json!(h);
@@ -9903,6 +9914,11 @@ impl Model {
                                 id: s(u, "user"),
                                 username: s(u, "username"),
                                 role: s(u, "role"),
+                                computers: u.get("computers").and_then(Value::as_i64),
+                                computers_awake: u
+                                    .get("computers_awake")
+                                    .and_then(Value::as_i64)
+                                    .unwrap_or(0),
                             })
                             .collect()
                     })
@@ -12621,6 +12637,26 @@ impl Model {
     pub fn set_role(&mut self, user: &str, role: &str) -> Value {
         let id = self.id("app.person");
         json!({"t": "cmd", "id": id, "name": "user.role", "args": {"user": user, "role": role}})
+    }
+
+    /// The most computers anyone may have awake at once.
+    pub const COMPUTERS_MOST: i64 = 8;
+
+    /// Lets `user` have `most` computers awake at once, from 0 to 8: the owner's, on
+    /// People. None where it's already that, or out of range.
+    pub fn set_person_computers(&mut self, user: &str, most: i64) -> Option<Value> {
+        if !(0..=Self::COMPUTERS_MOST).contains(&most) {
+            return None;
+        }
+        let p = self.people.iter_mut().find(|p| p.id == user)?;
+        if p.computers == Some(most) {
+            return None;
+        }
+        p.computers = Some(most);
+        let id = self.id("app.person");
+        Some(
+            json!({"t": "cmd", "id": id, "name": "user.computers", "args": {"user": user, "most": most}}),
+        )
     }
 
     /// Makes a link that sets a new password for `user`, whose name is `username`.
@@ -19089,6 +19125,27 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("Only the owner"));
+    }
+
+    #[test]
+    fn a_persons_computers_limit_is_read_and_stepped_from_0_to_8() {
+        let mut m = Model::new();
+        let [people, _invites, _log] = m.load_people().try_into().unwrap();
+        m.result(&json!({"t": "result", "id": people["id"], "ok": true, "value": {"users": [
+            {"user": "u_1", "username": "elliot", "role": "owner", "computers": 2, "computers_awake": 1},
+            {"user": "u_2", "username": "ann", "role": "member"}]}}));
+        assert_eq!(m.people[0].computers, Some(2));
+        assert_eq!(m.people[0].computers_awake, 1);
+        // Where computers don't run, there's no limit to show.
+        assert_eq!(m.people[1].computers, None);
+        let cmd = m.set_person_computers("u_1", 3).unwrap();
+        assert_eq!(cmd["name"], "user.computers");
+        assert_eq!(cmd["args"], json!({"user": "u_1", "most": 3}));
+        assert_eq!(m.people[0].computers, Some(3));
+        assert!(m.set_person_computers("u_1", 3).is_none());
+        assert!(m.set_person_computers("u_1", -1).is_none());
+        assert!(m.set_person_computers("u_1", 9).is_none());
+        assert!(m.set_person_computers("u_1", 0).is_some());
     }
 
     #[test]
