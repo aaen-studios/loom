@@ -1,0 +1,285 @@
+module server.workers
+
+// Background mode (PLAN.md, "Background mode"): an agent that's never busy. The
+// agent, the lead, answers each message at once and starts a worker for
+// anything longer: a hidden task, in a conversation and a session of its own,
+// in a place of its own. A worker reports to the lead's inbox only when it's
+// done, stuck or needs a decision, and the lead gets its inbox as one prompt.
+// A lead's turn still running after HAND_ON_MS is moved to a worker by loom.
+//
+// The instance does the work, with the store. What's here only reads and
+// words JSON: where a worker works, what it and its lead are told, and what
+// the person's apps and the lead are given of it.
+import std.json.{Json}
+import shared.obj.{Obj, at, int_at, str_at}
+
+// A lead's turn that's still going after this long is moved to a worker.
+pub const HAND_ON_MS: i64 = 30000
+// Notes that come within this long of each other go to the lead together.
+pub const GATHER_MS: i64 = 2500
+// And none waits longer than this for others to come with it.
+pub const GATHER_MOST_MS: i64 = 10000
+// A report's note, or a worker's last words when it ends without one.
+pub const REPORT_MOST: usize = 2000
+pub const FILES_MOST: usize = 10
+// How long a worker that ended is still listed.
+pub const SHOWN_MS: i64 = 86400000
+// The newest steps read_worker and Peek give, unless asked for other.
+pub const STEPS: usize = 12
+pub const STEPS_MOST: usize = 50
+
+// Where a worker works: `kind` folder, worktree or computer; `path` its folder
+// from the agent's (workers/<id>, "" on the computer); `repo` and `branch` for
+// a worktree.
+pub struct Place {
+    pub kind: String
+    pub path: String
+    pub repo: String
+    pub branch: String
+}
+
+impl Place {
+    pub fn json(self) -> Json {
+        var o = Obj.new().s("kind", self.kind.copy())
+        if self.path.len() > 0 { o = o.s("path", self.path.copy()) }
+        if self.repo.len() > 0 { o = o.s("repo", self.repo.copy()).s("branch", self.branch.copy()) }
+        return o.done()
+    }
+
+    // In a few words, as the worker and the person's apps are told it.
+    pub fn said(self) -> String {
+        if self.kind == "computer" { return String("your computer") }
+        if self.kind == "worktree" { return "{self.path}/, a git worktree of {self.repo} on the branch {self.branch}" }
+        return "{self.path}/, a folder of its own in yours"
+    }
+}
+
+// The place start_worker's `place` and `repo` name for the worker `id`, or why
+// there's none.
+pub fn place_of(id: String, kind: String, repo: String) -> Place ! Error {
+    let k = if kind.trim().len() == 0 { String("folder") } else { kind.trim().to_lower_root() }
+    let path = "workers/{id}"
+    if k == "folder" { return Place { kind: k, path: path, repo: String(), branch: String() } }
+    if k == "computer" { return Place { kind: k, path: String(), repo: String(), branch: String() } }
+    if k != "worktree" { fail "place is folder, worktree or computer, not {kind}." }
+    let r = in_folder(repo) else fail "repo is the git repository's path from your folder, such as apps/site, or . for your folder itself, inside your folder."
+    return Place { kind: k, path: path, repo: r, branch: "loom/{id}" }
+}
+
+// A path from the agent's folder, tidied, or none for one that leaves it.
+pub fn in_folder(path: String) -> String? {
+    let p = path.trim().replace("\\", "/")
+    if p.len() == 0 or p.starts_with("/") or p.starts_with("~") or (p.len() > 1 and p[1..2] == ":") { return none }
+    var parts = List<String>()
+    for part in p.split("/") {
+        if part.len() == 0 or part == "." { continue }
+        if part == ".." { return none }
+        parts.push(part.copy())
+    }
+    if parts.len() == 0 { return some(String(".")) }
+    return some(parts.join("/"))
+}
+
+// Whether two workers' places would have them in each other's way: the same
+// folder, one inside the other, or both on the computer's screen. A worktree
+// is its own folder, apart from its repository.
+pub fn overlaps(a: Json, b: Json) -> bool {
+    let ka = str_at(a.copy(), "kind") ?? String()
+    let kb = str_at(b.copy(), "kind") ?? String()
+    if ka == "computer" or kb == "computer" { return ka == kb }
+    let pa = str_at(a, "path") ?? String()
+    let pb = str_at(b, "path") ?? String()
+    if pa.len() == 0 or pb.len() == 0 { return false }
+    return pa == pb or pa.starts_with("{pb}/") or pb.starts_with("{pa}/")
+}
+
+// What a worker is told with its first prompt: where it works, that its person
+// doesn't see it, and how it reports.
+pub fn first_note(place: Place) -> String {
+    return "[loom: This is a job from your own chat with your person, which you set aside to work on here, in the background, while that chat goes on without you: they don't read this conversation, and nothing you say here reaches them. Work in {place.said()}. When you're done, when you're stuck, or when you need a decision only your person can make, call report (done, stuck or ask) with a short note of what matters: what you found or made, and for ask the question and its choices. Then end your turn; an answer comes back here.]"
+}
+
+// What a worker loom moved a lead's long turn to is told: that it carries on
+// its own turn, what it had done so far, and where it works.
+pub fn handed_note(place: Place, steps: List<String>, words: String) -> String {
+    var done = String()
+    if steps.len() > 0 {
+        var lines = List<String>()
+        for s in steps { lines.push("- {s}") }
+        done = "\n\nWhat you'd done so far:\n{lines.join("\n")}"
+    }
+    let said = if words.trim().len() > 0 { "\n\nWhat you'd said so far:\n{cut(words.trim().copy(), REPORT_MOST)}" } else { String() }
+    return "[loom: Your person asked this in your chat, below. Your answer there was still going after 30 seconds, so loom moved it here, to the background, where you carry it on while that chat goes on without you.{done}{said}\n\nCarry on from there, without starting over. Work in {place.said()}. Your person doesn't read this conversation: when you're done, stuck, or need a decision only they can make, call report (done, stuck or ask) with a short note of what matters, then end your turn.]"
+}
+
+// What a lead's chat is told after loom moved its turn to worker `id`.
+pub fn moved_note(id: String, job: String) -> String {
+    return "[loom: Your last answer was still going after 30 seconds, so loom moved it to the background, as worker {id} (\"{job}\"), with what you'd done. It goes on there, and its report comes to you when it's done: don't do it again here. Keep each answer short, and start a worker for anything longer.]"
+}
+
+// A worker that's told something by its lead while it runs is told this first.
+pub const TOLD_NOTE: str = "[loom: You stopped to read this, from your chat with your person. Carry on with it in mind.]"
+
+// A note for the lead's inbox: from worker `id` on `job`, `kind` done, stuck,
+// ask, failed or stopped, with `text` and the files it made.
+pub fn note(id: String, job: String, kind: String, text: String, files: List<String>) -> Json {
+    var kept = List<Json>()
+    for f in files { kept.push(Json.Str(f.copy())) }
+    return Obj.new().s("worker", id).s("job", job).s("kind", kind).s("text", cut(text.trim().copy(), REPORT_MOST)).j("files", Json.Array(kept)).done()
+}
+
+// The lead's inbox as one prompt: each note, then what it does with them.
+pub fn inbox_prompt(notes: List<Json>) -> String {
+    var lines = List<String>()
+    var asks = false
+    for n in notes {
+        let id = str_at(n.copy(), "worker") ?? String()
+        let job = str_at(n.copy(), "job") ?? String()
+        let kind = str_at(n.copy(), "kind") ?? String()
+        if kind == "ask" or kind == "stuck" { asks = true }
+        let how = if kind == "done" { "is done" } else if kind == "ask" { "needs a decision" } else if kind == "stuck" { "is stuck" } else if kind == "failed" { "failed" } else { "was stopped by your person" }
+        var files = String()
+        if let Json.Array(fs) = at(n.copy(), "files") {
+            var names = List<String>()
+            for f in fs { names.push(f.as_str() ?? String()) }
+            if names.len() > 0 { files = " Files: {names.join(", ")}." }
+        }
+        let text = (str_at(n, "text") ?? String()).trim().copy()
+        let said = if text.len() > 0 { ": {text}" } else { String(".") }
+        lines.push("- {id}, \"{job}\", {how}{said}{files}")
+    }
+    let then = if asks { String(" Answer a worker's question yourself where you can, with tell_worker; ask your person with show_card only for a real choice, and pass their answer on with tell_worker.") } else { String() }
+    return "[loom: From your workers:\n\n{lines.join("\n")}\n\nTell your person what came of it in plain words, as your own work, in one message, without mentioning workers.{then} Where there's nothing they need to hear yet, say nothing.]"
+}
+
+// What a worker's state is, from its task: running, waiting (on its lead,
+// after it asked or got stuck), done, failed or stopped.
+pub fn state_of(task: Json) -> String {
+    let status = str_at(task, "status") ?? String()
+    if status == "cancelled" or status == "paused" { return String("stopped") }
+    return status
+}
+
+// A worker as the lead and the person's apps are given it: `id`, `job`,
+// `state`, `ms` (how long it's run, or ran), `place`, `conversation` (its
+// own), `lead` (its lead's chat), `asked` (its question, while it waits on
+// one) and `model` where it has its own.
+pub fn listed(task: Json, now: i64) -> Json {
+    let at_ms = int_at(task.copy(), "at") ?? now
+    let state = state_of(task.copy())
+    let ended = int_at(task.copy(), "updated") ?? now
+    let ms = if state == "running" or state == "waiting" { now - at_ms } else { ended - at_ms }
+    var o = Obj.new().s("id", str_at(task.copy(), "id") ?? String()).s("agent", str_at(task.copy(), "agent") ?? String()).s("job", str_at(task.copy(), "title") ?? String()).s("state", state.copy()).i("ms", if ms < 0 { 0 } else { ms }).i("at", at_ms).j("place", at(task.copy(), "place")).s("conversation", str_at(task.copy(), "conversation") ?? String()).s("lead", str_at(task.copy(), "lead") ?? String())
+    if state == "waiting" {
+        let reported = at(task.copy(), "reported")
+        o = o.s("asked", str_at(reported, "text") ?? String())
+    }
+    let model = str_at(task.copy(), "model") ?? String()
+    if model.len() > 0 { o = o.s("model", model) }
+    return o.done()
+}
+
+// A worker's steps in a line each, from its tool calls' tool.started events:
+// each one's `doing`, or its title.
+pub fn steps_of(events: List<Json>) -> List<String> {
+    var out = List<String>()
+    for e in events {
+        let doing = (str_at(e.copy(), "doing") ?? String()).trim().copy()
+        let line = if doing.len() > 0 { doing } else { (str_at(e, "title") ?? String()).trim().copy() }
+        if line.len() > 0 { out.push(cut(line, 200)) }
+    }
+    return out
+}
+
+// How long, in a few characters: 48 s, 2 min, 1 h 5 min.
+pub fn took(ms: i64) -> String {
+    let s = ms / 1000
+    if s < 60 { return "{s} s" }
+    let m = s / 60
+    if m < 60 { return "{m} min" }
+    let h = m / 60
+    let rest = m % 60
+    return if rest == 0 { "{h} h" } else { "{h} h {rest} min" }
+}
+
+// `text` cut to at most `most` bytes, on a character's edge, with "…".
+pub fn cut(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var out = String()
+    for r in text.runes() {
+        if out.len() + 4 > most { break }
+        out.push(r)
+    }
+    out.push_str("…")
+    return out
+}
+
+@test
+fn a_worker_works_in_a_place_of_its_own() {
+    let f = place_of(String("w_3"), String(""), String())!
+    assert(f.kind == "folder" and f.path == "workers/w_3")
+    assert("{f.json()}" == #"{"kind":"folder","path":"workers/w_3"}"#)
+    let t = place_of(String("w_4"), String("worktree"), String("./apps//site/"))!
+    assert(t.repo == "apps/site" and t.branch == "loom/w_4" and t.path == "workers/w_4")
+    assert(place_of(String("w_5"), String("worktree"), String("."))!.repo == ".")
+    let c = place_of(String("w_6"), String("Computer"), String())!
+    assert(c.kind == "computer" and c.path.len() == 0 and c.said() == "your computer")
+    assert(refused("garden", ""))
+    assert(refused("worktree", "../elsewhere") and refused("worktree", "/etc") and refused("worktree", "C:/x") and refused("worktree", "~/x"))
+}
+
+@test
+fn workers_stay_out_of_each_others_way() {
+    let screen = Obj.new().s("kind", String("computer")).done()
+    assert(overlaps(folder("workers/w_1"), folder("workers/w_1")))
+    assert(overlaps(folder("workers/w_1"), folder("workers/w_1/sub")))
+    assert(not overlaps(folder("workers/w_1"), folder("workers/w_10")))
+    assert(overlaps(screen.copy(), screen.copy()))
+    assert(not overlaps(screen, folder("workers/w_2")))
+}
+
+@test
+fn the_inbox_is_one_prompt() {
+    let notes: List<Json> = [note(String("w_1"), String("Compare the quotes"), String("done"), String("Borg is cheapest."), [String("workers/w_1/quotes.ods")]), note(String("w_2"), String("Check the invoice"), String("ask"), String("Pay the 40 kr difference?"), List<String>())]
+    let p = inbox_prompt(notes)
+    assert(p.starts_with("[loom: From your workers:"))
+    assert(p.contains("- w_1, \"Compare the quotes\", is done: Borg is cheapest. Files: workers/w_1/quotes.ods."))
+    assert(p.contains("- w_2, \"Check the invoice\", needs a decision: Pay the 40 kr difference?"))
+    assert(p.contains("without mentioning workers") and p.contains("tell_worker"))
+    let one: List<Json> = [note(String("w_3"), String("x"), String("done"), String(), List<String>())]
+    let quiet = inbox_prompt(one)
+    assert(quiet.contains("- w_3, \"x\", is done.") and not quiet.contains("tell_worker"))
+    var long = String()
+    for _ in 0usize..3000 { long.push_str("é") }
+    assert((str_at(note(String("w_4"), String("y"), String("done"), long, List<String>()), "text") ?? String()).len() <= REPORT_MOST + 3)
+}
+
+@test
+fn a_worker_is_listed_with_how_long_it_ran() {
+    let task = Obj.new().s("id", String("w_1")).s("agent", String("a_1")).s("title", String("Compare the quotes")).s("status", String("running")).i("at", 1000).s("conversation", String("c_9")).s("lead", String("c_1")).j("place", Obj.new().s("kind", String("folder")).s("path", String("workers/w_1")).done()).done()
+    let l = listed(task.copy(), 61000)
+    assert(str_at(l.copy(), "state") == some(String("running")) and int_at(l.copy(), "ms") == some(60000))
+    assert(str_at(l, "lead") == some(String("c_1")))
+    let ended = listed(Obj.new().s("status", String("cancelled")).i("at", 1000).i("updated", 5000).done(), 90000)
+    assert(str_at(ended.copy(), "state") == some(String("stopped")) and int_at(ended, "ms") == some(4000))
+    assert(took(48000) == "48 s" and took(120000) == "2 min" and took(3900000) == "1 h 5 min")
+}
+
+@test
+fn steps_read_as_the_apps_show_them() {
+    let s = steps_of([Obj.new().s("doing", String("Reading quote-acme.pdf")).s("title", String("Read")).done(), Obj.new().s("title", String("Bash")).done(), Obj.new().done()])
+    assert(s == [String("Reading quote-acme.pdf"), String("Bash")])
+    let n = handed_note(place_of(String("w_1"), String(), String())!, s, String("Looking now"))
+    assert(n.contains("- Reading quote-acme.pdf") and n.contains("Looking now") and n.contains("workers/w_1/"))
+}
+
+fn refused(kind: str, repo: str) -> bool {
+    return match place_of(String("w_7"), String(kind), String(repo)) {
+        ok(_) => false,
+        err(_) => true,
+    }
+}
+
+fn folder(p: str) -> Json {
+    return Obj.new().s("kind", String("folder")).s("path", String(p)).done()
+}

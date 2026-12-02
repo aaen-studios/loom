@@ -845,6 +845,15 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM meta WHERE key = ?"), [t(key)])
     }
 
+    // The keys of what's kept in meta under `prefix`.
+    pub fn meta_like(self, prefix: String) -> List<String> ! Error {
+        var out = List<String>()
+        for r in try self.db.query(String("SELECT key FROM meta WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key"), [t(prefix)]) {
+            out.push(text(r[0].copy()))
+        }
+        return out
+    }
+
     // Drafts waiting for their time to be sent (PLAN.md, "Drafts"), kept as
     // `draft_due/USER/MESSAGE/CARD` with when: each person, reply, card and time.
     pub fn drafts_due(self) -> List<(String, String, String, i64)> ! Error {
@@ -2108,7 +2117,8 @@ impl Store {
     pub fn tasks(self, user: String, before: String?, limit: usize) -> (List<Json>, bool) ! Error {
         var out = List<Json>()
         let cut = if let b = before { Value.Text(b.copy()) } else { Value.Null }
-        let rows = try self.db.query(String("SELECT k.json FROM tasks k JOIN agents a ON a.id = k.agent AND a.deleted = 0 WHERE k.user = ?1 AND (?2 IS NULL OR (k.at, k.rowid) < (SELECT at, rowid FROM tasks WHERE id = ?2 AND user = ?1)) ORDER BY k.at DESC, k.rowid DESC LIMIT ?3"), [t(user), cut, Value.Int(i64.wrap(u64(limit + 1)))])
+        // A Background mode's worker is a hidden task, never listed with the rest.
+        let rows = try self.db.query(String("SELECT k.json FROM tasks k JOIN agents a ON a.id = k.agent AND a.deleted = 0 WHERE k.user = ?1 AND json_extract(k.json, '$.lead') IS NULL AND (?2 IS NULL OR (k.at, k.rowid) < (SELECT at, rowid FROM tasks WHERE id = ?2 AND user = ?1)) ORDER BY k.at DESC, k.rowid DESC LIMIT ?3"), [t(user), cut, Value.Int(i64.wrap(u64(limit + 1)))])
         let more = rows.len() > limit
         var n: usize = 0
         for r in rows {
@@ -2119,10 +2129,43 @@ impl Store {
         return (out, more)
     }
 
-    // How many of `agent`'s tasks are running.
+    // How many of `agent`'s tasks are running, not counting its workers.
     pub fn tasks_running(self, user: String, agent: String) -> i64 ! Error {
-        let row = try self.db.query_one(String("SELECT count(*) FROM tasks WHERE user = ? AND agent = ? AND status = 'running'"), [t(user), t(agent)])
+        let row = try self.db.query_one(String("SELECT count(*) FROM tasks WHERE user = ? AND agent = ? AND status = 'running' AND json_extract(json, '$.lead') IS NULL"), [t(user), t(agent)])
         return int((row ?? List<Value>())[0].copy())
+    }
+
+    // --- Background mode's workers (PLAN.md, "Background mode") ---
+
+    // `agent`'s workers, oldest first: the ones still open (running or waiting
+    // on the lead), and those that ended since `since`.
+    pub fn workers(self, user: String, agent: String, since: i64) -> List<Json> ! Error {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT json FROM tasks WHERE user = ? AND agent = ? AND json_extract(json, '$.lead') IS NOT NULL AND (status IN ('running', 'waiting') OR CAST(COALESCE(json_extract(json, '$.updated'), at) AS INTEGER) >= ?) ORDER BY at, rowid"), [t(user), t(agent), Value.Int(since)]) {
+            if let ok(j) = parse(text(r[0].copy())) { out.push(j) }
+        }
+        return out
+    }
+
+    // How many of `agent`'s workers are running.
+    pub fn workers_running(self, user: String, agent: String) -> i64 ! Error {
+        return try self.count("SELECT count(*) FROM tasks WHERE user = ? AND agent = ? AND status = 'running' AND json_extract(json, '$.lead') IS NOT NULL", [t(user), t(agent)])
+    }
+
+    // The tokens `agent`'s workers used since `since`.
+    pub fn worker_tokens(self, user: String, agent: String, since: i64) -> i64 ! Error {
+        return try self.count("SELECT COALESCE(SUM(u.total), 0) FROM usage u JOIN runs r ON r.id = u.run JOIN tasks k ON k.conversation = r.conversation WHERE u.user = ? AND k.agent = ? AND json_extract(k.json, '$.lead') IS NOT NULL AND u.at >= ?", [t(user), t(agent), Value.Int(since)])
+    }
+
+    // The newest `most` of the tool calls the runs in `conversation` started after
+    // the event `after`, oldest first, each as its tool.started event.
+    pub fn steps_in(self, user: String, conversation: String, after: i64, most: usize) -> List<Json> ! Error {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT json FROM events WHERE user = ?1 AND seq > ?2 AND json_extract(json, '$.kind') = 'tool.started' AND json_extract(json, '$.run') IN (SELECT id FROM runs WHERE user = ?1 AND conversation = ?3) ORDER BY seq DESC LIMIT ?4"), [t(user), Value.Int(after), t(conversation), Value.Int(i64.wrap(u64(most)))]) {
+            if let ok(j) = parse(text(r[0].copy())) { out.push(j) }
+        }
+        out.reverse()
+        return out
     }
 
     // Every task that was running, as (user, task), for after a restart.

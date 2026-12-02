@@ -13,7 +13,11 @@ module server.defaults
 //   (asks when it's risky) until the person picks another;
 // - `instructions`: what every agent is told, beside the person's profile;
 // - `busy`: what a message to an agent that's still answering does, `queue`
-//   (it waits its turn) or `steer` (the turn stops for it).
+//   (it waits its turn), `steer` (the turn stops for it) or `background` (the
+//   agent is never busy for long: it starts workers for long work, PLAN.md,
+//   "Background mode").
+// - `workers` and `worker_budget`: in Background mode, how many workers an
+//   agent runs at once, 1 to 5, and how many tokens its workers use a day.
 // - `router_brain` and `router_model`: the program and the model the group chats'
 //   router runs on (PLAN.md, "Group chats"); "" for the program is the one loom
 //   picks, and the model is `haiku` until the person picks another.
@@ -31,17 +35,24 @@ module server.defaults
 // The instance does the rest, with the store. What's here only reads and
 // checks JSON.
 import std.json.{Json}
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import server.systems
 
 // How long the instructions every agent follows may be: they go into every session.
 pub const INSTRUCTIONS_MOST: usize = 8000
 
-const FIELDS: str = "brain backup config permission instructions busy router_brain router_model computer_system new_topic suggest"
+// Background mode's limits, unless the person sets others (PLAN.md, "Limits").
+pub const WORKERS: i64 = 3
+pub const WORKERS_MOST: i64 = 5
+pub const WORKER_BUDGET: i64 = 1000000
+pub const WORKER_BUDGET_LEAST: i64 = 10000
+pub const WORKER_BUDGET_MOST: i64 = 1000000000
+
+const FIELDS: str = "brain backup config permission instructions busy workers worker_budget router_brain router_model computer_system new_topic suggest"
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).b("suggest", false).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).i("worker_budget", WORKER_BUDGET).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).b("suggest", false).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -133,8 +144,16 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
     if has(args.copy(), "busy") {
         let v = at(args.copy(), "busy")
         let busy = text_or(v, "steer") ?? String()
-        if busy != "queue" and busy != "steer" { fail "busy is queue or steer." }
+        if not is_busy(busy.copy()) { fail "busy is queue, steer or background." }
         o.m.insert(String("busy"), Json.Str(busy))
+    }
+    if has(args.copy(), "workers") {
+        let n = workers_given(at(args.copy(), "workers"), WORKERS) else fail "workers is how many at once, 1 to {WORKERS_MOST}."
+        o.m.insert(String("workers"), Json.Int(n))
+    }
+    if has(args.copy(), "worker_budget") {
+        let n = budget_given(at(args.copy(), "worker_budget"), WORKER_BUDGET) else fail "worker_budget is tokens a day, {WORKER_BUDGET_LEAST} to {WORKER_BUDGET_MOST}."
+        o.m.insert(String("worker_budget"), Json.Int(n))
     }
     if has(args.copy(), "router_brain") {
         let v = at(args.copy(), "router_brain")
@@ -215,12 +234,55 @@ pub fn topic_of(defaults: Json) -> String {
     return if t == "ask" or t == "keep" { t } else { String("fresh") }
 }
 
-// What a message to the agent does while it's answering: its own `busy`, or the default's.
+// What a message to the agent does while it's answering: its own `busy`, or the
+// default's: queue, steer or background.
 pub fn busy_of(agent: Json, defaults: Json) -> String {
     if let busy = str_at(agent, "busy") {
-        if busy.len() > 0 { return busy }
+        if is_busy(busy.copy()) { return busy }
     }
-    return if str_at(defaults, "busy") == some(String("queue")) { String("queue") } else { String("steer") }
+    let d = str_at(defaults, "busy") ?? String()
+    return if d == "queue" or d == "background" { d } else { String("steer") }
+}
+
+// Whether `busy` is one of the three choices.
+pub fn is_busy(busy: String) -> bool {
+    return busy == "queue" or busy == "steer" or busy == "background"
+}
+
+// How many workers at once, as given: null for `fallback`, or 1 to WORKERS_MOST.
+pub fn workers_given(v: Json, fallback: i64) -> i64? {
+    if v == Json.Null { return some(fallback) }
+    let n = v.as_i64() else return none
+    if n < 1 or n > WORKERS_MOST { return none }
+    return some(n)
+}
+
+// A daily budget of tokens, as given: null for `fallback`, or within its bounds.
+pub fn budget_given(v: Json, fallback: i64) -> i64? {
+    if v == Json.Null { return some(fallback) }
+    let n = v.as_i64() else return none
+    if n < WORKER_BUDGET_LEAST or n > WORKER_BUDGET_MOST { return none }
+    return some(n)
+}
+
+// How many workers the agent runs at once in Background mode: its own
+// `workers`, or the default's.
+pub fn workers_of(agent: Json, defaults: Json) -> i64 {
+    let mine = at(agent, "workers")
+    if mine != Json.Null {
+        if let n = workers_given(mine, WORKERS) { return n }
+    }
+    return workers_given(at(defaults, "workers"), WORKERS) ?? WORKERS
+}
+
+// How many tokens the agent's workers use a day: its own `worker_budget`, or
+// the default's.
+pub fn budget_of(agent: Json, defaults: Json) -> i64 {
+    let mine = at(agent, "worker_budget")
+    if mine != Json.Null {
+        if let n = budget_given(mine, WORKER_BUDGET) { return n }
+    }
+    return budget_given(at(defaults, "worker_budget"), WORKER_BUDGET) ?? WORKER_BUDGET
 }
 
 // Whether the agent's program suggests the person's next message: its own
@@ -339,6 +401,25 @@ fn an_agent_follows_what_it_hasnt_set() {
     assert("{config_of(codex.copy(), d.copy())}" == "\{\}")
     assert(busy_of(Obj.new().done(), blank()) == "steer")
     assert(mode_of(codex, blank()) == "auto")
+}
+
+@test
+fn background_is_the_third_choice_with_its_limits() {
+    let b = apply(blank(), Obj.new().s("busy", String("background")).done())!
+    assert(busy_of(Obj.new().done(), b.copy()) == "background")
+    assert(busy_of(Obj.new().s("busy", String("steer")).done(), b.copy()) == "steer")
+    assert(busy_of(Obj.new().s("busy", String("background")).done(), blank()) == "background")
+    // A kept `busy` that isn't one of the three follows the default.
+    assert(busy_of(Obj.new().s("busy", String("drop")).done(), blank()) == "steer")
+    assert(workers_of(Obj.new().done(), blank()) == WORKERS and budget_of(Obj.new().done(), blank()) == WORKER_BUDGET)
+    let set = apply(blank(), Obj.new().i("workers", 5).i("worker_budget", 200000).done())!
+    assert(workers_of(Obj.new().done(), set.copy()) == 5 and budget_of(Obj.new().done(), set.copy()) == 200000)
+    assert(workers_of(Obj.new().i("workers", 1).done(), set.copy()) == 1)
+    assert(budget_of(Obj.new().i("worker_budget", 50000).done(), set.copy()) == 50000)
+    assert(workers_of(Obj.new().j("workers", Json.Null).done(), set.copy()) == 5)
+    assert(int_at(apply(set, Obj.new().j("workers", Json.Null).done())!, "workers") == some(WORKERS))
+    assert(refused(Obj.new().i("workers", 6).done()) and refused(Obj.new().i("workers", 0).done()))
+    assert(refused(Obj.new().i("worker_budget", 5).done()) and refused(Obj.new().s("workers", String("3")).done()))
 }
 
 @test

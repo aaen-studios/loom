@@ -210,6 +210,38 @@ pub fn code_tools() -> List<Json> {
 // Code Mode's tools by name, which agent programs are told to allow.
 pub const CODE_TOOLS: str = "search_tools run_code"
 
+// --- Background mode (PLAN.md, "Background mode") ---
+
+// What an agent in Background mode, the lead, has in its chat beside the rest:
+// it answers at once and starts workers for anything longer, and looks after
+// them. Given only in the lead's own chat, and in Code Mode directly too.
+pub const LEAD_TOOLS: str = "start_worker list_workers read_worker tell_worker stop_worker"
+
+// What a worker has beside the rest: how it tells the lead how it went.
+pub const WORKER_TOOLS: str = "report"
+
+// What the lead is told of Background mode, with start_worker: how it works,
+// and that it talks as one person doing several things, never as a delegator.
+const LEAD_GUIDE: str = "You're in Background mode: your person never waits on you. Answer each message at once, in a few seconds. Anything that takes longer (research, reading or writing several files, code, a long browse, anything on your computer) you start here as a worker, which works on it in the background with your tools, model and permissions, and you go back to listening: say in a line what you're on (\"I'll go through the quotes now.\") and end your turn. A turn of yours still going after 30 seconds is moved to a worker by loom, with what you'd done. A worker reports to you only when it's done, stuck or needs a decision, as a note at the start of a turn of yours. Talk as one person doing several things: never mention workers, starting them or handing work out, and tell what they found as your own work, in plain words, several at once in one message. Decide what you can yourself, and ask your person with show_card only for a real choice. Give each worker all it needs, and split work so no two touch the same files. At most a few run at once, within a daily budget of tokens your person sets."
+
+pub fn lead_tools() -> List<Json> {
+    let worker = text_arg("The worker's id, as start_worker or list_workers gave it, such as w_3.")
+    return [
+        tool("start_worker", "Starts a worker on a job, in the background, and returns at once. {LEAD_GUIDE}", object(Obj.new().j("job", text_arg("A few words your person will know it by, such as Compare the supplier quotes.")).j("prompt", text_arg("Everything the job needs: what to do, what done looks like, what your person said, and what to report.")).j("place", text_arg("Where it works: folder (a folder of its own in yours, workers/<id>/, made for it), worktree (a git worktree of repo on a branch of its own, loom/<id>, at workers/<id>/) or computer (your computer, whose screen, mouse and keys are one worker's at a time). folder if left out.")).j("repo", text_arg("With worktree: the git repository in your folder, by its path from your folder, such as apps/site. . is your folder itself.")).j("model", text_arg("Another model for it, as your program names its models, such as sonnet. Yours if left out.")).j("effort", text_arg("Another effort for it, such as low or high. Yours if left out.")), ["job", "prompt"])),
+        tool("list_workers", "Lists your workers: each one's id, job, state (running, waiting on your answer, done, failed or stopped), how long it's run or ran, and where it works. Those that ended show for a day.", object(Obj.new(), List<str>())),
+        tool("read_worker", "Gives a worker's newest steps, and its last words, for when you need to look before its report comes.", object(Obj.new().j("worker", worker.copy()).j("steps", Obj.new().s("type", String("integer")).s("description", String("How many of its newest steps, up to 50. 12 if left out.")).done()), ["worker"])),
+        tool("tell_worker", "Tells a worker something: an answer to its question, or a change to its job. A running worker stops what it's doing to read it and carries on with it in mind; one that's waiting or ended carries on with it.", object(Obj.new().j("worker", worker.copy()).j("text", text_arg("What to tell it.")), ["worker", "text"])),
+        tool("stop_worker", "Stops a worker for good. What it made stays where it worked.", object(Obj.new().j("worker", worker), ["worker"])),
+    ]
+}
+
+pub fn worker_tools() -> List<Json> {
+    let files = Obj.new().s("type", String("array")).s("description", String("Files you made that matter, by their paths from your folder, up to 10.")).j("items", Obj.new().s("type", String("string")).done()).done()
+    return [
+        tool("report", "Tells your own chat how this job went, as a short note it reads at the start of its next turn: when you're done, stuck, or need a decision only your person can make. Nothing else you do here reaches it, so say what matters: what you found or made, and for ask, the question and the choices. Then end your turn: an answer comes back here.", object(Obj.new().j("kind", text_arg("done, stuck or ask.")).j("text", text_arg("The note, up to 2,000 characters.")).j("files", files), ["kind", "text"])),
+    ]
+}
+
 // What an agent keeps from a chat (PLAN.md, "Memory"): loom keeps each, or asks
 // its person on a card, as the agent's permission mode says, so the agent
 // program shouldn't ask before them either, and an agent looking back over its

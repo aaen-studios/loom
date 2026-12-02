@@ -145,6 +145,10 @@ module tests.fake_agent.main
 // (available_commands_update), as Claude's adapter's do. Diagnostics go to
 // standard error.
 //
+// A prompt of only a `[loom: From your workers: ...]` block, a Background mode
+// lead's inbox, says its notes back in one message, "From workers: " and each
+// note's line after it, joined with " | ".
+//
 // A prompt with a `[loom: route]` block plays a group chat's router: it picks
 // the member a "ROUTE:NAME" in the message names (each of "ROUTE:A,B", said as
 // {"agents": [...]}), else the one a correction
@@ -1198,6 +1202,9 @@ impl Agent {
         }
         // Asked to pick for a group chat, it answers as a router would.
         if context.contains("[loom: route]") { text = route_pick(context.copy(), "up {unsafe { Instant.now() }.nanos_since(a.born) / 1000000} ms") }
+        // Given its workers' notes in Background mode with nothing else to do, it
+        // tells them in one message, a line each: "Done: NOTE".
+        if text.len() == 0 and context.contains("[loom: From your workers:") { text = workers_said(context.copy()) }
         // For --record: how many turns came before this one in its session, and
         // how many characters they sent and said.
         let (turns_before, chars_before): (i64, i64) = a.history.get(session.copy()) ?? (i64(0), i64(0))
@@ -1785,6 +1792,16 @@ fn text_of(j: Json, key: str) -> String {
 // "fake pick", or with "WHY:UPTIME" in the message, `up` ("up MS ms", how long
 // ago the program started). Each pick reports 12 tokens, and with
 // "USAGE:USED/SIZE" in the message, its session's context (/usage USED SIZE).
+// What a lead says of its workers' notes: "/say From workers: " and each
+// note's line ("- w_1, \"job\", is done: ..."), joined with " | ".
+fn workers_said(context: String) -> String {
+    var lines = List<String>()
+    for line in context.split("\n") {
+        if line.starts_with("- w_") { lines.push(line[2..].copy()) }
+    }
+    return "/say From workers: {lines.join(" | ")}"
+}
+
 fn route_pick(context: String, up: String) -> String {
     let start = context.find("[loom: route]") ?? 0
     let rest = context[start..].copy()
