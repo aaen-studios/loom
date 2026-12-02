@@ -3253,7 +3253,7 @@
    "logic": true,
    "id": "view_1",
    "rev": 0,
-   "source": "<view title=\"Clock\" width=\"fit\">\n<script>\n  // Drawn again on every frame of the display's: the second hand jumps to each second\n  // and settles, and the view goes out only while it moves.\n  function frame() {\n    requestAnimationFrame(frame)\n  }\n  requestAnimationFrame(frame)\n\n  const end = (deg: number, d: number) => [130 + Math.sin((deg * Math.PI) / 180) * d, 130 - Math.cos((deg * Math.PI) / 180) * d]\n  const round = (n: number) => Math.round(n * 10) / 10\n\n  export default function View() {\n    const now = new Date()\n    const s = now.getSeconds(), ms = now.getMilliseconds()\n    const second = round((s + (1 - Math.exp(-ms / 1000 * 9))) * 6)\n    const minute = (now.getMinutes() + s / 60) * 6\n    const hour = ((now.getHours() % 12) + now.getMinutes() / 60) * 30\n    const [hx, hy] = end(hour, 52), [mx, my] = end(minute, 78)\n    const [ax, ay] = end(second + 180, 18), [bx, by] = end(second, 90)\n    return (\n      <box class=\"rounded-2xl bg-raised border-[1.5px] border-line\">\n        <svg viewBox=\"0 0 260 260\" class=\"size-[260px]\" stroke-linecap=\"round\">\n          {Array.from({ length: 12 }, (_, i) => {\n            const [x0, y0] = end(i * 30, i % 3 === 0 ? 86 : 92), [x1, y1] = end(i * 30, 100)\n            return <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={i % 3 === 0 ? \"var(--ink)\" : \"var(--ink-3)\"} stroke-width={i % 3 === 0 ? 3.5 : 2} />\n          })}\n          <line x1=\"130\" y1=\"130\" x2={hx} y2={hy} stroke=\"var(--ink)\" stroke-width=\"6\" />\n          <line x1=\"130\" y1=\"130\" x2={mx} y2={my} stroke=\"var(--ink)\" stroke-width=\"4.5\" />\n          <line x1={ax} y1={ay} x2={bx} y2={by} stroke=\"var(--accent)\" stroke-width=\"2.6\" />\n          <circle cx=\"130\" cy=\"130\" r=\"6\" fill=\"var(--accent)\" />\n        </svg>\n      </box>\n    )\n  }\n</script>\n</view>\n",
+   "source": "<view title=\"Clock\" width=\"fit\">\n<script>\n  // Drawn again on every frame of the display's: the second hand jumps to each second\n  // and settles, and the view goes out only while it moves.\n  function frame() {\n    requestAnimationFrame(frame)\n  }\n  requestAnimationFrame(frame)\n\n  const end = (deg: number, d: number) => [130 + Math.sin((deg * Math.PI) / 180) * d, 130 - Math.cos((deg * Math.PI) / 180) * d]\n  const round = (n: number) => Math.round(n * 10) / 10\n\n  export default function View() {\n    const now = new Date()\n    const s = now.getSeconds(), ms = now.getMilliseconds()\n    const second = round((s + (1 - Math.exp(-ms / 1000 * 9))) * 6)\n    const minute = (now.getMinutes() + s / 60) * 6\n    const hour = ((now.getHours() % 12) + now.getMinutes() / 60) * 30\n    const [hx, hy] = end(hour, 52), [mx, my] = end(minute, 78)\n    const [ax, ay] = end(second + 180, 18), [bx, by] = end(second, 90)\n    return (\n      <box class=\"w-fit rounded-2xl bg-raised border-[1.5px] border-line\">\n        <svg viewBox=\"0 0 260 260\" class=\"size-[260px]\" stroke-linecap=\"round\">\n          {Array.from({ length: 12 }, (_, i) => {\n            const [x0, y0] = end(i * 30, i % 3 === 0 ? 86 : 92), [x1, y1] = end(i * 30, 100)\n            return <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={i % 3 === 0 ? \"var(--ink)\" : \"var(--ink-3)\"} stroke-width={i % 3 === 0 ? 3.5 : 2} />\n          })}\n          <line x1=\"130\" y1=\"130\" x2={hx} y2={hy} stroke=\"var(--ink)\" stroke-width=\"6\" />\n          <line x1=\"130\" y1=\"130\" x2={mx} y2={my} stroke=\"var(--ink)\" stroke-width=\"4.5\" />\n          <line x1={ax} y1={ay} x2={bx} y2={by} stroke=\"var(--accent)\" stroke-width=\"2.6\" />\n          <circle cx=\"130\" cy=\"130\" r=\"6\" fill=\"var(--accent)\" />\n        </svg>\n      </box>\n    )\n  }\n</script>\n</view>\n",
    "tree": {
     "t": "box",
     "id": "n0",
@@ -3273,6 +3273,7 @@
       "t": "box",
       "id": "n1",
       "s": {
+       "w": "fit",
        "bw": [
         1.5,
         1.5,
@@ -3529,8 +3530,8 @@
            ],
            [
             "L",
-            79.545,
-            117.42
+            84.52,
+            104.79
            ]
           ],
           "stroke": "@ink",
@@ -3547,8 +3548,8 @@
            ],
            [
             "L",
-            138.83,
-            207.499
+            116.187,
+            53.233
            ]
           ],
           "stroke": "@ink",
@@ -3560,13 +3561,13 @@
           "d": [
            [
             "M",
-            137.607,
-            146.314
+            113.556,
+            122.679
            ],
            [
             "L",
-            91.964,
-            48.432
+            212.219,
+            166.606
            ]
           ],
           "stroke": "@accent",
@@ -4903,7 +4904,7 @@
           },
           "runs": [
            {
-            "text": "31"
+            "text": "1"
            }
           ]
          },
@@ -4957,7 +4958,7 @@
           },
           "runs": [
            {
-            "text": "4"
+            "text": "40"
            }
           ]
          },
@@ -4983,7 +4984,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796243335339
+    "now": 1796245099069
    }
   }
  },
@@ -11307,7 +11308,7 @@
    "logic": true,
    "id": "view_1",
    "rev": 0,
-   "source": "<view title=\"Game of life\" width=\"fit\">\n<script>\n  const SIDE = 18\n  // An R-pentomino in the middle, and a glider and a blinker beside it.\n  const SEED = [[9, 7], [10, 7], [8, 8], [9, 8], [9, 9], [3, 2], [4, 3], [2, 4], [3, 4], [4, 4], [13, 13], [14, 13], [15, 13]]\n  const first = () => {\n    const cells = Array(SIDE * SIDE).fill(0)\n    for (const [x, y] of SEED) cells[y * SIDE + x] = 1\n    return cells\n  }\n  export const state = { cells: first(), gen: 0 }\n\n  function step() {\n    const was = state.cells\n    state.cells = was.map((alive, i) => {\n      const x = i % SIDE, y = Math.floor(i / SIDE)\n      let near = 0\n      for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) {\n        if ((dx || dy) && was[((y + dy + SIDE) % SIDE) * SIDE + ((x + dx + SIDE) % SIDE)]) near++\n      }\n      return near === 3 || (alive && near === 2) ? 1 : 0\n    })\n    state.gen = state.gen >= 400 ? 0 : state.gen + 1\n    if (state.gen === 0) state.cells = first()\n  }\n\n  // A generation every 120 ms, by the display's frames.\n  let last = 0\n  function frame(t: number) {\n    if (t - last >= 120) {\n      step()\n      last = t\n    }\n    requestAnimationFrame(frame)\n  }\n  requestAnimationFrame(frame)\n\n  export default function View() {\n    return (\n      <box class=\"p-[15px] rounded-2xl bg-raised border-[1.5px] border-line\">\n        <svg viewBox=\"0 0 270 270\" class=\"size-[270px]\">\n          {state.cells.map((alive, i) => (\n            <rect x={(i % SIDE) * 15} y={Math.floor(i / SIDE) * 15} width=\"14\" height=\"14\" rx=\"3.5\" fill={alive ? \"var(--accent)\" : \"var(--raised-2)\"} />\n          ))}\n        </svg>\n      </box>\n    )\n  }\n</script>\n</view>\n",
+   "source": "<view title=\"Game of life\" width=\"fit\">\n<script>\n  const SIDE = 18\n  // An R-pentomino in the middle, and a glider and a blinker beside it.\n  const SEED = [[9, 7], [10, 7], [8, 8], [9, 8], [9, 9], [3, 2], [4, 3], [2, 4], [3, 4], [4, 4], [13, 13], [14, 13], [15, 13]]\n  const first = () => {\n    const cells = Array(SIDE * SIDE).fill(0)\n    for (const [x, y] of SEED) cells[y * SIDE + x] = 1\n    return cells\n  }\n  export const state = { cells: first(), gen: 0 }\n\n  // It starts again once the board has settled (as it was two generations\n  // before) for a second, or after 400 generations.\n  let before = \"\", previous = \"\", settled = 0\n  function step() {\n    const was = state.cells\n    state.cells = was.map((alive, i) => {\n      const x = i % SIDE, y = Math.floor(i / SIDE)\n      let near = 0\n      for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) {\n        if ((dx || dy) && was[((y + dy + SIDE) % SIDE) * SIDE + ((x + dx + SIDE) % SIDE)]) near++\n      }\n      return near === 3 || (alive && near === 2) ? 1 : 0\n    })\n    state.gen += 1\n    const now = state.cells.join(\"\")\n    settled = now === before ? settled + 1 : 0\n    before = previous\n    previous = now\n    if (settled >= 8 || state.gen >= 400) {\n      state.cells = first()\n      state.gen = 0\n      before = previous = \"\"\n      settled = 0\n    }\n  }\n\n  // A generation every 120 ms, by the display's frames.\n  let last = 0\n  function frame(t: number) {\n    if (t - last >= 120) {\n      step()\n      last = t\n    }\n    requestAnimationFrame(frame)\n  }\n  requestAnimationFrame(frame)\n\n  export default function View() {\n    return (\n      <box class=\"w-fit p-[15px] rounded-2xl bg-raised border-[1.5px] border-line\">\n        <svg viewBox=\"0 0 270 270\" class=\"size-[270px]\">\n          {state.cells.map((alive, i) => (\n            <rect x={(i % SIDE) * 15} y={Math.floor(i / SIDE) * 15} width=\"14\" height=\"14\" rx=\"3.5\" fill={alive ? \"var(--accent)\" : \"var(--raised-2)\"} />\n          ))}\n        </svg>\n      </box>\n    )\n  }\n</script>\n</view>\n",
    "tree": {
     "t": "box",
     "id": "n0",
@@ -11327,6 +11328,7 @@
       "t": "box",
       "id": "n1",
       "s": {
+       "w": "fit",
        "p": [
         15,
         15,

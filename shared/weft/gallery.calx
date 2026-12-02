@@ -180,7 +180,7 @@ pub fn source(name: String) -> str? {
     const [hx, hy] = end(hour, 52), [mx, my] = end(minute, 78)
     const [ax, ay] = end(second + 180, 18), [bx, by] = end(second, 90)
     return (
-      <box class="rounded-2xl bg-raised border-[1.5px] border-line">
+      <box class="w-fit rounded-2xl bg-raised border-[1.5px] border-line">
         <svg viewBox="0 0 260 260" class="size-[260px]" stroke-linecap="round">
           {Array.from({ length: 12 }, (_, i) => {
             const [x0, y0] = end(i * 30, i % 3 === 0 ? 86 : 92), [x1, y1] = end(i * 30, 100)
@@ -418,6 +418,9 @@ pub fn source(name: String) -> str? {
   }
   export const state = { cells: first(), gen: 0 }
 
+  // It starts again once the board has settled (as it was two generations
+  // before) for a second, or after 400 generations.
+  let before = "", previous = "", settled = 0
   function step() {
     const was = state.cells
     state.cells = was.map((alive, i) => {
@@ -428,8 +431,17 @@ pub fn source(name: String) -> str? {
       }
       return near === 3 || (alive && near === 2) ? 1 : 0
     })
-    state.gen = state.gen >= 400 ? 0 : state.gen + 1
-    if (state.gen === 0) state.cells = first()
+    state.gen += 1
+    const now = state.cells.join("")
+    settled = now === before ? settled + 1 : 0
+    before = previous
+    previous = now
+    if (settled >= 8 || state.gen >= 400) {
+      state.cells = first()
+      state.gen = 0
+      before = previous = ""
+      settled = 0
+    }
   }
 
   // A generation every 120 ms, by the display's frames.
@@ -445,7 +457,7 @@ pub fn source(name: String) -> str? {
 
   export default function View() {
     return (
-      <box class="p-[15px] rounded-2xl bg-raised border-[1.5px] border-line">
+      <box class="w-fit p-[15px] rounded-2xl bg-raised border-[1.5px] border-line">
         <svg viewBox="0 0 270 270" class="size-[270px]">
           {state.cells.map((alive, i) => (
             <rect x={(i % SIDE) * 15} y={Math.floor(i / SIDE) * 15} width="14" height="14" rx="3.5" fill={alive ? "var(--accent)" : "var(--raised-2)"} />
