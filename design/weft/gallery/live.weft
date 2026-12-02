@@ -1,0 +1,16 @@
+<view title="Orders" actions="rows agent">
+  <data name="orders" table="orders" order="-day" limit="500" write />
+  <col class="gap-4">
+    <row class="items-center gap-3 flex-wrap">
+      <h2>Orders</h2><spacer />
+      <segmented filter="orders.region" value="All"><option>All</option><option>EU</option><option>US</option></segmented>
+      <input type="search" filter="orders.customer" placeholder="Customer" class="w-40" />
+    </row>
+    <chart class="h-48" type="bar" data="orders" x="day" y="total" series="region" stacked format="compact" />
+    <table data="orders" columns="day customer region total status" limit="12" sort sticky class="text-sm" />
+    <row class="gap-2">
+      <button action="rows" value={{"table": "orders", "set": {"status": "shipped"}, "where": {"status": "packed"}}} variant="primary">Ship everything packed</button>
+      <button action="agent" value={{"ask": "chase late orders"}} variant="ghost">Chase late orders</button>
+    </row>
+  </col>
+</view>

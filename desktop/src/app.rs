@@ -1809,6 +1809,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     loom.route_updates(cx);
                     loom.fetch();
                     loom.open_fetched(cx);
+                    loom.views_waiting(cx);
                     // A sign-in page, in the person's own browser.
                     let mut to_browse = std::mem::take(&mut loom.model.to_browse);
                     for a in &mut loom.away {
@@ -21566,8 +21567,9 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// A press in a view the agent showed (PLAN.md, "Weft"): `reply` sends its words as
-    /// the person's next message, as a choice does; `open` and `copy` happen here; the
-    /// rest go to the instance.
+    /// the person's next message, as a choice does; `open` and `copy` happen here; a
+    /// filter or a sort is kept here and asks for the view's tree; the rest go to the
+    /// instance.
     pub fn weft_act(
         &mut self,
         message: &str,
@@ -21588,6 +21590,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
             }
             "copy" => cx.write_to_clipboard(ClipboardItem::new_string(words)),
+            // A filter or a sort, kept here; the instance sends the tree for it.
+            "filter" | "sort" => {
+                if let Some(frame) = self.model.view_pick(message, view, &act.action, &act.value) {
+                    self.send(frame);
+                }
+                self.rows_dirty = true;
+                cx.notify();
+            }
             _ => {
                 let frame = self
                     .model
@@ -21595,6 +21605,27 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.send(frame);
             }
         }
+    }
+
+    /// A view the person filtered changed under its filtered tree: that tree stays a
+    /// moment while the one for the view's new self comes, and the view's own new tree
+    /// shows once the moment is over, if it hasn't come.
+    fn views_waiting(&mut self, cx: &mut Context<Self>) {
+        if !self.model.views_waiting() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::weft::picks::KEEP + Duration::from_millis(20))
+                .await;
+            let _ = this.update(cx, |loom, cx| {
+                if loom.model.settle_views() {
+                    loom.rows_dirty = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// A frame starts: the chat's list notes each view with logic it draws, and once
@@ -28582,6 +28613,7 @@ impl ReplyDraw<'_> {
                     });
                     crate::weft::draw::WeftView::new(
                         v.clone(),
+                        b.picked.clone(),
                         key,
                         p,
                         tint,
@@ -31623,6 +31655,7 @@ mod row_tests {
             fit: model::Fit::Across,
             answer: false,
             view: None,
+            picked: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {

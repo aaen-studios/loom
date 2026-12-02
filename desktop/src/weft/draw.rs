@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::logic::{self, Follow, Push, Throttle};
 use super::paint::F as _;
+use super::picks::{self, Picked};
 use super::{
     eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
     Key, Kind, Len, Node, Paint, Press, Run, Style, Tf, Tr, Track, View, Width,
@@ -123,6 +124,23 @@ impl Act {
             value: json!({"node": node, "handler": handler, "value": value}),
         }
     }
+
+    /// A filter control's pick: the data `filter` (`name.field`) by `value`, null when
+    /// it's cleared.
+    pub fn filter(filter: &str, value: Value) -> Act {
+        Act {
+            action: "filter".into(),
+            value: json!({"filter": filter, "value": value}),
+        }
+    }
+
+    /// A sortable column clicked: table `table` by `field`.
+    pub fn sort(table: &str, field: &str) -> Act {
+        Act {
+            action: "sort".into(),
+            value: json!({"table": table, "field": field}),
+        }
+    }
 }
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
@@ -157,6 +175,8 @@ pub struct Ui {
     throttles: HashMap<String, Throttle>,
     /// Each text field's handler and kind, as the tree drawn last says.
     handlers: HashMap<String, (String, String)>,
+    /// Each search field's filter, as the tree drawn last says.
+    filters: HashMap<String, String>,
     /// Where what a field's logic hears goes, as the view drawn last says.
     act: Option<OnAct>,
     /// Its fields' typing, heard.
@@ -169,6 +189,7 @@ pub struct Ui {
 #[derive(IntoElement)]
 pub struct WeftView {
     view: Arc<View>,
+    picked: Option<Arc<Picked>>,
     key: SharedString,
     theme: Theme,
     room: f32,
@@ -180,10 +201,13 @@ pub struct WeftView {
 impl WeftView {
     /// The view `view` in the message part `key`, in a column `room` wide, with the
     /// person's text scale, its pictures from `files` (by SHA-256, as the app keeps
-    /// them), and `on_act` for what's pressed.
+    /// them), and `on_act` for what's pressed. With `picked`, what the person filtered
+    /// and sorted in it here, the tree the instance gave for that is drawn in place of
+    /// its own.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         view: Arc<View>,
+        picked: Option<Arc<Picked>>,
         key: impl Into<SharedString>,
         p: Palette,
         tint: Hsla,
@@ -192,6 +216,7 @@ impl WeftView {
         files: &HashMap<String, String>,
         on_act: OnAct,
     ) -> WeftView {
+        let view = picked.as_ref().and_then(|p| p.tree.clone()).unwrap_or(view);
         let mut wanted = Vec::new();
         pictures(&view.tree, &mut wanted);
         let files = wanted
@@ -200,6 +225,7 @@ impl WeftView {
             .collect();
         WeftView {
             view,
+            picked,
             key: key.into(),
             theme: Theme { p, tint },
             room,
@@ -253,6 +279,8 @@ struct Look {
 /// What drawing one view needs.
 struct Draw {
     view: Arc<View>,
+    /// What the person filtered and sorted in it here.
+    picked: Option<Arc<Picked>>,
     /// Whether something in it moves, so the next frame is drawn too.
     moving: Cell<bool>,
     t: Theme,
@@ -290,6 +318,7 @@ impl RenderOnce for WeftView {
         };
         let d = Draw {
             view: self.view.clone(),
+            picked: self.picked.clone(),
             moving: Cell::new(false),
             t: self.theme,
             width,
@@ -1191,7 +1220,7 @@ impl Draw {
         };
         let mut cells = Vec::new();
         for cell in rows.iter().flatten() {
-            cells.push(self.cell(cell, &l.inner, window, cx));
+            cells.push(self.cell(&n.id, cell, &l.inner, window, cx));
         }
         let d = self
             .start(&l)
@@ -1204,6 +1233,7 @@ impl Draw {
     #[inline(never)]
     fn cell(
         &self,
+        table: &str,
         cell: &super::Cell,
         inner: &Ctx,
         window: &mut Window,
@@ -1226,7 +1256,61 @@ impl Draw {
         if cell.span > 1 {
             c = c.col_span(cell.span as u16);
         }
-        c.children(kids).into_any_element()
+        match &cell.sort {
+            Some(field) => self.sortable(c, table, field, &cell.s, kids),
+            None => c.children(kids).into_any_element(),
+        }
+    }
+
+    /// A head cell that sorts its table by `field` when clicked, then reversed, then
+    /// not: while it sorts, its words with a chevron after them, up or down.
+    #[inline(never)]
+    fn sortable(
+        &self,
+        c: Div,
+        table: &str,
+        field: &str,
+        s: &Style,
+        kids: Vec<AnyElement>,
+    ) -> AnyElement {
+        let now = self.picked.as_ref().and_then(|p| p.sort(table));
+        let up = match now {
+            Some(f) if f == field => Some(true),
+            Some(f) if f.strip_prefix('-') == Some(field) => Some(false),
+            _ => None,
+        };
+        let c = c
+            .id(ElementId::Name(
+                format!("{}-{table}-sort-{field}", self.key).into(),
+            ))
+            .cursor_pointer();
+        let c = match up {
+            Some(up) => c.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0 * self.scale))
+                    .map(|d| match s.talign.as_deref() {
+                        Some("right") => d.justify_end(),
+                        Some("center") => d.justify_center(),
+                        _ => d,
+                    })
+                    .child(div().flex().flex_col().min_w_0().children(kids))
+                    .child(
+                        gpui_kit::component::Icon::new(if up {
+                            gpui_kit::assets::IconName::ChevronUp
+                        } else {
+                            gpui_kit::assets::IconName::ChevronDown
+                        })
+                        .xsmall(),
+                    ),
+            ),
+            None => c.children(kids),
+        };
+        let (on_act, table, field) = (self.on_act.clone(), table.to_string(), field.to_string());
+        c.on_click(move |_, _, cx| on_act(Act::sort(&table, &field), cx))
+            .into_any_element()
     }
 
     #[inline(never)]
@@ -1240,6 +1324,9 @@ impl Draw {
         else {
             return div().into_any_element();
         };
+        // A search field that filters shows its pick here, whatever the tree says.
+        let picked = self.pick_of(n);
+        let value = picked.as_deref().unwrap_or(value);
         let state = self.input(&n.id, kind, value, placeholder, window, cx);
         self.input_follows(n, kind, value, &state, window, cx);
         let field = Input::new(&state)
@@ -1554,14 +1641,16 @@ impl Draw {
         cx: &mut App,
     ) {
         let heard = n.on.clone().map(|h| (h, kind.to_string()));
-        let id = n.id.clone();
-        self.ui.update(cx, |u, _| match heard {
-            Some(h) => {
-                u.handlers.insert(id, h);
-            }
-            None => {
-                u.handlers.remove(&id);
-            }
+        let (id, filter) = (n.id.clone(), n.filter.clone());
+        self.ui.update(cx, |u, _| {
+            match heard {
+                Some(h) => u.handlers.insert(id.clone(), h),
+                None => u.handlers.remove(&id),
+            };
+            match filter {
+                Some(k) => u.filters.insert(id, k),
+                None => u.filters.remove(&id),
+            };
         });
         let focused = state.focus_handle(cx).is_focused(window);
         if self.follow(&n.id, value, focused, cx) == Follow::Take
@@ -1625,7 +1714,9 @@ impl Draw {
     }
 
     /// What a text field does: typed, its logic hears it, at most every
-    /// `logic::EVERY` and the last value always; left, a value held from the tree shows.
+    /// `logic::EVERY` and the last value always, or, for a search field that filters,
+    /// the view's data is filtered by it, at most every `picks::EVERY`; left, a value
+    /// held from the tree shows.
     fn heard(
         ui: &WeakEntity<Ui>,
         id: &str,
@@ -1644,11 +1735,16 @@ impl Draw {
             }
             _ => return,
         }
-        let Some((handler, kind)) = ui.read(cx).handlers.get(id).cloned() else {
-            return;
-        };
         let text = state.read(cx).value().to_string();
-        let Some(value) = logic::typed(&kind, &text) else {
+        let (value, every) = {
+            let u = ui.read(cx);
+            match (u.handlers.get(id), u.filters.contains_key(id)) {
+                (Some((_, kind)), _) => (logic::typed(kind, &text), logic::EVERY),
+                (None, true) => (Some(Value::String(text)), picks::EVERY),
+                (None, false) => return,
+            }
+        };
+        let Some(value) = value else {
             return;
         };
         let now = Instant::now();
@@ -1656,11 +1752,11 @@ impl Draw {
             u.sent.insert(id.to_string(), (logic::plain(&value), now));
             u.throttles
                 .entry(id.to_string())
-                .or_default()
+                .or_insert_with(|| Throttle::every(every))
                 .push(value, now)
         });
         match push {
-            Push::Send(v) => Self::tell(&ui, id, &handler, v, cx),
+            Push::Send(v) => Self::deliver(&ui, id, v, cx),
             Push::Wait(after) => {
                 let (weak, id) = (ui.downgrade(), id.to_string());
                 cx.spawn(async move |cx| {
@@ -1672,15 +1768,32 @@ impl Draw {
                         let v = ui.update(cx, |u, _| {
                             u.throttles.get_mut(&id).and_then(|t| t.due(Instant::now()))
                         });
-                        let handler = ui.read(cx).handlers.get(&id).map(|h| h.0.clone());
-                        if let (Some(v), Some(h)) = (v, handler) {
-                            Self::tell(&ui, &id, &h, v, cx);
+                        if let Some(v) = v {
+                            Self::deliver(&ui, &id, v, cx);
                         }
                     });
                 })
                 .detach();
             }
             Push::Held => {}
+        }
+    }
+
+    /// A text field's value, gone where the tree drawn last says: to its logic's
+    /// handler, or as its filter's pick.
+    fn deliver(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
+        let (handler, filter, act) = {
+            let u = ui.read(cx);
+            (
+                u.handlers.get(id).map(|h| h.0.clone()),
+                u.filters.get(id).cloned(),
+                u.act.clone(),
+            )
+        };
+        if let Some(h) = handler {
+            Self::tell(ui, id, &h, v, cx);
+        } else if let (Some(key), Some(act)) = (filter, act) {
+            act(Act::filter(&key, v), cx);
         }
     }
 
@@ -1712,6 +1825,12 @@ impl Draw {
             u.texts.insert(key, state.clone());
         });
         state
+    }
+
+    /// What a filter control shows: its pick here, when it has one.
+    fn pick_of(&self, n: &Node) -> Option<String> {
+        let key = n.filter.as_ref()?;
+        self.picked.as_ref()?.filter(key)
     }
 
     fn value_of(&self, id: &str, start: Value, cx: &App) -> Value {
@@ -1802,6 +1921,9 @@ impl Draw {
         cx: &mut App,
     ) -> Div {
         let p = self.t.p;
+        // A filter shows its pick here, whatever the tree says.
+        let picked = self.pick_of(n);
+        let value = picked.as_deref().unwrap_or(value);
         self.follow(&n.id, value, false, cx);
         let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
         let now = now.as_str().unwrap_or_default().to_string();
@@ -1809,9 +1931,13 @@ impl Draw {
         let pick = |v: &str, i: usize| {
             let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.to_string());
             // Its logic hears the option's own value, a number where it's one.
-            let heard =
-                n.on.clone()
-                    .map(|h| (h, values.get(i).cloned().unwrap_or(Value::Null)));
+            let raw = values.get(i).cloned().unwrap_or(Value::Null);
+            let heard = n.on.clone().map(|h| (h, raw.clone()));
+            // A filter's pick filters the view's data by the option's own value.
+            let filtered = n
+                .filter
+                .clone()
+                .map(|k| (Act::filter(&k, raw), self.on_act.clone()));
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
                 let id = id.clone();
@@ -1821,6 +1947,9 @@ impl Draw {
                 if let Some((h, raw)) = &heard {
                     Draw::sent(&ui, &id, v.clone(), cx);
                     Draw::tell(&ui, &id, h, raw.clone(), cx);
+                }
+                if let Some((act, on_act)) = &filtered {
+                    on_act(act.clone(), cx);
                 }
             }
         };

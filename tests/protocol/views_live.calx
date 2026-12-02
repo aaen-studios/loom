@@ -1,0 +1,241 @@
+module tests.protocol.views_live
+
+// Views' live data (docs/weft-spec.md, "Live data"): with Weft on, an agent
+// makes a shared table and shows a view bound to it. A routine run writes the
+// table's rows, and the view changes by view.changed with no agent turn; a
+// rows action from the view writes them too, while one from a view that
+// doesn't bind the table with write is refused; view.filter answers one app
+// with a filtered, sorted tree and keeps nothing; and a routine run changes
+// the view in its agent's chat with update_view.
+//
+//     calx tests/protocol/views_live.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import std.time.{Instant}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn view_in(m: Json, id: str) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) and str_at(at(b.copy(), "view"), "id") == some(String(id)) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+// The next view.changed for `view` within `ms`, and whether an agent's
+// message came in the chat before it.
+fn changed(app: mut Session, view: str, ms: u32) -> (Json, bool) ! Error {
+    let began = unsafe { Instant.now() }
+    var spoke = false
+    loop {
+        let spent = u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(u64(ms)))
+        if spent >= ms { fail "no view.changed for {view} came in {ms} ms" }
+        let e = try app.until("event", "", ms - spent)
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind == "message.created" and str_at(at(e.copy(), "message"), "role") == some(String("agent")) { spoke = true }
+        if kind == "view.changed" and str_at(e.copy(), "view") == some(String(view)) { return (e, spoke) }
+    }
+}
+
+// How many view.changed for `view` come in `ms`.
+fn changes_in(app: mut Session, view: str, ms: u32) -> i64 {
+    let began = unsafe { Instant.now() }
+    var count: i64 = 0
+    loop {
+        let spent = u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(u64(ms)))
+        if spent >= ms { return count }
+        match app.until("event", "view.changed", ms - spent) {
+            ok(e) => if str_at(e, "view") == some(String(view)) { count += 1 },
+            err(_) => return count,
+        }
+    }
+}
+
+// Waits for run `run` to finish.
+fn finished(app: mut Session, run_id: String) ! Error {
+    for f in app.frames {
+        if str_at(f.copy(), "kind") == some(String("run.finished")) and str_at(f.copy(), "run") == some(run_id.copy()) { return }
+    }
+    loop {
+        let e = try app.until("event", "run.finished", 30000)
+        if str_at(e, "run") == some(run_id.copy()) { return }
+    }
+}
+
+const ORDERS: str = #"
+<view id="orders" title="Orders" actions="rows">
+  <data name="orders" table="orders" order="day" write />
+  <segmented filter="orders.region" value="All"><option>All</option><option>EU</option><option>US</option></segmented>
+  <table data="orders" columns="day customer region total status" sort />
+  <button action="rows" value={{"table": "orders", "set": {"status": "shipped"}, "where": {"status": "packed"}}}>Ship</button>
+</view>
+"#
+
+const READ_ONLY: str = #"
+<view id="glance" actions="rows">
+  <data name="orders" table="orders" />
+  <text>Orders</text>
+  <button action="rows" value={{"table": "orders", "set": {"status": "lost"}, "where": {"status": "packed"}}}>Lose</button>
+</view>
+"#
+
+const COUNT: str = #"
+<view id="count">
+<data name="orders" table="orders" />
+<script>
+export default function View() { return <text>{data.orders.length} orders</text> }
+</script>
+</view>
+"#
+
+const ROWS: str =#"{"table":"orders","rows":[{"day":"2026-12-01","customer":"Fjellro","region":"EU","total":420,"status":"packed"},{"day":"2026-12-01","customer":"Acme","region":"US","total":990,"status":"packed"},{"day":"2026-12-02","customer":"Nord","region":"EU","total":120,"status":"new"}]}"#
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Keeper")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // A view bound to a table that isn't there doesn't build.
+    let missing = reply_text(try say(mut app, chat.copy(), "m_0", "/mcp show_view {Obj.new().s("source", String(ORDERS)).done()}"))
+    try see(missing.starts_with("show_view failed: The view wasn't shown.") and missing.contains("there's no table orders"), "a view bound to a table that isn't there is refused, saying so", missing)
+
+    _ = try say(mut app, chat.copy(), "m_1", String(#"/mcp create_table {"table":"orders","description":"Orders: day, customer, region, total, status."}"#))
+    let shown = try say(mut app, chat.copy(), "m_2", "/mcp show_view {Obj.new().s("source", String(ORDERS)).done()}")
+    let orders = view_in(shown.copy(), "orders")
+    let message = str_at(shown.copy(), "id") ?? String()
+    try see(at(orders.copy(), "bind") != Json.Null and str_at(at(at(orders.copy(), "bind"), "orders"), "table") == some(String("orders")) and at(at(orders.copy(), "data"), "orders") == Json.Array(List<Json>()), "show_view keeps the binding in the view, with the rows it read: none yet", reply_text(shown.copy()))
+    let glance_msg = try say(mut app, chat.copy(), "m_3", "/mcp show_view {Obj.new().s("source", String(READ_ONLY)).done()}")
+    let glance_message = str_at(glance_msg.copy(), "id") ?? String()
+    try see(view_in(glance_msg.copy(), "glance") != Json.Null, "and a second view reads the same table without write", reply_text(glance_msg))
+
+    // --- A routine run writes the table: the view changes, with no agent turn ---
+    let put = try app.cmd("q_3", "routine.put", Obj.new().s("name", String("Fill")).s("agent", String("Keeper")).s("prompt", "/mcp write_rows {ROWS}").j("schedule", Obj.new().i("every", 600).done()).b("on", false).done())
+    let fill = str_at(at(at(put, "value"), "routine"), "id") ?? String()
+    let ran = try app.cmd("q_4", "routine.run", Obj.new().s("id", fill.copy()).done())
+    let (filled, spoke) = try changed(mut app, "orders", 20000)
+    let tree = "{at(filled.copy(), "tree")}"
+    try see(str_at(filled.copy(), "message") == some(message.copy()) and (int_at(filled.copy(), "rev") ?? 0) >= 1 and tree.contains("Fjellro") and tree.contains("Acme"), "a routine run writes the table, and the view changes by view.changed, with its new tree", "{filled}")
+    if let Json.Array(rows) = at(at(filled.copy(), "data"), "orders") {
+        try see(rows.len() == 3 and int_at(rows[0].copy(), "id") != none and str_at(rows[0].copy(), "customer") == some(String("Fjellro")), "and its data: each row's fields and its id, in the binding's order", "{rows}")
+    } else {
+        try see(false, "and its data", "{filled}")
+    }
+    try see(not spoke, "with no agent turn in the chat", String())
+    try finished(mut app, str_at(at(ran, "value"), "run") ?? String())
+    // The message keeps it as it is now.
+    let kept = try app.cmd("q_5", "messages.list", Obj.new().s("conversation", chat.copy()).done())
+    try see("{kept}".contains("Fjellro"), "and the message keeps the view as it is now", String())
+
+    // --- A rows action writes, as the view's agent ---
+    let shipped = try app.cmd("q_6", "view.action", Obj.new().s("message", message.copy()).s("view", String("orders")).s("action", String("rows")).j("value", Obj.new().s("table", String("orders")).j("set", Obj.new().s("status", String("shipped")).done()).j("where", Obj.new().s("status", String("packed")).done()).done()).done())
+    try see(int_at(at(shipped.copy(), "value"), "changed") == some(2), "a rows action from the view changes the rows it matches", "{shipped}")
+    let (after, _) = try changed(mut app, "orders", 10000)
+    let after_tree = "{at(after.copy(), "tree")}"
+    try see(after_tree.contains("\"text\":\"shipped\"") and not after_tree.contains("\"text\":\"packed\""), "and the view shows it", after_tree)
+    let lost = try app.cmd("q_7", "view.action", Obj.new().s("message", glance_message).s("view", String("glance")).s("action", String("rows")).j("value", Obj.new().s("table", String("orders")).j("set", Obj.new().s("status", String("lost")).done()).j("where", Obj.new().s("status", String("new")).done()).done()).done())
+    try see(str_at(at(lost.copy(), "error"), "code") == some(String("forbidden")), "one from a view that doesn't bind the table with write is refused", "{lost}")
+
+    // --- view.filter: one app's own view of it ---
+    let before_rev = int_at(after, "rev") ?? 0
+    let seen = try app.cmd("q_8", "view.filter", Obj.new().s("message", message.copy()).s("view", String("orders")).j("filters", Obj.new().s("orders.region", String("EU")).done()).j("sort", Obj.new().s("t0", String("-total")).done()).done())
+    let seen_tree = "{at(at(seen.copy(), "value"), "tree")}"
+    try see(seen_tree.contains("Fjellro") and seen_tree.contains("Nord") and not seen_tree.contains("Acme") and (seen_tree.find("Fjellro") ?? 0) < (seen_tree.find("Nord") ?? 0), "view.filter answers with the tree filtered and sorted", seen_tree)
+    try see(seen_tree.contains("\"filter\":\"orders.region\"") and seen_tree.contains("\"sort\":\"total\""), "its controls say what they filter and sort", seen_tree)
+    try see(changes_in(mut app, "orders", 1500) == 0, "and nothing is sent to anyone else", String())
+    let still = try app.cmd("q_9", "messages.list", Obj.new().s("conversation", chat.copy()).done())
+    try see("{still}".contains("Acme") and "{still}".contains("\"rev\":{before_rev}"), "or kept", String())
+
+    // --- A burst of writes draws a view once a second at most ---
+    _ = changes_in(mut app, "orders", 1200)
+    for q in ["b_0", "b_1", "b_2", "b_3", "b_4"] {
+        _ = try app.cmd(q, "table.write", Obj.new().s("table", String("orders")).j("rows", Json.Array([Obj.new().s("day", String("2026-12-03")).s("customer", "Burst {q}").s("region", String("EU")).i("total", 10).s("status", String("new")).done()])).done())
+    }
+    let burst = changes_in(mut app, "orders", 2500)
+    try see(burst >= 1 and burst <= 2, "a burst of five writes draws the view once or twice, not five times", "{burst} changes")
+
+    // --- A view with logic gets its new data in its Worker, which draws it ---
+    let counted = try say(mut app, chat.copy(), "m_4", "/mcp show_view {Obj.new().s("source", String(COUNT)).done()}")
+    let counted_said = reply_text(counted.copy())
+    if counted_said.contains("Deno couldn't be fetched") or counted_said.contains("Deno has no build") or counted_said.contains("Deno didn't start") {
+        println("skip  a view with logic and live data: {counted_said}")
+    } else {
+        try see("{at(view_in(counted.copy(), "count"), "tree")}".contains("8 orders"), "a view with logic draws its bound rows", counted_said)
+        let counted_message = str_at(counted, "id") ?? String()
+        _ = try app.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", counted_message).s("view", String("count")).done()])).done())
+        _ = try app.cmd("b_9", "table.write", Obj.new().s("table", String("orders")).j("rows", Json.Array([Obj.new().s("day", String("2026-12-04")).s("customer", String("Late")).s("region", String("US")).i("total", 5).s("status", String("new")).done()])).done())
+        var drawn = false
+        while not drawn {
+            let (e, _) = try changed(mut app, "count", 20000)
+            drawn = "{at(e, "tree")}".contains("9 orders")
+        }
+        try see(drawn, "and draws them again when they change", String())
+        _ = try app.cmd("w_2", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
+    }
+
+    // --- update_view from a routine's run, in its own thread ---
+    let renamed = "{ORDERS}".replace("title=\"Orders\"", "title=\"Orders today\"")
+    let fix_prompt = "/mcp update_view {Obj.new().s("id", String("orders")).s("source", renamed).done()}"
+    let fix_put = try app.cmd("q_10", "routine.put", Obj.new().s("name", String("Fix")).s("agent", String("Keeper")).s("prompt", fix_prompt).s("post", String("thread")).j("schedule", Obj.new().i("every", 600).done()).b("on", false).done())
+    let fix = str_at(at(at(fix_put, "value"), "routine"), "id") ?? String()
+    let fix_ran = try app.cmd("q_11", "routine.run", Obj.new().s("id", fix.copy()).done())
+    let fix_run = str_at(at(fix_ran, "value"), "run") ?? String()
+    var updated = Json.Null
+    while updated == Json.Null {
+        let e = try app.until("event", "message.updated", 30000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "id") == some(message.copy()) and str_at(view_in(m.copy(), "orders"), "title") == some(String("Orders today")) { updated = view_in(m, "orders") }
+    }
+    try see("{at(updated, "tree")}".contains("shipped"), "update_view from a routine's run changes the view in its agent's chat, keeping its table's rows", String())
+    try finished(mut app, fix_run.copy())
+    if let Json.Array(runs) = at(at(try app.cmd("q_12", "routine.runs", Obj.new().s("id", fix).done()), "value"), "runs") {
+        var said = String()
+        for r in runs {
+            if str_at(r.copy(), "run") == some(fix_run.copy()) { said = str_at(r, "said") ?? String() }
+        }
+        try see(said.contains("Changed orders in your chat with your person"), "and says which chat it changed", said)
+    }
+    app.close()
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nviews' live data: all good")
+}

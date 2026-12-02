@@ -49,6 +49,21 @@ struct B {
     images: List<String>
     logic: bool
     depth: usize
+    // Each <data> bound to a shared table, by its name: what the instance reads.
+    binds: LinkedMap<String, Json>
+    // The filters on data, by "name.field": what each control with `filter` is
+    // set to, as it starts or as an app picked it (view.filter).
+    filters: LinkedMap<String, Json>
+    // The filters a search field sets, which match words in the field.
+    searches: List<String>
+    // How tables are sorted, by the table's id: "field", or "-field".
+    sorts: LinkedMap<String, String>
+    // How many tables are built so far, which names each: t0, t1, …
+    tables: i64
+}
+
+fn fresh(problems: List<String>, logic: bool) -> B {
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0 }
 }
 
 impl B {
@@ -522,18 +537,229 @@ fn take_data(b: mut B, el: Json) {
     }
     if let rows = a_json(el.copy(), "rows") {
         if let Json.Array(_) = rows {
-            b.data.insert(name, rows)
+            // What update_view gave it, or the filters left of it, stands.
+            if not b.data.contains(name.copy()) { b.data.insert(name, rows) }
             return
         }
         b.problem(el, String("<data>'s rows is a list of rows: rows=\{[\{\"day\": \"Mon\", \"n\": 3\}]\}"))
         return
     }
     if has(el.copy(), "table") {
-        // Bound to a shared table: the instance reads it before building.
+        // Bound to a shared table: the instance reads it as the view's agent
+        // before building, and again as its rows change.
+        take_bind(mut b, el, name.copy())
         if not b.data.contains(name.copy()) { b.data.insert(name, Json.Array(List<Json>())) }
         return
     }
     b.problem(el, String("<data> takes rows=\{[…]\} or table=\"name\""))
+}
+
+// The most rows a binding reads.
+pub const BOUND_MOST: i64 = 10000
+
+// A <data table="…"> as the view keeps it: {table, where, order, limit, fields, write}.
+fn take_bind(b: mut B, el: Json, name: String) {
+    let named = (a_str(el.copy(), "table") ?? String()).trim().copy()
+    if named.len() == 0 {
+        b.problem(el, String("<data>'s table names one of your person's shared tables: table=\"sales\""))
+        return
+    }
+    var bind = Obj.new().s("table", named)
+    if let w = a_json(el.copy(), "where") {
+        var fits = false
+        if let Json.Object(m) = w.copy() {
+            fits = true
+            for (_, v) in m {
+                match v {
+                    Json.Object(_) => fits = false,
+                    Json.Array(_) => fits = false,
+                    _ => {},
+                }
+            }
+        }
+        if not fits {
+            b.problem(el.copy(), String("<data>'s where is fields and the values they equal: where=\{\{\"year\": 2026\}\}"))
+        } else {
+            bind = bind.j("where", w)
+        }
+    }
+    if let o = a_str(el.copy(), "order") { bind = bind.s("order", o.trim().copy()) }
+    if has(el.copy(), "limit") {
+        let n = a_num(el.copy(), "limit") ?? 0.0
+        if n < 1.0 or n > 10000.0 {
+            b.problem(el.copy(), "<data>'s limit is 1 to {BOUND_MOST}")
+        } else {
+            bind = bind.i("limit", i64.saturate(n))
+        }
+    }
+    if let f = a_str(el.copy(), "fields") {
+        var fields = List<Json>()
+        for x in f.replace(",", " ").split_whitespace() { fields.push(Json.Str(x.copy())) }
+        bind = bind.j("fields", Json.Array(fields))
+    }
+    if flag(el.copy(), "write") { bind = bind.b("write", true) }
+    b.binds.insert(name.copy(), bind.done())
+}
+
+// The bindings in a view's source (<data table="…">), by name, as the view
+// keeps them, or null when it has none: what the instance reads before it
+// builds the view with their rows.
+pub fn bindings(source: String) -> Json {
+    var b = fresh(List<String>(), false)
+    gather_binds(mut b, parse(source).root)
+    if b.binds.len() == 0 { return Json.Null }
+    return Json.Object(b.binds)
+}
+
+fn gather_binds(b: mut B, el: Json) {
+    for k in kids_of(el) {
+        if k.get(String("el")) == none { continue }
+        let n = name_of(k.copy())
+        if n == "data" {
+            let name = a_str(k.copy(), "name") ?? String()
+            if has(k.copy(), "table") and name.len() > 0 { take_bind(mut b, k, name) }
+            continue
+        }
+        if n == "component" or n == "script" { continue }
+        gather_binds(mut b, k)
+    }
+}
+
+// The rows each <data rows={[…]}> in the view gives, where nothing else gave
+// that name its rows, before anything is built, so filters reach them.
+fn gather_inline(b: mut B, el: Json) {
+    for k in kids_of(el) {
+        if k.get(String("el")) == none { continue }
+        let n = name_of(k.copy())
+        if n == "data" {
+            let name = a_str(k.copy(), "name") ?? String()
+            if let rows = a_json(k.copy(), "rows") {
+                if let Json.Array(_) = rows {
+                    if name.len() > 0 and not b.data.contains(name.copy()) { b.data.insert(name, rows) }
+                }
+            }
+            continue
+        }
+        if n == "component" or n == "script" { continue }
+        gather_inline(mut b, k)
+    }
+}
+
+// Each control with filter="name.field" in the view: whether it's a search,
+// and the value it starts with, which filters the data as it's built.
+fn gather_filters(b: mut B, el: Json) {
+    for k in kids_of(el) {
+        if k.get(String("el")) == none { continue }
+        let n = name_of(k.copy())
+        if n == "component" or n == "script" { continue }
+        if let f = a_str(k.copy(), "filter") {
+            if n == "input" and a_str(k.copy(), "type") == some(String("search")) and not b.searches.contains(f.copy()) { b.searches.push(f.copy()) }
+            var start = a_json(k.copy(), "value") ?? Json.Null
+            // A choice without a value starts at its first option, as it shows.
+            if start == Json.Null and (n == "select" or n == "segmented") {
+                for o in kids_of(k.copy()) {
+                    if name_of(o.copy()) != "option" { continue }
+                    start = a_json(o.copy(), "value") ?? Json.Str(raw_text(o).split_whitespace().join(" "))
+                    break
+                }
+            }
+            if not b.filters.contains(f.copy()) { b.filters.insert(f, start) }
+        }
+        gather_filters(mut b, k)
+    }
+}
+
+// Whether `v`, a filter's value, shows everything: null, empty, or All (an
+// option that picks none).
+fn shows_all(v: Json) -> bool {
+    if v == Json.Null { return true }
+    if let s = v.as_str() { return s.trim().len() == 0 or s.trim().to_lower_root() == "all" }
+    return false
+}
+
+// The data with each filter on it: a row stays when its field is the
+// filter's value, as words, or for a search has its words in it.
+fn filter_data(b: mut B) {
+    for (key, want) in b.filters.copy() {
+        if shows_all(want.copy()) { continue }
+        let (name, field) = key.split_once(".") else continue
+        let rows = found(b.data.copy(), name.copy()) else continue
+        let Json.Array(list) = rows else continue
+        let search = b.searches.contains(key.copy())
+        let w = words_of(want.copy()).to_lower_root().copy()
+        var kept = List<Json>()
+        for r in list {
+            let have = words_of(r.get(field.copy()) ?? Json.Null).to_lower_root().copy()
+            if (search and have.contains(w.copy())) or (not search and have == w) { kept.push(r.copy()) }
+        }
+        b.data.insert(name, Json.Array(kept))
+    }
+}
+
+// How a value sorts: numbers by their value, then words, then nothing.
+struct SortKey {
+    kind: i64
+    n: f64
+    s: String
+    at: usize
+}
+
+fn sort_key(v: Json, at: usize) -> SortKey {
+    match v {
+        Json.Int(x) => return SortKey { kind: 0, n: f64.nearest(x), s: String(), at: at },
+        Json.Float(x) => return SortKey { kind: 0, n: x, s: String(), at: at },
+        Json.Null => return SortKey { kind: 2, n: 0.0, s: String(), at: at },
+        _ => {},
+    }
+    let words = words_of(v).trim().copy()
+    if words.len() == 0 { return SortKey { kind: 2, n: 0.0, s: String(), at: at } }
+    if let x = f64.parse(words.replace(" ", "").replace(",", "")) { return SortKey { kind: 0, n: x, s: String(), at: at } }
+    return SortKey { kind: 1, n: 0.0, s: words.to_lower_root().copy(), at: at }
+}
+
+// `a` before `b`, or after them for `desc`; what's empty goes last either way.
+fn sort_order(a: SortKey, b: SortKey, desc: bool) -> Ordering {
+    if a.kind != b.kind { return a.kind.cmp(b.kind) }
+    let o = if a.kind == 0 { a.n.total_cmp(b.n) } else { a.s.cmp(b.s.copy()) }
+    if o == Ordering.Equal { return a.at.cmp(b.at) }
+    if desc {
+        return if o == Ordering.Less { Ordering.Greater } else { Ordering.Less }
+    }
+    return o
+}
+
+// The places of `keys` in order.
+fn sorted_places(keys: List<SortKey>, desc: bool) -> List<usize> {
+    var ks = keys.copy()
+    ks.sort_by(|a, b| sort_order(a.copy_key(), b.copy_key(), desc))
+    var out = List<usize>()
+    for k in ks { out.push(k.at) }
+    return out
+}
+
+impl SortKey {
+    fn copy_key(self) -> SortKey {
+        return SortKey { kind: self.kind, n: self.n, s: self.s.copy(), at: self.at }
+    }
+}
+
+// "-total" as ("total", true).
+fn sort_of(order: String) -> (String, bool) {
+    let o = order.trim()
+    if o.starts_with("-") { return (o[1..].copy(), true) }
+    return (o.copy(), false)
+}
+
+// The words in a built node, all of them.
+fn node_words(n: Json) -> String {
+    var out = String()
+    if let Json.Array(runs) = n.get(String("runs")) ?? Json.Null {
+        for r in runs { out.push_str(words_of(r.get(String("text")) ?? Json.Null)) }
+    }
+    if let Json.Array(kids) = n.get(String("c")) ?? Json.Null {
+        for k in kids { out.push_str(node_words(k)) }
+    }
+    return out
 }
 
 fn defaults(name: String, el: Json, ctx: Ctx) -> String {
@@ -611,11 +837,15 @@ fn press_of(b: mut B, el: Json) -> Json? {
         b.problem(el.copy(), "action=\"{action}\" isn't one. They're {ACTIONS.split(" ").join(", ")}")
         return none
     }
-    if action == "rows" {
-        b.problem(el.copy(), String("action=\"rows\" is called from logic, with act(\"rows\", …)"))
-        return none
-    }
     let value = a_json(el.copy(), "value") ?? Json.Str(raw_text(el.copy()).split_whitespace().join(" "))
+    if action == "rows" {
+        // It writes a bound table: {table, set, where} or {table, rows}, checked
+        // again by the instance against the view's bindings.
+        if (value.get(String("table")) ?? Json.Null).as_str() == none {
+            b.problem(el.copy(), String("action=\"rows\" takes value=\{\{\"table\": \"tasks\", \"set\": \{\"state\": \"done\"\}, \"where\": \{\"id\": 4\}\}\}"))
+            return none
+        }
+    }
     if action == "open" {
         let url = value.as_str() ?? String()
         if not url.starts_with("https://") and not url.starts_with("http://") {
@@ -917,6 +1147,12 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         for k in ["min", "max", "step", "rows"] {
             if let v = a_num(el.copy(), k) { n = n.j(k, num(v)) }
         }
+        if let f = a_str(el.copy(), "filter") {
+            if let v = found(b.filters.copy(), f.copy()) {
+                if v != Json.Null { n = n.j("value", v) }
+            }
+            n = n.s("filter", f)
+        }
         if let h = handler_of(el.copy(), ["onInput", "onChange"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "select" or name == "segmented" {
@@ -936,7 +1172,13 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         var n = Obj.new().s("t", String("select")).j("s", s).s("style", String(if name == "segmented" { "segmented" } else { "menu" })).j("options", Json.Array(options.copy()))
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
         n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
-        if let f = a_str(el.copy(), "filter") { n = n.s("filter", f) }
+        if let f = a_str(el.copy(), "filter") {
+            // It shows what it filters by now.
+            if let v = found(b.filters.copy(), f.copy()) {
+                if v != Json.Null { n = n.j("value", v) }
+            }
+            n = n.s("filter", f)
+        }
         if let h = handler_of(el.copy(), ["onChange", "onInput"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "toggle" {
@@ -1131,12 +1373,18 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
             if a.get(String("y")) == none { a = set_field(a, "y", Json.Str(String("y"))) }
         }
     }
-    let c = chart.chart(a, rows, String())
-    if c.problem.len() > 0 {
-        b.problem(el.copy(), "this chart: {c.problem}")
-        return Json.Null
+    // Data with no rows, as a table not yet written or filtered to none, is an
+    // empty chart: rows come later.
+    let empty = if let Json.Array(xs) = rows.copy() { xs.len() == 0 } else { false }
+    var n = Obj.new().s("t", String("chart")).s("kind", kind.copy()).j("series", Json.Array(List<Json>())).s("legend", String("none")).done()
+    if not empty {
+        let c = chart.chart(a, rows, String())
+        if c.problem.len() > 0 {
+            b.problem(el.copy(), "this chart: {c.problem}")
+            return Json.Null
+        }
+        n = c.node
     }
-    var n = c.node
     var s = sty.s.copy()
     if s.get(String("h")) == none { s = set_field(s, "h", Json.Int(if kind == "sparkline" { 32 } else if kind == "pie" or kind == "donut" { 180 } else { 200 })) }
     if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
@@ -1149,21 +1397,44 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
     var rows = List<Json>()
     var out = List<Json>()
     var cols = 0i64
+    // A table's id is its place among the view's tables, so view.filter's sort
+    // names it whatever its rows are.
+    let tid = "t{b.tables}"
+    b.tables += 1
+    // How it's sorted: as an app picked (view.filter), else as it says.
+    var sorted = found_sort(b.sorts.copy(), tid.copy()) ?? String()
+    if sorted.len() == 0 { sorted = a_str(el.copy(), "order") ?? String() }
     if let d = a_json(el.copy(), "data") {
         // Filled from data: columns="a b c" picks and orders its fields.
         var data_rows = Json.Null
         if let name = d.as_str() { data_rows = found(b.data.copy(), name.copy()) ?? Json.Null } else { data_rows = d }
-        let Json.Array(list) = data_rows else {
+        let Json.Array(given) = data_rows else {
             b.problem(el.copy(), String("this table's data isn't a list of rows"))
             return out
         }
+        var list = given.copy()
+        if sorted.len() > 0 {
+            let (field, desc) = sort_of(sorted.copy())
+            var keys = List<SortKey>()
+            for (i, r) in given.enumerate() { keys.push(sort_key(r.get(field.copy()) ?? Json.Null, i)) }
+            list = List<Json>()
+            for at_ in sorted_places(keys, desc) { list.push(given[at_].copy()) }
+        }
         var columns = (a_str(el.copy(), "columns") ?? String()).split_whitespace()
         if columns.len() == 0 and list.len() > 0 { columns = list[0].keys() }
+        // `sort` makes its columns sortable, or those it names.
+        var sortable = List<String>()
+        if has(el.copy(), "sort") {
+            let named = a_str(el.copy(), "sort") ?? String()
+            sortable = if named.len() > 0 and named != "true" { named.split_whitespace() } else { columns.copy() }
+        }
         let th = styled(mut b, Obj.new().s("el", String("th")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("th"), Json.Null, Ctx { dir: String("block"), pre: false }))
         let td = styled(mut b, Obj.new().s("el", String("td")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("td"), Json.Null, Ctx { dir: String("block"), pre: false }))
         var head = List<Json>()
         for c in columns.copy() {
-            head.push(Obj.new().j("c", Json.Array([text_node(c.replace("_", " "))])).b("head", true).j("s", th.s.copy()).done())
+            var cell = Obj.new().j("c", Json.Array([text_node(c.replace("_", " "))])).b("head", true).j("s", th.s.copy())
+            if sortable.contains(c.copy()) { cell = cell.s("sort", c.copy()) }
+            head.push(cell.done())
         }
         rows.push(Obj.new().j("cells", Json.Array(head)).b("head", true).done())
         let most = i64.saturate(a_num(el.copy(), "limit") ?? 50.0)
@@ -1221,7 +1492,15 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
                     let kids = build_kids(mut b, kids_of(cell.copy()), Ctx { dir: String("block"), pre: false })
                     var c = Obj.new().j("c", Json.Array(kids)).j("s", s)
                     if cell_sty.v != Json.Null { c = c.j("v", cell_sty.v.copy()) }
-                    if cn == "th" { c = c.b("head", true) }
+                    if cn == "th" {
+                        c = c.b("head", true)
+                        // A head the person sorts by: by its words, or the field it names.
+                        if has(cell.copy(), "sort") {
+                            let named = a_str(cell.copy(), "sort") ?? String()
+                            let field = if named.len() > 0 and named != "true" { named } else { raw_text(cell.copy()).split_whitespace().join(" ") }
+                            c = c.s("sort", field)
+                        }
+                    }
                     let span = i64.saturate(a_num(cell.copy(), "colspan") ?? 1.0).max(1)
                     if span > 1 { c = c.i("span", span) }
                     let rspan = i64.saturate(a_num(cell.copy(), "rowspan") ?? 1.0).max(1)
@@ -1233,11 +1512,63 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
                 rows.push(Obj.new().j("cells", Json.Array(cells)).b("head", pn == "thead").done())
             }
         }
+        if sorted.len() > 0 { rows = sort_rows(rows, sorted) }
     }
     if rows.len() > 500 { b.problem(el.copy(), "this table has {rows.len()} rows: 500 at most") }
-    var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows))
+    var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows)).s("_id", tid)
     if has(el.copy(), "sticky") { n = n.b("sticky", true) }
     out.push(n.done())
+    return out
+}
+
+fn found_sort(m: LinkedMap<String, String>, k: String) -> String? {
+    if let v = m.find(k) { return some(v.copy()) }
+    return none
+}
+
+// A table written cell by cell, its body sorted by the column whose `th` has
+// `sort` naming `order`'s field: by each row's words in that column. Its head
+// rows stay where they are.
+fn sort_rows(rows: List<Json>, order: String) -> List<Json> {
+    let (field, desc) = sort_of(order)
+    var at_col: i64 = -1
+    for r in rows.copy() {
+        var col: i64 = 0
+        if let Json.Array(cells) = r.get(String("cells")) ?? Json.Null {
+            for c in cells {
+                if (c.get(String("sort")) ?? Json.Null).as_str() == some(field.copy()) { at_col = col }
+                col += (c.get(String("span")) ?? Json.Null).as_i64() ?? 1
+            }
+        }
+    }
+    if at_col < 0 { return rows.copy() }
+    var head = List<Json>()
+    var body = List<Json>()
+    var keys = List<SortKey>()
+    for r in rows {
+        if r.get(String("head")) == some(Json.Bool(true)) {
+            head.push(r.copy())
+            continue
+        }
+        var words = String()
+        var col: i64 = 0
+        if let Json.Array(cells) = r.get(String("cells")) ?? Json.Null {
+            for c in cells {
+                if col == at_col {
+                    var all = String()
+                    if let Json.Array(kids) = c.get(String("c")) ?? Json.Null {
+                        for k in kids { all.push_str(node_words(k)) }
+                    }
+                    words = all
+                }
+                col += (c.get(String("span")) ?? Json.Null).as_i64() ?? 1
+            }
+        }
+        keys.push(sort_key(Json.Str(words), body.len()))
+        body.push(r.copy())
+    }
+    var out = head
+    for k in sorted_places(keys, desc) { out.push(body[k].copy()) }
     return out
 }
 
@@ -1511,11 +1842,12 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
     }
     var out = LinkedMap<String, Json>()
     out.insert(String("t"), n.get(String("t")) ?? Json.Str(String("box")))
-    out.insert(String("id"), Json.Str("n{next}"))
+    // A table keeps an id of its own (t0, t1, …), the same whatever its rows.
+    out.insert(String("id"), n.get(String("_id")) ?? Json.Str("n{next}"))
     next += 1
     if let Json.Object(m) = n.copy() {
         for (k, v) in m {
-            if k == "t" or k == "id" or k == "_view" { continue }
+            if k == "t" or k == "id" or k == "_view" or k == "_id" { continue }
             if k == "c" {
                 var kids = List<Json>()
                 if let Json.Array(xs) = v.copy() {
@@ -1581,9 +1913,16 @@ fn first_heading(n: Json) -> String {
 // has `logic`, `script` (the TypeScript) and `script_line` (the line it starts
 // on), and no tree, which comes from its View() (`build_drawn`).
 pub fn build(source: String, saved: Json, data: Json) -> Built {
+    return build_seen(source, saved, data, Json.Null, Json.Null)
+}
+
+// A view built as one app sees it (view.filter): with `filters`, each
+// {"name.field": value} in place of what its control starts with (null
+// shows all), and `sorts`, each {"table's id": "field" or "-field"}.
+pub fn build_seen(source: String, saved: Json, data: Json, filters: Json, sorts: Json) -> Built {
     let parsed = parse(source.copy())
     if let script = script_in(parsed.root.copy()) { return logic_view(parsed.root, script, parsed.problems) }
-    return build_root(parsed.root, parsed.problems, saved, data, false)
+    return build_root(parsed.root, parsed.problems, saved, data, false, filters, sorts)
 }
 
 // What a view with logic drew (`drawn`: the elements its View() gave, as
@@ -1606,7 +1945,7 @@ pub fn build_drawn(source: String, drawn: Json, saved: Json, data: Json) -> Buil
         one => kids.push(one.copy()),
     }
     let root = set_field(parsed.root, "k", Json.Array(kids))
-    return build_root(root, parsed.problems, saved, data, true)
+    return build_root(root, parsed.problems, saved, data, true, Json.Null, Json.Null)
 }
 
 // The `<script>` directly in a view, if it has one.
@@ -1620,7 +1959,7 @@ fn script_in(root: Json) -> Json? {
 // A view with logic, before its Worker draws it: what it says of itself, and
 // its script. Beside the script it may have components and data, nothing else.
 fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
-    var b = B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: true, depth: 0 }
+    var b = fresh(problems, true)
     var scripts = 0
     for k in kids_of(root.copy()) {
         if let t = (k.get(String("text")) ?? Json.Null).as_str() {
@@ -1631,6 +1970,10 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
         if name == "script" {
             scripts += 1
             continue
+        }
+        if name == "data" and has(k.copy(), "table") {
+            let data_name = a_str(k.copy(), "name") ?? String()
+            if data_name.len() == 0 { b.problem(k.copy(), String("<data> needs a name")) } else { take_bind(mut b, k.copy(), data_name) }
         }
         if name != "component" and name != "data" { b.problem(k.copy(), "a view with logic draws everything from its <script>'s View(): put this <{name}> there") }
     }
@@ -1647,12 +1990,13 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
     }
     var view = Obj.new().i("v", VERSION).s("title", a_str(root.copy(), "title") ?? String("View")).j("width", Json.Str(a_str(root.copy(), "width") ?? String("fill"))).j("actions", Json.Array(actions)).b("logic", true)
     if let id = a_str(root.copy(), "id") { view = view.s("id", id) }
+    if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
     view = view.s("script", code).i("script_line", line(script))
     return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: List<String>() }
 }
 
-fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, logic: bool) -> Built {
-    var b = B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0 }
+fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, logic: bool, filters: Json, sorts: Json) -> Built {
+    var b = fresh(problems, logic)
     // Templates first, then the person's saved components, then the view's own.
     gather_components(mut b, parse(String(templates.SOURCE)).root)
     if let Json.Object(m) = saved {
@@ -1666,6 +2010,21 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
         }
     }
     gather_components(mut b, root_el.copy())
+    // The data as its filters leave it, before anything shows it. What logic
+    // draws is filtered by its own script.
+    if not logic {
+        gather_inline(mut b, root_el.copy())
+        gather_filters(mut b, root_el.copy())
+        if let Json.Object(m) = filters {
+            for (k, v) in m { b.filters.insert(k.copy(), v.copy()) }
+        }
+        filter_data(mut b)
+        if let Json.Object(m) = sorts {
+            for (k, v) in m {
+                if let s = v.as_str() { b.sorts.insert(k.copy(), s) }
+            }
+        }
+    }
     var built = build_el(mut b, root_el.copy(), Ctx { dir: String("col"), pre: false })
     var root = if built.len() > 0 { built.remove(0) } else { Obj.new().s("t", String("box")).done() }
     if (root.get(String("t")) ?? Json.Null).as_str() != some(String("box")) {
@@ -1708,6 +2067,7 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     var view = Obj.new().i("v", VERSION).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k)) }
+    if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
     view = view.j("tree", tree)
     return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: b.images }
 }
@@ -1776,4 +2136,56 @@ fn what_logic_draws_builds_with_its_handlers() {
 fn handlers_need_logic() {
     let b = build(String("<view><button onClick=\"go()\">Go</button></view>"), Json.Null, Json.Null)
     assert(b.problems.len() == 1 and b.problems[0].contains("needs logic"), "{b.problems}")
+}
+
+@test
+fn a_data_bound_to_a_table_is_kept_as_a_binding() {
+    let src = String("<view actions=\"rows\"><data name=\"sales\" table=\"sales\" where=\{\{\"year\": 2026\}\} order=\"-day\" limit=\"400\" fields=\"day total\" write /><table data=\"sales\" columns=\"day total\" /></view>")
+    let b = build(src.copy(), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let bind = b.view.pointer(String("/bind/sales")) ?? Json.Null
+    assert("{bind}" == #"{"table":"sales","where":{"year":2026},"order":"-day","limit":400,"fields":["day","total"],"write":true}"#, "{bind}")
+    assert(bindings(src) == (b.view.get(String("bind")) ?? Json.Null))
+    // With no rows read, it builds with none.
+    assert("{b.view}".contains("\"day\""))
+    let rows = Obj.new().j("sales", Json.Array([Obj.new().s("day", String("Mon")).i("total", 5).done()])).done()
+    assert("{build(String("<view><data name=\"sales\" table=\"sales\" /><table data=\"sales\" /></view>"), Json.Null, rows).view}".contains("Mon"))
+    let far = build(String("<view><data name=\"x\" table=\"t\" limit=\"20000\" /></view>"), Json.Null, Json.Null)
+    assert(far.problems.len() == 1 and far.problems[0].contains("10000"), "{far.problems}")
+    assert(bindings(String("<view><text>Hi</text></view>")) == Json.Null)
+}
+
+@test
+fn filters_and_sorts_build_what_one_app_sees() {
+    let src = String(#"<view><data name="s" rows={[{"r": "EU", "n": 3}, {"r": "US", "n": 10}, {"r": "EU", "n": 7}]} /><segmented filter="s.r" value="All"><option>All</option><option>EU</option><option>US</option></segmented><input type="search" filter="s.r" /><table data="s" columns="r n" sort /></view>"#)
+    let all = build(src.copy(), Json.Null, Json.Null)
+    assert(all.problems.len() == 0, "{all.problems}")
+    let text = "{all.view}"
+    assert(text.contains("\"filter\":\"s.r\"") and text.contains("\"sort\":\"n\"") and text.contains("\"id\":\"t0\""), text)
+    assert(text.contains("\"US\""))
+    let eu = build_seen(src.copy(), Json.Null, Json.Null, Obj.new().s("s.r", String("EU")).done(), Obj.new().s("t0", String("-n")).done())
+    let t = "{eu.view}"
+    assert(not t.contains("\"text\":\"US\"") and t.contains("\"value\":\"EU\""), t)
+    // Sorted by n, most first: 7 before 3.
+    assert((t.find("\"7\"") ?? 0) < (t.find("\"3\"") ?? 0), t)
+    // A search matches words in the field.
+    let us = build_seen(src, Json.Null, Json.Null, Obj.new().s("s.r", String("u")).done(), Json.Null)
+    assert("{us.view}".contains("\"text\":\"US\""))
+}
+
+@test
+fn a_hand_written_table_sorts_by_its_heads() {
+    let src = String("<view><table><tr><th sort>Name</th><th sort=\"age\">Age</th></tr><tr><td>Bo</td><td>9</td></tr><tr><td>Al</td><td>30</td></tr></table></view>")
+    let b = build_seen(src, Json.Null, Json.Null, Json.Null, Obj.new().s("t0", String("-age")).done())
+    let t = "{b.view}"
+    assert(b.problems.len() == 0 and t.contains("\"sort\":\"Name\"") and t.contains("\"sort\":\"age\""), t)
+    assert((t.find("\"Al\"") ?? 0) < (t.find("\"Bo\"") ?? 0), t)
+}
+
+@test
+fn a_button_writes_rows_with_a_table() {
+    let writes = build(String("<view actions=\"rows\"><data name=\"t\" table=\"tasks\" write /><button action=\"rows\" value=\{\{\"table\": \"tasks\", \"set\": \{\"done\": true\}, \"where\": \{\"id\": 1\}\}\}>Done</button></view>"), Json.Null, Json.Null)
+    assert(writes.problems.len() == 0 and "{writes.view}".contains("\"action\":\"rows\""), "{writes.problems}")
+    let bare = build(String("<view actions=\"rows\"><button action=\"rows\">Done</button></view>"), Json.Null, Json.Null)
+    assert(bare.problems.len() == 1 and bare.problems[0].contains("table"), "{bare.problems}")
 }

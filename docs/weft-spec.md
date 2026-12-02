@@ -277,10 +277,10 @@ A `chart` draws data natively: the agent gives the numbers, and loom picks the c
 
 ## Interaction without logic
 
-Most interaction needs no script, and so no trip to the instance:
+Most interaction needs no script:
 
-- `tabs` and `segmented` with `for` show the part picked; `details` opens and closes; `tooltip` shows on hover; `scroll` scrolls; `hover:` and `pressed:` restyle. Each app keeps which tab is picked as its own, for that device.
-- **Filters on data**: a `select`, `segmented` or `input type="search"` with `filter="name.field"` filters the bound data `name` by its value, for every chart and table that shows `name`, at once, in the app: `<segmented filter="sales.region"><option>EU</option><option>US</option></segmented>`. `sort` on a table's `th` sorts by that column when it's clicked.
+- `tabs` and `segmented` with `for` show the part picked; `details` opens and closes; `tooltip` shows on hover; `scroll` scrolls; `hover:` and `pressed:` restyle. Each app keeps which tab is picked as its own, for that device. None of these goes to the instance.
+- **Filters on data**: a `select`, `segmented` or `input type="search"` with `filter="name.field"` filters the data `name` by its value, for every chart and table that shows `name`: `<segmented filter="sales.region"><option>All</option><option>EU</option><option>US</option></segmented>`. An empty option, or `All`, shows every row; a search keeps the rows whose field has its words. `sort` on a table's `th`, or on a `table data="…"` for all its columns, sorts by that column when it's clicked, and again for most first. The instance draws the view so for that app alone (`view.filter`), from the data the view keeps: at once on a desktop instance, one round trip on a server. It's that device's own view of it, kept by the app, never by the view, and the person's other devices don't see it.
 - **Buttons and forms with an `action`** go to the instance once ([Actions](#actions)).
 
 ## Logic
@@ -325,7 +325,7 @@ What a view can make happen outside itself is a short list, each declared on the
 | `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)` |
 | `open` | Opens an `https` address in the person's browser, on their click only | `<a href>`, or `act("open", url)` from a click's handler |
 | `copy` | Puts text on the clipboard, on the person's click | `<button action="copy" value="…">` |
-| `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card |
+| `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
 | `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
 
 - An action from a press is the person's: `open`, `copy` and `reply` work only from their click or key, never from a timer.
@@ -341,9 +341,9 @@ A view can show the person's data and change when it does, without waking the ag
 <chart type="area" data="sales" x="day" y="total" />
 ```
 
-- `<data>` binds a name to rows of one of the person's [shared tables](../PLAN.md#shared-tables), read as the view's agent would read them: `table`, `where` (fields equal to values), `order` (a field, `-` for newest first), `limit` (up to 10,000), `fields`. `write` lets the view's `rows` action change that table.
-- **Updates come by themselves.** When the table's rows change (an agent writes them, a routine run does, the view's own `rows` action does), the instance reads the binding again and sends the view's new data, and its charts, tables and logic draw again. No agent turn.
-- **The agent can update a view by its id** with `update_view`: new data (`data: {name: rows}`), a new `state`, or a whole new source, in any turn, in the chat it's in. A routine run of the same agent can too, which is how a morning dashboard fills itself in.
+- `<data>` binds a name to rows of one of the person's [shared tables](../PLAN.md#shared-tables), read as the view's agent would read them: `table`, `where` (fields equal to values), `order` (a field, `-` for newest first), `limit` (1,000 unless it says, up to 10,000), `fields`. Each row is its fields and its `id`, the row's number, which `rows` uses. `write` lets the view's `rows` action change that table. A table the agent can't read, or that isn't there yet, is a mistake in the view, as a class that isn't one is; one with no rows yet draws its charts and tables empty.
+- **Updates come by themselves.** When the table's rows change (an agent writes them, a routine run does, the person does, the view's own `rows` action does), the instance reads the binding again and sends the view's new data, and its charts, tables and logic draw again. No agent turn. A burst of writes draws it at most once a second.
+- **The agent can update a view by its id** with `update_view`: new data (`data: {name: rows}`, by name, the rest staying), a new `state`, or a whole new source, in any turn, in the chat it's in. A routine run of the same agent can too, in its own chat or the agent's chat with the person, which is how a morning dashboard fills itself in.
 - **Inline data** (`data={[…]}` on a chart or table, or `<data name="x" rows={[…]}>`) is kept in the view, and changes only by `update_view`.
 - What a view shows from a table is in its block when it's kept, so it reads offline and in an export as it last was.
 
@@ -424,7 +424,7 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 ```
 
 - **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. A change is sent as the parts of the tree that changed, by node id, once it's bigger than 8 KB.
-- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and live data run only for what someone sees, and `view.export` (`message`, `view`, `format`, `scheme`, `width`).
+- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and logic run only for what someone sees, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`).
 - **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 1`). An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
 
@@ -694,7 +694,7 @@ The person's answer is one message, a line a field ("From: Oslo"), and the agent
 </view>
 ```
 
-A routine writes `sales` each night, and the dashboard moves with it. The filters work in the app, with no trip to the instance; `Stat`'s `sum`, `count` and `avg` add up the filtered rows.
+A routine writes `sales` each night, and the dashboard moves with it. The filters are drawn by the instance for the app that picked them, at once on a desktop instance; `Stat`'s `sum`, `count` and `avg` add up the filtered rows.
 
 ### 9. calculator: a loan's monthly payment, with logic
 

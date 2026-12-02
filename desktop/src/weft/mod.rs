@@ -6,6 +6,7 @@
 pub mod draw;
 pub mod logic;
 mod paint;
+pub mod picks;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -114,6 +115,26 @@ impl View {
             sum: h.finish(),
         })
     }
+
+    /// This view with the tree the instance gave for the person's filters and sorts
+    /// (`view.filter`), or none when it can't be drawn.
+    pub fn with_tree(&self, tree: &Value) -> Option<View> {
+        let mut count = 0;
+        let node = Node::of(tree, 0, &mut count)?;
+        let mut h = DefaultHasher::new();
+        self.sum.hash(&mut h);
+        tree.to_string().hash(&mut h);
+        Some(View {
+            id: self.id.clone(),
+            width: self.width,
+            tree: node,
+            keyframes: self.keyframes.clone(),
+            rev: self.rev,
+            logic: self.logic,
+            stopped: self.stopped.clone(),
+            sum: h.finish(),
+        })
+    }
 }
 
 fn stopped(v: &Value) -> Option<String> {
@@ -128,6 +149,14 @@ fn text(v: &Value, k: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// Words at `k`, when there are any.
+fn words(v: &Value, k: &str) -> Option<String> {
+    v.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn num(v: &Value, k: &str) -> Option<f32> {
@@ -1371,6 +1400,8 @@ pub struct Cell {
     pub c: Vec<Node>,
     pub s: Style,
     pub span: usize,
+    /// A head cell's column, which a click sorts its table by.
+    pub sort: Option<String>,
 }
 
 /// What a node is, with what's its own.
@@ -1461,6 +1492,8 @@ pub struct Node {
     pub press: Option<Press>,
     /// A field's handler, which hears its new value as it changes.
     pub on: Option<String>,
+    /// The data a `select`, `segmented` or search field filters, as `name.field`.
+    pub filter: Option<String>,
 }
 
 impl Node {
@@ -1527,6 +1560,7 @@ impl Node {
                                     s: Style::of(cell.get("s").unwrap_or(&Value::Null)),
                                     span: cell.get("span").and_then(Value::as_u64).unwrap_or(1)
                                         as usize,
+                                    sort: words(cell, "sort"),
                                 });
                             }
                         }
@@ -1616,11 +1650,8 @@ impl Node {
             c,
             tip: v.get("tip").and_then(Value::as_str).map(str::to_string),
             press: v.get("press").and_then(Press::of),
-            on: v
-                .get("on")
-                .and_then(Value::as_str)
-                .filter(|h| !h.is_empty())
-                .map(str::to_string),
+            on: words(v, "on"),
+            filter: words(v, "filter"),
         })
     }
 
@@ -1752,6 +1783,36 @@ mod tests {
         assert_eq!(options[0], ("10".to_string(), "10%".to_string()));
         assert_eq!(values, &[json!(10), json!(15)]);
         assert_eq!(v.tree.c[1].press, Some(Press::Handler("h2".into())));
+    }
+
+    #[test]
+    fn reads_filters_and_sortable_columns() {
+        let v = View::of(&json!({"id": "v1", "rev": 3, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "select", "id": "n1", "style": "segmented", "filter": "sales.region",
+             "options": [{"value": "EU", "label": "EU"}]},
+            {"t": "input", "id": "n2", "kind": "search", "filter": "sales.name"},
+            {"t": "table", "id": "n3", "cols": 2, "rows": [
+                {"head": true, "cells": [{"head": true, "sort": "day", "c": []}, {"head": true, "c": []}]}]}]}}))
+        .unwrap();
+        assert_eq!(v.tree.c[0].filter.as_deref(), Some("sales.region"));
+        assert_eq!(v.tree.c[1].filter.as_deref(), Some("sales.name"));
+        let Kind::Table { rows, .. } = &v.tree.c[2].kind else {
+            panic!("not a table")
+        };
+        assert_eq!(rows[0][0].sort.as_deref(), Some("day"));
+        assert_eq!(rows[0][1].sort, None);
+        // The instance's tree for the picks, in the same view.
+        let f = v
+            .with_tree(&json!({"t": "box", "id": "n0", "c": [{"t": "text", "id": "n9"}]}))
+            .unwrap();
+        assert_eq!((f.id.as_str(), f.rev), ("v1", 3));
+        assert_eq!(f.tree.c[0].id, "n9");
+        assert!(f != v);
+        // `view.changed` with the view's rows as well as its tree takes the tree.
+        let c = v
+            .changed(&json!({"rev": 4, "tree": {"t": "box", "id": "n0"}, "data": {"sales": [{"day": 1}]}}))
+            .unwrap();
+        assert_eq!((c.rev, c.tree.c.len()), (4, 0));
     }
 
     #[test]

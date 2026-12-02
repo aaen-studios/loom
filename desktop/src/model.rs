@@ -33,6 +33,7 @@ pub mod t3;
 pub mod vault;
 pub mod voice;
 pub mod watch;
+pub mod weft_picks;
 pub mod whatsnew;
 pub use popover::pop_under;
 pub mod spools;
@@ -2282,6 +2283,9 @@ pub struct Block {
     pub answer: bool,
     /// A view the agent showed (PLAN.md, "Weft"), as the instance built it.
     pub view: Option<std::sync::Arc<crate::weft::View>>,
+    /// What the person filtered and sorted in it here, with the tree for that, which
+    /// is drawn in place of its own (`weft_picks`).
+    pub picked: Option<std::sync::Arc<crate::weft::picks::Picked>>,
 }
 
 /// How a page or a file sits among a reply's words (PLAN.md, "Where things go in a
@@ -2319,6 +2323,7 @@ impl Block {
             fit: Fit::Across,
             answer: false,
             view: None,
+            picked: None,
         }
     }
 
@@ -2362,6 +2367,7 @@ impl Block {
             } else {
                 None
             },
+            picked: None,
             kind,
         }
     }
@@ -7017,6 +7023,8 @@ pub struct Model {
     /// The views with logic the instance was told are on screen (`view.watch`), or
     /// none since it connected.
     watched: Option<BTreeSet<crate::weft::logic::Shown>>,
+    /// The person's filters and sorts in views, on this device (`weft_picks`).
+    picks: weft_picks::Picks,
     last_delta: HashMap<String, Instant>,
     failed: HashMap<String, Instant>,
     finished: HashMap<String, Instant>,
@@ -8386,6 +8394,13 @@ impl Model {
 
     /// Takes a frame from the core. Gives whether the screen should redraw.
     pub fn take(&mut self, f: &Value) -> bool {
+        let took = self.take_frame(f);
+        // A view the person filtered or sorted draws the tree for their picks, asked
+        // again when the view itself changed (`weft_picks`).
+        self.settle_picks(Instant::now()) || took
+    }
+
+    fn take_frame(&mut self, f: &Value) -> bool {
         let t = s(f, "t");
         // Voice's frames, from the core and the instance, are the voice module's.
         if self.voice.take(f) {
@@ -9267,6 +9282,10 @@ impl Model {
             return;
         }
         if self.take_watch_answer(&id, f) {
+            return;
+        }
+        // The tree for a view's filters and sorts; a refusal shows nothing new.
+        if self.take_filter_answer(&id, f) {
             return;
         }
         // Compact now, or Start a fresh session: the chat shows what came of it, and
