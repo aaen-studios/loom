@@ -17946,21 +17946,27 @@ mod tests {
             json!({"t": "img", "id": id, "file": "ab12", "fit": "cover",
                 "s": {"w": 40, "h": 40, "r": [9999, 9999, 9999, 9999]}})
         };
+        // And a canvas's picture, which it draws among its other ops (LOO-594).
+        let canvas = json!({"t": "draw", "id": "n4", "vb": [0, 0, 100, 50], "ops": [
+            {"op": "path", "d": [["M", 0, 0], ["L", 100, 50]], "stroke": "@ink"},
+            {"op": "image", "file": "cd34", "x": 10, "y": 5, "w": 40, "h": 40},
+            {"op": "image", "file": "ab12", "x": 60, "y": 5, "w": 40, "h": 40}]});
         let block = json!({"kind": "view", "view": {"id": "x_post", "v": 1, "rev": 1,
             "tree": {"t": "box", "id": "n0", "c": [avatar("n1"),
-                {"t": "img", "id": "n2", "url": "https://pbs.twimg.com/a.jpg"}, avatar("n3")]}}});
+                {"t": "img", "id": "n2", "url": "https://pbs.twimg.com/a.jpg"}, avatar("n3"),
+                canvas]}}});
         let msg =
             m.message_of(&json!({"id": "msg_1", "role": "agent", "at": 1, "blocks": [block]}));
         m.messages.push(msg);
         assert_eq!(
             m.messages[0].blocks[0].view.as_ref().unwrap().pictures(),
-            vec!["ab12"]
+            vec!["ab12", "cd34"]
         );
         let asked = m.file_fetches();
         let files: Vec<&str> = asked.iter().filter_map(|f| f["file"].as_str()).collect();
-        // The person's file, once and whole, which the view draws from; one still by
-        // its address isn't theirs yet.
-        assert_eq!(files, vec!["ab12"]);
+        // The person's files, each once and whole, which the view draws from; one still
+        // by its address isn't theirs yet.
+        assert_eq!(files, vec!["ab12", "cd34"]);
         assert!(asked.iter().all(|f| f["thumb"].is_null()));
         assert!(m.file_fetches().is_empty());
         // Until it's here, or when it can't be had, a quiet picture icon sized to its box.

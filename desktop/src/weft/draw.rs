@@ -24,7 +24,7 @@ use super::paint::F as _;
 use super::picks::{self, Picked};
 use super::{
     eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
-    Key, Kind, Len, Node, Paint, Press, Run, Style, Tf, Tr, Track, View, Width,
+    Key, Kind, Len, Node, Op, Paint, Press, Run, Style, Tf, Tr, Track, View, Width,
 };
 use crate::app::Palette;
 
@@ -1224,11 +1224,19 @@ impl Draw {
         };
         let (ops, vb, fill, t, fg) = (ops.clone(), *vb, *fill, self.t, l.inner.fg);
         let tf = l.base.tf;
+        // Where a canvas's pictures are, each of the person's files that's here.
+        let paths: HashMap<String, String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Image { file, .. } => self.files.get(file).map(|p| (file.clone(), p.clone())),
+                _ => None,
+            })
+            .collect();
         let picture = canvas(
             |_, _, _| (),
             move |b, _, window, cx| {
                 let m = tf.and_then(|tf| turned(&tf, b));
-                paint::drawing(&ops, vb, fill, m, b, t, fg, window, cx)
+                paint::drawing(&ops, vb, fill, m, b, t, fg, &paths, window, cx)
             },
         )
         .size_full();

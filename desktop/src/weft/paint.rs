@@ -2,6 +2,9 @@
 //! and rings. Everything here was worked out by the instance; this only scales it to
 //! the box and paints it (docs/weft-ir.md, "Drawings" and "Charts").
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use gpui_kit::*;
 
 use super::draw::Theme;
@@ -162,8 +165,9 @@ fn width_of(text: &str, size: f32, window: &mut Window) -> f32 {
 }
 
 /// A drawing's ops, its `vb` scaled into `b`, keeping its shape unless `fill`, and
-/// turned, scaled or skewed by `tf`, the node's transform, when it has one.
-#[allow(clippy::too_many_arguments)]
+/// turned, scaled or skewed by `tf`, the node's transform, when it has one. `paths`
+/// are where its pictures' files are, by SHA-256; one not there yet is left out.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn drawing(
     ops: &[Op],
     vb: [f32; 4],
@@ -172,6 +176,7 @@ pub fn drawing(
     b: Bounds<Pixels>,
     t: Theme,
     current: Hsla,
+    paths: &HashMap<String, String>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -292,8 +297,53 @@ pub fn drawing(
                     cx,
                 );
             }
+            Op::Image { file, r } => {
+                let Some(path) = paths.get(file) else {
+                    continue;
+                };
+                // Its box through the drawing's matrix, upright: on a turned or skewed
+                // canvas, the box around the turned one.
+                let corners = [
+                    at(&m, r[0], r[1]),
+                    at(&m, r[0] + r[2], r[1]),
+                    at(&m, r[0], r[1] + r[3]),
+                    at(&m, r[0] + r[2], r[1] + r[3]),
+                ];
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for p in corners {
+                    (x0, x1) = (x0.min(p.x.f()), x1.max(p.x.f()));
+                    (y0, y1) = (y0.min(p.y.f()), y1.max(p.y.f()));
+                }
+                let source = Resource::Path(Arc::from(std::path::Path::new(path)));
+                let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(&source, cx) else {
+                    continue;
+                };
+                let s = image.size(0);
+                let shown = [x0, y0, x1 - x0, y1 - y0];
+                let c = cover(shown, s.width.0 as f32, s.height.0 as f32);
+                let _ = window.paint_image(
+                    Bounds::new(point(px(x0), px(y0)), size(px(shown[2]), px(shown[3]))),
+                    Bounds::new(point(px(c[0]), px(c[1])), size(px(c[2]), px(c[3]))),
+                    Corners::default(),
+                    image,
+                    0,
+                    false,
+                );
+            }
         }
     }
+}
+
+/// Where a picture `iw` by `ih` goes to cover the box `x, y, w, h`, as the web
+/// renderer's SVG puts it (`xMidYMid slice`): scaled to fill it, its middle on the
+/// box's, with what's outside the box cut.
+pub fn cover(r: [f32; 4], iw: f32, ih: f32) -> [f32; 4] {
+    if iw <= 0.0 || ih <= 0.0 {
+        return r;
+    }
+    let s = (r[2] / iw).max(r[3] / ih);
+    let (w, h) = (iw * s, ih * s);
+    [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h]
 }
 
 /// An arc of a circle around (cx, cy), from `from` to `to` as fractions of a turn from
@@ -847,4 +897,24 @@ fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>
     }
     flush(&mut piece, closed, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover;
+
+    #[test]
+    fn a_canvas_picture_covers_its_rect() {
+        // As the web renderer's does: a wide one in a square is cut at its sides, a tall
+        // one at its top and bottom, and one of no size is left as the rect.
+        assert_eq!(
+            cover([10.0, 5.0, 40.0, 40.0], 200.0, 100.0),
+            [-10.0, 5.0, 80.0, 40.0]
+        );
+        assert_eq!(
+            cover([0.0, 0.0, 40.0, 40.0], 50.0, 100.0),
+            [0.0, -20.0, 40.0, 80.0]
+        );
+        assert_eq!(cover([1.0, 2.0, 3.0, 4.0], 0.0, 9.0), [1.0, 2.0, 3.0, 4.0]);
+    }
 }
