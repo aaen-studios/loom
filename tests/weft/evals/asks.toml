@@ -10,7 +10,11 @@
 #             chart (any), chart:TYPE (chart:bar also takes hbar and stacked), table,
 #             sort, filter, form, field (an input, select or toggle), button, draw,
 #             logic, bound, tabs, progress, ring, img, md, code, web, and uses:NAME,
-#             a component or template (<NAME) in the view's source
+#             a component or template (<NAME) in the view's source; and for real
+#             apps (docs/weft-apps.md): motion (keyframes, an entrance, an exit or a
+#             transition), 3d, pointer, keys, input:KIND, op:OP (a drawing's),
+#             particles, burst, sound, sequencer, playhead, weather, keep, copy,
+#             export, scheme:light or scheme:dark, and app (saved with save_view)
 #   words     what must show in the views (or, with view = false, in the reply's
 #             words), each a word or several by `|`, matched without case
 #   warnings  the most build warnings a view may have (1 unless it says)
@@ -226,3 +230,106 @@ name = "words-404"
 ask = "In one sentence, what does HTTP status 404 mean?"
 view = false
 words = ["not found"]
+
+# The launch video's scenes (docs/weft-apps.md, "The scenes"), each asked as
+# it is there, with what the video shows spelled out where an agent couldn't
+# guess it. Moss and Juniper playing each other needs two agents in one chat,
+# and loom's commit chart needs the repository, so neither is here.
+
+[[ask]]
+name = "scene-drum-machine"
+ask = "make me a drum machine: four rows of sixteen steps (kick, snare, hat, clap) at 102 bpm, with play and pause, a swing slider and patterns A to D"
+then = ["make it light", "save it"]
+kinds = ["sequencer", "playhead", "button", "input:range", "scheme:light", "app"]
+words = ["102", "kick", "swing"]
+warnings = 2
+updated = true
+
+[[ask]]
+name = "scene-card-3d"
+ask = "make a card for my band, Crumbs, that slowly tilts back and forth in 3D"
+kinds = ["3d", "motion|logic"]
+words = ["Crumbs"]
+
+[[ask]]
+name = "scene-aurora"
+ask = "draw the northern lights over a fjord: glowing curtains that sway, stars and mountains"
+kinds = ["draw", "motion|logic"]
+
+[[ask]]
+name = "scene-noughts"
+ask = "let's play noughts and crosses. I'm X and you're O: draw each move in as it's made"
+kinds = ["logic", "button|pointer", "motion"]
+warnings = 2
+
+[[ask]]
+name = "scene-weather-voss"
+ask = "do i need a jacket in voss on saturday? show me the weather there, with the snow falling if it snows"
+kinds = ["weather", "particles|motion"]
+words = ["Voss", "MET Norway"]
+warnings = 2
+
+[[ask]]
+name = "scene-confetti"
+ask = "a button that makes confetti, spilling out of its card"
+kinds = ["button", "burst|particles"]
+
+[[ask]]
+name = "scene-palette"
+ask = "colours for my room: a calm, warm palette of five, each with its hex code, copied when I tap it"
+kinds = ["copy"]
+words = ["#"]
+
+[[ask]]
+name = "scene-packing"
+ask = "packing list for the cabin that I can tick off on my phone and my laptop: wool socks, headlamp, matches, coffee, playing cards, sleeping bag"
+kinds = ["keep|logic", "field"]
+words = ["Wool socks", "Headlamp", "Sleeping bag"]
+
+[[ask]]
+name = "scene-pixel-art"
+ask = "pixel art: a 16 by 16 canvas I paint by dragging, a colour picker, and a button that exports it as a picture"
+kinds = ["pointer", "op:pixels|draw", "input:color", "export"]
+warnings = 2
+
+[[ask]]
+name = "scene-dinner-wheel"
+ask = "whats for dinner? make me a wheel to spin: tacos, pasta, curry, pizza, soup, sushi"
+kinds = ["draw", "motion", "button|pointer"]
+words = ["Tacos", "Sushi"]
+warnings = 2
+
+[[ask]]
+name = "scene-solar-system"
+ask = "a tiny solar system, with the planets going round the sun"
+kinds = ["draw", "motion|logic"]
+
+[[ask]]
+name = "scene-cube"
+ask = "spin a cube"
+kinds = ["3d", "motion|logic"]
+
+[[ask]]
+name = "scene-clock"
+ask = "what time is it? show me a clock with hands"
+kinds = ["draw", "logic|motion"]
+
+[[ask]]
+name = "scene-game-of-life"
+ask = "game of life, running, with a button to start it again"
+kinds = ["logic", "draw", "button"]
+warnings = 2
+
+[[ask]]
+name = "scene-assembling"
+ask = "show my steps this week as bars that grow in one after another, and a line for my goal of 8,000 that draws itself in"
+data = """
+Mon 6,200
+Tue 9,100
+Wed 7,400
+Thu 10,300
+Fri 5,800
+Sat 12,600
+Sun 8,900"""
+kinds = ["motion", "chart|draw"]
+words = ["Mon", "Sun"]

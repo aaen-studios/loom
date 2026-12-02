@@ -14,7 +14,7 @@ Claude's command line is `LOOM_TEST_CLAUDE` where it's set, as for `tests/protoc
 ## What's scored
 
 - **A view, or none.** An ask with `view = false` passes only with words and no view.
-- **Kinds**, found in each view's tree as the apps get it: a chart and its type, a table, a sortable head, a filter, a form, a field, a button, a drawing, logic, a bound table, and a template by name in the source (`uses:Stat`).
+- **Kinds**, found in each view's tree as the apps get it: a chart and its type, a table, a sortable head, a filter, a form, a field, a button, a drawing, logic, a bound table, and a template by name in the source (`uses:Stat`); and for real apps, motion, 3D, pointers and keys, a field's kind, a drawing's ops, particles, sounds, a sequencer and its playhead, the weather, `keep`, copy and export, a view's own theme, and a saved app. [`asks.toml`](asks.toml)'s head lists them. The asks named `scene-…` are the launch video's scenes ([weft-apps.md](../../../docs/weft-apps.md#the-scenes)).
 - **Words** that must show in the views' trees, or in the reply's words.
 - **Build warnings**, from building each view's source again with `shared/weft/tree.calx`, as `show_view` tells the agent.
 - **Lint findings**: once the asks are done, the fake agent calls `preview_view` with each view's source, data and state in a chat of its own, so the instance's browser draws it with Weft's web renderer and runs `weft.lint`. Without a browser the lint isn't scored, and the summary says so.

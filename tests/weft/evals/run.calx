@@ -230,8 +230,9 @@ fn words_of(messages: List<Json>) -> String {
 }
 
 // What a node of a view's tree, and every node in it, is: "t:chart",
-// "chart:line", "form", "button", "sort", "filter", and so on; and every
-// string in it, for its words.
+// "chart:line", "form", "button", "sort", "filter", "input:color",
+// "op:pixels", "motion", "3d", and so on; and every string in it, for its
+// words.
 fn walk(n: Json, kinds: mut List<String>, words: mut String) {
     match n {
         Json.Str(s) => {
@@ -249,10 +250,29 @@ fn walk(n: Json, kinds: mut List<String>, words: mut String) {
                 if t == "chart" { kinds.push("chart:{str_at(n.copy(), "kind") ?? String()}") }
                 if t == "box" and at(n.copy(), "form") != Json.Null { kinds.push(String("form")) }
                 if (t == "input" or t == "select") and str_at(n.copy(), "filter") != none { kinds.push(String("filter")) }
+                if t == "input" { kinds.push("input:{str_at(n.copy(), "kind") ?? String()}") }
             }
+            // One of a drawing's ops.
+            if let op = str_at(n.copy(), "op") { kinds.push("op:{op}") }
             if at(n.copy(), "press") != Json.Null { kinds.push(String("button")) }
+            if str_at(at(n.copy(), "press"), "action") == some(String("copy")) { kinds.push(String("copy")) }
             // A table's head cell that sorts it.
             if str_at(n.copy(), "sort") != none { kinds.push(String("sort")) }
+            // Keyframes, an entrance, an exit or a transition, on a node or a drawing's group.
+            for key in ["anim", "enter", "exit", "tr"] {
+                if at(n.copy(), key) != Json.Null { kinds.push(String("motion")) }
+            }
+            let tf = at(n.copy(), "tf")
+            if at(tf.copy(), "rx") != Json.Null or at(tf.copy(), "ry") != Json.Null or at(tf, "tz") != Json.Null { kinds.push(String("3d")) }
+            if at(n.copy(), "ptr") != Json.Null { kinds.push(String("pointer")) }
+            if at(n.copy(), "keys") != Json.Null { kinds.push(String("keys")) }
+            // Lit while a sequencer plays its step: ["beat", 3].
+            if let Json.Array(step) = at(n.copy(), "step") {
+                if step.len() == 2 { kinds.push(String("playhead")) }
+            }
+            let fx = at(n.copy(), "fx")
+            if at(fx.copy(), "burst") != Json.Null { kinds.push(String("burst")) }
+            if at(fx, "sound") != Json.Null { kinds.push(String("sound")) }
             for (_, v) in members {
                 walk(v.copy(), mut kinds, mut words)
             }
@@ -261,7 +281,9 @@ fn walk(n: Json, kinds: mut List<String>, words: mut String) {
     }
 }
 
-// A view's kinds and words: its tree's, and whether it has logic or binds a table.
+// A view's kinds and words: its tree's, and the view's own: whether it has
+// logic, binds a table or the weather, has sounds or a sequencer, keeps its
+// fields, has a theme of its own or is one of the person's apps.
 fn read_view(view: Json) -> (List<String>, String) {
     var kinds = List<String>()
     var words = String()
@@ -271,7 +293,35 @@ fn read_view(view: Json) -> (List<String>, String) {
     words.push_str(str_at(view.copy(), "title") ?? String())
     if at(view.copy(), "logic") == Json.Bool(true) { kinds.push(String("logic")) }
     if at(view.copy(), "bind").len() > 0 { kinds.push(String("bound")) }
+    if let Json.Object(binds) = at(view.copy(), "bind") {
+        for (_, b) in binds {
+            if str_at(b.copy(), "source") == some(String("weather")) { kinds.push(String("weather")) }
+        }
+    }
+    if at(view.copy(), "sounds").len() > 0 { kinds.push(String("sound")) }
+    if at(view.copy(), "seqs").len() > 0 { kinds.push(String("sequencer")) }
+    if at(view.copy(), "keep") == Json.Bool(true) { kinds.push(String("keep")) }
+    if let scheme = str_at(view.copy(), "scheme") { kinds.push("scheme:{scheme}") }
+    if at(view.copy(), "app") != Json.Null { kinds.push(String("app")) }
     return (kinds, folded(words))
+}
+
+// Whether a source's <view> tag has the attribute `name`: `<view title="Packing" keep>`.
+fn view_says(source: String, name: str) -> bool {
+    let a = source.find("<view") else return false
+    let rest = source[a..].copy()
+    let end = rest.find(">") ?? rest.len()
+    var k: usize = 0
+    for part in rest[..end].split("\"") {
+        // Outside the quotes: the first piece, the third, and so on.
+        if k % 2 == 0 {
+            for word in part.replace("\n", " ").replace("\t", " ").split(" ") {
+                if word == name or word.starts_with("{name}=") { return true }
+            }
+        }
+        k += 1
+    }
+    return false
 }
 
 // Text to match words in: lower case, with the spaces numbers are written with
@@ -293,7 +343,14 @@ fn has_kind(want: String, kinds: List<String>, source: String) -> bool {
     if want == "chart" { return kinds.contains(String("t:chart")) }
     if want == "chart:bar" { return kinds.contains(String("chart:bar")) or kinds.contains(String("chart:hbar")) or kinds.contains(String("chart:stacked")) }
     if want == "field" { return kinds.contains(String("t:input")) or kinds.contains(String("t:select")) or kinds.contains(String("t:toggle")) }
-    if want.starts_with("chart:") or want == "form" or want == "button" or want == "sort" or want == "filter" or want == "logic" or want == "bound" { return kinds.contains(want.copy()) }
+    // What a source can say as well as its tree.
+    if want == "keep" and view_says(source.copy(), "keep") { return true }
+    if (want == "export" or want == "copy") and (source.contains("act(\"{want}\"") or source.contains("act('{want}'")) { return true }
+    if want == "weather" and source.contains("source=\"weather\"") { return true }
+    if want.starts_with("chart:") or want.starts_with("input:") or want.starts_with("op:") or want.starts_with("scheme:") { return kinds.contains(want.copy()) }
+    for named in ["form", "button", "sort", "filter", "logic", "bound", "motion", "3d", "pointer", "keys", "playhead", "sound", "sequencer", "burst", "copy", "export", "keep", "weather", "app"] {
+        if want == named { return kinds.contains(want.copy()) }
+    }
     return kinds.contains("t:{want}")
 }
 
@@ -899,6 +956,57 @@ fn a_tree_says_what_it_holds() {
     assert(kinds.contains(String("t:select")))
     assert(has_word(String("q1"), words.copy()) and has_word(String("18,300|18 300"), words.copy()) and has_word(String("Sales"), words.copy()))
     assert(not has_word(String("Platform"), words))
+}
+
+@test
+fn a_tree_says_how_it_moves_sounds_and_is_kept() {
+    let view = json.parse(#"
+    {"id": "v", "title": "Drums", "logic": true, "scheme": "light", "app": {"id": "a1", "name": "drum machine", "icon": "drum"},
+     "sounds": {"kick": {"src": "drum:kick"}}, "seqs": {"beat": {"bpm": 102, "tracks": []}},
+     "bind": {"wx": {"source": "weather", "place": "Voss"}},
+     "tree": {"t": "box", "id": "n0", "tf": {"ry": 12, "persp": 800}, "anim": {"name": "pulse"}, "c": [
+        {"t": "box", "id": "n1", "step": ["beat", 3], "press": {"handler": "h1"}, "fx": {"burst": {"n": 60}}},
+        {"t": "input", "id": "n2", "kind": "color", "name": "Ink"},
+        {"t": "input", "id": "n3", "kind": "range", "step": 0.1, "name": "Swing"},
+        {"t": "draw", "id": "n4", "ptr": {"down": "h2", "move": "h3"}, "ops": [{"op": "pixels", "w": 16, "h": 16}]},
+        {"t": "box", "id": "n5", "press": {"action": "copy", "value": "apricot"}}
+    ]}}
+    "#)!
+    let views: List<Json> = [view]
+    for want in ["3d", "motion", "playhead", "burst", "input:color", "input:range", "op:pixels", "pointer", "copy", "sound", "sequencer", "weather", "scheme:light", "app", "logic", "button", "field"] {
+        assert(any_kind(String(want), views.copy()))
+    }
+    for not_there in ["keep", "keys", "export", "scheme:dark", "op:rects", "particles", "input:checkbox"] {
+        assert(not any_kind(String(not_there), views.copy()))
+    }
+    // A plain range's numeric step isn't a playhead.
+    let plain: List<Json> = [json.parse(#"{"id": "w", "tree": {"t": "input", "id": "n0", "kind": "range", "step": 1}}"#)!]
+    assert(not any_kind(String("playhead"), plain))
+}
+
+@test
+fn a_source_says_it_keeps_exports_and_copies() {
+    let no_kinds = List<String>()
+    assert(has_kind(String("keep"), no_kinds.copy(), String("<view title=\"Packing\" keep>\n<input type=\"checkbox\" name=\"Wool socks\" /></view>")))
+    assert(has_kind(String("keep"), no_kinds.copy(), String("<view\n  keep\n  title=\"Packing\">")))
+    assert(not has_kind(String("keep"), no_kinds.copy(), String("<view title=\"Things to keep\"><text>keep</text></view>")))
+    assert(not has_kind(String("keep"), no_kinds.copy(), String("<view title=\"a keep b\">")))
+    assert(has_kind(String("export"), no_kinds.copy(), String(#"<view><button onClick={() => act("export", {node: "art"})}>Export</button></view>"#)))
+    assert(has_kind(String("copy"), no_kinds.copy(), String(#"<view><button onClick={() => act('copy', {node: 'art'})}>Copy</button></view>"#)))
+    assert(has_kind(String("weather"), no_kinds.copy(), String("<view><data name=\"wx\" source=\"weather\" place=\"Voss\" /></view>")))
+    assert(not has_kind(String("export"), no_kinds, String("<view><text>export</text></view>")))
+}
+
+@test
+fn the_asks_read() {
+    let asks = read_asks("{HERE}/asks.toml")!
+    assert(asks.len() >= 35)
+    var names = List<String>()
+    for a in asks {
+        assert(a.name.len() > 0 and a.turns.len() > 0 and not names.contains(a.name.copy()))
+        names.push(a.name.copy())
+    }
+    assert(names.contains(String("scene-drum-machine")))
 }
 
 @test
