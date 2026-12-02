@@ -1,8 +1,8 @@
 //! The quick switcher, Ctrl+K (PLAN.md, "Keyboard shortcuts"): what's typed finds the
-//! person's agents, their chats, the settings pages, the app's actions and messages,
-//! each group ranked, and where each goes. Everything but messages is found here, from
-//! what the app has; messages by the instance's search (`messages.search`), kept apart
-//! from the sidebar's.
+//! person's agents, their chats, the settings pages and each skill, routine and secret,
+//! the app's actions and messages, each group ranked, and where each goes. Everything
+//! but messages is found here, from what the app has; messages by the instance's search
+//! (`messages.search`), kept apart from the sidebar's.
 
 use std::ops::Range;
 
@@ -44,6 +44,12 @@ pub enum Jump {
     Page(String),
     /// One of an agent's own pages, beside its chat.
     AgentPage { agent: String, page: AgentPage },
+    /// A skill, by its name, open on the Skills page.
+    Skill(String),
+    /// A routine, by its id, open on the Routines page.
+    Routine(String),
+    /// A secret, by its name, open on the Secrets page.
+    Secret(String),
     /// Something the app does.
     Act(Act),
 }
@@ -165,6 +171,9 @@ impl Jump {
             } => format!("thread:{agent}:{conversation}"),
             Jump::Page(p) => format!("page:{p}"),
             Jump::AgentPage { agent, page } => format!("agent-page:{agent}:{}", page.key()),
+            Jump::Skill(name) => format!("skill:{name}"),
+            Jump::Routine(id) => format!("routine:{id}"),
+            Jump::Secret(name) => format!("secret:{name}"),
             Jump::Act(a) => format!("act:{}", a.entry().1),
             Jump::Message { .. } | Jump::SearchAll => return None,
         })
@@ -193,6 +202,9 @@ impl Jump {
                 let page = AgentPage::ALL.into_iter().find(|p| p.key() == page)?;
                 Jump::AgentPage { agent, page }
             }
+            "skill" => Jump::Skill(rest.into()),
+            "routine" => Jump::Routine(rest.into()),
+            "secret" => Jump::Secret(rest.into()),
             "act" => Jump::Act(Act::ALL.into_iter().find(|e| e.1 == rest)?.0),
             _ => return None,
         })
@@ -708,6 +720,7 @@ impl Model {
                 )
             })
             .collect();
+        out.extend(self.items());
         for a in self.agents_in_order() {
             let Some(id) = a.agent.clone() else {
                 continue;
@@ -728,6 +741,63 @@ impl Model {
                     page.words().into(),
                 ));
             }
+        }
+        out
+    }
+
+    /// Each of the person's skills, routines and secrets, which open on their page with
+    /// it picked (LOO-493): its name, a line that starts with the page's name and says
+    /// what the page's list says of it, and what else it's found by.
+    fn items(&self) -> Vec<(Row, String)> {
+        let line = |page: &str, rest: &[&str]| {
+            std::iter::once(page)
+                .chain(rest.iter().copied().filter(|s| !s.is_empty()))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        let mut out = Vec::new();
+        for k in &self.skills {
+            let about = k.description.lines().next().unwrap_or_default();
+            out.push((
+                Row::new(
+                    Jump::Skill(k.name.clone()),
+                    k.name.clone(),
+                    line("Skills", &[about]),
+                ),
+                k.description.clone(),
+            ));
+        }
+        for r in &self.routines {
+            let agent = self
+                .agent(&r.agent)
+                .map(|a| a.name.clone())
+                .unwrap_or_default();
+            let (went, _) = super::routine_went(r);
+            out.push((
+                Row::new(
+                    Jump::Routine(r.id.clone()),
+                    r.name.clone(),
+                    line("Routines", &[&agent, &went]),
+                ),
+                format!("{} {}", r.when, r.prompt),
+            ));
+        }
+        let now = super::now_ms();
+        for s in &self.secrets {
+            out.push((
+                Row::new(
+                    Jump::Secret(s.name.clone()),
+                    s.name.clone(),
+                    line("Secrets", &[&s.line(now)]),
+                ),
+                format!(
+                    "{} {} {} {}",
+                    super::vault::kind_words(&s.kind),
+                    s.username,
+                    s.sites.join(" "),
+                    s.note
+                ),
+            ));
         }
         out
     }
@@ -760,7 +830,11 @@ impl Model {
             Jump::Room(_) | Jump::Task(_) | Jump::Thread { .. } => {
                 self.chats().into_iter().find(|r| r.jump == *jump)
             }
-            Jump::Page(_) | Jump::AgentPage { .. } => self
+            Jump::Page(_)
+            | Jump::AgentPage { .. }
+            | Jump::Skill(_)
+            | Jump::Routine(_)
+            | Jump::Secret(_) => self
                 .pages()
                 .into_iter()
                 .map(|(r, _)| r)
@@ -772,6 +846,17 @@ impl Model {
                 .find(|r| r.jump == *jump),
             Jump::Message { .. } | Jump::SearchAll => None,
         }
+    }
+
+    /// Asks for what the switcher finds that the app may not have yet: the person's
+    /// skills, routines and secrets.
+    pub fn load_switch_items(&mut self) -> Vec<Value> {
+        let id = self.id("app.secrets");
+        vec![
+            self.load_skills(),
+            self.load_routines(),
+            json!({"t": "cmd", "id": id, "name": "secret.list"}),
+        ]
     }
 
     /// Keeps that the switcher opened `jump`, the last first.
@@ -1327,6 +1412,78 @@ mod tests {
             titles(&m, "what juniper remembers", Group::Settings),
             ["What Juniper remembers"]
         );
+    }
+
+    #[test]
+    fn single_skills_routines_and_secrets_are_found_with_their_pages_name() {
+        let mut m = Model::new();
+        with_chats(&mut m);
+        with_pages(&mut m);
+        m.skills = vec![super::super::Skill {
+            name: "github-pr-review".into(),
+            description: "Review a pull request before it merges\nThen say what to fix.".into(),
+            body: String::new(),
+        }];
+        m.routines = vec![super::super::Routine {
+            id: "r_1".into(),
+            name: "GitHub digest".into(),
+            agent: "a_3".into(),
+            prompt: "Sum up what changed in the repos".into(),
+            when: "every day at 09:00".into(),
+            ..Default::default()
+        }];
+        m.secrets = vec![super::super::Secret {
+            name: "GitHub".into(),
+            kind: "password".into(),
+            sites: vec!["github.com".into()],
+            set: true,
+            ..Default::default()
+        }];
+        // In Settings, the best first, each line starting with its page's name and
+        // saying what the page's list says of it.
+        let s = m.switcher("github");
+        let set = s.iter().find(|s| s.group == Group::Settings).unwrap();
+        let rows: Vec<(&str, &str, &Jump)> = set
+            .rows
+            .iter()
+            .map(|r| (r.title.as_str(), r.line.as_str(), &r.jump))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "GitHub",
+                    "Secrets · github.com",
+                    &Jump::Secret("GitHub".into())
+                ),
+                (
+                    "github-pr-review",
+                    "Skills · Review a pull request before it merges",
+                    &Jump::Skill("github-pr-review".into())
+                ),
+                (
+                    "GitHub digest",
+                    "Routines · Juniper · Not run yet",
+                    &Jump::Routine("r_1".into())
+                ),
+            ]
+        );
+        // By what's in them too: a routine's prompt, a secret's site.
+        assert_eq!(titles(&m, "sum up", Group::Settings), ["GitHub digest"]);
+        assert_eq!(titles(&m, "github.com", Group::Settings), ["GitHub"]);
+        // Kept among what was opened lately, and back with nothing typed.
+        for j in [
+            Jump::Skill("github-pr-review".into()),
+            Jump::Routine("r_1".into()),
+            Jump::Secret("GitHub".into()),
+        ] {
+            assert_eq!(Jump::from_key(&j.key().unwrap()), Some(j.clone()));
+        }
+        m.switch_seen(&Jump::Routine("r_1".into()));
+        assert_eq!(titles(&m, "", Group::Recent)[0], "GitHub digest");
+        // Gone once it's deleted.
+        m.routines.clear();
+        assert_ne!(titles(&m, "", Group::Recent)[0], "GitHub digest");
     }
 
     #[test]

@@ -220,6 +220,9 @@ impl Loom {
         self.switcher = Some(Switcher::default());
         self.model.switch_search("");
         self.model.switch.pages = self.switch_pages();
+        for f in self.model.load_switch_items() {
+            self.send(f);
+        }
         self.model.switch.recent = self
             .prefs
             .switch_recent
@@ -379,6 +382,27 @@ impl Loom {
                     model::switcher::AgentPage::Memory => self.open_memory(cx),
                     model::switcher::AgentPage::Activity => self.open_activity(cx),
                 }
+            }
+            // Each on its page, picked, as a click in the page's list picks it.
+            Jump::Skill(name) => {
+                self.open(Screen::Skills, cx);
+                if let Some(k) = self.model.skills.iter().find(|k| k.name == name).cloned() {
+                    self.proposal_open = None;
+                    self.skill_open = Some(Some(k.name.clone()));
+                    self.fill_skill(&k, window, cx);
+                }
+            }
+            Jump::Routine(id) => {
+                self.open(Screen::Routines, cx);
+                if let Some(r) = self.model.routines.iter().find(|r| r.id == id).cloned() {
+                    self.open_routine(&r, window, cx);
+                }
+            }
+            Jump::Secret(name) => {
+                self.open(Screen::Secrets, cx);
+                // Every kind's pill, so the list shows it.
+                self.model.vault.pill = 0;
+                self.model.vault.open = Some(Some(name));
             }
             Jump::Act(act) => self.take_act(act, window, cx),
             Jump::Agent(a) => self.select(a, cx),
@@ -779,6 +803,19 @@ impl Loom {
         };
         let glyph = match (&row.jump, agent) {
             (Jump::Page(id), _) => icon(self.switch_page(id).map_or(Ico::Settings, |(i, _)| i)),
+            // A skill, a routine or a secret with its page's icon.
+            (Jump::Skill(_), _) => icon(
+                self.switch_page("pop-skills")
+                    .map_or(Ico::BookOpen, |(i, _)| i),
+            ),
+            (Jump::Routine(_), _) => icon(
+                self.switch_page("pop-routines")
+                    .map_or(Ico::Clock, |(i, _)| i),
+            ),
+            (Jump::Secret(_), _) => icon(
+                self.switch_page("pop-secrets")
+                    .map_or(Ico::KeyRound, |(i, _)| i),
+            ),
             (Jump::Act(act), _) => icon(match act {
                 Act::NewAgent => Ico::Plus,
                 Act::NewRoom => Ico::Users,
@@ -870,7 +907,11 @@ impl Loom {
                         ),
                 )
                 .when_some(when, |d, w| d.child(self.keys_label(w))),
-            Jump::Page(_) | Jump::AgentPage { .. } => base
+            Jump::Page(_)
+            | Jump::AgentPage { .. }
+            | Jump::Skill(_)
+            | Jump::Routine(_)
+            | Jump::Secret(_) => base
                 .child(
                     div()
                         .flex_none()
