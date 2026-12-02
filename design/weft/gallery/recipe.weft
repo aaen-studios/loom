@@ -1,0 +1,12 @@
+<view title="Fiskesuppe">
+  <col class="gap-3">
+    <h3>Fiskesuppe</h3>
+    <row class="gap-4 text-sm text-ink-2">
+      <row class="gap-1"><icon name="clock" /><text>45 min</text></row>
+      <row class="gap-1"><icon name="users" /><text>4</text></row>
+      <row class="gap-1"><icon name="flame" /><text>Medium</text></row>
+    </row>
+    <details open><summary>Ingredients</summary><ul><li>600 g cod and salmon</li><li>2 carrots, 1 leek</li><li>3 dl cream</li></ul></details>
+    <ol><li>Simmer the stock with the vegetables, 15 min.</li><li>Add the cream, then the fish, 5 min off the boil.</li></ol>
+  </col>
+</view>

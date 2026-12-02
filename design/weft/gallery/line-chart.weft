@@ -1,0 +1,11 @@
+<view title="Latency">
+  <col class="gap-2">
+    <row class="items-baseline gap-2"><h3>p95 latency</h3><text class="text-ink-3 text-sm">last 7 days, ms</text></row>
+    <chart type="line" class="h-52" x="day" y="api web" unit="ms" curve="smooth" goal={{"value": 250, "label": "SLO"}} data={[
+      {"day": "2026-11-24", "api": 210, "web": 180}, {"day": "2026-11-25", "api": 232, "web": 176},
+      {"day": "2026-11-26", "api": 268, "web": 190}, {"day": "2026-11-27", "api": 241, "web": 188},
+      {"day": "2026-11-28", "api": 220, "web": 171}, {"day": "2026-11-29", "api": 205, "web": 169},
+      {"day": "2026-11-30", "api": 199, "web": 166}
+    ]} />
+  </col>
+</view>

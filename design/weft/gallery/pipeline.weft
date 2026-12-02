@@ -1,0 +1,9 @@
+<view id="build-418" title="Build #418">
+  <Steps items={[
+    {"title": "Check formatting", "state": "done", "meta": "12 s"},
+    {"title": "Build the core", "state": "done", "meta": "1 min 40 s"},
+    {"title": "Windows tests", "state": "going", "meta": "4 of 9"},
+    {"title": "macOS tests", "state": "waiting"},
+    {"title": "Package", "state": "waiting"}
+  ]} />
+</view>

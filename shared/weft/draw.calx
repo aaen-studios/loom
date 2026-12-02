@@ -1,0 +1,795 @@
+module shared.weft.draw
+
+// Drawings in Weft (docs/weft-spec.md, "Drawing: SVG and canvas"): SVG, a canvas's
+// commands and loom's icons, each flattened into the ops of a `draw` node
+// (docs/weft-ir.md, "Drawings"). Paths become absolute M, L, C, Q and Z; shapes
+// become paths; groups become push and pop.
+import std.json.{Json}
+import std.math
+import shared.obj.{Obj, str_at}
+import shared.weft.colors.{class_color, css_color}
+import shared.weft.classes.{num, css_px}
+
+const MOST_OPS: usize = 5000
+const LUCIDE: [u8; 197422] = embed("lucide.txt")
+
+pub struct Drawn {
+    pub ops: List<Json>
+    pub problems: List<String>
+}
+
+// --- Paths ---
+
+struct Reader {
+    s: List<u8>
+    i: usize
+}
+
+impl Reader {
+    fn skip(mut self) {
+        while self.i < self.s.len() {
+            let b = self.s[self.i]
+            if b == b' ' or b == b',' or b == b'\n' or b == b'\t' or b == b'\r' {
+                self.i += 1
+            } else {
+                break
+            }
+        }
+    }
+
+    fn number(mut self) -> f64? {
+        self.skip()
+        let start = self.i
+        if self.i < self.s.len() and (self.s[self.i] == b'-' or self.s[self.i] == b'+') { self.i += 1 }
+        var dot = false
+        var digits = 0
+        while self.i < self.s.len() {
+            let b = self.s[self.i]
+            if b >= b'0' and b <= b'9' {
+                digits += 1
+                self.i += 1
+            } else if b == b'.' and not dot {
+                dot = true
+                self.i += 1
+            } else {
+                break
+            }
+        }
+        if digits == 0 {
+            self.i = start
+            return none
+        }
+        if self.i < self.s.len() and (self.s[self.i] == b'e' or self.s[self.i] == b'E') {
+            self.i += 1
+            if self.i < self.s.len() and (self.s[self.i] == b'-' or self.s[self.i] == b'+') { self.i += 1 }
+            while self.i < self.s.len() and self.s[self.i] >= b'0' and self.s[self.i] <= b'9' {
+                self.i += 1
+            }
+        }
+        let text = String.from_utf8(self.s[start..self.i]) ?? String()
+        return f64.parse(text)
+    }
+
+    // A flag of an arc, which may be written with nothing after it.
+    fn flag(mut self) -> f64? {
+        self.skip()
+        if self.i < self.s.len() and (self.s[self.i] == b'0' or self.s[self.i] == b'1') {
+            let v = if self.s[self.i] == b'1' { 1.0 } else { 0.0 }
+            self.i += 1
+            return some(v)
+        }
+        return none
+    }
+}
+
+fn p(x: f64) -> Json {
+    return num(f64.nearest(i64.round(x * 1000.0)) / 1000.0)
+}
+
+fn cmd2(c: str, x: f64, y: f64) -> Json {
+    return Json.Array([Json.Str(String(c)), p(x), p(y)])
+}
+
+fn cubic(x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) -> Json {
+    return Json.Array([Json.Str(String("C")), p(x1), p(y1), p(x2), p(y2), p(x), p(y)])
+}
+
+// An arc as cubics (SVG's implementation notes, F.6).
+fn arc(out: mut List<Json>, x0: f64, y0: f64, rx_in: f64, ry_in: f64, rot: f64, large: bool, sweep: bool, x: f64, y: f64) {
+    if x0 == x and y0 == y { return }
+    var rx = rx_in.abs()
+    var ry = ry_in.abs()
+    if rx == 0.0 or ry == 0.0 {
+        out.push(cmd2("L", x, y))
+        return
+    }
+    let phi = rot * math.PI / 180.0
+    let cos_p = math.cos(phi)
+    let sin_p = math.sin(phi)
+    let dx = (x0 - x) / 2.0
+    let dy = (y0 - y) / 2.0
+    let x1p = cos_p * dx + sin_p * dy
+    let y1p = -sin_p * dx + cos_p * dy
+    let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lambda > 1.0 {
+        rx = rx * lambda.sqrt()
+        ry = ry * lambda.sqrt()
+    }
+    let num_ = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
+    let den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
+    var co = if den == 0.0 { 0.0 } else { (num_ / den).max(0.0).sqrt() }
+    if large == sweep { co = -co }
+    let cxp = co * rx * y1p / ry
+    let cyp = -co * ry * x1p / rx
+    let cx = cos_p * cxp - sin_p * cyp + (x0 + x) / 2.0
+    let cy = sin_p * cxp + cos_p * cyp + (y0 + y) / 2.0
+    let a1 = math.atan2((y1p - cyp) / ry, (x1p - cxp) / rx)
+    var da = math.atan2((-y1p - cyp) / ry, (-x1p - cxp) / rx) - a1
+    if sweep and da < 0.0 { da += 2.0 * math.PI }
+    if not sweep and da > 0.0 { da -= 2.0 * math.PI }
+    let segs = i64.saturate((da.abs() / (math.PI / 2.0)).ceil()).max(1)
+    let step = da / f64.nearest(segs)
+    let k = 4.0 / 3.0 * math.tan(step / 4.0)
+    var a = a1
+    for _ in 0i64..segs {
+        let c1 = math.cos(a)
+        let s1 = math.sin(a)
+        let c2 = math.cos(a + step)
+        let s2 = math.sin(a + step)
+        let e1x = c1 - k * s1
+        let e1y = s1 + k * c1
+        let e2x = c2 + k * s2
+        let e2y = s2 - k * c2
+        out.push(cubic(cos_p * rx * e1x - sin_p * ry * e1y + cx, sin_p * rx * e1x + cos_p * ry * e1y + cy, cos_p * rx * e2x - sin_p * ry * e2y + cx, sin_p * rx * e2x + cos_p * ry * e2y + cy, cos_p * rx * c2 - sin_p * ry * s2 + cx, sin_p * rx * c2 + cos_p * ry * s2 + cy))
+        a += step
+    }
+}
+
+// SVG's path data as absolute M, L, C, Q and Z, or none when it can't be read.
+pub fn path(d: String) -> List<Json>? {
+    var r = Reader { s: d.to_bytes(), i: 0 }
+    var out = List<Json>()
+    var cmd: u8 = 0
+    var x = 0.0
+    var y = 0.0
+    var sx = 0.0
+    var sy = 0.0
+    // The last control point, for S and T.
+    var cx = 0.0
+    var cy = 0.0
+    var last: u8 = 0
+    loop {
+        r.skip()
+        if r.i >= r.s.len() { break }
+        let b = r.s[r.i]
+        if (b >= b'a' and b <= b'z') or (b >= b'A' and b <= b'Z') {
+            cmd = b
+            r.i += 1
+        } else if cmd == 0 {
+            return none
+        } else if cmd == b'M' {
+            cmd = b'L'
+        } else if cmd == b'm' {
+            cmd = b'l'
+        }
+        let rel = cmd >= b'a'
+        let upper = if rel { cmd - 32 } else { cmd }
+        let ox = if rel { x } else { 0.0 }
+        let oy = if rel { y } else { 0.0 }
+        if upper == b'Z' {
+            out.push(Json.Array([Json.Str(String("Z"))]))
+            x = sx
+            y = sy
+            last = upper
+            continue
+        }
+        if upper == b'M' or upper == b'L' or upper == b'T' {
+            let a = r.number() else return none
+            let c = r.number() else return none
+            let nx = ox + a
+            let ny = oy + c
+            if upper == b'M' {
+                out.push(cmd2("M", nx, ny))
+                sx = nx
+                sy = ny
+            } else if upper == b'L' {
+                out.push(cmd2("L", nx, ny))
+            } else {
+                let qx = if last == b'Q' or last == b'T' { 2.0 * x - cx } else { x }
+                let qy = if last == b'Q' or last == b'T' { 2.0 * y - cy } else { y }
+                out.push(Json.Array([Json.Str(String("Q")), p(qx), p(qy), p(nx), p(ny)]))
+                cx = qx
+                cy = qy
+            }
+            x = nx
+            y = ny
+        } else if upper == b'H' {
+            let a = r.number() else return none
+            x = ox + a
+            out.push(cmd2("L", x, y))
+        } else if upper == b'V' {
+            let a = r.number() else return none
+            y = oy + a
+            out.push(cmd2("L", x, y))
+        } else if upper == b'C' or upper == b'S' {
+            var x1 = 0.0
+            var y1 = 0.0
+            if upper == b'C' {
+                x1 = ox + (r.number() ?? f64.NAN)
+                y1 = oy + (r.number() ?? f64.NAN)
+            } else {
+                x1 = if last == b'C' or last == b'S' { 2.0 * x - cx } else { x }
+                y1 = if last == b'C' or last == b'S' { 2.0 * y - cy } else { y }
+            }
+            let x2 = ox + (r.number() ?? f64.NAN)
+            let y2 = oy + (r.number() ?? f64.NAN)
+            let nx = ox + (r.number() ?? f64.NAN)
+            let ny = oy + (r.number() ?? f64.NAN)
+            if x1 != x1 or y1 != y1 or x2 != x2 or y2 != y2 or nx != nx or ny != ny { return none }
+            out.push(cubic(x1, y1, x2, y2, nx, ny))
+            cx = x2
+            cy = y2
+            x = nx
+            y = ny
+        } else if upper == b'Q' {
+            let qx = ox + (r.number() ?? f64.NAN)
+            let qy = oy + (r.number() ?? f64.NAN)
+            let nx = ox + (r.number() ?? f64.NAN)
+            let ny = oy + (r.number() ?? f64.NAN)
+            if qx != qx or qy != qy or nx != nx or ny != ny { return none }
+            out.push(Json.Array([Json.Str(String("Q")), p(qx), p(qy), p(nx), p(ny)]))
+            cx = qx
+            cy = qy
+            x = nx
+            y = ny
+        } else if upper == b'A' {
+            let rx = r.number() else return none
+            let ry = r.number() else return none
+            let rot = r.number() else return none
+            let large = r.flag() else return none
+            let sweep = r.flag() else return none
+            let a = r.number() else return none
+            let c = r.number() else return none
+            arc(mut out, x, y, rx, ry, rot, large == 1.0, sweep == 1.0, ox + a, oy + c)
+            x = ox + a
+            y = oy + c
+        } else {
+            return none
+        }
+        last = upper
+        if out.len() > MOST_OPS * 4 { return none }
+    }
+    return some(out)
+}
+
+fn points(text: String) -> List<f64> {
+    var r = Reader { s: text.to_bytes(), i: 0 }
+    var out = List<f64>()
+    while let n = r.number() {
+        out.push(n)
+    }
+    return out
+}
+
+fn poly(text: String, closed: bool) -> List<Json> {
+    let ps = points(text)
+    var out = List<Json>()
+    var k = 0usize
+    while k + 1 < ps.len() {
+        out.push(cmd2(if k == 0 { "M" } else { "L" }, ps[k], ps[k + 1]))
+        k += 2
+    }
+    if closed and out.len() > 0 { out.push(Json.Array([Json.Str(String("Z"))])) }
+    return out
+}
+
+pub fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> List<Json> {
+    let k = 0.5522847498
+    return [
+        cmd2("M", cx + rx, cy),
+        cubic(cx + rx, cy + ry * k, cx + rx * k, cy + ry, cx, cy + ry),
+        cubic(cx - rx * k, cy + ry, cx - rx, cy + ry * k, cx - rx, cy),
+        cubic(cx - rx, cy - ry * k, cx - rx * k, cy - ry, cx, cy - ry),
+        cubic(cx + rx * k, cy - ry, cx + rx, cy - ry * k, cx + rx, cy),
+        Json.Array([Json.Str(String("Z"))]),
+    ]
+}
+
+pub fn rect(x: f64, y: f64, w: f64, h: f64, r_in: f64) -> List<Json> {
+    let r = r_in.min(w / 2.0).min(h / 2.0).max(0.0)
+    if r == 0.0 { return [cmd2("M", x, y), cmd2("L", x + w, y), cmd2("L", x + w, y + h), cmd2("L", x, y + h), Json.Array([Json.Str(String("Z"))])] }
+    let k = 0.5522847498 * r
+    return [
+        cmd2("M", x + r, y),
+        cmd2("L", x + w - r, y),
+        cubic(x + w - r + k, y, x + w, y + r - k, x + w, y + r),
+        cmd2("L", x + w, y + h - r),
+        cubic(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h),
+        cmd2("L", x + r, y + h),
+        cubic(x + r - k, y + h, x, y + h - r + k, x, y + h - r),
+        cmd2("L", x, y + r),
+        cubic(x, y + r - k, x + r - k, y, x + r, y),
+        Json.Array([Json.Str(String("Z"))]),
+    ]
+}
+
+// --- Icons ---
+
+// Lucide's icon `name` as ops in a 24 by 24 box, stroked in `current`, or none.
+pub fn icon(name: String) -> List<Json>? {
+    let all = String.from_utf8(LUCIDE.to_list()) ?? String()
+    let key = "\n{name}|"
+    var start = 0usize
+    if all.starts_with("{name}|") {
+        start = name.len() + 1
+    } else {
+        let at = all.find(key) else return none
+        start = at + key.len()
+    }
+    let end = start + (all[start..].find("\n") ?? (all.len() - start))
+    var ops = List<Json>()
+    for shape in all[start..end].split(";") {
+        let d = shape_path(shape.copy()) else continue
+        ops.push(Obj.new().s("op", String("path")).j("d", Json.Array(d)).s("stroke", String("current")).i("sw", 2).s("cap", String("round")).s("join", String("round")).done())
+    }
+    return some(ops)
+}
+
+pub fn has_icon(name: String) -> bool {
+    let all = String.from_utf8(LUCIDE.to_list()) ?? String()
+    return all.starts_with("{name}|") or all.contains("\n{name}|")
+}
+
+// One shape of the icon file (scripts/weft_icons.calx) as a path.
+fn shape_path(shape: String) -> List<Json>? {
+    let (kind, rest) = shape.split_once(" ") else return none
+    if kind == "p" { return path(rest) }
+    let ns = points(rest.copy())
+    if kind == "c" and ns.len() >= 3 { return some(ellipse(ns[0], ns[1], ns[2], ns[2])) }
+    if kind == "e" and ns.len() >= 4 { return some(ellipse(ns[0], ns[1], ns[2], ns[3])) }
+    if kind == "r" and ns.len() >= 5 { return some(rect(ns[0], ns[1], ns[2], ns[3], ns[4])) }
+    if kind == "l" and ns.len() >= 4 { return some([cmd2("M", ns[0], ns[1]), cmd2("L", ns[2], ns[3])]) }
+    if kind == "pl" { return some(poly(rest, false)) }
+    if kind == "pg" { return some(poly(rest, true)) }
+    return none
+}
+
+// --- SVG ---
+
+// A paint from an SVG attribute or a class: a colour, `none`, or `url(#id)` for a
+// gradient in the same SVG.
+fn paint(v: String, gradients: LinkedMap<String, Json>) -> Json? {
+    let t = v.trim()
+    if t == "none" { return some(Json.Str(String("transparent"))) }
+    if t.starts_with("url(#") and t.ends_with(")") {
+        let id = t[5..t.len() - 1]
+        if let g = gradients.find(id) { return some(g.copy()) }
+        return none
+    }
+    if let c = css_color(t.copy()) { return some(Json.Str(c)) }
+    if let c = class_color(t) { return some(Json.Str(c)) }
+    return none
+}
+
+fn attr_s(a: Json, k: str) -> String? {
+    let v = a.get(String(k)) else return none
+    if let s = v.as_str() { return some(s) }
+    if let n = v.as_f64() { return some("{num(n)}") }
+    return none
+}
+
+fn attr_n(a: Json, k: str) -> f64? {
+    let s = attr_s(a, k) else return none
+    return css_px(s.trim_suffix("%"))
+}
+
+// SVG's transform attribute as a matrix [a, b, c, d, e, f].
+pub fn transform(text: String) -> List<f64>? {
+    var m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    var t = text.trim().copy()
+    while t.len() > 0 {
+        let open = t.find("(") else return none
+        let close = t.find(")") else return none
+        let name = t[..open].trim()
+        let ns = points(t[open + 1..close])
+        var n = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        if name == "translate" and ns.len() >= 1 {
+            n = [1.0, 0.0, 0.0, 1.0, ns[0], if ns.len() > 1 { ns[1] } else { 0.0 }]
+        } else if name == "scale" and ns.len() >= 1 {
+            n = [ns[0], 0.0, 0.0, if ns.len() > 1 { ns[1] } else { ns[0] }, 0.0, 0.0]
+        } else if name == "rotate" and ns.len() >= 1 {
+            let a = ns[0] * math.PI / 180.0
+            let c = math.cos(a)
+            let s = math.sin(a)
+            if ns.len() >= 3 {
+                let (px, py) = (ns[1], ns[2])
+                n = [c, s, -s, c, px - c * px + s * py, py - s * px - c * py]
+            } else {
+                n = [c, s, -s, c, 0.0, 0.0]
+            }
+        } else if name == "matrix" and ns.len() >= 6 {
+            n = [ns[0], ns[1], ns[2], ns[3], ns[4], ns[5]]
+        } else if name == "skewX" and ns.len() >= 1 {
+            n = [1.0, 0.0, math.tan(ns[0] * math.PI / 180.0), 1.0, 0.0, 0.0]
+        } else if name == "skewY" and ns.len() >= 1 {
+            n = [1.0, math.tan(ns[0] * math.PI / 180.0), 0.0, 1.0, 0.0, 0.0]
+        } else {
+            return none
+        }
+        m = [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]
+        t = t[close + 1..].trim().trim_prefix(",").trim()
+    }
+    return some(m.to_list())
+}
+
+struct Svg {
+    ops: List<Json>
+    problems: List<String>
+    gradients: LinkedMap<String, Json>
+    defs: LinkedMap<String, Json>
+}
+
+fn line_of(el: Json) -> i64 {
+    return (el.pointer(String("/at/0")) ?? Json.Int(0)).as_i64() ?? 0
+}
+
+// What a shape inherits from its groups: fill, stroke and the rest.
+struct Paint {
+    fill: Json
+    stroke: Json
+    sw: f64
+    cap: String
+    join: String
+    dash: Json
+    alpha: f64
+    size: f64
+    anchor: String
+    weight: i64
+}
+
+fn styled(el: Json, inherited: Paint, s: Svg, classes: fn(String) -> Json) -> Paint {
+    let a = el.get(String("a")) ?? Json.Null
+    var out = Paint { fill: inherited.fill.copy(), stroke: inherited.stroke.copy(), sw: inherited.sw, cap: inherited.cap.copy(), join: inherited.join.copy(), dash: inherited.dash.copy(), alpha: inherited.alpha, size: inherited.size, anchor: inherited.anchor.copy(), weight: inherited.weight }
+    if let c = attr_s(a.copy(), "class") {
+        let st = classes(c)
+        if let f = st.get(String("fill")) { out.fill = f }
+        if let f = st.get(String("stroke")) { out.stroke = f }
+        if let f = st.get(String("fg")) {
+            // text-* on an svg part colours its text, and currentColor.
+            if out.fill == Json.Str(String("current")) { out.fill = f }
+        }
+        if let w = (st.get(String("sw")) ?? Json.Null).as_f64() { out.sw = w }
+        if let o = (st.get(String("opacity")) ?? Json.Null).as_f64() { out.alpha = out.alpha * o }
+    }
+    for (k, v) in [("fill", 0), ("stroke", 1)] {
+        let raw = attr_s(a.copy(), k) else continue
+        let pt = paint(raw.copy(), s.gradients.copy()) else continue
+        if v == 0 { out.fill = pt } else { out.stroke = pt }
+    }
+    if let w = attr_n(a.copy(), "stroke-width") { out.sw = w }
+    if let c = attr_s(a.copy(), "stroke-linecap") { out.cap = c }
+    if let j = attr_s(a.copy(), "stroke-linejoin") { out.join = j }
+    if let d = attr_s(a.copy(), "stroke-dasharray") {
+        var list = List<Json>()
+        for n in points(d) {
+            list.push(num(n))
+        }
+        out.dash = Json.Array(list)
+    }
+    if let o = attr_n(a.copy(), "opacity") { out.alpha = out.alpha * o }
+    if let fs = attr_n(a.copy(), "font-size") { out.size = fs }
+    if let ta = attr_s(a.copy(), "text-anchor") { out.anchor = ta }
+    if let fw = attr_s(a, "font-weight") { out.weight = if fw == "bold" { 700 } else { i64.parse(fw) ?? 400 } }
+    return out
+}
+
+fn shape_op(d: own List<Json>, pt: Paint, el: Json) -> Json {
+    var op = Obj.new().s("op", String("path")).j("d", Json.Array(d))
+    if pt.fill != Json.Str(String("transparent")) { op = op.j("fill", pt.fill.copy()) }
+    if pt.stroke != Json.Str(String("transparent")) and pt.stroke != Json.Null {
+        op = op.j("stroke", pt.stroke.copy()).j("sw", num(pt.sw))
+        if pt.cap != "butt" { op = op.s("cap", pt.cap.copy()) }
+        if pt.join != "miter" { op = op.s("join", pt.join.copy()) }
+        if pt.dash != Json.Null { op = op.j("dash", pt.dash.copy()) }
+    }
+    if pt.alpha < 1.0 { op = op.j("alpha", num(pt.alpha)) }
+    let a = el.get(String("a")) ?? Json.Null
+    if attr_s(a, "fill-rule") == some(String("evenodd")) { op = op.b("even", true) }
+    return op.done()
+}
+
+fn text_of(el: Json) -> String {
+    var out = String()
+    let kids = el.get(String("k")) ?? Json.Null
+    var i = 0usize
+    while let k = kids.at(i) {
+        i += 1
+        if let t = (k.get(String("text")) ?? Json.Null).as_str() { out.push_str(t) }
+        if k.get(String("el")) != none { out.push_str(text_of(k)) }
+    }
+    return out.split_whitespace().join(" ")
+}
+
+fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth: usize) {
+    let name = (el.get(String("el")) ?? Json.Null).as_str() ?? String()
+    let a = el.get(String("a")) ?? Json.Null
+    let line = line_of(el.copy())
+    if s.ops.len() > MOST_OPS { return }
+    if depth > 32 { return }
+    let here = styled(el.copy(), pt, s, classes)
+    var pushed = false
+    if let tf = attr_s(a.copy(), "transform") {
+        if let m = transform(tf.copy()) {
+            var list = List<Json>()
+            for v in m {
+                list.push(p(v))
+            }
+            s.ops.push(Obj.new().s("op", String("push")).j("m", Json.Array(list)).done())
+            pushed = true
+        } else {
+            s.problems.push("line {line}: transform=\"{tf}\" can't be read")
+        }
+    }
+    if name == "g" or name == "svg" or name == "a" {
+        let kids = el.get(String("k")) ?? Json.Null
+        var i = 0usize
+        while let k = kids.at(i) {
+            i += 1
+            if k.get(String("el")) != none { svg_node(k, here.copy_paint(), mut s, classes, depth + 1) }
+        }
+    } else if name == "path" {
+        let d = attr_s(a.copy(), "d") ?? String()
+        if let cmds = path(d.copy()) {
+            s.ops.push(shape_op(cmds, here, el))
+        } else {
+            s.problems.push("line {line}: this path's d can't be read")
+        }
+    } else if name == "rect" {
+        let x = attr_n(a.copy(), "x") ?? 0.0
+        let y = attr_n(a.copy(), "y") ?? 0.0
+        let w = attr_n(a.copy(), "width") ?? 0.0
+        let h = attr_n(a.copy(), "height") ?? 0.0
+        let r = attr_n(a.copy(), "rx") ?? (attr_n(a, "ry") ?? 0.0)
+        s.ops.push(shape_op(rect(x, y, w, h, r), here, el))
+    } else if name == "circle" {
+        let r = attr_n(a.copy(), "r") ?? 0.0
+        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a, "cy") ?? 0.0, r, r), here, el))
+    } else if name == "ellipse" {
+        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a.copy(), "cy") ?? 0.0, attr_n(a.copy(), "rx") ?? 0.0, attr_n(a, "ry") ?? 0.0), here, el))
+    } else if name == "line" {
+        var lp = here.copy_paint()
+        lp.fill = Json.Str(String("transparent"))
+        s.ops.push(shape_op([cmd2("M", attr_n(a.copy(), "x1") ?? 0.0, attr_n(a.copy(), "y1") ?? 0.0), cmd2("L", attr_n(a.copy(), "x2") ?? 0.0, attr_n(a, "y2") ?? 0.0)], lp, el))
+    } else if name == "polyline" or name == "polygon" {
+        s.ops.push(shape_op(poly(attr_s(a, "points") ?? String(), name == "polygon"), here, el))
+    } else if name == "text" or name == "tspan" {
+        let words = text_of(el.copy())
+        let x = attr_n(a.copy(), "x") ?? 0.0
+        let y = attr_n(a.copy(), "y") ?? 0.0
+        let base = attr_s(a, "dominant-baseline") ?? String("alphabetic")
+        var op = Obj.new().s("op", String("text")).j("x", p(x)).j("y", p(y)).s("text", words).j("size", num(here.size)).j("fill", if here.fill == Json.Str(String("transparent")) { Json.Str(String("current")) } else { here.fill.copy() })
+        if here.anchor != "start" { op = op.s("anchor", here.anchor.copy()) }
+        if base == "middle" or base == "central" { op = op.s("base", String("middle")) }
+        if base == "hanging" or base == "text-before-edge" { op = op.s("base", String("hanging")) }
+        if here.weight != 400 { op = op.i("weight", here.weight) }
+        if here.alpha < 1.0 { op = op.j("alpha", num(here.alpha)) }
+        s.ops.push(op.done())
+    } else if name == "use" {
+        let href = attr_s(a.copy(), "href") ?? (attr_s(a, "xlink:href") ?? String())
+        var target = Json.Null
+        if let t = s.defs.find(href.trim_prefix("#")) { target = t.copy() }
+        if target != Json.Null { svg_node(target, here.copy_paint(), mut s, classes, depth + 1) }
+    } else if name == "defs" or name == "title" or name == "desc" or name == "linearGradient" or name == "radialGradient" or name == "marker" or name == "clipPath" or name == "mask" or name == "stop" {
+        // Read before drawing; nothing to draw here.
+    } else {
+        s.problems.push("line {line}: <{name}> isn't drawn in an svg. Use path, rect, circle, ellipse, line, polyline, polygon, text and g")
+    }
+    if pushed { s.ops.push(Obj.new().s("op", String("pop")).done()) }
+}
+
+impl Paint {
+    fn copy_paint(self) -> Paint {
+        return Paint { fill: self.fill.copy(), stroke: self.stroke.copy(), sw: self.sw, cap: self.cap.copy(), join: self.join.copy(), dash: self.dash.copy(), alpha: self.alpha, size: self.size, anchor: self.anchor.copy(), weight: self.weight }
+    }
+}
+
+// Gradients and other definitions, by id, from anywhere in the SVG.
+fn gather(el: Json, s: mut Svg) {
+    let name = (el.get(String("el")) ?? Json.Null).as_str() ?? String()
+    let a = el.get(String("a")) ?? Json.Null
+    if let id = attr_s(a.copy(), "id") {
+        if name == "linearGradient" or name == "radialGradient" {
+            var stops = List<Json>()
+            let kids = el.get(String("k")) ?? Json.Null
+            var i = 0usize
+            while let k = kids.at(i) {
+                i += 1
+                if (k.get(String("el")) ?? Json.Null).as_str() != some(String("stop")) { continue }
+                let ka = k.get(String("a")) ?? Json.Null
+                let off_text = attr_s(ka.copy(), "offset") ?? String("0")
+                let off = if off_text.ends_with("%") { (f64.parse(off_text.trim_suffix("%")) ?? 0.0) / 100.0 } else { f64.parse(off_text) ?? 0.0 }
+                let color = css_color(attr_s(ka.copy(), "stop-color") ?? String("black")) ?? String("#000000")
+                stops.push(Json.Array([num(off), Json.Str(color)]))
+            }
+            var g = Obj.new()
+            if name == "linearGradient" {
+                // In the shape's box (objectBoundingBox) unless it says otherwise; drawn here
+                // in the drawing's space, which the apps map from 0..1 of its viewBox.
+                g = g.j("linear", Json.Array([num(attr_n(a.copy(), "x1") ?? 0.0), num(attr_n(a.copy(), "y1") ?? 0.0), num(attr_n(a.copy(), "x2") ?? 1.0), num(attr_n(a.copy(), "y2") ?? 0.0)]))
+                if attr_s(a.copy(), "gradientUnits") != some(String("userSpaceOnUse")) { g = g.b("box", true) }
+            } else {
+                g = g.j("radial", Json.Array([num(attr_n(a.copy(), "cx") ?? 0.5), num(attr_n(a.copy(), "cy") ?? 0.5), num(attr_n(a.copy(), "r") ?? 0.5)]))
+                if attr_s(a.copy(), "gradientUnits") != some(String("userSpaceOnUse")) { g = g.b("box", true) }
+            }
+            s.gradients.insert(id.copy(), g.j("stops", Json.Array(stops)).done())
+        } else {
+            s.defs.insert(id, el.copy())
+        }
+    }
+    let kids = el.get(String("k")) ?? Json.Null
+    var i = 0usize
+    while let k = kids.at(i) {
+        i += 1
+        if k.get(String("el")) != none { gather(k, mut s) }
+    }
+}
+
+// An `svg` element as a draw node's `vb` and `ops`. `classes` resolves a class
+// attribute into a style, for `fill-accent` and the like.
+pub fn svg(el: Json, classes: fn(String) -> Json) -> (Json, Drawn) {
+    let a = el.get(String("a")) ?? Json.Null
+    var vb = Json.Null
+    if let v = attr_s(a.copy(), "viewBox") {
+        let ns = points(v)
+        if ns.len() == 4 { vb = Json.Array([num(ns[0]), num(ns[1]), num(ns[2]), num(ns[3])]) }
+    }
+    if vb == Json.Null {
+        let w = attr_n(a.copy(), "width") ?? 24.0
+        let h = attr_n(a, "height") ?? 24.0
+        vb = Json.Array([Json.Int(0), Json.Int(0), num(w), num(h)])
+    }
+    var s = Svg { ops: List<Json>(), problems: List<String>(), gradients: LinkedMap<String, Json>(), defs: LinkedMap<String, Json>() }
+    gather(el.copy(), mut s)
+    // What isn't filled otherwise is filled with the text's colour, not SVG's black, so it
+    // follows the theme.
+    let start = Paint { fill: Json.Str(String("current")), stroke: Json.Str(String("transparent")), sw: 1.0, cap: String("butt"), join: String("miter"), dash: Json.Null, alpha: 1.0, size: 16.0, anchor: String("start"), weight: 400 }
+    // An svg's own fill and stroke start what's in it.
+    svg_node(el, start, mut s, classes, 0)
+    if s.ops.len() > MOST_OPS { s.problems.push("this drawing has more than {MOST_OPS} shapes") }
+    return (vb, Drawn { ops: s.ops, problems: s.problems })
+}
+
+// --- Canvas ---
+
+fn canvas_paint(v: Json) -> Json? {
+    if let s = v.as_str() {
+        if let c = css_color(s.copy()) { return some(Json.Str(c)) }
+        if let c = class_color(s) { return some(Json.Str(c)) }
+        return none
+    }
+    if v.get(String("linear")) != none or v.get(String("radial")) != none {
+        var stops = List<Json>()
+        let given = v.get(String("stops")) ?? Json.Null
+        var i = 0usize
+        while let st = given.at(i) {
+            i += 1
+            let at = (st.at(0) ?? Json.Null).as_f64() ?? 0.0
+            let c = canvas_paint(st.at(1) ?? Json.Null) ?? Json.Str(String("transparent"))
+            stops.push(Json.Array([num(at), c]))
+        }
+        let key = if v.get(String("linear")) != none { "linear" } else { "radial" }
+        return some(Obj.new().j(key, v.get(String(key)) ?? Json.Null).j("stops", Json.Array(stops)).done())
+    }
+    return none
+}
+
+fn n_at(c: Json, k: str) -> f64 {
+    return (c.get(String(k)) ?? Json.Null).as_f64() ?? 0.0
+}
+
+// A canvas's commands (docs/weft-spec.md, "Canvas") as ops.
+pub fn canvas(commands: Json) -> Drawn {
+    var ops = List<Json>()
+    var problems = List<String>()
+    var i = 0usize
+    while let c = commands.at(i) {
+        i += 1
+        if ops.len() >= MOST_OPS {
+            problems.push("this canvas has more than {MOST_OPS} commands")
+            break
+        }
+        let op = str_at(c.copy(), "op") ?? String()
+        var d = List<Json>()
+        if op == "rect" {
+            d = rect(n_at(c.copy(), "x"), n_at(c.copy(), "y"), n_at(c.copy(), "w"), n_at(c.copy(), "h"), n_at(c.copy(), "r"))
+        } else if op == "circle" {
+            d = ellipse(n_at(c.copy(), "cx"), n_at(c.copy(), "cy"), n_at(c.copy(), "r"), n_at(c.copy(), "r"))
+        } else if op == "ellipse" {
+            d = ellipse(n_at(c.copy(), "cx"), n_at(c.copy(), "cy"), n_at(c.copy(), "rx"), n_at(c.copy(), "ry"))
+        } else if op == "line" {
+            d = [cmd2("M", n_at(c.copy(), "x1"), n_at(c.copy(), "y1")), cmd2("L", n_at(c.copy(), "x2"), n_at(c.copy(), "y2"))]
+        } else if op == "path" {
+            d = path(str_at(c.copy(), "d") ?? String()) ?? List<Json>()
+            if d.len() == 0 { problems.push("command {i}: its d can't be read") }
+        } else if op == "poly" {
+            var pts = String()
+            if let s = str_at(c.copy(), "points") {
+                pts = s
+            } else {
+                let given = c.get(String("points")) ?? Json.Null
+                var k = 0usize
+                while let v = given.at(k) {
+                    k += 1
+                    pts.push_str("{v} ")
+                }
+            }
+            d = poly(pts, c.get(String("closed")) != some(Json.Bool(false)))
+        } else if op == "text" {
+            var t = Obj.new().s("op", String("text")).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).s("text", str_at(c.copy(), "text") ?? String()).j("size", num(if n_at(c.copy(), "size") > 0.0 { n_at(c.copy(), "size") } else { 12.0 })).j("fill", canvas_paint(c.get(String("fill")) ?? Json.Str(String("ink"))) ?? Json.Str(String("@ink")))
+            if let a = str_at(c.copy(), "anchor") { t = t.s("anchor", a) }
+            if let b = str_at(c.copy(), "base") { t = t.s("base", b) }
+            if let w = (c.get(String("weight")) ?? Json.Null).as_i64() { t = t.i("weight", w) }
+            ops.push(t.done())
+            continue
+        } else if op == "image" {
+            let file = (str_at(c.copy(), "file") ?? String()).trim_prefix("loom:file/")
+            ops.push(Obj.new().s("op", String("image")).s("file", file).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(n_at(c.copy(), "w"))).j("h", p(n_at(c.copy(), "h"))).done())
+            continue
+        } else if op == "save" or op == "translate" or op == "rotate" or op == "scale" or op == "alpha" or op == "clip" {
+            var m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+            if op == "translate" { m = [1.0, 0.0, 0.0, 1.0, n_at(c.copy(), "x"), n_at(c.copy(), "y")] }
+            if op == "rotate" {
+                let a = n_at(c.copy(), "deg") * math.PI / 180.0
+                m = [math.cos(a), math.sin(a), -math.sin(a), math.cos(a), 0.0, 0.0]
+            }
+            if op == "scale" { m = [if n_at(c.copy(), "x") == 0.0 { 1.0 } else { n_at(c.copy(), "x") }, 0.0, 0.0, if n_at(c.copy(), "y") == 0.0 { 1.0 } else { n_at(c.copy(), "y") }, 0.0, 0.0] }
+            var list = List<Json>()
+            for v in m {
+                list.push(p(v))
+            }
+            var push = Obj.new().s("op", String("push")).j("m", Json.Array(list))
+            if op == "alpha" { push = push.j("alpha", num(n_at(c.copy(), "value"))) }
+            if op == "clip" { push = push.j("clip", Json.Array(path(str_at(c.copy(), "d") ?? String()) ?? List<Json>())) }
+            ops.push(push.done())
+            continue
+        } else if op == "restore" {
+            ops.push(Obj.new().s("op", String("pop")).done())
+            continue
+        } else {
+            problems.push("command {i}: \"{op}\" isn't one. They're rect, circle, ellipse, line, path, poly, text, image, save, restore, translate, rotate, scale, alpha and clip")
+            continue
+        }
+        var out = Obj.new().s("op", String("path")).j("d", Json.Array(d))
+        if let f = c.get(String("fill")) {
+            if let pt = canvas_paint(f) { out = out.j("fill", pt) } else { problems.push("command {i}: its fill isn't a colour") }
+        }
+        if let s = c.get(String("stroke")) {
+            if let pt = canvas_paint(s) { out = out.j("stroke", pt).j("sw", num(if n_at(c.copy(), "width") > 0.0 { n_at(c.copy(), "width") } else { 1.0 })) } else { problems.push("command {i}: its stroke isn't a colour") }
+            if let cap = str_at(c.copy(), "cap") { out = out.s("cap", cap) }
+            if let join = str_at(c.copy(), "join") { out = out.s("join", join) }
+            if let dash = c.get(String("dash")) { out = out.j("dash", dash) }
+        }
+        if c.get(String("fill")) == none and c.get(String("stroke")) == none { out = out.s("fill", String("current")) }
+        if let a = (c.get(String("alpha")) ?? Json.Null).as_f64() { out = out.j("alpha", num(a)) }
+        ops.push(out.done())
+    }
+    return Drawn { ops, problems }
+}
+
+@test
+fn reads_paths() {
+    let d = path(String("M3 13h6m2 3 4.5-9 4.5 9z")) ?? List<Json>()
+    let text = "{Json.Array(d)}"
+    assert(text == "[[\"M\",3,13],[\"L\",9,13],[\"M\",11,16],[\"L\",15.5,7],[\"L\",20,16],[\"Z\"]]", text)
+    let a = path(String("M0 0 A10 10 0 0 1 20 0")) ?? List<Json>()
+    assert(a.len() == 3, "{Json.Array(a.copy())}")
+    assert(path(String("M0 0 L x")) == none)
+}
+
+@test
+fn draws_icons() {
+    let check = icon(String("check")) ?? List<Json>()
+    assert(check.len() == 1)
+    assert(has_icon(String("trending-up")))
+    assert(not has_icon(String("not-an-icon")))
+}

@@ -8,6 +8,7 @@ module shared.tools
 import std.json.{Json}
 import shared.obj.{Obj, at, merge, str_at}
 import shared.page_guide.{GUIDE}
+import shared.weft.guide as weft_guide
 
 // A page's `style`, as html_render and html_preview take it.
 const STYLE: str = "loom (the default): loom's look, as the guide in html_render says; none: only loom's colour variables, for a page with a design of its own."
@@ -132,6 +133,22 @@ pub fn all() -> List<Json> {
         tool("list_commands", "Lists loom's commands, which run_command runs: each one's name, its args, what it does, and whether it runs at once or asks your person first.", object(Obj.new(), List<str>())),
         tool("run_command", "Runs one of loom's commands, as your person's app does, with their rights: almost anything the app can do, such as conversations, agents, routines, tasks, skills, plugins, MCP servers, agent programs, people, invites and devices. list_commands gives their names and args. Reading and everyday changes run at once. What deletes, removes, installs, reaches outside, gives an agent more, or moves the instance asks your person first, every time; their password, their account and their secrets' values stay theirs.", object(Obj.new().j("name", text_arg("The command, such as conversation.create.")).j("args", Obj.new().s("type", String("object")).s("description", String("Its args, by name, as list_commands gives them.")).done()), ["name"])),
         tool("move_instance", "Moves this whole instance to a new place: a server or a computer where loom receive is running, which printed a move code. Everything goes, and your person's apps follow. Your person is asked first, and only the instance's owner can move it.", object(Obj.new().j("to", text_arg("The new place's address, starting with https:// or http://.")).j("code", text_arg("The move code loom receive printed there, starting loom-move-.")), ["to", "code"])),
+    ]
+}
+
+// Weft's tools (PLAN.md, "Weft"), offered beside the rest while Weft is on
+// (server/views.calx): show_view puts a view in the reply, update_view changes
+// one, in this reply or an earlier one. In Code Mode they're direct, as
+// show_card is.
+pub const WEFT_TOOLS: str = "show_view update_view"
+
+pub fn weft_tools() -> List<Json> {
+    let data = Obj.new().s("type", String("object")).s("description", String("Rows for the view's <data name=\"…\"> and charts' data=\"…\", by name: \{\"sales\": [\{\"day\": \"2026-11-30\", \"total\": 412\}, …]\}.")).done()
+    let state = Obj.new().s("type", String("object")).s("description", String("A view with logic: what its state starts as, by name.")).done()
+    let source = text_arg("The view, in Weft: one <view> and what's in it.")
+    return [
+        tool("show_view", weft_guide.GUIDE, object(Obj.new().j("source", source.copy()).j("place", text_arg(PLACE)).j("fit", text_arg(FIT)).j("data", data.copy()).j("state", state.copy()), ["source"])),
+        tool("update_view", "Changes a view you showed, in this reply or an earlier one in this chat, by its id: a whole new source, new data, or a new state. What you leave out stays as it was. It changes where it is, and your person sees it change.", object(Obj.new().j("id", text_arg("The view's id: the id=\"…\" on its <view>, or the one show_view gave.")).j("source", source).j("data", data).j("state", state), ["id"])),
     ]
 }
 

@@ -1,0 +1,9 @@
+<view title="0.5.9 release">
+  <Timeline items={[
+    {"time": "09:10", "title": "Branch cut", "state": "done"},
+    {"time": "11:42", "title": "CI green on all three", "text": "Windows took 14 min", "state": "done"},
+    {"time": "13:05", "title": "Signed and notarised", "state": "done"},
+    {"time": "now", "title": "Waiting for Elliot to tag", "state": "going"},
+    {"time": "later", "title": "Site and changelog", "state": "waiting"}
+  ]} />
+</view>

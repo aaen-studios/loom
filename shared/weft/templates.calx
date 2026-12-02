@@ -1,0 +1,67 @@
+module shared.weft.templates
+
+// loom's templates (docs/weft-spec.md, "Templates"): plain components in Weft,
+// which every view can use by name. An agent reads one with weft_guide.
+pub const SOURCE: str = #"
+<component name="Stat" props="label value? delta? tone=neutral trend? icon? note?">
+  <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
+    <row class="gap-1.5 text-sm text-ink-3">
+      <icon if="icon" name="{icon}" size="14" />
+      <text class="truncate">{label}</text>
+    </row>
+    <row class="items-end justify-between gap-3">
+      <text class="text-2xl font-semibold tabular-nums leading-tight">{value}</text>
+      <chart if="trend" type="sparkline" class="w-20 h-8 shrink-0" data={trend} colors="{tone == 'neutral' ? 'accent' : tone}" />
+    </row>
+    <text if="delta" class="text-sm font-medium {tone == 'neutral' ? 'text-ink-2' : 'text-' + tone}">{delta}</text>
+    <text if="note" class="text-xs text-ink-3">{note}</text>
+  </col>
+</component>
+
+<component name="Timeline" props="items">
+  <col>
+    <row each="items" class="gap-3 items-stretch">
+      <col class="items-center w-3 shrink-0">
+        <box class="size-2.5 rounded-full mt-1.5 shrink-0 {item.state == 'done' ? 'bg-ok' : item.state == 'going' ? 'bg-accent animate-pulse' : item.state == 'failed' ? 'bg-bad' : 'border border-line-strong'}" />
+        <box if="!item.last" class="w-px flex-1 bg-line mt-1" />
+      </col>
+      <col class="{item.last ? '' : 'pb-4'} gap-0.5 min-w-0 flex-1">
+        <text if="item.time" class="text-xs text-ink-3 tabular-nums">{item.time}</text>
+        <text class="font-medium {item.state == 'waiting' ? 'text-ink-3' : ''}">{item.title}</text>
+        <text if="item.text" class="text-sm text-ink-2">{item.text}</text>
+      </col>
+    </row>
+  </col>
+</component>
+
+<component name="Steps" props="items">
+  <col class="gap-0.5">
+    <row each="items" class="gap-3 py-1.5 items-center">
+      <box class="size-5 rounded-full shrink-0 flex items-center justify-center {item.state == 'done' ? 'bg-ok/15 text-ok' : item.state == 'going' ? 'bg-accent/15 text-accent' : item.state == 'failed' ? 'bg-bad/15 text-bad' : 'border border-line-strong text-ink-3'}">
+        <icon if="item.state == 'done'" name="check" size="12" />
+        <icon if="item.state == 'going'" name="loader-circle" size="12" class="animate-spin" />
+        <icon if="item.state == 'failed'" name="x" size="12" />
+      </box>
+      <text class="flex-1 min-w-0 {item.state == 'waiting' ? 'text-ink-3' : ''}">{item.title}</text>
+      <text if="item.meta" class="text-sm text-ink-3 tabular-nums">{item.meta}</text>
+    </row>
+  </col>
+</component>
+
+<component name="Stats" props="items">
+  <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+    <Stat each="items" label="{item.label}" value="{item.value}" delta="{item.delta}" tone="{item.tone}" trend={item.trend} icon="{item.icon}" />
+  </grid>
+</component>
+
+<component name="Compare" props="options rows best?">
+  <table class="w-full text-sm">
+    <thead>
+      <tr><th></th><th each="options">{item}</th></tr>
+    </thead>
+    <tbody>
+      <tr each="rows"><th>{item.label}</th><td each="item.values">{item}</td></tr>
+    </tbody>
+  </table>
+</component>
+"#

@@ -1,0 +1,62 @@
+module scripts.weft_icons
+
+// Weft's icons (docs/weft-spec.md, "Media and small pieces"): Lucide's, kept in
+// shared/weft/lucide.txt as one line an icon, `name|shape;shape;…`, each shape
+// its SVG element's letter and its attributes in order: `p d`, `c cx cy r`,
+// `e cx cy rx ry`, `r x y w h rx`, `l x1 y1 x2 y2`, `pl points`, `pg points`.
+// The instance draws them (shared/weft/icons.calx).
+//
+//     calx scripts/weft_icons.calx icon-nodes.json
+//
+// icon-nodes.json is lucide-static's, from https://unpkg.com/lucide-static@VERSION/icon-nodes.json.
+import std.env.{args}
+import std.fs
+import std.json.{Json}
+import std.json
+
+fn attr(a: Json, k: str) -> String {
+    let v = a.get(String(k)) else return String("0")
+    if let s = v.as_str() { return s }
+    return "{v}"
+}
+
+fn main() ! Error {
+    let given = args()
+    if given.len() != 1 {
+        println("calx scripts/weft_icons.calx icon-nodes.json")
+        return
+    }
+    let text = try fs.read_text(given[0]) ?? String()
+    let all = try json.parse(text)
+    var out = String()
+    var n = 0
+    for name in all.keys() {
+        let shapes = all.get(name.copy()) ?? Json.Null
+        var parts = List<String>()
+        var i = 0usize
+        while let s = shapes.at(i) {
+            i += 1
+            let tag = (s.at(0) ?? Json.Null).as_str() ?? String()
+            let a = s.at(1) ?? Json.Null
+            if tag == "path" {
+                parts.push("p {attr(a, "d")}")
+            } else if tag == "circle" {
+                parts.push("c {attr(a, "cx")} {attr(a, "cy")} {attr(a, "r")}")
+            } else if tag == "ellipse" {
+                parts.push("e {attr(a, "cx")} {attr(a, "cy")} {attr(a, "rx")} {attr(a, "ry")}")
+            } else if tag == "rect" {
+                parts.push("r {attr(a, "x")} {attr(a, "y")} {attr(a, "width")} {attr(a, "height")} {attr(a, "rx")}")
+            } else if tag == "line" {
+                parts.push("l {attr(a, "x1")} {attr(a, "y1")} {attr(a, "x2")} {attr(a, "y2")}")
+            } else if tag == "polyline" {
+                parts.push("pl {attr(a, "points")}")
+            } else if tag == "polygon" {
+                parts.push("pg {attr(a, "points")}")
+            }
+        }
+        out.push_str("{name}|{parts.join(";")}\n")
+        n += 1
+    }
+    try fs.write_text("shared/weft/lucide.txt", out)
+    println("{n} icons, {out.len()} bytes")
+}

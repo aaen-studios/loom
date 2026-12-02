@@ -1,0 +1,1762 @@
+//! A view drawn natively, in GPUI: each node of its tree as the element it is, its
+//! style as GPUI's, its drawings and charts painted (`paint`). What a person does in
+//! it, a press, a form sent, goes to the app as an `Act`; which tab shows, what's
+//! open and what's typed stay in the view's own `Ui` on screen.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{json, Value};
+
+use super::paint::F as _;
+use super::{
+    paint, reply_lines, Color, Form, Kind, Len, Node, Paint, Press, Run, Style, Track, View, Width,
+};
+use crate::app::Palette;
+
+/// loom's colours and the agent's, for a view's tokens.
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub p: Palette,
+    pub tint: Hsla,
+}
+
+/// The chart colours, in order: `chart-1` is periwinkle.
+const CHART: [&str; 8] = [
+    "periwinkle",
+    "mint",
+    "apricot",
+    "pink",
+    "sky",
+    "gold",
+    "lavender",
+    "coral",
+];
+
+impl Theme {
+    fn token(&self, name: &str) -> Hsla {
+        let p = &self.p;
+        match name {
+            "bg" => p.bg,
+            "side" => p.side,
+            "raised" => p.raised,
+            "raised-2" => p.raised_2,
+            "hover" => p.hover,
+            "active" => p.active,
+            "line" => p.line,
+            "line-strong" => p.line_strong,
+            "ink" => p.ink,
+            "ink-2" => p.ink_2,
+            "ink-3" => p.ink_3,
+            "button" => p.button,
+            "button-ink" => p.button_ink,
+            "bubble" => p.bubble,
+            "ok" => p.ok,
+            "bad" => p.bad,
+            "warn" => p.warn,
+            "accent" => self.tint,
+            _ => match name
+                .strip_prefix("chart-")
+                .and_then(|k| k.parse::<usize>().ok())
+            {
+                Some(k) => crate::thread::color(CHART[(k.clamp(1, 8)) - 1], p.dark),
+                None => crate::thread::color(name, p.dark),
+            },
+        }
+    }
+
+    /// A colour as it shows, with `current` for the text's.
+    pub fn color(&self, c: &Color, current: Hsla) -> Hsla {
+        match c {
+            Color::Token(name, a) => {
+                let mut h = self.token(name);
+                h.a *= a;
+                h
+            }
+            Color::Rgba(n) => rgba(*n).into(),
+            Color::Transparent => transparent_black(),
+            Color::Current => current,
+        }
+    }
+
+    fn paint(&self, p: &Paint, current: Hsla) -> Background {
+        let stop = |s: &(f32, Color)| linear_color_stop(self.color(&s.1, current), s.0);
+        match p {
+            Paint::Color(c) => self.color(c, current).into(),
+            Paint::Linear(angle, stops) => match (stops.first(), stops.last()) {
+                (Some(a), Some(b)) => linear_gradient(angle.rem_euclid(360.0), stop(a), stop(b)),
+                _ => transparent_black().into(),
+            },
+            Paint::Radial(_, stops) => match stops.first() {
+                Some(s) => self.color(&s.1, current).into(),
+                None => transparent_black().into(),
+            },
+        }
+    }
+}
+
+/// What a press in a view asks the app to do: one of the view's actions with its
+/// value, such as `reply` with the words to send.
+pub struct Act {
+    pub action: String,
+    pub value: Value,
+}
+
+pub type OnAct = Rc<dyn Fn(Act, &mut Window, &mut App)>;
+
+/// A view's state on the screen: which tab shows, what's open, what's picked and
+/// typed, and which tip of a chart is under the pointer.
+#[derive(Default)]
+pub struct Ui {
+    picked: HashMap<String, usize>,
+    open: HashMap<String, bool>,
+    values: HashMap<String, Value>,
+    inputs: HashMap<String, Entity<InputState>>,
+    texts: HashMap<String, Entity<TextViewState>>,
+    hover: HashMap<String, usize>,
+    menus: HashSet<String>,
+    plots: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
+}
+
+/// One view in the chat.
+#[derive(IntoElement)]
+pub struct WeftView {
+    view: Arc<View>,
+    key: SharedString,
+    theme: Theme,
+    room: f32,
+    scale: f32,
+    files: HashMap<String, String>,
+    on_act: OnAct,
+}
+
+impl WeftView {
+    /// The view `view` in the message part `key`, in a column `room` wide, with the
+    /// person's text scale, its pictures from `files` (by SHA-256, as the app keeps
+    /// them), and `on_act` for what's pressed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        view: Arc<View>,
+        key: impl Into<SharedString>,
+        p: Palette,
+        tint: Hsla,
+        room: f32,
+        scale: f32,
+        files: &HashMap<String, String>,
+        on_act: OnAct,
+    ) -> WeftView {
+        let mut wanted = Vec::new();
+        pictures(&view.tree, &mut wanted);
+        let files = wanted
+            .into_iter()
+            .filter_map(|f| files.get(&f).map(|p| (f, p.clone())))
+            .collect();
+        WeftView {
+            view,
+            key: key.into(),
+            theme: Theme { p, tint },
+            room,
+            scale,
+            files,
+            on_act,
+        }
+    }
+}
+
+/// The files a view's pictures show.
+fn pictures(n: &Node, out: &mut Vec<String>) {
+    if let Kind::Img { file, .. } = &n.kind {
+        if !file.is_empty() {
+            out.push(file.clone());
+        }
+    }
+    if let Kind::Table { rows, .. } = &n.kind {
+        for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            pictures(c, out);
+        }
+    }
+    for c in &n.c {
+        pictures(c, out);
+    }
+}
+
+/// What the nodes inside one take from it: the text's colour and size, the form
+/// they're in and the group whose hover they follow.
+#[derive(Clone)]
+struct Ctx {
+    fg: Hsla,
+    /// Whether the box it's in lays it out in a column, where a fit width doesn't stretch.
+    column: bool,
+    size: f32,
+    form: Option<Arc<Form>>,
+    group: Option<SharedString>,
+}
+
+/// How a node looks now: its style, what waits on the pointer, and what it and the
+/// nodes inside it take.
+struct Look {
+    base: Style,
+    states: Vec<(&'static str, Style)>,
+    outer: Ctx,
+    inner: Ctx,
+}
+
+/// What drawing one view needs.
+struct Draw {
+    t: Theme,
+    width: f32,
+    scale: f32,
+    key: SharedString,
+    ui: Entity<Ui>,
+    files: HashMap<String, String>,
+    on_act: OnAct,
+}
+
+impl RenderOnce for WeftView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ui = window.use_keyed_state(
+            ElementId::Name(format!("weft-{}-{}", self.key, self.view.id).into()),
+            cx,
+            |_, _| Ui::default(),
+        );
+        let width = match self.view.width {
+            Width::Px(n) => n.min(self.room),
+            _ => self.room,
+        };
+        let d = Draw {
+            t: self.theme,
+            width,
+            scale: self.scale,
+            key: self.key.clone(),
+            ui,
+            files: self.files,
+            on_act: self.on_act,
+        };
+        let ctx = Ctx {
+            fg: self.theme.p.ink,
+            column: true,
+            size: 14.0 * self.scale,
+            form: None,
+            group: None,
+        };
+        let root = d.node(&self.view.tree, &ctx, window, cx);
+        div()
+            .id(ElementId::Name(format!("weft-{}", self.key).into()))
+            .min_w_0()
+            .map(|e| match self.view.width {
+                Width::Fill => e.w_full(),
+                Width::Fit => e.max_w_full(),
+                Width::Px(n) => e.w(px(n)).max_w_full(),
+            })
+            .text_color(self.theme.p.ink)
+            .text_size(px(14.0 * self.scale))
+            .child(root)
+    }
+}
+
+fn length(l: Len, scale: f32) -> Length {
+    match l {
+        Len::Px(v) => px(v * scale).into(),
+        Len::Pct(f) => relative(f).into(),
+        Len::Full => relative(1.0).into(),
+        Len::Fit | Len::Auto => Length::Auto,
+    }
+}
+
+/// `s` on a GPUI style, as far as GPUI draws it: the whole of it for a node, or a
+/// variant's over it for hover and press.
+fn refine(t: Theme, r: &mut StyleRefinement, s: &Style, fg: Hsla, scale: f32) {
+    let k = |v: f32| px(v * scale);
+    if let Some(d) = &s.display {
+        r.display = Some(match d.as_str() {
+            "grid" => Display::Grid,
+            "none" => Display::None,
+            _ => Display::Flex,
+        });
+    }
+    if let Some(d) = &s.dir {
+        r.flex_direction = Some(match d.as_str() {
+            "row" => FlexDirection::Row,
+            "row-rev" => FlexDirection::RowReverse,
+            "col-rev" => FlexDirection::ColumnReverse,
+            _ => FlexDirection::Column,
+        });
+    }
+    if let Some(w) = s.wrap {
+        r.flex_wrap = Some(if w { FlexWrap::Wrap } else { FlexWrap::NoWrap });
+    }
+    if let Some([row, col]) = s.gap {
+        r.gap.height = Some(k(row).into());
+        r.gap.width = Some(k(col).into());
+    }
+    let items = |a: &str| match a {
+        "start" => AlignItems::FlexStart,
+        "center" => AlignItems::Center,
+        "end" => AlignItems::FlexEnd,
+        "baseline" => AlignItems::Baseline,
+        _ => AlignItems::Stretch,
+    };
+    if let Some(a) = &s.align {
+        r.align_items = Some(items(a));
+    }
+    if let Some(a) = &s.self_align {
+        r.align_self = Some(match a.as_str() {
+            "start" => AlignSelf::FlexStart,
+            "center" => AlignSelf::Center,
+            "end" => AlignSelf::FlexEnd,
+            "baseline" => AlignSelf::Baseline,
+            _ => AlignSelf::Stretch,
+        });
+    }
+    let justify = |j: &str| match j {
+        "center" => JustifyContent::Center,
+        "end" => JustifyContent::FlexEnd,
+        "between" => JustifyContent::SpaceBetween,
+        "around" => JustifyContent::SpaceAround,
+        "evenly" => JustifyContent::SpaceEvenly,
+        _ => JustifyContent::FlexStart,
+    };
+    if let Some(j) = &s.justify {
+        r.justify_content = Some(justify(j));
+    }
+    if let Some(c) = &s.content {
+        r.align_content = Some(match c.as_str() {
+            "center" => AlignContent::Center,
+            "end" => AlignContent::FlexEnd,
+            "between" => AlignContent::SpaceBetween,
+            "around" => AlignContent::SpaceAround,
+            "evenly" => AlignContent::SpaceEvenly,
+            "stretch" => AlignContent::Stretch,
+            _ => AlignContent::FlexStart,
+        });
+    }
+    if let Some(g) = s.grow {
+        r.flex_grow = Some(g);
+    }
+    if let Some(g) = s.shrink {
+        r.flex_shrink = Some(g);
+    }
+    if let Some(b) = s.basis {
+        r.flex_basis = Some(length(b, scale));
+    }
+    let place = |p: [i32; 2]| {
+        let start = if p[0] > 0 {
+            GridPlacement::Line(p[0] as i16)
+        } else {
+            GridPlacement::Auto
+        };
+        let end = if p[1] < 0 {
+            GridPlacement::Line(-1)
+        } else {
+            GridPlacement::Span(p[1].max(1) as u16)
+        };
+        start..end
+    };
+    if s.col.is_some() || s.row.is_some() {
+        r.grid_location = Some(GridLocation {
+            row: s
+                .row
+                .map(place)
+                .unwrap_or(GridPlacement::Auto..GridPlacement::Auto),
+            column: s
+                .col
+                .map(place)
+                .unwrap_or(GridPlacement::Auto..GridPlacement::Auto),
+        });
+    }
+    if let Some(a) = s.abs {
+        r.position = Some(if a {
+            Position::Absolute
+        } else {
+            Position::Relative
+        });
+    }
+    if let Some(i) = s.inset {
+        let side = |l: Option<Len>| l.map(|l| length(l, scale));
+        r.inset.top = side(i[0]);
+        r.inset.right = side(i[1]);
+        r.inset.bottom = side(i[2]);
+        r.inset.left = side(i[3]);
+    }
+    if let Some(l) = s.w {
+        r.size.width = Some(length(l, scale));
+    }
+    if let Some(l) = s.h {
+        r.size.height = Some(length(l, scale));
+    }
+    if let Some(l) = s.minw {
+        r.min_size.width = Some(length(l, scale));
+    }
+    if let Some(l) = s.minh {
+        r.min_size.height = Some(length(l, scale));
+    }
+    if let Some(l) = s.maxw {
+        r.max_size.width = Some(length(l, scale));
+    }
+    if let Some(l) = s.maxh {
+        r.max_size.height = Some(length(l, scale));
+    }
+    if let Some(a) = s.aspect {
+        r.aspect_ratio = Some(a);
+    }
+    if let Some(p) = s.p {
+        r.padding.top = Some(k(p[0]).into());
+        r.padding.right = Some(k(p[1]).into());
+        r.padding.bottom = Some(k(p[2]).into());
+        r.padding.left = Some(k(p[3]).into());
+    }
+    if let Some(m) = s.m {
+        let side = |v: Option<f32>| -> Length {
+            match v {
+                Some(v) => k(v).into(),
+                None => Length::Auto,
+            }
+        };
+        r.margin.top = Some(side(m[0]));
+        r.margin.right = Some(side(m[1]));
+        r.margin.bottom = Some(side(m[2]));
+        r.margin.left = Some(side(m[3]));
+    }
+    if let Some(o) = &s.overflow {
+        if o == "hidden" {
+            r.overflow.x = Some(Overflow::Hidden);
+            r.overflow.y = Some(Overflow::Hidden);
+        }
+    }
+    if let Some(bg) = &s.bg {
+        r.background = Some(t.paint(bg, fg).into());
+    }
+    if let Some(c) = &s.fg {
+        r.text.color = Some(t.color(c, fg));
+    }
+    if let Some(b) = s.bw {
+        r.border_widths.top = Some(px(b[0]).into());
+        r.border_widths.right = Some(px(b[1]).into());
+        r.border_widths.bottom = Some(px(b[2]).into());
+        r.border_widths.left = Some(px(b[3]).into());
+    }
+    if let Some(c) = &s.bc {
+        r.border_color = Some(t.color(c, fg));
+    }
+    if s.bs.as_deref() == Some("dashed") || s.bs.as_deref() == Some("dotted") {
+        r.border_style = Some(BorderStyle::Dashed);
+    }
+    if let Some(c) = s.r {
+        r.corner_radii.top_left = Some(k(c[0]).into());
+        r.corner_radii.top_right = Some(k(c[1]).into());
+        r.corner_radii.bottom_right = Some(k(c[2]).into());
+        r.corner_radii.bottom_left = Some(k(c[3]).into());
+    }
+    if s.shadow.is_some() || s.ring.is_some() {
+        let mut shadows: Vec<BoxShadow> = s
+            .shadow
+            .iter()
+            .flatten()
+            .map(|sh| BoxShadow {
+                color: t.color(&sh.color, fg),
+                offset: point(px(sh.x), px(sh.y)),
+                blur_radius: px(sh.blur),
+                spread_radius: px(sh.spread),
+                inset: false,
+            })
+            .collect();
+        if let Some((w, c)) = &s.ring {
+            shadows.push(BoxShadow {
+                color: t.color(c, fg),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(*w),
+                inset: false,
+            });
+        }
+        r.box_shadow = Some(shadows);
+    }
+    if let Some(o) = s.opacity {
+        r.opacity = Some(o);
+    }
+    if let Some(v) = s.size {
+        r.text.font_size = Some(k(v).into());
+    }
+    if let Some(w) = s.weight {
+        r.text.font_weight = Some(FontWeight(w));
+    }
+    if s.mono == Some(true) {
+        r.text.font_family = Some(crate::prefs::mono_font().into());
+    }
+    if let Some(i) = s.italic {
+        r.text.font_style = Some(if i {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        });
+    }
+    if let Some(lh) = s.lhpx {
+        r.text.line_height = Some(k(lh).into());
+    } else if let Some(lh) = s.lh {
+        r.text.line_height = Some(relative(lh));
+    }
+    if let Some(a) = &s.talign {
+        r.text.text_align = Some(match a.as_str() {
+            "center" => TextAlign::Center,
+            "right" => TextAlign::Right,
+            _ => TextAlign::Left,
+        });
+    }
+    match s.deco.as_deref() {
+        Some("underline") => {
+            r.text.underline = Some(UnderlineStyle {
+                thickness: px(1.0),
+                color: None,
+                wavy: false,
+            })
+        }
+        Some("strike") => {
+            r.text.strikethrough = Some(StrikethroughStyle {
+                thickness: px(1.0),
+                color: None,
+            })
+        }
+        _ => {}
+    }
+    if let Some(n) = s.clamp {
+        r.text.line_clamp = Some(n);
+        r.text.text_overflow = Some(TextOverflow::Truncate("…".into()));
+    }
+    if s.ws.as_deref() == Some("nowrap") {
+        r.text.white_space = Some(WhiteSpace::Nowrap);
+    }
+}
+
+fn cased(text: &str, case: Option<&str>) -> String {
+    match case {
+        Some("upper") => text.to_uppercase(),
+        Some("lower") => text.to_lowercase(),
+        Some("cap") => text
+            .split(' ')
+            .map(|w| {
+                let mut c = w.chars();
+                match c.next() {
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => text.to_string(),
+    }
+}
+
+impl Draw {
+    /// A node's style as it holds now: its own with the variants that hold (the
+    /// theme's, the view's width), and those that wait on the pointer.
+    fn styles(&self, n: &Node) -> (Style, Vec<(&'static str, Style)>) {
+        let mut base = n.s.clone();
+        let mut states: Vec<(&'static str, Style)> = Vec::new();
+        for (k, st) in &n.v {
+            let mut holds = true;
+            let mut state: Option<&'static str> = None;
+            for part in k.split('+') {
+                match part {
+                    "dark" => holds &= self.t.p.dark,
+                    "light" => holds &= !self.t.p.dark,
+                    "sm" => holds &= self.width >= 420.0,
+                    "md" => holds &= self.width >= 600.0,
+                    "lg" => holds &= self.width >= 800.0,
+                    "hover" => state = Some("hover"),
+                    "pressed" => state = Some("pressed"),
+                    "group-hover" => state = Some("group-hover"),
+                    _ => holds = false,
+                }
+            }
+            if !holds {
+                continue;
+            }
+            match state {
+                None => base = base.with(st),
+                Some(name) => match states.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, had)) => *had = had.with(st),
+                    None => states.push((name, st.clone())),
+                },
+            }
+        }
+        (base, states)
+    }
+
+    /// A node as the element it is. Each kind is drawn by a function of its own, and
+    /// children are gathered before they're added, so a deep tree keeps little on the
+    /// stack at each level of it.
+    fn node(&self, n: &Node, ctx: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
+        let l = self.look(n, ctx);
+        match &n.kind {
+            Kind::Box { .. } => self.boxed(n, l, window, cx),
+            Kind::Text { .. } => self.text_node(n, l),
+            Kind::Img { .. } => self.picture(n, l),
+            Kind::Draw { .. } => self.drawn(n, l),
+            Kind::Chart(_) => self.chart(n, l, cx),
+            Kind::Table { .. } => self.table(n, l, window, cx),
+            Kind::Input { .. } => self.input_node(n, l, window, cx),
+            Kind::Select { .. } => self.select(n, l, cx),
+            Kind::Toggle { .. } => self.toggle(n, l, cx),
+            Kind::Tabs { .. } => self.tabs(n, l, window, cx),
+            Kind::Details { .. } => self.details(n, l, window, cx),
+            Kind::Progress { .. } => self.progress(n, l),
+            Kind::Ring { .. } => self.ring(n, l, window, cx),
+            Kind::Md { .. } => self.md(n, l, cx),
+            Kind::Code { .. } => self.code(n, l),
+            Kind::Other => {
+                let d = self.start(&l);
+                self.done(d, n, l)
+            }
+        }
+    }
+
+    /// How a node looks now, and what the nodes inside it take from it.
+    #[inline(never)]
+    fn look(&self, n: &Node, ctx: &Ctx) -> Box<Look> {
+        let (base, states) = self.styles(n);
+        let fg = base
+            .fg
+            .as_ref()
+            .map(|c| self.t.color(c, ctx.fg))
+            .unwrap_or(ctx.fg);
+        let size = base.size.map(|s| s * self.scale).unwrap_or(ctx.size);
+        let column = !matches!(
+            (base.display.as_deref(), base.dir.as_deref()),
+            (Some("grid"), _) | (_, Some("row")) | (_, Some("row-rev"))
+        );
+        let mut inner = Ctx {
+            fg,
+            column,
+            size,
+            form: ctx.form.clone(),
+            group: ctx.group.clone(),
+        };
+        if base.group == Some(true) {
+            inner.group = Some(format!("weft-g-{}-{}", self.key, n.id).into());
+        }
+        if let Kind::Box { form: Some(f), .. } = &n.kind {
+            inner.form = Some(f.clone());
+        }
+        Box::new(Look {
+            base,
+            states,
+            outer: ctx.clone(),
+            inner,
+        })
+    }
+
+    /// The node's own box, with its style.
+    #[inline(never)]
+    fn start(&self, l: &Look) -> Div {
+        let mut d = div();
+        refine(self.t, d.style(), &l.base, l.outer.fg, self.scale);
+        if l.base.w == Some(Len::Fit) && l.base.self_align.is_none() && l.outer.column {
+            d.style().align_self = Some(AlignSelf::FlexStart);
+        }
+        d
+    }
+
+    #[inline(never)]
+    fn done(&self, d: Div, n: &Node, l: Box<Look>) -> AnyElement {
+        let Look {
+            base,
+            states,
+            outer,
+            ..
+        } = *l;
+        self.finish(d, n, &base, states, &outer)
+    }
+
+    /// Nodes, drawn, in order.
+    #[inline(never)]
+    fn children(
+        &self,
+        kids: &[Node],
+        ctx: &Ctx,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::with_capacity(kids.len());
+        for k in kids {
+            out.push(self.node(k, ctx, window, cx));
+        }
+        out
+    }
+
+    #[inline(never)]
+    fn boxed(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let kids = self.children(&n.c, &l.inner, window, cx);
+        let d = self.start(&l);
+        let d = self.lay_out(d, kids, &l.base);
+        self.done(d, n, l)
+    }
+
+    /// A box's children in it, laid out as its grid says, in rows when GPUI's grid
+    /// can't take its tracks.
+    #[inline(never)]
+    fn lay_out(&self, d: Div, kids: Vec<AnyElement>, base: &Style) -> Div {
+        let mut d = d;
+        if base.display.is_none() && base.dir.is_none() {
+            // A block: a column whose items fill its width.
+            d = d.flex().flex_col();
+        } else if base.display.is_none() || base.display.as_deref() == Some("block") {
+            d = d.flex();
+        }
+        let grid = base.display.as_deref() == Some("grid");
+        let tracks = base.cols.clone().unwrap_or_default();
+        let even = tracks
+            .iter()
+            .all(|t| matches!(t, Track::Fr(f) if (*f - 1.0).abs() < 0.001));
+        if !grid || tracks.is_empty() || even {
+            if grid {
+                d = d.grid().grid_cols(tracks.len().max(1) as u16);
+                if let Some(rows) = &base.rows {
+                    d = d.grid_rows(rows.len().max(1) as u16);
+                }
+            }
+            return d.children(kids);
+        }
+        // Tracks of their own: a row of each `tracks.len()` children, each as wide as
+        // its track says.
+        let [row_gap, col_gap] = base.gap.unwrap_or([0.0, 0.0]);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut row: Vec<AnyElement> = Vec::new();
+        for (at, k) in kids.into_iter().enumerate() {
+            let track = tracks
+                .get(at % tracks.len())
+                .cloned()
+                .unwrap_or(Track::Auto);
+            let mut cell = div().min_w_0().flex().flex_col();
+            match track {
+                Track::Px(w) => {
+                    cell.style().flex_grow = Some(0.0);
+                    cell.style().flex_shrink = Some(0.0);
+                    cell.style().size.width = Some(px(w * self.scale).into());
+                }
+                Track::Fr(f) => {
+                    cell.style().flex_grow = Some(f);
+                    cell.style().flex_shrink = Some(1.0);
+                    cell.style().flex_basis = Some(px(0.0).into());
+                }
+                Track::Auto => {
+                    cell.style().flex_grow = Some(0.0);
+                    cell.style().flex_shrink = Some(0.0);
+                }
+            }
+            row.push(cell.child(k).into_any_element());
+            if row.len() == tracks.len() {
+                rows.push(self.track_row(std::mem::take(&mut row), col_gap));
+            }
+        }
+        if !row.is_empty() {
+            rows.push(self.track_row(row, col_gap));
+        }
+        d.flex()
+            .flex_col()
+            .gap(px(row_gap * self.scale))
+            .children(rows)
+    }
+
+    #[inline(never)]
+    fn track_row(&self, cells: Vec<AnyElement>, gap: f32) -> AnyElement {
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(gap * self.scale))
+            .children(cells)
+            .into_any_element()
+    }
+
+    #[inline(never)]
+    fn text_node(&self, n: &Node, l: Box<Look>) -> AnyElement {
+        let Kind::Text { runs } = &n.kind else {
+            return div().into_any_element();
+        };
+        let words = self.text(n, runs, &l.base, &l.inner);
+        let d = self.start(&l).child(words);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn picture(&self, n: &Node, l: Box<Look>) -> AnyElement {
+        let Kind::Img {
+            file,
+            size,
+            alt,
+            cover,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let (base, d) = (&l.base, self.start(&l));
+        let d = match self.files.get(file) {
+            Some(path) => {
+                let mut i = img(PathBuf::from(path)).size_full();
+                if *cover {
+                    i = i.object_fit(ObjectFit::Cover);
+                }
+                let d = if base.w.is_none() && base.h.is_none() {
+                    match size {
+                        Some((w, h)) => {
+                            let shown = w.min(self.width);
+                            d.w(px(shown)).h(px(h * shown / w.max(1.0)))
+                        }
+                        None => d.w_full().h(px(160.0)),
+                    }
+                } else {
+                    d
+                };
+                d.overflow_hidden().child(i)
+            }
+            None => d
+                .when(base.w.is_none(), |d| d.w_full())
+                .when(base.h.is_none(), |d| d.h(px(120.0)))
+                .bg(self.t.p.raised_2)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(self.t.p.ink_3)
+                .text_size(px(12.0 * self.scale))
+                .child(alt.clone()),
+        };
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn drawn(&self, n: &Node, l: Box<Look>) -> AnyElement {
+        let Kind::Draw {
+            vb,
+            fill,
+            ops,
+            icon,
+            size: icon_size,
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let (ops, vb, fill, t, fg) = (ops.clone(), *vb, *fill, self.t, l.inner.fg);
+        let picture = canvas(
+            |_, _, _| (),
+            move |b, _, window, cx| paint::drawing(&ops, vb, fill, b, t, fg, window, cx),
+        )
+        .size_full();
+        let base = &l.base;
+        let d = self.start(&l);
+        let d = if *icon {
+            let s = icon_size
+                .map(|s| s * self.scale)
+                .unwrap_or(l.inner.size * 1.15);
+            d.when(base.w.is_none(), |d| d.w(px(s)))
+                .when(base.h.is_none(), |d| d.h(px(s)))
+                .flex_none()
+                .child(picture)
+        } else {
+            d.when(base.w.is_none(), |d| d.w_full())
+                .when(base.h.is_none() && base.aspect.is_none(), |d| {
+                    d.aspect_ratio(vb[2].max(0.001) / vb[3].max(0.001))
+                })
+                .child(picture)
+        };
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn table(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Table { cols, rows } = &n.kind else {
+            return div().into_any_element();
+        };
+        let mut cells = Vec::new();
+        for cell in rows.iter().flatten() {
+            cells.push(self.cell(cell, &l.inner, window, cx));
+        }
+        let d = self
+            .start(&l)
+            .grid()
+            .grid_cols(*cols as u16)
+            .children(cells);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn cell(
+        &self,
+        cell: &super::Cell,
+        inner: &Ctx,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let fg = cell
+            .s
+            .fg
+            .as_ref()
+            .map(|c| self.t.color(c, inner.fg))
+            .unwrap_or(inner.fg);
+        let ctx = Ctx {
+            fg,
+            size: cell.s.size.map(|s| s * self.scale).unwrap_or(inner.size),
+            ..inner.clone()
+        };
+        let kids = self.children(&cell.c, &ctx, window, cx);
+        let mut c = div().flex().flex_col().min_w_0();
+        refine(self.t, c.style(), &cell.s, inner.fg, self.scale);
+        if cell.span > 1 {
+            c = c.col_span(cell.span as u16);
+        }
+        c.children(kids).into_any_element()
+    }
+
+    #[inline(never)]
+    fn input_node(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Input {
+            kind,
+            value,
+            placeholder,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let state = self.input(&n.id, kind, value, placeholder, window, cx);
+        let field = Input::new(&state)
+            .appearance(false)
+            .with_size(gpui_kit::component::Size::Small);
+        let d = self
+            .start(&l)
+            .flex()
+            .items_center()
+            .child(div().flex_1().min_w_0().child(field));
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn progress(&self, n: &Node, l: Box<Look>) -> AnyElement {
+        let Kind::Progress { value, color } = &n.kind else {
+            return div().into_any_element();
+        };
+        let c = color
+            .as_ref()
+            .map(|c| self.t.color(c, l.inner.fg))
+            .unwrap_or(self.t.tint);
+        let base = &l.base;
+        let d = self
+            .start(&l)
+            .when(base.h.is_none(), |d| d.h(px(6.0)))
+            .when(base.w.is_none(), |d| d.w_full())
+            .when(base.r.is_none(), |d| d.rounded_full())
+            .when(base.bg.is_none(), |d| d.bg(self.t.p.raised_2))
+            .overflow_hidden()
+            .child(div().h_full().w(relative(*value)).bg(c).rounded_full());
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn ring(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Ring {
+            value,
+            size: ring_size,
+            width,
+            color,
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let kids = self.children(&n.c, &l.inner, window, cx);
+        let c = color
+            .as_ref()
+            .map(|c| self.t.color(c, l.inner.fg))
+            .unwrap_or(self.t.tint);
+        let (value, width, track) = (*value, *width * self.scale, self.t.p.raised_2);
+        let s = ring_size * self.scale;
+        let middle = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .children(kids);
+        let d = self
+            .start(&l)
+            .relative()
+            .flex_none()
+            .w(px(s))
+            .h(px(s))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, window, _| paint::ring(b, value, width, track, c, window),
+                )
+                .size_full(),
+            )
+            .child(middle);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn md(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Md { text } = &n.kind else {
+            return div().into_any_element();
+        };
+        let key = format!("{}-{}", self.key, n.id);
+        let state = self.text_state(&key, text, cx);
+        let d = self.start(&l).child(TextView::new(&state).selectable(true));
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn select(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Select {
+            value,
+            options,
+            segmented,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let d = self.start(&l);
+        let d = self.select_body(d, n, value, options, *segmented, cx);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn toggle(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Toggle { value, runs, .. } = &n.kind else {
+            return div().into_any_element();
+        };
+        let d = self.start(&l);
+        let d = self.toggle_body(d, n, *value, runs, &l.base, &l.inner, cx);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn tabs(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Tabs { titles, picked } = &n.kind else {
+            return div().into_any_element();
+        };
+        let now = self
+            .ui
+            .read(cx)
+            .picked
+            .get(&n.id)
+            .copied()
+            .unwrap_or(*picked);
+        let shown = n.c.get(now).map(|k| self.node(k, &l.inner, window, cx));
+        let d = self.start(&l);
+        let d = self.tabs_body(d, n, titles, now, shown);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn details(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Details { open, summary } = &n.kind else {
+            return div().into_any_element();
+        };
+        let now = self.ui.read(cx).open.get(&n.id).copied().unwrap_or(*open);
+        let kids = if now {
+            self.children(&n.c, &l.inner, window, cx)
+        } else {
+            Vec::new()
+        };
+        let d = self.start(&l);
+        let d = self.details_body(d, n, now, summary, &l.base, &l.inner, kids);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn chart(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Chart(ch) = &n.kind else {
+            return div().into_any_element();
+        };
+        let d = self.start(&l);
+        let d = self.chart_body(d, n, ch.clone(), &l.base, cx);
+        self.done(d, n, l)
+    }
+
+    #[inline(never)]
+    fn code(&self, n: &Node, l: Box<Look>) -> AnyElement {
+        let Kind::Code { text } = &n.kind else {
+            return div().into_any_element();
+        };
+        let base = &l.base;
+        let d = self
+            .start(&l)
+            .font_family(crate::prefs::mono_font())
+            .text_size(px(12.5 * self.scale))
+            .when(base.bg.is_none(), |d| d.bg(self.t.p.raised))
+            .when(base.p.is_none(), |d| d.p(px(12.0)))
+            .when(base.r.is_none(), |d| d.rounded(px(8.0)))
+            .child(text.clone());
+        self.done(d, n, l)
+    }
+
+    /// A text node's runs, as one paragraph, its links opening.
+    #[inline(never)]
+    fn text(&self, n: &Node, runs: &[Run], base: &Style, ctx: &Ctx) -> AnyElement {
+        let mut text = String::new();
+        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+        let mut links: Vec<(Range<usize>, String)> = Vec::new();
+        for r in runs {
+            let start = text.len();
+            text.push_str(&cased(&r.text, base.case.as_deref()));
+            let range = start..text.len();
+            let mut h = HighlightStyle::default();
+            let mut any = false;
+            if let Some(w) = r.bold {
+                h.font_weight = Some(FontWeight(w));
+                any = true;
+            }
+            if r.italic {
+                h.font_style = Some(FontStyle::Italic);
+                any = true;
+            }
+            if r.underline || r.href.is_some() {
+                h.underline = Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: None,
+                    wavy: false,
+                });
+                any = true;
+            }
+            if r.strike {
+                h.strikethrough = Some(StrikethroughStyle {
+                    thickness: px(1.0),
+                    color: None,
+                });
+                any = true;
+            }
+            if let Some(c) = &r.fg {
+                h.color = Some(self.t.color(c, ctx.fg));
+                any = true;
+            } else if r.href.is_some() {
+                h.color = Some(self.t.tint);
+                any = true;
+            }
+            if let Some(c) = &r.bg {
+                h.background_color = Some(self.t.color(c, ctx.fg));
+                any = true;
+            } else if r.code {
+                h.background_color = Some(self.t.p.raised_2);
+                any = true;
+            } else if r.mark {
+                h.background_color = Some(Hsla {
+                    a: 0.35,
+                    ..self.t.p.warn
+                });
+                any = true;
+            }
+            if any && !range.is_empty() {
+                highlights.push((range.clone(), h));
+            }
+            if let Some(href) = &r.href {
+                links.push((range, href.clone()));
+            }
+        }
+        let styled = StyledText::new(text).with_highlights(highlights);
+        if links.is_empty() {
+            return styled.into_any_element();
+        }
+        let (ranges, hrefs): (Vec<Range<usize>>, Vec<String>) = links.into_iter().unzip();
+        InteractiveText::new(
+            ElementId::Name(format!("{}-t-{}", self.key, n.id).into()),
+            styled,
+        )
+        .on_click(ranges, move |i, _, cx| {
+            if let Some(h) = hrefs.get(i) {
+                cx.open_url(h);
+            }
+        })
+        .into_any_element()
+    }
+
+    /// A field's input, made the first time it's drawn and kept while it's on screen.
+    fn input(
+        &self,
+        id: &str,
+        kind: &str,
+        value: &str,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<InputState> {
+        if let Some(s) = self.ui.read(cx).inputs.get(id) {
+            return s.clone();
+        }
+        let hint = if !placeholder.is_empty() {
+            placeholder.to_string()
+        } else {
+            match kind {
+                "date" => "YYYY-MM-DD".to_string(),
+                "time" => "HH:MM".to_string(),
+                _ => String::new(),
+            }
+        };
+        let (value, masked) = (value.to_string(), kind == "password");
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(hint)
+                .masked(masked)
+                .default_value(value)
+        });
+        let id = id.to_string();
+        self.ui.update(cx, |u, _| {
+            u.inputs.insert(id, state.clone());
+        });
+        state
+    }
+
+    fn text_state(&self, key: &str, text: &str, cx: &mut App) -> Entity<TextViewState> {
+        let kept = self.ui.read(cx).texts.get(key).cloned();
+        if let Some(s) = kept {
+            s.update(cx, |s, cx| s.set_text(text, cx));
+            return s.clone();
+        }
+        let text = text.to_string();
+        let state = cx.new(|cx| TextViewState::markdown(&text, cx));
+        let key = key.to_string();
+        self.ui.update(cx, |u, _| {
+            u.texts.insert(key, state.clone());
+        });
+        state
+    }
+
+    fn value_of(&self, id: &str, start: Value, cx: &App) -> Value {
+        self.ui.read(cx).values.get(id).cloned().unwrap_or(start)
+    }
+
+    fn set_value(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
+        let id = id.to_string();
+        ui.update(cx, |u, cx| {
+            u.values.insert(id, v);
+            cx.notify();
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn select_body(
+        &self,
+        d: Div,
+        n: &Node,
+        value: &str,
+        options: &[(String, String)],
+        segmented: bool,
+        cx: &mut App,
+    ) -> Div {
+        let p = self.t.p;
+        let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
+        let now = now.as_str().unwrap_or_default().to_string();
+        let menu_open = self.ui.read(cx).menus.contains(&n.id);
+        let pick = |v: &str, i: usize| {
+            let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.to_string());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+                let id = id.clone();
+                ui.update(cx, |u, _| {
+                    u.menus.remove(&id);
+                });
+                let _ = i;
+            }
+        };
+        if segmented || options.len() <= 1 {
+            // The app's own segments, as settings has them, on its track.
+            let mut row = d
+                .flex()
+                .flex_row()
+                .p(px(2.0))
+                .gap(px(2.0))
+                .rounded(px(crate::tokens::radius::ROW + 2.0))
+                .bg(p.raised_2)
+                .w_full();
+            for (i, (v, label)) in options.iter().enumerate() {
+                let on = *v == now;
+                row = row.child(
+                    crate::app::segment(p, format!("{}-{}-o{i}", self.key, n.id), label, on)
+                        .flex_1()
+                        .justify_center()
+                        .on_click(pick(v, i)),
+                );
+            }
+            return row;
+        }
+        let shown = options
+            .iter()
+            .find(|(v, _)| *v == now)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| now.clone());
+        let (ui, id) = (self.ui.clone(), n.id.clone());
+        let mut col = d.flex().flex_col().gap(px(4.0)).child(
+            div()
+                .id(ElementId::Name(format!("{}-{}-m", self.key, n.id).into()))
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(34.0 * self.scale))
+                .px(px(12.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(p.line_strong)
+                .bg(p.bg)
+                .cursor_pointer()
+                .child(shown)
+                .child(
+                    div().text_color(p.ink_3).child(
+                        gpui_kit::component::Icon::new(if menu_open {
+                            gpui_kit::assets::IconName::ChevronUp
+                        } else {
+                            gpui_kit::assets::IconName::ChevronDown
+                        })
+                        .small(),
+                    ),
+                )
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    ui.update(cx, |u, cx| {
+                        if !u.menus.remove(&id) {
+                            u.menus.insert(id);
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+        if menu_open {
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .p(px(4.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.raised);
+            for (i, (v, label)) in options.iter().enumerate() {
+                list = list.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-o{i}", self.key, n.id).into(),
+                        ))
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .when(*v == now, |d| d.font_weight(FontWeight(500.0)))
+                        .child(label.clone())
+                        .on_click(pick(v, i)),
+                );
+            }
+            col = col.child(list);
+        }
+        col
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn toggle_body(
+        &self,
+        d: Div,
+        n: &Node,
+        value: bool,
+        runs: &[Run],
+        base: &Style,
+        ctx: &Ctx,
+        cx: &mut App,
+    ) -> Div {
+        let p = self.t.p;
+        let on = self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true);
+        let (ui, id) = (self.ui.clone(), n.id.clone());
+        // The app's own switch, as settings has it.
+        let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on)
+            .on_click(move |_, _, cx| Draw::set_value(&ui, &id, Value::Bool(!on), cx));
+        d.flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .child(knob)
+            .when(!runs.is_empty(), |d| d.child(self.text(n, runs, base, ctx)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn tabs_body(
+        &self,
+        d: Div,
+        n: &Node,
+        titles: &[String],
+        now: usize,
+        shown: Option<AnyElement>,
+    ) -> Div {
+        let p = self.t.p;
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .gap(px(16.0))
+            .border_b_1()
+            .border_color(p.line);
+        for (i, title) in titles.iter().enumerate() {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            bar = bar.child(
+                div()
+                    .id(ElementId::Name(
+                        format!("{}-{}-tab{i}", self.key, n.id).into(),
+                    ))
+                    .pb(px(6.0))
+                    .mb(px(-1.0))
+                    .cursor_pointer()
+                    .text_size(px(13.0 * self.scale))
+                    .when(i == now, |d| {
+                        d.text_color(p.ink)
+                            .font_weight(FontWeight(500.0))
+                            .border_b_2()
+                            .border_color(p.ink)
+                    })
+                    .when(i != now, |d| {
+                        d.text_color(p.ink_3).hover(|s| s.text_color(p.ink_2))
+                    })
+                    .child(title.clone())
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        ui.update(cx, |u, cx| {
+                            u.picked.insert(id, i);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        d.flex().flex_col().child(bar).children(shown)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn details_body(
+        &self,
+        d: Div,
+        n: &Node,
+        now: bool,
+        summary: &[Run],
+        base: &Style,
+        inner: &Ctx,
+        kids: Vec<AnyElement>,
+    ) -> Div {
+        let p = self.t.p;
+        let (ui, id) = (self.ui.clone(), n.id.clone());
+        d.flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("{}-{}-sum", self.key, n.id).into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .font_weight(FontWeight(500.0))
+                    .child(
+                        div().text_color(p.ink_3).w(px(12.0)).child(
+                            gpui_kit::component::Icon::new(if now {
+                                gpui_kit::assets::IconName::ChevronDown
+                            } else {
+                                gpui_kit::assets::IconName::ChevronRight
+                            })
+                            .small(),
+                        ),
+                    )
+                    .child(self.text(n, summary, base, inner))
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        ui.update(cx, |u, cx| {
+                            u.open.insert(id, !now);
+                            cx.notify();
+                        });
+                    }),
+            )
+            .children(kids)
+    }
+
+    /// A chart: its legend, and its plot, which shows the tip nearest the pointer.
+    #[inline(never)]
+    fn chart_body(
+        &self,
+        d: Div,
+        n: &Node,
+        ch: Arc<super::Chart>,
+        base: &Style,
+        cx: &mut App,
+    ) -> Div {
+        let p = self.t.p;
+        let hover = self.ui.read(cx).hover.get(&n.id).copied();
+        let bounds = self
+            .ui
+            .read(cx)
+            .plots
+            .get(&n.id)
+            .cloned()
+            .unwrap_or_else(|| Rc::new(std::cell::Cell::new(Bounds::default())));
+        let id = n.id.clone();
+        self.ui.update(cx, |u, _| {
+            u.plots.entry(id).or_insert_with(|| bounds.clone());
+        });
+        let legend = |vertical: bool| {
+            let mut l = div()
+                .flex()
+                .gap(px(if vertical { 6.0 } else { 14.0 }))
+                .text_size(px(12.0 * self.scale))
+                .text_color(p.ink_2);
+            l = if vertical {
+                l.flex_col().justify_center()
+            } else {
+                l.flex_row().flex_wrap()
+            };
+            for (name, color) in &ch.legend_items {
+                l = l.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .size(px(8.0))
+                                .rounded(px(2.0))
+                                .bg(self.t.color(color, p.ink)),
+                        )
+                        .child(name.clone()),
+                );
+            }
+            l
+        };
+        let (painted, t, b2) = (ch.clone(), self.t, bounds.clone());
+        let plot = canvas(
+            move |b, _, _| {
+                b2.set(b);
+            },
+            move |b, _, window, cx| paint::chart(&painted, b, t, hover, window, cx),
+        )
+        .size_full();
+        let (ui, id, measured, hit) = (self.ui.clone(), n.id.clone(), bounds, ch.clone());
+        let surface = div()
+            .id(ElementId::Name(
+                format!("{}-{}-plot", self.key, n.id).into(),
+            ))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(40.0))
+            .h_full()
+            .child(plot)
+            .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
+                let b = measured.get();
+                let plot = paint::plot_of(&hit, b, window);
+                let (w, h) = (plot.size.width.f().max(1.0), plot.size.height.f().max(1.0));
+                let (fx, fy) = if hit.kind == "pie" || hit.kind == "donut" {
+                    let r = w.min(h) / 2.0 - 2.0;
+                    (
+                        (e.position.x.f() - (plot.origin.x.f() + w / 2.0)) / r.max(1.0),
+                        (e.position.y.f() - (plot.origin.y.f() + h / 2.0)) / r.max(1.0),
+                    )
+                } else {
+                    (
+                        (e.position.x.f() - plot.origin.x.f()) / w,
+                        1.0 - (e.position.y.f() - plot.origin.y.f()) / h,
+                    )
+                };
+                let tip = paint::tip_at(&hit, fx, fy);
+                let id = id.clone();
+                ui.update(cx, |u, cx| {
+                    let had = u.hover.get(&id).copied();
+                    if had != tip {
+                        match tip {
+                            Some(k) => u.hover.insert(id, k),
+                            None => u.hover.remove(&id),
+                        };
+                        cx.notify();
+                    }
+                });
+            })
+            .on_hover({
+                let (ui, id) = (self.ui.clone(), n.id.clone());
+                move |inside: &bool, _, cx| {
+                    if !*inside {
+                        let id = id.clone();
+                        ui.update(cx, |u, cx| {
+                            if u.hover.remove(&id).is_some() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+            });
+        // A pie is as wide as it is tall, its legend beside it.
+        let side = match base.h {
+            Some(Len::Px(h)) => h * self.scale,
+            _ => 200.0 * self.scale,
+        };
+        let surface = if ch.kind == "pie" || ch.kind == "donut" {
+            surface.map(|mut s| {
+                s.style().flex_grow = Some(0.0);
+                s.style().flex_shrink = Some(1.0);
+                s.style().flex_basis = Some(px(side).into());
+                s
+            })
+        } else {
+            surface
+        };
+        let d = d.when(base.h.is_none(), |d| d.h(px(200.0 * self.scale)));
+        let d = d.when(base.w.is_none(), |d| d.w_full());
+        match ch.legend.as_str() {
+            "right" if !ch.legend_items.is_empty() => d
+                .flex()
+                .flex_row()
+                .gap(px(16.0))
+                .child(surface)
+                .child(legend(true)),
+            "bottom" if !ch.legend_items.is_empty() => d
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(surface)
+                .child(legend(false)),
+            "top" if !ch.legend_items.is_empty() => d
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(legend(false))
+                .child(surface),
+            _ => d.flex().flex_col().child(surface),
+        }
+    }
+
+    /// The node with what the pointer does to it: hover, press and its tip.
+    #[inline(never)]
+    fn finish(
+        &self,
+        d: Div,
+        n: &Node,
+        base: &Style,
+        states: Vec<(&'static str, Style)>,
+        ctx: &Ctx,
+    ) -> AnyElement {
+        let (t, scale, fg) = (self.t, self.scale, ctx.fg);
+        let mut d = d;
+        let mut pressed: Option<Style> = None;
+        for (state, st) in states {
+            match state {
+                "hover" => {
+                    d = d.hover(move |mut r| {
+                        refine(t, &mut r, &st, fg, scale);
+                        r
+                    })
+                }
+                "group-hover" => {
+                    if let Some(g) = ctx.group.clone() {
+                        d = d.group_hover(g, move |mut r| {
+                            refine(t, &mut r, &st, fg, scale);
+                            r
+                        });
+                    }
+                }
+                _ => pressed = Some(st),
+            }
+        }
+        if base.group == Some(true) {
+            d = d.group(SharedString::from(format!("weft-g-{}-{}", self.key, n.id)));
+        }
+        let scroll = base
+            .overflow
+            .as_deref()
+            .filter(|o| o.starts_with("scroll"))
+            .map(str::to_string);
+        if n.press.is_none() && n.tip.is_none() && pressed.is_none() && scroll.is_none() {
+            return d.into_any_element();
+        }
+        let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
+        if let Some(st) = pressed {
+            s = s.active(move |mut r| {
+                refine(t, &mut r, &st, fg, scale);
+                r
+            });
+        }
+        match scroll.as_deref() {
+            Some("scroll-x") => s = s.overflow_x_scroll(),
+            Some("scroll-y") => s = s.overflow_y_scroll(),
+            Some(_) => s = s.overflow_scroll(),
+            None => {}
+        }
+        if let Some(tip) = n.tip.clone() {
+            let tip = SharedString::from(tip);
+            s = s.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            });
+        }
+        if let Some(press) = n.press.clone() {
+            let (on_act, ui, form) = (self.on_act.clone(), self.ui.clone(), ctx.form.clone());
+            s = s.cursor_pointer().on_click(move |_, window, cx| match &press {
+                Press::Action { action, value, .. } => on_act(
+                    Act {
+                        action: action.clone(),
+                        value: value.clone(),
+                    },
+                    window,
+                    cx,
+                ),
+                Press::Handler(h) => on_act(
+                    Act {
+                        action: "event".into(),
+                        value: json!({"handler": h}),
+                    },
+                    window,
+                    cx,
+                ),
+                Press::Submit => {
+                    let Some(form) = &form else {
+                        return;
+                    };
+                    let values = form_values(form, &ui, cx);
+                    let act = match &form.press {
+                        Press::Action { action, .. } if action == "reply" => Act {
+                            action: action.clone(),
+                            value: Value::String(reply_lines(&values)),
+                        },
+                        Press::Action { action, .. } => Act {
+                            action: action.clone(),
+                            value: Value::Object(values.into_iter().collect()),
+                        },
+                        Press::Handler(h) => Act {
+                            action: "event".into(),
+                            value: json!({"handler": h, "value": Value::Object(values.into_iter().collect())}),
+                        },
+                        Press::Submit => return,
+                    };
+                    on_act(act, window, cx);
+                }
+            });
+        }
+        s.into_any_element()
+    }
+}
+
+/// A form's fields as they are now, by name, in order.
+fn form_values(form: &Form, ui: &Entity<Ui>, cx: &App) -> Vec<(String, Value)> {
+    let u = ui.read(cx);
+    form.fields
+        .iter()
+        .map(|f| {
+            let v = match u.inputs.get(&f.node) {
+                Some(input) => Value::String(input.read(cx).value().to_string()),
+                None => u
+                    .values
+                    .get(&f.node)
+                    .cloned()
+                    .unwrap_or_else(|| f.start.clone()),
+            };
+            (f.name.clone(), v)
+        })
+        .collect()
+}

@@ -58,6 +58,7 @@ import server.pools
 import server.logins
 import server.pages as agent_pages
 import server.placing
+import server.views
 import server.mcptest
 import server.mcpcall
 import server.acta
@@ -6569,6 +6570,7 @@ impl Instance {
         let code_mode = bool_at(wanted.copy(), "code_mode") ?? true
         var env: List<Json> = [Obj.new().s("name", String("LOOM_URL")).s("value", base).done(), Obj.new().s("name", String("LOOM_MCP_TOKEN")).s("value", token).done()]
         if code_mode { env.push(Obj.new().s("name", String("LOOM_CODE_MODE")).s("value", String("1")).done()) }
+        if views.on() { env.push(Obj.new().s("name", String("LOOM_WEFT")).s("value", String("1")).done()) }
         // A routine's run, in a session of its own, has the tools that say how
         // it went directly beside Code Mode's (LOO-384).
         if code_mode and routine { env.push(Obj.new().s("name", String("LOOM_ROUTINE")).s("value", String("1")).done()) }
@@ -7362,7 +7364,12 @@ impl Instance {
         }
         if req.path == "/api/mcp/tools" and req.method == "GET" {
             // The same for every agent, so it's made once, not for each session (LOO-230).
-            if i.tools_body.len() == 0 { i.tools_body = "{Obj.new().j("tools", Json.Array(tools.all())).done()}" }
+            // Weft's tools, while it's on (PLAN.md, "Weft").
+            if i.tools_body.len() == 0 {
+                var listed = tools.all()
+                if views.on() { listed.extend(tools.weft_tools()) }
+                i.tools_body = "{Obj.new().j("tools", Json.Array(listed)).done()}"
+            }
             return some(Response.new(200, String("application/json"), i.tools_body.to_bytes()))
         }
         // A routine's gate: its routine's state and posts, and only the person's
@@ -8102,6 +8109,12 @@ impl Instance {
         }
         if name == "show_card" {
             return some(try i.show_card(g, args))
+        }
+        if name == "show_view" and views.on() {
+            return some(try i.show_view(g, args))
+        }
+        if name == "update_view" and views.on() {
+            return some(try i.update_view(g, args))
         }
         if name == "draft_message" {
             return some(try i.draft_message(g, args))
@@ -12151,7 +12164,7 @@ impl Instance {
                 note = "{wake_alone_note(said)}\n\n{told}"
                 where = String("in a session of its own, its chat's having gone quiet")
             }
-            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
+            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from == views.FROM { ("a view", "watch") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
             i.log(user.copy(), woken.agent.copy(), "routine", "Woken by {by}, {where}: {cut_short(woken.came.copy(), 120)}", String(kind))
             let from = if woken.from.len() > 0 { woken.from.copy() } else { String(WOKEN_FROM) }
             try i.start_run(user, conversation, run_id, String(), woken.came, List<Json>(), from, note, "webhook")
@@ -12672,6 +12685,121 @@ impl Instance {
         if shown.len() == 0 { return (String(), false, String("The reply ended before the card could go in it.")) }
         if not at_end { i.publish(user, frame) }
         return (shown, at_end, String())
+    }
+
+    // show_view (PLAN.md, "Weft"): the view is built from its source here, and
+    // goes in the reply where its `place` says, as a card does, or takes the
+    // place of the one with its id earlier in the same reply. The apps get it
+    // at once, as a `view` frame. One that can't be built goes nowhere, and the
+    // agent is told why, line by line.
+    fn show_view(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let run_id = i.calling_run(g.copy())
+        if run_id.len() == 0 { return tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it.")) }
+        let (wanted, bad_place) = cards.place_of(args.copy())
+        if bad_place.len() > 0 { return tool_error(bad_place) }
+        let fit = (str_at(args.copy(), "fit") ?? String()).trim().to_lower_root().copy()
+        if fit.len() > 0 and fit != "across" and fit != "inside" and fit != "beside" { return tool_error("fit is \"{fit}\": it's across, inside or beside.") }
+        var frame = Json.Null
+        var user = String()
+        var shown = String()
+        var problems = List<String>()
+        var warnings = List<String>()
+        if let r = mut i.runs.find(run_id) {
+            var count: usize = 0
+            for b in r.blocks {
+                if b.kind == "view" { count += 1 }
+            }
+            let m = views.made(args, "view_{count + 1}", 0)
+            if m.problems.len() > 0 {
+                problems = m.problems
+            } else {
+                let id = str_at(m.view.copy(), "id") ?? String()
+                var place = r.blocks.len()
+                var k: usize = 0
+                for b in r.blocks {
+                    if b.kind == "view" and str_at(b.card.copy(), "id") == some(id.copy()) { place = k }
+                    k += 1
+                }
+                if place == r.blocks.len() {
+                    r.blocks.push(placed_block("view", m.view.copy(), wanted.copy(), fit.copy(), id.copy()))
+                } else {
+                    r.blocks[place].card = m.view.copy()
+                }
+                frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(place))).j("view", m.view).done()
+                user = r.user.copy()
+                shown = id
+                warnings = m.warnings
+            }
+        }
+        if problems.len() > 0 { return tool_error(views.refused(problems)) }
+        if shown.len() == 0 { return tool_error(String("The reply ended before the view could go in it.")) }
+        i.publish(user, frame)
+        let where = if wanted == "start" { "goes at the top of your reply once you've finished" } else if wanted == "end" { "goes after all you say once you've finished" } else { "is in the chat after what you've said so far" }
+        return tool_text("It {where}, as {shown}. To change it, now or in a later turn, call update_view with id {shown}. {placing.marker_told(shown.copy())}{views.advice(warnings)}")
+    }
+
+    // update_view (PLAN.md, "Weft"): changes a view by its id, in the reply
+    // being written, where the apps get it as a `view` frame, or in one of the
+    // agent's earlier replies in its chat, which is kept changed and sent as
+    // message.updated.
+    fn update_view(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
+        if id.len() == 0 { return tool_error(String("id is empty: give the id of the view to change.")) }
+        let run_id = i.calling_run(g.copy())
+        var frame = Json.Null
+        var user = String()
+        var problems = List<String>()
+        var warnings = List<String>()
+        var found = false
+        if let r = mut i.runs.find(run_id) {
+            var place = r.blocks.len()
+            var k: usize = 0
+            for b in r.blocks {
+                if b.kind == "view" and str_at(b.card.copy(), "id") == some(id.copy()) { place = k }
+                k += 1
+            }
+            if place < r.blocks.len() {
+                found = true
+                let m = views.changed(r.blocks[place].card.copy(), args.copy())
+                if m.problems.len() > 0 {
+                    problems = m.problems
+                } else {
+                    r.blocks[place].card = m.view.copy()
+                    frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(place))).j("view", m.view).done()
+                    user = r.user.copy()
+                    warnings = m.warnings
+                }
+            }
+        }
+        if problems.len() > 0 { return tool_error(views.refused(problems)) }
+        if found {
+            i.publish(user, frame)
+            return tool_text("Changed {id} in the chat.{views.advice(warnings)}")
+        }
+        // An earlier reply of this agent's, in this chat.
+        if g.conversation.len() == 0 { return tool_error("There's no view {id} here: show_view shows a new one.") }
+        let (messages, _) = try i.store.messages(g.user.copy(), g.conversation.copy(), none, 200)
+        var n = messages.len()
+        while n > 0 {
+            n -= 1
+            let m = messages[n].copy()
+            if str_at(m.copy(), "agent") != some(g.agent.copy()) { continue }
+            var blocks = views.blocks_of(m.copy())
+            var j: usize = 0
+            while j < blocks.len() {
+                if views.is_view(blocks[j].copy(), id.copy()) {
+                    let c = views.changed(at(blocks[j].copy(), "view"), args.copy())
+                    if c.problems.len() > 0 { return tool_error(views.refused(c.problems)) }
+                    blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", c.view).done())
+                    let changed = merge(m.copy(), Obj.new().j("blocks", Json.Array(blocks)).done())
+                    try i.store.put_message(g.user.copy(), changed.copy())
+                    try i.event(g.user.copy(), "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done())
+                    return tool_text("Changed {id} in the chat.{views.advice(c.warnings)}")
+                }
+                j += 1
+            }
+        }
+        return tool_error("There's no view {id} of yours in this chat: show_view shows a new one.")
     }
 
     // Puts `card`, made by loom, in the run `run_id`'s reply: in place of the
@@ -19673,6 +19801,8 @@ impl Instance {
                 blocks.push(with_place(b.file.copy(), b))
             } else if b.kind == "card" {
                 blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("card", cards.ended(b.card.copy())).done(), b))
+            } else if b.kind == "view" {
+                blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("view", b.card.copy()).done(), b))
             } else {
                 let shown = if b.kind == "text" { i.emojis.from_names(b.text.copy(), 0, own_emoji.copy()) } else { b.text.copy() }
                 blocks.push(Obj.new().s("kind", b.kind.copy()).s("text", shown).maybe("parent", inside).done())
@@ -22043,6 +22173,23 @@ impl Instance {
                 out.push(Obj.new().s("id", str_at(r, "id") ?? String()).j("times", Json.Array(ts)).b("more", more).done())
             }
             return Answer.Value(Obj.new().j("routines", Json.Array(out)).done())
+        }
+        // A press in a view (protocol.md, "Views"): one of the actions it declared,
+        // which only the instance can do. `agent` wakes the agent that showed it,
+        // with what was pressed, as a draft's card does.
+        if name == "view.action" {
+            let message_id = str_at(args.copy(), "message") ?? String()
+            let view_id = str_at(args.copy(), "view") ?? String()
+            let action = str_at(args.copy(), "action") ?? String()
+            let m = try i.store.message(user.copy(), message_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {message_id}.")
+            let view = views.find(m.copy(), view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
+            if not views.declares(view, action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
+            if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
+            let agent = str_at(m.copy(), "agent") ?? String()
+            if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: views.pressed(view_id, at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE) })
+            try i.wakes_waited()
+            return Answer.Value(Obj.new().b("ok", true).done())
         }
         if name == "routine.delete" or name == "routine.run" {
             let id = str_at(args, "id") ?? String()

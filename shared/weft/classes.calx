@@ -1,0 +1,1170 @@
+module shared.weft.classes
+
+// Tailwind's classes and CSS, resolved into a node's style (docs/weft-spec.md,
+// "Classes and styles"; docs/weft-ir.md, "Style").
+//
+// A class sets fields of a flat style, one field to a side or a part (`pt`, `rtl`,
+// `gfrom`), so `p-4 pt-2` comes out right; `finish` turns a flat style into the
+// tree's. Each variant (`hover:`, `dark:`, `md:`…) has a flat style of its own.
+import std.json.{Json}
+import shared.obj.{Obj}
+import shared.weft.colors.{class_color}
+
+pub type Flat = LinkedMap<String, Json>
+
+// The styles a node's classes give: "" for its own, and one for each variant.
+pub struct Styles {
+    pub by: LinkedMap<String, Flat>
+}
+
+impl Styles {
+    pub fn new() -> Styles {
+        var by = LinkedMap<String, Flat>()
+        by.insert(String(), Flat())
+        return Styles { by }
+    }
+}
+
+const VARIANTS: str = " sm md lg dark light hover pressed focus disabled selected checked open group-hover "
+// Classes that change nothing a view draws, taken so pasted markup isn't refused.
+const IGNORED: str = " cursor-pointer cursor-default cursor-not-allowed cursor-text pointer-events-none pointer-events-auto outline-none appearance-none antialiased subpixel-antialiased box-border box-content focus:outline-none select-text isolate transform-gpu will-change-transform overflow-visible static not-italic normal-case not-sr-only container prose "
+
+pub fn num(x: f64) -> Json {
+    if x == x.floor() and x.abs() < 1e15 { return Json.Int(i64.saturate(x)) }
+    return Json.Float(x)
+}
+
+fn set(f: mut Flat, key: str, v: own Json) {
+    f.insert(String(key), v)
+}
+
+// A length in brackets or CSS: `13px`, `1.5rem` (14 px each), `2em`, or none.
+pub fn css_px(text: String) -> f64? {
+    let t = text.trim()
+    if t == "0" { return some(0.0) }
+    if t.ends_with("px") { return f64.parse(t.trim_suffix("px")) }
+    if t.ends_with("rem") { return f64.parse(t.trim_suffix("rem")).map(|n| n * 14.0) }
+    if t.ends_with("em") { return f64.parse(t.trim_suffix("em")).map(|n| n * 14.0) }
+    return f64.parse(t)
+}
+
+// Tailwind's spacing scale (`4` is 16 px, `px` is 1), or a length in brackets.
+fn spacing(v: String) -> f64? {
+    if v == "px" { return some(1.0) }
+    if v.starts_with("[") and v.ends_with("]") { return css_px(v[1..v.len() - 1]) }
+    let n = f64.parse(v) else return none
+    if n < 0.0 or n > 200.0 or n * 4.0 != (n * 4.0).floor() { return none }
+    return some(n * 4.0)
+}
+
+// A size: the scale, `full`, `fit`, `auto`, a fraction (`1/2`), or a length or
+// percentage in brackets.
+fn size_value(v: String) -> Json? {
+    if v == "full" { return some(Json.Str(String("full"))) }
+    if v == "fit" or v == "min" or v == "max" { return some(Json.Str(String("fit"))) }
+    if v == "auto" { return some(Json.Str(String("auto"))) }
+    if let (a, b) = v.split_once("/") {
+        let n = f64.parse(a) else return none
+        let d = f64.parse(b) else return none
+        if d <= 0.0 { return none }
+        return some(Json.Str("{pct(n / d * 100.0)}%"))
+    }
+    if v.starts_with("[") and v.ends_with("]") and v.ends_with("%]") {
+        let n = f64.parse(v[1..v.len() - 2]) else return none
+        return some(Json.Str("{pct(n)}%"))
+    }
+    let px = spacing(v) else return none
+    return some(num(px))
+}
+
+fn pct(x: f64) -> String {
+    let r = (x * 1000.0).floor() / 1000.0
+    return "{num(r)}"
+}
+
+// The widths `max-w-` names.
+fn named_width(v: String) -> f64? {
+    let names = "xs 320 sm 384 md 448 lg 512 xl 576 2xl 672 3xl 768 4xl 896 5xl 1024 prose 600".split(" ")
+    var k = 0usize
+    while k + 1 < names.len() {
+        if names[k] == v { return f64.parse(names[k + 1]) }
+        k += 2
+    }
+    return none
+}
+
+// Text sizes, in pixels, with their line heights as multiples.
+fn text_size(v: String) -> (f64, f64)? {
+    let sizes = "xs 12 1.4 sm 13 1.45 base 14 1.55 lg 16 1.5 xl 18 1.4 2xl 22 1.3 3xl 26 1.25 4xl 30 1.2 5xl 36 1.1 6xl 48 1.05 7xl 60 1".split(" ")
+    var k = 0usize
+    while k + 2 < sizes.len() {
+        if sizes[k] == v { return some((f64.parse(sizes[k + 1]) ?? 14.0, f64.parse(sizes[k + 2]) ?? 1.5)) }
+        k += 3
+    }
+    return none
+}
+
+fn radius_value(v: String) -> f64? {
+    if v.len() == 0 { return some(6.0) }
+    let names = "none 0 sm 4 md 8 lg 10 xl 14 2xl 16 3xl 24 full 9999 card 10 button 8 chip 6 bubble 14 row 6 input 8".split(" ")
+    var k = 0usize
+    while k + 1 < names.len() {
+        if names[k] == v { return f64.parse(names[k + 1]) }
+        k += 2
+    }
+    if v.starts_with("[") and v.ends_with("]") { return css_px(v[1..v.len() - 1]) }
+    return none
+}
+
+fn shadow(v: String) -> Json? {
+    var layers = List<(f64, f64, f64, f64, f64)>()
+    if v == "none" {
+        return some(Json.Array(List<Json>()))
+    } else if v == "sm" {
+        layers.push((0.0, 1.0, 2.0, 0.0, 0.05))
+    } else if v.len() == 0 {
+        layers.push((0.0, 1.0, 3.0, 0.0, 0.1))
+        layers.push((0.0, 1.0, 2.0, -1.0, 0.1))
+    } else if v == "md" {
+        layers.push((0.0, 4.0, 6.0, -1.0, 0.1))
+        layers.push((0.0, 2.0, 4.0, -2.0, 0.1))
+    } else if v == "lg" {
+        layers.push((0.0, 10.0, 15.0, -3.0, 0.1))
+        layers.push((0.0, 4.0, 6.0, -4.0, 0.1))
+    } else if v == "xl" {
+        layers.push((0.0, 20.0, 25.0, -5.0, 0.1))
+        layers.push((0.0, 8.0, 10.0, -6.0, 0.1))
+    } else if v == "2xl" {
+        layers.push((0.0, 25.0, 50.0, -12.0, 0.25))
+    } else {
+        return none
+    }
+    var out = List<Json>()
+    for (x, y, blur, spread, a) in layers {
+        let alpha = i64.round(a * 255.0)
+        let digits = "0123456789abcdef"
+        let hi = usize.try_from(alpha / 16) ?? 0
+        let lo = usize.try_from(alpha % 16) ?? 0
+        out.push(Obj.new().j("x", num(x)).j("y", num(y)).j("blur", num(blur)).j("spread", num(spread)).s("color", "#000000{digits[hi..hi + 1]}{digits[lo..lo + 1]}").done())
+    }
+    return some(Json.Array(out))
+}
+
+fn blur_value(v: String) -> f64? {
+    let names = "none 0 sm 4 md 12 lg 16 xl 24 2xl 40 3xl 64".split(" ")
+    if v.len() == 0 { return some(8.0) }
+    var k = 0usize
+    while k + 1 < names.len() {
+        if names[k] == v { return f64.parse(names[k + 1]) }
+        k += 2
+    }
+    if v.starts_with("[") and v.ends_with("]") { return css_px(v[1..v.len() - 1]) }
+    return none
+}
+
+fn word(list: String, v: String) -> bool {
+    return " {list} ".contains(" {v} ")
+}
+
+// A grid's tracks, from `3` or `[200px_1fr_auto]`.
+fn tracks(v: String) -> Json? {
+    if v == "none" { return some(Json.Array(List<Json>())) }
+    if let n = u32.parse(v) {
+        if n < 1 or n > 24 { return none }
+        var out = List<Json>()
+        for _ in 0u32..n {
+            out.push(Json.Str(String("1fr")))
+        }
+        return some(Json.Array(out))
+    }
+    if v.starts_with("[") and v.ends_with("]") { return css_tracks(v[1..v.len() - 1].replace("_", " ")) }
+    return none
+}
+
+// CSS's grid-template-columns: `200px 1fr auto`, `repeat(3, 1fr)`, `minmax(0, 1fr)`.
+pub fn css_tracks(text: String) -> Json? {
+    var out = List<Json>()
+    var t = text.trim().copy()
+    while t.len() > 0 {
+        if t.starts_with("repeat(") {
+            let close = t.find(")") else return none
+            let inner = t[7..close]
+            let (count, what) = inner.split_once(",") else return none
+            let n = u32.parse(count.trim()) else return none
+            let one = css_tracks(what.trim()) else return none
+            for _ in 0u32..n.min(24) {
+                if let Json.Array(xs) = one.copy() {
+                    for x in xs {
+                        out.push(x.copy())
+                    }
+                }
+            }
+            t = t[close + 1..].trim()
+            continue
+        }
+        if t.starts_with("minmax(") {
+            let close = t.find(")") else return none
+            let (a, b) = t[7..close].split_once(",") else return none
+            let lo = one_track(a.trim()) else return none
+            let hi = one_track(b.trim()) else return none
+            out.push(Obj.new().j("minmax", Json.Array([lo, hi])).done())
+            t = t[close + 1..].trim()
+            continue
+        }
+        let end = t.find(" ") ?? t.len()
+        let track = one_track(t[..end]) else return none
+        out.push(track)
+        t = t[end..].trim()
+    }
+    return some(Json.Array(out))
+}
+
+fn one_track(t: String) -> Json? {
+    if t.ends_with("fr") {
+        let n = f64.parse(t.trim_suffix("fr")) else return none
+        return some(Json.Str("{num(n)}fr"))
+    }
+    if t == "auto" { return some(Json.Str(String("auto"))) }
+    if t == "min-content" { return some(Json.Str(String("min"))) }
+    if t == "max-content" { return some(Json.Str(String("max"))) }
+    if t.ends_with("%") { return some(Json.Str(t.copy())) }
+    let px = css_px(t) else return none
+    return some(num(px))
+}
+
+// One class, without its variants, into `f`. False when it isn't one.
+pub fn utility(class: String, f: mut Flat) -> bool {
+    var u = class.copy()
+    var neg = false
+    if u.starts_with("!") { u = u[1..] }
+    if u.starts_with("-") {
+        neg = true
+        u = u[1..]
+    }
+    let sign = if neg { -1.0 } else { 1.0 }
+    if word(IGNORED, u.copy()) { return true }
+    if u == "sr-only" {
+        set(mut f, "display", Json.Str(String("none")))
+        return true
+    }
+
+    // Display and flex.
+    if u == "block" or u == "inline-block" or u == "inline" or u == "flow-root" or u == "table" {
+        set(mut f, "display", Json.Str(String("block")))
+        return true
+    }
+    if u == "flex" or u == "inline-flex" {
+        set(mut f, "display", Json.Str(String("flex")))
+        return true
+    }
+    if u == "grid" or u == "inline-grid" {
+        set(mut f, "display", Json.Str(String("grid")))
+        return true
+    }
+    if u == "hidden" {
+        set(mut f, "display", Json.Str(String("none")))
+        return true
+    }
+    if u == "flex-row" or u == "flex-col" or u == "flex-row-reverse" or u == "flex-col-reverse" {
+        let d = u.trim_prefix("flex-").replace("reverse", "rev")
+        set(mut f, "dir", Json.Str(d))
+        return true
+    }
+    if u == "flex-wrap" or u == "flex-wrap-reverse" {
+        set(mut f, "wrap", Json.Bool(true))
+        return true
+    }
+    if u == "flex-nowrap" {
+        set(mut f, "wrap", Json.Bool(false))
+        return true
+    }
+    if u == "flex-1" {
+        set(mut f, "grow", Json.Int(1))
+        set(mut f, "shrink", Json.Int(1))
+        set(mut f, "basis", Json.Int(0))
+        return true
+    }
+    if u == "flex-auto" {
+        set(mut f, "grow", Json.Int(1))
+        set(mut f, "shrink", Json.Int(1))
+        set(mut f, "basis", Json.Str(String("auto")))
+        return true
+    }
+    if u == "flex-initial" {
+        set(mut f, "grow", Json.Int(0))
+        set(mut f, "shrink", Json.Int(1))
+        return true
+    }
+    if u == "flex-none" {
+        set(mut f, "grow", Json.Int(0))
+        set(mut f, "shrink", Json.Int(0))
+        return true
+    }
+    if u == "grow" or u == "flex-grow" {
+        set(mut f, "grow", Json.Int(1))
+        return true
+    }
+    if u == "grow-0" or u == "flex-grow-0" {
+        set(mut f, "grow", Json.Int(0))
+        return true
+    }
+    if u == "shrink" or u == "flex-shrink" {
+        set(mut f, "shrink", Json.Int(1))
+        return true
+    }
+    if u == "shrink-0" or u == "flex-shrink-0" {
+        set(mut f, "shrink", Json.Int(0))
+        return true
+    }
+    if u.starts_with("basis-") {
+        let v = size_value(u[6..]) else return false
+        set(mut f, "basis", v)
+        return true
+    }
+    let aligns = "start center end stretch baseline"
+    if u.starts_with("items-") and word(aligns, u[6..]) {
+        set(mut f, "align", Json.Str(u[6..]))
+        return true
+    }
+    if u.starts_with("self-") and word("{aligns} auto", u[5..]) {
+        set(mut f, "self", Json.Str(u[5..]))
+        return true
+    }
+    let justifies = "start center end between around evenly stretch"
+    if u.starts_with("justify-") and word(justifies, u[8..]) {
+        set(mut f, "justify", Json.Str(u[8..]))
+        return true
+    }
+    if u.starts_with("content-") and word(justifies, u[8..]) {
+        set(mut f, "content", Json.Str(u[8..]))
+        return true
+    }
+    if u.starts_with("place-items-") and word(aligns, u[12..]) {
+        set(mut f, "align", Json.Str(u[12..]))
+        set(mut f, "justify-items", Json.Str(u[12..]))
+        return true
+    }
+    if u.starts_with("place-content-") and word(justifies, u[14..]) {
+        set(mut f, "content", Json.Str(u[14..]))
+        set(mut f, "justify", Json.Str(u[14..]))
+        return true
+    }
+
+    // Grid.
+    if u.starts_with("grid-cols-") {
+        let v = tracks(u[10..]) else return false
+        set(mut f, "cols", v)
+        return true
+    }
+    if u.starts_with("grid-rows-") {
+        let v = tracks(u[10..]) else return false
+        set(mut f, "rows", v)
+        return true
+    }
+    if u == "col-span-full" or u == "row-span-full" {
+        set(mut f, if u.starts_with("col") { "colspan" } else { "rowspan" }, Json.Int(-1))
+        return true
+    }
+    if u.starts_with("col-span-") or u.starts_with("row-span-") {
+        let n = i64.parse(u[9..]) else return false
+        if n < 1 or n > 24 { return false }
+        set(mut f, if u.starts_with("col") { "colspan" } else { "rowspan" }, Json.Int(n))
+        return true
+    }
+    if u.starts_with("col-start-") or u.starts_with("row-start-") {
+        let n = i64.parse(u[10..]) else return false
+        if n < 1 or n > 25 { return false }
+        set(mut f, if u.starts_with("col") { "colstart" } else { "rowstart" }, Json.Int(n))
+        return true
+    }
+    if u.starts_with("grid-flow-") {
+        let v = u[10..].replace("-dense", "-dense")
+        if not word("row col dense row-dense col-dense", v.copy()) { return false }
+        set(mut f, "flow", Json.Str(if v == "dense" { String("row-dense") } else { v }))
+        return true
+    }
+
+    // Spacing.
+    if u.starts_with("gap-x-") or u.starts_with("gap-y-") {
+        let v = spacing(u[6..]) else return false
+        set(mut f, if u.starts_with("gap-x") { "gapc" } else { "gapr" }, num(v))
+        return true
+    }
+    if u.starts_with("gap-") {
+        let v = spacing(u[4..]) else return false
+        set(mut f, "gapr", num(v))
+        set(mut f, "gapc", num(v))
+        return true
+    }
+    if u.starts_with("space-x-") or u.starts_with("space-y-") {
+        let v = spacing(u[8..]) else return false
+        set(mut f, if u.starts_with("space-x") { "spacex" } else { "spacey" }, num(v))
+        return true
+    }
+    for (prefix, keys) in [("p-", "pt pr pb pl"), ("px-", "pl pr"), ("py-", "pt pb"), ("pt-", "pt"), ("pr-", "pr"), ("pb-", "pb"), ("pl-", "pl"), ("ps-", "pl"), ("pe-", "pr"), ("m-", "mt mr mb ml"), ("mx-", "ml mr"), ("my-", "mt mb"), ("mt-", "mt"), ("mr-", "mr"), ("mb-", "mb"), ("ml-", "ml"), ("ms-", "ml"), ("me-", "mr")] {
+        if not u.starts_with(prefix) { continue }
+        let v = u[prefix.len()..]
+        var value = Json.Null
+        if v == "auto" and prefix.starts_with("m") {
+            value = Json.Str(String("auto"))
+        } else {
+            let px = spacing(v) else return false
+            if neg and prefix.starts_with("p") { return false }
+            value = num(px * sign)
+        }
+        for k in keys.split(" ") {
+            f.insert(k.copy(), value.copy())
+        }
+        return true
+    }
+
+    // Size.
+    if u.starts_with("size-") {
+        let v = size_value(u[5..]) else return false
+        set(mut f, "w", v.copy())
+        set(mut f, "h", v)
+        return true
+    }
+    for (prefix, key) in [("min-w-", "minw"), ("max-w-", "maxw"), ("min-h-", "minh"), ("max-h-", "maxh"), ("w-", "w"), ("h-", "h")] {
+        if not u.starts_with(prefix) { continue }
+        let v = u[prefix.len()..]
+        if v == "screen" or v.ends_with("vh]") or v.ends_with("vw]") or v == "svh" or v == "dvh" { return false }
+        if key == "maxw" {
+            if let px = named_width(v.copy()) {
+                set(mut f, "maxw", num(px))
+                return true
+            }
+            if v == "none" { return true }
+        }
+        let value = size_value(v) else return false
+        f.insert(String(key), value)
+        return true
+    }
+    if u == "aspect-square" {
+        set(mut f, "aspect", Json.Int(1))
+        return true
+    }
+    if u == "aspect-video" {
+        set(mut f, "aspect", Json.Float(16.0 / 9.0))
+        return true
+    }
+    if u.starts_with("aspect-[") and u.ends_with("]") {
+        let (a, b) = u[8..u.len() - 1].split_once("/") else return false
+        let x = f64.parse(a) else return false
+        let y = f64.parse(b) else return false
+        if y <= 0.0 { return false }
+        set(mut f, "aspect", Json.Float(x / y))
+        return true
+    }
+
+    // Position.
+    if u == "relative" or u == "absolute" {
+        set(mut f, "pos", Json.Str(String(if u == "relative" { "rel" } else { "abs" })))
+        return true
+    }
+    if u == "fixed" or u == "sticky" { return false }
+    for (prefix, keys) in [("inset-x-", "ir il"), ("inset-y-", "it ib"), ("inset-", "it ir ib il"), ("top-", "it"), ("right-", "ir"), ("bottom-", "ib"), ("left-", "il"), ("start-", "il"), ("end-", "ir")] {
+        if not u.starts_with(prefix) { continue }
+        let raw = size_value(u[prefix.len()..]) else return false
+        var value = raw.copy()
+        if neg {
+            if let n = raw.as_f64() { value = num(-n) }
+            if let s = raw.as_str() { value = Json.Str("-{s}") }
+        }
+        for k in keys.split(" ") {
+            f.insert(k.copy(), value.copy())
+        }
+        return true
+    }
+    if u.starts_with("z-") {
+        let n = i64.parse(u[2..]) else return false
+        set(mut f, "z", Json.Int(n * i64.saturate(sign)))
+        return true
+    }
+    if u == "overflow-hidden" or u == "overflow-clip" {
+        set(mut f, "overflow", Json.Str(String("hidden")))
+        return true
+    }
+    if u == "overflow-auto" or u == "overflow-scroll" {
+        set(mut f, "overflow", Json.Str(String("scroll")))
+        return true
+    }
+    if u == "overflow-x-auto" or u == "overflow-x-scroll" {
+        set(mut f, "overflow", Json.Str(String("scroll-x")))
+        return true
+    }
+    if u == "overflow-y-auto" or u == "overflow-y-scroll" {
+        set(mut f, "overflow", Json.Str(String("scroll-y")))
+        return true
+    }
+    if u == "overflow-x-hidden" or u == "overflow-y-hidden" {
+        set(mut f, "overflow", Json.Str(String("hidden")))
+        return true
+    }
+
+    // Text.
+    if u.starts_with("text-") {
+        let v = u[5..]
+        if let (px, lh) = text_size(v.copy()) {
+            set(mut f, "size", num(px))
+            set(mut f, "lh", Json.Float(lh))
+            return true
+        }
+        if word("left center right justify start end", v.copy()) {
+            let a = if v == "start" { String("left") } else if v == "end" { String("right") } else { v.copy() }
+            set(mut f, "talign", Json.Str(a))
+            return true
+        }
+        if v.starts_with("[") {
+            if let px = css_px(v[1..v.len() - 1]) {
+                set(mut f, "size", num(px))
+                return true
+            }
+        }
+        let c = class_color(v) else return false
+        set(mut f, "fg", Json.Str(c))
+        return true
+    }
+    if u.starts_with("font-") {
+        let v = u[5..]
+        let weights = "thin 300 extralight 300 light 300 normal 400 medium 500 semibold 600 bold 700 extrabold 700 black 700".split(" ")
+        var k = 0usize
+        while k + 1 < weights.len() {
+            if weights[k] == v {
+                set(mut f, "weight", Json.Int(i64.parse(weights[k + 1]) ?? 400))
+                return true
+            }
+            k += 2
+        }
+        if v == "mono" or v == "sans" or v == "serif" {
+            set(mut f, "font", Json.Str(String(if v == "mono" { "mono" } else { "sans" })))
+            return true
+        }
+        return false
+    }
+    if u == "italic" {
+        set(mut f, "italic", Json.Bool(true))
+        return true
+    }
+    if u == "underline" or u == "line-through" or u == "no-underline" {
+        set(mut f, "deco", Json.Str(String(if u == "underline" { "underline" } else if u == "line-through" { "strike" } else { "none" })))
+        return true
+    }
+    if u == "uppercase" or u == "lowercase" or u == "capitalize" {
+        set(mut f, "case", Json.Str(String(if u == "uppercase" { "upper" } else if u == "lowercase" { "lower" } else { "cap" })))
+        return true
+    }
+    if u.starts_with("leading-") {
+        let v = u[8..]
+        let names = "none 1 tight 1.25 snug 1.375 normal 1.5 relaxed 1.625 loose 2".split(" ")
+        var k = 0usize
+        while k + 1 < names.len() {
+            if names[k] == v {
+                set(mut f, "lh", Json.Float(f64.parse(names[k + 1]) ?? 1.5))
+                return true
+            }
+            k += 2
+        }
+        let px = spacing(v) else return false
+        set(mut f, "lhpx", num(px))
+        return true
+    }
+    if u.starts_with("tracking-") {
+        let names = "tighter -0.05 tight -0.025 normal 0 wide 0.025 wider 0.05 widest 0.1".split(" ")
+        var k = 0usize
+        while k + 1 < names.len() {
+            if names[k] == u[9..] {
+                set(mut f, "track", Json.Float(f64.parse(names[k + 1]) ?? 0.0))
+                return true
+            }
+            k += 2
+        }
+        return false
+    }
+    if u == "tabular-nums" {
+        set(mut f, "num", Json.Str(String("tabular")))
+        return true
+    }
+    if u == "truncate" {
+        set(mut f, "clamp", Json.Int(1))
+        set(mut f, "ws", Json.Str(String("nowrap")))
+        set(mut f, "overflow", Json.Str(String("hidden")))
+        return true
+    }
+    if u.starts_with("line-clamp-") {
+        let n = i64.parse(u[11..]) else return false
+        set(mut f, "clamp", Json.Int(n))
+        return true
+    }
+    if u.starts_with("whitespace-") {
+        let v = u[11..]
+        if v == "normal" { return true }
+        if not word("nowrap pre pre-wrap pre-line", v.copy()) { return false }
+        set(mut f, "ws", Json.Str(if v == "pre-line" { String("pre-wrap") } else { v }))
+        return true
+    }
+    if u == "break-words" or u == "break-all" or u == "break-normal" {
+        if u != "break-normal" { set(mut f, "wbreak", Json.Str(String(if u == "break-all" { "all" } else { "words" }))) }
+        return true
+    }
+    if u == "select-none" {
+        set(mut f, "select", Json.Bool(false))
+        return true
+    }
+    if u == "select-all" { return true }
+
+    // Colour and paint.
+    if u.starts_with("bg-gradient-to-") {
+        let dirs = "t 0 tr 45 r 90 br 135 b 180 bl 225 l 270 tl 315".split(" ")
+        var k = 0usize
+        while k + 1 < dirs.len() {
+            if dirs[k] == u[15..] {
+                set(mut f, "gdir", Json.Int(i64.parse(dirs[k + 1]) ?? 180))
+                return true
+            }
+            k += 2
+        }
+        return false
+    }
+    if u.starts_with("bg-linear-to-") { return utility("bg-gradient-to-{u[13..]}", mut f) }
+    if u.starts_with("bg-") {
+        if u == "bg-none" {
+            set(mut f, "bg", Json.Str(String("transparent")))
+            return true
+        }
+        let c = class_color(u[3..]) else return false
+        set(mut f, "bg", Json.Str(c))
+        return true
+    }
+    for (prefix, key) in [("from-", "gfrom"), ("via-", "gvia"), ("to-", "gto")] {
+        if not u.starts_with(prefix) { continue }
+        let v = u[prefix.len()..]
+        if v.ends_with("%") {
+            let n = f64.parse(v.trim_suffix("%")) else return false
+            f.insert("{key}at", Json.Float(n / 100.0))
+            return true
+        }
+        let c = class_color(v) else return false
+        f.insert(String(key), Json.Str(c))
+        return true
+    }
+    if u.starts_with("fill-") {
+        if u == "fill-none" {
+            set(mut f, "fill", Json.Str(String("transparent")))
+            return true
+        }
+        let c = class_color(u[5..]) else return false
+        set(mut f, "fill", Json.Str(c))
+        return true
+    }
+    if u.starts_with("stroke-") {
+        if let n = f64.parse(u[7..]) {
+            set(mut f, "sw", num(n))
+            return true
+        }
+        let c = class_color(u[7..]) else return false
+        set(mut f, "stroke", Json.Str(c))
+        return true
+    }
+    if u.starts_with("opacity-") {
+        let n = f64.parse(u[8..]) else return false
+        if n < 0.0 or n > 100.0 { return false }
+        set(mut f, "opacity", Json.Float(n / 100.0))
+        return true
+    }
+
+    // Borders and corners.
+    if u == "border" or u.starts_with("border-") {
+        let v = if u == "border" { String() } else { u[7..] }
+        if v == "dashed" or v == "dotted" or v == "solid" {
+            set(mut f, "bs", Json.Str(v))
+            return true
+        }
+        if v == "none" {
+            set(mut f, "bs", Json.Str(String("solid")))
+            for k in ["bwt", "bwr", "bwb", "bwl"] {
+                set(mut f, k, Json.Int(0))
+            }
+            return true
+        }
+        var side_keys = "bwt bwr bwb bwl"
+        var w = v.copy()
+        for (s, keys) in [("t", "bwt"), ("r", "bwr"), ("b", "bwb"), ("l", "bwl"), ("x", "bwl bwr"), ("y", "bwt bwb"), ("s", "bwl"), ("e", "bwr")] {
+            if v == s or v.starts_with("{s}-") {
+                side_keys = keys
+                w = if v == s { String() } else { v[s.len() + 1..] }
+            }
+        }
+        var width = 1.0
+        if w.len() > 0 {
+            if let n = f64.parse(w) {
+                width = n
+            } else if w.starts_with("[") and w.ends_with("]") {
+                let px = css_px(w[1..w.len() - 1]) else return false
+                width = px
+            } else if side_keys == "bwt bwr bwb bwl" {
+                let c = class_color(w) else return false
+                set(mut f, "bc", Json.Str(c))
+                return true
+            } else {
+                return false
+            }
+        }
+        for k in side_keys.split(" ") {
+            f.insert(k.copy(), num(width))
+        }
+        return true
+    }
+    if u.starts_with("divide-") {
+        let v = u[7..]
+        if v == "x" or v == "y" or v.starts_with("x-") or v.starts_with("y-") {
+            let w = if v.len() == 1 { 1.0 } else { f64.parse(v[2..]) ?? -1.0 }
+            if w < 0.0 { return false }
+            set(mut f, if v.starts_with("x") { "dividex" } else { "dividey" }, num(w))
+            return true
+        }
+        let c = class_color(v) else return false
+        set(mut f, "dividec", Json.Str(c))
+        return true
+    }
+    if u == "rounded" or u.starts_with("rounded-") {
+        let v = if u == "rounded" { String() } else { u[8..] }
+        var corners = "rtl rtr rbr rbl"
+        var r = v.copy()
+        for (s, keys) in [("tl", "rtl"), ("tr", "rtr"), ("br", "rbr"), ("bl", "rbl"), ("t", "rtl rtr"), ("r", "rtr rbr"), ("b", "rbr rbl"), ("l", "rtl rbl"), ("s", "rtl rbl"), ("e", "rtr rbr")] {
+            if corners != "rtl rtr rbr rbl" { break }
+            if v == s or v.starts_with("{s}-") {
+                corners = keys
+                r = if v == s { String() } else { v[s.len() + 1..] }
+            }
+        }
+        let px = radius_value(r) else return false
+        for k in corners.split(" ") {
+            f.insert(k.copy(), num(px))
+        }
+        return true
+    }
+    if u == "ring" or u.starts_with("ring-") {
+        let v = if u == "ring" { String() } else { u[5..] }
+        if v.starts_with("offset-") {
+            let n = f64.parse(v[7..]) else return false
+            set(mut f, "ringoff", num(n))
+            return true
+        }
+        if v.len() == 0 {
+            set(mut f, "ringw", Json.Int(3))
+            return true
+        }
+        if let n = f64.parse(v.copy()) {
+            set(mut f, "ringw", num(n))
+            return true
+        }
+        let c = class_color(v) else return false
+        set(mut f, "ringc", Json.Str(c))
+        return true
+    }
+    if u.starts_with("outline-") {
+        let v = u[8..]
+        if let n = f64.parse(v.copy()) {
+            set(mut f, "ringw", num(n))
+            return true
+        }
+        if v == "none" or v == "dashed" or v == "dotted" { return true }
+        let c = class_color(v) else return false
+        set(mut f, "ringc", Json.Str(c))
+        return true
+    }
+    if u == "shadow" or u.starts_with("shadow-") {
+        let v = if u == "shadow" { String() } else { u[7..] }
+        let s = shadow(v) else return false
+        set(mut f, "shadow", s)
+        return true
+    }
+
+    // Effects.
+    if u == "blur" or u.starts_with("blur-") {
+        let px = blur_value(if u == "blur" { String() } else { u[5..] }) else return false
+        set(mut f, "blur", num(px))
+        return true
+    }
+    if u == "backdrop-blur" or u.starts_with("backdrop-blur-") {
+        let px = blur_value(if u == "backdrop-blur" { String() } else { u[14..] }) else return false
+        set(mut f, "bblur", num(px))
+        return true
+    }
+    if u == "grayscale" or u == "invert" {
+        set(mut f, if u == "invert" { "invert" } else { "grayscale" }, Json.Int(1))
+        return true
+    }
+    if u.starts_with("brightness-") {
+        let n = f64.parse(u[11..]) else return false
+        set(mut f, "brightness", Json.Float(n / 100.0))
+        return true
+    }
+    if u.starts_with("mix-blend-") { return true }
+
+    // Transforms.
+    if u.starts_with("rotate-") {
+        let parsed = if u.starts_with("rotate-[") { f64.parse(u[8..u.len() - 1].trim_suffix("deg")) } else { f64.parse(u[7..]) }
+        let n = parsed else return false
+        set(mut f, "rotate", num(n * sign))
+        return true
+    }
+    if u.starts_with("scale-x-") or u.starts_with("scale-y-") {
+        let n = f64.parse(u[8..]) else return false
+        set(mut f, if u.starts_with("scale-x") { "scalex" } else { "scaley" }, Json.Float(n / 100.0 * sign))
+        return true
+    }
+    if u.starts_with("scale-") {
+        let n = f64.parse(u[6..]) else return false
+        set(mut f, "scalex", Json.Float(n / 100.0))
+        set(mut f, "scaley", Json.Float(n / 100.0))
+        return true
+    }
+    if u.starts_with("translate-x-") or u.starts_with("translate-y-") {
+        let v = size_value(u[12..]) else return false
+        var value = v.copy()
+        if neg {
+            if let n = v.as_f64() { value = num(-n) }
+            if let s = v.as_str() { value = Json.Str("-{s}") }
+        }
+        set(mut f, if u.starts_with("translate-x") { "tx" } else { "ty" }, value)
+        return true
+    }
+    if u.starts_with("skew-x-") or u.starts_with("skew-y-") {
+        let n = f64.parse(u[7..]) else return false
+        set(mut f, if u.starts_with("skew-x") { "skewx" } else { "skewy" }, num(n * sign))
+        return true
+    }
+    if u.starts_with("origin-") {
+        let names = "center 0.5,0.5 top 0.5,0 bottom 0.5,1 left 0,0.5 right 1,0.5 top-left 0,0 top-right 1,0 bottom-left 0,1 bottom-right 1,1".split(" ")
+        var k = 0usize
+        while k + 1 < names.len() {
+            if names[k] == u[7..] {
+                let (x, y) = names[k + 1].split_once(",") ?? (String("0.5"), String("0.5"))
+                set(mut f, "origin", Json.Array([Json.Float(f64.parse(x) ?? 0.5), Json.Float(f64.parse(y) ?? 0.5)]))
+                return true
+            }
+            k += 2
+        }
+        return false
+    }
+
+    // Motion.
+    if u == "transition" or u.starts_with("transition-") {
+        let v = if u == "transition" { String("colors opacity transform") } else { u[11..] }
+        if v == "none" { return true }
+        let props = if v == "all" { String("colors opacity transform size") } else if v == "shadow" { String("colors") } else { v }
+        var list = List<Json>()
+        for p in props.split(" ") {
+            if not word("colors opacity transform size", p.copy()) { return false }
+            list.push(Json.Str(p.copy()))
+        }
+        set(mut f, "trprops", Json.Array(list))
+        return true
+    }
+    if u.starts_with("duration-") {
+        let n = f64.parse(u[9..]) else return false
+        set(mut f, "trms", num(n))
+        return true
+    }
+    if u.starts_with("delay-") {
+        let n = f64.parse(u[6..]) else return false
+        set(mut f, "trdelay", num(n))
+        return true
+    }
+    if u.starts_with("ease-") {
+        let v = u[5..]
+        if not word("linear in out in-out spring", v.copy()) { return false }
+        set(mut f, "trease", Json.Str(v))
+        return true
+    }
+    if u == "animate-none" { return true }
+    if u.starts_with("animate-") {
+        let v = u[8..]
+        if v == "in" {
+            set(mut f, "enter", Json.Bool(true))
+            return true
+        }
+        if word("spin pulse bounce ping shimmer", v.copy()) {
+            let ms: i64 = if v == "spin" { 1000 } else if v == "bounce" { 1000 } else { 2000 }
+            set(mut f, "anim", Obj.new().s("name", v).i("ms", ms).s("iter", String("inf")).s("ease", String(if v == "spin" { "linear" } else { "in-out" })).done())
+            return true
+        }
+        if v.starts_with("[") and v.ends_with("]") {
+            let bits = v[1..v.len() - 1].split("_")
+            var anim = Obj.new().s("name", bits[0].copy()).i("ms", 1000).s("ease", String("in-out")).i("iter", 1)
+            for p in bits[1..] {
+                if p.ends_with("ms") {
+                    anim = anim.j("ms", num(f64.parse(p.trim_suffix("ms")) ?? 1000.0))
+                } else if p.ends_with("s") and f64.parse(p.trim_suffix("s")) != none {
+                    anim = anim.j("ms", num((f64.parse(p.trim_suffix("s")) ?? 1.0) * 1000.0))
+                } else if p == "infinite" {
+                    anim = anim.s("iter", String("inf"))
+                } else if word("linear ease-in ease-out ease-in-out in out in-out spring", p.copy()) {
+                    anim = anim.s("ease", p.trim_prefix("ease-"))
+                } else if word("alternate reverse normal", p.copy()) {
+                    anim = anim.s("dir", p.copy())
+                } else if let n = i64.parse(p) {
+                    anim = anim.i("iter", n)
+                } else {
+                    return false
+                }
+            }
+            set(mut f, "anim", anim.done())
+            return true
+        }
+        return false
+    }
+    if u.starts_with("fade-in") or u.starts_with("zoom-in") or u.starts_with("slide-in-from-") {
+        set(mut f, "enter", Json.Bool(true))
+        if u == "fade-in" {
+            set(mut f, "enterfade", Json.Int(0))
+        } else if u.starts_with("fade-in-") {
+            set(mut f, "enterfade", Json.Float((f64.parse(u[8..]) ?? 0.0) / 100.0))
+        } else if u.starts_with("zoom-in-") {
+            set(mut f, "enterscale", Json.Float((f64.parse(u[8..]) ?? 95.0) / 100.0))
+        } else if u == "zoom-in" {
+            set(mut f, "enterscale", Json.Float(0.95))
+        } else {
+            let rest = u[14..]
+            let (side, amount) = rest.split_once("-") ?? (rest.copy(), String("2"))
+            let px = spacing(amount) ?? 8.0
+            if side == "bottom" {
+                set(mut f, "entery", num(px))
+            } else if side == "top" {
+                set(mut f, "entery", num(-px))
+            } else if side == "left" {
+                set(mut f, "enterx", num(-px))
+            } else if side == "right" {
+                set(mut f, "enterx", num(px))
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+    if u.starts_with("group") {
+        if u == "group" {
+            set(mut f, "group", Json.Bool(true))
+            return true
+        }
+        return false
+    }
+    return false
+}
+
+// The variant of `name` as the tree names it, or none.
+fn variant(name: String) -> String? {
+    if name == "active" { return some(String("pressed")) }
+    if VARIANTS.contains(" {name} ") { return some(name.copy()) }
+    return none
+}
+
+// Splits `a:b:c` at its colons, outside brackets.
+fn parts(class: String) -> List<String> {
+    var out = List<String>()
+    var depth = 0
+    var start = 0usize
+    var i = 0usize
+    for b in class.to_bytes() {
+        if b == b'[' { depth += 1 }
+        if b == b']' { depth -= 1 }
+        if b == b':' and depth == 0 {
+            out.push(class[start..i])
+            start = i + 1
+        }
+        i += 1
+    }
+    out.push(class[start..])
+    return out
+}
+
+const ORDER: str = "sm md lg dark light group-hover hover focus pressed disabled selected checked open"
+
+// The variants of a class, in the tree's order, joined with `+`.
+fn variant_key(names: List<String>) -> String {
+    var keep = List<String>()
+    for o in ORDER.split(" ") {
+        if names.contains(o) { keep.push(o.copy()) }
+    }
+    return keep.join("+")
+}
+
+// Every class in `classes` into `st`, with what's wrong with any added to
+// `problems`, at `line`.
+pub fn apply(classes: String, st: mut Styles, line: i64, problems: mut List<String>) {
+    for class in classes.split_whitespace() {
+        let ps = parts(class.copy())
+        var names = List<String>()
+        var bad = false
+        for v in ps[..ps.len() - 1] {
+            if let n = variant(v.copy()) {
+                names.push(n)
+            } else {
+                problems.push("line {line}: \"{v}:\" isn't a variant. They're hover, pressed, focus, disabled, selected, checked, open, group-hover, dark, light, sm, md and lg")
+                bad = true
+            }
+        }
+        if bad { continue }
+        let key = variant_key(names)
+        if not st.by.contains(key) { st.by.insert(key.copy(), Flat()) }
+        let utility_name = ps[ps.len() - 1].copy()
+        if not utility(utility_name.copy(), mut st.by[key]) {
+            problems.push("line {line}: {why_not(utility_name)}")
+        }
+    }
+}
+
+// Why `class` isn't one, with the nearest that is.
+pub fn why_not(class: String) -> String {
+    if class == "h-screen" or class == "w-screen" or class.contains("vh") { return "\"{class}\" isn't a class: a view is as tall as what's in it and has no screen. Give a size such as h-64, or none" }
+    if class == "fixed" or class == "sticky" { return "\"{class}\" isn't a class: nothing in a view is fixed to the window. Use relative and absolute inside the view" }
+    if class.starts_with("order-") { return "\"{class}\" isn't a class: put the element where it should go" }
+    if class.starts_with("text-") or class.starts_with("bg-") or class.starts_with("border-") {
+        let rest = class[(class.find("-") ?? 0) + 1..]
+        let near = nearest(rest.copy(), "ink ink-2 ink-3 raised raised-2 line line-strong ok bad warn accent bg side hover active button button-ink periwinkle mint apricot pink sky gold lavender grey coral moss teal plum xs sm base lg xl 2xl 3xl 4xl 5xl 6xl left center right")
+        if near.len() > 0 {
+            let head = class[..class.find("-") ?? 0]
+            return "\"{class}\" isn't a class. Did you mean \"{head}-{near}\"?"
+        }
+        return "\"{class}\" isn't a class. Colours are loom's tokens (ink, ink-2, ink-3, raised, line, ok, bad, warn, accent…), Tailwind's palette (red-500) or [#hex]"
+    }
+    let near = nearest(class.copy(), "flex flex-col flex-row flex-1 flex-wrap grid items-center items-start justify-between justify-center gap-2 p-4 px-4 py-2 m-2 w-full h-full w-fit rounded rounded-lg rounded-card rounded-full border shadow shadow-sm truncate tabular-nums font-medium font-semibold font-bold font-mono italic underline uppercase opacity-50 overflow-hidden relative absolute hidden block transition")
+    if near.len() > 0 { return "\"{class}\" isn't a class. Did you mean \"{near}\"?" }
+    return "\"{class}\" isn't a class Weft knows. Classes are Tailwind's; see weft_guide"
+}
+
+// The word in `words` nearest `w`, when it's close.
+fn nearest(w: String, words: str) -> String {
+    var best = String()
+    var best_d = 3usize
+    for c in words.split(" ") {
+        let d = distance(w.copy(), c.copy())
+        if d < best_d {
+            best_d = d
+            best = c.copy()
+        }
+    }
+    return best
+}
+
+fn distance(a: String, b: String) -> usize {
+    let x = a.to_bytes()
+    let y = b.to_bytes()
+    var prev = List<usize>()
+    for j in 0usize..y.len() + 1 {
+        prev.push(j)
+    }
+    for i in 0usize..x.len() {
+        var cur: List<usize> = [i + 1]
+        for j in 0usize..y.len() {
+            let cost = if x[i] == y[j] { 0usize } else { 1usize }
+            cur.push((prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1))
+        }
+        prev = cur
+    }
+    return prev[y.len()]
+}
+
+fn val(f: Flat, k: String) -> Json? {
+    if let v = f.find(k) { return some(v.copy()) }
+    return none
+}
+
+fn sides(f: Flat, keys: str, out: mut Obj, name: str) {
+    let ks = keys.split(" ")
+    var any = false
+    for k in ks.copy() {
+        if f.contains(k) { any = true }
+    }
+    if not any { return }
+    var list = List<Json>()
+    for k in ks {
+        list.push(val(f, k) ?? Json.Int(0))
+    }
+    out = out.copy().j(name, Json.Array(list))
+}
+
+fn insets(f: Flat, out: mut Obj) {
+    var any = false
+    for k in ["it", "ir", "ib", "il"] {
+        if f.contains(k) { any = true }
+    }
+    if not any { return }
+    var list = List<Json>()
+    for k in ["it", "ir", "ib", "il"] {
+        list.push(val(f, k) ?? Json.Null)
+    }
+    out = out.copy().j("inset", Json.Array(list))
+}
+
+// The tree's style from a flat one (docs/weft-ir.md, "Style").
+pub fn finish(f: Flat) -> Json {
+    var out = Obj.new()
+    for k in ["display", "dir", "wrap", "align", "justify", "self", "content", "grow", "shrink", "basis", "cols", "rows", "flow", "pos", "z", "w", "h", "minw", "minh", "maxw", "maxh", "aspect", "overflow", "fg", "bs", "opacity", "blur", "bblur", "size", "weight", "font", "italic", "lh", "lhpx", "track", "talign", "case", "deco", "num", "clamp", "ws", "wbreak", "select", "shadow", "anim", "group"] {
+        if let v = val(f, k) { out = out.j(k, v) }
+    }
+    if f.contains("dir") and not f.contains("display") { out = out.s("display", String("flex")) }
+    if f.contains("gapr") or f.contains("gapc") {
+        out = out.j("gap", Json.Array([val(f, "gapr") ?? Json.Int(0), val(f, "gapc") ?? Json.Int(0)]))
+    }
+    if f.contains("colspan") or f.contains("colstart") {
+        out = out.j("col", Json.Array([val(f, "colstart") ?? Json.Int(0), val(f, "colspan") ?? Json.Int(1)]))
+    }
+    if f.contains("rowspan") or f.contains("rowstart") {
+        out = out.j("row", Json.Array([val(f, "rowstart") ?? Json.Int(0), val(f, "rowspan") ?? Json.Int(1)]))
+    }
+    sides(f, "pt pr pb pl", mut out, "p")
+    sides(f, "mt mr mb ml", mut out, "m")
+    sides(f, "bwt bwr bwb bwl", mut out, "bw")
+    sides(f, "rtl rtr rbr rbl", mut out, "r")
+    insets(f, mut out)
+    if f.contains("bc") {
+        out = out.j("bc", (val(f, "bc") ?? Json.Null))
+    } else if f.contains("bwt") or f.contains("bwr") or f.contains("bwb") or f.contains("bwl") {
+        out = out.s("bc", String("@line"))
+    }
+    if f.contains("gfrom") or f.contains("gto") or f.contains("gvia") {
+        let from = (val(f, "gfrom") ?? Json.Null).as_str() ?? String("transparent")
+        let to = (val(f, "gto") ?? Json.Null).as_str() ?? String("transparent")
+        var stops: List<Json> = [Json.Array([val(f, "gfromat") ?? Json.Int(0), Json.Str(from)])]
+        if let via = (val(f, "gvia") ?? Json.Null).as_str() { stops.push(Json.Array([val(f, "gviaat") ?? Json.Float(0.5), Json.Str(via)])) }
+        stops.push(Json.Array([val(f, "gtoat") ?? Json.Int(1), Json.Str(to)]))
+        out = out.j("bg", Obj.new().j("linear", val(f, "gdir") ?? Json.Int(180)).j("stops", Json.Array(stops)).done())
+    } else if let bg = val(f, "bg") {
+        out = out.j("bg", bg)
+    }
+    if f.contains("ringw") or f.contains("ringc") {
+        out = out.j("ring", Obj.new().j("w", val(f, "ringw") ?? Json.Int(3)).j("color", val(f, "ringc") ?? Json.Str(String("@accent/0.5"))).j("offset", val(f, "ringoff") ?? Json.Int(0)).done())
+    }
+    if f.contains("grayscale") or f.contains("invert") or f.contains("brightness") {
+        var fl = Obj.new()
+        for k in ["grayscale", "invert", "brightness"] {
+            if let v = val(f, k) { fl = fl.j(k, v) }
+        }
+        out = out.j("filter", fl.done())
+    }
+    if f.contains("rotate") or f.contains("scalex") or f.contains("scaley") or f.contains("tx") or f.contains("ty") or f.contains("skewx") or f.contains("skewy") or f.contains("origin") {
+        var tf = Obj.new()
+        if let v = val(f, "rotate") { tf = tf.j("rotate", v) }
+        if f.contains("scalex") or f.contains("scaley") { tf = tf.j("scale", Json.Array([val(f, "scalex") ?? Json.Int(1), val(f, "scaley") ?? Json.Int(1)])) }
+        if let v = val(f, "tx") { tf = tf.j("tx", v) }
+        if let v = val(f, "ty") { tf = tf.j("ty", v) }
+        if f.contains("skewx") or f.contains("skewy") { tf = tf.j("skew", Json.Array([val(f, "skewx") ?? Json.Int(0), val(f, "skewy") ?? Json.Int(0)])) }
+        if let v = val(f, "origin") { tf = tf.j("origin", v) }
+        out = out.j("tf", tf.done())
+    }
+    if f.contains("trprops") or f.contains("trms") or f.contains("trease") {
+        out = out.j("tr", Obj.new().j("props", val(f, "trprops") ?? Json.Array([Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))])).j("ms", val(f, "trms") ?? Json.Int(150)).j("ease", val(f, "trease") ?? Json.Str(String("in-out"))).j("delay", val(f, "trdelay") ?? Json.Int(0)).done())
+    }
+    if f.contains("enter") {
+        var e = Obj.new().j("ms", val(f, "trms") ?? Json.Int(200)).j("ease", val(f, "trease") ?? Json.Str(String("out")))
+        e = e.j("fade", val(f, "enterfade") ?? Json.Int(if f.contains("enterscale") or f.contains("enterx") or f.contains("entery") { 1 } else { 0 }))
+        if let v = val(f, "enterscale") { e = e.j("scale", v) }
+        if let v = val(f, "enterx") { e = e.j("x", v) }
+        if let v = val(f, "entery") { e = e.j("y", v) }
+        out = out.j("enter", e.done())
+    }
+    return out.done()
+}

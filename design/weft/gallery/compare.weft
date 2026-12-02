@@ -1,0 +1,17 @@
+<view title="Cabins near Voss">
+  <table class="w-full text-sm">
+    <thead><tr><th></th><th>Fjellro</th><th>Myrkdalen Lodge</th><th>Bordalen</th></tr></thead>
+    <tbody>
+      <tr><th>Price, 3 nights</th><td>8 400 kr</td><td class="text-ok font-medium">6 900 kr</td><td>9 750 kr</td></tr>
+      <tr><th>Sleeps</th><td>6</td><td>4</td><td class="text-ok font-medium">8</td></tr>
+      <tr><th>From the station</th><td class="text-ok font-medium">12 min</td><td>25 min</td><td>18 min</td></tr>
+      <tr><th>Sauna</th><td><icon name="check" class="text-ok" /></td><td><icon name="x" class="text-ink-3" /></td><td><icon name="check" class="text-ok" /></td></tr>
+      <tr><th>Rating</th><td>4.8</td><td>4.5</td><td>4.7</td></tr>
+    </tbody>
+  </table>
+  <row class="gap-2">
+    <button action="reply" value="Book Fjellro">Fjellro</button>
+    <button action="reply" value="Book Myrkdalen Lodge">Myrkdalen</button>
+    <button action="reply" value="Book Bordalen">Bordalen</button>
+  </row>
+</view>

@@ -1,0 +1,44 @@
+module tests.weft.build
+
+// Builds Weft files into the tree the apps draw, and prints it, or what's wrong.
+//
+//     calx tests/weft/build.calx design/weft/gallery/stat.weft
+//     calx tests/weft/build.calx --all        every file in the gallery, checked
+import std.env.{args}
+import std.fs
+import std.json.{Json}
+import std.json
+import shared.weft.tree.{build}
+
+const GALLERY: str = "design/weft/gallery"
+
+fn main() ! Error {
+    let given = args()
+    if given.len() == 1 and given[0] == "--all" {
+        var bad = 0
+        for name in try fs.list(GALLERY) {
+            if not name.ends_with(".weft") { continue }
+            let src = try fs.read_text("{GALLERY}/{name}") ?? String()
+            let b = build(src, Json.Null, Json.Null)
+            if b.problems.len() > 0 {
+                bad += 1
+                println("{name}:")
+                for p in b.problems {
+                    println("  {p}")
+                }
+            } else {
+                println("{name}: ok, {"{b.view}".len()} bytes")
+            }
+        }
+        if bad > 0 { fail "{bad} examples have problems" }
+        return
+    }
+    for path in given {
+        let src = try fs.read_text(path) ?? String()
+        let b = build(src, Json.Null, Json.Null)
+        for p in b.problems {
+            eprintln(p)
+        }
+        println(json.pretty(b.view, 1))
+    }
+}

@@ -1,0 +1,9 @@
+<view title="December budget">
+  <row class="gap-6 items-center flex-wrap">
+    <ring value={0.71} size="120" tone="accent"><col class="items-center"><text class="text-xl font-semibold">71%</text><text class="text-xs text-ink-3">spent</text></col></ring>
+    <chart type="donut" class="h-44 flex-1 min-w-56" label="what" value="kr" legend="right" unit="kr" data={[
+      {"what": "Rent", "kr": 14500}, {"what": "Food", "kr": 5200}, {"what": "Travel", "kr": 3100},
+      {"what": "Gifts", "kr": 2400}, {"what": "Other", "kr": 1800}
+    ]} />
+  </row>
+</view>

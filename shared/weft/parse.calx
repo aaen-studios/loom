@@ -1,0 +1,432 @@
+module shared.weft.parse
+
+// Weft's markup, read into a tree of JSON (docs/weft-spec.md, "Syntax").
+//
+// An element is {"el": name, "a": {attributes}, "k": [children], "at": [line, column]},
+// and text is {"text": what it says, "at": [line, column]}. An attribute's value is
+// its text, true for a bare name, or what `{…}` holds: JSON when it's JSON, and
+// {"$expr": the words} when it isn't, for a component's `{prop}`. `script` and `web`
+// keep what's in them as it is, in "raw". Entities are decoded; spaces are kept, for
+// the tree to collapse.
+import std.json.{Json}
+import std.json
+import shared.obj.{Obj}
+
+// Elements HTML leaves open.
+const VOID: str = " img br hr input meta link source wbr area "
+// Elements whose content is taken as it is, up to their end tag.
+const RAW: str = " script web "
+// Elements a sibling of the same kind closes, as HTML's optional end tags.
+const SELF_CLOSING_SIBLINGS: str = " li td th tr option dt dd "
+const DEEPEST: usize = 64
+
+pub struct Parsed {
+    pub root: Json
+    pub problems: List<String>
+}
+
+struct P {
+    src: String
+    i: usize
+    line: i64
+    col: i64
+    problems: List<String>
+}
+
+impl P {
+    fn more(self) -> bool {
+        return self.i < self.src.len()
+    }
+
+    fn peek(self) -> u8 {
+        if self.i >= self.src.len() { return 0 }
+        return self.src.byte_at(self.i)
+    }
+
+    fn peek_at(self, n: usize) -> u8 {
+        if self.i + n >= self.src.len() { return 0 }
+        return self.src.byte_at(self.i + n)
+    }
+
+    fn looking_at(self, t: str) -> bool {
+        if self.i + t.len() > self.src.len() { return false }
+        return self.src[self.i..self.i + t.len()] == t
+    }
+
+    fn step(mut self) {
+        if self.i >= self.src.len() { return }
+        let b = self.src.byte_at(self.i)
+        self.i += 1
+        if b == b'\n' {
+            self.line += 1
+            self.col = 1
+        } else if (b & 0xC0) != 0x80 {
+            self.col += 1
+        }
+    }
+
+    fn skip(mut self, n: usize) {
+        for _ in 0usize..n {
+            self.step()
+        }
+    }
+
+    fn space(mut self) {
+        while self.more() and is_space(self.peek()) {
+            self.step()
+        }
+    }
+
+    fn at(self) -> Json {
+        return Json.Array([Json.Int(self.line), Json.Int(self.col)])
+    }
+
+    fn problem(mut self, line: i64, text: String) {
+        if self.problems.len() < 20 { self.problems.push("line {line}: {text}") }
+    }
+
+    fn problem_here(mut self, text: String) {
+        let line = self.line
+        self.problem(line, text)
+    }
+
+    fn skip_rest(mut self) {
+        while self.more() {
+            self.step()
+        }
+    }
+}
+
+fn is_space(b: u8) -> bool {
+    return b == b' ' or b == b'\n' or b == b'\r' or b == b'\t'
+}
+
+fn is_name(b: u8) -> bool {
+    return (b >= b'a' and b <= b'z') or (b >= b'A' and b <= b'Z') or (b >= b'0' and b <= b'9') or b == b'-' or b == b'_' or b == b'.' or b == b':' or b == b'@'
+}
+
+fn listed(list: str, name: String) -> bool {
+    return list.contains(" {name} ")
+}
+
+// Reads `src` into its root element: the one `<view>` it should be, or a view made
+// around what it has when it isn't.
+pub fn parse(src: String) -> Parsed {
+    var p = P { src: src.copy(), i: 0, line: 1, col: 1, problems: List<String>() }
+    let kids = nodes(mut p, String(), 0)
+    var root = Json.Null
+    var others = 0usize
+    for k in kids {
+        if let n = k.get(String("el")) {
+            if n.as_str() == some(String("view")) and root == Json.Null {
+                root = k.copy()
+                continue
+            }
+            others += 1
+        } else if let t = k.get(String("text")) {
+            if (t.as_str() ?? String()).trim().len() > 0 { others += 1 }
+        }
+    }
+    if root == Json.Null {
+        // No <view>: what's there becomes one, as a fragment of HTML would.
+        root = Obj.new().s("el", String("view")).j("a", Json.Object(LinkedMap<String, Json>())).j("k", Json.Array(kids)).j("at", Json.Array([Json.Int(1), Json.Int(1)])).done()
+    } else if others > 0 {
+        p.problem(1, String("everything goes inside the one <view>"))
+    }
+    return Parsed { root, problems: p.problems }
+}
+
+// The nodes up to `</closing>` (or the end when it's empty), `depth` deep.
+fn nodes(p: mut P, closing: String, depth: usize) -> List<Json> {
+    var out = List<Json>()
+    var text = String()
+    var text_at = p.at()
+    while p.more() {
+        if p.peek() == b'<' {
+            if p.looking_at("<!--") {
+                let end = p.src[p.i..].find("-->") else {
+                    p.problem_here(String("a comment that never ends: close it with -->"))
+                    p.skip_rest()
+                    break
+                }
+                p.skip(end + 3)
+                continue
+            }
+            if p.peek_at(1) == b'/' {
+                // An end tag.
+                let line = p.line
+                p.skip(2)
+                let start = p.i
+                while p.more() and is_name(p.peek()) {
+                    p.step()
+                }
+                let name = p.src[start..p.i]
+                p.space()
+                if p.peek() == b'>' { p.step() } else { p.problem(line, "</{name} needs a > after it") }
+                if name == closing {
+                    if text.len() > 0 { out.push(Obj.new().s("text", text.copy()).j("at", text_at.copy()).done()) }
+                    return out
+                }
+                if closing.len() == 0 {
+                    p.problem(line, "</{name}> closes nothing that's open")
+                } else {
+                    p.problem(line, "</{name}> where </{closing}> was expected")
+                    if text.len() > 0 { out.push(Obj.new().s("text", text.copy()).j("at", text_at.copy()).done()) }
+                    return out
+                }
+                continue
+            }
+            if is_name(p.peek_at(1)) {
+                if text.len() > 0 {
+                    out.push(Obj.new().s("text", text.copy()).j("at", text_at.copy()).done())
+                    text = String()
+                }
+                // A sibling that closes this one, as a <li> after a <li>.
+                if listed(SELF_CLOSING_SIBLINGS, closing) {
+                    let name_end = name_end_at(p, p.i + 1)
+                    if p.src[p.i + 1..name_end] == closing { return out }
+                }
+                out.push(element(mut p, depth))
+                text_at = p.at()
+                continue
+            }
+        }
+        if text.len() == 0 { text_at = p.at() }
+        if p.peek() == b'&' {
+            text.push_str(entity(mut p))
+            continue
+        }
+        let start = p.i
+        p.step()
+        while p.more() and (p.peek() & 0xC0) == 0x80 {
+            p.step()
+        }
+        text.push_str(p.src[start..p.i])
+    }
+    if closing.len() > 0 { p.problem_here("<{closing}> is never closed: end it with </{closing}>") }
+    if text.len() > 0 { out.push(Obj.new().s("text", text).j("at", text_at).done()) }
+    return out
+}
+
+fn name_end_at(p: P, from: usize) -> usize {
+    var j = from
+    while j < p.src.len() and is_name(p.src.byte_at(j)) {
+        j += 1
+    }
+    return j
+}
+
+// An element, from its `<`.
+fn element(p: mut P, depth: usize) -> Json {
+    let at = p.at()
+    let line = p.line
+    p.step()
+    let start = p.i
+    while p.more() and is_name(p.peek()) {
+        p.step()
+    }
+    let name = p.src[start..p.i]
+    var attrs = LinkedMap<String, Json>()
+    var closed = false
+    loop {
+        p.space()
+        if not p.more() {
+            p.problem(line, "<{name} never ends: close it with >")
+            break
+        }
+        let b = p.peek()
+        if b == b'>' {
+            p.step()
+            break
+        }
+        if b == b'/' and p.peek_at(1) == b'>' {
+            p.skip(2)
+            closed = true
+            break
+        }
+        if not is_name(b) {
+            let odd = p.src[p.i..p.i + 1]
+            p.problem_here("<{name}> has \"{odd}\" where an attribute's name should be")
+            p.step()
+            continue
+        }
+        let a_start = p.i
+        while p.more() and is_name(p.peek()) {
+            p.step()
+        }
+        let a_name = p.src[a_start..p.i]
+        p.space()
+        var value = Json.Bool(true)
+        if p.peek() == b'=' {
+            p.step()
+            p.space()
+            value = attr_value(mut p, a_name)
+        }
+        if attrs.contains(a_name) { p.problem(line, "<{name}> has {a_name} twice") }
+        attrs.insert(a_name, value)
+    }
+    let el = Obj.new().s("el", name.copy()).j("a", Json.Object(attrs)).j("at", at)
+    if closed or listed(VOID, name) { return el.j("k", Json.Array(List<Json>())).done() }
+    if listed(RAW, name) {
+        let end_tag = "</{name}>"
+        let rest = p.src[p.i..].find(end_tag) else {
+            p.problem(line, "<{name}> is never closed: end it with {end_tag}")
+            let raw = p.src[p.i..]
+            p.skip_rest()
+            return el.s("raw", raw).j("k", Json.Array(List<Json>())).done()
+        }
+        let raw = p.src[p.i..p.i + rest]
+        p.skip(rest + end_tag.len())
+        return el.s("raw", raw).j("k", Json.Array(List<Json>())).done()
+    }
+    if depth >= DEEPEST {
+        p.problem(line, "<{name}> is more than {DEEPEST} elements deep")
+        return el.j("k", Json.Array(List<Json>())).done()
+    }
+    let kids = nodes(mut p, name.copy(), depth + 1)
+    return el.j("k", Json.Array(kids)).done()
+}
+
+// An attribute's value, from just after its `=`.
+fn attr_value(p: mut P, name: String) -> Json {
+    let q = p.peek()
+    if q == b'"' or q == b'\'' {
+        let line = p.line
+        p.step()
+        var out = String()
+        while p.more() and p.peek() != q {
+            if p.peek() == b'&' {
+                out.push_str(entity(mut p))
+                continue
+            }
+            let start = p.i
+            p.step()
+            while p.more() and (p.peek() & 0xC0) == 0x80 {
+                p.step()
+            }
+            out.push_str(p.src[start..p.i])
+        }
+        if p.more() { p.step() } else { p.problem(line, "{name}'s value never ends: close its quote") }
+        return Json.Str(out)
+    }
+    if q == b'{' {
+        let line = p.line
+        let start = p.i + 1
+        var depth = 0
+        var in_str: u8 = 0
+        while p.more() {
+            let b = p.peek()
+            if in_str != 0 {
+                if b == b'\\' {
+                    p.step()
+                } else if b == in_str {
+                    in_str = 0
+                }
+            } else if b == b'"' or b == b'\'' or b == b'`' {
+                in_str = b
+            } else if b == b'{' {
+                depth += 1
+            } else if b == b'}' {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            p.step()
+        }
+        if not p.more() {
+            p.problem(line, "{name}=\{ never ends: close it with \}")
+            return Json.Null
+        }
+        let inner = p.src[start..p.i]
+        p.step()
+        let ok(parsed) = json.parse(inner.copy()) else { return Obj.new().s("$expr", inner.trim()).done() }
+        return parsed
+    }
+    // Unquoted, as HTML allows: up to a space or the tag's end.
+    let start = p.i
+    while p.more() and not is_space(p.peek()) and p.peek() != b'>' and not (p.peek() == b'/' and p.peek_at(1) == b'>') {
+        p.step()
+    }
+    return Json.Str(p.src[start..p.i])
+}
+
+// An entity, from its `&`: what it stands for, or the `&` alone when it isn't one.
+fn entity(p: mut P) -> String {
+    let rest = p.src[p.i..]
+    let end = rest.find(";") ?? 0
+    if end > 1 and end <= 10 {
+        let name = rest[1..end]
+        var out = String()
+        if name == "amp" {
+            out = String("&")
+        } else if name == "lt" {
+            out = String("<")
+        } else if name == "gt" {
+            out = String(">")
+        } else if name == "quot" {
+            out = String("\"")
+        } else if name == "apos" {
+            out = String("'")
+        } else if name == "nbsp" {
+            out = String("\u{A0}")
+        } else if name == "mdash" {
+            out = String("—")
+        } else if name == "ndash" {
+            out = String("–")
+        } else if name == "hellip" {
+            out = String("…")
+        } else if name == "middot" {
+            out = String("·")
+        } else if name == "times" {
+            out = String("×")
+        } else if name == "copy" {
+            out = String("©")
+        } else if name.starts_with("#x") or name.starts_with("#X") {
+            if let n = u32.parse_radix(name[2..], 16) {
+                if let r = rune.try_from(n) { out.push(r) }
+            }
+        } else if name.starts_with("#") {
+            if let n = u32.parse(name[1..]) {
+                if let r = rune.try_from(n) { out.push(r) }
+            }
+        }
+        if out.len() > 0 {
+            p.skip(end + 1)
+            return out
+        }
+    }
+    p.step()
+    return String("&")
+}
+
+@test
+fn reads_a_view() {
+    let got = parse("<view title=\"Hi\">\n  <col class=\"gap-2\">\n    <text>A &amp; B</text>\n    <img src=x>\n    <chart data=\{[1, 2]\} big />\n  </col>\n</view>")
+    assert(got.problems.len() == 0, "{got.problems}")
+    let col = got.root.pointer(String("/k/1")) ?? Json.Null
+    assert(col.get(String("el")) == some(Json.Str(String("col"))))
+    assert(col.pointer(String("/at/0")) == some(Json.Int(2)))
+    assert(col.pointer(String("/k/1/k/0/text")) == some(Json.Str(String("A & B"))))
+    assert(col.pointer(String("/k/3/el")) == some(Json.Str(String("img"))))
+    assert(col.pointer(String("/k/5/a/data/1")) == some(Json.Int(2)))
+    assert(col.pointer(String("/k/5/a/big")) == some(Json.Bool(true)))
+}
+
+@test
+fn keeps_scripts_and_expressions() {
+    let got = parse("<view><script>if (a < b) \{ x() \}</script><Metric value=\{value\} /></view>")
+    assert(got.problems.len() == 0, "{got.problems}")
+    assert(got.root.pointer(String("/k/0/raw")) == some(Json.Str(String("if (a < b) \{ x() \}"))))
+    assert(got.root.pointer(String("/k/1/a/value/$expr")) == some(Json.Str(String("value"))))
+}
+
+@test
+fn says_what_is_wrong() {
+    let got = parse("<view>\n<row>\n<text>hi</row>\n</view>")
+    assert(got.problems.len() > 0)
+    assert(got.problems[0] == "line 3: </row> where </text> was expected", "{got.problems}")
+    let bare = parse("<p>Just <b>HTML</b></p>")
+    assert(bare.problems.len() == 0)
+    assert(bare.root.pointer(String("/el")) == some(Json.Str(String("view"))))
+    let lis = parse("<ul><li>a<li>b</ul>")
+    assert(lis.root.pointer(String("/k/0/k/1/k/0/text")) == some(Json.Str(String("b"))), "{lis.root}")
+}

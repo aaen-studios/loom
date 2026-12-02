@@ -1,0 +1,13 @@
+<view title="Commits, last 8 weeks">
+  <data name="commits" rows={[
+    {"week": "W40", "day": "Mon", "n": 3}, {"week": "W40", "day": "Tue", "n": 5}, {"week": "W40", "day": "Wed", "n": 1}, {"week": "W40", "day": "Thu", "n": 7}, {"week": "W40", "day": "Fri", "n": 2},
+    {"week": "W41", "day": "Mon", "n": 4}, {"week": "W41", "day": "Tue", "n": 8}, {"week": "W41", "day": "Wed", "n": 6}, {"week": "W41", "day": "Thu", "n": 2}, {"week": "W41", "day": "Fri", "n": 0},
+    {"week": "W42", "day": "Mon", "n": 9}, {"week": "W42", "day": "Tue", "n": 11}, {"week": "W42", "day": "Wed", "n": 4}, {"week": "W42", "day": "Thu", "n": 6}, {"week": "W42", "day": "Fri", "n": 3},
+    {"week": "W43", "day": "Mon", "n": 2}, {"week": "W43", "day": "Tue", "n": 3}, {"week": "W43", "day": "Wed", "n": 5}, {"week": "W43", "day": "Thu", "n": 12}, {"week": "W43", "day": "Fri", "n": 9},
+    {"week": "W44", "day": "Mon", "n": 7}, {"week": "W44", "day": "Tue", "n": 6}, {"week": "W44", "day": "Wed", "n": 8}, {"week": "W44", "day": "Thu", "n": 4}, {"week": "W44", "day": "Fri", "n": 1},
+    {"week": "W45", "day": "Mon", "n": 10}, {"week": "W45", "day": "Tue", "n": 14}, {"week": "W45", "day": "Wed", "n": 9}, {"week": "W45", "day": "Thu", "n": 7}, {"week": "W45", "day": "Fri", "n": 5},
+    {"week": "W46", "day": "Mon", "n": 6}, {"week": "W46", "day": "Tue", "n": 2}, {"week": "W46", "day": "Wed", "n": 3}, {"week": "W46", "day": "Thu", "n": 8}, {"week": "W46", "day": "Fri", "n": 6},
+    {"week": "W47", "day": "Mon", "n": 12}, {"week": "W47", "day": "Tue", "n": 15}, {"week": "W47", "day": "Wed", "n": 11}, {"week": "W47", "day": "Thu", "n": 9}, {"week": "W47", "day": "Fri", "n": 13}
+  ]} />
+  <chart type="heatmap" class="h-36" x="week" y="day" value="n" colors="raised-2 mint" data="commits" />
+</view>

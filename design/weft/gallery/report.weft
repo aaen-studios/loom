@@ -1,0 +1,12 @@
+<view title="Q4 review">
+  <tabs>
+    <tab title="Summary"><md>Revenue grew **8%**, led by the EU. Two incidents, both under an hour.</md></tab>
+    <tab title="Revenue"><chart type="bar" x="month" y="eu us" data={[{"month":"Oct","eu":120,"us":98},{"month":"Nov","eu":131,"us":101},{"month":"Dec","eu":140,"us":99}]} class="h-48" /></tab>
+    <tab title="Incidents">
+      <ul class="gap-2">
+        <li><row class="gap-2"><badge tone="bad">SEV2</badge><text>14 Nov · push relay down 41 min</text></row></li>
+        <li><row class="gap-2"><badge tone="warn">SEV3</badge><text>2 Dec · slow sync for 12 min</text></row></li>
+      </ul>
+    </tab>
+  </tabs>
+</view>

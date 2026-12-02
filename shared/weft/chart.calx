@@ -1,0 +1,588 @@
+module shared.weft.chart
+
+// Charts (docs/weft-spec.md, "Charts"): the agent gives rows, and this works out
+// everything but the pixels (docs/weft-ir.md, "Charts"): the axes' ticks and their
+// words, each series' points or bars as fractions of the plot, the legend and what
+// hovering shows.
+import std.json.{Json}
+import std.math
+import shared.obj.{Obj, str_at}
+import shared.weft.colors.{class_color, css_color}
+import shared.weft.classes.{num}
+
+pub const KINDS: str = "line area bar hbar stacked pie donut scatter heatmap sparkline"
+const MOST_SERIES: usize = 12
+// The most slices a pie shows: past them, the rest are one, Other.
+const MOST_SLICES: usize = 8
+const MOST_POINTS: usize = 2000
+const MONTHS: str = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+
+pub struct Charted {
+    pub node: Json
+    pub problem: String
+}
+
+fn refuse(text: own String) -> Charted {
+    return Charted { node: Json.Null, problem: text }
+}
+
+fn r4(x: f64) -> Json {
+    return num(f64.nearest(i64.round(x * 10000.0)) / 10000.0)
+}
+
+// --- Numbers and their words ---
+
+fn group(n: i64, sep: str) -> String {
+    let digits = "{n.abs()}"
+    var out = String()
+    let len = digits.len()
+    for (i, r) in digits.runes().enumerate() {
+        if i > 0 and (len - i) % 3 == 0 { out.push_str(sep) }
+        out.push(r)
+    }
+    return if n < 0 { "-{out}" } else { out }
+}
+
+fn decimals(v: f64, most: i64) -> String {
+    if v == v.floor() and v.abs() < 1e15 { return group(i64.saturate(v), ",") }
+    let scale = if most <= 1 { 10.0 } else { 100.0 }
+    let r = f64.nearest(i64.round(v * scale)) / scale
+    if r == r.floor() { return group(i64.saturate(r), ",") }
+    let whole = i64.saturate(r.abs().floor())
+    let frac = i64.round((r.abs() - r.abs().floor()) * scale)
+    var f = if most <= 1 { "{frac}" } else { "{frac}".pad_start(2, '0') }
+    while f.ends_with("0") {
+        f = f.trim_suffix("0")
+    }
+    return "{if r < 0.0 { "-" } else { "" }}{group(whole, ",")}.{f}"
+}
+
+fn compact(v: f64) -> String {
+    let a = v.abs()
+    for (limit, word) in [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "k")] {
+        if a >= limit {
+            let x = v / limit
+            return "{decimals(x, if x.abs() < 10.0 { 1 } else { 0 })}{word}"
+        }
+    }
+    return decimals(v, 2)
+}
+
+// `v` in words, as `format` and `unit` say (docs/weft-spec.md, "Charts").
+pub fn words(v: f64, format: String, unit: String) -> String {
+    var out = String()
+    if format == "percent" {
+        out = "{decimals(v * 100.0, 1)}%"
+    } else if format == "compact" {
+        out = compact(v)
+    } else if format.starts_with("currency:") {
+        let code = format[9..].to_upper_root()
+        let whole = decimals(v, 2)
+        if code == "USD" {
+            out = "${whole}"
+        } else if code == "EUR" {
+            out = "€{whole}"
+        } else if code == "GBP" {
+            out = "£{whole}"
+        } else if code == "NOK" or code == "SEK" or code == "DKK" {
+            out = "{decimals(v, 2).replace(",", " ")} kr"
+        } else {
+            out = "{whole} {code}"
+        }
+    } else {
+        out = if v.abs() >= 100000.0 { compact(v) } else { decimals(v, 2) }
+    }
+    if unit.len() > 0 {
+        if unit == "%" { return "{out}%" }
+        return "{out} {unit}"
+    }
+    return out
+}
+
+// Ticks across [lo, hi]: about `want` of them at a round step, and the domain
+// widened to the first and last.
+fn nice(lo_in: f64, hi_in: f64, want: f64) -> (f64, f64, f64) {
+    var lo = lo_in
+    var hi = hi_in
+    if hi == lo {
+        if hi == 0.0 { return (0.0, 1.0, 0.25) }
+        lo = if lo > 0.0 { 0.0 } else { lo * 2.0 }
+        hi = if hi > 0.0 { hi } else { 0.0 }
+    }
+    let raw = (hi - lo) / want
+    let mag = math.pow(10.0, math.log10(raw).floor())
+    var step = mag
+    for m in [1.0, 2.0, 2.5, 5.0, 10.0] {
+        step = m * mag
+        if step >= raw { break }
+    }
+    return ((lo / step).floor() * step, (hi / step).ceil() * step, step)
+}
+
+// --- Dates ---
+
+// Days since 1970-01-01 of `YYYY-MM-DD` (with a time after it or not), or none.
+fn day_of(text: String) -> f64? {
+    if text.len() < 10 or text.byte_at(4) != b'-' or text.byte_at(7) != b'-' { return none }
+    let y = i64.parse(text[0..4]) else return none
+    let m = i64.parse(text[5..7]) else return none
+    let d = i64.parse(text[8..10]) else return none
+    if m < 1 or m > 12 or d < 1 or d > 31 { return none }
+    // Howard Hinnant's days_from_civil.
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = (if yy >= 0 { yy } else { yy - 399 }) / 400
+    let yoe = yy - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    var days = f64.nearest(era * 146097 + doe - 719468)
+    if text.len() >= 16 and (text.byte_at(10) == b'T' or text.byte_at(10) == b' ') {
+        let h = f64.nearest(i64.parse(text[11..13]) ?? 0)
+        let mi = f64.nearest(i64.parse(text[14..16]) ?? 0)
+        days += (h * 60.0 + mi) / 1440.0
+    }
+    return some(days)
+}
+
+fn date_words(text: String) -> String {
+    let m = usize.try_from(i64.parse(text[5..7]) ?? 1) ?? 1
+    let d = i64.parse(text[8..10]) ?? 1
+    let names = MONTHS.split(" ")
+    return "{d} {names[(m - 1).min(11)]}"
+}
+
+// --- The chart ---
+
+fn field_words(row: Json, field: String) -> String {
+    let v = row.get(field) ?? Json.Null
+    if let s = v.as_str() { return s }
+    if v == Json.Null { return String() }
+    return "{v}"
+}
+
+fn field_num(row: Json, field: String) -> f64? {
+    let v = row.get(field) ?? Json.Null
+    if let n = v.as_f64() { return some(n) }
+    if let s = v.as_str() { return f64.parse(s.replace(",", "")) }
+    return none
+}
+
+fn palette_color(i: usize, given: List<String>) -> String {
+    if i < given.len() { return given[i].copy() }
+    return "@chart-{(i % 8) + 1}"
+}
+
+fn color_of(word: String) -> String? {
+    if let c = class_color(word.copy()) { return some(c) }
+    return css_color(word)
+}
+
+fn attr_text(a: Json, k: str) -> String {
+    let v = a.get(String(k)) ?? Json.Null
+    if let s = v.as_str() { return s.trim().copy() }
+    if v == Json.Null { return String() }
+    return "{v}"
+}
+
+// The chart that `<chart>`'s attributes `a` describe, with its rows `rows` (from
+// `data`, inline or bound). Or why it can't be one.
+pub fn chart(a: Json, rows: Json, id: String) -> Charted {
+    let kind = attr_text(a.copy(), "type")
+    let kind_ok = if kind.len() == 0 { String("line") } else { kind.copy() }
+    if not " {KINDS} ".contains(" {kind_ok} ") { return refuse("type=\"{kind}\" isn't a chart. It's one of {KINDS}") }
+    let Json.Array(all) = rows.copy() else return refuse(String("its data isn't a list of rows"))
+    if all.len() == 0 { return refuse(String("its data has no rows")) }
+    if all.len() > MOST_POINTS { return refuse("its data has {all.len()} rows: {MOST_POINTS} at most. Sum it up first") }
+    let format = attr_text(a.copy(), "format")
+    var unit = attr_text(a.copy(), "unit")
+    if let u = a.get(String("unit")) {
+        if let p = str_at(u.copy(), "suffix") { unit = p }
+    }
+    var given_colors = List<String>()
+    for w in attr_text(a.copy(), "colors").split_whitespace() {
+        if let c = color_of(w.copy()) { given_colors.push(c) } else { return refuse("colors has \"{w}\", which isn't a colour") }
+    }
+    var node = Obj.new().s("t", String("chart")).s("id", id).s("kind", kind_ok.copy())
+    let legend_given = attr_text(a.copy(), "legend")
+    let grid_given = attr_text(a.copy(), "grid")
+
+    if kind_ok == "pie" or kind_ok == "donut" {
+        let label = attr_text(a.copy(), "label")
+        let value = attr_text(a.copy(), "value")
+        if label.len() == 0 or value.len() == 0 { return refuse(String("a pie or donut takes label=\"field\" and value=\"field\"")) }
+        // Rows with the same label are one slice, their values added, in the order
+        // they first come; past the most a pie shows, the rest are one, Other.
+        var names = List<String>()
+        var sums = List<f64>()
+        var total = 0.0
+        for row in all.copy() {
+            let v = (field_num(row.copy(), value.copy()) ?? 0.0).max(0.0)
+            total += v
+            var name = field_words(row.copy(), label.copy())
+            if names.len() >= MOST_SLICES and not names.contains(name.copy()) { name = String("Other") }
+            if let k = names.position(|x| x == name) {
+                sums[k] = sums[k] + v
+            } else {
+                names.push(name)
+                sums.push(v)
+            }
+        }
+        if total <= 0.0 { return refuse("value=\"{value}\" adds up to nothing") }
+        var slices = List<Json>()
+        var colors = List<Json>()
+        var labels = List<Json>()
+        var legend = List<Json>()
+        var tips = List<Json>()
+        var at = 0.0
+        for (i, name) in names.enumerate() {
+            let v = sums[i]
+            let to = at + v / total
+            slices.push(Json.Array([r4(at), r4(to)]))
+            let c = palette_color(i, given_colors.copy())
+            colors.push(Json.Str(c.copy()))
+            labels.push(Json.Str(name.copy()))
+            legend.push(Obj.new().s("name", name.copy()).s("color", c).done())
+            tips.push(Obj.new().s("title", name).j("values", Json.Array([Json.Str("{words(v, format.copy(), unit.copy())} · {decimals(v / total * 100.0, 1)}%")])).done())
+            at = to
+        }
+        let series = Obj.new().s("mark", String("slices")).j("slices", Json.Array(slices)).j("colors", Json.Array(colors)).j("labels", Json.Array(labels)).done()
+        node = node.j("series", Json.Array([series])).j("legend_items", Json.Array(legend)).s("legend", if legend_given.len() > 0 { legend_given.copy() } else { String("right") }).j("tips", Json.Array(tips))
+        if kind_ok == "donut" { node = node.j("hole", Json.Float(0.62)) }
+        return Charted { node: node.done(), problem: String() }
+    }
+
+    let x_field = attr_text(a.copy(), "x")
+    if x_field.len() == 0 { return refuse(String("a chart needs x=\"field\": the field along the bottom")) }
+
+    if kind_ok == "heatmap" {
+        let y_field = attr_text(a.copy(), "y")
+        let value = attr_text(a.copy(), "value")
+        if y_field.len() == 0 or value.len() == 0 { return refuse(String("a heatmap takes x, y and value fields")) }
+        var xs = List<String>()
+        var ys = List<String>()
+        var hi = 0.0
+        for row in all.copy() {
+            let xw = field_words(row.copy(), x_field.copy())
+            let yw = field_words(row.copy(), y_field.copy())
+            if not xs.contains(xw.copy()) { xs.push(xw) }
+            if not ys.contains(yw.copy()) { ys.push(yw) }
+            hi = hi.max(field_num(row.copy(), value.copy()) ?? 0.0)
+        }
+        var cells = List<Json>()
+        for row in all.copy() {
+            let xi = f64.nearest(index_in(xs, field_words(row.copy(), x_field.copy())) ?? 0)
+            let yi = f64.nearest(index_in(ys, field_words(row.copy(), y_field.copy())) ?? 0)
+            let v = field_num(row.copy(), value.copy()) ?? 0.0
+            let nx = f64.nearest(xs.len())
+            let ny = f64.nearest(ys.len())
+            cells.push(Json.Array([r4(xi / nx), r4((xi + 1.0) / nx), r4(1.0 - (yi + 1.0) / ny), r4(1.0 - yi / ny), r4(if hi > 0.0 { v / hi } else { 0.0 })]))
+        }
+        let from = if given_colors.len() > 0 { given_colors[0].copy() } else { String("@raised-2") }
+        let to = if given_colors.len() > 1 { given_colors[1].copy() } else { String("@accent") }
+        var yticks = List<Json>()
+        for (i, w) in ys.enumerate() {
+            yticks.push(Obj.new().j("at", r4(1.0 - (f64.nearest(i) + 0.5) / f64.nearest(ys.len()))).s("label", w.copy()).done())
+        }
+        node = node.j("series", Json.Array([Obj.new().s("mark", String("cells")).j("cells", Json.Array(cells)).j("colors", Json.Array([Json.Str(from), Json.Str(to)])).done()])).j("x", Obj.new().j("ticks", Json.Array(band_ticks(xs.copy()))).done()).j("y", Obj.new().j("ticks", Json.Array(yticks)).done()).s("legend", String("none"))
+        return Charted { node: node.done(), problem: String() }
+    }
+
+    // The x values: dates, numbers or words.
+    var is_date = true
+    var is_num = true
+    for row in all.copy() {
+        let w = field_words(row.copy(), x_field.copy())
+        if day_of(w.copy()) == none { is_date = false }
+        if field_num(row.copy(), x_field.copy()) == none or (row.get(x_field.copy()) ?? Json.Null).as_str() != none { is_num = false }
+    }
+    let categories = not is_date and not is_num
+    var xs_words = List<String>()
+    var xs_vals = List<f64>()
+    var series_names = List<String>()
+    // Each series' value at each x, by x's index.
+    var values = List<List<f64?>>()
+    let series_field = attr_text(a.copy(), "series")
+    let y_fields = attr_text(a.copy(), "y").split_whitespace()
+    if y_fields.len() == 0 { return refuse(String("a chart needs y=\"field\", or several fields with spaces between")) }
+    for row in all.copy() {
+        let w = field_words(row.copy(), x_field.copy())
+        if not xs_words.contains(w.copy()) {
+            xs_words.push(w.copy())
+            xs_vals.push(if is_date { day_of(w.copy()) ?? 0.0 } else if is_num { field_num(row.copy(), x_field.copy()) ?? 0.0 } else { f64.nearest(xs_words.len() - 1) })
+        }
+    }
+    if is_date or is_num {
+        // Sorted along x, as dates and numbers go.
+        var order = List<usize>()
+        for i in 0usize..xs_vals.len() {
+            order.push(i)
+        }
+        order.sort_by(|p, q| xs_vals[p].total_cmp(xs_vals[q]))
+        var w2 = List<String>()
+        var v2 = List<f64>()
+        for i in order {
+            w2.push(xs_words[i].copy())
+            v2.push(xs_vals[i])
+        }
+        xs_words = w2
+        xs_vals = v2
+    }
+    if series_field.len() > 0 {
+        for row in all.copy() {
+            let name = field_words(row.copy(), series_field.copy())
+            if not series_names.contains(name.copy()) { series_names.push(name) }
+        }
+    } else {
+        series_names = y_fields.copy()
+    }
+    if series_names.len() > MOST_SERIES { return refuse("it has {series_names.len()} series: {MOST_SERIES} at most") }
+    for _ in series_names.copy() {
+        var col = List<f64?>()
+        for _ in xs_words.copy() {
+            col.push(none)
+        }
+        values.push(col)
+    }
+    for row in all.copy() {
+        let xi = index_in(xs_words, field_words(row.copy(), x_field.copy())) ?? 0
+        if series_field.len() > 0 {
+            let si = index_in(series_names, field_words(row.copy(), series_field.copy())) ?? 0
+            let v = field_num(row.copy(), y_fields[0].copy())
+            let prev = values[si][xi] ?? 0.0
+            if let n = v { values[si][xi] = some(prev + n) }
+        } else {
+            for (si, f) in y_fields.enumerate() {
+                if not row.keys().contains(f.copy()) and si == 0 and row.get(f.copy()) == none { return refuse("its rows have no field \"{f}\"") }
+                if let n = field_num(row.copy(), f.copy()) { values[si][xi] = some(n) }
+            }
+        }
+    }
+
+    let stacked = kind_ok == "stacked" or a.get(String("stacked")) == some(Json.Bool(true))
+    // The y domain.
+    var lo = 0.0
+    var hi = 0.0
+    var first = true
+    for xi in 0usize..xs_words.len() {
+        var pos = 0.0
+        var negs = 0.0
+        for si in 0usize..series_names.len() {
+            let v = values[si][xi] else continue
+            if stacked {
+                if v >= 0.0 { pos += v } else { negs += v }
+            } else {
+                if first {
+                    lo = v
+                    hi = v
+                    first = false
+                }
+                lo = lo.min(v)
+                hi = hi.max(v)
+            }
+        }
+        if stacked {
+            if first {
+                lo = negs
+                hi = pos
+                first = false
+            }
+            lo = lo.min(negs)
+            hi = hi.max(pos)
+        }
+    }
+    let bars = kind_ok == "bar" or kind_ok == "hbar" or kind_ok == "stacked"
+    if bars or kind_ok == "area" or (lo > 0.0 and (hi - lo) / hi > 0.35) { lo = lo.min(0.0) }
+    if let m = (a.get(String("min")) ?? Json.Null).as_f64() { lo = m }
+    if let m = (a.get(String("max")) ?? Json.Null).as_f64() { hi = m }
+    var goal_value = f64.NAN
+    var goal_label = String()
+    if let g = a.get(String("goal")) {
+        if let n = g.as_f64() {
+            goal_value = n
+        } else if let n = (g.get(String("value")) ?? Json.Null).as_f64() {
+            goal_value = n
+            goal_label = str_at(g.copy(), "label") ?? String()
+        }
+        if goal_value == goal_value { hi = hi.max(goal_value) }
+    }
+    let (y0, y1, step) = nice(lo, hi, if kind_ok == "sparkline" { 2.0 } else { 4.0 })
+    let span = if y1 > y0 { y1 - y0 } else { 1.0 }
+
+    // The x places.
+    let n = xs_words.len()
+    let xmin = if n > 0 { xs_vals[0] } else { 0.0 }
+    let xmax = if n > 0 { xs_vals[n - 1] } else { 1.0 }
+    var xpos = List<f64>()
+    for i in 0usize..n {
+        if bars {
+            xpos.push((f64.nearest(i) + 0.5) / f64.nearest(n))
+        } else if categories or xmax == xmin {
+            xpos.push(if n <= 1 { 0.5 } else { f64.nearest(i) / f64.nearest(n - 1) })
+        } else {
+            xpos.push((xs_vals[i] - xmin) / (xmax - xmin))
+        }
+    }
+
+    // Series.
+    var series = List<Json>()
+    var legend = List<Json>()
+    var base = List<f64>()
+    var base_neg = List<f64>()
+    for _ in 0usize..n {
+        base.push(0.0)
+        base_neg.push(0.0)
+    }
+    let curve = attr_text(a.copy(), "curve")
+    let count = f64.nearest(series_names.len())
+    for (si, name) in series_names.enumerate() {
+        let color = palette_color(si, given_colors.copy())
+        legend.push(Obj.new().s("name", name.copy()).s("color", color.copy()).done())
+        var s = Obj.new().s("name", name.copy()).s("color", color)
+        if bars {
+            var list = List<Json>()
+            for xi in 0usize..n {
+                let v = values[si][xi] else continue
+                let band = 1.0 / f64.nearest(n)
+                let inner = band * 0.72
+                var x0 = xpos[xi] - inner / 2.0
+                var x1 = xpos[xi] + inner / 2.0
+                var b0 = 0.0.max(y0).min(y1)
+                var b1 = v
+                if stacked {
+                    if v >= 0.0 {
+                        b0 = base[xi]
+                        b1 = base[xi] + v
+                        base[xi] = b1
+                    } else {
+                        b0 = base_neg[xi]
+                        b1 = base_neg[xi] + v
+                        base_neg[xi] = b1
+                    }
+                } else {
+                    let w = inner / count
+                    x0 = xpos[xi] - inner / 2.0 + w * f64.nearest(si)
+                    x1 = x0 + w * 0.9
+                }
+                let lo_v = (((b0.min(b1)) - y0) / span)
+                let hi_v = (((b0.max(b1)) - y0) / span)
+                list.push(Json.Array([r4(x0), r4(x1), r4(lo_v), r4(hi_v)]))
+            }
+            s = s.s("mark", String("bar")).j("bars", Json.Array(list))
+        } else {
+            var list = List<Json>()
+            for xi in 0usize..n {
+                let v = values[si][xi] else continue
+                if stacked {
+                    let b = base[xi]
+                    base[xi] = b + v
+                    list.push(Json.Array([r4(xpos[xi]), r4((((b + v) - y0) / span)), r4((((b) - y0) / span))]))
+                } else if kind_ok == "scatter" {
+                    list.push(Json.Array([r4(xpos[xi]), r4((((v) - y0) / span)), Json.Int(4)]))
+                } else {
+                    list.push(Json.Array([r4(xpos[xi]), r4((((v) - y0) / span))]))
+                }
+            }
+            let mark = if kind_ok == "scatter" { "dot" } else if kind_ok == "area" or stacked { "area" } else { "line" }
+            s = s.s("mark", String(mark)).j("points", Json.Array(list))
+            if curve == "smooth" or curve == "step" { s = s.s("curve", curve.copy()) }
+            if a.get(String("points")) == some(Json.Bool(true)) { s = s.b("dots", true) }
+        }
+        series.push(s.done())
+    }
+    node = node.j("series", Json.Array(series))
+
+    // Axes.
+    var yticks = List<Json>()
+    var t = y0
+    while t <= y1 + step / 1000.0 {
+        yticks.push(Obj.new().j("at", r4((((t) - y0) / span))).s("label", words(t, format.copy(), unit.copy())).done())
+        t += step
+        if yticks.len() > 12 { break }
+    }
+    var xticks = List<Json>()
+    let most = if n <= 12 { n } else { 6 }
+    let every: usize = if most == 0 { 1 } else { ((n + most - 1) / most).max(1) }
+    for i in 0usize..n {
+        if i % every != 0 and i != n - 1 { continue }
+        if i != n - 1 and n > 12 and n - 1 - i < every / 2 { continue }
+        let label = if is_date { date_words(xs_words[i].copy()) } else { xs_words[i].copy() }
+        xticks.push(Obj.new().j("at", r4(xpos[i])).s("label", label).done())
+    }
+    if kind_ok == "hbar" {
+        // Bars go across: words down the left, values along the bottom.
+        node = node.j("x", Obj.new().j("ticks", Json.Array(yticks)).done()).j("y", Obj.new().j("ticks", Json.Array(xticks)).done())
+    } else if kind_ok == "sparkline" {
+        node = node.j("x", Obj.new().b("labels", false).j("ticks", Json.Array(List<Json>())).done()).j("y", Obj.new().b("labels", false).j("ticks", Json.Array(List<Json>())).done())
+    } else {
+        node = node.j("x", Obj.new().j("ticks", Json.Array(xticks)).done()).j("y", Obj.new().j("ticks", Json.Array(yticks)).done())
+    }
+    if goal_value == goal_value {
+        let words_goal = if goal_label.len() > 0 { "{goal_label} {words(goal_value, format.copy(), unit.copy())}" } else { words(goal_value, format.copy(), unit.copy()) }
+        node = node.j("goal", Obj.new().j("at", r4((((goal_value) - y0) / span))).s("label", words_goal).done())
+    }
+    let legend_mode = if legend_given.len() > 0 { legend_given.copy() } else if series_names.len() > 1 and kind_ok != "sparkline" { String("top") } else { String("none") }
+    node = node.s("legend", legend_mode).j("legend_items", Json.Array(legend))
+    node = node.s("grid", if grid_given.len() > 0 { grid_given.copy() } else if kind_ok == "sparkline" { String("none") } else if kind_ok == "hbar" { String("x") } else { String("y") })
+
+    // What hovering shows, at each x.
+    var tips = List<Json>()
+    for xi in 0usize..n {
+        var vals = List<Json>()
+        for si in 0usize..series_names.len() {
+            let v = values[si][xi]
+            vals.push(Json.Str(if let x = v { words(x, format.copy(), unit.copy()) } else { String("–") }))
+        }
+        let title = if is_date { date_words(xs_words[xi].copy()) } else { xs_words[xi].copy() }
+        tips.push(Obj.new().j("at", r4(xpos[xi])).s("title", title).j("values", Json.Array(vals)).done())
+    }
+    node = node.j("tips", Json.Array(tips))
+    if a.get(String("labels")) == some(Json.Bool(true)) { node = node.b("labels", true) }
+    return Charted { node: node.done(), problem: String() }
+}
+
+fn band_ticks(xs: List<String>) -> List<Json> {
+    var out = List<Json>()
+    let n = f64.nearest(xs.len())
+    let every = (xs.len() / 12).max(1)
+    for (i, w) in xs.enumerate() {
+        if i % every != 0 { continue }
+        out.push(Obj.new().j("at", r4((f64.nearest(i) + 0.5) / n)).s("label", w.copy()).done())
+    }
+    return out
+}
+
+@test
+fn works_out_a_line() {
+    let rows = Json.Array([Obj.new().s("day", String("2026-11-24")).i("api", 210).i("web", 180).done(), Obj.new().s("day", String("2026-11-26")).i("api", 268).i("web", 190).done(), Obj.new().s("day", String("2026-11-25")).i("api", 232).i("web", 176).done()])
+    let a = Obj.new().s("type", String("line")).s("x", String("day")).s("y", String("api web")).s("unit", String("ms")).done()
+    let c = chart(a, rows, String("n1"))
+    assert(c.problem.len() == 0, c.problem)
+    let ticks = c.node.pointer(String("/x/ticks/1/label")) ?? Json.Null
+    assert(ticks == Json.Str(String("25 Nov")), "{c.node}")
+    assert(c.node.pointer(String("/series/0/points/2/0")) == some(Json.Int(1)), "{c.node}")
+    assert(c.node.pointer(String("/legend")) == some(Json.Str(String("top"))))
+    assert(c.node.pointer(String("/tips/0/values/0")) == some(Json.Str(String("210 ms"))))
+}
+
+@test
+fn works_out_a_donut() {
+    let rows = Json.Array([Obj.new().s("what", String("Rent")).i("kr", 3).done(), Obj.new().s("what", String("Food")).i("kr", 1).done()])
+    let c = chart(Obj.new().s("type", String("donut")).s("label", String("what")).s("value", String("kr")).done(), rows, String("n2"))
+    assert(c.node.pointer(String("/series/0/slices/1/0")) == some(Json.Float(0.75)), "{c.node}")
+}
+
+@test
+fn says_what_is_wrong() {
+    let c = chart(Obj.new().s("type", String("radar")).done(), Json.Array(List<Json>()), String("n3"))
+    assert(c.problem.starts_with("type=\"radar\" isn't a chart"))
+    assert(words(412300.0, String("currency:NOK"), String()) == "412 300 kr", words(412300.0, String("currency:NOK"), String()))
+    assert(words(0.974, String("percent"), String()) == "97.4%")
+    assert(words(18200.0, String("compact"), String()) == "18.2k")
+}
+
+fn index_in(list: List<String>, w: String) -> usize? {
+    for (i, x) in list.enumerate() {
+        if x == w { return some(i) }
+    }
+    return none
+}

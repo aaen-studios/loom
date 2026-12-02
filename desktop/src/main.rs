@@ -37,6 +37,7 @@ mod thread;
 mod tokens;
 mod voice;
 mod wake;
+mod weft;
 mod zoom;
 
 use std::borrow::Cow;

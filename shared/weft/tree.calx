@@ -1,0 +1,1630 @@
+module shared.weft.tree
+
+// A view's source into the tree the apps draw (docs/weft-spec.md; docs/weft-ir.md).
+//
+//     let built = build(source, saved_components, Json.Null)
+//     if built.problems.len() > 0 { … the agent is told them … }
+//
+// Everything a view can be is checked here: elements, attributes, classes, CSS,
+// components, drawings, charts and actions. What it gives has no class, component
+// or script left in it.
+import std.json.{Json}
+import shared.obj.{Obj}
+import shared.weft.parse.{parse}
+import shared.weft.classes.{Styles, Flat, apply, finish, num}
+import shared.weft.css
+import shared.weft.colors.{class_color}
+import shared.weft.draw
+import shared.weft.chart
+import shared.weft.templates
+
+pub const VERSION: i64 = 1
+const MOST_NODES: usize = 5000
+const MOST_DEPTH: usize = 64
+const MOST_IMAGES: usize = 30
+pub const ACTIONS: str = "reply agent open copy rows routine"
+
+// What `build` gives: the view, or what's wrong with it.
+pub struct Built {
+    pub view: Json
+    pub problems: List<String>
+    pub warnings: List<String>
+    // The https addresses of its pictures, for the instance to fetch and keep.
+    pub images: List<String>
+}
+
+const INLINE: str = " text span strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var "
+const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
+const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
+const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart data component slot script web "
+const REFUSED: str = "iframe video audio object embed style link meta template dialog frame frameset noscript"
+
+struct B {
+    problems: List<String>
+    warnings: List<String>
+    components: LinkedMap<String, Json>
+    data: LinkedMap<String, Json>
+    actions: List<String>
+    images: List<String>
+    logic: bool
+    depth: usize
+}
+
+impl B {
+    fn problem(mut self, el: Json, text: String) {
+        if self.problems.len() < 30 { self.problems.push("line {line(el)}: {text}") }
+    }
+
+    fn uses(mut self, action: String) {
+        if not self.actions.contains(action.copy()) { self.actions.push(action.copy()) }
+    }
+}
+
+// Where an element is being laid out: in a `row`, a `col`, a block, or text that
+// keeps its spaces.
+struct Ctx {
+    dir: String
+    pre: bool
+}
+
+fn line(el: Json) -> i64 {
+    return (el.pointer(String("/at/0")) ?? Json.Null).as_i64() ?? 0
+}
+
+fn name_of(el: Json) -> String {
+    return (el.get(String("el")) ?? Json.Null).as_str() ?? String()
+}
+
+fn attrs(el: Json) -> Json {
+    return el.get(String("a")) ?? Json.Object(LinkedMap<String, Json>())
+}
+
+fn kids_of(el: Json) -> List<Json> {
+    if let Json.Array(ks) = el.get(String("k")) ?? Json.Null { return ks }
+    return List<Json>()
+}
+
+// An attribute as words: its text, or a number or true as JSON writes it.
+fn a_str(el: Json, k: str) -> String? {
+    let v = attrs(el).get(String(k)) else return none
+    if let s = v.as_str() { return some(s) }
+    if v == Json.Null or v.get(String("$expr")) != none { return none }
+    return some("{v}")
+}
+
+fn a_json(el: Json, k: str) -> Json? {
+    return attrs(el).get(String(k))
+}
+
+fn has(el: Json, k: str) -> bool {
+    return attrs(el).get(String(k)) != none
+}
+
+fn a_num(el: Json, k: str) -> f64? {
+    let v = a_json(el, k) else return none
+    if let n = v.as_f64() { return some(n) }
+    if let s = v.as_str() { return f64.parse(s.trim().trim_suffix("px")) }
+    return none
+}
+
+fn listed(list: str, name: String) -> bool {
+    return list.contains(" {name} ")
+}
+
+fn is_component(name: String) -> bool {
+    if name.len() == 0 { return false }
+    let b = name.byte_at(0)
+    return b >= b'A' and b <= b'Z'
+}
+
+// The text in an element, all of it, as it was written.
+fn raw_text(el: Json) -> String {
+    var out = String()
+    for k in kids_of(el) {
+        if let t = (k.get(String("text")) ?? Json.Null).as_str() { out.push_str(t) }
+        if k.get(String("el")) != none { out.push_str(raw_text(k)) }
+    }
+    return out
+}
+
+// Text without the indent its lines share, and without blank first and last lines.
+fn dedent(text: String) -> String {
+    var lines = text.lines()
+    while lines.len() > 0 and lines[0].trim().len() == 0 {
+        _ = lines.remove(0)
+    }
+    while lines.len() > 0 and lines[lines.len() - 1].trim().len() == 0 {
+        _ = lines.pop()
+    }
+    var least = 1000usize
+    for l in lines.copy() {
+        if l.trim().len() == 0 { continue }
+        let indent = l.len() - l.trim_start().len()
+        least = least.min(indent)
+    }
+    if least == 1000 { least = 0 }
+    var out = List<String>()
+    for l in lines {
+        out.push(if l.len() >= least { l[least..] } else { l.trim_start() })
+    }
+    return out.join("\n")
+}
+
+// --- Styles ---
+
+struct Sty {
+    s: Json
+    v: Json
+    flat: Flat
+}
+
+// An element's style: what its kind starts with, then its classes, then its CSS.
+fn styled(b: mut B, el: Json, starting: String) -> Sty {
+    var st = Styles.new()
+    var ignore = List<String>()
+    apply(starting, mut st, line(el.copy()), mut ignore)
+    for p in ignore {
+        b.problems.push("loom's own classes for <{name_of(el.copy())}>: {p}")
+    }
+    var classes = a_str(el.copy(), "class") ?? String()
+    if let c = a_str(el.copy(), "className") { classes = "{classes} {c}" }
+    var said = List<String>()
+    apply(classes, mut st, line(el.copy()), mut said)
+    for p in said {
+        if b.problems.len() < 30 { b.problems.push(p.copy()) }
+    }
+    if let css_text = a_str(el.copy(), "style") {
+        var css_found = List<String>()
+        css.apply(css_text, mut st.by[""], line(el.copy()), mut css_found)
+        for p in css_found {
+            if b.problems.len() < 30 { b.problems.push(p.copy()) }
+        }
+    }
+    let base = st.by[""].copy()
+    var vs = Obj.new()
+    var any = false
+    for (k, f) in st.by {
+        if k.len() == 0 { continue }
+        let fin = finish(f.copy())
+        if fin.len() == 0 { continue }
+        vs = put(vs, k.copy(), fin)
+        any = true
+    }
+    return Sty { s: finish(base.copy()), v: if any { vs.done() } else { Json.Null }, flat: base }
+}
+
+// A class's style alone, for an svg's parts.
+pub fn class_style(classes: String) -> Json {
+    var st = Styles.new()
+    var ignore = List<String>()
+    apply(classes, mut st, 0, mut ignore)
+    let base = st.by[""].copy()
+    var o = Obj.new()
+    for (k, v) in base {
+        o = put(o, k.copy(), v.copy())
+    }
+    return o.done()
+}
+
+fn node(t: str, sty: Sty) -> Obj {
+    var o = Obj.new().s("t", String(t))
+    if sty.s.len() > 0 { o = o.j("s", sty.s.copy()) }
+    if sty.v != Json.Null { o = o.j("v", sty.v.copy()) }
+    return o
+}
+
+// A node's style with `extra`'s fields set where it has none.
+fn with_style(n: Json, extra: Json) -> Json {
+    var s = LinkedMap<String, Json>()
+    if let Json.Object(e) = extra {
+        for (k, v) in e {
+            s.insert(k.copy(), v.copy())
+        }
+    }
+    if let Json.Object(own_) = n.get(String("s")) ?? Json.Null {
+        for (k, v) in own_ {
+            s.insert(k.copy(), v.copy())
+        }
+    }
+    var out = LinkedMap<String, Json>()
+    if let Json.Object(m) = n {
+        for (k, v) in m {
+            out.insert(k.copy(), v.copy())
+        }
+    }
+    out.insert(String("s"), Json.Object(s))
+    return Json.Object(out)
+}
+
+fn set_field(n: Json, k: str, v: Json) -> Json {
+    var out = LinkedMap<String, Json>()
+    if let Json.Object(m) = n {
+        for (key, val) in m {
+            out.insert(key.copy(), val.copy())
+        }
+    }
+    out.insert(String(k), v.copy())
+    return Json.Object(out)
+}
+
+// --- Text ---
+
+// A run's look from an inline element: its kind, then its classes.
+fn run_style(b: mut B, el: Json, base: Json) -> Json {
+    let name = name_of(el.copy())
+    var o = base.copy()
+    if name == "strong" or name == "b" { o = set_field(o, "b", Json.Int(600)) }
+    if name == "em" or name == "i" or name == "cite" or name == "var" { o = set_field(o, "i", Json.Bool(true)) }
+    if name == "u" or name == "ins" { o = set_field(o, "u", Json.Bool(true)) }
+    if name == "s" or name == "del" { o = set_field(o, "strike", Json.Bool(true)) }
+    if name == "mark" { o = set_field(o, "mark", Json.Bool(true)) }
+    if name == "small" { o = set_field(o, "size", Json.Int(12)) }
+    if name == "sub" { o = set_field(o, "sub", Json.Bool(true)) }
+    if name == "sup" { o = set_field(o, "sup", Json.Bool(true)) }
+    if name == "code" { o = set_field(o, "code", Json.Bool(true)) }
+    if name == "kbd" { o = set_field(o, "kbd", Json.Bool(true)) }
+    if name == "a" {
+        let href = a_str(el.copy(), "href") ?? String()
+        if href.starts_with("https://") or href.starts_with("http://") {
+            o = set_field(o, "href", Json.Str(href))
+            b.uses(String("open"))
+        } else if href.len() > 0 {
+            b.problem(el.copy(), "href=\"{href}\" isn't a web address: a link goes to an https address")
+        }
+    }
+    let sty = styled(mut b, el.copy(), String())
+    let s = sty.s
+    for (from, to) in [("fg", "fg"), ("bg", "bg"), ("size", "size"), ("weight", "b"), ("italic", "i")] {
+        if let v = s.get(String(from)) { o = set_field(o, to, v) }
+    }
+    if let f = (s.get(String("font")) ?? Json.Null).as_str() {
+        if f == "mono" { o = set_field(o, "font", Json.Str(String("mono"))) }
+    }
+    if let d = (s.get(String("deco")) ?? Json.Null).as_str() {
+        if d == "underline" { o = set_field(o, "u", Json.Bool(true)) }
+        if d == "strike" { o = set_field(o, "strike", Json.Bool(true)) }
+    }
+    if let c = (s.get(String("case")) ?? Json.Null).as_str() { o = set_field(o, "_case", Json.Str(c)) }
+    return o
+}
+
+fn push_run(runs: mut List<Json>, text: String, style: Json) {
+    if text.len() == 0 { return }
+    var t = text.copy()
+    if let c = (style.get(String("_case")) ?? Json.Null).as_str() {
+        if c == "upper" { t = t.to_upper_root() }
+        if c == "lower" { t = t.to_lower_root() }
+    }
+    var run = LinkedMap<String, Json>()
+    run.insert(String("text"), Json.Str(t))
+    if let Json.Object(m) = style {
+        for (k, v) in m {
+            if k != "_case" { run.insert(k.copy(), v.copy()) }
+        }
+    }
+    runs.push(Json.Object(run))
+}
+
+// An inline element's runs, into `runs`.
+fn inline_runs(b: mut B, runs: mut List<Json>, el: Json, base: Json, ctx: Ctx) {
+    let name = name_of(el.copy())
+    if name == "br" {
+        push_run(mut runs, String("\n"), Obj.new().b("_br", true).done())
+        return
+    }
+    let style = run_style(mut b, el.copy(), base)
+    for k in kids_of(el.copy()) {
+        if let t = (k.get(String("text")) ?? Json.Null).as_str() {
+            push_run(mut runs, t, style.copy())
+        } else if k.get(String("el")) != none {
+            let kn = name_of(k.copy())
+            if listed(INLINE, kn.copy()) and not boxy(k.copy()) {
+                inline_runs(mut b, mut runs, k, style.copy(), ctx.copy_ctx())
+            } else {
+                b.problem(k.copy(), "<{kn}> can't go inside <{name}>, which is text. Put both in a <row>")
+            }
+        }
+    }
+}
+
+impl Ctx {
+    fn copy_ctx(self) -> Ctx {
+        return Ctx { dir: self.dir.copy(), pre: self.pre }
+    }
+}
+
+fn is_space(r: rune) -> bool {
+    return r == ' ' or r == '\n' or r == '\t' or r == '\r'
+}
+
+// Runs with their spaces collapsed as HTML collapses them, empty ones left out.
+fn collapse(runs: List<Json>, pre: bool) -> List<Json> {
+    var out = List<Json>()
+    var after_space = true
+    for r in runs {
+        let text = (r.get(String("text")) ?? Json.Null).as_str() ?? String()
+        if r.get(String("_br")) != none {
+            // A break eats the space before it.
+            if out.len() > 0 {
+                let last = out.len() - 1
+                let t = (out[last].get(String("text")) ?? Json.Null).as_str() ?? String()
+                out[last] = set_field(out[last].copy(), "text", Json.Str(t.trim_end()))
+            }
+            out.push(Obj.new().s("text", String("\n")).done())
+            after_space = true
+            continue
+        }
+        var t = String()
+        if pre {
+            t = text.copy()
+        } else {
+            for c in text.runes() {
+                if is_space(c) {
+                    if not after_space {
+                        t.push(' ')
+                        after_space = true
+                    }
+                } else {
+                    t.push(if c == '\u{A0}' { ' ' } else { c })
+                    after_space = false
+                }
+            }
+        }
+        if t.len() == 0 { continue }
+        out.push(set_field(r.copy(), "text", Json.Str(t)))
+    }
+    if not pre {
+        while out.len() > 0 {
+            let last = out.len() - 1
+            let t = (out[last].get(String("text")) ?? Json.Null).as_str() ?? String()
+            let trimmed = t.trim_end()
+            if trimmed.len() == 0 {
+                _ = out.pop()
+                continue
+            }
+            out[last] = set_field(out[last].copy(), "text", Json.Str(trimmed))
+            break
+        }
+    }
+    // Neighbours that look the same become one run.
+    var merged = List<Json>()
+    for r in out {
+        if merged.len() > 0 {
+            let last = merged.len() - 1
+            let a = without_text(merged[last].copy())
+            let c = without_text(r.copy())
+            if a == c {
+                let t1 = (merged[last].get(String("text")) ?? Json.Null).as_str() ?? String()
+                let t2 = (r.get(String("text")) ?? Json.Null).as_str() ?? String()
+                merged[last] = set_field(merged[last].copy(), "text", Json.Str("{t1}{t2}"))
+                continue
+            }
+        }
+        merged.push(r.copy())
+    }
+    return merged
+}
+
+fn without_text(r: Json) -> Json {
+    var out = LinkedMap<String, Json>()
+    if let Json.Object(m) = r {
+        for (k, v) in m {
+            if k != "text" { out.insert(k.copy(), v.copy()) }
+        }
+    }
+    return Json.Object(out)
+}
+
+// Whether an inline element is drawn as a box: it has a box's classes, or holds
+// something that isn't text.
+fn boxy(el: Json) -> bool {
+    let classes = "{a_str(el.copy(), "class") ?? String()} {a_str(el.copy(), "style") ?? String()}"
+    for c in classes.split_whitespace() {
+        let u = c[(c.find_last(":") ?? 0) + (if c.contains(":") { 1 } else { 0 })..]
+        for p in ["p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-", "rounded", "border", "w-", "h-", "size-", "flex", "grid", "block", "inline-block", "inline-flex", "shadow", "min-w", "max-w", "padding", "display", "width", "height"] {
+            if u.starts_with(p) { return true }
+        }
+    }
+    if has(el.copy(), "action") or has(el.copy(), "onClick") { return true }
+    for k in kids_of(el) {
+        if k.get(String("el")) != none {
+            let n = name_of(k.copy())
+            if not listed(INLINE, n) or boxy(k) { return true }
+        }
+    }
+    return false
+}
+
+// --- Elements ---
+
+// An element's children, laid out in `ctx`: text and inline elements become
+// paragraphs of runs, and everything else its own nodes.
+fn build_kids(b: mut B, kids: List<Json>, ctx: Ctx) -> List<Json> {
+    var out = List<Json>()
+    var runs = List<Json>()
+    var flowy_first = true
+    for k in kids {
+        if let t = (k.get(String("text")) ?? Json.Null).as_str() {
+            push_run(mut runs, t, Obj.new().done())
+            continue
+        }
+        let name = name_of(k.copy())
+        if name == "component" {
+            continue
+        }
+        if name == "data" {
+            take_data(mut b, k)
+            continue
+        }
+        // In a row, a column or a grid each element is an item of its own, as CSS
+        // makes it; only a block's inline elements flow together as a paragraph.
+        if ctx.dir == "block" and listed(INLINE, name.copy()) and not boxy(k.copy()) and not (name == "text" and runs.len() == 0 and is_alone(k.copy())) {
+            inline_runs(mut b, mut runs, k, Obj.new().done(), ctx.copy_ctx())
+            continue
+        }
+        flush(mut runs, mut out, ctx.pre)
+        let built = build_el(mut b, k.copy(), ctx.copy_ctx())
+        // In a block, paragraphs and lists sit apart, as they would on a page.
+        let flowy = listed(FLOWY, name)
+        for n in built {
+            if ctx.dir == "block" and flowy and not flowy_first and (n.pointer(String("/s/m")) == none) {
+                out.push(with_style(n, Obj.new().j("m", Json.Array([Json.Int(8), Json.Int(0), Json.Int(0), Json.Int(0)])).done()))
+            } else {
+                out.push(n.copy())
+            }
+            flowy_first = false
+        }
+    }
+    flush(mut runs, mut out, ctx.pre)
+    return out
+}
+
+// A `<text>` that's all its parent's text is its own node, with its own style.
+fn is_alone(el: Json) -> bool {
+    return a_str(el.copy(), "class") != none or a_str(el, "style") != none
+}
+
+fn flush(runs: mut List<Json>, out: mut List<Json>, pre: bool) {
+    if runs.len() == 0 { return }
+    let collapsed = collapse(runs.copy(), pre)
+    runs.clear()
+    if collapsed.len() == 0 { return }
+    out.push(Obj.new().s("t", String("text")).j("runs", Json.Array(collapsed)).done())
+}
+
+fn take_data(b: mut B, el: Json) {
+    let name = a_str(el.copy(), "name") ?? String()
+    if name.len() == 0 {
+        b.problem(el, String("<data> needs a name"))
+        return
+    }
+    if let rows = a_json(el.copy(), "rows") {
+        if let Json.Array(_) = rows {
+            b.data.insert(name, rows)
+            return
+        }
+        b.problem(el, String("<data>'s rows is a list of rows: rows=\{[\{\"day\": \"Mon\", \"n\": 3\}]\}"))
+        return
+    }
+    if has(el.copy(), "table") {
+        // Bound to a shared table: the instance reads it before building.
+        if not b.data.contains(name.copy()) { b.data.insert(name, Json.Array(List<Json>())) }
+        return
+    }
+    b.problem(el, String("<data> takes rows=\{[…]\} or table=\"name\""))
+}
+
+fn defaults(name: String, el: Json, ctx: Ctx) -> String {
+    if name == "view" { return String("flex flex-col gap-3") }
+    if name == "row" { return String("flex flex-row items-center") }
+    if name == "col" { return String("flex flex-col") }
+    if name == "grid" or name == "stack" { return String("grid") }
+    if name == "spacer" { return String("flex-1") }
+    if name == "card" { return String("flex flex-col gap-2 p-4 rounded-card bg-raised") }
+    if name == "form" or name == "fieldset" { return String("flex flex-col gap-3") }
+    if name == "figure" { return String("flex flex-col gap-2") }
+    if name == "figcaption" { return String("text-sm text-ink-3") }
+    if name == "h1" { return String("text-3xl font-semibold leading-tight") }
+    if name == "h2" { return String("text-2xl font-semibold leading-snug") }
+    if name == "h3" { return String("text-xl font-semibold leading-snug") }
+    if name == "h4" { return String("text-lg font-semibold") }
+    if name == "h5" { return String("text-base font-semibold") }
+    if name == "h6" { return String("text-base font-semibold text-ink-2") }
+    if name == "small" { return String("text-sm") }
+    if name == "legend" or name == "dt" { return String("text-sm font-medium text-ink-2") }
+    if name == "caption" { return String("text-sm text-ink-3 mb-2") }
+    if name == "blockquote" { return String("border-l-[3px] border-line-strong pl-3 text-ink-2") }
+    if name == "ul" or name == "ol" or name == "dl" { return String("flex flex-col gap-1") }
+    if name == "label" { return String("flex flex-col gap-1.5 text-sm text-ink-2") }
+    if name == "skeleton" { return String("h-4 w-full rounded bg-raised-2 animate-shimmer") }
+    if name == "scroll" { return String(if a_str(el, "dir") == some(String("x")) { "flex flex-row overflow-x-auto" } else { "flex flex-col overflow-y-auto" }) }
+    if name == "divider" or name == "hr" { return String(if ctx.dir == "row" { "w-px self-stretch bg-line shrink-0" } else { "h-px w-full bg-line shrink-0" }) }
+    if name == "summary" { return String("font-medium") }
+    if name == "input" or name == "select" or name == "textarea" { return String("h-[34px] px-3 rounded-input border border-line-strong bg-bg text-sm text-ink") }
+    if name == "button" {
+        let variant = a_str(el.copy(), "variant") ?? String("secondary")
+        let shape = "inline-flex items-center justify-center gap-1.5 px-3 h-[34px] rounded-button text-sm font-medium transition-colors shrink-0 disabled:opacity-50"
+        if variant == "primary" { return "{shape} bg-button text-button-ink hover:opacity-90 pressed:opacity-80" }
+        if variant == "ghost" { return "{shape} text-ink-2 hover:bg-hover pressed:bg-active" }
+        if variant == "danger" { return "{shape} bg-bad text-white hover:opacity-90 pressed:opacity-80" }
+        if variant == "link" { return String("inline-flex items-center gap-1 text-sm text-accent hover:underline") }
+        return "{shape} border border-line-strong bg-bg text-ink hover:bg-hover pressed:bg-active"
+    }
+    if name == "badge" {
+        let tone = a_str(el, "tone") ?? String("neutral")
+        let shape = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium w-fit shrink-0"
+        if tone == "neutral" { return "{shape} bg-raised-2 text-ink-2" }
+        return "{shape} bg-{tone}/15 text-{tone}"
+    }
+    if name == "avatar" { return String("flex items-center justify-center size-8 rounded-full overflow-hidden text-xs font-semibold text-white shrink-0") }
+    if name == "th" { return String("px-3 py-2 text-left font-medium text-ink-2 border-b border-line") }
+    if name == "td" { return String("px-3 py-2 border-b border-line") }
+    if name == "table" { return String("w-full") }
+    return String()
+}
+
+fn press_of(b: mut B, el: Json) -> Json? {
+    if name_of(el.copy()) == "button" and a_str(el.copy(), "type") == some(String("submit")) { return some(Obj.new().b("submit", true).done()) }
+    let action = a_str(el.copy(), "action") else {
+        for h in ["onClick", "onclick", "onPress"] {
+            if has(el.copy(), h) {
+                b.problem(el.copy(), "{h} needs logic: put the view in a <script>, or use action=\"reply\" for a button that answers")
+            }
+        }
+        return none
+    }
+    if not ACTIONS.split(" ").contains(action.copy()) {
+        b.problem(el.copy(), "action=\"{action}\" isn't one. They're {ACTIONS.split(" ").join(", ")}")
+        return none
+    }
+    if action == "rows" {
+        b.problem(el.copy(), String("action=\"rows\" is called from logic, with act(\"rows\", …)"))
+        return none
+    }
+    let value = a_json(el.copy(), "value") ?? Json.Str(raw_text(el.copy()).split_whitespace().join(" "))
+    if action == "open" {
+        let url = value.as_str() ?? String()
+        if not url.starts_with("https://") and not url.starts_with("http://") {
+            b.problem(el.copy(), String("action=\"open\" takes value=\"https://…\""))
+            return none
+        }
+    }
+    b.uses(action.copy())
+    var press = Obj.new().s("action", action).j("value", value)
+    if let c = a_str(el, "confirm") { press = press.s("confirm", c) }
+    return some(press.done())
+}
+
+// A text node from an element whose children are all text, or none.
+fn as_text(kids: List<Json>) -> Json? {
+    if kids.len() != 1 { return none }
+    if (kids[0].get(String("t")) ?? Json.Null).as_str() != some(String("text")) { return none }
+    return some(kids[0].copy())
+}
+
+// A node of kind `t` with the element's style, and its children `kids`; text alone
+// becomes the node's runs when it's a text node.
+fn container(sty: Sty, kids: own List<Json>) -> Json {
+    return node("box", sty).j("c", Json.Array(kids)).done()
+}
+
+fn merge_text(sty: Sty, text: Json) -> Json {
+    var n = node("text", sty)
+    n = n.j("runs", text.get(String("runs")) ?? Json.Array(List<Json>()))
+    return n.done()
+}
+
+fn child_ctx(sty: Sty, pre: bool) -> Ctx {
+    let display = (sty.s.get(String("display")) ?? Json.Null).as_str() ?? String("block")
+    let dir = (sty.s.get(String("dir")) ?? Json.Null).as_str() ?? String("row")
+    if display == "flex" { return Ctx { dir: if dir.starts_with("col") { String("col") } else { String("row") }, pre } }
+    if display == "grid" { return Ctx { dir: String("grid"), pre } }
+    return Ctx { dir: String("block"), pre }
+}
+
+// `space-y-*` and `divide-*` on a box, worked into it and its children.
+fn spaced(sty: Sty, kids: own List<Json>) -> (Sty, List<Json>) {
+    var s = sty.s.copy()
+    let flat = sty.flat.copy()
+    if let sy = flat.find("spacey") {
+        s = set_field(s, "gap", Json.Array([sy.copy(), Json.Int(0)]))
+        if s.get(String("display")) == none {
+            s = set_field(s, "display", Json.Str(String("flex")))
+            s = set_field(s, "dir", Json.Str(String("col")))
+        }
+    }
+    if let sx = flat.find("spacex") {
+        s = set_field(s, "gap", Json.Array([Json.Int(0), sx.copy()]))
+        if s.get(String("display")) == none {
+            s = set_field(s, "display", Json.Str(String("flex")))
+            s = set_field(s, "dir", Json.Str(String("row")))
+        }
+    }
+    var out = kids
+    let color = found(flat.copy(), String("dividec")) ?? Json.Str(String("@line"))
+    for (key, side) in [("dividey", 0usize), ("dividex", 3usize)] {
+        let w = found(flat.copy(), String(key)) else continue
+        var next = List<Json>()
+        for (i, k) in out.enumerate() {
+            if i == 0 {
+                next.push(k.copy())
+                continue
+            }
+            var bw = List<Json>()
+            for j in 0usize..4 {
+                bw.push(if j == side { w.copy() } else { Json.Int(0) })
+            }
+            next.push(with_style(k.copy(), Obj.new().j("bw", Json.Array(bw)).j("bc", color.copy()).done()))
+        }
+        out = next
+    }
+    return (Sty { s, v: sty.v.copy(), flat }, out)
+}
+
+fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
+    let name = name_of(el.copy())
+    if is_component(name.copy()) { return expand(mut b, el, ctx) }
+    if not listed(KNOWN, name.copy()) {
+        if REFUSED.split(" ").contains(name.copy()) {
+            b.problem(el.copy(), refused(name.copy()))
+        } else {
+            b.problem(el.copy(), "<{name}> isn't an element Weft knows. See weft_guide for the list")
+        }
+        return List<Json>()
+    }
+    if name == "script" {
+        b.logic = true
+        b.problem(el, String("a view's logic (<script>) isn't on yet: for now use action buttons, tabs, details and filters"))
+        return List<Json>()
+    }
+    if name == "web" {
+        b.problem(el, String("<web> isn't on yet: show the page with html_render"))
+        return List<Json>()
+    }
+    if name == "slot" {
+        b.problem(el, String("<slot> goes inside a <component>"))
+        return List<Json>()
+    }
+    if name == "tooltip" {
+        let text = a_str(el.copy(), "text") ?? String()
+        var out = List<Json>()
+        for n in build_kids(mut b, kids_of(el), ctx) {
+            out.push(set_field(n, "tip", Json.Str(text.copy())))
+        }
+        return out
+    }
+    let sty = styled(mut b, el.copy(), defaults(name.copy(), el.copy(), ctx.copy_ctx()))
+    var built = Json.Null
+    if listed(BOXES, name.copy()) {
+        let pre = ctx.pre
+        let inner = child_ctx(sty.copy_sty(), pre)
+        var kids = build_kids(mut b, kids_of(el.copy()), inner)
+        if name == "stack" {
+            var placed = List<Json>()
+            for k in kids {
+                placed.push(with_style(k, Obj.new().j("col", Json.Array([Json.Int(1), Json.Int(1)])).j("row", Json.Array([Json.Int(1), Json.Int(1)])).done()))
+            }
+            kids = placed
+        }
+        let (sty2, kids2) = spaced(sty.copy_sty(), kids)
+        var s2 = sty2
+        if name == "grid" {
+            if let cols = a_str(el.copy(), "cols") {
+                let tracks = if let n = u32.parse(cols.trim()) { "grid-cols-{n}" } else { "grid-cols-[{cols.trim().replace(" ", "_")}]" }
+                let extra = class_style(tracks)
+                if let t = extra.get(String("cols")) { s2.s = set_field(s2.s.copy(), "cols", t) } else { b.problem(el.copy(), "cols=\"{cols}\" isn't a grid's columns: give a number, or sizes such as \"200px 1fr\"") }
+            }
+        }
+        if name == "form" {
+            let action = a_str(el.copy(), "action") ?? String("reply")
+            if action != "reply" and action != "agent" { b.problem(el.copy(), "a form's action is reply or agent, not \"{action}\"") }
+            b.uses(action.copy())
+            let form = Obj.new().s("action", action).done()
+            built = node("box", s2).j("form", form).j("c", Json.Array(kids2)).done()
+        } else {
+            // A box of text alone is that text, when the text has nothing of its own.
+            if let t = as_text(kids2.copy()) {
+                let its_own = t.get(String("s")) != none or t.get(String("press")) != none or t.get(String("tip")) != none
+                if its_own { built = container(s2.copy(), kids2.copy()) }
+                if built == Json.Null and name != "view" and name != "form" and name != "scroll" and name != "stack" { built = merge_text(s2.copy(), t) }
+            }
+            if built == Json.Null { built = container(s2, kids2) }
+        }
+        if name == "view" { built = set_field(built, "_view", Json.Bool(true)) }
+    } else if name == "divider" or name == "hr" or name == "skeleton" {
+        built = node("box", sty).done()
+    } else if name == "br" {
+        built = Obj.new().s("t", String("text")).j("runs", Json.Array([Obj.new().s("text", String(" ")).done()])).done()
+    } else if listed(TEXTY, name.copy()) and name != "li" {
+        let inner = child_ctx(sty.copy_sty(), ctx.pre)
+        var runs = List<Json>()
+        var mixed = false
+        for k in kids_of(el.copy()) {
+            if k.get(String("el")) != none and (not listed(INLINE, name_of(k.copy())) or boxy(k.copy())) { mixed = true }
+        }
+        if mixed {
+            // Text with an icon or a box in it: a row of them.
+            let row_sty = if sty.s.get(String("display")) == none { Sty { s: set_field(set_field(set_field(sty.s.copy(), "display", Json.Str(String("flex"))), "dir", Json.Str(String("row"))), "align", Json.Str(String("center"))), v: sty.v.copy(), flat: sty.flat.copy() } } else { sty.copy_sty() }
+            let row_sty2 = if row_sty.s.get(String("gap")) == none { Sty { s: set_field(row_sty.s.copy(), "gap", Json.Array([Json.Int(4), Json.Int(4)])), v: row_sty.v.copy(), flat: row_sty.flat.copy() } } else { row_sty }
+            let kids = build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("row"), pre: inner.pre })
+            built = container(row_sty2, kids)
+        } else {
+            // The element itself is a paragraph of its runs.
+            var wrapper = Obj.new().s("el", String("span")).j("a", Json.Object(LinkedMap<String, Json>())).j("k", Json.Array(kids_of(el.copy()))).j("at", el.get(String("at")) ?? Json.Null).done()
+            if name != "text" and name != "span" and name != "p" and name != "label" and name != "figcaption" and name != "summary" and name != "caption" and name != "dt" and name != "dd" and name != "legend" and not name.starts_with("h") {
+                // strong, em and the like at the top: their look is their runs'.
+                wrapper = el.copy()
+            }
+            inline_runs(mut b, mut runs, wrapper, Obj.new().done(), inner)
+            let collapsed = collapse(runs, ctx.pre)
+            var n = node("text", sty.copy_sty()).j("runs", Json.Array(collapsed))
+            if name.starts_with("h") and name.len() == 2 {
+                n = n.i("heading", i64.parse(name[1..]) ?? 1)
+            }
+            built = n.done()
+        }
+    } else if name == "pre" {
+        var lang = String()
+        for k in kids_of(el.copy()) {
+            if name_of(k.copy()) == "code" { lang = a_str(k, "lang") ?? (a_str(el.copy(), "lang") ?? String()) }
+        }
+        built = node("code", sty).s("text", dedent(raw_text(el.copy()))).s("lang", lang).done()
+    } else if name == "md" {
+        built = node("md", sty).s("text", dedent(raw_text(el.copy()))).done()
+    } else if name == "ul" or name == "ol" {
+        var items = List<Json>()
+        var i = 1
+        for k in kids_of(el.copy()) {
+            if k.get(String("el")) == none {
+                if ((k.get(String("text")) ?? Json.Null).as_str() ?? String()).trim().len() > 0 { b.problem(el.copy(), "text in a <{name}> goes in an <li>") }
+                continue
+            }
+            if name_of(k.copy()) != "li" {
+                b.problem(k.copy(), "<{name_of(k.copy())}> in a <{name}> goes in an <li>")
+                continue
+            }
+            let li_sty = styled(mut b, k.copy(), String("flex flex-row items-start gap-2"))
+            let content = build_kids(mut b, kids_of(k.copy()), Ctx { dir: String("block"), pre: false })
+            let marker_text = if name == "ol" { "{i}." } else { String("•") }
+            let marker = Obj.new().s("t", String("text")).j("s", Obj.new().s("fg", String("@ink-3")).s("num", String("tabular")).j("minw", Json.Int(if name == "ol" { 16 } else { 8 })).done()).j("runs", Json.Array([Obj.new().s("text", marker_text).done()])).done()
+            var body = Json.Null
+            if content.len() == 1 {
+                body = with_style(content[0].copy(), Obj.new().i("grow", 1).i("shrink", 1).i("minw", 0).done())
+            } else {
+                body = Obj.new().s("t", String("box")).j("s", Obj.new().s("display", String("flex")).s("dir", String("col")).j("gap", Json.Array([Json.Int(4), Json.Int(4)])).i("grow", 1).i("minw", 0).done()).j("c", Json.Array(content)).done()
+            }
+            items.push(node("box", li_sty).j("c", Json.Array([marker, body])).done())
+            i += 1
+        }
+        built = node("box", sty).s("role", String("list")).j("c", Json.Array(items)).done()
+    } else if name == "img" {
+        built = image(mut b, el.copy(), sty)
+    } else if name == "icon" {
+        let icon_name = (a_str(el.copy(), "name") ?? String()).trim().to_lower_root()
+        let ops = draw.icon(icon_name.copy()) else {
+            b.problem(el.copy(), "icon name=\"{icon_name}\" isn't one of loom's icons (Lucide's names, as check, x, trending-up, calendar, user)")
+            return List<Json>()
+        }
+        var n = node("icon", sty).s("name", icon_name).j("ops", Json.Array(ops))
+        if let size = a_num(el.copy(), "size") { n = n.j("size", num(size)) }
+        built = n.done()
+    } else if name == "badge" {
+        let kids = build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("row"), pre: false })
+        built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { container(sty, kids) }
+    } else if name == "avatar" {
+        let label = a_str(el.copy(), "name") ?? String()
+        var s = sty.s.copy()
+        if s.get(String("bg")) == none {
+            let colors = ["periwinkle", "mint", "apricot", "pink", "sky", "gold", "lavender", "coral", "moss", "teal", "plum"]
+            var h = 0u32
+            for c in label.to_bytes() {
+                h = h * 31 + u32(c)
+            }
+            s = set_field(s, "bg", Json.Str("@{colors[usize(h % 11)]}"))
+        }
+        var kids = List<Json>()
+        if has(el.copy(), "src") {
+            let img_sty = Sty { s: Obj.new().s("w", String("full")).s("h", String("full")).done(), v: Json.Null, flat: Flat() }
+            kids.push(image(mut b, el.copy(), img_sty))
+        } else {
+            var initials = String()
+            for w in label.split_whitespace() {
+                if initials.len() < 2 {
+                    for r in w.runes() {
+                        initials.push(r)
+                        break
+                    }
+                }
+            }
+            kids.push(Obj.new().s("t", String("text")).j("runs", Json.Array([Obj.new().s("text", initials.to_upper_root()).done()])).done())
+        }
+        built = Obj.new().s("t", String("box")).j("s", s).j("c", Json.Array(kids)).done()
+    } else if name == "progress" or name == "ring" {
+        var value = a_num(el.copy(), "value") ?? 0.0
+        let most = a_num(el.copy(), "max") ?? 1.0
+        if most > 0.0 { value = value / most }
+        if value < 0.0 or value > 1.0 { b.problem(el.copy(), "value is {value}: it goes from 0 to max (1 unless max says otherwise)") }
+        let tone = a_str(el.copy(), "tone") ?? String("accent")
+        let color = class_color(tone.copy()) ?? String("@accent")
+        var n = node(if name == "ring" { "ring" } else { "progress" }, sty).j("value", num(value.max(0.0).min(1.0))).s("color", color)
+        if name == "ring" {
+            n = n.j("size", num(a_num(el.copy(), "size") ?? 64.0)).j("width", num(a_num(el.copy(), "width") ?? 6.0))
+            n = n.j("c", Json.Array(build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("col"), pre: false })))
+        }
+        built = n.done()
+    } else if name == "table" {
+        return table(mut b, el, sty)
+    } else if name == "button" {
+        let kids = build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("row"), pre: false })
+        built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { container(sty, kids) }
+        if has(el.copy(), "disabled") { built = set_field(built, "disabled", Json.Bool(true)) }
+    } else if name == "input" or name == "textarea" {
+        let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
+        if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color or search") }
+        var s = sty.s.copy()
+        if kind == "range" or kind == "checkbox" {
+            // Their look is the app's own control's.
+            s = Obj.new().done()
+        } else if name == "textarea" {
+            s = set_field(s, "h", Json.Str(String("auto")))
+            s = set_field(s, "p", Json.Array([Json.Int(8), Json.Int(12), Json.Int(8), Json.Int(12)]))
+        }
+        var n = Obj.new().s("t", String("input")).j("s", s).s("kind", if kind == "email" or kind == "url" { String("text") } else { kind })
+        for k in ["name", "placeholder"] {
+            if let v = a_str(el.copy(), k) { n = n.s(k, v) }
+        }
+        if let v = a_json(el.copy(), "value") { n = n.j("value", v) } else if name == "textarea" { n = n.s("value", dedent(raw_text(el.copy()))) }
+        if has(el.copy(), "checked") { n = n.b("value", true) }
+        for k in ["min", "max", "step", "rows"] {
+            if let v = a_num(el.copy(), k) { n = n.j(k, num(v)) }
+        }
+        built = n.done()
+    } else if name == "select" or name == "segmented" {
+        var options = List<Json>()
+        for k in kids_of(el.copy()) {
+            if k.get(String("el")) == none { continue }
+            if name_of(k.copy()) != "option" {
+                b.problem(k.copy(), "<{name}> holds <option>s")
+                continue
+            }
+            let label = raw_text(k.copy()).split_whitespace().join(" ")
+            let value = a_json(k.copy(), "value") ?? Json.Str(label.copy())
+            options.push(Obj.new().j("value", value).s("label", label).done())
+        }
+        if options.len() == 0 { b.problem(el.copy(), "<{name}> needs <option>s") }
+        let s = if name == "segmented" { Obj.new().done() } else { sty.s.copy() }
+        var n = Obj.new().s("t", String("select")).j("s", s).s("style", String(if name == "segmented" { "segmented" } else { "menu" })).j("options", Json.Array(options.copy()))
+        if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
+        n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
+        if let f = a_str(el.copy(), "filter") { n = n.s("filter", f) }
+        built = n.done()
+    } else if name == "toggle" {
+        var runs = List<Json>()
+        inline_runs(mut b, mut runs, Obj.new().s("el", String("span")).j("k", Json.Array(kids_of(el.copy()))).done(), Obj.new().done(), ctx.copy_ctx())
+        var n = node("toggle", sty).j("value", Json.Bool(has(el.copy(), "on") and a_json(el.copy(), "on") != some(Json.Bool(false)))).j("runs", Json.Array(collapse(runs, false)))
+        if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
+        built = n.done()
+    } else if name == "option" {
+        b.problem(el, String("<option> goes in a <select> or <segmented>"))
+        return List<Json>()
+    } else if name == "tabs" {
+        var titles = List<Json>()
+        var panes = List<Json>()
+        for k in kids_of(el.copy()) {
+            if k.get(String("el")) == none { continue }
+            if name_of(k.copy()) != "tab" {
+                b.problem(k.copy(), String("<tabs> holds <tab title=\"…\">s"))
+                continue
+            }
+            titles.push(Json.Str(a_str(k.copy(), "title") ?? String("Tab")))
+            let pane_sty = styled(mut b, k.copy(), String("flex flex-col gap-3 pt-3"))
+            let pane_kids = build_kids(mut b, kids_of(k.copy()), child_ctx(pane_sty.copy_sty(), false))
+            panes.push(container(pane_sty, pane_kids))
+        }
+        if titles.len() == 0 { b.problem(el.copy(), String("<tabs> needs at least one <tab title=\"…\">")) }
+        built = node("tabs", sty).j("titles", Json.Array(titles)).i("picked", i64.saturate(a_num(el.copy(), "picked") ?? 0.0)).j("c", Json.Array(panes)).done()
+    } else if name == "tab" {
+        b.problem(el, String("<tab> goes in a <tabs>"))
+        return List<Json>()
+    } else if name == "details" {
+        var summary = List<Json>()
+        var rest = List<Json>()
+        for k in kids_of(el.copy()) {
+            if name_of(k.copy()) == "summary" {
+                inline_runs(mut b, mut summary, Obj.new().s("el", String("span")).j("k", Json.Array(kids_of(k.copy()))).done(), Obj.new().done(), ctx.copy_ctx())
+            } else {
+                rest.push(k.copy())
+            }
+        }
+        let kids = build_kids(mut b, rest, Ctx { dir: String("block"), pre: false })
+        built = node("details", sty).j("summary", Json.Array(collapse(summary, false))).b("open", has(el.copy(), "open")).j("c", Json.Array(kids)).done()
+    } else if name == "svg" {
+        let (vb, drawn) = draw.svg(el.copy(), class_style)
+        for p in drawn.problems {
+            b.problems.push(p.copy())
+        }
+        var s = sty.s.copy()
+        if s.get(String("w")) == none and s.get(String("h")) == none {
+            if let w = a_num(el.copy(), "width") { s = set_field(s, "w", num(w)) }
+            if let h = a_num(el.copy(), "height") { s = set_field(s, "h", num(h)) }
+        }
+        if s.get(String("h")) == none {
+            let vw = (vb.at(2) ?? Json.Null).as_f64() ?? 1.0
+            let vh = (vb.at(3) ?? Json.Null).as_f64() ?? 1.0
+            if vh > 0.0 { s = set_field(s, "aspect", num(vw / vh)) }
+            if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
+        }
+        var n = Obj.new().s("t", String("draw")).j("s", s).j("vb", vb).j("ops", Json.Array(drawn.ops))
+        if sty.v != Json.Null { n = n.j("v", sty.v.copy()) }
+        built = n.done()
+    } else if name == "canvas" {
+        let commands = a_json(el.copy(), "draw") ?? Json.Array(List<Json>())
+        let drawn = draw.canvas(commands)
+        for p in drawn.problems {
+            b.problem(el.copy(), p)
+        }
+        var vb = Json.Array([Json.Int(0), Json.Int(0), Json.Int(100), Json.Int(100)])
+        if let v = a_str(el.copy(), "viewBox") {
+            let parts = v.replace(",", " ").split_whitespace()
+            if parts.len() == 4 {
+                var list = List<Json>()
+                for p in parts {
+                    list.push(num(f64.parse(p) ?? 0.0))
+                }
+                vb = Json.Array(list)
+            }
+        }
+        var s = sty.s.copy()
+        if s.get(String("h")) == none {
+            let vw = (vb.at(2) ?? Json.Null).as_f64() ?? 1.0
+            let vh = (vb.at(3) ?? Json.Null).as_f64() ?? 1.0
+            if vh > 0.0 { s = set_field(s, "aspect", num(vw / vh)) }
+            if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
+        }
+        var n = Obj.new().s("t", String("draw")).j("s", s).j("vb", vb).j("ops", Json.Array(drawn.ops))
+        if let f = a_str(el.copy(), "fit") { n = n.s("fit", f) }
+        built = n.done()
+    } else if name == "chart" {
+        built = chart_node(mut b, el.copy(), sty)
+        if built == Json.Null { return List<Json>() }
+    } else if name == "li" {
+        b.problem(el, String("<li> goes in a <ul> or an <ol>"))
+        return List<Json>()
+    } else if name == "thead" or name == "tbody" or name == "tfoot" or name == "tr" or name == "td" or name == "th" or name == "colgroup" or name == "col" {
+        b.problem(el, "<{name}> goes in a <table>")
+        return List<Json>()
+    } else {
+        b.problem(el.copy(), "<{name}> can't go here")
+        return List<Json>()
+    }
+    // Pressing it, and words under the pointer.
+    // A form's action is its own, sent with its fields by its submit button.
+    if name != "form" {
+        if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
+    }
+    if name == "a" and has(el.copy(), "href") and built.get(String("press")) == none and boxy(el.copy()) {
+        let href = a_str(el.copy(), "href") ?? String()
+        b.uses(String("open"))
+        built = set_field(built, "press", Obj.new().s("action", String("open")).s("value", href).done())
+    }
+    if let tip = a_str(el.copy(), "title") {
+        if name != "view" and name != "tab" { built = set_field(built, "tip", Json.Str(tip)) }
+    }
+    if let label = a_str(el.copy(), "aria-label") { built = set_field(built, "label", Json.Str(label)) }
+    return [built]
+}
+
+impl Sty {
+    fn copy_sty(self) -> Sty {
+        return Sty { s: self.s.copy(), v: self.v.copy(), flat: self.flat.copy() }
+    }
+}
+
+fn refused(name: String) -> String {
+    if name == "style" { return String("<style> isn't used in Weft: put classes on the elements, or style=\"…\"") }
+    if name == "iframe" or name == "frame" { return String("<iframe> isn't used in Weft: show the page with html_render") }
+    if name == "video" or name == "audio" { return "<{name}> isn't drawn in a view: show a picture, or put the file in your reply with attach_files" }
+    return "<{name}> isn't used in Weft"
+}
+
+fn image(b: mut B, el: Json, sty: Sty) -> Json {
+    let src = (a_str(el.copy(), "src") ?? String()).trim().copy()
+    var n = node("img", sty)
+    if src.starts_with("loom:file/") {
+        n = n.s("file", src[10..])
+    } else if src.starts_with("https://") or src.starts_with("http://") {
+        if b.images.len() >= MOST_IMAGES {
+            b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
+        } else if not b.images.contains(src.copy()) {
+            b.images.push(src.copy())
+        }
+        n = n.s("url", src)
+    } else if src.starts_with("data:image/") {
+        n = n.s("url", src)
+        if not b.images.contains(src.copy()) { b.images.push(src.copy()) }
+    } else {
+        b.problem(el.copy(), "img src=\"{src}\" isn't a picture loom can fetch: give an https address or a loom file")
+    }
+    if let alt = a_str(el.copy(), "alt") { n = n.s("alt", alt) }
+    var fit = a_str(el.copy(), "fit") ?? String("cover")
+    let classes = a_str(el.copy(), "class") ?? String()
+    if classes.contains("object-contain") { fit = String("contain") }
+    if classes.contains("object-fill") { fit = String("fill") }
+    n = n.s("fit", fit)
+    var out = n.done()
+    let s = out.get(String("s")) ?? Json.Null
+    if s.get(String("w")) == none and s.get(String("h")) == none {
+        var extra = Obj.new()
+        if let w = a_num(el.copy(), "width") { extra = extra.j("w", num(w)) } else { extra = extra.s("w", String("full")) }
+        if let h = a_num(el, "height") { extra = extra.j("h", num(h)) }
+        out = with_style(out, extra.done())
+    }
+    return out
+}
+
+fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
+    var rows = Json.Null
+    if let d = a_json(el.copy(), "data") {
+        if let name = d.as_str() {
+            rows = found(b.data.copy(), name.copy()) ?? Json.Null
+            if rows == Json.Null {
+                b.problem(el.copy(), "data=\"{name}\" names no <data name=\"{name}\"> in this view")
+                return Json.Null
+            }
+        } else {
+            rows = d
+        }
+    }
+    let kind = a_str(el.copy(), "type") ?? String("line")
+    var a = attrs(el.copy())
+    // A list of numbers is a series along x.
+    if let Json.Array(xs) = rows.copy() {
+        if xs.len() > 0 and (xs[0].as_f64() != none) {
+            var rs = List<Json>()
+            for (i, x) in xs.enumerate() {
+                rs.push(Obj.new().i("x", i64.saturate(f64.nearest(i))).j("y", x.copy()).done())
+            }
+            rows = Json.Array(rs)
+            if a.get(String("x")) == none { a = set_field(a, "x", Json.Str(String("x"))) }
+            if a.get(String("y")) == none { a = set_field(a, "y", Json.Str(String("y"))) }
+        }
+    }
+    let c = chart.chart(a, rows, String())
+    if c.problem.len() > 0 {
+        b.problem(el.copy(), "this chart: {c.problem}")
+        return Json.Null
+    }
+    var n = c.node
+    var s = sty.s.copy()
+    if s.get(String("h")) == none { s = set_field(s, "h", Json.Int(if kind == "sparkline" { 32 } else if kind == "pie" or kind == "donut" { 180 } else { 200 })) }
+    if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
+    n = set_field(n, "s", s)
+    if sty.v != Json.Null { n = set_field(n, "v", sty.v.copy()) }
+    return n
+}
+
+fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
+    var rows = List<Json>()
+    var out = List<Json>()
+    var cols = 0i64
+    if let d = a_json(el.copy(), "data") {
+        // Filled from data: columns="a b c" picks and orders its fields.
+        var data_rows = Json.Null
+        if let name = d.as_str() { data_rows = found(b.data.copy(), name.copy()) ?? Json.Null } else { data_rows = d }
+        let Json.Array(list) = data_rows else {
+            b.problem(el.copy(), String("this table's data isn't a list of rows"))
+            return out
+        }
+        var columns = (a_str(el.copy(), "columns") ?? String()).split_whitespace()
+        if columns.len() == 0 and list.len() > 0 { columns = list[0].keys() }
+        let th = styled(mut b, Obj.new().s("el", String("th")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("th"), Json.Null, Ctx { dir: String("block"), pre: false }))
+        let td = styled(mut b, Obj.new().s("el", String("td")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("td"), Json.Null, Ctx { dir: String("block"), pre: false }))
+        var head = List<Json>()
+        for c in columns.copy() {
+            head.push(Obj.new().j("c", Json.Array([text_node(c.replace("_", " "))])).b("head", true).j("s", th.s.copy()).done())
+        }
+        rows.push(Obj.new().j("cells", Json.Array(head)).b("head", true).done())
+        let most = i64.saturate(a_num(el.copy(), "limit") ?? 50.0)
+        for (i, r) in list.enumerate() {
+            if i64.saturate(f64.nearest(i)) >= most { break }
+            var cells = List<Json>()
+            for c in columns.copy() {
+                let v = r.get(c.copy()) ?? Json.Null
+                let words = if let s = v.as_str() { s } else if v == Json.Null { String() } else { "{v}" }
+                cells.push(Obj.new().j("c", Json.Array([text_node(words)])).j("s", td.s.copy()).done())
+            }
+            rows.push(Obj.new().j("cells", Json.Array(cells)).done())
+        }
+        cols = i64.saturate(f64.nearest(columns.len()))
+    } else {
+        for part in kids_of(el.copy()) {
+            let pn = name_of(part.copy())
+            if part.get(String("el")) == none { continue }
+            if pn == "caption" {
+                let cap_sty = styled(mut b, part.copy(), defaults(String("caption"), Json.Null, Ctx { dir: String("block"), pre: false }))
+                for n in build_kids(mut b, kids_of(part.copy()), Ctx { dir: String("block"), pre: false }) {
+                    out.push(if (n.get(String("t")) ?? Json.Null).as_str() == some(String("text")) { merge_text(cap_sty.copy_sty(), n.copy()) } else { n.copy() })
+                }
+                continue
+            }
+            if pn == "colgroup" { continue }
+            var trs = List<Json>()
+            if pn == "tr" {
+                trs.push(part.copy())
+            } else if pn == "thead" or pn == "tbody" or pn == "tfoot" {
+                for t in kids_of(part.copy()) {
+                    if t.get(String("el")) != none { trs.push(t.copy()) }
+                }
+            } else {
+                b.problem(part.copy(), "<{pn}> can't go in a <table>: it takes thead, tbody, tfoot, tr and caption")
+                continue
+            }
+            for tr in trs {
+                if name_of(tr.copy()) != "tr" {
+                    b.problem(tr.copy(), "<{name_of(tr.copy())}> can't go here: rows are <tr>")
+                    continue
+                }
+                var cells = List<Json>()
+                var width = 0i64
+                for cell in kids_of(tr.copy()) {
+                    if cell.get(String("el")) == none { continue }
+                    let cn = name_of(cell.copy())
+                    if cn != "td" and cn != "th" {
+                        b.problem(cell.copy(), "<{cn}> in a <tr> goes in a <td> or <th>")
+                        continue
+                    }
+                    let cell_sty = styled(mut b, cell.copy(), defaults(cn.copy(), Json.Null, Ctx { dir: String("block"), pre: false }))
+                    var s = cell_sty.s.copy()
+                    if let al = a_str(cell.copy(), "align") { s = set_field(s, "talign", Json.Str(al)) }
+                    let kids = build_kids(mut b, kids_of(cell.copy()), Ctx { dir: String("block"), pre: false })
+                    var c = Obj.new().j("c", Json.Array(kids)).j("s", s)
+                    if cell_sty.v != Json.Null { c = c.j("v", cell_sty.v.copy()) }
+                    if cn == "th" { c = c.b("head", true) }
+                    let span = i64.saturate(a_num(cell.copy(), "colspan") ?? 1.0).max(1)
+                    if span > 1 { c = c.i("span", span) }
+                    let rspan = i64.saturate(a_num(cell.copy(), "rowspan") ?? 1.0).max(1)
+                    if rspan > 1 { c = c.i("rowspan", rspan) }
+                    width += span
+                    cells.push(c.done())
+                }
+                cols = cols.max(width)
+                rows.push(Obj.new().j("cells", Json.Array(cells)).b("head", pn == "thead").done())
+            }
+        }
+    }
+    if rows.len() > 500 { b.problem(el.copy(), "this table has {rows.len()} rows: 500 at most") }
+    var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows))
+    if has(el.copy(), "sticky") { n = n.b("sticky", true) }
+    out.push(n.done())
+    return out
+}
+
+fn text_node(words: String) -> Json {
+    return Obj.new().s("t", String("text")).j("runs", Json.Array([Obj.new().s("text", words).done()])).done()
+}
+
+// --- Components ---
+
+// The value of `path` (`label`, `item.state`) in `env`.
+fn lookup(env: Json, path: String) -> Json {
+    var v = env.copy()
+    for part in path.trim().split(".") {
+        if let i = usize.parse(part.copy()) {
+            v = v.at(i) ?? Json.Null
+        } else {
+            v = v.get(part) ?? Json.Null
+        }
+    }
+    return v
+}
+
+fn truthy(v: Json) -> bool {
+    if v == Json.Null or v == Json.Bool(false) { return false }
+    if let s = v.as_str() { return s.len() > 0 }
+    if let n = v.as_f64() { return n != 0.0 }
+    if let Json.Array(xs) = v { return xs.len() > 0 }
+    return true
+}
+
+fn words_of(v: Json) -> String {
+    if let s = v.as_str() { return s }
+    if v == Json.Null or v == Json.Bool(false) { return String() }
+    return "{v}"
+}
+
+// The place of `ch` in `text` at the top level: outside quotes.
+fn top_level(text: String, ch: u8) -> usize? {
+    var quote: u8 = 0
+    var i = 0usize
+    for b in text.to_bytes() {
+        if quote != 0 {
+            if b == quote { quote = 0 }
+        } else if b == b'\'' or b == b'"' {
+            quote = b
+        } else if b == ch {
+            return some(i)
+        }
+        i += 1
+    }
+    return none
+}
+
+// A component's expression: `name`, `item.field`, `'words'`, a number, `a + b`,
+// `x == 'y'`, `x != 'y'`, `!x`, and `cond ? a : b`.
+fn eval(expr: String, env: Json) -> Json {
+    let e = expr.trim()
+    if let q = top_level(e.copy(), b'?') {
+        let cond = e[..q]
+        let rest = e[q + 1..]
+        let c = top_level(rest.copy(), b':') ?? rest.len()
+        let then_ = rest[..c]
+        let else_ = if c < rest.len() { rest[c + 1..] } else { String() }
+        return if truthy(eval(cond, env.copy())) { eval(then_, env) } else { eval(else_, env) }
+    }
+    if let at = e.find("==") {
+        if top_level(e.copy(), b'=') == some(at) {
+            return Json.Bool(eval(e[..at], env.copy()) == eval(e[at + 2..], env))
+        }
+    }
+    if let at = e.find("!=") {
+        return Json.Bool(eval(e[..at], env.copy()) != eval(e[at + 2..], env))
+    }
+    if let plus = top_level(e.copy(), b'+') {
+        return Json.Str("{words_of(eval(e[..plus], env.copy()))}{words_of(eval(e[plus + 1..], env))}")
+    }
+    if e.starts_with("!") { return Json.Bool(not truthy(eval(e[1..], env))) }
+    if e.len() >= 2 and ((e.starts_with("'") and e.ends_with("'")) or (e.starts_with("\"") and e.ends_with("\""))) { return Json.Str(e[1..e.len() - 1]) }
+    if let n = f64.parse(e.copy()) { return num(n) }
+    if e == "true" { return Json.Bool(true) }
+    if e == "false" { return Json.Bool(false) }
+    if e.len() == 0 { return Json.Null }
+    return lookup(env, e)
+}
+
+// Text with each `{…}` worked out.
+fn interpolate(text: String, env: Json) -> String {
+    var out = String()
+    var rest = text.copy()
+    loop {
+        let open = rest.find("\{") else break
+        let close = rest[open..].find("\}") else break
+        out.push_str(rest[..open])
+        out.push_str(words_of(eval(rest[open + 1..open + close], env.copy())))
+        rest = rest[open + close + 1..]
+    }
+    out.push_str(rest)
+    return out
+}
+
+// A component's body with `env`'s props put in: `{…}` in text and attributes,
+// `if`, `each` and `slot`.
+fn substitute(node_: Json, env: Json, slots: Json) -> List<Json> {
+    if let t = (node_.get(String("text")) ?? Json.Null).as_str() {
+        return [set_field(node_.copy(), "text", Json.Str(interpolate(t, env)))]
+    }
+    let name = name_of(node_.copy())
+    if name == "slot" {
+        let slot_name = a_str(node_.copy(), "name") ?? String()
+        if let Json.Array(given) = slots.get(slot_name) ?? Json.Null { return given }
+        return kids_of(node_)
+    }
+    let a = attrs(node_.copy())
+    if let each = (a.get(String("each")) ?? Json.Null).as_str() {
+        let list = lookup(env.copy(), each)
+        var out = List<Json>()
+        let Json.Array(items) = list else return out
+        let count = items.len()
+        for (i, item) in items.enumerate() {
+            var e = LinkedMap<String, Json>()
+            if let Json.Object(m) = env.copy() {
+                for (k, v) in m {
+                    e.insert(k.copy(), v.copy())
+                }
+            }
+            var it = item.copy()
+            if let Json.Object(_) = it.copy() {
+                it = set_field(it, "index", Json.Int(i64.saturate(f64.nearest(i))))
+                it = set_field(it, "first", Json.Bool(i == 0))
+                it = set_field(it, "last", Json.Bool(i + 1 == count))
+            }
+            e.insert(String("item"), it)
+            let one = set_field(node_.copy(), "a", without_key(a.copy(), "each"))
+            for n in substitute(one, Json.Object(e), slots.copy()) {
+                out.push(n.copy())
+            }
+        }
+        return out
+    }
+    if let cond = (a.get(String("if")) ?? Json.Null).as_str() {
+        if not truthy(eval(cond, env.copy())) { return List<Json>() }
+    }
+    var new_attrs = LinkedMap<String, Json>()
+    if let Json.Object(m) = a {
+        for (k, v) in m {
+            if k == "if" { continue }
+            if let s = v.as_str() {
+                new_attrs.insert(k.copy(), Json.Str(interpolate(s, env.copy())))
+            } else if let e = (v.get(String("$expr")) ?? Json.Null).as_str() {
+                new_attrs.insert(k.copy(), eval(e, env.copy()))
+            } else {
+                new_attrs.insert(k.copy(), v.copy())
+            }
+        }
+    }
+    var kids = List<Json>()
+    for k in kids_of(node_.copy()) {
+        for n in substitute(k, env.copy(), slots.copy()) {
+            kids.push(n.copy())
+        }
+    }
+    return [set_field(set_field(node_, "a", Json.Object(new_attrs)), "k", Json.Array(kids))]
+}
+
+fn without_key(o: Json, key: str) -> Json {
+    var out = LinkedMap<String, Json>()
+    if let Json.Object(m) = o {
+        for (k, v) in m {
+            if k != key { out.insert(k.copy(), v.copy()) }
+        }
+    }
+    return Json.Object(out)
+}
+
+// A component used by name: its body with its props in, built.
+fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
+    let name = name_of(el.copy())
+    let def = found(b.components.copy(), name.copy()) else {
+        b.problem(el, "<{name}> isn't a component: define it with <component name=\"{name}\" props=\"…\">, or use one of loom's templates (Stat, Stats, Timeline, Steps, Compare)")
+        return List<Json>()
+    }
+    if b.depth >= 16 {
+        b.problem(el, "<{name}> uses components more than 16 deep")
+        return List<Json>()
+    }
+    // Its props, with what each is when it isn't given.
+    var env = LinkedMap<String, Json>()
+    let given = attrs(el.copy())
+    for p in (a_str(def.copy(), "props") ?? String()).split_whitespace() {
+        var prop = p.copy()
+        var fallback = Json.Null
+        var optional = false
+        if let (n, d) = p.split_once("=") {
+            prop = n
+            fallback = Json.Str(d)
+            optional = true
+        }
+        if prop.ends_with("?") {
+            prop = prop.trim_suffix("?")
+            optional = true
+        }
+        var v = given.get(prop.copy()) ?? Json.Null
+        if v == Json.Str(String()) or v == Json.Null { v = fallback.copy() }
+        if v == Json.Null and not optional { b.problem(el.copy(), "<{name}> needs {prop}") }
+        env.insert(prop, v)
+    }
+    if let Json.Object(m) = given.copy() {
+        for (k, _) in m {
+            let known = (a_str(def.copy(), "props") ?? String()).split_whitespace().any(|p| p.trim_suffix("?").split("=")[0] == k)
+            if not known and k != "class" and k != "style" and k != "each" and k != "if" and k != "slot" { b.problem(el.copy(), "<{name}> has no prop {k}: it takes {a_str(def.copy(), "props") ?? String("none")}") }
+        }
+    }
+    // What's inside it goes to its slots: by `slot="name"`, or the unnamed one.
+    var slots = LinkedMap<String, Json>()
+    var unnamed = List<Json>()
+    var named = LinkedMap<String, List<Json>>()
+    for k in kids_of(el.copy()) {
+        if let s = a_str(k.copy(), "slot") {
+            if not named.contains(s.copy()) { named.insert(s.copy(), List<Json>()) }
+            named[s].push(k.copy())
+        } else {
+            unnamed.push(k.copy())
+        }
+    }
+    slots.insert(String(), Json.Array(unnamed))
+    for (k, v) in named {
+        slots.insert(k.copy(), Json.Array(v.copy()))
+    }
+    var body = List<Json>()
+    for k in kids_of(def.copy()) {
+        for n in substitute(k, Json.Object(env.copy()), Json.Object(slots.copy())) {
+            body.push(n.copy())
+        }
+    }
+    // A class on the use is added to its first element's.
+    let extra = a_str(el.copy(), "class") ?? String()
+    if extra.len() > 0 {
+        for (i, n) in body.copy().enumerate() {
+            if n.get(String("el")) == none { continue }
+            let mine = a_str(n.copy(), "class") ?? String()
+            body[i] = set_field(n.copy(), "a", set_field(attrs(n.copy()), "class", Json.Str("{mine} {extra}")))
+            break
+        }
+    }
+    b.depth += 1
+    let out = build_kids(mut b, body, ctx)
+    b.depth -= 1
+    return out
+}
+
+fn gather_components(b: mut B, el: Json) {
+    for k in kids_of(el) {
+        if name_of(k.copy()) == "component" {
+            let name = a_str(k.copy(), "name") ?? String()
+            if not is_component(name.copy()) {
+                b.problem(k.copy(), "a component's name starts with a capital, as name=\"Metric\"")
+                continue
+            }
+            b.components.insert(name, k.copy())
+        }
+    }
+}
+
+// --- The whole view ---
+
+// Ids for every node, its size checked, and what's only for building taken out.
+fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
+    if depth > MOST_DEPTH {
+        if b.problems.len() < 30 { b.problems.push("the view is more than {MOST_DEPTH} elements deep") }
+        return Json.Null
+    }
+    var out = LinkedMap<String, Json>()
+    out.insert(String("t"), n.get(String("t")) ?? Json.Str(String("box")))
+    out.insert(String("id"), Json.Str("n{next}"))
+    next += 1
+    if let Json.Object(m) = n.copy() {
+        for (k, v) in m {
+            if k == "t" or k == "id" or k == "_view" { continue }
+            if k == "c" {
+                var kids = List<Json>()
+                if let Json.Array(xs) = v.copy() {
+                    for x in xs {
+                        let f = finish_tree(x, mut next, depth + 1, mut b)
+                        if f != Json.Null { kids.push(f) }
+                    }
+                }
+                out.insert(String("c"), Json.Array(kids))
+            } else if k == "rows" and (n.get(String("t")) ?? Json.Null).as_str() == some(String("table")) {
+                var rows = List<Json>()
+                if let Json.Array(rs) = v.copy() {
+                    for r in rs {
+                        var cells = List<Json>()
+                        if let Json.Array(cs) = r.get(String("cells")) ?? Json.Null {
+                            for c in cs {
+                                var kids = List<Json>()
+                                if let Json.Array(xs) = c.get(String("c")) ?? Json.Null {
+                                    for x in xs {
+                                        let f = finish_tree(x, mut next, depth + 2, mut b)
+                                        if f != Json.Null { kids.push(f) }
+                                    }
+                                }
+                                cells.push(set_field(c, "c", Json.Array(kids)))
+                            }
+                        }
+                        rows.push(set_field(r, "cells", Json.Array(cells)))
+                    }
+                }
+                out.insert(String("rows"), Json.Array(rows))
+            } else {
+                out.insert(k.copy(), v.copy())
+            }
+        }
+    }
+    return Json.Object(out)
+}
+
+fn first_heading(n: Json) -> String {
+    if n.get(String("heading")) != none {
+        var out = String()
+        if let Json.Array(rs) = n.get(String("runs")) ?? Json.Null {
+            for r in rs {
+                out.push_str((r.get(String("text")) ?? Json.Null).as_str() ?? String())
+            }
+        }
+        return out
+    }
+    if let Json.Array(kids) = n.get(String("c")) ?? Json.Null {
+        for k in kids {
+            let h = first_heading(k)
+            if h.len() > 0 { return h }
+        }
+    }
+    return String()
+}
+
+// `source` as a view: its tree and what it says of itself. `saved` holds the
+// person's saved components, each name's source; `data` the rows of each bound
+// table, by its `<data>`'s name.
+pub fn build(source: String, saved: Json, data: Json) -> Built {
+    let parsed = parse(source.copy())
+    var b = B { problems: parsed.problems, warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: false, depth: 0 }
+    // Templates first, then the person's saved components, then the view's own.
+    gather_components(mut b, parse(String(templates.SOURCE)).root)
+    if let Json.Object(m) = saved {
+        for (_, src) in m {
+            if let s = src.as_str() { gather_components(mut b, parse(s).root) }
+        }
+    }
+    if let Json.Object(m) = data {
+        for (k, v) in m {
+            b.data.insert(k.copy(), v.copy())
+        }
+    }
+    let root_el = parsed.root
+    gather_components(mut b, root_el.copy())
+    var built = build_el(mut b, root_el.copy(), Ctx { dir: String("col"), pre: false })
+    var root = if built.len() > 0 { built.remove(0) } else { Obj.new().s("t", String("box")).done() }
+    if (root.get(String("t")) ?? Json.Null).as_str() != some(String("box")) {
+        root = Obj.new().s("t", String("box")).j("c", Json.Array([root])).done()
+    }
+    // The root sets what the text in it starts as.
+    root = with_style(root, Obj.new().i("size", 14).j("lh", Json.Float(1.55)).s("fg", String("@ink")).done())
+    var next = 0i64
+    let tree = finish_tree(root, mut next, 0, mut b)
+    if next > i64.saturate(f64.nearest(MOST_NODES)) { b.problems.push("the view has {next} nodes: {MOST_NODES} at most") }
+    // What it says of itself.
+    var actions = b.actions.copy()
+    if let declared = a_str(root_el.copy(), "actions") {
+        let list = declared.split_whitespace()
+        for x in list.copy() {
+            if not ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}") }
+        }
+        for used in b.actions.copy() {
+            if not list.contains(used.copy()) { b.problems.push("line 1: the view uses {used} but its actions=\"{declared}\" doesn't say so") }
+        }
+        actions = list
+    }
+    var title = a_str(root_el.copy(), "title") ?? String()
+    if title.len() == 0 { title = first_heading(tree.copy()) }
+    if title.len() == 0 { title = String("View") }
+    var width = Json.Str(String("fill"))
+    if let w = a_str(root_el.copy(), "width") {
+        if w == "fit" or w == "fill" {
+            width = Json.Str(w)
+        } else if let n = f64.parse(w.trim_suffix("px")) {
+            width = num(n)
+        } else {
+            b.problems.push("line 1: width=\"{w}\" is fill, fit or a number of pixels")
+        }
+    }
+    var acts = List<Json>()
+    for x in actions {
+        acts.push(Json.Str(x.copy()))
+    }
+    var view = Obj.new().i("v", VERSION).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
+    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k)) }
+    view = view.j("tree", tree)
+    return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: b.images }
+}
+
+// `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes.
+fn keyframes(k: Json) -> Json {
+    var out = Obj.new()
+    if let Json.Object(m) = k {
+        for (name, frames) in m {
+            var list = List<Json>()
+            if let Json.Object(fs) = frames.copy() {
+                for (at, style) in fs {
+                    let t = if at == "from" { 0.0 } else if at == "to" { 1.0 } else { (f64.parse(at.trim_suffix("%")) ?? 0.0) / 100.0 }
+                    var s = style.copy()
+                    if let n = (style.get(String("scale")) ?? Json.Null).as_f64() { s = set_field(s, "scale", Json.Array([num(n), num(n)])) }
+                    list.push(Json.Array([num(t), s]))
+                }
+            }
+            out = put(out, name.copy(), Json.Array(list))
+        }
+    }
+    return out.done()
+}
+
+fn put(o: own Obj, k: own String, v: own Json) -> Obj {
+    var x = o
+    x.m.insert(k, v)
+    return x
+}
+
+fn found(m: LinkedMap<String, Json>, k: String) -> Json? {
+    if let v = m.find(k) { return some(v.copy()) }
+    return none
+}
