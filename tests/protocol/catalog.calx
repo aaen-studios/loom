@@ -130,7 +130,7 @@ fn run(i: Instance, fake: String) ! Error {
     // --- The list ---
     let listed = try app.cmd("q_3", "catalog.list", Obj.new().done())
     let first = items(at(at(listed.copy(), "value"), "entries"))[0].copy()
-    try check(str_at(first, "id") == some(String("acta")) and "{at(at(listed.copy(), "value"), "categories")}" == #"["Work","Code","Home"]"#, "catalog.list starts with Acta, and gives the categories that have entries")
+    try check(str_at(first, "id") == some(String("acta")) and "{at(at(listed.copy(), "value"), "categories")}" == #"["Work","Code","Money","Home"]"#, "catalog.list starts with Acta, and gives the categories that have entries")
     try check(str_at(entry_in(listed.copy(), "composio"), "category") == some(String("Work")), "Composio is in it, under Work")
     let acta_mark = str_at(entry_in(listed.copy(), "acta"), "icon_svg") ?? String()
     let playwright_mark = str_at(entry_in(listed.copy(), "playwright"), "icon_svg") ?? String()

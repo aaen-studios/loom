@@ -39,6 +39,8 @@ const PROBE_MS: u64 = 5000
 pub const CALL_MS: u64 = 600000
 // What a request to a server over HTTP that answers 401 fails with.
 const SIGN_IN: str = "it asks for a sign-in"
+// What a 401 that names its sign-in says before it.
+const OAUTH: str = "and it signs in in the browser"
 // And one that answers 403 for want of scopes, before its challenge.
 const MORE_SCOPES: str = "it asks for a sign-in with more scopes"
 const ANSWER_MOST: usize = 67108864
@@ -862,7 +864,13 @@ impl Server {
         let text = String.from_utf8(r.body.copy()) ?? String()
         // A server that wants a sign-in, or a new token, says 401 (PLAN.md,
         // "Signing in to MCP servers").
-        if r.status == 401 { fail "{self.name} answered 401: {SIGN_IN}" }
+        // One that names where it signs in (RFC 9728) signs in with OAuth, so a
+        // key sent to it is the wrong way in, not just a wrong key.
+        if r.status == 401 {
+            let challenge = r.header(String("WWW-Authenticate")) ?? String()
+            if challenge.contains("resource_metadata") { fail "{self.name} answered 401, {OAUTH}: {SIGN_IN}" }
+            fail "{self.name} answered 401: {SIGN_IN}"
+        }
         // One whose token hasn't the scopes a request needs says 403, with the
         // scopes it wants (2025-11-25, step-up authorization).
         if r.status == 403 {
@@ -888,6 +896,12 @@ impl Server {
 // sign-in, or the token it had is over.
 pub fn asks_sign_in(e: String) -> bool {
     return e.ends_with(": {SIGN_IN}")
+}
+
+// Whether `e` is a 401 from a server that signs in with OAuth (it names its
+// protected resource metadata), whatever key it was sent.
+pub fn signs_in_with_oauth(e: String) -> bool {
+    return e.ends_with(", {OAUTH}: {SIGN_IN}")
 }
 
 // The message with `id` among a server-sent event stream's events.

@@ -110,11 +110,12 @@ impl Loom {
             self.spools_ui.made_for = None;
             return;
         }
-        let key = (flow.entry.clone(), flow.another);
+        let own = if flow.own { "#own" } else { "" };
+        let key = (format!("{}{own}", flow.entry), flow.another);
         if self.spools_ui.made_for.as_ref() == Some(&key) {
             return;
         }
-        let Some(entry) = self.model.entry(&flow.entry).cloned() else {
+        let Some(entry) = self.model.form_entry() else {
             return;
         };
         self.spools_ui.fields = entry
@@ -852,6 +853,33 @@ impl Loom {
                         out.push(self.machine_chips(&m.machines).into_any_element());
                     }
                 }
+                // Composio's apps, each with Connect, or Linked (PLAN.md, "Composio's apps").
+                let (server, apps) = self.model.pane_apps(e);
+                if !apps.is_empty() && !server.is_empty() {
+                    out.push(
+                        div()
+                            .pt(px(space::S))
+                            .text_size(px(size::SMALL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink)
+                            .child("Connect apps")
+                            .into_any_element(),
+                    );
+                    let this = cx.entity().downgrade();
+                    let through = server.clone();
+                    let connect: crate::app::AppConnect =
+                        Rc::new(move |toolkit: &str, cx: &mut App| {
+                            let _ = this.update(cx, |loom, cx| {
+                                let f = loom.model.spool_pane_app(&through, toolkit);
+                                loom.send(f);
+                                cx.notify();
+                            });
+                        });
+                    out.push(
+                        app_list(p, 1.0, &format!("pane-{server}"), &apps, connect)
+                            .into_any_element(),
+                    );
+                }
                 if e.several() {
                     let label = if found.is_empty() {
                         "Connect another"
@@ -896,6 +924,52 @@ impl Loom {
                         .into_any_element(),
                 );
             }
+            // An entry with a server of the person's own as well, Composio's: one Sign in
+            // to its own, and its own server folded under it.
+            Stage::About if e.own.is_some() => {
+                out.push(
+                    div()
+                        .flex()
+                        .child(
+                            self.button_owned(
+                                "spool-pane-connect",
+                                &format!("Sign in with {}", e.name),
+                                true,
+                            )
+                            .gap(px(space::XS))
+                            .child(Icon::new(Ico::ArrowUpRight).xsmall())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(f) = this.model.spool_connect(false) {
+                                    this.send(f);
+                                }
+                                cx.notify();
+                            })),
+                        )
+                        .into_any_element(),
+                );
+                out.push(
+                    div()
+                        .flex()
+                        .child(
+                            div()
+                                .id("spool-pane-own")
+                                .role(Role::Button)
+                                .flex()
+                                .items_center()
+                                .gap(px(space::XS))
+                                .text_size(px(size::SMALL))
+                                .cursor_pointer()
+                                .soft_ink(p.ink_2, p.ink)
+                                .child(Icon::new(Ico::ChevronRight).xsmall())
+                                .child(format!("Use your own {} server", e.name))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.model.spool_own();
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
             Stage::About => {
                 out.push(
                     div()
@@ -913,6 +987,8 @@ impl Loom {
                 );
             }
             Stage::Form => {
+                // Use your own server's form asks for that server's address and key.
+                let e = &e.form(flow.own);
                 for f in &e.fields {
                     if let Some((_, input)) =
                         self.spools_ui.fields.iter().find(|(n, _)| *n == f.name)

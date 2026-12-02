@@ -215,6 +215,12 @@ struct Entry: Equatable, Sendable, Identifiable {
     var version = ""
     /// Why loom can't connect it, for one from the registry it can't.
     var unsupported = ""
+    /// The server of the person's own it offers instead, Composio's, as an entry (at most
+    /// one): its address, fields, secrets and note.
+    var own: [Entry] = []
+    /// The apps it links through its own connect flow, Composio's, with how each stands
+    /// (PLAN.md, "Composio's apps").
+    var apps: [SpoolApp] = []
 
     init(id: String) { self.id = id }
 
@@ -244,6 +250,8 @@ struct Entry: Equatable, Sendable, Identifiable {
         version = v["version"].text
         unsupported = v["unsupported"].text
         markName = v["mark"].text
+        if case .object = v["own"] { own = [Entry(v["own"])] }
+        apps = spoolApps(v["apps"])
     }
 
     /// The mark the app has for it, by the name the instance gives, as scripts/ios.calx
@@ -255,7 +263,7 @@ struct Entry: Equatable, Sendable, Identifiable {
     }
 
     static func == (a: Entry, b: Entry) -> Bool {
-        a.id == b.id && a.name == b.name && a.servers == b.servers && a.tools.map(\.name) == b.tools.map(\.name) && a.secrets == b.secrets && a.badge == b.badge && a.unsupported == b.unsupported
+        a.id == b.id && a.name == b.name && a.servers == b.servers && a.tools.map(\.name) == b.tools.map(\.name) && a.secrets == b.secrets && a.badge == b.badge && a.unsupported == b.unsupported && a.apps == b.apps && a.own.count == b.own.count
     }
 
     /// One of the two Find shows first, as a wide card.
@@ -271,6 +279,19 @@ struct Entry: Equatable, Sendable, Identifiable {
     /// address they give, such as T3 on each of their computers.
     var several: Bool { !community && !fields.isEmpty }
 
+    /// What its form asks for: its own, or with `own`, the server of the person's own it
+    /// offers instead.
+    func form(own wanted: Bool) -> Entry {
+        guard wanted, let o = own.first else { return self }
+        var e = self
+        e.url = o.url
+        e.fields = o.fields
+        e.secrets = o.secrets
+        e.note = o.note
+        e.signIn = o.signIn
+        return e
+    }
+
     /// Whether connecting asks for something first: a field, or a secret the person
     /// doesn't have. Another of one they have always asks, for its address.
     func asks(another: Bool) -> Bool {
@@ -284,6 +305,8 @@ struct Entry: Equatable, Sendable, Identifiable {
     /// Where it runs, in words: the host it's reached at, the address the person gives,
     /// or the program it is on their server.
     var runsWords: String {
+        // One with a server of the person's own as well says whose this one is.
+        if !own.isEmpty { return "\(maker)'s servers" }
         if !remote {
             return "On your server, with \(command.split(separator: " ").first.map(String.init) ?? "its program")"
         }
@@ -293,6 +316,7 @@ struct Entry: Equatable, Sendable, Identifiable {
 
     /// How it signs in, in words.
     var signInWords: String {
+        if !own.isEmpty && signIn == "oauth" { return "In your browser" }
         switch signIn {
         case "oauth": return "With your \(name) account"
         case "secret" where community: return "With a key"
@@ -375,6 +399,8 @@ struct SpoolFlow: Equatable, Sendable, Identifiable {
     var entry: String
     /// Another server from an entry the person has one of already.
     var another = false
+    /// The form is for a server of the person's own, Composio's (Use your own server).
+    var own = false
     /// The server it adds, once the instance has said.
     var server = ""
     var stage = SpoolStage.about
@@ -824,8 +850,9 @@ extension Model {
     /// Connect, or Connect another, in the open detail: its form, where it asks for
     /// something first, or else connecting at once.
     func spoolConnect(another: Bool = false) -> JSON? {
-        guard var flow = spools.flow, let entry = entry(flow.entry), entry.connectsHere else { return nil }
+        guard var flow = spools.flow, let entry = entry(flow.entry)?.form(own: false), entry.connectsHere else { return nil }
         flow.another = another
+        flow.own = false
         flow.said = ""
         flow.agents = []
         if entry.asks(another: another) {
@@ -842,7 +869,7 @@ extension Model {
     /// The form's Connect, with what was typed in its fields and secrets: what's missing,
     /// in one line, or the connect.
     func spoolSubmit(fields: [String: String], secrets: [String: String]) -> JSON? {
-        guard var flow = spools.flow, let entry = entry(flow.entry) else { return nil }
+        guard var flow = spools.flow, let entry = entry(flow.entry)?.form(own: flow.own) else { return nil }
         if let said = missingInForm(entry, fields: fields, secrets: secrets) {
             flow.said = said
             spools.flow = flow
@@ -854,6 +881,7 @@ extension Model {
         var args = entry.connectArgs
         args["fields"] = picked(fields)
         args["secrets"] = picked(secrets)
+        if flow.own { args["own"] = true }
         var name = entry.server
         if flow.another {
             let address = entry.fields.first.flatMap { fields[$0.name] } ?? ""
@@ -871,8 +899,9 @@ extension Model {
     /// asks, or to the entry.
     func spoolBack() {
         guard var flow = spools.flow else { return }
-        let asks = entry(flow.entry)?.asks(another: flow.another) ?? false
+        let asks = entry(flow.entry)?.form(own: flow.own).asks(another: flow.another) ?? false
         flow.stage = flow.stage == .going(.failed) && asks ? .form : .about
+        if flow.stage == .about { flow.own = false }
         flow.said = ""
         spools.flow = flow
     }
@@ -887,6 +916,48 @@ extension Model {
         flow.everyone.toggle()
         if !flow.everyone { flow.agents = openAgents }
         spools.flow = flow
+    }
+
+    /// Use your own server, on an entry that offers one (Composio's): its form, for the
+    /// server's address and key.
+    func spoolOwn() {
+        guard var flow = spools.flow, entry(flow.entry)?.own.isEmpty == false else { return }
+        flow.own = true
+        flow.another = false
+        flow.said = ""
+        flow.stage = .form
+        spools.flow = flow
+    }
+
+    /// The open form's entry: the open entry's own, or the server of the person's own it
+    /// offers instead.
+    var formEntry: Entry? {
+        guard let flow = spools.flow else { return nil }
+        return entry(flow.entry)?.form(own: flow.own)
+    }
+
+    /// The apps an entry's pane lists, Composio's, with Connect on its way from here and
+    /// why one was refused, and the person's server they're linked through.
+    func paneApps(_ e: Entry) -> (server: String, apps: [SpoolApp]) {
+        let server = e.servers.first ?? ""
+        return (server, spoolAppsSeen(spoolPaneKey(server), e.apps))
+    }
+
+    /// An `apps` frame: how Composio's apps stand for one of the person's servers, on the
+    /// entry it's from.
+    func appsFrame(_ f: JSON) {
+        let server = f["server"].text
+        let came = spoolApps(f["apps"])
+        for i in spools.entries.indices where spools.entries[i].servers.contains(server) {
+            for a in came {
+                if let k = spools.entries[i].apps.firstIndex(where: { $0.toolkit == a.toolkit }) {
+                    spools.entries[i].apps[k].status = a.status
+                    spools.entries[i].apps[k].why = a.why
+                } else {
+                    spools.entries[i].apps.append(a)
+                }
+            }
+        }
     }
 
     /// An agent's chip at the agents step, turned on or off.

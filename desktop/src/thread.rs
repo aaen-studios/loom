@@ -451,10 +451,9 @@ fn span_at(u: f32, tight: f32, taut: bool, since: f32, room: f32, t: f32) -> f32
     sag + drift + twang
 }
 
-/// The agent's thread between two things on a card, `w` by `h`: on the card where an
-/// agent adds an MCP server, from loom's knot to the server's badge. Slack and drifting
-/// while `taut` is false, then pulled straight with one twang once it's true. It's the
-/// one line bending, as every thread is; nothing is added to it.
+/// The agent's thread between two things, `w` by `h`, as What's new draws it. Slack and
+/// drifting while `taut` is false, then pulled straight with one twang once it's true.
+/// It's the one line bending, as every thread is; nothing is added to it.
 pub fn span(
     key: impl Into<SharedString>,
     taut: bool,

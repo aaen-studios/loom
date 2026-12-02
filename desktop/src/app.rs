@@ -582,6 +582,9 @@ pub struct Loom {
     /// screenshot, sent on from the window's task.
     device_tx: std::sync::mpsc::Sender<Value>,
     device_rx: std::sync::mpsc::Receiver<Value>,
+    /// A sign-in page the system wouldn't open, and why, from the thread that tried.
+    browse_tx: std::sync::mpsc::Sender<(String, String)>,
+    browse_rx: std::sync::mpsc::Receiver<(String, String)>,
     p: Palette,
     screen: Screen,
     menu: Option<Menu>,
@@ -1193,6 +1196,7 @@ impl Loom {
             .and_then(|mut c| c.take())
             .unwrap_or_else(|| Core::start(&core_config("", None)));
         let (device_tx, device_rx) = std::sync::mpsc::channel();
+        let (browse_tx, browse_rx) = std::sync::mpsc::channel();
         // The sound prefs, to this core and every core started after it.
         let sounds = settings::sounds_frame(&prefs);
         crate::core::set_first_frame(&sounds);
@@ -1796,8 +1800,23 @@ ACTA_KEY=secret:ACTA_KEY",
                     for a in &mut loom.away {
                         to_browse.append(&mut a.model.to_browse);
                     }
+                    // Opened off this thread, so a failure can be told: the card then
+                    // says why, with the page's link to open or copy.
                     for url in to_browse {
-                        cx.open_url(&url);
+                        let tx = loom.browse_tx.clone();
+                        std::thread::spawn(move || {
+                            if let Err(why) = crate::shell::browse(&url) {
+                                let _ = tx.send((url, why));
+                            }
+                        });
+                    }
+                    while let Ok((url, why)) = loom.browse_rx.try_recv() {
+                        loom.model.browse_failed(&url, &why);
+                        for a in &mut loom.away {
+                            a.model.browse_failed(&url, &why);
+                        }
+                        loom.rows_dirty = true;
+                        changed = true;
                     }
                     // A spool card this app signed in from, waiting for the sign-in.
                     for server in std::mem::take(&mut loom.model.spool_sign_ins) {
@@ -1940,6 +1959,8 @@ ACTA_KEY=secret:ACTA_KEY",
             adding: None,
             device_tx,
             device_rx,
+            browse_tx,
+            browse_rx,
             p: Palette::new(dark),
             screen: Screen::Chat,
             menu: None,
@@ -6724,6 +6745,51 @@ ACTA_KEY=secret:ACTA_KEY",
             .spool_sign_in(message, card, server, &secrets, &address);
         self.send(f);
         self.rows_dirty = true;
+        cx.notify();
+    }
+
+    /// Connect on one of a Composio card's apps: its link opens in the browser once the
+    /// instance gives it.
+    fn spool_app(&mut self, message: &str, card: &str, toolkit: &str, cx: &mut Context<Self>) {
+        let f = self.model.spool_app(message, card, toolkit);
+        self.send(f);
+        self.rows_dirty = true;
+        cx.notify();
+    }
+
+    /// Remove, on what a card's sign-in replaced.
+    fn spool_tidy(&mut self, message: &str, card: &str, cx: &mut Context<Self>) {
+        let f = self.model.spool_tidy(message, card);
+        self.send(f);
+        self.rows_dirty = true;
+        cx.notify();
+    }
+
+    /// Sign in instead, on a card whose key the server turned away.
+    fn spool_sign_in_instead(
+        &mut self,
+        message: &str,
+        card: &str,
+        server: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let f = self.model.spool_sign_in_instead(message, card, server);
+        self.send(f);
+        self.rows_dirty = true;
+        cx.notify();
+    }
+
+    /// More apps, or fewer, on a Composio card.
+    fn spool_more_apps(&mut self, card: &str, cx: &mut Context<Self>) {
+        self.model.spool_more_apps(card);
+        self.rows_dirty = true;
+        cx.notify();
+    }
+
+    /// Change… on a server's card: the server, picked in Spools' Installed.
+    fn open_installed_server(&mut self, server: &str, cx: &mut Context<Self>) {
+        self.open(Screen::Installed, cx);
+        self.model.spools.picked = Some(server.to_string());
         cx.notify();
     }
 
@@ -23581,14 +23647,6 @@ fn name_badge(p: Palette, name: &str, size: f32) -> Div {
         .child(initial)
 }
 
-/// A card's server badge: its own, or its initial when the card came before badges.
-fn server_badge(p: Palette, badge: Option<&model::Badge>, server: &str, size: f32) -> Div {
-    match badge {
-        Some(b) => badge_view(p, b, size),
-        None => name_badge(p, server, size),
-    }
-}
-
 /// A card's icon, for a call that reaches no service: its kind, in the agent's colour.
 fn card_icon(p: Palette, icon: Ico, ink: Hsla) -> Div {
     div()
@@ -23961,8 +24019,8 @@ fn card_view(
         CardBody::Choices { options, chosen } => {
             choices_card(p, card, options, *chosen, key, tint, show, this)
         }
-        CardBody::SignIn { .. } => sign_in_card(p, card, key, tint, scale, this),
-        CardBody::McpAdd { .. } => mcp_add_card(p, card, key, name, tint, scale, secrets, this),
+        CardBody::SignIn { .. } => sign_in_card(p, card, key, scale, this),
+        CardBody::McpAdd { .. } => mcp_add_card(p, card, key, name, scale, secrets, this),
         CardBody::SecretAsk { .. } => secret_ask_card(p, card, key, tint, scale, secrets, this),
         CardBody::SecretNew(_) => vault_ui::ask_card(p, card, key, tint, scale, secrets, this),
         CardBody::SpoolConnect { .. } => spool_connect_card(p, card, key, scale, secrets, this),
@@ -24058,15 +24116,168 @@ fn choices_card(
     )
 }
 
-/// Loom's own card for an MCP server that needs the person to sign in: the server's
-/// badge, "Sign in to acta", and Sign in, which opens its sign-in page in their browser.
-/// Once they have, one quiet line says so, as whom when the sign-in said; and once the
-/// chat has gone on without it, one quiet line keeps a small Sign in.
+/// One card for every MCP server in a chat (PLAN.md, "One card for every server"), as
+/// Spools draws one: loom's knot tied to the server's logo by a thread that hangs slack
+/// and dashed until it's connected and runs taut in ink once it is (`link`); its name and
+/// address (`head`); what it asks for or shows (`rows`); and a foot with how it stands
+/// and its buttons, then anything under it (`under`).
+#[allow(clippy::too_many_arguments)]
+fn server_card(
+    p: Palette,
+    scale: f32,
+    key: &str,
+    link: Div,
+    head: Div,
+    rows: Vec<AnyElement>,
+    words: Div,
+    buttons: Vec<AnyElement>,
+    under: Vec<AnyElement>,
+) -> Div {
+    let foot_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(space::S))
+        .min_h(px(control::BUTTON_SMALL))
+        .child(
+            words
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_size(px(size::SMALL * scale)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(space::S))
+                .children(buttons),
+        );
+    div().max_w(px(SPOOL_CARD_W)).child(
+        div()
+            .id(SharedString::from(format!("server-card-{key}")))
+            .p(px(space::L))
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(p.line)
+            .bg(if p.dark { p.raised } else { p.side })
+            .child(link)
+            .child(head)
+            .children(rows)
+            .child(foot_row)
+            .children(under),
+    )
+}
+
+/// A server card's name, and under it its address in mono, without `https://` and the
+/// `/mcp` loom adds.
+fn server_head(p: Palette, scale: f32, name: &str, address: &str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .text_size(px(size::BODY * scale))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .truncate()
+                .child(name.to_string()),
+        )
+        .when(!address.is_empty(), |d| {
+            d.child(
+                div()
+                    .font_family(crate::prefs::mono_font())
+                    .text_size(px(size::SMALL * scale))
+                    .text_color(p.ink_2)
+                    .truncate()
+                    .child(model::spool_card::short_address(address)),
+            )
+        })
+}
+
+/// A server card's foot once it's connected: a dot in ink and `line`.
+fn server_connected(p: Palette, line: String) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(space::XS + 2.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.ink)
+        .child(div().size(px(6.0)).flex_none().rounded_full().bg(p.ink))
+        .child(line)
+}
+
+/// A server's thread and logo on its card: its mark, or its initial.
+fn server_link(p: Palette, key: &str, server: &str, icon_svg: &str, taut: bool) -> Div {
+    spools::spool_link(
+        p,
+        &format!("server-card-tie/{key}"),
+        &format!("server-{server}"),
+        (!icon_svg.is_empty()).then_some(icon_svg),
+        server,
+        taut,
+    )
+}
+
+/// A sign-in that didn't get to the browser, on its card: why, and the page's link,
+/// with Copy, for the person to open themselves.
+fn sign_in_trouble(p: Palette, scale: f32, key: &str, page: &model::SignInPage) -> Div {
+    let copy = (!page.url.is_empty()).then(|| {
+        let url = page.url.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .h(px(control::BUTTON_SMALL))
+                    .px(px(space::S + 1.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(radius::INPUT))
+                    .border_1()
+                    .border_color(p.line)
+                    .font_family(crate::prefs::mono_font())
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_2)
+                    .child(div().truncate().child(page.url.clone())),
+            )
+            .child(
+                card_button(p, format!("sign-in-copy-{key}"), "Copy", false).on_click(
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                    },
+                ),
+            )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::S))
+        .child(
+            div()
+                .text_size(px(size::SMALL * scale))
+                .text_color(p.bad)
+                .child(page.why.clone()),
+        )
+        .children(copy)
+}
+
+/// Loom's own card for an MCP server that needs the person to sign in, as every server
+/// card is drawn: Sign in opens its sign-in page in their browser, and once they have,
+/// the thread runs taut and it says whom they signed in as. A page that didn't open says
+/// why, with its link to copy, and Sign in becomes Open again.
 fn sign_in_card(
     p: Palette,
     card: &model::Card,
     key: &str,
-    tint: Hsla,
     scale: f32,
     this: WeakEntity<Loom>,
 ) -> Div {
@@ -24074,88 +24285,77 @@ fn sign_in_card(
         server,
         signed,
         signing,
-        passed,
+        page,
+        address,
+        icon_svg,
+        ..
     } = &card.body
     else {
         return div();
     };
-    let badge = card.badge.as_ref();
-    if let Some(who) = signed {
-        let what = if who.is_empty() {
-            server.clone()
-        } else {
-            format!("{server} as {who}")
-        };
-        return div().child(card_done(
-            p,
-            done_lead(p, badge, Ico::Check),
-            "Signed in",
-            &what,
-            scale,
-        ));
-    }
-    let go = {
-        let this = this.clone();
-        let name = server.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |loom, cx| loom.sign_in_mcp(&name, cx));
-        }
-    };
-    if *passed {
-        return div().child(
-            card_done(
+    let taut = signed.is_some();
+    let link = server_link(p, key, server, icon_svg, taut);
+    let head = server_head(p, scale, server, address);
+    let rows: Vec<AnyElement> = page
+        .iter()
+        .filter(|_| !taut)
+        .map(|pg| sign_in_trouble(p, scale, key, pg).into_any_element())
+        .collect();
+    let (words, buttons) = match signed {
+        Some(who) => (
+            server_connected(
                 p,
-                done_lead(p, badge, Ico::KeyRound),
-                &card.title,
-                "",
-                scale,
-            )
-            .child(
-                div()
-                    .id(SharedString::from(format!("sign-in-{key}")))
-                    .role(Role::Button)
-                    .flex_none()
-                    .text_color(p.ink_2)
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .soft_ink(p.ink_2, p.ink)
-                    .child(if *signing { "Signing in…" } else { "Sign in" })
-                    .on_click(go),
+                if who.is_empty() {
+                    "Signed in".to_string()
+                } else {
+                    format!("Signed in as {who}")
+                },
             ),
-        );
-    }
-    div().max_w(px(CARD_MOST)).child(
-        CardFrame::new()
-            .lead(server_badge(p, badge, server, BADGE))
-            .title(card.title.clone())
-            .mark(card_mark(key, true, tint))
-            .waits(tint)
-            .side(
-                card_button(
+            Vec::new(),
+        ),
+        None => {
+            let this = this.clone();
+            let name = server.clone();
+            let again = page.as_ref().is_some_and(|pg| !pg.url.is_empty());
+            (
+                div().text_color(p.ink_3).child(if *signing {
+                    "Waiting for you to sign in…"
+                } else {
+                    "Needs you to sign in"
+                }),
+                vec![card_button(
                     p,
                     format!("sign-in-{key}"),
-                    if *signing { "Signing in…" } else { "Sign in" },
+                    if again {
+                        "Open again"
+                    } else if *signing {
+                        "Signing in…"
+                    } else {
+                        "Sign in"
+                    },
                     true,
                 )
-                .child(Icon::new(Ico::ArrowUpRight).xsmall())
-                .on_click(go),
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| loom.sign_in_mcp(&name, cx));
+                })
+                .into_any_element()],
             )
-            .draw(p, scale),
-    )
+        }
+    };
+    server_card(p, scale, key, link, head, rows, words, buttons, Vec::new())
 }
 
-/// Loom's own card for an MCP server an agent proposed: loom's knot and the server's
-/// badge joined by the agent's thread, slack and drifting while it waits and pulled
-/// straight once it's connected; what would be added, with a masked field for each key
-/// the person doesn't have yet; and Add or Cancel, then Sign in for one that needs it.
-/// Connected, it lists its tools.
+/// Loom's own card for an MCP server an agent proposed (add_mcp_server), as every server
+/// card is drawn: what would be added, with a masked field for each key the person
+/// doesn't have yet, and Add or Cancel; then Connecting…, Sign in and Later for one that
+/// needs it, and once it works the thread runs taut, "Connected · N tools", and Change…,
+/// which opens it in Spools' Installed.
 #[allow(clippy::too_many_arguments)]
 fn mcp_add_card(
     p: Palette,
     card: &model::Card,
     key: &str,
     name: &str,
-    tint: Hsla,
     scale: f32,
     secrets: &HashMap<String, Entity<InputState>>,
     this: WeakEntity<Loom>,
@@ -24172,75 +24372,13 @@ fn mcp_add_card(
         signed,
         signing,
         tools,
+        page,
+        icon_svg,
     } = &card.body
     else {
         return div();
     };
-    let badge = card.badge.as_ref();
-    match state.as_str() {
-        "added" => {
-            return div().child(card_done(
-                p,
-                done_lead(p, badge, Ico::Check),
-                "Added",
-                server,
-                scale,
-            ))
-        }
-        "later" if *signed => {
-            return div().child(card_done(
-                p,
-                done_lead(p, badge, Ico::Check),
-                "Added and signed in",
-                server,
-                scale,
-            ))
-        }
-        "cancelled" => {
-            return div().child(card_done(
-                p,
-                done_lead(p, badge, Ico::X),
-                "Not added",
-                server,
-                scale,
-            ))
-        }
-        _ => {}
-    }
-    let ready = state == "ready";
-    let waits = matches!(state.as_str(), "asking" | "adding" | "sign_in");
-    // loom's knot, the thread, and the server's badge.
-    let link = div()
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .size(px(BADGE))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(radius::CARD))
-                .border_1()
-                .border_color(p.line_strong)
-                .child(svg().path("logo/knot.svg").size(px(20.0)).text_color(p.ink)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .px(px(space::XS))
-                .child(thread::span(
-                    SharedString::from(format!("span/{key}")),
-                    ready,
-                    tint,
-                    // Wide enough to cross a card; the box it's in cuts it to fit.
-                    CARD_MOST,
-                    MARK_H * 2.0,
-                ))
-                .overflow_hidden(),
-        )
-        .child(server_badge(p, badge, server, BADGE));
+    let connected = matches!(state.as_str(), "ready" | "added") || (state == "later" && *signed);
     let where_to = if url.is_empty() {
         std::iter::once(command)
             .chain(args)
@@ -24250,172 +24388,160 @@ fn mcp_add_card(
     } else {
         url.clone()
     };
-    if ready {
-        let mut chips = div().flex().flex_wrap().gap(px(space::XS + 2.0));
-        for t in tools.iter().take(6) {
-            chips = chips.child(
-                div()
-                    .px(px(space::S))
-                    .py(px(2.0))
-                    .rounded(px(radius::CHIP))
-                    .border_1()
-                    .border_color(tint.opacity(0.35))
-                    .bg(tint.opacity(0.08))
-                    .font_family(crate::prefs::mono_font())
-                    .text_size(px(size::CAPTION))
-                    .text_color(p.ink)
-                    .child(t.clone()),
-            );
-        }
-        if tools.len() > 6 {
-            chips = chips.child(card_chip(p, "", &format!("+ {}", tools.len() - 6)));
-        }
-        let mut frame = CardFrame::new().row(link).row(
+    let link = server_link(p, key, server, icon_svg, connected);
+    let head = server_head(p, scale, server, &where_to);
+    let asking = state == "asking";
+    let mut rows = Vec::new();
+    // Its settings, while the person decides: each a line, a key they don't have yet a
+    // masked field.
+    if asking && !settings.is_empty() {
+        let line = |label: String, value: AnyElement| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(space::S))
+                .gap(px(space::M))
                 .text_size(px(size::SMALL * scale))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.ok)
-                .child(Icon::new(Ico::Check).small())
-                .child(format!("{server} is connected")),
-        );
-        if !tools.is_empty() {
-            frame = frame.row(chips);
-        }
-        return div().max_w(px(CARD_MOST)).child(frame.draw(p, scale));
-    }
-    // A labelled line whose value is an element: a field, or quiet words.
-    let line = |label: String, value: AnyElement| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::M))
-            .text_size(px(size::SMALL * scale))
-            .child(
-                div()
-                    .w(px(layout::FIELD_LABEL))
-                    .flex_none()
-                    .truncate()
-                    .text_color(p.ink_3)
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().text_color(p.ink).child(value))
-    };
-    let asking = state == "asking";
-    let mut fields = div().flex().flex_col().gap(px(space::S));
-    let mut typing = false;
-    // A secret two settings name is typed in once, at the first.
-    let mut typed = HashSet::new();
-    for s in settings {
-        let value = if s.secret.is_empty() {
-            div()
-                .truncate()
-                .font_family(crate::prefs::mono_font())
-                .text_color(p.ink_2)
-                .child(s.value.clone())
-                .into_any_element()
-        } else {
-            match secrets.get(&format!("{call}/{}", s.secret)) {
-                Some(input) if asking && s.wanted() && typed.insert(&s.secret) => {
-                    typing = true;
-                    Input::new(input)
-                        .small()
-                        .mask_toggle()
-                        .prefix(
-                            div()
-                                .text_color(p.ink_3)
-                                .child(Icon::new(Ico::Lock).xsmall()),
-                        )
-                        .into_any_element()
-                }
-                _ => div()
-                    .truncate()
-                    .text_color(p.ink_3)
-                    .child(if s.have {
-                        format!("Your secret {}", s.secret)
-                    } else {
-                        format!("Secret {}", s.secret)
-                    })
-                    .into_any_element(),
-            }
+                .child(
+                    div()
+                        .w(px(layout::FIELD_LABEL))
+                        .flex_none()
+                        .truncate()
+                        .text_color(p.ink_3)
+                        .child(label),
+                )
+                .child(div().flex_1().min_w_0().text_color(p.ink).child(value))
         };
-        fields = fields.child(line(s.name.clone(), value));
+        let mut fields = div().flex().flex_col().gap(px(space::S));
+        let mut typing = false;
+        // A secret two settings name is typed in once, at the first.
+        let mut typed = HashSet::new();
+        for s in settings {
+            let value = if s.secret.is_empty() {
+                div()
+                    .truncate()
+                    .font_family(crate::prefs::mono_font())
+                    .text_color(p.ink_2)
+                    .child(s.value.clone())
+                    .into_any_element()
+            } else {
+                match secrets.get(&format!("{call}/{}", s.secret)) {
+                    Some(input) if s.wanted() && typed.insert(&s.secret) => {
+                        typing = true;
+                        Input::new(input)
+                            .small()
+                            .mask_toggle()
+                            .prefix(
+                                div()
+                                    .text_color(p.ink_3)
+                                    .child(Icon::new(Ico::Lock).xsmall()),
+                            )
+                            .into_any_element()
+                    }
+                    _ => div()
+                        .truncate()
+                        .text_color(p.ink_3)
+                        .child(if s.have {
+                            format!("Your secret {}", s.secret)
+                        } else {
+                            format!("Secret {}", s.secret)
+                        })
+                        .into_any_element(),
+                }
+            };
+            fields = fields.child(line(s.name.clone(), value));
+        }
+        rows.push(fields.into_any_element());
+        if typing {
+            rows.push(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(format!(
+                        "The key goes to your secrets. {name} never sees it."
+                    ))
+                    .into_any_element(),
+            );
+        }
     }
-    let mut frame = CardFrame::new()
-        .title(card.title.clone())
-        .sub(where_to)
-        .when_waits(waits, tint)
-        .mark(card_mark(key, waits, tint))
-        .row(link);
-    if !settings.is_empty() {
-        frame = frame.row(fields);
-    }
-    if typing {
-        frame = frame.row(
-            div()
-                .text_size(px(size::CAPTION))
-                .text_color(p.ink_3)
-                .child(format!(
-                    "The key goes to your secrets. {name} never sees it."
-                )),
-        );
-    }
-    // How it stands, in a line: the trouble in the colour that says so.
-    let (words, bad) = match state.as_str() {
-        "adding" => (format!("Starting {server}…"), false),
-        "sign_in" => (said.clone(), true),
-        "later" => (format!("Added. Sign in to use {server}."), false),
-        "failed" => (format!("It didn't start: {said}"), true),
-        _ => (String::new(), false),
-    };
-    if !words.is_empty() {
-        frame = frame.row(
-            div()
-                .text_size(px(size::SMALL * scale))
-                .text_color(if bad { p.bad } else { p.ink_3 })
-                .child(words),
-        );
+    if let Some(pg) = page.as_ref().filter(|_| !connected) {
+        rows.push(sign_in_trouble(p, scale, key, pg).into_any_element());
     }
     let answer = |label: &str, answer: &'static str, primary: bool| {
         let this = this.clone();
         let call = call.clone();
-        card_button(p, format!("mcp-add-{answer}-{key}"), label, primary).on_click(
-            move |_, _, cx| {
+        card_button(p, format!("mcp-add-{answer}-{key}"), label, primary)
+            .on_click(move |_, _, cx| {
                 let _ = this.update(cx, |loom, cx| loom.answer_mcp_add(&call, answer, cx));
-            },
-        )
+            })
+            .into_any_element()
     };
     let sign_in = || {
         let this = this.clone();
         let server = server.clone();
+        let again = page.as_ref().is_some_and(|pg| !pg.url.is_empty());
         card_button(
             p,
             format!("mcp-add-sign-in-{key}"),
-            if *signing { "Signing in…" } else { "Sign in" },
+            if again {
+                "Open again"
+            } else if *signing {
+                "Signing in…"
+            } else {
+                "Sign in"
+            },
             true,
         )
-        .child(Icon::new(Ico::ArrowUpRight).xsmall())
         .on_click(move |_, _, cx| {
             let _ = this.update(cx, |loom, cx| loom.sign_in_mcp(&server, cx));
         })
+        .into_any_element()
     };
-    match state.as_str() {
-        "asking" => {
-            frame = frame
-                .action(answer("Add", "add", true))
-                .action(answer("Cancel", "cancel", false));
-        }
-        "sign_in" => {
-            frame = frame
-                .action(sign_in())
-                .action(answer("Later", "later", false));
-        }
-        "later" => frame = frame.action(sign_in()),
-        _ => {}
-    }
-    div().max_w(px(CARD_MOST)).child(frame.draw(p, scale))
+    let change = || {
+        let this = this.clone();
+        let server = server.clone();
+        card_button(p, format!("mcp-add-change-{key}"), "Change…", false)
+            .on_click(move |_, _, cx| {
+                let _ = this.update(cx, |loom, cx| loom.open_installed_server(&server, cx));
+            })
+            .into_any_element()
+    };
+    let quiet = |words: String| div().text_color(p.ink_3).child(words);
+    let (words, buttons) = match state.as_str() {
+        "asking" => (
+            quiet(format!("For {name}")),
+            vec![
+                answer("Cancel", "cancel", false),
+                answer("Add", "add", true),
+            ],
+        ),
+        "adding" => (quiet("Connecting…".to_string()), Vec::new()),
+        "sign_in" if said.is_empty() => (
+            quiet("Waiting for you to sign in…".to_string()),
+            vec![answer("Later", "later", false), sign_in()],
+        ),
+        "sign_in" => (
+            div().text_color(p.bad).child(said.clone()),
+            vec![answer("Later", "later", false), sign_in()],
+        ),
+        "later" if !*signed => (
+            quiet("Added. Sign in to use it.".to_string()),
+            vec![sign_in()],
+        ),
+        "ready" | "later" => (
+            server_connected(p, model::spool_card::connected_line(tools.len())),
+            vec![change()],
+        ),
+        "added" => (server_connected(p, "Added".to_string()), vec![change()]),
+        "failed" => (
+            div()
+                .text_color(p.bad)
+                .child(format!("It didn't start: {said}")),
+            vec![change()],
+        ),
+        "cancelled" => (quiet("Not added".to_string()), Vec::new()),
+        _ => (quiet(String::new()), Vec::new()),
+    };
+    server_card(p, scale, key, link, head, rows, words, buttons, Vec::new())
 }
 
 /// Loom's own card for one of Spools' entries an agent asked its person to connect
@@ -24453,11 +24579,105 @@ fn spool_connect_card(
         typing: typing_address,
         menu,
         machines,
+        apps,
+        more_apps,
+        own,
+        rekey,
+        leftovers,
+        tidying,
+        page,
     } = &card.body
     else {
         return div();
     };
     let taut = state == "connected";
+    // A sign-in that didn't get to the browser: why, and its link to copy.
+    let trouble = page
+        .as_ref()
+        .filter(|_| !taut)
+        .map(|pg| sign_in_trouble(p, scale, key, pg));
+    let again = !taut && page.as_ref().is_some_and(|pg| !pg.url.is_empty());
+    // Composio's apps, once it's connected: a row each, the asked-for first, with
+    // Connect, or Linked (PLAN.md, "Composio's apps").
+    let app_rows = (taut && !apps.is_empty()).then(|| {
+        let shown = if *more_apps {
+            apps.len()
+        } else {
+            apps.len().min(spool_card::APPS_SHOWN)
+        };
+        let connect: AppConnect = {
+            let this = this.clone();
+            let (message, card_id) = (message.clone(), card.id.clone());
+            Rc::new(move |toolkit: &str, cx: &mut App| {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.spool_app(&message, &card_id, toolkit, cx)
+                });
+            })
+        };
+        let rows = app_list(p, scale, key, &apps[..shown], connect);
+        let more = (apps.len() > spool_card::APPS_SHOWN).then(|| {
+            let this = this.clone();
+            let card_id = card.id.clone();
+            div()
+                .id(SharedString::from(format!("spool-more-apps-{key}")))
+                .role(Role::Button)
+                .text_size(px(size::SMALL * scale))
+                .text_color(p.ink_2)
+                .cursor_pointer()
+                .soft_ink(p.ink_2, p.ink)
+                .child(if *more_apps {
+                    "Fewer apps"
+                } else {
+                    "More apps"
+                })
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| loom.spool_more_apps(&card_id, cx));
+                })
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::S))
+            .child(rows)
+            .children(more)
+    });
+    // What its sign-in replaced, in one line, with Remove; the names on hover.
+    let tidy_row = (taut && leftovers.is_some()).then(|| {
+        let l = leftovers.clone().unwrap_or(spool_card::Leftovers {
+            servers: Vec::new(),
+            secrets: Vec::new(),
+        });
+        let names = l.names();
+        let this = this.clone();
+        let (message, card_id) = (message.clone(), card.id.clone());
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(space::S))
+            .child(
+                div()
+                    .id(SharedString::from(format!("spool-leftovers-{key}")))
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(size::SMALL * scale))
+                    .text_color(p.ink_2)
+                    .tooltip(tip_text(names))
+                    .child(l.line()),
+            )
+            .child(
+                card_button(
+                    p,
+                    format!("spool-tidy-{key}"),
+                    if *tidying { "Removing…" } else { "Remove" },
+                    false,
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| loom.spool_tidy(&message, &card_id, cx));
+                }),
+            )
+    });
     // A T3 card loom found T3s for, or found none for, while Sign in can still be pressed:
     // the one picked as a chip, whose menu has the others and the address typed in.
     let picking = matches!(state.as_str(), "asking" | "failed") && (!found.is_empty() || *manual);
@@ -24629,6 +24849,33 @@ fn spool_connect_card(
                 ),
             )
         }
+        // A key the server turned away: a new one, typed in above, or Sign in instead
+        // for a server of the person's own (PLAN.md, "A key never goes where a sign-in
+        // does").
+        Foot::Failed(_) if state != "sign_in" && *rekey => {
+            let instead = own.then(|| {
+                let this = this.clone();
+                let (message, card_id, server) = (message.clone(), card.id.clone(), server.clone());
+                card_button(p, format!("spool-instead-{key}"), "Sign in instead", true).on_click(
+                    move |_, _, cx| {
+                        let _ = this.update(cx, |loom, cx| {
+                            loom.spool_sign_in_instead(&message, &card_id, &server, cx)
+                        });
+                    },
+                )
+            });
+            Some(
+                div()
+                    .id(SharedString::from(format!("spool-rekey-{key}")))
+                    .flex()
+                    .gap(px(space::S))
+                    .child(
+                        card_button(p, format!("spool-save-key-{key}"), "Save key", false)
+                            .on_click(press),
+                    )
+                    .children(instead),
+            )
+        }
         Foot::Failed(_) if state != "sign_in" => {
             Some(card_button(p, format!("spool-again-{key}"), "Try again", false).on_click(press))
         }
@@ -24636,7 +24883,13 @@ fn spool_connect_card(
             card_button(
                 p,
                 format!("spool-sign-in-{key}"),
-                if *sending { "Signing in…" } else { "Sign in" },
+                if again {
+                    "Open again"
+                } else if *sending {
+                    "Signing in…"
+                } else {
+                    "Sign in"
+                },
                 true,
             )
             .on_click(press),
@@ -24671,8 +24924,117 @@ fn spool_connect_card(
             .child(head)
             .when(typing, |d| d.child(fields))
             .children(reaches)
-            .child(foot_row),
+            .children(trouble)
+            .children(app_rows)
+            .child(foot_row)
+            .children(tidy_row),
     )
+}
+
+/// What an app row's Connect does, given the app's slug.
+pub(crate) type AppConnect = Rc<dyn Fn(&str, &mut App)>;
+
+/// Composio's apps as rows, each with Connect, or Linked (PLAN.md, "Composio's apps"):
+/// on its card and on Spools' pane. `connect` is what a row's Connect does.
+fn app_list(
+    p: Palette,
+    scale: f32,
+    key: &str,
+    apps: &[model::spool_card::App],
+    connect: AppConnect,
+) -> Div {
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .rounded(px(radius::INPUT))
+        .border_1()
+        .border_color(p.line);
+    for (n, a) in apps.iter().enumerate() {
+        let right = if a.status == "linked" {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .text_size(px(size::SMALL * scale))
+                .text_color(p.ink_2)
+                .child(Icon::new(Ico::Check).xsmall())
+                .child("Linked")
+                .into_any_element()
+        } else {
+            let go = {
+                let connect = connect.clone();
+                let toolkit = a.toolkit.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| connect(&toolkit, cx)
+            };
+            card_button(
+                p,
+                format!("spool-app-{key}-{}", a.toolkit),
+                if a.sending {
+                    "Connecting…"
+                } else {
+                    "Connect"
+                },
+                a.asked,
+            )
+            .on_click(go)
+            .into_any_element()
+        };
+        let initial: String = a.name.chars().take(1).collect();
+        rows = rows.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .px(px(space::M))
+                .py(px(space::S))
+                .when(n > 0, |d| d.border_t_1().border_color(p.line))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(space::S))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(space::S))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(18.0))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.0))
+                                        .bg(p.raised_2)
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.ink)
+                                        .child(initial),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(size::SMALL * scale))
+                                        .text_color(p.ink)
+                                        .truncate()
+                                        .child(a.name.clone()),
+                                ),
+                        )
+                        .child(right),
+                )
+                .when(!a.why.is_empty() && a.status != "linked", |d| {
+                    d.child(
+                        div()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.bad)
+                            .child(a.why.clone()),
+                    )
+                }),
+        );
+    }
+    rows
 }
 
 /// A T3 card's chip: the T3 picked, by its computer's name ("aaen-vps · where loom

@@ -20,9 +20,14 @@ extension StandingDot {
 /// Spools, from Settings: Find and Installed.
 struct SpoolsView: View {
     @Environment(Session.self) private var session
-    @State private var installedTab = false
+    @State private var installedTab: Bool
     @State private var query = ""
     @FocusState private var searching: Bool
+
+    /// Opened on Installed, as a server card's Change… opens it.
+    init(installed: Bool = false) {
+        _installedTab = State(initialValue: installed)
+    }
 
     var body: some View {
         let model = session.model
@@ -497,6 +502,14 @@ private struct SpoolDetailSheet: View {
                 }
                 ServerBlock(server: m)
             }
+            // Composio's apps, once it's connected: a row each, with Connect, or Linked.
+            if !e.apps.isEmpty {
+                let pane = model.paneApps(e)
+                Text("Connect apps").font(Fonts.ui(Tokens.PhoneSize.small, .semibold)).foregroundStyle(P.ink)
+                AppRows(apps: pane.apps) { toolkit in
+                    session.send(model.spoolPaneApp(server: pane.server, toolkit: toolkit))
+                }
+            }
             if e.several && e.connectsHere {
                 Button("Connect another") { session.send(model.spoolConnect(another: true)) }
                     .buttonStyle(CardButtonStyle())
@@ -507,11 +520,27 @@ private struct SpoolDetailSheet: View {
             // Its sign-in takes no app's way back, so it's connected from loom on a
             // computer.
             quiet("Connect it from loom on a computer")
+        case .about where !e.own.isEmpty:
+            // Its own sign-in first; a server of the person's own folded under it.
+            Button("Sign in with \(e.name)") { session.send(model.spoolConnect()) }
+                .buttonStyle(.loom)
+            Button {
+                model.spoolOwn()
+            } label: {
+                HStack(spacing: Tokens.Space.xs) {
+                    Text("Use your own \(e.name) server")
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                }
+            }
+            .font(Fonts.small)
+            .foregroundStyle(P.ink2)
+            .buttonStyle(.plain)
         case .about:
             Button("Connect") { session.send(model.spoolConnect()) }
                 .buttonStyle(.loom)
         case .form:
-            ForEach(e.fields, id: \.name) { f in
+            let fe = e.form(own: flow.own)
+            ForEach(fe.fields, id: \.name) { f in
                 field(f.label) {
                     TextField(f.placeholder.isEmpty ? f.label : f.placeholder, text: binding($fields, f.name, f.defaultValue))
                         .textInputAutocapitalization(.never)
@@ -519,7 +548,7 @@ private struct SpoolDetailSheet: View {
                         .keyboardType(.URL)
                 }
             }
-            ForEach(e.secrets, id: \.name) { k in
+            ForEach(fe.secrets, id: \.name) { k in
                 field(k.label) {
                     if k.have {
                         Text("Saved").font(Fonts.small).foregroundStyle(P.ink3)
@@ -528,7 +557,7 @@ private struct SpoolDetailSheet: View {
                     }
                 }
             }
-            if !e.note.isEmpty { Text(e.note).font(Fonts.caption).foregroundStyle(P.ink3) }
+            if !fe.note.isEmpty { Text(fe.note).font(Fonts.caption).foregroundStyle(P.ink3) }
             if !flow.said.isEmpty { said(flow.said) }
             HStack(spacing: Tokens.Space.s) {
                 Button("Connect") { session.send(model.spoolSubmit(fields: fields, secrets: secrets)) }

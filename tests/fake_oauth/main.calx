@@ -86,6 +86,7 @@ struct Fake {
     by_document: i64
     insufficient: i64    // calls refused for want of scopes
     last_scope: String    // the scopes the last sign-in asked for
+    asked_apps: Map<String, i64>    // Composio's apps, by toolkit: how often each was asked about
 }
 
 // The key /api/mcp takes, as its Authorization header.
@@ -194,6 +195,23 @@ impl Fake {
             // `whoami {as: "admin"}` needs the scope admin, which a sign-in
             // has only when it asked for it: without, it's 403 with the
             // scopes it needs (step-up authorization).
+            // Composio's COMPOSIO_MANAGE_CONNECTIONS: an app asked about the first
+            // time is being linked, with a link to sign it in; from then on it's linked.
+            if str_of(m.get(String("params")) ?? Json.Null, "name") == "COMPOSIO_MANAGE_CONNECTIONS" {
+                var results = LinkedMap<String, Json>()
+                if let Json.Array(kits) = ((m.get(String("params")) ?? Json.Null).get(String("arguments")) ?? Json.Null).get(String("toolkits")) ?? Json.Null {
+                    for k in kits {
+                        let kit = k.as_str() ?? String()
+                        let times = (self.asked_apps.get(kit.copy()) ?? 0) + 1
+                        self.asked_apps.insert(kit.copy(), times)
+                        let app = if times == 1 { object([("toolkit", Json.Str(kit.copy())), ("status", text("initiated")), ("redirect_url", Json.Str("https://connect.composio.dev/link/ln_{kit}"))]) } else { object([("toolkit", Json.Str(kit.copy())), ("status", text("active"))]) }
+                        results.insert(kit, app)
+                    }
+                }
+                let answer = object([("data", object([("message", text("ok")), ("results", Json.Object(results))])), ("successful", Json.Bool(true))])
+                result = object([("content", Json.Array([object([("type", text("text")), ("text", Json.Str("{answer}"))])]))])
+                return json(200, object([("jsonrpc", text("2.0")), ("id", id), ("result", result)]))
+            }
             // T3's t3_environment_links, as a T3 linked to one other computer answers it.
             if str_of(m.get(String("params")) ?? Json.Null, "name") == "t3_environment_links" {
                 let links = #"{"environmentId":"env-here","links":[{"environmentId":"env-mac","label":"Test MacBook","status":"reachable","access":"auto"}]}"#
@@ -449,7 +467,7 @@ fn main() ! Error {
             }
         }
     }
-    var fake = Fake { base: base.copy(), clients: clients, codes: Map<String, Code>(), access: Map<String, Token>(), refreshes: Map<String, Token>(), life: 3600, registered: 0, refreshed: 0, revoked: 0, unauthorized: 0, issued: List<String>(), signed_up: Json.Null, document_id: document_id, document_redirects: document_redirects, by_document: 0, insufficient: 0, last_scope: String() }
+    var fake = Fake { base: base.copy(), clients: clients, codes: Map<String, Code>(), access: Map<String, Token>(), refreshes: Map<String, Token>(), life: 3600, registered: 0, refreshed: 0, revoked: 0, unauthorized: 0, issued: List<String>(), signed_up: Json.Null, document_id: document_id, document_redirects: document_redirects, by_document: 0, insufficient: 0, last_scope: String(), asked_apps: Map<String, i64>() }
     println("fake oauth: {base}")
     io.flush()
     loop {

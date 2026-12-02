@@ -115,6 +115,23 @@ fn run(i: Instance) ! Error {
     let plain = try added(mut app, chat.copy(), 5, "plain", "")
     try check(str_at(plain, "icon") == none, "and a server with no icons has its initial")
 
+    // --- A mark made from a server's own icon (A mark for every server) ---
+    _ = try added(mut app, chat.copy(), 8, "ringed", "ring")
+    var ring_mark = String()
+    var good_mark: String? = none
+    for _ in 0..100 {
+        if let Json.Array(servers) = at(at(try app.cmd("q_marks", "mcp.list", Obj.new().done()), "value"), "servers") {
+            for s in servers {
+                if str_at(s.copy(), "name") == some(String("ringed")) { ring_mark = str_at(s.copy(), "icon_svg") ?? String() }
+                if str_at(s.copy(), "name") == some(String("fake")) { good_mark = str_at(s, "icon_svg") }
+            }
+        }
+        if ring_mark.len() > 0 { break }
+        unsafe { sleep(100000000) }
+    }
+    try check(ring_mark.starts_with("<svg ") and ring_mark.contains("fill=\"currentColor\"") and ring_mark.contains("<path d=\"M"), "a server that isn't one of Spools' has a mark made from its own icon's shape, one colour, in mcp.list's icon_svg")
+    try check(good_mark == none, "and one whose icon is a solid square has none, so it keeps its initial")
+
     // --- A question about a script's call, with the server's badge ---
     try send(app, chat.copy(), String("m_6"), "/mcpkeep run_code {Obj.new().s("code", String(#"return await mcp.fake.add({a: 1, b: 2});"#)).done()}")
     loop {

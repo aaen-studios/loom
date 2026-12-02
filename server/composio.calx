@@ -1,0 +1,129 @@
+module server.composio
+
+// Composio's apps (PLAN.md, "Composio's apps"): Gmail, Slack and the rest are
+// linked through Composio's own connect flow, its MANAGE_CONNECTIONS tool,
+// which answers each app with whether it's linked and, when it isn't, a link
+// that opens the app's sign-in in the person's browser. The instance calls it
+// as the person through `server/mcpcall.calx`; this is only naming the tool and
+// reading what it answered.
+import std.json.{Json, parse}
+import shared.obj.{Obj, at, str_at}
+
+/// The tool's name where the server's own list doesn't say (Composio's MCP
+/// server; Rube, its older one, names it RUBE_MANAGE_CONNECTIONS).
+pub const TOOL: str = "COMPOSIO_MANAGE_CONNECTIONS"
+/// How long an app's link is waited on: Composio's links last ten minutes.
+pub const WAIT_MS: i64 = 600000
+/// How often an app being linked is asked about meanwhile.
+pub const EVERY_MS: i64 = 5000
+
+/// The connect tool among a server's tools, by the end of its name, or TOOL.
+pub fn manage_tool(tools: List<String>) -> String {
+    for t in tools {
+        if t.ends_with("MANAGE_CONNECTIONS") { return t.copy() }
+    }
+    return String(TOOL)
+}
+
+/// The arguments that ask about, and start linking, `toolkits`.
+pub fn ask(toolkits: List<String>) -> Json {
+    var out = List<Json>()
+    for t in toolkits { out.push(Json.Str(t.copy())) }
+    return Obj.new().j("toolkits", Json.Array(out)).done()
+}
+
+/// Whether `toolkit` is one Composio could name: lowercase letters, digits
+/// and _, so an agent's word never goes into the call as anything else.
+pub fn good_toolkit(toolkit: String) -> bool {
+    if toolkit.len() == 0 or toolkit.len() > 64 { return false }
+    for r in toolkit.runes() {
+        let fits = (r >= 'a' and r <= 'z') or (r >= '0' and r <= '9') or r == '_'
+        if not fits { return false }
+    }
+    return true
+}
+
+/// Each app the tool answered about: `toolkit`, `status` (linked, linking or
+/// failed), the `link` that signs it in while it's linking, and `why` it failed.
+pub fn apps_of(answer: Json) -> List<Json> {
+    var out = List<Json>()
+    var results = at(at(answer.copy(), "data"), "results")
+    if results == Json.Null { results = at(answer, "results") }
+    if let Json.Object(m) = results {
+        for (toolkit, r) in m {
+            let said = str_at(r.copy(), "status") ?? String()
+            let status = if said == "active" { "linked" } else if said == "initiated" { "linking" } else { "failed" }
+            var o = Obj.new().s("toolkit", str_at(r.copy(), "toolkit") ?? toolkit.copy()).s("status", String(status))
+            if status == "linking" {
+                let link = str_at(r.copy(), "redirect_url") ?? String()
+                if link.starts_with("https://") { o = o.s("link", link) }
+            }
+            if status == "failed" { o = o.s("why", str_at(r, "error_message") ?? String("Composio couldn't link it.")) }
+            out.push(o.done())
+        }
+    }
+    return out
+}
+
+/// `apps`, the card's, with what came in `came` put in, by toolkit; one
+/// that came that the card hadn't goes on its end.
+pub fn merged(apps: Json, came: List<Json>) -> Json {
+    var out = List<Json>()
+    var used = List<String>()
+    if let Json.Array(had) = apps {
+        for a in had {
+            let toolkit = str_at(a.copy(), "toolkit") ?? String()
+            var now_app = a.copy()
+            for c in came.copy() {
+                if str_at(c.copy(), "toolkit") == some(toolkit.copy()) {
+                    var o = Obj.new()
+                    if let Json.Object(m) = a.copy() {
+                        for (k, v) in m {
+                            if k != "status" and k != "link" and k != "why" { o.m.insert(k.copy(), v.copy()) }
+                        }
+                    }
+                    if let Json.Object(m) = c {
+                        for (k, v) in m { o.m.insert(k.copy(), v.copy()) }
+                    }
+                    now_app = o.done()
+                    used.push(toolkit.copy())
+                }
+            }
+            out.push(now_app)
+        }
+    }
+    for c in came {
+        let toolkit = str_at(c.copy(), "toolkit") ?? String()
+        if not used.contains(toolkit) { out.push(c.copy()) }
+    }
+    return Json.Array(out)
+}
+
+@test
+fn names_the_connect_tool() {
+    assert(manage_tool([String("RUBE_SEARCH_TOOLS"), String("RUBE_MANAGE_CONNECTIONS")]) == "RUBE_MANAGE_CONNECTIONS")
+    assert(manage_tool(List<String>()) == TOOL)
+    assert("{ask([String("gmail")])}" == #"{"toolkits":["gmail"]}"#)
+    assert(good_toolkit(String("googlecalendar")) and not good_toolkit(String("Gmail")) and not good_toolkit(String("a b")) and not good_toolkit(String()))
+}
+
+@test
+fn reads_what_composio_answered() {
+    let answer = parse(String(#"{"data":{"message":"x","results":{"gmail":{"toolkit":"gmail","status":"initiated","redirect_url":"https://connect.composio.dev/link/ln_1"},"slack":{"toolkit":"slack","status":"active"},"notion":{"toolkit":"notion","status":"failed","error_message":"No auth config"}}},"successful":true}"#))!
+    let apps = apps_of(answer)
+    assert(apps.len() == 3)
+    assert("{Json.Array(apps.copy())}".contains(#"{"toolkit":"gmail","status":"linking","link":"https://connect.composio.dev/link/ln_1"}"#))
+    assert("{Json.Array(apps.copy())}".contains(#"{"toolkit":"slack","status":"linked"}"#))
+    assert("{Json.Array(apps.copy())}".contains(#"{"toolkit":"notion","status":"failed","why":"No auth config"}"#))
+    // A link that isn't https is left out.
+    let odd = parse(String(#"{"results":{"gmail":{"status":"initiated","redirect_url":"javascript:x"}}}"#))!
+    assert("{Json.Array(apps_of(odd))}" == #"[{"toolkit":"gmail","status":"linking"}]"#)
+}
+
+@test
+fn puts_what_came_in_the_cards_apps() {
+    let had = parse(String(#"[{"toolkit":"gmail","name":"Gmail","status":"linking","link":"https://a"},{"toolkit":"slack","name":"Slack"}]"#))!
+    var came = List<Json>()
+    for c in [Obj.new().s("toolkit", String("gmail")).s("status", String("linked")).done(), Obj.new().s("toolkit", String("github")).s("status", String("linked")).done()] { came.push(c.copy()) }
+    assert("{merged(had, came)}" == #"[{"toolkit":"gmail","name":"Gmail","status":"linked"},{"toolkit":"slack","name":"Slack"},{"toolkit":"github","status":"linked"}]"#)
+}

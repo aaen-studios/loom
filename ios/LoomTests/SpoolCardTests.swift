@@ -56,4 +56,56 @@ import Testing
         #expect(!c.sending && c.error == "Fill in Token first.")
         #expect(spoolFoot(c) == .failed("Fill in Token first."))
     }
+
+    /// A connected Composio card, with its apps and what its sign-in replaced.
+    func composio(_ extra: [String: JSON] = [:]) -> JSON {
+        var c: [String: JSON] = ["id": "spool_tc_9", "type": "spool_connect", "title": "Connect Composio", "call": "tc_9",
+                                 "entry": "composio", "name": "Composio", "server": "composio", "address": "https://connect.composio.dev/mcp",
+                                 "agents": [["id": "a_1", "name": "Builder"]], "secrets": [], "state": "connected", "said": "", "tools": ["a"],
+                                 "apps": [["toolkit": "gmail", "name": "Gmail", "asked": true], ["toolkit": "slack", "name": "Slack", "status": "linked"],
+                                          ["toolkit": "notion", "name": "Notion"], ["toolkit": "github", "name": "GitHub"], ["toolkit": "linear"]],
+                                 "leftovers": ["servers": ["rube", "composio-old"], "secrets": ["COMPOSIO_API_KEY"]]]
+        for (k, v) in extra { c[k] = v }
+        return ["id": "msg_9", "conversation": "c_1", "role": "agent", "at": 1_795_187_000_000, "blocks": [["kind": "card", "card": .object(c)]]]
+    }
+
+    @Test func composiosAppsConnectFromTheCardAndItsLeftoversGo() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        came(m, [composio()])
+        var c = try shown(m)
+        #expect(c.apps.map(\.toolkit) == ["gmail", "slack", "notion", "github", "linear"] && c.apps[0].asked && c.apps[1].status == "linked")
+        #expect(c.apps[4].name == "linear")
+        #expect(c.leftovers?.line == "2 old servers and 1 key it replaced" && c.leftovers?.names == "rube, composio-old, COMPOSIO_API_KEY")
+        // Connect on an app opens its link in the browser.
+        let f = m.spoolApp(message: "msg_9", card: "spool_tc_9", toolkit: "gmail")
+        #expect(f["name"] == "spool.app" && f["args"] == ["message": "msg_9", "card": "spool_tc_9", "toolkit": "gmail"])
+        #expect(try shown(m).apps[0].sending)
+        m.take(["t": "result", "id": f["id"], "ok": true, "value": ["toolkit": "gmail", "status": "linking", "link": "https://connect.composio.dev/link/ln_1"]])
+        #expect(m.toBrowse?.absoluteString == "https://connect.composio.dev/link/ln_1")
+        #expect(try !shown(m).apps[0].sending)
+        // A refusal says why on the app's row.
+        let g = m.spoolApp(message: "msg_9", card: "spool_tc_9", toolkit: "notion")
+        m.take(["t": "result", "id": g["id"], "ok": false, "error": ["code": "app_failed", "message": "Composio couldn't link it."]])
+        #expect(try shown(m).apps[2].why == "Composio couldn't link it.")
+        // More apps, and Remove on the leftovers.
+        m.spoolToggleMoreApps("spool_tc_9")
+        #expect(try shown(m).moreApps)
+        let t = m.spoolTidy(message: "msg_9", card: "spool_tc_9")
+        #expect(t["name"] == "spool.tidy")
+        c = try shown(m)
+        #expect(c.tidying)
+        m.take(["t": "result", "id": t["id"], "ok": true, "value": ["servers": ["rube"], "secrets": []]])
+        #expect(try !shown(m).tidying)
+    }
+
+    @Test func aKeyTurnedAwayOffersSignInInstead() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        came(m, [composio(["state": "failed", "said": "Composio turned the key away.", "rekey": true, "own": true])])
+        let c = try shown(m)
+        #expect(c.rekey && c.own && spoolFoot(c) == .failed("Composio turned the key away."))
+        let f = m.spoolSignInInstead(message: "msg_9", card: "spool_tc_9", server: "composio")
+        #expect(f["name"] == "spool.connect" && f["args"]["own"] == false)
+    }
 }

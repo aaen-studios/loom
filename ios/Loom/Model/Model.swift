@@ -389,6 +389,15 @@ struct Card: Equatable, Sendable {
     var address = ""
     var agentNames: [String] = []
     var keys: [SpoolKey] = []
+    /// And on Composio's: its apps, whether it's a server of the person's own, whether
+    /// the server turned its key away, and what its sign-in replaced; with More apps open,
+    /// and Remove on its way, from here.
+    var apps: [SpoolApp] = []
+    var own = false
+    var rekey = false
+    var leftovers: SpoolLeftovers?
+    var moreApps = false
+    var tidying = false
     /// For `voice_setup` (Voice.swift): its kind, its engine's tile, its settings and whose
     /// key it needs; `message`, `sending` and `error` are its Add's.
     var voice: VoiceCard?
@@ -447,6 +456,10 @@ struct Card: Equatable, Sendable {
         address = c["address"].text
         agentNames = c["agents"].array.map { $0["name"].text }
         keys = type == "spool_connect" ? c["secrets"].array.map { SpoolKey(name: $0["name"].text, label: $0["label"].text, placeholder: $0["placeholder"].text) } : []
+        apps = spoolApps(c["apps"])
+        own = c["own"].bool ?? false
+        rekey = c["rekey"].bool ?? false
+        leftovers = SpoolLeftovers(c["leftovers"])
         routine = c["routine"].text
         why = c["why"].text
         fromName = c["from_name"].text
@@ -2076,6 +2089,15 @@ final class Model {
     var spoolSending: Set<String> = []
     var spoolErrors: [String: String] = [:]
     var spoolWaiting: [String: String] = [:]
+    /// Connect on Composio's apps on their way, as "card\ttoolkit" (or "pane:server\ttoolkit"
+    /// for Spools' pane), what the instance said to ones it refused, the cards showing all
+    /// their apps, and the cards whose Remove is on its way.
+    var spoolAppsSending: Set<String> = []
+    var spoolAppsWhy: [String: String] = [:]
+    var spoolMoreApps: Set<String> = []
+    var spoolTidying: Set<String> = []
+    /// A page to open in the person's browser, such as an app's link from Composio.
+    var toBrowse: URL?
     /// Settings › Voice and dictation (Voice.swift), and Add on voice_setup cards: the ones on
     /// their way and what the instance said to ones it refused, by card.
     var voice = VoiceState()
@@ -2313,6 +2335,9 @@ final class Model {
                     c.message = out[i].id
                     c.sending = spoolSending.contains(c.id)
                     c.error = spoolErrors[c.id] ?? ""
+                    c.apps = spoolAppsSeen(c.id, c.apps)
+                    c.moreApps = spoolMoreApps.contains(c.id)
+                    c.tidying = spoolTidying.contains(c.id)
                 }
                 if c.type == "voice_setup" {
                     c.message = out[i].id
@@ -2576,6 +2601,9 @@ final class Model {
         case "connect":
             // A server connected from Spools moved to its next step (Spools.swift).
             connectFrame(f)
+        case "apps":
+            // How Composio's apps stand for one of the person's servers (Spools.swift).
+            appsFrame(f)
         case "core.moved":
             // The instance moved, and the core followed it there (protocol.md, "moved").
             notice = "Your instance moved to \(f["address"].text). The app is connected there now."
@@ -2822,6 +2850,9 @@ final class Model {
             takeDraftAnswer(id, error: error)
         case let id where id.hasPrefix(spoolAnswer):
             spoolAnswered(id, error: error)
+        case let id where id.hasPrefix(spoolAppAnswer) || id.hasPrefix(spoolTidyAnswer):
+            // Connect on one of Composio's apps, or Remove on what a sign-in replaced.
+            spoolAppAnswered(id, link: f["value"]["link"].text, error: error)
         case let id where id.hasPrefix(modelBackAnswer) || id.hasPrefix(fallbackChatAnswer):
             // Switch back or New chat, on a fallback card (ModelFallback.swift).
             _ = takeFallbackAnswer(id, error: error)
@@ -3369,12 +3400,15 @@ final class Model {
     /// The composer's text with what the @ picker chose in place of the @ at `at` and
     /// what follows it, and a space after, with the mention it put in.
     func pick(_ pick: Pick, at: Int, in text: String) -> (text: String, mention: Mention)? {
-        guard let agent = selected, at <= text.count else { return nil }
+        guard at <= text.count else { return nil }
         let mention: Mention
         switch pick {
         case .agent(let a, _): mention = agentMention(id: a.id, name: a.name)
+        // A group chat has no agent selected; only a file needs one.
         case .everyone: mention = agentMention(id: everyoneId, name: "everyone")
-        case .file(let f): mention = fileMention(agent: agent, path: f.path, name: f.name)
+        case .file(let f):
+            guard let agent = selected else { return nil }
+            mention = fileMention(agent: agent, path: f.path, name: f.name)
         }
         return (String(text.prefix(at)) + mention.words + " ", mention)
     }

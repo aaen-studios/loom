@@ -190,6 +190,21 @@ fn picture(r: u8, g: u8, b: u8) -> List<u8> {
     return Image.new(64, 64, Kind.Rgba, Color.rgba(r, g, b, 255)).encode_png()
 }
 
+// A dark ring on a clear ground: a picture with a shape, which a server's mark
+// is made from (PLAN.md, "A mark for every server").
+fn ring() -> List<u8> {
+    var p = Image.new(64, 64, Kind.Rgba, Color.rgba(0, 0, 0, 0))
+    for y in 0..64usize {
+        for x in 0..64usize {
+            let dx = if x > 32 { x - 32 } else { 32 - x }
+            let dy = if y > 32 { y - 32 } else { 32 - y }
+            let d = dx * dx + dy * dy
+            if d >= 256 and d <= 576 { p.set(x, y, Color.rgb(20, 20, 20)) }
+        }
+    }
+    return p.encode_png()
+}
+
 fn data_uri(mime: str, data: List<u8>) -> Json {
     return Json.Str("data:{mime};base64,{bytes.base64(data)}")
 }
@@ -202,11 +217,12 @@ fn icon(src: own Json, mime: str, theme: str) -> Json {
 
 // The icons its serverInfo gives, as FAKE_ICON says: `good` (one for a light
 // background and one for a dark), `blue`, `bad` (not a picture), `huge` (over
-// what loom fetches), `svg` (only an SVG), or none.
+// what loom fetches), `svg` (only an SVG), `ring` (a shape on a clear ground), or none.
 fn icons() -> Json {
     let which = env.variable(String("FAKE_ICON")) ?? String()
     if which == "good" { return Json.Array([icon(data_uri("image/png", picture(220, 80, 40)), "image/png", ""), icon(data_uri("image/png", picture(240, 240, 240)), "image/png", "dark")]) }
     if which == "blue" { return Json.Array([icon(data_uri("image/png", picture(30, 90, 220)), "image/png", "")]) }
+    if which == "ring" { return Json.Array([icon(data_uri("image/png", ring()), "image/png", "")]) }
     if which == "bad" { return Json.Array([icon(data_uri("image/png", "not a picture".to_bytes()), "image/png", "")]) }
     if which == "huge" {
         var big = picture(0, 0, 0)
