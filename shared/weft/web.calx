@@ -1230,12 +1230,25 @@ pub const SCRIPT: str = ###"
       if (ch.grid === "y" || ch.grid === "both") for (const [at] of a.y) add("rect", { x: P.x, y: fy(at), width: P.w, height: 1 }, "fill:var(--line);fill-opacity:.8");
       if (ch.grid === "x" || ch.grid === "both") for (const [at] of a.x) add("rect", { x: fx(at), y: P.y, width: 1, height: P.h }, "fill:var(--line);fill-opacity:.8");
       if (a.yl) for (const [at, label] of a.y) words(label, P.x - 8, fy(at), "end", "var(--ink-3)");
-      if (a.xl) {
-        a.x.forEach(([at, label], i) => {
-          const last = a.x.length - 1;
+      if (a.xl && a.x.length) {
+        // Where each tick's words would sit. Every one is drawn where they fit; where they'd run
+        // together, every second, third and so on, the fewest skipped that clear each other,
+        // and always the first and the last.
+        const last = a.x.length - 1;
+        const spans = a.x.map(([at, label], i) => {
           const anchor = a.x.length > 1 && i === 0 && at < 0.02 ? "start" : a.x.length > 1 && i === last && at > 0.98 ? "end" : "middle";
-          words(label, fx(at), P.y + P.h + 12, anchor, "var(--ink-3)");
+          const w = textWidth(label, 11, family);
+          const from = anchor === "start" ? fx(at) : anchor === "end" ? fx(at) - w : fx(at) - w / 2;
+          return { at, label, anchor, from, to: from + w };
         });
+        const pick = (k) => {
+          const kept = spans.filter((t, i) => i % k === 0 && (i === last || t.to + 6 <= spans[last].from));
+          if (kept[kept.length - 1] !== spans[last]) kept.push(spans[last]);
+          return kept.every((t, i) => i === 0 || t.from >= kept[i - 1].to + 6) ? kept : null;
+        };
+        let shown = null;
+        for (let k = 1; !shown && k <= spans.length; k++) shown = pick(k);
+        for (const t of shown || [spans[0]]) words(t.label, fx(t.at), P.y + P.h + 12, t.anchor, "var(--ink-3)");
       }
     }
     series.forEach((s, i) => {

@@ -68,10 +68,23 @@ fn compact(v: f64) -> String {
     return decimals(v, 2)
 }
 
+// Seconds as `m:ss`, or `h:mm:ss` from an hour up, to the nearest second.
+fn duration(v: f64) -> String {
+    let all = i64.round(v.abs())
+    let h = all / 3600
+    let m = (all % 3600) / 60
+    let s = "{all % 60}".pad_start(2, '0')
+    let sign = if v < 0.0 and all > 0 { "-" } else { "" }
+    if h > 0 { return "{sign}{h}:{"{m}".pad_start(2, '0')}:{s}" }
+    return "{sign}{m}:{s}"
+}
+
 // `v` in words, as `format` and `unit` say (docs/weft-spec.md, "Charts").
 pub fn words(v: f64, format: String, unit: String) -> String {
     var out = String()
-    if format == "percent" {
+    if format == "duration" {
+        out = duration(v)
+    } else if format == "percent" {
         out = "{decimals(v * 100.0, 1)}%"
     } else if format == "compact" {
         out = compact(v)
@@ -117,6 +130,19 @@ fn nice(lo_in: f64, hi_in: f64, want: f64) -> (f64, f64, f64) {
         if step >= raw { break }
     }
     return ((lo / step).floor() * step, (hi / step).ceil() * step, step)
+}
+
+// Ticks across [lo, hi] for seconds, at a step a clock reads well: 1, 2, 5, 10, 15,
+// 20 or 30 seconds, minutes as those, or hours. The first that makes at most one
+// more than `want` steps. Under a second, or past days, as numbers go.
+fn nice_duration(lo: f64, hi: f64, want: f64) -> (f64, f64, f64) {
+    if hi <= lo { return nice(lo, hi, want) }
+    let least = (hi - lo) / (want + 1.0)
+    if least < 1.0 { return nice(lo, hi, want) }
+    for step in [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1200.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0, 43200.0, 86400.0] {
+        if step >= least { return ((lo / step).floor() * step, (hi / step).ceil() * step, step) }
+    }
+    return nice(lo, hi, want)
 }
 
 // --- Dates ---
@@ -405,7 +431,8 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         }
         if goal_value == goal_value { hi = hi.max(goal_value) }
     }
-    let (y0, y1, step) = nice(lo, hi, if kind_ok == "sparkline" { 2.0 } else { 4.0 })
+    let want = if kind_ok == "sparkline" { 2.0 } else { 4.0 }
+    let (y0, y1, step) = if format == "duration" { nice_duration(lo, hi, want) } else { nice(lo, hi, want) }
     let span = if y1 > y0 { y1 - y0 } else { 1.0 }
 
     // The x places.
@@ -578,6 +605,23 @@ fn says_what_is_wrong() {
     assert(words(412300.0, String("currency:NOK"), String()) == "412 300 kr", words(412300.0, String("currency:NOK"), String()))
     assert(words(0.974, String("percent"), String()) == "97.4%")
     assert(words(18200.0, String("compact"), String()) == "18.2k")
+}
+
+@test
+fn says_durations() {
+    assert(words(1565.0, String("duration"), String()) == "26:05", words(1565.0, String("duration"), String()))
+    assert(words(5.0, String("duration"), String()) == "0:05")
+    assert(words(3725.4, String("duration"), String()) == "1:02:05", words(3725.4, String("duration"), String()))
+    assert(words(-215.0, String("duration"), String()) == "-3:35")
+    let rows = Json.Array([Obj.new().s("month", String("Apr")).i("best", 1780).done(), Obj.new().s("month", String("Nov")).i("best", 1565).done()])
+    let a = Obj.new().s("type", String("area")).s("x", String("month")).s("y", String("best")).s("format", String("duration")).i("min", 1500).i("max", 1800).done()
+    let c = chart(a, rows, String("n4"))
+    assert(c.problem.len() == 0, c.problem)
+    // A minute apart, 25:00 to 30:00.
+    assert(c.node.pointer(String("/y/ticks/0/label")) == some(Json.Str(String("25:00"))), "{c.node}")
+    assert(c.node.pointer(String("/y/ticks/1/label")) == some(Json.Str(String("26:00"))), "{c.node}")
+    assert(c.node.pointer(String("/y/ticks/5/label")) == some(Json.Str(String("30:00"))), "{c.node}")
+    assert(c.node.pointer(String("/tips/1/values/0")) == some(Json.Str(String("26:05"))), "{c.node}")
 }
 
 fn index_in(list: List<String>, w: String) -> usize? {

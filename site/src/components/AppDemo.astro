@@ -2,7 +2,7 @@
 // A live copy of loom's desktop app, for the first screen: the sidebar with the pinned agents as
 // tiles, centred, then one list of agents and group chats in the person's order, which a drag
 // rearranges, with a folder in it, which drags too; and three chats, each with one scene that plays once: Juniper's,
-// under yesterday's page it made (html_render), whose answer names an Acta card; the Flat group chat, where the router picks who answers and
+// under yesterday's reply with a Weft view in it, whose answer names an Acta card; the Flat group chat, where the router picks who answers and
 // the line over the reply says so, under the email Biscuit drafted there earlier; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
 // (desktop/src/app.rs, design/tokens.toml); the script that plays it is src/scripts/demo.ts. The
@@ -14,9 +14,7 @@ import shapes from '../../../design/generated/shapes.json';
 import actaMark from '../../../server/catalog/acta.svg?raw';
 import gmailMark from '../../../server/catalog/gmail.svg?raw';
 import t3Mark from '../../../server/catalog/t3.svg?raw';
-import pageTheme from '../../../design/generated/page.css?raw';
-import pageBase from '../../../design/page.css?raw';
-import pageScript from '../../../design/page.js?raw';
+import fiveK from '../weft/5k.json';
 import Knot from './Knot.astro';
 
 const agents = [
@@ -151,56 +149,6 @@ const ACTA = actaMark.replace('role="img"', 'aria-hidden="true"');
 // Gmail's mark on the draft card, in the quiet ink, and as its site's icon on the reply's link to
 // Gmail, in ink (server/catalog/gmail.svg).
 const GMAIL = gmailMark.replace('<svg ', '<svg aria-hidden="true" ');
-// The page Juniper made yesterday with html_render, as the instance puts it in the chat: loom's theme and
-// base sheet first, and the script that says its size (server/pages.calx), then the page. It says
-// its height and its content's width to the demo, which sizes its frame by them, as the app does
-// (desktop/src/inline_page.rs). It charts the best 5 km of each month as a line, with the first
-// and last labelled, and the runs each month as bars under it, on the same months; each month's
-// numbers show under the pointer.
-const RUNS = [
-	{ month: 'Apr', best: '29:40', runs: 6 },
-	{ month: 'May', best: '29:05', runs: 8 },
-	{ month: 'Jun', best: '28:20', runs: 9 },
-	{ month: 'Jul', best: '27:50', runs: 11 },
-	{ month: 'Aug', best: '27:35', runs: 10 },
-	{ month: 'Sep', best: '27:00', runs: 12 },
-	{ month: 'Oct', best: '26:30', runs: 13 },
-	{ month: 'Nov', best: '26:05', runs: 14 },
-];
-const seconds = (t: string) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
-// The line's scale, 25:30 at the foot to 30:00 at the top.
-const [FASTEST, SLOWEST] = [seconds('25:30'), seconds('30:00')];
-const heightOf = (t: string) => ((100 * (seconds(t) - FASTEST)) / (SLOWEST - FASTEST)).toFixed(1);
-const mostRuns = Math.max(...RUNS.map((r) => r.runs));
-const ends = (i: number) => i === 0 || i === RUNS.length - 1;
-const PAGE = `<!doctype html><html><head><style data-loom>${pageTheme}${pageBase}</style><script data-loom>${pageScript}</script><style>
-h3{margin:0;font-size:13px}
-.plot+h3{margin-top:16px}
-.cols{display:grid;grid-template-columns:repeat(${RUNS.length},minmax(0,1fr))}
-.plot{position:relative;height:88px;margin-top:28px}
-.plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.plot polyline{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
-.plot .cols{position:absolute;inset:0}
-.dot{position:relative}
-.dot i{position:absolute;left:50%;bottom:calc(var(--y)*1%);width:9px;height:9px;margin:0 0 -4.5px -4.5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--background)}
-.dot b{position:absolute;left:calc(50% - 6px);bottom:calc(var(--y)*1% + 9px);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dot:last-child b{left:auto;right:calc(50% - 6px)}
-.runs{height:58px;align-items:end;margin-top:6px}
-.runs div{position:relative;justify-self:center;width:min(14px,60%);height:calc(var(--h)*0.4px);border-radius:4px 4px 0 0;background:color-mix(in srgb,var(--muted) 55%,var(--background))}
-.runs b{position:absolute;left:50%;bottom:calc(100% + 3px);transform:translateX(-50%);font-size:12px;font-weight:500;color:var(--foreground);font-variant-numeric:tabular-nums}
-.months{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
-footer{display:block;margin-top:10px}
-</style><script>
-window.__loom_tell = (size) => parent.postMessage({ loomPage: size }, '*');
-</script></head><body>
-<h3>5 km, best each month</h3>
-<div class="plot"><svg viewBox="0 0 ${RUNS.length * 100} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${RUNS.map((r, i) => `${i * 100 + 50},${(100 - Number(heightOf(r.best))).toFixed(1)}`).join(' ')}"/></svg>
-<div class="cols">${RUNS.map((r, i) => `<div class="dot" style="--y:${heightOf(r.best)}" title="${r.month} · ${r.best}"><i></i>${ends(i) ? `<b>${r.best}</b>` : ''}</div>`).join('')}</div></div>
-<h3>Runs each month</h3>
-<div class="cols runs">${RUNS.map((r, i) => `<div style="--h:${((100 * r.runs) / mostRuns).toFixed(1)}" title="${r.month} · ${r.runs} runs">${ends(i) ? `<b>${r.runs}</b>` : ''}</div>`).join('')}</div>
-<div class="cols months">${RUNS.map((r) => `<span>${r.month}</span>`).join('')}</div>
-<footer>From strava-export.csv.</footer>
-</body></html>`;
 // The email Biscuit drafted, line by line as it goes out.
 const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in to let the plumber in.\nAlex';
 ---
@@ -435,9 +383,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			<!-- Each chat's scene: the person's message, and the reply that comes (demo.ts). Until it
 			     plays, neither is there. -->
 			<div class="msgs mine" aria-live="off">
-				<!-- Yesterday, a page Juniper made with html_render, drawn in its reply across the column
-				     and as tall as it is, walled off in a sandboxed frame with loom's theme in it, in
-				     the light or the dark as the site is (PLAN.md, "Pages in the chat"; demo.ts). -->
+				<!-- Yesterday, a Weft view Juniper showed in its reply: three stat cards and the best
+				     5 km each month as a chart, in the light or the dark as the site is (PLAN.md,
+				     "Weft"; demo.ts). -->
 				<div class="time-line">Yesterday 17:20</div>
 				<div class="row you" data-msg data-when="Yesterday 17:20">
 					<div class="bubble">How has my 5 km time come along since spring?</div>
@@ -454,11 +402,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
-						<!-- Juniper placed its page inside its words, between two paragraphs (PLAN.md,
-						     "Where things go in a reply"; app.rs, held). -->
+						<!-- Juniper placed its view inside its words, between two paragraphs (PLAN.md,
+						     "Where things go in a reply"; app.rs, held), built from src/weft/5k.weft
+						     (scripts/site_views.calx) and drawn by Weft's web renderer (demo.ts). -->
 						<div class="said wide">
 							<p>You're down from 29:40 in April to 26:05 last week.</p>
-							<div class="placed-page"><iframe class="agent-page" data-agent-page title="5 km, best each month" sandbox="allow-scripts" srcdoc={PAGE}></iframe></div>
+							<div class="placed-view" data-weft={JSON.stringify(fiveK)} data-accent="sky"></div>
 							<p>Most of it came after you added the Tuesday intervals.</p>
 						</div>
 					</div>
@@ -2014,41 +1963,26 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.said:empty {
 		display: none;
 	}
-	/* A page an agent made (app.rs, file_view): across the message, as tall as the page says
-	   it is (demo.ts), with no frame, title or buttons. It starts as tall as the page is, at
-	   any width, as the app keeps its place from its picture: a page only says its height
-	   once it draws, as it scrolls into view, and it shouldn't jump then (LOO-481). It's
-	   hidden until it has said it, once it's ready, so it's never seen at another (LOO-482). */
-	.agent-page {
-		display: block;
-		visibility: hidden;
-		width: 100%;
-		height: 283px;
-		margin-top: 12px;
-		border: 0;
-		background: transparent;
-		color-scheme: normal;
-	}
 	.said :global(p + p) {
 		margin-top: 12px;
 	}
-	/* Words with a page the agent placed inside them (PLAN.md, "Where things go in a reply";
-	   app.rs, held): one bubble across the message, the page in it with a thin edge and
-	   corners of its own. */
+	/* Words with a view the agent placed inside them (PLAN.md, "Where things go in a reply";
+	   app.rs, held): one bubble across the message, the view in it on the chat's own
+	   background, with a thin edge and corners of its own. Weft's web renderer draws it in
+	   loom's fonts (demo.ts). */
 	.said.wide {
 		align-self: stretch;
 		max-width: none;
 	}
-	.placed-page {
+	.placed-view {
+		--font: var(--ui);
+		--font-mono: var(--mono);
 		margin: 12px 0;
-		padding: 2px;
+		padding: 12px;
 		border: 1px solid var(--line);
-		border-radius: var(--radius-row);
+		border-radius: var(--radius-card);
 		background: var(--bg);
-		overflow: hidden;
-	}
-	.placed-page .agent-page {
-		margin-top: 0;
+		line-height: var(--line-body);
 	}
 	/* A link: its site's icon before it, underlined, its whole address on hover. */
 	/* An agent a message mentions (desktop/src/app.rs, linked_words): its thread and its name in

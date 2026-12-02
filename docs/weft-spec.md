@@ -268,7 +268,7 @@ A `chart` draws data natively: the agent gives the numbers, and loom picks the c
 | `series` | For long data, the field that splits rows into series (`series="region"`) |
 | `value`, `label` | For a pie or donut: the number and its name. For a heatmap: `x`, `y` and `value` |
 | `colors` | The series' colours, in order, as tokens or colours; `chart-1`… otherwise |
-| `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…, or `{prefix, suffix, decimals}`), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time`), `goal` (a line across at a value, with its label), `labels` (each bar's or slice's value on it) | How it's drawn |
+| `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…, or `{prefix, suffix, decimals}`), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time` (a time of day), `duration` (seconds as `m:ss`, or `h:mm:ss` from an hour up, with ticks a whole number of seconds, minutes or hours apart)), `goal` (a line across at a value, with its label), `labels` (each bar's or slice's value on it) | How it's drawn |
 
 - **The instance works the chart out**: it checks the fields exist, sorts dates, picks nice ticks and their words, sets the domain, and gives each point and bar its place from 0 to 1. The apps draw lines, bars and words where it says, at their size, so every app draws the same chart, and a chart is cheap to redraw.
 - **Hover** (a touch on the iPhone) shows the nearest point's values in a small tip, as one quiet box with each series' colour, and a line down at its x.
