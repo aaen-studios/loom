@@ -593,46 +593,29 @@ struct CardView: View {
         }
     }
 
-    /// Loom's own card for an MCP server that needs the person to sign in, as the desktop
-    /// draws it: the server's badge, "Sign in to acta", and Sign in, which opens its
-    /// sign-in page over the app. Once they have, one quiet line says so, as whom when the
-    /// sign-in said; and once the chat has gone on without it, one quiet line keeps a small
-    /// Sign in. A sign-in that didn't finish says why under it.
-    @ViewBuilder
+    /// Loom's own card for an MCP server that needs the person to sign in, as every server
+    /// card is drawn: Sign in opens its sign-in page over the app, and once they have, the
+    /// thread runs taut and it says whom they signed in as. A sign-in that didn't finish
+    /// says why.
     private var signIn: some View {
-        if let who = card.signedAs {
-            CardDone(badge: card.badge, name: card.server, icon: "checkmark", how: "Signed in", what: who.isEmpty ? card.server : "\(card.server) as \(who)")
-        } else if card.passed {
-            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                CardDone(badge: card.badge, name: card.server, icon: "key", how: card.title) {
-                    Button(card.signing ? "Signing in…" : "Sign in") { startSignIn() }
-                        .font(Fonts.ui(Tokens.PhoneSize.small, .medium))
-                        .foregroundStyle(P.ink2)
-                        .buttonStyle(.plain)
-                        .disabled(card.signing)
-                }
-                signInError
+        ServerCard(mark: card.server, name: card.server, address: card.address, taut: card.signedAs != nil) {
+            if card.signedAs == nil, let why = card.signInError {
+                Text(why).font(Fonts.caption).foregroundStyle(P.bad)
             }
-        } else {
-            CardFrame(card.title, lead: AnyView(BadgeView(badge: card.badge, name: card.server)), side: AnyView(
-                Button { startSignIn() } label: {
-                    HStack(spacing: 5) {
-                        Text(card.signing ? "Signing in…" : "Sign in")
-                        Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
-                    }
-                }
-                .buttonStyle(CardButtonStyle(primary: true))
-                .disabled(card.signing)
-            ), tint: tint, waits: true) {
-                signInError
+        } words: {
+            if let who = card.signedAs {
+                ServerConnected(line: who.isEmpty ? "Signed in" : "Signed in as \(who)")
+            } else {
+                Text(card.signing ? "Waiting for you to sign in…" : "Needs you to sign in").foregroundStyle(P.ink3)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var signInError: some View {
-        if let why = card.signInError {
-            Text(why).font(Fonts.caption).foregroundStyle(P.bad)
+        } buttons: {
+            if card.signedAs == nil {
+                Button(card.signing ? "Signing in…" : "Sign in") { startSignIn() }
+                    .buttonStyle(CardButtonStyle(primary: true))
+                    .disabled(card.signing)
+            }
+        } under: {
+            EmptyView()
         }
     }
 
@@ -798,11 +781,143 @@ struct SpanView: View {
     }
 }
 
-/// Loom's own card for an MCP server an agent proposed: loom's knot and the server's
-/// badge joined by the agent's thread, slack while it waits and pulled straight once it's
-/// connected; what would be added, with a masked field for each key the person doesn't
-/// have yet; and Add or Cancel, then Sign in and Later for one that needs it. Connected,
-/// it lists its tools; settled otherwise, it's one quiet line.
+/// One card for every MCP server in a chat (PLAN.md, "One card for every server"), as the
+/// desktop's `server_card` draws it: loom's knot tied to the server's mark by a thread that
+/// hangs slack and dashed until it's connected and runs taut in ink once it is; its name
+/// and address; what it asks for or shows; a foot with how it stands and its buttons; then
+/// anything under it.
+struct ServerCard<Rows: View, Words: View, Buttons: View, Under: View>: View {
+    /// The name its mark is bundled by (`mark-<name>`), and the server's name and address.
+    var mark: String
+    var name: String
+    var address: String
+    var taut: Bool
+    @ViewBuilder var rows: Rows
+    @ViewBuilder var words: Words
+    @ViewBuilder var buttons: Buttons
+    @ViewBuilder var under: Under
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            HStack(spacing: Tokens.Space.xs) {
+                shape
+                    .fill(P.bg)
+                    .overlay(shape.strokeBorder(P.lineStrong, lineWidth: 1))
+                    .overlay(Knot().frame(width: 20, height: 20))
+                    .frame(width: Tokens.Control.iconLarge, height: Tokens.Control.iconLarge)
+                SpanView(taut: taut, tint: taut ? P.ink : P.ink3, dashed: true)
+                ServerMarkTile(mark: mark, name: name)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(Fonts.ui(Tokens.PhoneSize.body, .semibold)).foregroundStyle(P.ink).lineLimit(1)
+                if !address.isEmpty {
+                    Text(spoolShortAddress(address)).font(Fonts.code).foregroundStyle(P.ink2).lineLimit(1)
+                }
+            }
+            rows
+            HStack(spacing: Tokens.Space.s) {
+                words.font(Fonts.small).lineLimit(1)
+                Spacer(minLength: 0)
+                buttons
+            }
+            .frame(minHeight: Tokens.Control.buttonSmall)
+            under
+        }
+        .padding(Tokens.Space.l)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(shape.fill(P.cardFill))
+        .overlay(shape.strokeBorder(P.line, lineWidth: 1))
+    }
+}
+
+/// A server's mark on a tile in ink, as Spools draws it: its bundled mark, or its initial.
+struct ServerMarkTile: View {
+    var mark: String
+    var name: String
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+            .fill(P.button)
+            .frame(width: Tokens.Control.iconLarge, height: Tokens.Control.iconLarge)
+            .overlay {
+                if let glyph = UIImage(named: "mark-\(mark)") {
+                    Image(uiImage: glyph.withRenderingMode(.alwaysTemplate))
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(P.buttonInk)
+                        .padding(Tokens.Control.iconLarge * 0.22)
+                } else {
+                    Text(String(name.prefix(1)).uppercased())
+                        .font(Fonts.ui(Tokens.Control.iconLarge * 0.42, .semibold))
+                        .foregroundStyle(P.buttonInk)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A server card's foot once it's connected: a dot in ink and `line`.
+struct ServerConnected: View {
+    var line: String
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.xs + 2) {
+            Circle().fill(P.ink).frame(width: 6, height: 6)
+            Text(line)
+        }
+        .font(Fonts.ui(Tokens.PhoneSize.small, .medium))
+        .foregroundStyle(P.ink)
+    }
+}
+
+/// Composio's apps as rows, each with Connect, or Linked (PLAN.md, "Composio's apps"):
+/// on its card and on Spools' pane. `connect` is what a row's Connect does.
+struct AppRows: View {
+    var apps: [SpoolApp]
+    var connect: (String) -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.input, style: .continuous)
+        VStack(spacing: 0) {
+            ForEach(Array(apps.enumerated()), id: \.element.toolkit) { n, a in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Tokens.Space.s) {
+                        Text(String(a.name.prefix(1)))
+                            .font(Fonts.ui(10, .semibold))
+                            .foregroundStyle(P.ink)
+                            .frame(width: 18, height: 18)
+                            .background(P.cardInset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text(a.name).font(Fonts.small).foregroundStyle(P.ink).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if a.status == "linked" {
+                            Label("Linked", systemImage: "checkmark").font(Fonts.small).foregroundStyle(P.ink2)
+                        } else {
+                            Button(a.sending ? "Connecting…" : "Connect") { connect(a.toolkit) }
+                                .buttonStyle(CardButtonStyle(primary: a.asked))
+                                .disabled(a.sending)
+                        }
+                    }
+                    if !a.why.isEmpty && a.status != "linked" {
+                        Text(a.why).font(Fonts.caption).foregroundStyle(P.bad)
+                    }
+                }
+                .padding(.horizontal, Tokens.Space.m)
+                .padding(.vertical, Tokens.Space.s)
+                .overlay(alignment: .top) {
+                    if n > 0 { Rectangle().fill(P.line).frame(height: 1) }
+                }
+            }
+        }
+        .overlay(shape.strokeBorder(P.line, lineWidth: 1))
+    }
+}
+
+/// Loom's own card for an MCP server an agent proposed (add_mcp_server), as every server
+/// card is drawn: what would be added, with a masked field for each key the person doesn't
+/// have yet, and Add or Cancel; then Connecting…, Sign in and Later for one that needs it,
+/// and once it works the thread runs taut, "Connected · N tools", and Change…, which opens
+/// Spools.
 struct McpAddCard: View {
     @Environment(Session.self) private var session
     var card: Card
@@ -810,63 +925,81 @@ struct McpAddCard: View {
     var agent: String
     /// What the person typed for each secret it needs, by the secret's name.
     @State private var typed: [String: String] = [:]
+    /// Change…: Spools.
+    @State private var spools = false
 
     var body: some View {
-        let signed = card.signedAs != nil
-        if let done = done(signed: signed) {
-            CardDone(badge: card.badge, name: card.server, icon: done.icon, how: done.how, what: card.server)
-        } else if card.state == "ready" {
-            CardFrame("") {
-                link
-                Label("\(card.server) is connected", systemImage: "checkmark")
-                    .font(Fonts.ui(Tokens.PhoneSize.small, .medium))
-                    .foregroundStyle(P.ok)
-                if !card.tools.isEmpty {
-                    Flow(spacing: 6) {
-                        ForEach(Array(card.tools.prefix(6).enumerated()), id: \.offset) { _, t in
-                            CardChip(value: t, tint: tint)
-                        }
-                        if card.tools.count > 6 { CardChip(value: "+ \(card.tools.count - 6)") }
-                    }
-                }
-            }
-        } else {
-            let waits = ["asking", "adding", "sign_in"].contains(card.state)
-            CardFrame(card.title, sub: card.url.isEmpty ? ([card.command] + card.args).joined(separator: " ") : card.url, tint: tint, waits: waits) {
-                link
-                if !card.settings.isEmpty { fields }
+        ServerCard(mark: card.server, name: card.server, address: where_, taut: connected) {
+            if card.state == "asking" && !card.settings.isEmpty {
+                fields
                 if typing {
                     Text("The key goes to your secrets. \(agent.isEmpty ? "The agent" : agent) never sees it.")
                         .font(Fonts.caption)
                         .foregroundStyle(P.ink3)
                 }
-                if let line = line {
-                    Text(line.text).font(Fonts.small).foregroundStyle(line.bad ? P.bad : P.ink3)
-                }
-                actions
             }
+            if card.signsIn, !connected, let why = card.signInError {
+                Text(why).font(Fonts.caption).foregroundStyle(P.bad)
+            }
+        } words: {
+            words
+        } buttons: {
+            buttons
+        } under: {
+            EmptyView()
+        }
+        .sheet(isPresented: $spools) {
+            NavigationStack { SpoolsView(installed: true) }
         }
     }
 
-    /// loom's knot, the thread, and the server's badge.
-    private var link: some View {
-        HStack(spacing: Tokens.Space.xs) {
-            Knot()
-                .frame(width: 20, height: 20)
-                .frame(width: Tokens.Control.iconLarge, height: Tokens.Control.iconLarge)
-                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous).strokeBorder(P.lineStrong, lineWidth: 1))
-            SpanView(taut: card.state == "ready", tint: tint)
-            BadgeView(badge: card.badge, name: card.server)
-        }
+    /// Where it's reached: its address, or its program and arguments.
+    private var where_: String {
+        if !card.address.isEmpty { return card.address }
+        return card.url.isEmpty ? ([card.command] + card.args).joined(separator: " ") : card.url
     }
 
-    /// The one quiet line of a settled card.
-    private func done(signed: Bool) -> (icon: String, how: String)? {
+    /// Whether it works: the thread runs taut.
+    private var connected: Bool {
+        ["ready", "added"].contains(card.state) || (card.state == "later" && card.signedAs != nil)
+    }
+
+    @ViewBuilder
+    private var words: some View {
         switch card.state {
-        case "added": return ("checkmark", "Added")
-        case "later" where signed: return ("checkmark", "Added and signed in")
-        case "cancelled": return ("xmark", "Not added")
-        default: return nil
+        case "asking": Text("For \(agent.isEmpty ? "the agent" : agent)").foregroundStyle(P.ink3)
+        case "adding": Text("Connecting…").foregroundStyle(P.ink3)
+        case "sign_in" where card.said.isEmpty: Text("Waiting for you to sign in…").foregroundStyle(P.ink3)
+        case "sign_in": Text(card.said).foregroundStyle(P.bad)
+        case "later" where card.signedAs == nil: Text("Added. Sign in to use it.").foregroundStyle(P.ink3)
+        case "ready", "later": ServerConnected(line: spoolConnectedLine(card.tools.count))
+        case "added": ServerConnected(line: "Added")
+        case "failed": Text("It didn't start: \(card.said)").foregroundStyle(P.bad)
+        case "cancelled": Text("Not added").foregroundStyle(P.ink3)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        switch card.state {
+        case "asking":
+            HStack(spacing: Tokens.Space.s) {
+                Button("Cancel") { answer("cancel") }.buttonStyle(CardButtonStyle())
+                Button("Add") { answer("add") }.buttonStyle(CardButtonStyle(primary: true))
+            }
+        case "sign_in":
+            HStack(spacing: Tokens.Space.s) {
+                Button("Later") { answer("later") }.buttonStyle(CardButtonStyle())
+                signInButton
+            }
+        case "later" where card.signedAs == nil:
+            signInButton
+        case "ready", "later", "added", "failed":
+            Button("Change…") { spools = true }
+            .buttonStyle(CardButtonStyle())
+        default:
+            EmptyView()
         }
     }
 
@@ -884,7 +1017,7 @@ struct McpAddCard: View {
                     Group {
                         if s.secret.isEmpty {
                             Text(s.value).font(Fonts.code).foregroundStyle(P.ink2).lineLimit(1)
-                        } else if card.state == "asking" && s.wanted && first(i) {
+                        } else if s.wanted && first(i) {
                             HStack(spacing: Tokens.Space.s) {
                                 Image(systemName: "lock").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
                                 SecureField(s.secret, text: typing(s.secret))
@@ -916,49 +1049,11 @@ struct McpAddCard: View {
         Binding(get: { typed[secret, default: ""] }, set: { typed[secret] = $0 })
     }
 
-    /// How it stands, in a line, and whether it's trouble.
-    private var line: (text: String, bad: Bool)? {
-        // A sign-in here that didn't finish says why.
-        if card.signsIn, let why = card.signInError { return (why, true) }
-        switch card.state {
-        case "adding": return ("Starting \(card.server)…", false)
-        case "sign_in": return card.said.isEmpty ? nil : (card.said, true)
-        case "later": return ("Added. Sign in to use \(card.server).", false)
-        case "failed": return ("It didn't start: \(card.said)", true)
-        default: return nil
-        }
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        switch card.state {
-        case "asking":
-            Flow {
-                Button("Add") { answer("add") }.buttonStyle(CardButtonStyle(primary: true))
-                Button("Cancel") { answer("cancel") }.buttonStyle(CardButtonStyle())
-            }
-        case "sign_in":
-            Flow {
-                signInButton
-                Button("Later") { answer("later") }.buttonStyle(CardButtonStyle())
-            }
-        case "later":
-            signInButton
-        default:
-            EmptyView()
-        }
-    }
-
     /// Sign in, which opens the server's sign-in page over the app, as on a sign-in card.
     private var signInButton: some View {
-        Button {
+        Button(card.signing ? "Signing in…" : "Sign in") {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             session.signIn(card.server)
-        } label: {
-            HStack(spacing: 5) {
-                Text(card.signing ? "Signing in…" : "Sign in")
-                Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
-            }
         }
         .buttonStyle(CardButtonStyle(primary: true))
         .disabled(card.signing)
@@ -986,22 +1081,9 @@ struct SpoolConnectCard: View {
     @State private var spools = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
         let foot = spoolFoot(card)
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            HStack(spacing: Tokens.Space.xs) {
-                RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
-                    .fill(P.bg)
-                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous).strokeBorder(P.lineStrong, lineWidth: 1))
-                    .overlay(Knot().frame(width: 20, height: 20))
-                    .frame(width: Tokens.Control.iconLarge, height: Tokens.Control.iconLarge)
-                SpanView(taut: card.state == "connected", tint: card.state == "connected" ? P.ink : P.ink3, dashed: true)
-                inkTile
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(card.name).font(Fonts.ui(Tokens.PhoneSize.body, .semibold)).foregroundStyle(P.ink).lineLimit(1)
-                Text(spoolShortAddress(card.address)).font(Fonts.code).foregroundStyle(P.ink2).lineLimit(1)
-            }
+        let taut = card.state == "connected"
+        ServerCard(mark: card.entry, name: card.name, address: card.address, taut: taut) {
             if ["asking", "failed"].contains(card.state) && foot != .computer {
                 ForEach(card.keys, id: \.name) { k in
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
@@ -1017,41 +1099,47 @@ struct SpoolConnectCard: View {
                     }
                 }
             }
-            HStack(spacing: Tokens.Space.s) {
-                words(foot).font(Fonts.small).lineLimit(1)
-                Spacer(minLength: 0)
-                button(foot)
+            // Composio's apps, once it's connected: a row each, the asked-for first, with
+            // Connect, or Linked (PLAN.md, "Composio's apps").
+            if taut && !card.apps.isEmpty {
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    AppRows(apps: card.moreApps ? card.apps : Array(card.apps.prefix(spoolAppsShown))) { toolkit in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        session.send(session.model.spoolApp(message: card.message, card: card.id, toolkit: toolkit))
+                    }
+                    if card.apps.count > spoolAppsShown {
+                        Button(card.moreApps ? "Fewer apps" : "More apps") { session.model.spoolToggleMoreApps(card.id) }
+                            .font(Fonts.small)
+                            .foregroundStyle(P.ink2)
+                            .buttonStyle(.plain)
+                    }
+                }
             }
-            .frame(minHeight: Tokens.Control.buttonSmall)
+        } words: {
+            words(foot)
+        } buttons: {
+            button(foot)
+        } under: {
+            // What its sign-in replaced, in one line, with Remove; the names on a long press.
+            if taut, let left = card.leftovers {
+                HStack(spacing: Tokens.Space.s) {
+                    Text(left.line)
+                        .font(Fonts.small)
+                        .foregroundStyle(P.ink2)
+                        .lineLimit(1)
+                        .contextMenu { Text(left.names) }
+                    Spacer(minLength: 0)
+                    Button(card.tidying ? "Removing…" : "Remove") {
+                        session.send(session.model.spoolTidy(message: card.message, card: card.id))
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .disabled(card.tidying)
+                }
+            }
         }
-        .padding(Tokens.Space.l)
-        .frame(maxWidth: 420, alignment: .leading)
-        .background(shape.fill(P.cardFill))
-        .overlay(shape.strokeBorder(P.line, lineWidth: 1))
         .sheet(isPresented: $spools) {
             NavigationStack { SpoolsView() }
         }
-    }
-
-    /// The entry's logo on a tile in ink: its mark, or its initial.
-    private var inkTile: some View {
-        RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
-            .fill(P.button)
-            .frame(width: Tokens.Control.iconLarge, height: Tokens.Control.iconLarge)
-            .overlay {
-                if let glyph = UIImage(named: "mark-\(card.entry)") {
-                    Image(uiImage: glyph.withRenderingMode(.alwaysTemplate))
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(P.buttonInk)
-                        .padding(Tokens.Control.iconLarge * 0.22)
-                } else {
-                    Text(String(card.name.prefix(1)))
-                        .font(Fonts.ui(Tokens.Control.iconLarge * 0.42, .semibold))
-                        .foregroundStyle(P.buttonInk)
-                }
-            }
-            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -1062,13 +1150,7 @@ struct SpoolConnectCard: View {
         case .signingIn: Text("Waiting for you to sign in…").foregroundStyle(P.ink3)
         case .computer: Text("Finish on a computer").foregroundStyle(P.ink3)
         case .failed(let why): Text(why).foregroundStyle(P.bad)
-        case .connected(let n):
-            HStack(spacing: Tokens.Space.xs + 2) {
-                Circle().fill(P.ink).frame(width: 6, height: 6)
-                Text(spoolConnectedLine(n))
-            }
-            .font(Fonts.ui(Tokens.PhoneSize.small, .medium))
-            .foregroundStyle(P.ink)
+        case .connected(let n): ServerConnected(line: spoolConnectedLine(n))
         }
     }
 
@@ -1083,6 +1165,19 @@ struct SpoolConnectCard: View {
                 spools = true
             }
             .buttonStyle(CardButtonStyle())
+        // A key the server turned away: a new one, typed in above, or Sign in instead for
+        // a server of the person's own (PLAN.md, "A key never goes where a sign-in does").
+        case .failed where card.state != "sign_in" && card.rekey:
+            HStack(spacing: Tokens.Space.s) {
+                Button("Save key") { signIn() }.buttonStyle(CardButtonStyle())
+                if card.own {
+                    Button("Sign in instead") {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        session.send(session.model.spoolSignInInstead(message: card.message, card: card.id, server: card.server))
+                    }
+                    .buttonStyle(CardButtonStyle(primary: true))
+                }
+            }
         case .failed where card.state != "sign_in":
             Button("Try again") { signIn() }.buttonStyle(CardButtonStyle())
         default:

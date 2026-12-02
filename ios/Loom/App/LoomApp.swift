@@ -14,6 +14,12 @@ struct LoomApp: App {
                 .environment(session)
                 .onAppear { delegate.session = session }
                 .onOpenURL { session.opened($0) }
+                // A page for the person's browser, such as an app's link from Composio.
+                .onChange(of: session.model.toBrowse) { _, url in
+                    guard let url else { return }
+                    session.model.toBrowse = nil
+                    UIApplication.shared.open(url)
+                }
         }
         .onChange(of: phase) { _, phase in
             switch phase {

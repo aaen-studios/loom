@@ -518,4 +518,36 @@ import Testing
         #expect(m.putServer(name: " ", line: "npx x", settings: "", clientId: "", clientSecret: "", was: nil) == nil)
         #expect(m.putServer(name: "x", line: "", settings: "", clientId: "", clientSecret: "", was: nil) == nil)
     }
+
+    @Test func composioSignsInWithItsOwnServerFoldedAndLinksAppsFromItsPane() throws {
+        let m = caughtUp()
+        m.take(["t": "result", "id": "app.spools_list_1", "ok": true, "value": ["entries": [[
+            "id": "composio", "name": "Composio", "category": "Work", "maker": "Composio", "server": "composio", "runs": "remote",
+            "url": "https://connect.composio.dev/mcp", "fields": [], "sign_in": "oauth", "secrets": [], "servers": ["composio"],
+            "own": ["url": "{address}", "fields": [["name": "address", "label": "Address"]], "sign_in": "secret",
+                    "secrets": [["name": "COMPOSIO_API_KEY", "label": "API key", "have": false]]],
+            "apps": [["toolkit": "gmail", "name": "Gmail"], ["toolkit": "slack", "name": "Slack", "status": "linked"]],
+        ]], "categories": ["Work"]]])
+        let e = try #require(m.entry("composio"))
+        #expect(e.runsWords == "Composio's servers" && e.signInWords == "In your browser")
+        // Sign in with Composio connects at once; its own server asks for an address and a key.
+        m.spoolOpen("composio")
+        #expect(m.formEntry?.fields.isEmpty == true)
+        m.spoolOwn()
+        #expect(m.spools.flow?.stage == .form)
+        let own = try #require(m.formEntry)
+        #expect(own.fields.count == 1 && own.secrets.count == 1)
+        #expect(m.spoolSubmit(fields: [:], secrets: [:]) == nil)
+        let f = try #require(m.spoolSubmit(fields: ["address": "https://mine.example/mcp"], secrets: ["COMPOSIO_API_KEY": "ak_1"]))
+        #expect(f["args"]["own"] == true && f["args"]["fields"]["address"] == "https://mine.example/mcp")
+        // Its pane's apps: Connect sends catalog.app, and an apps frame says it's linked.
+        let g = m.spoolPaneApp(server: "composio", toolkit: "gmail")
+        #expect(g["name"] == "catalog.app" && g["args"] == ["server": "composio", "toolkit": "gmail"])
+        #expect(m.paneApps(e).apps[0].sending && m.paneApps(e).apps[1].status == "linked")
+        m.take(["t": "result", "id": g["id"], "ok": true, "value": ["toolkit": "gmail", "status": "linking", "link": "https://connect.composio.dev/link/ln_gmail"]])
+        #expect(m.toBrowse?.absoluteString == "https://connect.composio.dev/link/ln_gmail")
+        m.take(["t": "apps", "server": "composio", "apps": [["toolkit": "gmail", "status": "linked"]], "said": ""])
+        let apps = m.paneApps(try #require(m.entry("composio"))).apps
+        #expect(!apps[0].sending && apps[0].status == "linked" && apps[0].name == "Gmail")
+    }
 }
