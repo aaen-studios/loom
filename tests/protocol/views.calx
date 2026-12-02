@@ -9,11 +9,12 @@ module tests.protocol.views
 //
 //     calx tests/protocol/views.calx
 import std.fs
+import std.image.{Color, Image, Kind}
 import std.json.{Json}
 import std.process.{exit}
 import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, calx, check, loom}
+import tests.kit.{Instance, calx, check, fetch, loom, upload}
 
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
     loop {
@@ -109,6 +110,33 @@ fn run(i: Instance) ! Error {
         let light = at(pictured.copy(), "picture")
         let dark = at(pictured.copy(), "picture_dark")
         try see((int_at(light.copy(), "width") ?? 0) > 0 and int_at(light.copy(), "page_width") == some(682) and str_at(light.copy(), "file") != str_at(dark, "file"), "with its pictures, light and dark, laid out at the chat's width", "{pictured}")
+    }
+
+    // A view's pictures have the pictures it draws in them, though the browser
+    // fetches nothing for its page: a red picture of the person's comes out red,
+    // not as a picture that didn't load.
+    if browser {
+        let (up, kept) = try upload(i.base.copy(), i.token.copy(), "red.png", "image/png", Image.new(400, 200, Kind.Rgb, Color.rgb(230, 30, 30)).encode_png())
+        let sha = str_at(kept, "file") ?? String()
+        try check(up == 200 and sha.len() == 64, "a picture goes up as the person's file")
+        let photo = "<view id=\"photo\" title=\"Photo\"><img src=\"loom:file/{sha}\" alt=\"Red\" width=\"400\" height=\"200\" /></view>"
+        let seen = reply_text(try say(mut app, chat.copy(), "m_8", "/mcp preview_view {Obj.new().s("source", photo.copy()).done()}"))
+        try see(seen.contains("The view, at "), "preview_view draws a view with a picture of the person's", seen)
+        try app.send(Obj.new().s("t", String("send")).s("cid", String("m_9")).s("conversation", chat.copy()).s("text", "/mcp show_view {Obj.new().s("source", photo).done()}").done())
+        var picture = Json.Null
+        while picture == Json.Null {
+            let e = try app.until("event", "", 90000)
+            let kind = str_at(e.copy(), "kind") ?? String()
+            if kind != "message.created" and kind != "message.updated" { continue }
+            for v in views_in(at(e, "message")) {
+                if str_at(v.copy(), "id") == some(String("photo")) and at(v.copy(), "picture") != Json.Null { picture = at(v, "picture") }
+            }
+        }
+        let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(picture.copy(), "file") ?? String()}")
+        let shot = try Image.decode(body)
+        // Drawn at a scale of 2: the middle of the picture is at (400, 200).
+        let mid = shot.get(400, 200)
+        try see(got == 200 and shot.width() >= 800 and mid.r > 180 and mid.g < 100 and mid.b < 100, "the view's picture has its picture in it", "{picture}: {shot.width()} × {shot.height()}, rgb({mid.r}, {mid.g}, {mid.b}) in its middle")
     }
 
     let broken = reply_text(try say(mut app, chat.copy(), "m_4", "/mcp show_view {Obj.new().s("source", String("<view><text class=\"text-huge\">Hi</text></view>")).done()}"))

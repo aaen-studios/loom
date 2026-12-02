@@ -352,6 +352,16 @@ pub fn view_picture(data: List<u8>) -> List<u8> ! Error {
     return try picture_at_most(data, VIEW_PICTURE)
 }
 
+/// The most bytes a person's file may be to go in a picture of a view.
+pub const SHOT_FILE_MOST: i64 = 26214400
+
+/// A picture a view draws, as the instance's browser is given it for a picture of
+/// the view: at most `side` pixels a side, as `page_picture` makes it, and its type.
+pub fn shot_picture(data: List<u8>, side: usize) -> (List<u8>, String) ! Error {
+    let small = try picture_at_most(data, side)
+    return (small.copy(), sniff(small[..if small.len() < 12 { small.len() } else { 12 }]) ?? String("image/jpeg"))
+}
+
 fn picture_at_most(data: List<u8>, side: usize) -> List<u8> ! Error {
     if let (w, h) = header_size(data.copy()) {
         if w == 0 or h == 0 or w > PAGE_PICTURE_MOST or h > PAGE_PICTURE_MOST { fail "it's {w} by {h} pixels" }
@@ -517,6 +527,14 @@ fn a_thumbnail_is_a_small_jpeg_or_png() {
     let small = Image.decode(photo)!
     assert(kind == "image/jpeg" and small.width() == THUMB and small.height() == 256)
     let (clear, clear_kind) = thumb_of(Image.new(40, 30, Kind.Rgba, Color.rgba(0, 0, 0, 100)).encode_png())!
+    assert(clear_kind == "image/png" and Image.decode(clear)!.width() == 40)
+}
+
+@test
+fn a_views_picture_is_made_its_shown_size_for_its_shot() {
+    let (photo, kind) = shot_picture(Image.new(2000, 1000, Kind.Rgb, Color.rgb(20, 120, 200)).encode_png(), 682)!
+    assert(kind == "image/jpeg" and Image.decode(photo)!.width() == 682)
+    let (clear, clear_kind) = shot_picture(Image.new(40, 30, Kind.Rgba, Color.rgba(0, 0, 0, 100)).encode_png(), 682)!
     assert(clear_kind == "image/png" and Image.decode(clear)!.width() == 40)
 }
 
