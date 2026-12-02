@@ -1390,6 +1390,8 @@ struct Reply: View {
             if let c = b.card { CardView(card: c, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "") }
         case "view":
             WeftInChat(message: message.id, view: b.view, tint: P.thread(agent?.color ?? ""))
+        case "app":
+            if let c = b.app { AppChipView(chip: c, tint: P.thread(session.model.agent(c.agent)?.color ?? agent?.color ?? "")) }
         case "notice" where !b.text.isEmpty:
             // One line from loom, not the agent's own words: small and quiet.
             Text(b.text).font(Fonts.caption).foregroundStyle(P.ink3)

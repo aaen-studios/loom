@@ -45,6 +45,15 @@ struct RootView: View {
         }
         // What's new after an update, until it's hidden here or on another device.
         .sheet(isPresented: whatsNew(model)) { WhatsNewSheet() }
+        // One of the person's apps, over the chat or the list.
+        .sheet(isPresented: appShown(model)) { AppSheet() }
+    }
+
+    /// Whether an app's sheet shows: closed, the instance is told.
+    private func appShown(_ model: Model) -> Binding<Bool> {
+        Binding(get: { model.apps.shown && model.conn != .signedOut }, set: { shown in
+            if !shown { session.closeApp() }
+        })
     }
 
     /// Whether What's new shows: pulled down, it's hidden as Got it hides it.

@@ -16,6 +16,8 @@ struct AgentsView: View {
     @State private var newRoom = false
     /// The agent Make secluded asks about, saying what it loses, in the system's dialog.
     @State private var makingPrivate: Agent?
+    /// What's typed in the search, which finds apps and agents.
+    @State private var query = ""
 
     private static let insets = EdgeInsets(top: 0, leading: Tokens.PhoneSpace.gutter, bottom: 0, trailing: Tokens.PhoneSpace.gutter)
 
@@ -27,45 +29,49 @@ struct AgentsView: View {
         let hidden = Self.agents(.hidden, sections, model)
         NavigationStack(path: $path) {
             List {
-                if !pinned.isEmpty {
-                    pinRow(pinned)
-                }
-                if !waiting.isEmpty {
-                    Section {
-                        GroupHead(title: "Waiting on you")
-                            .padding(.top, pinned.isEmpty ? 0 : Tokens.Space.s)
-                            .listRowBackground(P.bg)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(Self.insets)
-                        ForEach(waiting) { agentLink($0) }
+                if !query.isEmpty {
+                    found(model)
+                } else {
+                    if !pinned.isEmpty {
+                        pinRow(pinned)
                     }
-                }
-                Section {
-                    ForEach(model.listRows) { listRow($0) }
-                        .onMove { from, to in
-                            guard let f = from.first, let moved = model.rowDrop(from: f, to: to) else { return }
-                            for c in model.drop(moved.0, moved.1) { session.send(c) }
+                    if !waiting.isEmpty {
+                        Section {
+                            GroupHead(title: "Waiting on you")
+                                .padding(.top, pinned.isEmpty ? 0 : Tokens.Space.s)
+                                .listRowBackground(P.bg)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(Self.insets)
+                            ForEach(waiting) { agentLink($0) }
                         }
-                        // A folder, long pressed and dragged by its name, lands here whole.
-                        .onInsert(of: [.text]) { index, providers in
-                            _ = providers.first?.loadObject(ofClass: NSString.self) { got, _ in
-                                guard let s = got as? String, s.hasPrefix("folder:") else { return }
-                                let folder = String(s.dropFirst(7))
-                                Task { @MainActor in
-                                    guard let to = model.folderDrop(folder, at: index), let c = model.dropFolder(folder, to) else { return }
-                                    session.send(c)
+                    }
+                    Section {
+                        ForEach(model.listRows) { listRow($0) }
+                            .onMove { from, to in
+                                guard let f = from.first, let moved = model.rowDrop(from: f, to: to) else { return }
+                                for c in model.drop(moved.0, moved.1) { session.send(c) }
+                            }
+                            // A folder, long pressed and dragged by its name, lands here whole.
+                            .onInsert(of: [.text]) { index, providers in
+                                _ = providers.first?.loadObject(ofClass: NSString.self) { got, _ in
+                                    guard let s = got as? String, s.hasPrefix("folder:") else { return }
+                                    let folder = String(s.dropFirst(7))
+                                    Task { @MainActor in
+                                        guard let to = model.folderDrop(folder, at: index), let c = model.dropFolder(folder, to) else { return }
+                                        session.send(c)
+                                    }
                                 }
                             }
-                        }
-                }
-                if !hidden.isEmpty {
-                    Section {
-                        if hiddenOpen { ForEach(hidden) { agentLink($0) } }
-                    } header: {
-                        Button {
-                            hiddenOpen.toggle()
-                        } label: {
-                            GroupHead(title: "Hidden · \(hidden.count)", open: hiddenOpen)
+                    }
+                    if !hidden.isEmpty {
+                        Section {
+                            if hiddenOpen { ForEach(hidden) { agentLink($0) } }
+                        } header: {
+                            Button {
+                                hiddenOpen.toggle()
+                            } label: {
+                                GroupHead(title: "Hidden · \(hidden.count)", open: hiddenOpen)
+                            }
                         }
                     }
                 }
@@ -122,6 +128,11 @@ struct AgentsView: View {
                 .animation(.default, value: model.conn)
             }
             .navigationTitle("Agents")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+            // The person's apps, asked for again each time a search starts.
+            .onChange(of: query.isEmpty) { _, empty in
+                if !empty { session.send(model.loadApps()) }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Settings", systemImage: "gearshape") {
@@ -175,6 +186,38 @@ struct AgentsView: View {
             guard let id else { return }
             model.openAgent = nil
             path = [id]
+        }
+    }
+
+    /// What the search finds: the person's apps first, then the agents by name.
+    @ViewBuilder
+    private func found(_ model: Model) -> some View {
+        let apps = model.appsFound(query)
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let agents = model.shownAgents.filter { $0.name.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        if !apps.isEmpty {
+            Section {
+                GroupHead(title: "Apps")
+                    .listRowBackground(P.bg)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(Self.insets)
+                ForEach(apps) { app in
+                    AppRow(app: app, query: q)
+                        .listRowBackground(P.bg)
+                        .listRowSeparatorTint(P.line)
+                        .listRowInsets(Self.insets)
+                }
+            }
+        }
+        if !agents.isEmpty {
+            Section {
+                GroupHead(title: "Agents")
+                    .padding(.top, apps.isEmpty ? 0 : Tokens.Space.s)
+                    .listRowBackground(P.bg)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(Self.insets)
+                ForEach(agents) { agentLink($0) }
+            }
         }
     }
 
@@ -385,6 +428,16 @@ struct AgentsView: View {
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-open"), i + 1 < args.count { path = [args[i + 1]] }
         if args.contains("-settings") { settings = true }
+        // `-search words` types them in the search, and `-app id` opens that app's sheet
+        // once the chat's there, for screenshots of apps.
+        if let i = args.firstIndex(of: "-search"), i + 1 < args.count { query = args[i + 1] }
+        if let i = args.firstIndex(of: "-app"), i + 1 < args.count {
+            let app = args[i + 1]
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                session.showApp(app)
+            }
+        }
     }
 }
 

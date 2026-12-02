@@ -648,6 +648,8 @@ struct Block: Equatable, Sendable {
     var card: Card?
     /// A view the agent showed (docs/weft-ir.md), drawn natively (Weft/).
     var view: WeftView?
+    /// The app a reply saved (`app` block, protocol.md "Apps"), whose chip opens it.
+    var app: AppChip?
     /// A watch's line, a `loom` message's `update` block (Watches.swift).
     var update: WatchLine?
     /// How a page or a file the agent placed sits among its words (protocol.md, "Where
@@ -671,6 +673,7 @@ struct Block: Equatable, Sendable {
             parent: b["parent"].string,
             card: kind == "card" ? Card(b["card"]) : nil,
             view: kind == "view" ? WeftView(b["view"]) : nil,
+            app: kind == "app" ? AppChip(b["app"]) : nil,
             update: kind == "update" ? WatchLine(b) : nil,
             fit: Fit(rawValue: b["fit"].text) ?? .across,
             answer: b["answer"].bool == true
@@ -1463,6 +1466,7 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
         case "card": return b.card != nil
         // One that can't be drawn says so in its place.
         case "view": return true
+        case "app": return b.app != nil
         default: return false
         }
     }
@@ -2324,6 +2328,8 @@ final class Model {
     var live: [String: [Block]] = [:]
     /// What the views in the chat keep (Weft/WeftModel.swift).
     var weft = WeftState()
+    /// The person's saved apps, and the one open on its own (Weft/WeftApps.swift).
+    var apps = WeftApps()
     private var queued: [Queued] = []
     /// The messages that came to the open chat, or were written in it, since it opened.
     private var cameLive: Set<String> = []
@@ -2879,6 +2885,9 @@ final class Model {
             dirty.insert(.agents)
         case "view":
             if kind == "view.changed" { viewChanged(f) }
+        case "app":
+            if kind == "app.changed" { appChanged(f) }
+            if kind == "app.removed" { appRemoved(f) }
         case "group":
             dirty.insert(.sidebar)
         case "conversation":
@@ -2998,7 +3007,7 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
-        if weftResult(f) { return }
+        if weftResult(f) || appResult(f) { return }
         if whatsNewResult(f) { return }
         if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
@@ -3480,8 +3489,8 @@ final class Model {
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
-        // The pictures views show, whole.
-        for sha in weftPictures(shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)) {
+        // The pictures views show, whole, and the app open on its own.
+        for sha in weftPictures(shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)).union(apps.view?.pictures ?? []) {
             if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
             let id = id("app.get")
             getting[id] = (sha, false)

@@ -36,6 +36,9 @@ struct WeftView: Equatable, Sendable {
     var stopped: String?
     /// The actions it declared.
     var actions: [String]
+    /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
+    /// shows: `app.changed` changes it wherever it's open.
+    var app: WeftAppMark?
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -59,6 +62,7 @@ struct WeftView: Equatable, Sendable {
         logic = v["logic"].bool == true
         stopped = Self.stopped(v)
         actions = v["actions"].array.map(\.text)
+        app = WeftAppMark(v["app"])
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -66,13 +70,21 @@ struct WeftView: Equatable, Sendable {
         return s
     }
 
-    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"): its new tree
-    /// where one came, whole or as ops to the tree at `base`, at its new `rev`. None for a
-    /// change older than what it shows, ops to a tree it doesn't have, or a tree that
-    /// can't be drawn. Its `state` and `data` are the instance's: the tree has them.
+    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"), or
+    /// `app.changed` for the app it's open from: its new tree where one came, whole or as
+    /// ops to the tree at `base`, at its new `rev`, or the whole of it as `app.changed`'s
+    /// `view` has it, keeping its own id. None for a change older than what it shows, ops
+    /// to a tree it doesn't have, or a tree that can't be drawn. Its `state` and `data`
+    /// are the instance's: the tree has them.
     func changed(_ f: JSON) -> WeftView? {
         let rev = f["rev"].int ?? self.rev
         if rev < self.rev { return nil }
+        // view.changed's `view` is the view's id; app.changed's, when it has one, all of it.
+        if case .object = f["view"] {
+            guard var whole = WeftView(f["view"]) else { return nil }
+            whole.id = id
+            return whole
+        }
         var out = self
         out.rev = rev
         if case .object = f["tree"] {
