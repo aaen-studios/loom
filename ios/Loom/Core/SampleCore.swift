@@ -30,6 +30,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private var groups: [JSON] = Sample.groups
     /// The person's routines, as Settings → Routines changes them.
     private var routines: [JSON] = Sample.routines
+    /// The Builder's workers in Background mode, with `-workers` at launch (Workers.swift).
+    private var workers: [JSON] = ProcessInfo.processInfo.arguments.contains("-workers") ? Sample.workers() : []
     /// The person's own emoji, the ones deleted, and Recently used.
     private var own: [JSON] = Sample.own
     private var gone: [JSON] = []
@@ -390,6 +392,20 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 voiceCmd(f)
             case "emoji.add", "emoji.rename", "emoji.delete", "emoji.restore":
                 ownEmoji(f)
+            case "worker.list":
+                let mine = workers.filter { $0["agent"] == f["args"]["agent"] }
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["workers": .array(mine), "most": 3, "tokens_today": 41_000, "budget": 1_000_000]])
+            case "worker.peek":
+                let w = workers.first { $0["id"] == f["args"]["worker"] } ?? .null
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["worker": w, "steps": .array(Sample.workerSteps[w["id"].text] ?? []), "words": ""]])
+            case "worker.stop", "worker.stop_all":
+                for (i, w) in workers.enumerated() where w["id"] == f["args"]["worker"] || w["agent"] == f["args"]["agent"] {
+                    guard case .object(var o) = w else { continue }
+                    o["state"] = "stopped"
+                    workers[i] = .object(o)
+                    event("worker.updated", ["worker": .object(o)])
+                }
+                tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
             case "acp.list":
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [], "computers": true]])
             case "computer.watch", "computer.take", "computer.give", "computer.input":
@@ -916,6 +932,24 @@ final class SampleCore: CoreLink, @unchecked Sendable {
 /// The sample data: three agents, their chats, and one waiting on a question.
 enum Sample {
     static func now() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
+
+    /// The Builder's two workers for its chat, started a while ago: one in a folder, one on
+    /// its computer.
+    static func workers() -> [JSON] {
+        let now = Self.now()
+        return [
+            ["id": "w_1", "agent": "a_1", "job": "Compare the three supplier quotes in a sheet", "state": "running", "ms": 128_000, "at": JSON(now - 128_000),
+             "place": ["kind": "folder", "path": "workers/w_1"], "conversation": "c_w1", "lead": "c_1"],
+            ["id": "w_2", "agent": "a_1", "job": "Check the Hetzner invoice against last month", "state": "running", "ms": 48_000, "at": JSON(now - 48_000),
+             "place": ["kind": "computer"], "conversation": "c_w2", "lead": "c_1"],
+        ]
+    }
+
+    /// What each sample worker has done, the newest last.
+    static let workerSteps: [String: [JSON]] = [
+        "w_1": ["Reading quote-acme.pdf", "Reading quote-borg.pdf", "Reading quote-cirrus.pdf", "Writing comparison.ods"],
+        "w_2": ["Opening the Hetzner console", "Downloading November's invoice"],
+    ]
 
     /// Three releases' notes, newest first, as the instance gives them for What's new: 0.6.0's
     /// in areas, as release-notes/0.6.0.md has them, and the two before it as their tags were.

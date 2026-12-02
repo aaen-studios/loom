@@ -231,8 +231,15 @@ struct ChatView: View {
                 // another agent's thread is only read here, with the way back to that chat
                 // in the composer's place.
                 if thread == nil || thread?.made == true {
-                    Composer(agentName: room?.name ?? agent?.name ?? "the agent") {
-                        withAnimation { proxy.scrollTo("end", anchor: .bottom) }
+                    VStack(spacing: 0) {
+                        // A lead's workers at work, in Background mode.
+                        if here, room == nil, let agent, !model.workersHere.isEmpty {
+                            WorkersLine(agent: agent)
+                                .background(P.bg)
+                        }
+                        Composer(agentName: room?.name ?? agent?.name ?? "the agent") {
+                            withAnimation { proxy.scrollTo("end", anchor: .bottom) }
+                        }
                     }
                 } else {
                     ContinueButton { continueChat?() }
