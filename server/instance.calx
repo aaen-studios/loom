@@ -6359,6 +6359,8 @@ impl Instance {
                         return Answer.Refused(String("not_open"), why)
                     }
                     if let b = mut i.browsers.find(key.copy()) {
+                        // The person browsing, so it shows as open, as the agent's does.
+                        b.browsing = true
                         if not b.open { b.to.send(browser.In.Wake) }
                     }
                 }
