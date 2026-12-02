@@ -214,7 +214,7 @@ A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:
 ## Layout
 
 - **Flexbox and grid are CSS's**, laid out by [Taffy](https://github.com/DioxusLabs/taffy) on the desktop (as GPUI lays out everything), by the same rules in a SwiftUI `Layout` of loom's own on the iPhone, and by the browser on the web. What differs between them is only how each system measures text.
-- **A view is as tall as what's in it.** It never scrolls as a whole; a `scroll` inside it does. Its width is its place's ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)): 682 px across the desktop's column at its usual width, 644 inside an agent's words and 320 beside them; the iPhone's column, about 350; or what it's exported at.
+- **A view is as tall as what's in it.** It never scrolls as a whole; a `scroll` inside it does. Its width is its place's ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)): 708 px across the desktop's column at its usual width, 670 inside an agent's words and 320 beside them; the iPhone's column, about 350; or what it's exported at.
 - **Block boxes** stack top to bottom, as HTML's; inline text flows. A `div` with only text in it is a paragraph.
 - **Absolute positioning** places a child against its nearest `relative` box, and `stack` puts children over each other, each filling it unless sized, which is what badges on avatars, overlays and labels on pictures need.
 - **Nothing escapes its view.** What's drawn past a view's edges is cut, and the lint says so ([The lint](#the-lint)).

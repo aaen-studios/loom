@@ -2686,10 +2686,10 @@ const SHOTS_KEPT: usize = 10
 // desktop draws the page across a message in its column at its usual width (740), so
 // the picture is laid out as the page will be, and the place the desktop keeps from it
 // is as tall as the page turns out (PLAN.md, "Pages in the chat"; LOO-481).
-const PAGE_WIDTH: i64 = 682
+const PAGE_WIDTH: i64 = 708
 // And of one placed inside its words, in their bubble, or beside them
 // (server/placing.calx).
-const PAGE_INSIDE_WIDTH: i64 = 644
+const PAGE_INSIDE_WIDTH: i64 = 670
 const PAGE_BESIDE_WIDTH: i64 = 306
 
 // Whether a file of this name is one an agent makes for its person, which its answer

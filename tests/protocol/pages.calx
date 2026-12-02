@@ -80,12 +80,12 @@ fn tall_pictures(app: mut Session, i: Instance, chat: String) ! Error {
             err(e) => fail "the {scheme} picture isn't one: {e}",
         }
         let h = im.height()
-        try see(tall > 1200 and im.width() == 1364 and usize.try_from(2 * tall) == some(h), "the picture is the whole page at twice its size", "{scheme}: {im} for {tall} CSS pixels")
+        try see(tall > 1200 and im.width() == 1416 and usize.try_from(2 * tall) == some(h), "the picture is the whole page at twice its size", "{scheme}: {im} for {tall} CSS pixels")
         // Down its right edge, past the table's rows: the background, or a row's line.
         var off = List<String>()
         var y: usize = 0
         while y < h - 64 {
-            let c = im.get(1354, y)
+            let c = im.get(1406, y)
             let right = if scheme == "light" { c.luma() >= 0xe0 } else { c.luma() <= 0x30 }
             if not (gray(c) and right) { off.push("{y}: {c}") }
             y += 7
@@ -123,7 +123,7 @@ fn widths(app: mut Session, i: Instance, chat: String) ! Error {
     let shown = files_in(m)
     try check(shown.len() == 1, "a small card goes in the chat")
     let p = at(shown[0].copy(), "picture")
-    try see(int_at(p.copy(), "width") == some(240) and int_at(p.copy(), "page_width") == some(682) and int_at(p.copy(), "height") == some(60), "a small card's picture is as wide as the card, laid out at all of the width", "{p}")
+    try see(int_at(p.copy(), "width") == some(240) and int_at(p.copy(), "page_width") == some(708) and int_at(p.copy(), "height") == some(60), "a small card's picture is as wide as the card, laid out at all of the width", "{p}")
     let (_, _, jpeg) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(p, "file") ?? String()}")
     let im = match Image.decode(jpeg) {
         ok(im) => im,
@@ -133,7 +133,7 @@ fn widths(app: mut Session, i: Instance, chat: String) ! Error {
     let table = String("<!doctype html><table><tr><th>Run</th><th>Time</th></tr><tr><td>1</td><td>3 ms</td></tr></table>")
     let t = files_in(try say(mut app, chat, "m_10", "/mcp html_render {Obj.new().s("html", table).s("title", String("Table")).done()}"))
     let tp = at(t[0].copy(), "picture")
-    try see(int_at(tp.copy(), "width") == some(682) and int_at(tp, "page_width") == some(682), "a table across the page takes all of its width", "{t[0]}")
+    try see(int_at(tp.copy(), "width") == some(708) and int_at(tp, "page_width") == some(708), "a table across the page takes all of its width", "{t[0]}")
 }
 
 // A page that grows once it's drawn, as a <details> opening, says its new size, all of
@@ -231,7 +231,7 @@ fn run(i: Instance) ! Error {
         try check(at(f.copy(), "picture_dark") == Json.Null, "with no browser here, the page goes in without pictures")
     } else {
         let dark = at(f.copy(), "picture_dark")
-        try check(int_at(light.copy(), "page_width") == some(682) and (int_at(light.copy(), "width") ?? 0) > 0 and (int_at(light.copy(), "width") ?? 0) < 682 and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, laid out 682 CSS pixels wide, as the desktop draws it, and cut to its words")
+        try check(int_at(light.copy(), "page_width") == some(708) and (int_at(light.copy(), "width") ?? 0) > 0 and (int_at(light.copy(), "width") ?? 0) < 708 and (int_at(light.copy(), "height") ?? 0) > 0 and int_at(dark.copy(), "height") == int_at(light.copy(), "height"), "it has a picture in the light and one in the dark, laid out 708 CSS pixels wide, as the desktop draws it, and cut to its words")
         let (shot_status, shot_mime, shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(light, "file") ?? String()}")
         let (_, _, dark_shot) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(dark, "file") ?? String()}")
         try check(shot_status == 200 and shot_mime == "image/jpeg" and shot.len() > 0 and shot != dark_shot, "kept as the person's pictures, the two not the same")
