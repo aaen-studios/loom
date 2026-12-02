@@ -20962,7 +20962,7 @@ impl Instance {
             let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), t))
             return Answer.Value(Obj.new().j("workers", Json.Array(out)).i("most", defaults.workers_of(agent.copy(), d.copy())).i("tokens_today", used).i("budget", defaults.budget_of(agent, d)).done())
         }
-        let id = str_at(args.copy(), "id") ?? String()
+        let id = str_at(args.copy(), "worker") ?? String()
         let task = try i.store.task(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), String("There's no such worker."))
         if str_at(task.copy(), "lead") == none { return Answer.Refused(String("not_found"), String("There's no such worker.")) }
         if name == "worker.peek" {
