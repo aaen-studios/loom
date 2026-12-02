@@ -1004,15 +1004,17 @@ impl Store {
     // oldest first.
     pub fn weft_apps(self, user: String) -> List<Json> ! Error {
         let prefix = "weft_app/{user}/"
-        var out = List<Json>()
+        var kept = List<(i64, Json)>()
         for r in try self.db.query(String("SELECT value FROM meta WHERE substr(key, 1, ?) = ?"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())]) {
             let j = match parse(text(r[0].copy())) {
                 ok(j) => j,
                 err(_) => continue,
             }
-            out.push(j)
+            kept.push((int_at(j.copy(), "at") ?? 0, j))
         }
-        out.sort_by(|a, b| (int_at(a.copy(), "at") ?? 0).cmp(int_at(b.copy(), "at") ?? 0))
+        kept.sort_by(|a, b| a.0.cmp(b.0))
+        var out = List<Json>()
+        for (_, j) in kept { out.push(j.copy()) }
         return out
     }
 

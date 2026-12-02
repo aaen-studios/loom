@@ -1,0 +1,386 @@
+//! The person's saved apps (docs/weft-spec.md, "Apps"; protocol.md, "Apps"): views kept
+//! by name, with one state wherever they're open. The instance keeps them and runs each
+//! one's logic; this keeps the list (`app.list`), the app open on its own (`app.open`),
+//! and every view open from an app as `app.changed` says, wherever this app has it.
+//! What draws them (the chip, the panel beside the chat, Ctrl+K's list) is the design's.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use super::{s, Block, Conn, Model};
+use crate::weft::View;
+
+const LIST: &str = "app.apps_list";
+const OPEN: &str = "app.app_open";
+const CLOSE: &str = "app.app_close";
+
+/// One of the person's apps, as `app.list` gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    /// The view's title.
+    pub title: String,
+    /// The agent that saved it.
+    pub agent: String,
+    pub at: i64,
+    pub logic: bool,
+}
+
+impl App {
+    fn of(v: &Value) -> App {
+        App {
+            id: s(v, "id"),
+            name: s(v, "name"),
+            icon: s(v, "icon"),
+            title: s(v, "title"),
+            agent: s(v, "agent"),
+            at: v.get("at").and_then(Value::as_i64).unwrap_or(0),
+            logic: v.get("logic").and_then(Value::as_bool) == Some(true),
+        }
+    }
+}
+
+/// The app open on its own, and its view as it is now, once `app.open` answered.
+#[derive(Clone, Debug)]
+pub struct Open {
+    pub app: App,
+    pub view: Option<Arc<View>>,
+}
+
+#[derive(Default)]
+pub struct Apps {
+    /// The person's apps, oldest first, once `app.list` answered.
+    pub list: Option<Vec<App>>,
+    /// The app open on its own: its id, asked for until it's answered.
+    pub open: Option<Open>,
+    asked: Option<String>,
+    /// Whether the instance was told of the app open here since it connected.
+    told: bool,
+    /// Why the last `app.open` was refused, for the panel to say.
+    pub refused: Option<String>,
+}
+
+impl Apps {
+    /// The connection went: the instance is told of the open app again once it's back.
+    pub(super) fn lost(&mut self) {
+        self.told = false;
+    }
+
+    /// The id of the app open here, or asked for.
+    fn id(&self) -> Option<String> {
+        self.asked
+            .clone()
+            .or_else(|| self.open.as_ref().map(|o| o.app.id.clone()))
+    }
+}
+
+impl Model {
+    /// Asks for the person's apps (`app.list`).
+    // Settings and Ctrl+K list them, once their design is picked (LOO-610).
+    #[allow(dead_code)]
+    pub fn load_apps(&mut self) -> Value {
+        let id = self.id(LIST);
+        json!({"t": "cmd", "id": id, "name": "app.list"})
+    }
+
+    /// Opens the app `app` (its id or name) on its own: the instance answers with it
+    /// and its view, runs its logic while it's open, and sends its changes.
+    pub fn open_app(&mut self, app: &str) -> Value {
+        self.apps.asked = Some(app.to_string());
+        self.apps.refused = None;
+        self.apps.told = true;
+        let id = self.id(OPEN);
+        json!({"t": "cmd", "id": id, "name": "app.open", "args": {"app": app}})
+    }
+
+    /// Closes the app open on its own, telling the instance, or none when none is.
+    // The panel the design puts an app in closes it (LOO-610).
+    #[allow(dead_code)]
+    pub fn close_app(&mut self) -> Option<Value> {
+        let app = self.apps.id()?;
+        self.apps.open = None;
+        self.apps.asked = None;
+        let told = std::mem::take(&mut self.apps.told);
+        if !told || self.conn != Some(Conn::Live) {
+            return None;
+        }
+        let id = self.id(CLOSE);
+        Some(json!({"t": "cmd", "id": id, "name": "app.close", "args": {"app": app}}))
+    }
+
+    /// After a reconnect, the app open here is opened again, so its logic runs and
+    /// its view is as it is now. None when nothing's open, or it's been said.
+    pub fn reopen_app(&mut self) -> Option<Value> {
+        if self.apps.told || self.conn != Some(Conn::Live) {
+            return None;
+        }
+        let app = self.apps.id()?;
+        Some(self.open_app(&app))
+    }
+
+    /// A press or a field's change in the app open on its own: `view.event` with its
+    /// handler, or `view.action` for an action of a view without logic.
+    // The panel the design puts an app in sends it (LOO-610).
+    #[allow(dead_code)]
+    pub fn app_action(&mut self, action: &str, value: Value, node: &str) -> Option<Value> {
+        let app = self.apps.open.as_ref()?.app.id.clone();
+        let cmd = self.id("app.view_action");
+        let part = |k: &str| value.get(k).cloned().unwrap_or(Value::Null);
+        let (name, args) = if action == "event" {
+            (
+                "view.event",
+                json!({"app": app, "node": part("node"), "handler": part("handler"), "value": part("value")}),
+            )
+        } else {
+            let mut args = json!({"app": app, "action": action, "value": value});
+            if !node.is_empty() {
+                args["node"] = json!(node);
+            }
+            ("view.action", args)
+        };
+        Some(json!({"t": "cmd", "id": cmd, "name": name, "args": args}))
+    }
+
+    /// The answer to `app.list` or `app.open`, when `id` is one of theirs.
+    pub(super) fn take_app_answer(&mut self, id: &str, f: &Value) -> bool {
+        if id.starts_with(LIST) {
+            if let Some(Value::Array(list)) = f.pointer("/value/apps") {
+                self.apps.list = Some(list.iter().map(App::of).collect());
+            }
+            return true;
+        }
+        if id.starts_with(CLOSE) {
+            return true;
+        }
+        if !id.starts_with(OPEN) {
+            return false;
+        }
+        let Some(asked) = self.apps.asked.take() else {
+            return true;
+        };
+        if let Some(e) = f.get("error") {
+            self.apps.refused = Some(s(e, "message"));
+            self.apps.told = false;
+            return true;
+        }
+        let Some(v) = f.get("value") else {
+            return true;
+        };
+        let app = App::of(v.get("app").unwrap_or(&Value::Null));
+        // Asked by its name, it's known by its id from now on.
+        if app.id.is_empty() {
+            self.apps.asked = Some(asked);
+            return true;
+        }
+        self.apps.open = Some(Open {
+            app,
+            view: v.get("view").and_then(View::of).map(Arc::new),
+        });
+        true
+    }
+
+    /// An app changed (`app.changed`): each view open from it, in every message this
+    /// app has, the reply being written and the app open on its own.
+    pub(super) fn app_changed(&mut self, f: &Value) {
+        let app = s(f, "app");
+        let change = |blocks: &mut [Block]| {
+            for b in blocks.iter_mut() {
+                let Some(v) = b
+                    .view
+                    .as_ref()
+                    .filter(|v| v.app.as_ref().is_some_and(|a| a.id == app))
+                else {
+                    continue;
+                };
+                if let Some(new) = v.changed(f) {
+                    b.view = Some(Arc::new(new));
+                }
+            }
+        };
+        for m in self.messages.iter_mut() {
+            change(&mut m.blocks);
+        }
+        for p in self.pins.iter_mut() {
+            change(&mut p.message.blocks);
+        }
+        for blocks in self.live.values_mut() {
+            change(blocks);
+        }
+        if let Some(open) = self.apps.open.as_mut().filter(|o| o.app.id == app) {
+            if let Some(new) = open.view.as_ref().and_then(|v| v.changed(f)) {
+                if let Some(a) = &new.app {
+                    open.app.name = a.name.clone();
+                    open.app.icon = a.icon.clone();
+                }
+                open.view = Some(Arc::new(new));
+            }
+        }
+        // Renamed, or given a new icon: the list has it so.
+        if let Some(a) = f.pointer("/view/app") {
+            for item in self.apps.list.iter_mut().flatten().filter(|x| x.id == app) {
+                item.name = s(a, "name");
+                item.icon = s(a, "icon");
+            }
+        }
+    }
+
+    /// An app was removed (`app.removed`): it leaves the list, and closes here. The
+    /// views it was open in come again as `message.updated`, no longer the app's.
+    pub(super) fn app_removed(&mut self, f: &Value) {
+        let app = s(f, "app");
+        if let Some(list) = self.apps.list.as_mut() {
+            list.retain(|a| a.id != app);
+        }
+        if self.apps.id().as_deref() == Some(app.as_str()) {
+            self.apps.open = None;
+            self.apps.asked = None;
+            self.apps.told = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(words: &str) -> Value {
+        json!({"t": "text", "id": "n0", "runs": [{"text": words}]})
+    }
+
+    fn words(v: &View) -> String {
+        let crate::weft::Kind::Text { runs } = &v.tree.kind else {
+            panic!("not text")
+        };
+        runs[0].text.clone()
+    }
+
+    fn app_view(id: &str, rev: i64, said: &str) -> Value {
+        json!({"id": id, "v": 1, "title": "Drum machine", "width": "fill", "rev": rev, "logic": true,
+            "tree": tree(said), "app": {"id": "app_1", "name": "drum machine", "icon": "drum"}})
+    }
+
+    #[test]
+    fn a_view_open_from_an_app_changes_with_it_everywhere() {
+        let mut m = Model::new();
+        let saved = json!({"id": "msg_1", "role": "agent", "at": 1, "blocks": [
+            {"kind": "view", "view": app_view("drums", 2, "102 bpm")},
+            {"kind": "app", "app": {"id": "app_1", "name": "drum machine", "icon": "drum", "agent": "a_1"}}]});
+        let opened = json!({"id": "msg_2", "role": "agent", "at": 2, "blocks": [
+            {"kind": "view", "view": app_view("drums-2", 2, "102 bpm")},
+            {"kind": "view", "view": {"id": "other", "v": 1, "rev": 0, "tree": tree("other")}}]});
+        let msg = m.message_of(&saved);
+        m.messages.push(msg);
+        let msg = m.message_of(&opened);
+        m.messages.push(msg);
+        let chip = m.messages[0].blocks[1].app.clone().unwrap();
+        assert_eq!(
+            (chip.id.as_str(), chip.name.as_str(), chip.agent.as_str()),
+            ("app_1", "drum machine", "a_1")
+        );
+        let v = m.messages[1].blocks[0].view.clone().unwrap();
+        assert_eq!(v.app.as_ref().unwrap().icon, "drum");
+        // Its state and tree, in both replies; the other view stays.
+        assert!(
+            m.take(&json!({"t": "event", "kind": "app.changed", "app": "app_1",
+            "rev": 3, "tree": tree("103 bpm"), "state": {"bpm": 103}}))
+        );
+        let first = m.messages[0].blocks[0].view.clone().unwrap();
+        let second = m.messages[1].blocks[0].view.clone().unwrap();
+        assert_eq!((words(&first), first.rev), ("103 bpm".to_string(), 3));
+        assert_eq!(
+            (words(&second), second.id.as_str()),
+            ("103 bpm".to_string(), "drums-2")
+        );
+        assert_eq!(
+            words(m.messages[1].blocks[1].view.as_ref().unwrap()),
+            "other"
+        );
+        // An older change doesn't undo a newer one.
+        m.take(&json!({"t": "event", "kind": "app.changed", "app": "app_1", "rev": 1, "tree": tree("1 bpm")}));
+        assert_eq!(
+            words(m.messages[0].blocks[0].view.as_ref().unwrap()),
+            "103 bpm"
+        );
+        // All of it, as update_view changes it, keeping each one's own id.
+        m.take(
+            &json!({"t": "event", "kind": "app.changed", "app": "app_1", "rev": 4,
+            "view": app_view("drums", 4, "90 bpm")}),
+        );
+        let whole = m.messages[1].blocks[0].view.clone().unwrap();
+        assert_eq!(
+            (words(&whole), whole.id.as_str(), whole.rev),
+            ("90 bpm".to_string(), "drums-2", 4)
+        );
+    }
+
+    #[test]
+    fn an_app_opens_on_its_own_and_closes() {
+        let mut m = Model::new();
+        m.conn = Some(Conn::Live);
+        let list = m.load_apps();
+        assert_eq!(list["name"], "app.list");
+        m.take(&json!({"t": "result", "id": list["id"], "value": {"apps": [
+            {"id": "app_1", "name": "drum machine", "icon": "drum", "title": "Drum machine", "agent": "a_1", "at": 5, "logic": true}]}}));
+        assert_eq!(m.apps.list.as_ref().unwrap()[0].name, "drum machine");
+        let open = m.open_app("drum machine");
+        assert_eq!(
+            (open["name"].as_str(), open["args"]["app"].as_str()),
+            (Some("app.open"), Some("drum machine"))
+        );
+        m.take(&json!({"t": "result", "id": open["id"], "value": {
+            "app": {"id": "app_1", "name": "drum machine", "icon": "drum"},
+            "view": app_view("drums", 3, "102 bpm")}}));
+        let o = m.apps.open.clone().unwrap();
+        assert_eq!(
+            (o.app.id.as_str(), words(o.view.as_ref().unwrap())),
+            ("app_1", "102 bpm".to_string())
+        );
+        // Its changes come as app.changed, and a press goes by the app.
+        m.take(&json!({"t": "event", "kind": "app.changed", "app": "app_1", "rev": 4, "tree": tree("103 bpm")}));
+        assert_eq!(
+            words(m.apps.open.as_ref().unwrap().view.as_ref().unwrap()),
+            "103 bpm"
+        );
+        let press = m
+            .app_action(
+                "event",
+                json!({"handler": "h1", "node": "n3", "value": null}),
+                "",
+            )
+            .unwrap();
+        assert_eq!(
+            (press["name"].as_str(), press["args"]["app"].as_str()),
+            (Some("view.event"), Some("app_1"))
+        );
+        // Gone, it's opened again on reconnect; then closed.
+        assert!(m.reopen_app().is_none());
+        m.apps.lost();
+        let again = m.reopen_app().unwrap();
+        assert_eq!(again["args"]["app"], "app_1");
+        m.take(&json!({"t": "result", "id": again["id"], "value": {
+            "app": {"id": "app_1", "name": "drum machine", "icon": "drum"},
+            "view": app_view("drums", 4, "103 bpm")}}));
+        let closed = m.close_app().unwrap();
+        assert_eq!(
+            (closed["name"].as_str(), closed["args"]["app"].as_str()),
+            (Some("app.close"), Some("app_1"))
+        );
+        assert!(m.apps.open.is_none() && m.close_app().is_none());
+        // Removed, it leaves the list.
+        m.take(&json!({"t": "event", "kind": "app.removed", "app": "app_1"}));
+        assert!(m.apps.list.as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_app_that_isnt_there_says_so() {
+        let mut m = Model::new();
+        m.conn = Some(Conn::Live);
+        let open = m.open_app("nothing");
+        m.take(&json!({"t": "result", "id": open["id"], "error": {"code": "not_found", "message": "There's no app nothing."}}));
+        assert!(m.apps.open.is_none());
+        assert_eq!(m.apps.refused.as_deref(), Some("There's no app nothing."));
+    }
+}

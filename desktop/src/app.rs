@@ -3397,6 +3397,10 @@ ACTA_KEY=secret:ACTA_KEY",
         for f in self.model.fetches() {
             self.core.send(&f.to_string());
         }
+        // The app open on its own, opened again once the instance is back.
+        if let Some(f) = self.model.reopen_app() {
+            self.core.send(&f.to_string());
+        }
         for f in self.model.file_fetches() {
             self.core.send(&f.to_string());
         }
@@ -33012,6 +33016,7 @@ mod row_tests {
             answer: false,
             view: None,
             picked: None,
+            app: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {
