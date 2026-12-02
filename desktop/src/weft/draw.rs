@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -157,6 +157,10 @@ pub struct Ui {
     hover: HashMap<String, usize>,
     menus: HashSet<String>,
     plots: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
+    /// Where each range's slider is on the screen, as it was drawn last.
+    rails: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
+    /// The range whose knob is held, while it is.
+    sliding: Option<String>,
     /// A press that asks first (`confirm`): the node pressed and the words it asks,
     /// drawn in place of its row until it's answered.
     asking: Option<(String, String)>,
@@ -1381,6 +1385,7 @@ impl Draw {
             kind,
             value,
             placeholder,
+            range,
             ..
         } = &n.kind
         else {
@@ -1389,6 +1394,9 @@ impl Draw {
         // A search field that filters shows its pick here, whatever the tree says.
         let picked = self.pick_of(n);
         let value = picked.as_deref().unwrap_or(value);
+        if kind == "range" {
+            return self.range_node(n, l, value, *range, cx);
+        }
         let state = self.input(&n.id, kind, value, placeholder, window, cx);
         self.input_follows(n, kind, value, &state, window, cx);
         let field = Input::new(&state)
@@ -1702,6 +1710,19 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.hears(n, kind, cx);
+        let focused = state.focus_handle(cx).is_focused(window);
+        if self.follow(&n.id, value, focused, cx) == Follow::Take
+            && state.read(cx).value().as_ref() != value
+        {
+            let v = value.to_string();
+            state.update(cx, |s, cx| s.set_value(v, window, cx));
+        }
+    }
+
+    /// Where a field's value goes, as its tree says now: the handler its logic hears
+    /// it by, or the filter it picks.
+    fn hears(&self, n: &Node, kind: &str, cx: &mut App) {
         let heard = n.on.clone().map(|h| (h, kind.to_string()));
         let (id, filter) = (n.id.clone(), n.filter.clone());
         self.ui.update(cx, |u, _| {
@@ -1714,13 +1735,148 @@ impl Draw {
                 None => u.filters.remove(&id),
             };
         });
-        let focused = state.focus_handle(cx).is_focused(window);
-        if self.follow(&n.id, value, focused, cx) == Follow::Take
-            && state.read(cx).value().as_ref() != value
-        {
-            let v = value.to_string();
-            state.update(cx, |s, cx| s.set_value(v, window, cx));
+    }
+
+    /// A range: the app's own slider, as settings has it, a track with a knob. A press
+    /// on it, and a drag from there anywhere in the window, sets it at its steps, and
+    /// its logic hears it as it hears typing.
+    #[inline(never)]
+    fn range_node(
+        &self,
+        n: &Node,
+        l: Box<Look>,
+        value: &str,
+        range: logic::Range,
+        cx: &mut App,
+    ) -> AnyElement {
+        let p = self.t.p;
+        let s = self.scale;
+        let knob = 14.0 * s;
+        self.hears(n, "range", cx);
+        let sliding = self.ui.read(cx).sliding.as_deref() == Some(n.id.as_str());
+        self.follow(&n.id, value, sliding, cx);
+        let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
+        let at = logic::range_place(now.as_str().unwrap_or_default(), range);
+        let rail = self.ui.read(cx).rails.get(&n.id).cloned().unwrap_or_default();
+        let id = n.id.clone();
+        self.ui.update(cx, |u, _| {
+            u.rails.entry(id).or_insert_with(|| rail.clone());
+        });
+        let (measured, ui, id, held) = (rail.clone(), self.ui.clone(), n.id.clone(), rail.clone());
+        // While its knob is held, the pointer moves it anywhere in the window.
+        let follower = canvas(
+            move |b, _, _| measured.set(b),
+            move |_, _, window, _| {
+                if !sliding {
+                    return;
+                }
+                let (up, moved) = (ui.clone(), ui.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    if e.dragging() {
+                        Draw::slide(&moved, &id, e.position.x, &held, range, knob, cx);
+                    } else {
+                        Draw::stop_sliding(&moved, cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        Draw::stop_sliding(&up, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let bar = |d: Div| d.absolute().top(px(7.0 * s)).h(px(4.0 * s)).rounded(px(2.0 * s));
+        let (ui, id) = (self.ui.clone(), n.id.clone());
+        let d = self
+            .start(&l)
+            // As wide as it's let be: all its column, or the room its row leaves.
+            .when(l.base.w.is_none() && l.base.grow.is_none(), |d| d.w_full())
+            .relative()
+            .h(px(18.0 * s))
+            .cursor_pointer()
+            .child(follower)
+            // The track and its fill run between the knob's middles at either end.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(knob / 2.0))
+                    .right(px(knob / 2.0))
+                    .child(bar(div()).left_0().right_0().bg(p.line_strong))
+                    .child(bar(div()).left_0().w(relative(at)).bg(p.ink)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.0 * s))
+                    .left_0()
+                    .right(px(knob))
+                    .h(px(knob))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(relative(at))
+                            .size(px(knob))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(p.line_strong)
+                            .bg(if p.dark { p.ink } else { p.bg })
+                            .shadow_sm(),
+                    ),
+            )
+            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                ui.update(cx, |u, _| u.sliding = Some(id.clone()));
+                Draw::slide(&ui, &id, e.position.x, &rail, range, knob, cx);
+            });
+        self.done(d, n, l)
+    }
+
+    /// A range's knob, moved to the pointer at `x`: it holds the step there, and its
+    /// logic hears it, paced, or its filter picks it.
+    fn slide(
+        ui: &Entity<Ui>,
+        id: &str,
+        x: Pixels,
+        rail: &std::cell::Cell<Bounds<Pixels>>,
+        range: logic::Range,
+        knob: f32,
+        cx: &mut App,
+    ) {
+        let b = rail.get();
+        let room = (b.size.width.f() - knob).max(1.0);
+        let words = logic::range_at((x.f() - b.origin.x.f() - knob / 2.0) / room, range);
+        let (value, every) = {
+            let u = ui.read(cx);
+            let shown = u.values.get(id).and_then(Value::as_str).or(u.seen.get(id).map(String::as_str));
+            if shown == Some(words.as_str()) {
+                return;
+            }
+            match (u.handlers.contains_key(id), u.filters.contains_key(id)) {
+                (true, _) => (logic::typed("range", &words), logic::EVERY),
+                (false, true) => (Some(Value::String(words.clone())), picks::EVERY),
+                (false, false) => (None, logic::EVERY),
+            }
+        };
+        Self::set_value(ui, id, Value::String(words), cx);
+        if let Some(v) = value {
+            Self::paced(ui, id, v, every, cx);
         }
+    }
+
+    fn stop_sliding(ui: &Entity<Ui>, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if u.sliding.take().is_some() {
+                cx.notify();
+            }
+        });
     }
 
     /// Whether field `id` takes `tree`, its value in the tree now, and what it took.
@@ -1806,9 +1962,14 @@ impl Draw {
                 (None, false) => return,
             }
         };
-        let Some(value) = value else {
-            return;
-        };
+        if let Some(value) = value {
+            Self::paced(&ui, id, value, every, cx);
+        }
+    }
+
+    /// A field's value, sent at most every `every` and the last always, and kept
+    /// against older ones coming back.
+    fn paced(ui: &Entity<Ui>, id: &str, value: Value, every: Duration, cx: &mut App) {
         let now = Instant::now();
         let push = ui.update(cx, |u, _| {
             u.sent.insert(id.to_string(), (logic::plain(&value), now));
@@ -1818,7 +1979,7 @@ impl Draw {
                 .push(value, now)
         });
         match push {
-            Push::Send(v) => Self::deliver(&ui, id, v, cx),
+            Push::Send(v) => Self::deliver(ui, id, v, cx),
             Push::Wait(after) => {
                 let (weak, id) = (ui.downgrade(), id.to_string());
                 cx.spawn(async move |cx| {

@@ -1448,6 +1448,8 @@ pub enum Kind {
         name: String,
         value: String,
         placeholder: String,
+        /// A range's least, most and step: 0, 100 and 1 where it doesn't say.
+        range: (f64, f64, f64),
     },
     Select {
         name: String,
@@ -1596,6 +1598,12 @@ impl Node {
                     _ => String::new(),
                 },
                 placeholder: text(v, "placeholder"),
+                range: {
+                    let f = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+                    let min = f("min").unwrap_or(0.0);
+                    let most = f("max").unwrap_or(100.0).max(min);
+                    (min, most, f("step").filter(|s| *s > 0.0).unwrap_or(1.0))
+                },
             },
             "select" => {
                 let options: &[Value] = match v.get("options") {
@@ -1759,6 +1767,33 @@ mod tests {
         assert_eq!(
             reply_lines(&[("From".into(), json!("Oslo")), ("Bike".into(), json!(true))]),
             "From: Oslo\nBike: yes"
+        );
+    }
+
+    #[test]
+    fn reads_a_ranges_ends_and_step() {
+        let v = View::of(&json!({"tree": {"t": "box", "id": "n0", "c": [
+            {"t": "input", "id": "n1", "kind": "range", "name": "Loan", "value": 3, "min": 1, "max": 10, "step": 0.5},
+            {"t": "input", "id": "n2", "kind": "range", "min": 20, "max": 5, "step": 0},
+            {"t": "input", "id": "n3", "kind": "range"}]}}))
+        .unwrap();
+        let ranges: Vec<_> = v
+            .tree
+            .c
+            .iter()
+            .map(|n| match &n.kind {
+                Kind::Input { value, range, .. } => (value.as_str(), *range),
+                _ => panic!("not a field"),
+            })
+            .collect();
+        // A most under its least is its least, and a step that isn't one is 1.
+        assert_eq!(
+            ranges,
+            [
+                ("3", (1.0, 10.0, 0.5)),
+                ("", (20.0, 20.0, 1.0)),
+                ("", (0.0, 100.0, 1.0))
+            ]
         );
     }
 

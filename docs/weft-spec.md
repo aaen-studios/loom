@@ -115,13 +115,13 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | Element | What it is |
 |---|---|
 | `button` | A button: `variant` is `primary` (filled), `secondary` (the default, outlined), `ghost` or `danger`; `action` and `value` say what it does ([Actions](#actions)); `onClick` in a view with logic; `disabled` |
-| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step` |
+| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1) |
 | `textarea` | Text over several lines: `name`, `value`, `rows` |
 | `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words |
 | `toggle` | A switch: `name`, `on` |
 | `segmented` | A choice of a few, side by side, as the app's settings have: `name`, `value`, `option`s |
 | `form` | Fields sent together: `action` (`reply` or `agent`) and a `button type="submit"`, as [Actions](#actions) says |
-| `label` | A field's label |
+| `label` | A field's label, its words over the field. With something after the field (`Rate <input/> %`) it's one row: its words, at the width the longest words of the labels beside it take so their fields line up; a slider, a field of words or a select taking the room, or a number, a date or a time at its own width; then what's after it |
 | `tabs`, `tab` | Tabs: each `tab`'s `title` is its tab, and only the picked one's children show. Works without logic |
 | `details`, `summary` | A part that opens and closes. Works without logic |
 | `tooltip` | `text` shown under the pointer over its children (on a long press on the iPhone) |
