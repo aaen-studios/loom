@@ -867,7 +867,7 @@ impl Loom {
                     );
                     let this = cx.entity().downgrade();
                     let through = server.clone();
-                    let connect: Rc<dyn Fn(&str, &mut App)> =
+                    let connect: crate::app::AppConnect =
                         Rc::new(move |toolkit: &str, cx: &mut App| {
                             let _ = this.update(cx, |loom, cx| {
                                 let f = loom.model.spool_pane_app(&through, toolkit);

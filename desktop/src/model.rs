@@ -12054,8 +12054,10 @@ impl Model {
             .map(|(server, _)| server.clone())
             .collect();
         for server in servers {
-            self.sign_in_why
-                .insert(server, format!("{why}. Open the sign-in page from here, or copy its link."));
+            self.sign_in_why.insert(
+                server,
+                format!("{why}. Open the sign-in page from here, or copy its link."),
+            );
         }
     }
 

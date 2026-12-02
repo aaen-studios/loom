@@ -116,7 +116,10 @@ impl Leftovers {
         if self.secrets.is_empty() {
             format!("{servers} it replaced")
         } else {
-            format!("{servers} and {} it replaced", count(self.secrets.len(), "key", "keys"))
+            format!(
+                "{servers} and {} it replaced",
+                count(self.secrets.len(), "key", "keys")
+            )
         }
     }
 
@@ -205,22 +208,25 @@ pub(super) fn body_of(v: &Value) -> CardBody {
         more_apps: false,
         own: v["own"] == true,
         rekey: v["rekey"] == true,
-        leftovers: v.get("leftovers").filter(|l| l.is_object()).map(|l| Leftovers {
-            servers: l["servers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(String::from)
-                .collect(),
-            secrets: l["secrets"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(String::from)
-                .collect(),
-        }),
+        leftovers: v
+            .get("leftovers")
+            .filter(|l| l.is_object())
+            .map(|l| Leftovers {
+                servers: l["servers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect(),
+                secrets: l["secrets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect(),
+            }),
         tidying: false,
         page: None,
     }

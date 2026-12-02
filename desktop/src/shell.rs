@@ -635,7 +635,11 @@ pub fn apply_update(dmg: &std::path::Path, background: bool) -> std::io::Result<
 pub fn browse(url: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
     let (verb, target) = (wide("open"), wide(url));
     // SAFETY: COM is set up for this thread only, which is the thread's own; a failure
     // to (it was already) changes nothing the shell needs.

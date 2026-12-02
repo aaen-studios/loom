@@ -1415,7 +1415,10 @@ mod tests {
         let e = m.entry("composio").unwrap().clone();
         assert_eq!(
             (e.runs_words(), e.sign_in_words()),
-            ("Composio's servers".to_string(), "In your browser".to_string())
+            (
+                "Composio's servers".to_string(),
+                "In your browser".to_string()
+            )
         );
         // Sign in with Composio connects at once; its own server asks for an address and a key.
         m.spool_open("composio");
@@ -1445,7 +1448,10 @@ mod tests {
         let (_, apps) = m.pane_apps(&e);
         assert!(apps[0].sending && apps[1].status == "linked");
         m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {"toolkit": "gmail", "status": "linking", "link": "https://connect.composio.dev/link/ln_gmail"}}));
-        assert_eq!(m.to_browse, vec!["https://connect.composio.dev/link/ln_gmail".to_string()]);
+        assert_eq!(
+            m.to_browse,
+            vec!["https://connect.composio.dev/link/ln_gmail".to_string()]
+        );
         m.take(&json!({"t": "apps", "server": "composio", "apps": [{"toolkit": "gmail", "status": "linked"}], "said": ""}));
         let (_, apps) = m.pane_apps(m.entry("composio").unwrap());
         assert!(!apps[0].sending && apps[0].status == "linked" && apps[0].name == "Gmail");

@@ -24456,7 +24456,9 @@ fn mcp_add_card(
                 div()
                     .text_size(px(size::CAPTION))
                     .text_color(p.ink_3)
-                    .child(format!("The key goes to your secrets. {name} never sees it."))
+                    .child(format!(
+                        "The key goes to your secrets. {name} never sees it."
+                    ))
                     .into_any_element(),
             );
         }
@@ -24507,7 +24509,10 @@ fn mcp_add_card(
     let (words, buttons) = match state.as_str() {
         "asking" => (
             quiet(format!("For {name}")),
-            vec![answer("Cancel", "cancel", false), answer("Add", "add", true)],
+            vec![
+                answer("Cancel", "cancel", false),
+                answer("Add", "add", true),
+            ],
         ),
         "adding" => (quiet("Connecting…".to_string()), Vec::new()),
         "sign_in" if said.is_empty() => (
@@ -24600,7 +24605,7 @@ fn spool_connect_card(
         } else {
             apps.len().min(spool_card::APPS_SHOWN)
         };
-        let connect: Rc<dyn Fn(&str, &mut App)> = {
+        let connect: AppConnect = {
             let this = this.clone();
             let (message, card_id) = (message.clone(), card.id.clone());
             Rc::new(move |toolkit: &str, cx: &mut App| {
@@ -24620,7 +24625,11 @@ fn spool_connect_card(
                 .text_color(p.ink_2)
                 .cursor_pointer()
                 .soft_ink(p.ink_2, p.ink)
-                .child(if *more_apps { "Fewer apps" } else { "More apps" })
+                .child(if *more_apps {
+                    "Fewer apps"
+                } else {
+                    "More apps"
+                })
                 .on_click(move |_, _, cx| {
                     let _ = this.update(cx, |loom, cx| loom.spool_more_apps(&card_id, cx));
                 })
@@ -24846,14 +24855,14 @@ fn spool_connect_card(
         Foot::Failed(_) if state != "sign_in" && *rekey => {
             let instead = own.then(|| {
                 let this = this.clone();
-                let (message, card_id, server) =
-                    (message.clone(), card.id.clone(), server.clone());
-                card_button(p, format!("spool-instead-{key}"), "Sign in instead", true)
-                    .on_click(move |_, _, cx| {
+                let (message, card_id, server) = (message.clone(), card.id.clone(), server.clone());
+                card_button(p, format!("spool-instead-{key}"), "Sign in instead", true).on_click(
+                    move |_, _, cx| {
                         let _ = this.update(cx, |loom, cx| {
                             loom.spool_sign_in_instead(&message, &card_id, &server, cx)
                         });
-                    })
+                    },
+                )
             });
             Some(
                 div()
@@ -24922,6 +24931,9 @@ fn spool_connect_card(
     )
 }
 
+/// What an app row's Connect does, given the app's slug.
+pub(crate) type AppConnect = Rc<dyn Fn(&str, &mut App)>;
+
 /// Composio's apps as rows, each with Connect, or Linked (PLAN.md, "Composio's apps"):
 /// on its card and on Spools' pane. `connect` is what a row's Connect does.
 fn app_list(
@@ -24929,7 +24941,7 @@ fn app_list(
     scale: f32,
     key: &str,
     apps: &[model::spool_card::App],
-    connect: Rc<dyn Fn(&str, &mut App)>,
+    connect: AppConnect,
 ) -> Div {
     let mut rows = div()
         .flex()
@@ -24957,7 +24969,11 @@ fn app_list(
             card_button(
                 p,
                 format!("spool-app-{key}-{}", a.toolkit),
-                if a.sending { "Connecting…" } else { "Connect" },
+                if a.sending {
+                    "Connecting…"
+                } else {
+                    "Connect"
+                },
                 a.asked,
             )
             .on_click(go)
