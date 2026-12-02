@@ -110,7 +110,7 @@ export default function View() { return <text>{data.orders.length} orders</text>
 </view>
 "#
 
-const ROWS: str =#"{"table":"orders","rows":[{"day":"2026-12-01","customer":"Fjellro","region":"EU","total":420,"status":"packed"},{"day":"2026-12-01","customer":"Acme","region":"US","total":990,"status":"packed"},{"day":"2026-12-02","customer":"Nord","region":"EU","total":120,"status":"new"}]}"#
+const ROWS: str = #"{"table":"orders","rows":[{"day":"2026-12-01","customer":"Fjellro","region":"EU","total":420,"status":"packed"},{"day":"2026-12-01","customer":"Acme","region":"US","total":990,"status":"packed"},{"day":"2026-12-02","customer":"Nord","region":"EU","total":120,"status":"new"}]}"#
 
 fn run(i: Instance) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
