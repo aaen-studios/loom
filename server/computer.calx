@@ -58,6 +58,8 @@ pub const STOP_PAUSED_MS: i64 = 900000
 // How many of a person's computers may be awake at once, running or paused.
 pub const OWNER_AWAKE: usize = 4
 pub const MEMBER_AWAKE: usize = 2
+// The most the owner can let anyone have awake.
+pub const MOST_AWAKE: i64 = 8
 
 // How long a computer may take to show its desktop after it starts.
 const READY_MS: i64 = 60000
