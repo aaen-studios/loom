@@ -46,7 +46,7 @@ final class Session {
     /// The core's config (core/README.md, "Config"): its cache in the app's own folder, and
     /// the phone's time zone, which the core gives the instance in `hello`.
     private static func config() -> JSON {
-        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier)]
+        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "weft": JSON(Weft.version)]
         if let server = ProcessInfo.processInfo.environment["LOOM_SERVER"] {
             config["server"] = JSON(server)
         }
@@ -363,15 +363,16 @@ final class Session {
         case .granted:
             then()
         case .undetermined:
-            AVAudioApplication.requestRecordPermission { [weak self] ok in
-                Task { @MainActor in
-                    guard let self else { return }
-                    if ok {
-                        then()
-                    } else {
-                        self.micWanted = false
-                        self.model.notice = "loom can't hear the mic. Turn it on in Settings › Apps › loom."
-                    }
+            // The system answers on its own thread, so this waits for it here rather than
+            // handing it a block of the main actor's, which Swift 6 traps on there.
+            Task { [weak self] in
+                let ok = await AVAudioApplication.requestRecordPermission()
+                guard let self else { return }
+                if ok {
+                    then()
+                } else {
+                    self.micWanted = false
+                    self.model.notice = "loom can't hear the mic. Turn it on in Settings › Apps › loom."
                 }
             }
         default:

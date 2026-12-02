@@ -1,0 +1,1259 @@
+import SwiftUI
+import UIKit
+
+// A view drawn natively, in SwiftUI: each node of its tree as the view it is, its style as
+// SwiftUI's, its boxes laid out by `WeftBoxLayout`, its drawings and charts painted
+// (`WeftPaint.swift`). What a person does in it, a press, a form sent, a field its logic
+// hears, goes to the chat as a `WAct`; which tab shows, what's open and what's typed stay
+// in the view's own `WeftUi`, as desktop/src/weft/draw.rs has it.
+
+/// One view in the chat.
+struct WeftBlock: View {
+    var view: WeftView
+    /// The agent's colour, `accent`.
+    var tint: Color
+    /// The pictures it shows, by SHA-256, as the app keeps them.
+    var files: [String: String] = [:]
+    /// What the person filtered and sorted in it here, which the drawn tree is for.
+    var picked: WeftPicked?
+    var act: (WAct) -> Void
+
+    @State private var ui = WeftUi()
+    @State private var width: Double = 0
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        // A view whose logic stopped keeps its last tree, and its handlers do nothing.
+        let stopped = view.stopped != nil
+        let act = self.act
+        ui.act = { a in
+            if stopped && a.action == "event" { return }
+            act(a)
+        }
+        let ctx = WCtx(theme: WTheme(dark: scheme == .dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
+        var root = WItem(ctx.style(view.tree))
+        if case .px(let w) = view.width, root.w == nil { root.maxw = .px(w) }
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
+            WeftFitLayout(fit: view.width != .fill) {
+                WNodeView(node: view.tree, ctx: ctx)
+                    .layoutValue(key: WItemKey.self, value: root)
+            }
+            .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
+            if let why = view.stopped {
+                Text(stoppedWords(why)).font(Fonts.caption).foregroundStyle(P.ink3)
+            }
+        }
+        .foregroundStyle(P.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(view.title)
+    }
+}
+
+/// The view's root in the width it's given: all of it for a view that fills, or as wide
+/// as what's in it, up to that, for one that fits or has a width of its own.
+struct WeftFitLayout: Layout {
+    var fit: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let root = subviews.first else { return .zero }
+        let item = root[WItemKey.self]
+        guard let given = proposal.width, given.isFinite else { return root.sizeThatFits(proposal) }
+        var w = Double(given)
+        if fit { w = min(w, Double(root.sizeThatFits(ProposedViewSize(width: nil, height: nil)).width)) }
+        w = WeftFlow.clamp(w, item.minw?.resolve(Double(given)), item.maxw?.resolve(Double(given)))
+        let h = item.h?.resolve(nil) ?? Double(root.sizeThatFits(ProposedViewSize(width: w, height: nil)).height)
+        return CGSize(width: w, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// What a node's words take from the boxes around it, as CSS inherits it.
+struct WText {
+    var fg: Color
+    var size: Double = 14
+    var weight: Double = 400
+    var mono = false
+    var italic = false
+    var lh: Double?
+    var lhpx: Double?
+    var track: Double?
+    var talign: String?
+    var textCase: String?
+    var deco: String?
+    var tabular = false
+    var ws: String?
+
+    func with(_ s: WStyle, _ theme: WTheme) -> WText {
+        var t = self
+        if let c = s.fg { t.fg = theme.color(c, fg) }
+        if let v = s.size { t.size = v }
+        if let v = s.weight { t.weight = v }
+        if let v = s.mono { t.mono = v }
+        if let v = s.italic { t.italic = v }
+        if let v = s.lh { t.lh = v; t.lhpx = nil }
+        if let v = s.lhpx { t.lhpx = v; t.lh = nil }
+        if let v = s.track { t.track = v }
+        if let v = s.talign { t.talign = v }
+        if let v = s.textCase { t.textCase = v }
+        if let v = s.deco { t.deco = v }
+        if let v = s.tabular { t.tabular = v }
+        if let v = s.ws { t.ws = v }
+        return t
+    }
+
+    var alignment: TextAlignment {
+        switch talign {
+        case "center": return .center
+        case "right": return .trailing
+        default: return .leading
+        }
+    }
+
+    var horizontal: HorizontalAlignment {
+        switch talign {
+        case "center": return .center
+        case "right": return .trailing
+        default: return .leading
+        }
+    }
+
+    /// The space CSS's line height puts between lines, over the type's own.
+    var leading: Double {
+        let natural = Double(weftUIFont(size, weight, mono: mono).lineHeight)
+        let want = lhpx ?? lh.map { $0 * size } ?? natural
+        return max(want - natural, 0)
+    }
+}
+
+/// What drawing a node needs from the view and the boxes around it.
+@MainActor
+struct WCtx {
+    var theme: WTheme
+    /// The view's width, for `sm`, `md` and `lg`.
+    var width: Double
+    var text: WText
+    /// Whether the box it's in lays it out in a column, where a press asking first takes
+    /// the node's place.
+    var column = true
+    var form: WForm?
+    var ui: WeftUi
+    var keyframes: [String: [WKey]]
+    var files: [String: String]
+    var picked: WeftPicked?
+    var still: Bool
+
+    /// A node's style as it holds now: its own, with what loom draws a kind with where it
+    /// says nothing, and the variants that hold (the theme's, the view's width, and
+    /// `pressed`, `checked` and `open` as the node is).
+    func style(_ n: WNode, pressed: Bool = false, checked: Bool = false, open: Bool = false) -> WStyle {
+        var s = Self.kindStyle(n).with(n.s)
+        for v in n.v {
+            var holds = true
+            for part in v.name.split(separator: "+") {
+                switch part {
+                case "dark": holds = holds && theme.dark
+                case "light": holds = holds && !theme.dark
+                case "sm": holds = holds && width >= 420
+                case "md": holds = holds && width >= 600
+                case "lg": holds = holds && width >= 800
+                case "pressed": holds = holds && pressed
+                case "checked": holds = holds && checked
+                case "open": holds = holds && open
+                default: holds = false
+                }
+            }
+            if holds { s = s.with(v.s) }
+        }
+        return s
+    }
+
+    /// What loom draws each kind with where its style says nothing, as the desktop and
+    /// the web renderer do.
+    static func kindStyle(_ n: WNode) -> WStyle {
+        var s = WStyle()
+        switch n.kind {
+        case .code:
+            s.bg = .color(.token("raised", 1))
+            s.p = [12, 12, 12, 12]
+            s.r = [8, 8, 8, 8]
+        case .input(let i):
+            if n.s == WStyle() && !["checkbox", "range", "color"].contains(i.kind) {
+                s.h = i.kind == "area" ? nil : .px(34)
+                s.p = i.kind == "area" ? [8, 12, 8, 12] : [0, 12, 0, 12]
+                s.bw = [1, 1, 1, 1]
+                s.bc = .token("line-strong", 1)
+                s.r = [8, 8, 8, 8]
+                s.bg = .color(.token("bg", 1))
+                s.size = 13
+            }
+        case .progress:
+            s.h = .px(6)
+            s.w = .full
+            s.r = [9999, 9999, 9999, 9999]
+            s.bg = .color(.token("raised-2", 1))
+            s.overflow = "hidden"
+        case .ring(_, let size, _, _):
+            s.w = .px(size)
+            s.h = .px(size)
+            s.shrink = 0
+        case .draw(let d):
+            if d.icon {
+                s.shrink = 0
+            } else {
+                s.w = .full
+                if n.s.h == nil && n.s.aspect == nil { s.aspect = max(d.vb[2], 0.001) / max(d.vb[3], 0.001) }
+                // Its rounded corners clip it, as the web renderer's do.
+                if n.s.r != nil { s.overflow = "hidden" }
+            }
+        case .chart(let ch):
+            s.w = .full
+            s.h = .px(ch.kind == "sparkline" && n.s.h == nil ? 32 : 200)
+        case .select(let sel) where sel.segmented || sel.options.count <= 1:
+            s.w = .full
+        case .web:
+            s.w = .full
+            s.h = .px(320)
+            s.r = [10, 10, 10, 10]
+            s.bg = .color(.token("raised-2", 1))
+        case .img(let i):
+            s.overflow = "hidden"
+            if i.file.isEmpty {
+                if n.s.w == nil { s.w = .full }
+                if n.s.h == nil { s.h = .px(120) }
+                s.bg = .color(.token("raised-2", 1))
+            } else if let iw = i.iw, let ih = i.ih, iw > 0, ih > 0, n.s.w == nil && n.s.h == nil {
+                s.w = .px(iw)
+                s.maxw = .full
+                s.aspect = iw / ih
+            }
+        default: break
+        }
+        return s
+    }
+
+    /// What the nodes inside one styled `s` take from it.
+    func inner(_ n: WNode, _ s: WStyle) -> WCtx {
+        var c = self
+        c.text = text.with(s, theme)
+        let grid = s.display == "grid"
+        let row = s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil)
+        c.column = !(grid || row)
+        if case .box(_, _, let form?) = n.kind { c.form = form }
+        return c
+    }
+
+    /// The item a node is in the box it's in.
+    func item(_ n: WNode) -> WItem {
+        if column, let a = ui.asking, a.id == n.id { return WItem() }
+        var it = WItem(style(n))
+        if case .draw(let d) = n.kind, d.icon {
+            let side = d.size ?? text.size * 1.15
+            if it.w == nil { it.w = .px(side) }
+            if it.h == nil { it.h = .px(side) }
+        }
+        return it
+    }
+
+    /// What a press of `n` does: one of the view's actions, asked first where it says; a
+    /// handler; or its form sent.
+    func press(_ n: WNode, _ p: WPress) {
+        switch p {
+        case .action(let a, let v, let confirm):
+            if let confirm {
+                withAnimation(.easeOut(duration: 0.12)) { ui.asking = (n.id, confirm) }
+            } else {
+                ui.act(WAct(action: a, value: v))
+            }
+        case .handler(let h):
+            ui.act(.event(n.id, h, .null))
+        case .submit:
+            guard let form else { return }
+            let values = form.fields.map { ($0.name, ui.values[$0.node] ?? $0.start) }
+            switch form.press {
+            case .action(let a, _, _) where a == "reply":
+                ui.act(WAct(action: a, value: .string(replyLines(values))))
+            case .action(let a, _, _):
+                ui.act(WAct(action: a, value: .object(Dictionary(values, uniquingKeysWith: { _, b in b }))))
+            case .handler(let h):
+                ui.act(.event(form.node, h, .object(Dictionary(values, uniquingKeysWith: { _, b in b }))))
+            case .submit:
+                break
+            }
+        }
+    }
+}
+
+// MARK: Nodes
+
+/// A node as the view it is.
+struct WNodeView: View {
+    let node: WNode
+    let ctx: WCtx
+
+    var body: some View {
+        if ctx.column, let a = ctx.ui.asking, a.id == node.id {
+            WAsking(node: node, words: a.words, ctx: ctx)
+        } else if let press = node.press {
+            Button { ctx.press(node, press) } label: { Color.clear }
+                .buttonStyle(WPressStyle(node: node, ctx: ctx))
+                .accessibilityLabel(node.label ?? node.words)
+        } else {
+            WFace(node: node, ctx: ctx, pressed: false)
+        }
+    }
+}
+
+/// A pressable node, drawn with its `pressed` style while it's held.
+struct WPressStyle: ButtonStyle {
+    let node: WNode
+    let ctx: WCtx
+
+    func makeBody(configuration: Configuration) -> some View {
+        WFace(node: node, ctx: ctx, pressed: configuration.isPressed)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A press asking first, in place of its node or of the row it's in: its words, then
+/// Cancel and the action, named as the node pressed is (LOO-520, option C).
+struct WAsking: View {
+    let node: WNode
+    let words: String
+    let ctx: WCtx
+
+    var body: some View {
+        let label = node.words.isEmpty ? "Yes" : node.words
+        HStack(spacing: Tokens.Space.s) {
+            Text(words)
+                .font(weftFont(13))
+                .foregroundStyle(P.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Cancel") {
+                withAnimation(.easeOut(duration: 0.12)) { ctx.ui.asking = nil }
+            }
+            .buttonStyle(CardButtonStyle())
+            Button(label) {
+                ctx.ui.asking = nil
+                if case .action(let a, let v, _)? = node.press { ctx.ui.act(WAct(action: a, value: v)) }
+            }
+            .buttonStyle(CardButtonStyle(primary: true))
+        }
+    }
+}
+
+/// A node drawn as it looks now: its content in its chrome, moved as its animation and
+/// entrance say.
+struct WFace: View {
+    let node: WNode
+    let ctx: WCtx
+    let pressed: Bool
+
+    var body: some View {
+        let s = ctx.style(node, pressed: pressed, checked: checked, open: open)
+        let keys = s.anim.flatMap { ctx.keyframes[$0.name] ?? WKey.own($0.name) } ?? []
+        Group {
+            if let a = s.anim, !ctx.still, !keys.isEmpty {
+                let start = ctx.ui.firstSeen("\(node.id)/\(a.name)", entrance: false)
+                TimelineView(.animation(paused: !a.going(Date.now.timeIntervalSince(start) * 1000))) { tl in
+                    let ms = tl.date.timeIntervalSince(start) * 1000
+                    face(a.phase(ms).map { keyed(s, keys, $0, a.ease) } ?? s)
+                }
+            } else {
+                face(s)
+            }
+        }
+        .modifier(WEnterEffect(enter: ctx.still ? nil : s.enter, played: ctx.ui.entered[node.id] != nil) {
+            _ = ctx.ui.firstSeen(node.id, entrance: true)
+        })
+        .animation(s.tr.map { .timingCurve($0.ease.x1, $0.ease.y1, $0.ease.x2, $0.ease.y2, duration: $0.ms / 1000).delay($0.delay / 1000) }, value: pressed)
+    }
+
+    private var checked: Bool {
+        if case .toggle(_, let v, _) = node.kind { return ctx.ui.values[node.id]?.bool ?? v }
+        return false
+    }
+
+    private var open: Bool {
+        if case .details(let o, _) = node.kind { return ctx.ui.open[node.id] ?? o }
+        return false
+    }
+
+    private func face(_ s: WStyle) -> some View {
+        let inner = ctx.inner(node, s)
+        let leaf: Bool
+        if case .box = node.kind { leaf = false } else { leaf = true }
+        return WContent(node: node, s: s, ctx: inner)
+            .modifier(WChrome(s: s, theme: ctx.theme, fg: inner.text.fg, padded: leaf, id: node.id, tip: node.tip, ui: ctx.ui))
+    }
+
+    /// A node's style at `p` through an animation's keyframes, eased by `e`.
+    private func keyed(_ base: WStyle, _ keys: [WKey], _ p: Double, _ e: WEase) -> WStyle {
+        var s = base
+        if let o = keyTrack(keys, { $0.opacity }, own: s.opacity ?? 1, p, e, lerp) { s.opacity = o }
+        let own = s.tf ?? WTf()
+        var tf = own
+        var moved = false
+        if let v = keyTrack(keys, { $0.tx }, own: own.tx, p, e, lerpPair) { tf.tx = v; moved = true }
+        if let v = keyTrack(keys, { $0.ty }, own: own.ty, p, e, lerpPair) { tf.ty = v; moved = true }
+        if let v = keyTrack(keys, { $0.scale }, own: own.scale, p, e, lerpPair) { tf.scale = v; moved = true }
+        if let v = keyTrack(keys, { $0.skew }, own: own.skew, p, e, lerpPair) { tf.skew = v; moved = true }
+        if let v = keyTrack(keys, { $0.rotate }, own: own.rotate, p, e, lerp) { tf.rotate = v; moved = true }
+        if moved { s.tf = tf }
+        let ink = { (c: WColor?) -> [Double]? in c.map { rgba(ctx.theme.color($0, ctx.text.fg), dark: ctx.theme.dark) } }
+        let ownBg: [Double]? = { if case .color(let c)? = s.bg { return ink(c) } else { return [0, 0, 0, 0] } }()
+        if let c = keyTrack(keys, { ink($0.bg) }, own: ownBg, p, e, mixRGBA) { s.bg = .color(.rgba(packed(c))) }
+        if let c = keyTrack(keys, { ink($0.fg) }, own: ink(s.fg) ?? rgba(ctx.text.fg, dark: ctx.theme.dark), p, e, mixRGBA) { s.fg = .rgba(packed(c)) }
+        if let c = keyTrack(keys, { ink($0.bc) }, own: ink(s.bc) ?? [0, 0, 0, 0], p, e, mixRGBA) { s.bc = .rgba(packed(c)) }
+        return s
+    }
+}
+
+/// A colour's channels in sRGB, from 0 to 1, in the light or the dark.
+private func rgba(_ c: Color, dark: Bool) -> [Double] {
+    let ui = UIColor(c).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+    var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+    ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+    return [r, g, b, a].map(Double.init)
+}
+
+/// `a` `k` of the way to `b`, as CSS mixes colours: by how opaque each is, so a fade from
+/// nothing doesn't pass through black.
+private func mixRGBA(_ a: [Double], _ b: [Double], _ k: Double) -> [Double] {
+    let alpha = a[3] + (b[3] - a[3]) * k
+    if alpha <= 0 { return [0, 0, 0, 0] }
+    let ch = { (i: Int) in (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * k) / alpha }
+    return [ch(0), ch(1), ch(2), alpha]
+}
+
+private func packed(_ c: [Double]) -> UInt32 {
+    let byte = { (v: Double) in UInt32((min(max(v, 0), 1) * 255).rounded()) }
+    return byte(c[0]) << 24 | byte(c[1]) << 16 | byte(c[2]) << 8 | byte(c[3])
+}
+
+/// A node played in once when it first shows, from its entrance's look to its own.
+struct WEnterEffect: ViewModifier {
+    var enter: WEnter?
+    var played: Bool
+    var seen: () -> Void
+    @State private var shown: Bool?
+
+    func body(content: Content) -> some View {
+        if let e = enter {
+            let on = shown ?? played
+            content
+                .opacity(on ? 1 : e.fade)
+                .offset(x: on ? 0 : e.x, y: on ? 0 : e.y)
+                .scaleEffect(on ? 1 : e.scale)
+                .onAppear {
+                    guard !on else { return }
+                    seen()
+                    shown = false
+                    withAnimation(.timingCurve(e.ease.x1, e.ease.y1, e.ease.x2, e.ease.y2, duration: e.ms / 1000)) { shown = true }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// A node's chrome: its padding (a box has its own inside its layout), clip, paint,
+/// border, shadows, ring, opacity, filters and transform, and its words shown on a long
+/// press.
+struct WChrome: ViewModifier {
+    var s: WStyle
+    var theme: WTheme
+    var fg: Color
+    var padded: Bool
+    var id: String
+    var tip: String?
+    var ui: WeftUi
+
+    func body(content: Content) -> some View {
+        let shape = WShape(r: s.r ?? [0, 0, 0, 0])
+        let p = padded ? s.p ?? [0, 0, 0, 0] : [0, 0, 0, 0]
+        let b = padded ? s.bw ?? [0, 0, 0, 0] : [0, 0, 0, 0]
+        let clips = s.overflow == "hidden"
+        let painted = s.bg != nil || s.bw != nil || s.shadow != nil
+        content
+            .padding(EdgeInsets(top: p[0] + b[0], leading: p[3] + b[3], bottom: p[2] + b[2], trailing: p[1] + b[1]))
+            .clipShape(clips ? AnyShape(shape) : AnyShape(Rectangle().inset(by: -100_000)))
+            .background {
+                if painted { WBackdrop(s: s, theme: theme, fg: fg) }
+            }
+            .background {
+                if (s.bblur ?? 0) > 0 { shape.fill(.ultraThinMaterial) }
+            }
+            .overlay {
+                if let r = s.ring {
+                    shape.inset(by: -CGFloat(r.offset + r.w / 2)).stroke(theme.color(r.color, fg), lineWidth: r.w)
+                }
+            }
+            .opacity(s.opacity ?? 1)
+            .blur(radius: s.blur ?? 0)
+            .grayscale(s.filter?.grayscale ?? 0)
+            .brightness((s.filter?.brightness ?? 1) - 1)
+            .modifier(WInvert(on: (s.filter?.invert ?? 0) >= 0.5))
+            .modifier(WTransformEffect(tf: s.tf ?? WTf()))
+            .modifier(WTipModifier(id: id, tip: tip, ui: ui))
+    }
+}
+
+struct WInvert: ViewModifier {
+    var on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.colorInvert() } else { content }
+    }
+}
+
+/// A node's transform, as CSS draws it: moved, turned, scaled and skewed about its
+/// origin, laid out where it was.
+struct WTransformEffect: GeometryEffect {
+    var tf: WTf
+
+    var animatableData: EmptyAnimatableData {
+        get { EmptyAnimatableData() }
+        set {}
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        if tf.isIdentity { return ProjectionTransform() }
+        let (dx, dy) = tf.offset(size.width, size.height)
+        var t = CGAffineTransform.identity
+        if let m = tf.matrix(size.width, size.height) {
+            t = CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
+        }
+        return ProjectionTransform(t.concatenating(CGAffineTransform(translationX: dx, y: dy)))
+    }
+}
+
+/// A node's `tip`, shown over it after a long press, as the phone has no pointer to hover
+/// with.
+struct WTipModifier: ViewModifier {
+    var id: String
+    var tip: String?
+    var ui: WeftUi
+
+    func body(content: Content) -> some View {
+        if let tip, !tip.isEmpty {
+            content
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in ui.tip = id })
+                .popover(isPresented: Binding(get: { ui.tip == id }, set: { if !$0, ui.tip == id { ui.tip = nil } })) {
+                    Text(tip)
+                        .font(weftFont(12))
+                        .foregroundStyle(P.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .presentationCompactAdaptation(.popover)
+                }
+                .accessibilityHint(tip)
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: Content
+
+/// What's inside a node's chrome, by its kind.
+struct WContent: View {
+    let node: WNode
+    let s: WStyle
+    let ctx: WCtx
+
+    var body: some View {
+        switch node.kind {
+        case .box:
+            WBoxView(node: node, s: s, ctx: ctx)
+        case .text(let runs, let heading):
+            WWords(runs: runs, s: s, t: ctx.text, theme: ctx.theme)
+                .accessibilityAddTraits(heading > 0 ? .isHeader : [])
+        case .img(let i):
+            WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
+        case .draw(let d):
+            WeftLeafLayout(least: 0, flexible: true) {
+                if d.icon, let symbol = weftSymbol(d.name) {
+                    // The system's symbol for it, as the iPhone draws its icons.
+                    Image(systemName: symbol)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.medium)
+                        .foregroundStyle(ctx.text.fg)
+                        .padding(1.5)
+                } else {
+                    WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files)
+                }
+            }
+            .accessibilityHidden(d.icon && node.label == nil)
+        case .chart(let ch):
+            WChartView(id: node.id, ch: ch, theme: ctx.theme, ui: ctx.ui)
+        case .table(let cols, let rows, let sticky):
+            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, s: s, ctx: ctx)
+        case .input(let i):
+            WInputView(node: node, input: i, ctx: ctx)
+        case .select(let sel):
+            WSelectView(node: node, sel: sel, ctx: ctx)
+        case .toggle(_, let value, let runs):
+            WToggleView(node: node, value: value, runs: runs, ctx: ctx)
+        case .tabs(let titles, let picked):
+            WTabsView(node: node, titles: titles, picked: picked, ctx: ctx)
+        case .details(let open, let summary):
+            WDetailsView(node: node, open: open, summary: summary, ctx: ctx)
+        case .progress(let v, let c):
+            WeftLeafLayout(least: 0, flexible: true) {
+                GeometryReader { g in
+                    Capsule().fill(c.map { ctx.theme.color($0, ctx.text.fg) } ?? ctx.theme.tint)
+                        .frame(width: g.size.width * v)
+                }
+            }
+        case .ring(let v, _, let width, let c):
+            WeftLeafLayout(least: 0, flexible: true) {
+                ZStack {
+                    WRingDrawing(value: v, width: width, color: c.map { ctx.theme.color($0, ctx.text.fg) } ?? ctx.theme.tint)
+                    WeftBoxLayout(box: { var b = WBox(); b.align = "center"; b.justify = "center"; return b }()) {
+                        ForEach(node.c) { k in
+                            WNodeView(node: k, ctx: ctx).layoutValue(key: WItemKey.self, value: ctx.item(k))
+                        }
+                    }
+                }
+            }
+        case .md(let text):
+            WeftLeafLayout(least: 0) {
+                MarkdownView(text: text, font: weftFont(ctx.text.size, ctx.text.weight), ink: ctx.text.fg)
+            }
+        case .code(let text, _):
+            WeftLeafLayout(least: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(text).font(weftFont(12.5, mono: true)).foregroundStyle(ctx.text.fg).fixedSize()
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            }
+        case .web, .other:
+            WBoxView(node: node, s: s, ctx: ctx)
+        }
+    }
+}
+
+/// A box: what's in it, laid out as its style says, scrolling where it does.
+struct WBoxView: View {
+    let node: WNode
+    let s: WStyle
+    let ctx: WCtx
+
+    var body: some View {
+        let shown = node.c.filter { $0.s.display != "none" }
+        // A press asking first in this row: the row is the question, Cancel and the
+        // action, until it's answered.
+        let asking = ctx.column ? nil : shown.first { k in ctx.ui.asking?.id == k.id }
+        let layout = WeftBoxLayout(box: WBox(s)) {
+            if let k = asking {
+                WAsking(node: k, words: ctx.ui.asking?.words ?? "", ctx: ctx)
+                    .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.w = .full; return it }())
+            } else {
+                ForEach(shown) { k in
+                    WNodeView(node: k, ctx: ctx)
+                        .zIndex(k.s.z ?? 0)
+                        .layoutValue(key: WItemKey.self, value: ctx.item(k))
+                }
+            }
+        }
+        if let o = s.overflow, o.hasPrefix("scroll") {
+            let axes: Axis.Set = o == "scroll-x" ? .horizontal : o == "scroll-y" ? .vertical : [.horizontal, .vertical]
+            WeftScrollLayout {
+                layout.hidden().accessibilityHidden(true)
+                ScrollView(axes, showsIndicators: false) { layout }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+        } else {
+            layout
+        }
+    }
+}
+
+/// A text node's runs, as one paragraph, its links opening.
+struct WWords: View {
+    let runs: [WRun]
+    let s: WStyle
+    let t: WText
+    let theme: WTheme
+
+    var body: some View {
+        let nowrap = t.ws == "nowrap" || t.ws == "pre"
+        let lead = t.leading
+        // A text node laid out as a flex box (a button) puts its words where its box says.
+        let flex = s.display == "flex"
+        let column = s.dir == "col" || s.dir == "col-rev"
+        let across = flex ? (column ? s.align : s.justify) : nil
+        let down = flex ? (column ? s.justify : s.align) : nil
+        let align: HorizontalAlignment = across == "center" ? .center : across == "end" ? .trailing : t.horizontal
+        WeftLeafLayout(least: nowrap ? nil : least, align: align, middle: down == "center") {
+            Text(attributed)
+                .foregroundStyle(t.fg)
+                .multilineTextAlignment(t.alignment)
+                .lineSpacing(lead)
+                .padding(.vertical, lead / 2)
+                .lineLimit(s.clamp ?? (t.ws == "nowrap" ? 1 : nil))
+                .truncationMode(.tail)
+                .fixedSize(horizontal: nowrap && s.clamp == nil, vertical: false)
+        }
+    }
+
+    private func cased(_ text: String) -> String {
+        switch t.textCase {
+        case "upper": return text.uppercased()
+        case "lower": return text.lowercased()
+        case "cap": return text.split(separator: " ", omittingEmptySubsequences: false).map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        default: return text
+        }
+    }
+
+    private var attributed: AttributedString {
+        var out = AttributedString()
+        for r in runs {
+            var a = AttributedString(cased(r.text))
+            let size = r.size ?? t.size
+            let small = r.sub || r.sup
+            let (shown, weight, mono) = (small ? size * 0.75 : size, r.bold ?? t.weight, r.code || r.mono || t.mono)
+            var font = r.italic || t.italic ? weftItalic(shown, weight, mono: mono) : weftFont(shown, weight, mono: mono)
+            if t.tabular { font = font.monospacedDigit() }
+            a.font = font
+            if let fg = r.fg {
+                a.foregroundColor = theme.color(fg, t.fg)
+            } else if r.href != nil {
+                a.foregroundColor = theme.tint
+            }
+            if let bg = r.bg {
+                a.backgroundColor = theme.color(bg, t.fg)
+            } else if r.code {
+                a.backgroundColor = P.raised2
+            } else if r.mark {
+                a.backgroundColor = P.warn.opacity(0.35)
+            }
+            if r.underline || r.href != nil || t.deco == "underline" { a.underlineStyle = .single }
+            if r.strike || t.deco == "strike" { a.strikethroughStyle = .single }
+            if r.sup { a.baselineOffset = size * 0.35 }
+            if r.sub { a.baselineOffset = -size * 0.15 }
+            if let tr = t.track { a.tracking = tr * size }
+            if let h = r.href { a.link = h }
+            out += a
+        }
+        return out
+    }
+
+    /// Its min-content width: its widest word, which SwiftUI's text would break to fit.
+    private var least: Double {
+        var most = 0.0
+        for r in runs {
+            let size = r.size ?? t.size
+            for w in cased(r.text).split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }) {
+                var width = weftWidth(String(w), size, r.bold ?? t.weight, mono: r.code || r.mono || t.mono)
+                if let tr = t.track { width += tr * size * Double(w.count) }
+                most = max(most, width)
+            }
+        }
+        return most.rounded(.up) + 1
+    }
+}
+
+/// A picture: the person's file, or a quiet box with its words while it isn't here.
+struct WPicture: View {
+    let img: WImg
+    let path: String?
+    let t: WText
+
+    var body: some View {
+        if let path, let ui = UIImage(contentsOfFile: path) {
+            WeftLeafLayout(least: 0, flexible: true) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .aspectRatio(contentMode: img.fit == "contain" ? .fit : .fill)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+            }
+            .accessibilityLabel(img.alt)
+        } else {
+            WeftLeafLayout(least: 0, flexible: true) {
+                Text(img.alt)
+                    .font(weftFont(12))
+                    .foregroundStyle(P.ink3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+// MARK: Charts
+
+/// A chart: its legend, and its plot, whose tip shows where it's touched.
+struct WChartView: View {
+    let id: String
+    let ch: WChart
+    let theme: WTheme
+    let ui: WeftUi
+
+    var body: some View {
+        WeftLeafLayout(least: 0, flexible: true) {
+            switch ch.legend {
+            case "right" where !ch.legendItems.isEmpty:
+                HStack(spacing: 16) {
+                    plot.aspectRatio(ch.round ? 1 : nil, contentMode: .fit).layoutPriority(1)
+                    legend(vertical: true)
+                    Spacer(minLength: 0)
+                }
+            case "bottom" where !ch.legendItems.isEmpty:
+                VStack(alignment: .leading, spacing: 8) {
+                    plot
+                    legend(vertical: false).fixedSize(horizontal: false, vertical: true)
+                }
+            case "top" where !ch.legendItems.isEmpty:
+                VStack(alignment: .leading, spacing: 8) {
+                    legend(vertical: false).fixedSize(horizontal: false, vertical: true)
+                    plot
+                }
+            default:
+                plot
+            }
+        }
+    }
+
+    private var plot: some View {
+        let hover = ui.tips[id]
+        return WChartPlot(ch: ch, theme: theme, hover: hover)
+            .frame(minWidth: 40, maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
+            .overlay {
+                GeometryReader { g in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { p in
+                            let (fx, fy) = WPlot.fractions(ch, p, g.size)
+                            let k = WPlot.tip(ch, fx, fy)
+                            ui.tips[id] = k == hover ? nil : k
+                        }
+                        .gesture(LongPressGesture(minimumDuration: 0.25).sequenced(before: DragGesture(minimumDistance: 0)).onChanged { v in
+                            if case .second(true, let drag?) = v {
+                                let (fx, fy) = WPlot.fractions(ch, drag.location, g.size)
+                                if let k = WPlot.tip(ch, fx, fy) { ui.tips[id] = k }
+                            }
+                        })
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel(ch.tips.map { ([$0.title] + $0.values).joined(separator: ", ") }.joined(separator: "; "))
+    }
+
+    private func legend(vertical: Bool) -> some View {
+        var b = WBox()
+        b.row = !vertical
+        b.wrap = !vertical
+        b.gap = vertical ? [6, 6] : [6, 14]
+        b.justify = vertical ? "center" : nil
+        return WeftBoxLayout(box: b) {
+            ForEach(Array(ch.legendItems.enumerated()), id: \.offset) { _, l in
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).fill(theme.color(l.color, P.ink)).frame(width: 8, height: 8)
+                    Text(l.name).font(weftFont(12)).foregroundStyle(P.ink2).fixedSize()
+                }
+                .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.shrink = 0; it.alignSelf = "start"; return it }())
+            }
+        }
+    }
+}
+
+// MARK: Tables
+
+/// A table: its cells on a grid of even columns, `minmax(0, 1fr)` each, as the web
+/// renderer has it, a word wider than its column broken to fit. A head cell that sorts
+/// shows a chevron while it does.
+struct WTableView: View {
+    let node: WNode
+    let cols: Int
+    let rows: [WRow]
+    let sticky: Bool
+    let s: WStyle
+    let ctx: WCtx
+    var body: some View {
+        var b = WBox()
+        b.mode = .grid
+        b.cols = Array(repeating: .minmax(0, .fr(1)), count: cols)
+        b.gap = s.gap ?? [0, 0]
+        let grid = WeftBoxLayout(box: b) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                ForEach(Array(row.cells.enumerated()), id: \.offset) { c, cell in
+                    cellView(cell, key: "\(node.id)-r\(r)c\(c)")
+                        .zIndex(cell.head && sticky ? 1 : 0)
+                        .layoutValue(key: WItemKey.self, value: {
+                            var it = WItem(cell.s)
+                            it.col = [0, cell.span]
+                            it.row = [0, cell.rowspan]
+                            it.clips = true
+                            return it
+                        }())
+                }
+            }
+        }
+        return grid
+    }
+
+    private func cellStyle(_ cell: WCell) -> WStyle {
+        var cs = cell.s
+        if cs.display == nil { cs.display = "flex"; cs.dir = "col" }
+        if let a = cell.align, cs.talign == nil { cs.talign = a }
+        return cs
+    }
+
+    @ViewBuilder
+    private func cellView(_ cell: WCell, key: String) -> some View {
+        let cs = cellStyle(cell)
+        let n = WNode(id: key, kind: .box(heading: 0, role: "", form: nil), s: cs, v: [], c: cell.c)
+        let inner = ctx.inner(n, cs)
+        let face = WBoxView(node: n, s: cs, ctx: inner)
+            .modifier(WChrome(s: cs, theme: ctx.theme, fg: inner.text.fg, padded: false, id: key, tip: nil, ui: ctx.ui))
+        if let field = cell.sort {
+            let now = ctx.picked?.sort(node.id)
+            let up: Bool? = now == field ? true : now == "-\(field)" ? false : nil
+            Button {
+                ctx.ui.act(.sort(node.id, field))
+            } label: {
+                face.overlay(alignment: cs.talign == "right" ? .leading : .trailing) {
+                    if let up {
+                        Image(systemName: up ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(P.ink3)
+                            .padding(.horizontal, (cs.p?[1] ?? 0) > 4 ? 4 : 0)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(cell.c.map(\.words).joined(separator: " "))
+            .accessibilityValue(up.map { $0 ? "Sorted up" : "Sorted down" } ?? "")
+        } else {
+            face
+        }
+    }
+}
+
+// MARK: Controls
+
+/// A field: words, a number, a date or a time typed, a search, a range or a check box,
+/// its typing heard by its logic or its filter.
+struct WInputView: View {
+    let node: WNode
+    let input: WInput
+    let ctx: WCtx
+    @State private var text = ""
+    @State private var number = 0.0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let tree = pickOrTree
+        content
+            .onAppear { take(tree, force: true) }
+            .onChange(of: tree) { _, v in take(v, force: false) }
+    }
+
+    /// What the field shows from its tree, or from its filter's pick here.
+    private var pickOrTree: String {
+        if let f = node.filter, let p = ctx.picked?.filter(f) { return p }
+        return input.value
+    }
+
+    private func take(_ v: String, force: Bool) {
+        if force && ctx.ui.values[node.id] != nil {
+            text = plain(ctx.ui.values[node.id]!)
+            number = Double(text) ?? number
+            ctx.ui.seen[node.id] = v
+            return
+        }
+        if ctx.ui.follow(node.id, v, focused: focused) == .take {
+            text = v
+            number = Double(v) ?? input.min ?? 0
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let t = ctx.text
+        switch input.kind {
+        case "range":
+            WeftLeafLayout(least: 0, height: 28, flexible: true) {
+                Slider(value: $number, in: (input.min ?? 0)...max(input.max ?? 100, (input.min ?? 0) + 0.0001), step: input.step ?? 1)
+                    .tint(ctx.theme.tint)
+                    .onChange(of: number) { _, v in
+                        let s = v.rounded() == v ? String(Int(v)) : String(v)
+                        guard s != plain(ctx.ui.values[node.id] ?? .string(input.value)) else { return }
+                        ctx.ui.typed(node.id, text: s, kind: "range", handler: node.on, filter: nil)
+                    }
+            }
+        case "checkbox":
+            let on = ctx.ui.values[node.id]?.bool ?? (input.value == "true")
+            Button {
+                ctx.ui.picked(node.id, value: .bool(!on), raw: .bool(!on), handler: node.on, filter: nil)
+            } label: {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 16))
+                    .foregroundStyle(on ? ctx.theme.tint : P.ink3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(on ? "On" : "Off")
+        case "area":
+            WeftLeafLayout(least: 0) {
+                TextField(input.placeholder, text: $text, axis: .vertical)
+                    .lineLimit(input.rows...max(input.rows, 12))
+                    .font(weftFont(t.size, t.weight, mono: t.mono))
+                    .foregroundStyle(t.fg)
+                    .focused($focused)
+                    .onChange(of: text) { _, v in heard(v) }
+            }
+        default:
+            let hint = input.placeholder.isEmpty ? (input.kind == "date" ? "YYYY-MM-DD" : input.kind == "time" ? "HH:MM" : "") : input.placeholder
+            WeftLeafLayout(least: 0, flexible: true) {
+                HStack(spacing: 6) {
+                    if input.kind == "search" {
+                        Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(P.ink3)
+                    }
+                    TextField(hint, text: $text)
+                        .font(weftFont(t.size, t.weight, mono: t.mono))
+                        .foregroundStyle(t.fg)
+                        .keyboardType(input.kind == "number" ? .decimalPad : .default)
+                        .textInputAutocapitalization(input.kind == "text" ? .sentences : .never)
+                        .autocorrectionDisabled(input.kind != "text")
+                        .submitLabel(input.kind == "search" ? .search : .done)
+                        .focused($focused)
+                        .onChange(of: text) { _, v in heard(v) }
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func heard(_ v: String) {
+        guard v != plain(ctx.ui.values[node.id] ?? .string(pickOrTree)) else { return }
+        ctx.ui.typed(node.id, text: v, kind: input.kind, handler: node.on, filter: node.on == nil && input.kind == "search" ? node.filter : nil)
+    }
+}
+
+/// A select: segments on a track, as the desktop's settings have them, or a box whose
+/// menu picks an option.
+struct WSelectView: View {
+    let node: WNode
+    let sel: WSelect
+    let ctx: WCtx
+
+    var body: some View {
+        let tree = node.filter.flatMap { ctx.picked?.filter($0) } ?? sel.value
+        let now = ctx.ui.values[node.id].map(plain) ?? tree
+        Group {
+            if sel.segmented || sel.options.count <= 1 {
+                segments(now)
+            } else {
+                menu(now)
+            }
+        }
+        .onAppear { _ = ctx.ui.follow(node.id, tree, focused: false) }
+        .onChange(of: tree) { _, v in _ = ctx.ui.follow(node.id, v, focused: false) }
+    }
+
+    private func pick(_ o: WOption) {
+        ctx.ui.picked(node.id, value: .string(o.value), raw: o.raw, handler: node.on, filter: node.filter)
+    }
+
+    private func segments(_ now: String) -> some View {
+        WeftLeafLayout(least: 0, height: 30, flexible: true) {
+            HStack(spacing: 2) {
+                ForEach(Array(sel.options.enumerated()), id: \.offset) { _, o in
+                    let on = o.value == now
+                    Button { pick(o) } label: {
+                        Text(o.label)
+                            .font(weftFont(12.5, on ? 500 : 400))
+                            .lineLimit(1)
+                            .foregroundStyle(on ? P.ink : P.ink2)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                            .background {
+                                if on {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(ctx.theme.dark ? P.lineStrong : P.bg)
+                                        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(2)
+            .background(P.raised2, in: RoundedRectangle(cornerRadius: Tokens.Radius.row + 2))
+        }
+    }
+
+    private func menu(_ now: String) -> some View {
+        let shown = sel.options.first { $0.value == now }?.label ?? now
+        return WeftLeafLayout(least: 0, height: 34, flexible: true) {
+            Menu {
+                ForEach(Array(sel.options.enumerated()), id: \.offset) { _, o in
+                    Button { pick(o) } label: {
+                        if o.value == now { Label(o.label, systemImage: "checkmark") } else { Text(o.label) }
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(shown).font(weftFont(13)).foregroundStyle(P.ink).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
+                .background(P.bg, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(P.lineStrong, lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+        }
+    }
+}
+
+/// A switch, the app's own as Settings has it, with its words.
+struct WToggleView: View {
+    let node: WNode
+    let value: Bool
+    let runs: [WRun]
+    let ctx: WCtx
+
+    var body: some View {
+        let on = ctx.ui.values[node.id]?.bool ?? value
+        let flip = Binding(get: { on }, set: { v in ctx.ui.picked(node.id, value: .bool(v), raw: .bool(v), handler: node.on, filter: nil) })
+        WeftLeafLayout(least: 51) {
+            HStack(spacing: 10) {
+                Toggle(isOn: flip) { EmptyView() }
+                    .labelsHidden()
+                    .tint(P.button)
+                    .fixedSize()
+                if !runs.isEmpty {
+                    WWords(runs: runs, s: WStyle(), t: ctx.text, theme: ctx.theme)
+                        .onTapGesture { flip.wrappedValue.toggle() }
+                }
+            }
+        }
+        .onAppear { _ = ctx.ui.follow(node.id, value ? "true" : "false", focused: false) }
+        .onChange(of: value) { _, v in _ = ctx.ui.follow(node.id, v ? "true" : "false", focused: false) }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Tabs: their titles on a line, the one picked underlined, and its box under them.
+struct WTabsView: View {
+    let node: WNode
+    let titles: [String]
+    let picked: Int
+    let ctx: WCtx
+
+    var body: some View {
+        let now = ctx.ui.picked[node.id] ?? picked
+        var b = WBox()
+        b.align = "stretch"
+        return WeftBoxLayout(box: b) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(Array(titles.enumerated()), id: \.offset) { i, t in
+                        Button { ctx.ui.picked[node.id] = i } label: {
+                            Text(t)
+                                .font(weftFont(13, i == now ? 500 : 400))
+                                .foregroundStyle(i == now ? P.ink : P.ink3)
+                                .padding(.bottom, 6)
+                                .overlay(alignment: .bottom) {
+                                    Rectangle().fill(i == now ? P.ink : .clear).frame(height: 2)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(i == now ? .isSelected : [])
+                    }
+                }
+            }
+            .overlay(alignment: .bottom) { Rectangle().fill(P.line).frame(height: 1) }
+            .layoutValue(key: WItemKey.self, value: WItem())
+            if now < node.c.count {
+                let k = node.c[now]
+                WNodeView(node: k, ctx: ctx).layoutValue(key: WItemKey.self, value: ctx.item(k))
+            }
+        }
+    }
+}
+
+/// Details: its summary, which opens and shuts it, and what's in it while it's open.
+struct WDetailsView: View {
+    let node: WNode
+    let open: Bool
+    let summary: [WRun]
+    let ctx: WCtx
+
+    var body: some View {
+        let now = ctx.ui.open[node.id] ?? open
+        var b = WBox()
+        b.gap = [8, 8]
+        b.align = "stretch"
+        var head = ctx.text
+        head.weight = 500
+        return WeftBoxLayout(box: b) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { ctx.ui.open[node.id] = !now }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: now ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(P.ink3)
+                        .frame(width: 12)
+                    WWords(runs: summary, s: WStyle(), t: head, theme: ctx.theme)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(now ? "Open" : "Closed")
+            .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.alignSelf = "start"; return it }())
+            if now {
+                ForEach(node.c.filter { $0.s.display != "none" }) { k in
+                    WNodeView(node: k, ctx: ctx).layoutValue(key: WItemKey.self, value: ctx.item(k))
+                }
+            }
+        }
+    }
+}
+
+// MARK: In the chat
+
+/// A view in a reply: its own tree, or the instance's for what the person picked in it;
+/// its presses sent; and, for one with logic, the instance told it's on screen. One that
+/// can't be drawn says so in its place.
+struct WeftInChat: View {
+    let message: String
+    let view: WeftView?
+    let tint: Color
+    @Environment(Session.self) private var session
+    /// Counts the moments a filtered tree of the view's older self stopped showing.
+    @State private var lapsed = 0
+
+    var body: some View {
+        if let view {
+            let model = session.model
+            let (drawn, picked, until) = model.weftShown(message, view)
+            let _ = lapsed
+            WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked) { a in
+                session.viewAct(message: message, view: view.id, a)
+            }
+            .task(id: until) {
+                guard let until else { return }
+                try? await Task.sleep(for: .seconds(max(until.timeIntervalSinceNow, 0) + 0.02))
+                if !Task.isCancelled { lapsed += 1 }
+            }
+            .onAppear { if view.logic { session.viewOnScreen(message: message, view: view.id, true) } }
+            .onDisappear { if view.logic { session.viewOnScreen(message: message, view: view.id, false) } }
+        } else {
+            Text("This view couldn't be drawn")
+                .font(Fonts.small)
+                .foregroundStyle(P.ink3)
+        }
+    }
+}

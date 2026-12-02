@@ -114,6 +114,8 @@ struct Composer: View {
             box.opened = { piece in open(piece) }
             box.pasted = { url in session.send(model.previewLink(url)) }
             box.cardPasted = { ref in session.send(model.previewCard(ref)) }
+            box.picturePasted = { data in Task { await attachPhoto(data: data) } }
+            box.pictureFailed = { model.notice = "That picture couldn't be read." }
             // The keyboard coming back for the field takes the emoji picker's place.
             box.focused = { closeEmoji() }
             #if DEBUG
@@ -643,6 +645,9 @@ final class ComposerBox {
     @ObservationIgnored var opened: (Piece) -> Void = { _ in }
     @ObservationIgnored var pasted: (String) -> Void = { _ in }
     @ObservationIgnored var cardPasted: (String) -> Void = { _ in }
+    /// A picture pasted, as its bytes, to attach; or one that couldn't be read.
+    @ObservationIgnored var picturePasted: (Data) -> Void = { _ in }
+    @ObservationIgnored var pictureFailed: () -> Void = {}
     @ObservationIgnored var focused: () -> Void = {}
     /// The pieces put in before the field was made.
     @ObservationIgnored private var waiting: [Piece] = []
@@ -803,7 +808,63 @@ final class PieceTextView: UITextView {
             pasteLink(url)
             return
         }
+        if !board.hasStrings, board.hasImages, pastePictures(board.itemProviders) { return }
         super.paste(sender)
+    }
+
+    // MARK: Pictures pasted
+
+    // A picture pasted, with Paste or from the keyboard's suggestion of the newest
+    // screenshot or photo, is attached as a photo picked is. Each way it may come is
+    // taken: Paste, item providers (`paste(itemProviders:)`), and the text paste the
+    // field does itself (`pasteDelegate`).
+
+    /// Lets the field take pictures as well as words.
+    func takePictures() {
+        let words = pasteConfiguration?.acceptableTypeIdentifiers ?? [UTType.text.identifier]
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: words + [UTType.image.identifier])
+        pasteDelegate = self
+    }
+
+    /// Whether what came is a picture rather than words.
+    static func isPicture(_ p: NSItemProvider) -> Bool {
+        p.hasItemConformingToTypeIdentifier(UTType.image.identifier) && !p.hasItemConformingToTypeIdentifier(UTType.text.identifier)
+    }
+
+    /// Attaches each picture among `providers`. Gives whether there was one.
+    func pastePictures(_ providers: [NSItemProvider]) -> Bool {
+        let pictures = providers.filter(Self.isPicture)
+        for p in pictures { pastePicture(p) }
+        return !pictures.isEmpty
+    }
+
+    private func pastePicture(_ p: NSItemProvider) {
+        // The bytes come on the provider's own thread.
+        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { @Sendable [weak self] data, _ in
+            Task { @MainActor [weak self] in
+                guard let box = self?.box else { return }
+                if let data {
+                    box.picturePasted(data)
+                } else {
+                    box.pictureFailed()
+                }
+            }
+        }
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+        itemProviders.contains(where: Self.isPicture) || super.canPaste(itemProviders)
+    }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        _ = pastePictures(itemProviders)
+        let words = itemProviders.filter { !Self.isPicture($0) }
+        if !words.isEmpty { super.paste(itemProviders: words) }
     }
 
     /// A link pasted on its own: first as its address, then, as an edit of its own, as
@@ -943,6 +1004,19 @@ final class PieceTextView: UITextView {
             }
         }
         return out
+    }
+}
+
+extension PieceTextView: UITextPasteDelegate {
+    /// A picture among what the field pastes itself is attached, and leaves nothing in
+    /// the words; the rest pastes as it would.
+    func textPasteConfigurationSupporting(_ s: any UITextPasteConfigurationSupporting, transform item: any UITextPasteItem) {
+        if Self.isPicture(item.itemProvider) {
+            _ = pastePictures([item.itemProvider])
+            item.setNoResult()
+        } else {
+            item.setDefaultResult()
+        }
     }
 }
 
@@ -1159,6 +1233,7 @@ private struct ComposerField: UIViewRepresentable {
         v.delegate = context.coordinator
         v.box = box
         v.art = art
+        v.takePictures()
         v.accessibilityLabel = "Message"
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = context.coordinator

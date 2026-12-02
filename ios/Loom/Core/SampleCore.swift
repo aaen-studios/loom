@@ -73,6 +73,12 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         }
         // `-failed` adds a turn of the Builder's that failed, for screenshots of its card.
         if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
+        // `-weft name` adds a turn of the Builder's that shows the gallery's view `name`, and
+        // `-weft` alone a turn for each of its views, for screenshots of views.
+        if let i = args.firstIndex(of: "-weft") {
+            let name = i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil
+            messages["c_1", default: []] += Sample.weftTurns(name)
+        }
         queue.async { [self] in
             if self.signedIn {
                 connect()
@@ -360,7 +366,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["file": ["file": JSON(picture ? "sample-leaf" : "sample-\(name)"), "name": JSON(name), "mime": JSON(picture ? "image/png" : "text/markdown"), "size": 2_400]]])
             default:
                 // Acta, T3 and Spools, and the person's MCP servers.
-                if !vaultCmd(f) { _ = integrations(f) }
+                if !vaultCmd(f) && !weftCmd(f) { _ = integrations(f) }
             }
         case "voice.listen", "voice.stop", "voice.cancel", "voice.voices", "voice.speak":
             voiceFrame(f)

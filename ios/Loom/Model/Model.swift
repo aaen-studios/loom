@@ -519,6 +519,8 @@ struct Block: Equatable, Sendable {
     /// "Messages and streaming"): the phone leaves them out of the reply.
     var parent: String?
     var card: Card?
+    /// A view the agent showed (docs/weft-ir.md), drawn natively (Weft/).
+    var view: WeftView?
     /// A watch's line, a `loom` message's `update` block (Watches.swift).
     var update: WatchLine?
     /// How a page or a file the agent placed sits among its words (protocol.md, "Where
@@ -541,6 +543,7 @@ struct Block: Equatable, Sendable {
             plan: b["entries"].array.map { PlanEntry(content: $0["content"].text, status: $0["status"].text) },
             parent: b["parent"].string,
             card: kind == "card" ? Card(b["card"]) : nil,
+            view: kind == "view" ? WeftView(b["view"]) : nil,
             update: kind == "update" ? WatchLine(b) : nil,
             fit: Fit(rawValue: b["fit"].text) ?? .across,
             answer: b["answer"].bool == true
@@ -1327,6 +1330,8 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
         case "tool", "notice": return true
         case "file": return b.file != nil
         case "card": return b.card != nil
+        // One that can't be drawn says so in its place.
+        case "view": return true
         default: return false
         }
     }
@@ -1373,7 +1378,7 @@ private func asks(_ text: String) -> Bool {
 /// and one placed `beside` words goes with those after it, or else those before it, as
 /// desktop/src/model.rs's `lay_out` (PLAN.md, "Where things go in a reply").
 private func layOut(_ m: Message, _ shown: [Int]) -> [Part] {
-    func fit(_ i: Int) -> Fit { m.blocks[i].file == nil ? .across : m.blocks[i].fit }
+    func fit(_ i: Int) -> Fit { m.blocks[i].file == nil && m.blocks[i].view == nil ? .across : m.blocks[i].fit }
     func picture(_ i: Int) -> Bool { fit(i) == .across && m.blocks[i].file?.isImage == true }
     var out: [Part] = []
     for i in shown {
@@ -2139,7 +2144,9 @@ final class Model {
     var pending: [JSON] = []
 
     /// Replies being written, by message id: their blocks so far.
-    private var live: [String: [Block]] = [:]
+    var live: [String: [Block]] = [:]
+    /// What the views in the chat keep (Weft/WeftModel.swift).
+    var weft = WeftState()
     private var queued: [Queued] = []
     /// The messages that came to the open chat, or were written in it, since it opened.
     private var cameLive: Set<String> = []
@@ -2513,6 +2520,7 @@ final class Model {
             }
             if state != "live" {
                 synced = false
+                weftLost()
                 // What was sent on the connection that went is never answered.
                 roomCreateLost(nil)
             }
@@ -2545,6 +2553,7 @@ final class Model {
             whatsNewCame(f)
         case "synced":
             synced = true
+            pending += weftSynced()
             dirty.formUnion(CoreList.allCases)
             watchesStale()
             computersSynced()
@@ -2581,6 +2590,8 @@ final class Model {
             dirty.insert(.messages)
         case "delta":
             delta(f)
+        case "view":
+            viewFrame(f)
         case "card":
             // A card in a reply still being written, new or changed: it takes its
             // block's place whole.
@@ -2645,6 +2656,8 @@ final class Model {
         switch family {
         case "agent":
             dirty.insert(.agents)
+        case "view":
+            if kind == "view.changed" { viewChanged(f) }
         case "group":
             dirty.insert(.sidebar)
         case "conversation":
@@ -2761,6 +2774,7 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
+        if weftResult(f) { return }
         if whatsNewResult(f) { return }
         if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
@@ -2986,8 +3000,8 @@ final class Model {
         if case .object(let o) = m["cards"] {
             for (id, c) in o { cards[id] = ActaCard(c) }
         }
-        return Message(id: m["id"].text, role: m["role"].text, at: m["at"].int ?? 0, blocks: m["blocks"].array.map(Block.of), from: from(m["from"].text), fromAgent: m["from"].text.hasPrefix("a_") ? m["from"].text : nil, status: m["status"].text, sources: m["sources"].array.map(Source.of).filter { !$0.url.isEmpty }, links: PageLink.all(m["links"]), named: m["mentions"].array.map { NamedFile(path: $0["path"].text, name: $0["name"].text, size: $0["size"].int ?? 0, thumb: $0["thumb"].string) }.filter { !$0.path.isEmpty }, reply: ReplyTo.of(m), pinned: !m["pinned"].isNull, routed: Routed.of(m), deleted: !m["deleted"].isNull,
-                       cards: cards, made: m["made_cards"].array.map { $0["id"].text }.filter { cards[$0] != nil }, threads: threadsOf(m))
+        return weftNewest(Message(id: m["id"].text, role: m["role"].text, at: m["at"].int ?? 0, blocks: m["blocks"].array.map(Block.of), from: from(m["from"].text), fromAgent: m["from"].text.hasPrefix("a_") ? m["from"].text : nil, status: m["status"].text, sources: m["sources"].array.map(Source.of).filter { !$0.url.isEmpty }, links: PageLink.all(m["links"]), named: m["mentions"].array.map { NamedFile(path: $0["path"].text, name: $0["name"].text, size: $0["size"].int ?? 0, thumb: $0["thumb"].string) }.filter { !$0.path.isEmpty }, reply: ReplyTo.of(m), pinned: !m["pinned"].isNull, routed: Routed.of(m), deleted: !m["deleted"].isNull,
+                       cards: cards, made: m["made_cards"].array.map { $0["id"].text }.filter { cards[$0] != nil }, threads: threadsOf(m)))
     }
 
     /// Takes the answer to one of the MCP commands the model sent, if it is one: the
@@ -3186,6 +3200,15 @@ final class Model {
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
+        // The pictures views show, whole.
+        for sha in weftPictures(shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)) {
+            if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
+            let id = id("app.get")
+            getting[id] = (sha, false)
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "picture"])
+        }
+        // And each view's tree for what was picked in it, again where it changed.
+        out += weftSettle()
         // The pictures of the person's own emoji, and anyone's in the chat.
         let words = shown.flatMap(\.blocks).map(\.text)
         out += emoji.fetches(wanted: words.flatMap { Emoji.tokens($0).map(\.id) })
