@@ -15674,6 +15674,23 @@ mod tests {
     }
 
     #[test]
+    fn a_view_placed_inside_the_words_is_held_with_them() {
+        let view = json!({"id": "view_1", "v": 1, "title": "T", "width": "fill", "rev": 0,
+            "tree": {"t": "box", "id": "n0", "c": []}});
+        let mut m = turn(&[], false, "done");
+        m.blocks = vec![
+            piece("Here's the week."),
+            Block::of(&json!({"kind": "view", "view": view, "fit": "inside"})),
+            piece("Saturday looks dry."),
+        ];
+        assert_eq!(parts(&m, &tools(), QUIET), vec![Part::Held(vec![0, 1, 2])]);
+        assert_eq!(parts(&m, &tools(), QUIET)[0].words(&m), vec![0, 2]);
+        // Inside no words, it's across.
+        m.blocks.retain(|b| b.kind == "view");
+        assert_eq!(parts(&m, &tools(), QUIET), vec![Part::Block(0)]);
+    }
+
+    #[test]
     fn a_reply_with_nothing_placed_shows_only_its_answer() {
         // Words it said on the way that aren't pieces of the answer fold into its steps.
         let m = turn(&["text:Looking.", "text:Here it is."], false, "done");

@@ -27711,9 +27711,9 @@ impl ReplyDraw<'_> {
         group.into_any_element()
     }
 
-    /// Words with pages or files the agent placed inside them (PLAN.md, "Where things
-    /// go in a reply"): one bubble across the reply holding them all in order, each page
-    /// or file in it with its own rounded corners. Its sources under it.
+    /// Words with pages, files or views the agent placed inside them (PLAN.md, "Where
+    /// things go in a reply"): one bubble across the reply holding them all in order,
+    /// each page or view in it with its own rounded corners. Its sources under it.
     fn held(&self, run: &[usize]) -> AnyElement {
         // What's in it is as wide as the bubble less its sides.
         let inner = self.show.room - 2 * space::L as i32;
@@ -27722,6 +27722,7 @@ impl ReplyDraw<'_> {
             let b = &self.m.blocks[i];
             held = match &b.file {
                 Some(f) => held.child(self.placed_file(i, f, inner)),
+                None if b.view.is_some() => held.child(self.placed_view(i, inner)),
                 None => held.child(self.words_of(i).0),
             };
         }
@@ -28623,30 +28624,64 @@ impl ReplyDraw<'_> {
                 .into_any_element(),
                 None => div().into_any_element(),
             },
-            "view" => match &b.view {
-                Some(v) => {
-                    let this = self.this.clone();
-                    let (message, view) = (self.m.id.clone(), v.id.clone());
-                    let on_act: crate::weft::draw::OnAct = Rc::new(move |act, cx| {
-                        let _ = this.update(cx, |loom, cx| loom.weft_act(&message, &view, act, cx));
-                    });
-                    crate::weft::draw::WeftView::new(
-                        v.clone(),
-                        b.picked.clone(),
-                        key,
-                        p,
-                        tint,
-                        show.room as f32,
-                        show.text_scale,
-                        self.files,
-                        on_act,
-                    )
-                    .into_any_element()
-                }
-                None => div().into_any_element(),
-            },
+            "view" => self.view_of(i, show.room as f32),
             _ => div().into_any_element(),
         }
+    }
+
+    /// The Weft view of block `i`, `room` wide at most, with what's pressed in it going
+    /// to its agent.
+    #[inline(never)]
+    fn view_of(&self, i: usize, room: f32) -> AnyElement {
+        let b = &self.m.blocks[i];
+        let Some(v) = &b.view else {
+            return div().into_any_element();
+        };
+        let this = self.this.clone();
+        let (message, view) = (self.m.id.clone(), v.id.clone());
+        let on_act: crate::weft::draw::OnAct = Rc::new(move |act, cx| {
+            let _ = this.update(cx, |loom, cx| loom.weft_act(&message, &view, act, cx));
+        });
+        crate::weft::draw::WeftView::new(
+            v.clone(),
+            b.picked.clone(),
+            self.key(i),
+            self.p,
+            self.tint,
+            room,
+            self.show.text_scale,
+            self.files,
+            on_act,
+        )
+        .into_any_element()
+    }
+
+    /// A view placed inside words, `room` wide at most: in its own box in the bubble,
+    /// with the thin edge and rounded corners a placed page has (`page_view`).
+    #[inline(never)]
+    fn placed_view(&self, i: usize, room: i32) -> AnyElement {
+        let p = self.p;
+        // The edge's line and the room inside it, as a page's.
+        let inset = 3.0;
+        let inner = room as f32 - 2.0 * inset;
+        let width = self.m.blocks[i].view.as_ref().map(|v| v.width);
+        let edged = div()
+            .min_w_0()
+            .max_w_full()
+            .map(|d| match width {
+                Some(crate::weft::Width::Fill) => d.w_full(),
+                Some(crate::weft::Width::Px(n)) => d.w(px(n.min(inner) + 2.0 * inset)),
+                _ => d,
+            })
+            .p(px(2.0))
+            .rounded(px(radius::ROW))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.bg)
+            .overflow_hidden()
+            .child(self.view_of(i, inner));
+        // Only as wide as the view, at the bubble's left.
+        div().flex().w_full().child(edged).into_any_element()
     }
 }
 
