@@ -175,7 +175,8 @@ fn the_servers_own_addresses_are_kept_from_too() {
 // what its runtime made its /etc/resolv.conf as $1, the gate's address and port as
 // $2 and $3 (both "" for none), and what's kept from after them. Once they hold,
 // it does nothing again. With no IPv6 in the system, there's nothing of IPv6 to
-// keep from.
+// keep from. Protocols go by number, UDP 17 and TCP 6: `ip` looks a name up in
+// /etc/protocols, which a slim image hasn't.
 pub const RULES: str = #"
 set -eu
 conf=$1; gate=$2; port=$3; shift 3
@@ -184,10 +185,10 @@ v6=; [ -e /proc/net/if_inet6 ] && v6=1
 fam() { case $1 in *:*) echo 6 ;; *) echo 4 ;; esac; }
 add() { f=$1; shift; if [ "$f" = 6 ] && [ -z "$v6" ]; then return 0; fi; ip -"$f" rule add "$@"; }
 for ns in $(sed -n 's/^[[:space:]]*nameserver[[:space:]][[:space:]]*\([0-9A-Fa-f.:]*\).*/\1/p' "$conf"); do
-  add "$(fam "$ns")" to "$ns" ipproto udp dport 53 lookup main priority 1000
-  add "$(fam "$ns")" to "$ns" ipproto tcp dport 53 lookup main priority 1000
+  add "$(fam "$ns")" to "$ns" ipproto 17 dport 53 lookup main priority 1000
+  add "$(fam "$ns")" to "$ns" ipproto 6 dport 53 lookup main priority 1000
 done
-if [ -n "$gate" ]; then add "$(fam "$gate")" to "$gate" ipproto tcp dport "$port" lookup main priority 1000; fi
+if [ -n "$gate" ]; then add "$(fam "$gate")" to "$gate" ipproto 6 dport "$port" lookup main priority 1000; fi
 for a in "$@"; do add "$(fam "$a")" to "$a" unreachable priority 1001; done
 "#
 
@@ -262,6 +263,7 @@ fn the_rules_go_in_the_containers_own_namespace() {
     // before the main table (32766) and after the local one (0), so a container's
     // own addresses stay its own.
     assert(RULES.contains("lookup main priority 1000") and RULES.contains("unreachable priority 1001") and RULES.contains("'^1001:'"))
+    assert(RULES.contains("ipproto 17 dport 53") and RULES.contains("ipproto 6 dport 53") and not RULES.contains("ipproto udp") and not RULES.contains("ipproto tcp"))
     assert(before_start(String("podman"), String()) and before_start(String("podman"), String("wsl")))
     assert(not before_start(String("podman"), String("desktop")) and not before_start(String("docker"), String()))
     assert(namespace(String("/run/user/993/netns/netns-1 /run/user/993/containers/x/resolv.conf\n")) == some((String("/run/user/993/netns/netns-1"), String("/run/user/993/containers/x/resolv.conf"))))
