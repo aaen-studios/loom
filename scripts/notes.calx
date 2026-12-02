@@ -6,6 +6,9 @@
 //
 //     calx scripts/notes.calx           writes server/release_notes.calx from the tags here
 //     calx scripts/notes.calx --check   fails when it isn't what the tags here make
+//     calx scripts/notes.calx --has 0.6.0
+//                                       writes it, and fails unless release 0.6.0's tag is
+//                                       among the tags, as a release's build needs
 //
 // Run it from the repository's root.
 import std.env.{args}
@@ -65,11 +68,13 @@ fn literal(text: String) -> String {
     return out
 }
 
-/// The module: each release's version, date (Unix ms) and notes, as JSON, newest first.
-fn module_text() -> String ! Error {
+/// The module: each release's version, date (Unix ms) and notes, as JSON, newest first,
+/// and the versions in it.
+fn module_text() -> (String, List<String>) ! Error {
     // Fields split by 0x1f and tags by 0x1e, which no message has.
     let said = try Command.new(String("git")).args([String("for-each-ref"), String("--sort=-v:refname"), String("--format=%(refname:short)%1f%(creatordate:unix)%1f%(contents)%1e"), String("refs/tags/v*")]).read()
     var list = List<Json>()
+    var versions = List<String>()
     for record in said.split("\u{1e}") {
         let fields = record.trim_start().split("\u{1f}")
         if fields.len() < 3 { continue }
@@ -81,18 +86,19 @@ fn module_text() -> String ! Error {
         var notes = body_of(fields[2].copy(), version.copy())
         if notes.len() == 0 { notes = "loom {version}" }
         var m = LinkedMap<String, Json>()
+        versions.push(version.copy())
         m.insert(String("version"), Json.Str(version))
         m.insert(String("date"), Json.Int(secs * 1000))
         m.insert(String("notes"), Json.Str(notes))
         list.push(Json.Object(m))
     }
     let json = "{Json.Array(list)}"
-    return "module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown. Made by `calx scripts/notes.calx` from the release tags, which\n// the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n"
+    return ("module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown. Made by `calx scripts/notes.calx` from the release tags, which\n// the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n", versions)
 }
 
 fn main() ! Error {
     let a = args()
-    let text = try module_text()
+    let (text, versions) = try module_text()
     if a.len() > 0 and a[0] == "--check" {
         let had = try fs.read_text(String(OUT)) ?? String()
         if had != text {
@@ -103,5 +109,13 @@ fn main() ! Error {
         return
     }
     try fs.write_text(String(OUT), text)
-    println("notes: wrote {OUT}")
+    println("notes: wrote {OUT}, {versions.len()} releases")
+    if a.len() > 1 and a[0] == "--has" {
+        let want = a[1].copy()
+        if not versions.contains(want.copy()) {
+            eprintln("notes: there's no tag v{want} here, so loom {want} wouldn't carry its own notes; fetch the tags first")
+            exit(1)
+        }
+        println("notes: loom {want}'s are among them")
+    }
 }

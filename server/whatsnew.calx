@@ -10,7 +10,7 @@ import std.http.{Header, get}
 import std.json.{Json, parse}
 import std.thread.{Task}
 import shared.obj.{Obj, int_at, str_at}
-import shared.release.{RELEASE_KEY, check_manifest, newer, signature_url}
+import shared.release.{MANIFEST, check_manifest, newer, signature_url}
 import server.release_notes.{NOTES}
 
 /// How many releases What's new lists when it's opened again, newest first.
@@ -208,13 +208,15 @@ pub fn released(version: String) -> bool {
 /// Reads one release's notes from its signed manifest.
 struct Fetcher {
     version: String
+    manifest: String
+    key: String
     back: Sender<Release>
 }
 
 impl Task for Fetcher {
     fn run(own self) {
         var f = self
-        match fetch_notes(f.version.copy()) {
+        match fetch_notes(f.version.copy(), f.manifest.copy(), f.key.copy()) {
             ok(r) => f.back.send(r),
             err(e) => eprintln("loom: couldn't read loom {f.version}'s release notes: {e}"),
         }
@@ -228,13 +230,15 @@ fn body(url: String, most: usize) -> List<u8> ! Error {
     return r.body.copy()
 }
 
-/// A release's notes from its manifest, once the manifest's signature is the release key's.
-fn fetch_notes(version: String) -> Release ! Error {
-    let url = "{DOWNLOAD}{version}/manifest.json"
+/// A release's notes from its manifest, once the manifest's signature is `key`'s. `manifest` is
+/// where the instance's updates come from: for loom's releases, the release's own manifest
+/// is read rather than the newest one's; a test's is read as it is.
+fn fetch_notes(version: String, manifest: String, key: String) -> Release ! Error {
+    let url = if manifest == MANIFEST { "{DOWNLOAD}{version}/manifest.json" } else { manifest.copy() }
     let text = try body(url.copy(), 1048576)
     let sig = String.from_utf8(try body(signature_url(url, text.copy()), 4096)) ?? String()
-    let m = check_manifest(text, sig, String(RELEASE_KEY)) else {
-        fail "its manifest isn't signed with loom's release key"
+    let m = check_manifest(text, sig, key) else {
+        fail "its manifest isn't signed with the release key"
     }
     if str_at(m.copy(), "version") != some(version.copy()) { fail "its manifest is for another version" }
     let notes = str_at(m.copy(), "notes") ?? String()
@@ -243,12 +247,13 @@ fn fetch_notes(version: String) -> Release ! Error {
     return Release { version: version.copy(), date: (int_at(m, "at") ?? 0) * 1000, notes: kept }
 }
 
-/// Starts reading `version`'s notes when the server doesn't carry them and it's a release;
-/// they come back on the receiver.
-pub fn fetch_missing(notes: List<Release>, version: String) -> Receiver<Release> {
+/// Starts reading `version`'s notes when the server doesn't carry them and it's a release,
+/// from the releases at `manifest`, signed with `key` (update.Source); they come back on
+/// the receiver.
+pub fn fetch_missing(notes: List<Release>, version: String, manifest: String, key: String) -> Receiver<Release> {
     let back = Receiver<Release>()
     if released(version.copy()) and not has(notes, version.copy()) {
-        _ = unsafe { Thread.spawn(Fetcher { version: version.copy(), back: back.sender() }) }
+        _ = unsafe { Thread.spawn(Fetcher { version: version.copy(), manifest: manifest.copy(), key: key.copy(), back: back.sender() }) }
     }
     return back
 }

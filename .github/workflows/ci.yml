@@ -131,6 +131,47 @@ jobs:
         if: runner.os == 'Linux'
         run: calx tests/setup/browser_fetch.calx
 
+  # The release's notes step (.github/actions/notes), as release.yml runs it, for a
+  # release tagged after its code: the tag is made here, on what was checked out, and the
+  # server built after the step carries that release's notes. A version with no tag fails
+  # the step, and a dry run's isn't checked.
+  release-notes:
+    name: release notes (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.calx == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+
+      - name: A release tagged after its code
+        run: |
+          printf 'loom 99.0.0\n\nNew\n- Tagged after the code.\n' > "$RUNNER_TEMP/tag.txt"
+          git -c user.name=ci -c user.email=ci@localhost tag -a v99.0.0 -F "$RUNNER_TEMP/tag.txt"
+
+      - uses: ./.github/actions/notes
+        with:
+          version: 99.0.0
+
+      - name: The server carries its notes
+        run: |
+          grep -q '\\"version\\":\\"99.0.0\\"' server/release_notes.calx
+          grep -q 'Tagged after the code.' server/release_notes.calx
+          perl -pi -e 's/^const VERSION: str = ".*"/const VERSION: str = "99.0.0"/' server/main.calx
+          calx build server/main.calx -o "$RUNNER_TEMP/loom"
+          grep -q 'Tagged after the code.' "$RUNNER_TEMP/loom"
+
+      - name: A version with no tag fails, a dry run's doesn't
+        run: |
+          if calx scripts/notes.calx --has 99.0.1; then echo "::error::notes.calx --has took a version with no tag"; exit 1; fi
+          git checkout -- server/release_notes.calx server/main.calx
+
+      - uses: ./.github/actions/notes
+        with:
+          version: 0.0.0-dry
+
   # An agent's computer, for real, in rootless Podman: its image built from
   # server/computer/Containerfile, a document made in LibreOffice and saved, then
   # paused, woken, stopped and removed. Its pictures are kept as an artifact.
@@ -454,7 +495,7 @@ jobs:
   # nothing to check.
   ci:
     if: always()
-    needs: [changes, calx, computer, site, install, docker, desktop, desktop-release, desktop-macos]
+    needs: [changes, calx, release-notes, computer, site, install, docker, desktop, desktop-release, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

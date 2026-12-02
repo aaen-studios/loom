@@ -38,13 +38,10 @@ jobs:
 
       - uses: ./.github/actions/calx
 
-      # Every release's notes, this one's among them, from the tags, which the server
-      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
-      - name: Release notes
-        shell: bash
-        run: |
-          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
-          calx scripts/notes.calx
+      # Every release's notes, this one's among them, which the server carries.
+      - uses: ./.github/actions/notes
+        with:
+          version: ${{ env.LOOM_VERSION }}
 
       - name: Rust
         run: rustup update stable && rustup default stable
@@ -101,13 +98,10 @@ jobs:
 
       - uses: ./.github/actions/calx
 
-      # Every release's notes, this one's among them, from the tags, which the server
-      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
-      - name: Release notes
-        shell: bash
-        run: |
-          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
-          calx scripts/notes.calx
+      # Every release's notes, this one's among them, which the server carries.
+      - uses: ./.github/actions/notes
+        with:
+          version: ${{ env.LOOM_VERSION }}
 
       - name: Rust
         run: rustup update stable && rustup default stable
@@ -151,20 +145,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/calx
-
-      # Every release's notes, this one's among them, from the tags, which the server
-      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
-      - name: Release notes
+      - name: Version
         shell: bash
         run: |
-          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
-          calx scripts/notes.calx
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dry"; fi
+          echo "LOOM_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/calx
+
+      # Every release's notes, this one's among them, which the server carries.
+      - uses: ./.github/actions/notes
+        with:
+          version: ${{ env.LOOM_VERSION }}
 
       - name: Build
         shell: bash
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dry"; fi
+          version="$LOOM_VERSION"
           perl -pi -e "s/^const VERSION: str = \".*\"/const VERSION: str = \"$version\"/" server/main.calx
           grep -q "const VERSION: str = \"$version\"" server/main.calx
           mkdir -p dist build/release
@@ -265,15 +262,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/calx
-
-      # Every release's notes, this one's among them, from the tags, which the server
-      # carries for What's new (PLAN.md, "What's new"; scripts/notes.calx).
-      - name: Release notes
+      - name: Version
         shell: bash
         run: |
-          git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
-          calx scripts/notes.calx
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dry"; fi
+          echo "LOOM_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/calx
+
+      # Every release's notes, this one's among them, which the server carries.
+      - uses: ./.github/actions/notes
+        with:
+          version: ${{ env.LOOM_VERSION }}
 
       - name: Build and push
         env:

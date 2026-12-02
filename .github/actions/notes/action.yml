@@ -1,0 +1,24 @@
+name: Release notes
+description: >
+  Every release's notes, from the release tags, into server/release_notes.calx, which the
+  server carries for What's new (PLAN.md, "What's new"; scripts/notes.calx). Run after the
+  Calx action and before anything that builds the server. For a release's version it fails
+  unless that release's own tag is among them, so no release ships without its notes.
+
+inputs:
+  version:
+    description: The version being built, like 0.6.0. A dry run's, such as 0.0.0-dry, isn't checked.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        git fetch --force --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+        case "$VERSION" in
+          *[!0-9.]* | "") calx scripts/notes.calx ;;
+          *) calx scripts/notes.calx --has "$VERSION" ;;
+        esac

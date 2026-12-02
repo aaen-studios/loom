@@ -2540,6 +2540,9 @@ final class Model {
             me = (f["user"].text, f["device"].text)
             hasPassword = f["has_password"].bool
             whatsNewWelcome(f)
+        case "whatsnew":
+            // Release notes the instance read after this connection's welcome.
+            whatsNewCame(f)
         case "synced":
             synced = true
             dirty.formUnion(CoreList.allCases)
