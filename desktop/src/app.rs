@@ -26,7 +26,10 @@ use serde_json::{json, Value};
 
 use crate::core::Core;
 use crate::meter;
-use crate::model::{self, Approval, Conn, ImportSource, Message, Model, Mood, Offer, ServerUpdate};
+use crate::model::{
+    self, routine_went, when_sent, Approval, Conn, ImportSource, Message, Model, Mood, Offer,
+    ServerUpdate,
+};
 use crate::motion::{self, SoftHover};
 use crate::prefs::{AppIcon, Prefs, Text, Theme, Thoughts, Tools, Width};
 use crate::shell;
@@ -29593,24 +29596,6 @@ fn plus_child(groups: &[Vec<model::PlusRow>], lit: usize) -> usize {
     lit
 }
 
-/// How a routine's last run went, for the + menu: "Ran 14:05 ✓", "Failed yesterday
-/// 09:30", and whether it went wrong.
-fn routine_went(r: &model::Routine) -> (String, bool) {
-    let when = when_sent(r.last_at, chrono::Local::now());
-    let when = match when.strip_prefix("Yesterday") {
-        Some(rest) => format!("yesterday{rest}"),
-        None => when,
-    };
-    match r.last_status.as_str() {
-        "" => ("Not run yet".into(), false),
-        "running" => ("Running now".into(), false),
-        "waiting" => ("Waiting for its chat".into(), false),
-        "done" | "quiet" => (format!("Ran {when} ✓"), false),
-        "skipped" => (format!("Skipped {when}"), false),
-        _ => (format!("Failed {when}"), true),
-    }
-}
-
 /// A button's name, shown under the pointer after a moment, for buttons that are only an icon.
 /// An on and off switch, whose knob slides across and whose colour fades as it changes:
 /// settings' and a view's alike.
@@ -29957,28 +29942,6 @@ fn pin_when(ms: i64, now: chrono::DateTime<chrono::Local>) -> String {
         t.format("%-d %b").to_string()
     } else {
         t.format("%-d %b %Y").to_string()
-    }
-}
-
-/// When a message was sent, as its hover shows it: "14:05" today, "Yesterday 14:05",
-/// "21 Nov 14:05" this year, and "21 Nov 2025 14:05" before.
-fn when_sent(ms: i64, now: chrono::DateTime<chrono::Local>) -> String {
-    use chrono::{Datelike, TimeZone};
-    if ms <= 0 || ms == i64::MAX {
-        return String::new();
-    }
-    let chrono::LocalResult::Single(t) = chrono::Local.timestamp_millis_opt(ms) else {
-        return String::new();
-    };
-    let (day, today) = (t.date_naive(), now.date_naive());
-    if day == today {
-        t.format("%H:%M").to_string()
-    } else if today.pred_opt() == Some(day) {
-        t.format("Yesterday %H:%M").to_string()
-    } else if day.year() == today.year() {
-        t.format("%-d %b %H:%M").to_string()
-    } else {
-        t.format("%-d %b %Y %H:%M").to_string()
     }
 }
 

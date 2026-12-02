@@ -1,7 +1,8 @@
 // The app's keyboard shortcuts in the live copy (PLAN.md, "Keyboard shortcuts"; the app's
 // desktop/src/switcher_ui.rs, model/switcher.rs and model/shortcuts.rs): Ctrl+K opens the quick
-// switcher, a wide palette over a scrim that finds the agents, the chats, the settings pages, the
-// actions and the messages, and Ctrl+/ the list of every shortcut. ⌘ on a Mac.
+// switcher, a wide palette over a scrim that finds the agents, the chats, the settings pages and
+// each skill, routine and secret, the actions and the messages, and Ctrl+/ the list of every
+// shortcut. ⌘ on a Mac.
 
 const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Where `word` starts a word in `text`, both in lower case. */
@@ -161,6 +162,17 @@ const PAGES: [string, string, string, string][] = [
 	['Tasks', 'Work', 'list', 'jobs long work'],
 ];
 
+// The person's skills, routines and secrets, each found on its own (model/switcher.rs, items): its
+// name, its page, the page's icon, what the page's list says of it, and what else it's found by.
+const ITEMS: [string, string, string, string, string][] = [
+	['spanish-drill', 'Skills', 'book', '20 words a day, the hard ones again', ''],
+	['release-app', 'Skills', 'book', 'Builds the flashcards app and ships it', ''],
+	['Morning brief', 'Routines', 'clock', 'Juniper · Ran 08:00 ✓', 'every day at 08:00 weather calendar'],
+	['Weekly run plan', 'Routines', 'clock', 'Juniper · Ran yesterday 18:00 ✓', 'every sunday at 18:00 running'],
+	['Strava', 'Secrets', 'key', 'juniper.runs · strava.com', 'password'],
+	['OpenAI', 'Secrets', 'key', 'Key or token · used 2 h ago', 'api key token'],
+];
+
 // The actions, as model/switcher.rs lists them: their name, icon, shortcut's name and other words.
 const ACTS: [string, string, string, string][] = [
 	['New agent', 'plus', 'New agent', 'make create add'],
@@ -256,8 +268,8 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			go: () => r.click(),
 		}));
 	// The settings popup isn't in the demo: its pages are found, and open nothing here.
-	const pages = (): Row[] =>
-		PAGES.map(([title, head, icon, words]) => ({
+	const pages = (): Row[] => [
+		...PAGES.map(([title, head, icon, words]): Row => ({
 			group: 'Settings',
 			kind: 'page',
 			title,
@@ -265,7 +277,17 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			words: `settings ${head.toLowerCase()} ${words}`,
 			icon,
 			go: () => {},
-		}));
+		})),
+		...ITEMS.map(([title, page, icon, line, words]): Row => ({
+			group: 'Settings',
+			kind: 'page',
+			title,
+			line: `${page} · ${line}`,
+			words: `${line} ${words}`,
+			icon,
+			go: () => {},
+		})),
+	];
 	const keysOf = (what: string) => shortcuts(mac).find(([w]) => w === what)?.[1] ?? '';
 	const acts = (): Row[] =>
 		ACTS.map(([title, icon, shortcut, words]) => ({

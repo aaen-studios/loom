@@ -2519,6 +2519,46 @@ impl ContextFill {
     }
 }
 
+/// When a message was sent, as its hover shows it: "14:05" today, "Yesterday 14:05",
+/// "21 Nov 14:05" this year, and "21 Nov 2025 14:05" before.
+pub fn when_sent(ms: i64, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::{Datelike, TimeZone};
+    if ms <= 0 || ms == i64::MAX {
+        return String::new();
+    }
+    let chrono::LocalResult::Single(t) = chrono::Local.timestamp_millis_opt(ms) else {
+        return String::new();
+    };
+    let (day, today) = (t.date_naive(), now.date_naive());
+    if day == today {
+        t.format("%H:%M").to_string()
+    } else if today.pred_opt() == Some(day) {
+        t.format("Yesterday %H:%M").to_string()
+    } else if day.year() == today.year() {
+        t.format("%-d %b %H:%M").to_string()
+    } else {
+        t.format("%-d %b %Y %H:%M").to_string()
+    }
+}
+
+/// How a routine's last run went, for the + menu and the switcher: "Ran 14:05 ✓",
+/// "Failed yesterday 09:30", and whether it went wrong.
+pub fn routine_went(r: &Routine) -> (String, bool) {
+    let when = when_sent(r.last_at, chrono::Local::now());
+    let when = match when.strip_prefix("Yesterday") {
+        Some(rest) => format!("yesterday{rest}"),
+        None => when,
+    };
+    match r.last_status.as_str() {
+        "" => ("Not run yet".into(), false),
+        "running" => ("Running now".into(), false),
+        "waiting" => ("Waiting for its chat".into(), false),
+        "done" | "quiet" => (format!("Ran {when} ✓"), false),
+        "skipped" => (format!("Skipped {when}"), false),
+        _ => (format!("Failed {when}"), true),
+    }
+}
+
 /// How long ago something was, `ms` before now, in a few words: "just now", "5 min
 /// ago", "2 h ago", "yesterday", "3 days ago".
 pub fn ago(ms: i64) -> String {
