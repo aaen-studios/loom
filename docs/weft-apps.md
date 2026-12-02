@@ -24,7 +24,7 @@ Contents:
 
 - **The apps still hold no logic.** A view's script runs on the instance. What has to be smooth or exact runs in the apps as data they play, the way they already play keyframes: transitions, springs, keyframes, particles, a sequencer's clock and its sounds. The apps never run a view's code.
 - **Logic can tick at the display's rate** (`requestAnimationFrame`), for what's a simulation rather than an animation: a game's physics, Life. Its drawings go out as deltas that aren't kept ([Frames](#frames)).
-- **Weft 2.** A view that uses a new kind of node (`particles`, `media`) or a new op (`pixels`, `dots`, `rects`) is `v: 2`; an app says `weft: 2` in `hello` once it draws them, and an older app gets the view's picture, as now. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
+- **Weft 2** ([weft-ir.md, "The view"](weft-ir.md#the-view)). A view with a new kind of node (`particles`, `media`) is `v: 2` too, as one with `dots`, `rects` or `pixels` is. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
 - **Desktop, iPhone and web alike.** Every area lands in `desktop/src/weft/`, `ios/Loom/Weft/` and `design/weft.js` together, with a gallery example in `design/weft/gallery/` that recreates its scene from the video.
 
 ## Motion
@@ -64,7 +64,7 @@ Contents:
 
 - `rotate-x-N`, `rotate-y-N` (and negative, and `[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px), `backface-hidden`. A `perspective-…` on a box applies to its children that turn in 3D, as CSS's does. IR: `tf` gains `rx`, `ry` (degrees), `tz` (pixels) and `persp` (pixels, 0 for none), and `backface: false`.
 - **Boxes** turn in 3D on all three apps: the web by CSS, the iPhone with `rotation3DEffect`, the desktop through a transform its renderer applies to everything a box paints.
-- **Inside a drawing** groups nest in 3D (as `transform-style: preserve-3d`): each `push` composes a 4 × 4 matrix and the apps project every point with the drawing's perspective, culling a path that faces away when `backface-hidden`. That's how a cube turns.
+- **Inside a drawing** groups nest in 3D (as `transform-style: preserve-3d`): each `push` composes a 4 × 4 matrix and the apps project every point with the drawing's perspective, culling a path that faces away when `backface-hidden`. That's how a cube turns. The desktop draws a drawing in 3D on the CPU, as it draws effects.
 
 ### Reduced motion and off screen
 
@@ -72,22 +72,7 @@ Everything above holds still when the system asks for less motion: entrances and
 
 ## Drawing
 
-### More, faster
-
-- A drawing has up to **20,000 ops**, and the batch ops make many shapes one op each: `{"op": "dots", "xyr": [x, y, r, …], "fill" | "fills": [colours]}` and `{"op": "rects", "xywh": [x, y, w, h, …], "r", "fill" | "fills"}`, 50,000 shapes a view in all.
-- **In logic, a canvas can draw by calls**: `<canvas viewBox="0 0 320 200" draw={(g) => { g.fill("accent"); g.circle(40, 40, 12) }} />`, where `g` has `rect`, `circle`, `ellipse`, `line`, `path`, `poly`, `text`, `image`, `pixels`, `dots`, `rects`, `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, `save`, `restore`, `translate`, `rotate`, `scale` and `group(opts, fn)`. The Worker turns the calls into the same commands.
-
-### Effects
-
-- On any op and group: `blur` (in the drawing's units), `shadow` (`{x, y, blur, color}`; a glow is a shadow with no offset), `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`) and `alpha`. On a group they apply to the group as one layer.
-- **Gradients everywhere**: linear and radial with any number of stops, and conic (`{"conic": [cx, cy, angle], "stops": …}`), in drawings and as a box's paint, on all three apps. Classes: `bg-[conic-gradient(…)]`, `bg-radial` with `from-`/`via-`/`to-`.
-- Boxes: `glow-…` (`glow-accent`, `glow-[0_0_24px_var(--pink)]`) is a shadow with no offset; `blur-…` and `backdrop-blur-…` as before.
-- **The desktop** draws a drawing that uses blur, blend, a shadow, more than two stops, a radial or conic gradient, pixels or 3D on the CPU (tiny-skia) into a picture it paints, at the screen's scale, and the rest with GPUI's paths as now.
-
-### Pixels
-
-- `{"op": "pixels", "x", "y", "w", "h", "cols", "rows", "palette": [colours], "cells": "0012…"}`: a grid of `cols` × `rows` cells over the box `x, y, w, h`, each cell a character of `cells` (`0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`: up to 64 colours of `palette`; `.` is clear), or `"rgba"`: the cells as RGBA bytes in base64. Drawn sharp, cell by cell, unless `"smooth": true`. 256 × 256 cells at most an op, 262,144 a view.
-- In a canvas command it's the same; in logic, `g.pixels(x, y, w, h, cols, rows, palette, cells)`.
+Batches, effects, every gradient and pixels are in [weft-spec.md, "Canvas"](weft-spec.md#canvas) and [weft-ir.md, "Drawings"](weft-ir.md#drawings) now.
 
 ### Particles
 
@@ -204,8 +189,6 @@ A view still has no network. The instance fetches for it, on its declared terms.
 | | |
 |---|---|
 | Frames from logic | 60 a second to the same machine, 30 to others, 100 ms each |
-| A drawing | 20,000 ops; 50,000 shapes in batches a view |
-| Pixels | 256 × 256 cells an op, 262,144 a view |
 | Particles | 2,000 alive a view, `spill` 240 px |
 | Sounds | 32 a view, 32 voices at once; a sample 10 MB and 60 s; 8 tracks of 64 steps a sequencer, 4 sequencers |
 | Pointer moves | 60 a second, a frame each |

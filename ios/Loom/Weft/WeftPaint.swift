@@ -152,6 +152,9 @@ struct WBackdrop: View {
             // CSS's `farthest-corner`.
             let r = [CGPoint.zero, CGPoint(x: size.width, y: 0), CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max() ?? 1
             return .radialGradient(gradient(stops), center: c, startRadius: 0, endRadius: r)
+        case .conic(let cx, let cy, let from, let stops):
+            // CSS's angle starts at the top; SwiftUI's at the right.
+            return .conicGradient(gradient(stops), center: CGPoint(x: size.width * cx, y: size.height * cy), angle: .degrees(from - 90))
         }
     }
 
@@ -161,6 +164,20 @@ struct WBackdrop: View {
 }
 
 // MARK: Drawings
+
+private extension WOp {
+    /// Whether it mixes with what's under it.
+    var blends: Bool {
+        switch self {
+        case .path(_, let l): return l.fx.blend != .normal
+        case .text(_, let t): return t.fx.blend != .normal
+        case .dots(let b), .rects(let b): return b.fx.blend != .normal
+        case .pixels(let p): return p.fx.blend != .normal
+        case .push(_, _, _, let fx): return fx.blend != .normal
+        case .image, .pop: return false
+        }
+    }
+}
 
 extension WSeg {
     static func path(_ d: [WSeg]) -> Path {
@@ -222,15 +239,22 @@ func weftWidth(_ text: String, _ size: Double, _ weight: Double = 400, mono: Boo
     return Double((text as NSString).size(withAttributes: [.font: weftUIFont(size, weight, mono: mono)]).width)
 }
 
-/// A drawing's ops, its `vb` scaled into the box, keeping its shape unless `fill`.
+/// A drawing's ops, its `vb` scaled into the box, keeping its shape unless `fill`. A
+/// group or an op with effects is drawn as one layer: blurred, over its shadow, mixed
+/// by its blend (docs/weft-ir.md, "Drawings").
 struct WDrawing: View {
     var d: WDraw
     var theme: WTheme
     var fg: Color
     var files: [String: String]
 
+    /// Where the drawing has got to in its ops.
+    private final class Cursor {
+        var i = 0
+    }
+
     var body: some View {
-        Canvas { g, size in
+        let canvas = Canvas { g, size in
             let (vw, vh) = (max(d.vb[2], 0.001), max(d.vb[3], 0.001))
             var (sx, sy) = (size.width / vw, size.height / vh)
             if !d.fill { sx = min(sx, sy); sy = sx }
@@ -238,62 +262,180 @@ struct WDrawing: View {
             let oy = (size.height - vh * sy) / 2 - d.vb[1] * sy
             var base = g
             base.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: ox, ty: oy))
-            var stack = [base]
-            for op in d.ops {
-                switch op {
-                case .push(let m, let clip, let alpha):
-                    var c = stack[stack.count - 1]
-                    c.concatenate(affine(m))
-                    c.opacity *= alpha
-                    if let clip { c.clip(to: WSeg.path(clip)) }
-                    stack.append(c)
-                case .pop:
-                    if stack.count > 1 { stack.removeLast() }
-                case .path(let segs, let look):
-                    var c = stack[stack.count - 1]
-                    c.opacity *= look.alpha
-                    let p = WSeg.path(segs)
-                    if let fill = look.fill {
-                        c.fill(p, with: shading(fill), style: FillStyle(eoFill: look.evenOdd))
+            let at = Cursor()
+            while at.i < d.ops.count { run(at, &base) }
+        }
+        // A blend mixes with what's in the drawing only.
+        return canvas.modifier(Isolated(on: d.ops.contains { $0.blends }))
+    }
+
+    /// A drawing that blends, drawn on its own before it's laid over the view.
+    private struct Isolated: ViewModifier {
+        var on: Bool
+
+        @ViewBuilder func body(content: Content) -> some View {
+            if on { content.compositingGroup() } else { content }
+        }
+    }
+
+    /// The ops from `at` into `g` until the group they're in ends.
+    private func run(_ at: Cursor, _ g: inout GraphicsContext) {
+        while at.i < d.ops.count {
+            let op = d.ops[at.i]
+            at.i += 1
+            switch op {
+            case .pop:
+                return
+            case .push(let m, let clip, let alpha, let fx):
+                var c = g
+                c.concatenate(affine(m))
+                if let clip { c.clip(to: WSeg.path(clip)) }
+                c.opacity *= alpha
+                if fx.any {
+                    effects(fx, &c)
+                    c.drawLayer { layer in
+                        var l = layer
+                        run(at, &l)
                     }
-                    if let stroke = look.stroke {
-                        let cap: CGLineCap = look.cap == "round" ? .round : look.cap == "square" ? .square : .butt
-                        let join: CGLineJoin = look.join == "round" ? .round : look.join == "bevel" ? .bevel : .miter
-                        c.stroke(p, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
-                    }
-                case .text(let words, let t):
-                    var c = stack[stack.count - 1]
-                    c.opacity *= t.alpha
-                    let color: Color
-                    if case .color(let col)? = t.fill { color = theme.color(col, fg) } else { color = fg }
-                    let text = c.resolve(Text(words.replacingOccurrences(of: "\n", with: " ")).font(weftFont(t.size, t.weight, mono: t.mono)).foregroundStyle(color))
-                    let m = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
-                    let ax: CGFloat = t.anchor == "middle" ? 0.5 : t.anchor == "end" ? 1 : 0
-                    let baseline = text.firstBaseline(in: m)
-                    let y: CGFloat
-                    switch t.base {
-                    case "middle": y = t.y - m.height / 2
-                    case "hanging": y = t.y
-                    default: y = t.y - baseline
-                    }
-                    c.draw(text, in: CGRect(x: t.x - m.width * ax, y: y, width: m.width, height: m.height))
-                case .image(let file, let r):
-                    guard let path = files[file], let ui = UIImage(contentsOfFile: path) else { continue }
-                    let c = stack[stack.count - 1]
-                    c.draw(Image(uiImage: ui), in: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
+                } else {
+                    run(at, &c)
                 }
+            case .path(let segs, let look):
+                var c = g
+                c.opacity *= look.alpha
+                effects(look.fx, &c)
+                let p = WSeg.path(segs)
+                if let fill = look.fill {
+                    c.fill(p, with: shading(fill), style: FillStyle(eoFill: look.evenOdd))
+                }
+                if let stroke = look.stroke {
+                    let cap: CGLineCap = look.cap == "round" ? .round : look.cap == "square" ? .square : .butt
+                    let join: CGLineJoin = look.join == "round" ? .round : look.join == "bevel" ? .bevel : .miter
+                    c.stroke(p, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
+                }
+            case .text(let words, let t):
+                var c = g
+                c.opacity *= t.alpha
+                effects(t.fx, &c)
+                let color: Color
+                if case .color(let col)? = t.fill { color = theme.color(col, fg) } else { color = fg }
+                let text = c.resolve(Text(words.replacingOccurrences(of: "\n", with: " ")).font(weftFont(t.size, t.weight, mono: t.mono)).foregroundStyle(color))
+                let m = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
+                let ax: CGFloat = t.anchor == "middle" ? 0.5 : t.anchor == "end" ? 1 : 0
+                let baseline = text.firstBaseline(in: m)
+                let y: CGFloat
+                switch t.base {
+                case "middle": y = t.y - m.height / 2
+                case "hanging": y = t.y
+                default: y = t.y - baseline
+                }
+                c.draw(text, in: CGRect(x: t.x - m.width * ax, y: y, width: m.width, height: m.height))
+            case .image(let file, let r):
+                guard let path = files[file], let ui = UIImage(contentsOfFile: path) else { continue }
+                g.draw(Image(uiImage: ui), in: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
+            case .dots(let b):
+                batch(b, 3, &g) { p, v in
+                    p.addEllipse(in: CGRect(x: v[v.startIndex] - v[v.startIndex + 2], y: v[v.startIndex + 1] - v[v.startIndex + 2], width: 2 * v[v.startIndex + 2], height: 2 * v[v.startIndex + 2]))
+                }
+            case .rects(let b):
+                batch(b, 4, &g) { p, v in
+                    let (x, y, w, h) = (v[v.startIndex], v[v.startIndex + 1], v[v.startIndex + 2], v[v.startIndex + 3])
+                    guard w > 0, h > 0 else { return }
+                    let r = CGRect(x: x, y: y, width: w, height: h)
+                    if b.r > 0 { p.addRoundedRect(in: r, cornerSize: CGSize(width: min(b.r, w / 2), height: min(b.r, h / 2))) } else { p.addRect(r) }
+                }
+            case .pixels(let px):
+                var c = g
+                c.opacity *= px.alpha
+                effects(px.fx, &c)
+                guard let image = cells(px, c.environment) else { continue }
+                c.draw(Image(decorative: image, scale: 1).interpolation(px.smooth ? .medium : .none), in: CGRect(x: px.at[0], y: px.at[1], width: px.at[2], height: px.at[3]))
             }
         }
     }
 
+    /// An op's or a group's effects on the context it's drawn in.
+    private func effects(_ fx: WFx, _ c: inout GraphicsContext) {
+        switch fx.blend {
+        case .normal: break
+        case .multiply: c.blendMode = .multiply
+        case .screen: c.blendMode = .screen
+        case .overlay: c.blendMode = .overlay
+        case .darken: c.blendMode = .darken
+        case .lighten: c.blendMode = .lighten
+        case .plus: c.blendMode = .plusLighter
+        case .difference: c.blendMode = .difference
+        }
+        // Blurred first, then over its shadow, as on the desktop and the web.
+        if fx.blur > 0 { c.addFilter(.blur(radius: fx.blur)) }
+        if let s = fx.shadow {
+            c.addFilter(.shadow(color: theme.color(s.color, fg), radius: s.blur / 2, x: s.x, y: s.y))
+        }
+    }
+
+    /// Many shapes, `per` numbers each: in one paint, one path; each in its own colour,
+    /// a path a colour.
+    private func batch(_ b: WBatch, _ per: Int, _ g: inout GraphicsContext, _ add: (inout Path, ArraySlice<Double>) -> Void) {
+        var c = g
+        c.opacity *= b.alpha
+        effects(b.fx, &c)
+        let n = b.list.count / per
+        if b.fills.isEmpty {
+            var p = Path()
+            for k in 0..<n { add(&p, b.list[k * per..<(k + 1) * per]) }
+            c.fill(p, with: shading(b.fill ?? .color(.current)))
+            return
+        }
+        var by: [WColor: Path] = [:]
+        var order: [WColor] = []
+        for k in 0..<n {
+            let col = k < b.fills.count ? b.fills[k] : b.fills[b.fills.count - 1]
+            if by[col] == nil { order.append(col) }
+            add(&by[col, default: Path()], b.list[k * per..<(k + 1) * per])
+        }
+        for col in order { c.fill(by[col] ?? Path(), with: .color(theme.color(col, fg))) }
+    }
+
+    /// What paints with an ink. A conic gradient's angle is CSS's, from the top, where
+    /// SwiftUI's starts from the right.
     private func shading(_ ink: WInk) -> GraphicsContext.Shading {
+        let gradient = { (stops: [WStop]) in Gradient(stops: stops.map { .init(color: theme.color($0.color, fg), location: $0.at) }) }
         switch ink {
         case .color(let c): return .color(theme.color(c, fg))
         case .linear(let l, let stops):
-            return .linearGradient(Gradient(stops: stops.map { .init(color: theme.color($0.color, fg), location: $0.at) }), startPoint: CGPoint(x: l[0], y: l[1]), endPoint: CGPoint(x: l[2], y: l[3]))
+            return .linearGradient(gradient(stops), startPoint: CGPoint(x: l[0], y: l[1]), endPoint: CGPoint(x: l[2], y: l[3]))
         case .radial(let r, let stops):
-            return .radialGradient(Gradient(stops: stops.map { .init(color: theme.color($0.color, fg), location: $0.at) }), center: CGPoint(x: r[0], y: r[1]), startRadius: 0, endRadius: r[2])
+            return .radialGradient(gradient(stops), center: CGPoint(x: r[0], y: r[1]), startRadius: 0, endRadius: r[2])
+        case .conic(let c, let stops):
+            return .conicGradient(gradient(stops), center: CGPoint(x: c[0], y: c[1]), angle: .degrees(c[2] - 90))
         }
+    }
+
+    /// A pixels op's cells as a picture, a pixel a cell.
+    private func cells(_ px: WPixels, _ env: EnvironmentValues) -> CGImage? {
+        var bytes = [UInt8](repeating: 0, count: px.cols * px.rows * 4)
+        switch px.cells {
+        case .rgba(let data):
+            for (i, b) in data.enumerated() { bytes[i] = b }
+            // Premultiplied, as the picture is drawn.
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                let a = Int(bytes[i + 3])
+                for k in 0..<3 { bytes[i + k] = UInt8((Int(bytes[i + k]) * a + 127) / 255) }
+            }
+        case .palette(let palette, let idx):
+            let shown: [[UInt8]] = palette.map { col in
+                let r = theme.color(col, fg).resolve(in: env)
+                let a = Double(r.opacity)
+                return [Double(r.red) * a, Double(r.green) * a, Double(r.blue) * a, a].map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
+            }
+            for (i, k) in idx.enumerated() {
+                guard let k, Int(k) < shown.count else { continue }
+                bytes.replaceSubrange(i * 4..<i * 4 + 4, with: shown[Int(k)])
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return CGImage(width: px.cols, height: px.rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: px.cols * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: px.smooth, intent: .defaultIntent)
     }
 }
 

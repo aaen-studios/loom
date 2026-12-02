@@ -8,7 +8,7 @@ module shared.weft.classes
 // tree's. Each variant (`hover:`, `dark:`, `md:`…) has a flat style of its own.
 import std.json.{Json}
 import shared.obj.{Obj}
-import shared.weft.colors.{class_color}
+import shared.weft.colors.{class_color, css_color, css_gradient}
 
 pub type Flat = LinkedMap<String, Json>
 
@@ -148,6 +148,29 @@ fn shadow(v: String) -> Json? {
         out.push(Obj.new().j("x", num(x)).j("y", num(y)).j("blur", num(blur)).j("spread", num(spread)).s("color", "#000000{digits[hi..hi + 1]}{digits[lo..lo + 1]}").done())
     }
     return some(Json.Array(out))
+}
+
+// A glow's shadow: a colour as a class names it, 16 px of blur, or in brackets as
+// box-shadow writes one (`0_0_24px_var(--pink)`; one length is its blur).
+fn glow(v: String) -> Json? {
+    if v.starts_with("[") and v.ends_with("]") {
+        var ns = List<f64>()
+        var color = String("@accent")
+        for w in v[1..v.len() - 1].split("_") {
+            if w.len() == 0 { continue }
+            if let px = css_px(w.copy()) { ns.push(px) } else if let c = css_color(w.copy()) { color = c } else { return none }
+        }
+        let (x, y, blur, spread) = match ns.len() {
+            0 => (0.0, 0.0, 16.0, 0.0),
+            1 => (0.0, 0.0, ns[0], 0.0),
+            2 => (ns[0], ns[1], 16.0, 0.0),
+            3 => (ns[0], ns[1], ns[2], 0.0),
+            _ => (ns[0], ns[1], ns[2], ns[3]),
+        }
+        return some(Obj.new().j("x", num(x)).j("y", num(y)).j("blur", num(blur)).j("spread", num(spread)).s("color", color).done())
+    }
+    let c = class_color(v) else return none
+    return some(Obj.new().i("x", 0).i("y", 0).i("blur", 16).i("spread", 0).s("color", c).done())
 }
 
 fn blur_value(v: String) -> f64? {
@@ -627,9 +650,39 @@ pub fn utility(class: String, f: mut Flat) -> bool {
         return false
     }
     if u.starts_with("bg-linear-to-") { return utility("bg-gradient-to-{u[13..]}", mut f) }
+    // A radial or conic gradient of the from-, via- and to- colours: `bg-radial`,
+    // `bg-radial-[at_25%_25%]`, `bg-conic`, `bg-conic-90`.
+    if u == "bg-radial" or u.starts_with("bg-radial-[") {
+        set(mut f, "gkind", Json.Str(String("radial")))
+        if u.starts_with("bg-radial-[") {
+            let g = css_gradient("radial-gradient({u[11..u.len() - 1]}, red, red)") else return false
+            set(mut f, "gat", g.get(String("radial")) ?? Json.Null)
+        }
+        return true
+    }
+    if u == "bg-conic" or u.starts_with("bg-conic-") {
+        set(mut f, "gkind", Json.Str(String("conic")))
+        if u.starts_with("bg-conic-[") {
+            let g = css_gradient("conic-gradient({u[10..u.len() - 1]}, red, red)") else return false
+            let c = g.get(String("conic")) ?? Json.Null
+            set(mut f, "gat", Json.Array([c.at(0) ?? Json.Float(0.5), c.at(1) ?? Json.Float(0.5)]))
+            set(mut f, "gdir", c.at(2) ?? Json.Int(0))
+        } else if u.starts_with("bg-conic-") {
+            let n = f64.parse(u[9..]) else return false
+            set(mut f, "gdir", num(n * sign))
+        }
+        return true
+    }
     if u.starts_with("bg-") {
         if u == "bg-none" {
             set(mut f, "bg", Json.Str(String("transparent")))
+            return true
+        }
+        // A gradient as CSS writes it: `bg-[radial-gradient(circle_at_top,_var(--sky),_transparent)]`.
+        // `bg-[rgb(…)]` and `bg-[var(--mint)]` are colours, below.
+        if u.starts_with("bg-[") and u.ends_with(")]") and u.contains("gradient(") {
+            let g = css_gradient(u[4..u.len() - 1]) else return false
+            set(mut f, "bg", g)
             return true
         }
         let c = class_color(u[3..]) else return false
@@ -778,6 +831,13 @@ pub fn utility(class: String, f: mut Flat) -> bool {
         let v = if u == "shadow" { String() } else { u[7..] }
         let s = shadow(v) else return false
         set(mut f, "shadow", s)
+        return true
+    }
+    // A glow: a shadow with no offset, `glow-accent`, `glow-pink/60`, or as CSS's
+    // box-shadow writes one, `glow-[0_0_24px_var(--pink)]`.
+    if u.starts_with("glow-") {
+        let g = glow(u[5..]) else return false
+        set(mut f, "glow", g)
         return true
     }
 
@@ -1131,9 +1191,25 @@ pub fn finish(f: Flat) -> Json {
         var stops: List<Json> = [Json.Array([val(f, "gfromat") ?? Json.Int(0), Json.Str(from)])]
         if let via = (val(f, "gvia") ?? Json.Null).as_str() { stops.push(Json.Array([val(f, "gviaat") ?? Json.Float(0.5), Json.Str(via)])) }
         stops.push(Json.Array([val(f, "gtoat") ?? Json.Int(1), Json.Str(to)]))
-        out = out.j("bg", Obj.new().j("linear", val(f, "gdir") ?? Json.Int(180)).j("stops", Json.Array(stops)).done())
+        let kind = (val(f, "gkind") ?? Json.Null).as_str() ?? String("linear")
+        let at = val(f, "gat") ?? Json.Array([Json.Float(0.5), Json.Float(0.5)])
+        if kind == "radial" {
+            out = out.j("bg", Obj.new().j("radial", at).j("stops", Json.Array(stops)).done())
+        } else if kind == "conic" {
+            out = out.j("bg", Obj.new().j("conic", Json.Array([at.at(0) ?? Json.Float(0.5), at.at(1) ?? Json.Float(0.5), val(f, "gdir") ?? Json.Int(0)])).j("stops", Json.Array(stops)).done())
+        } else {
+            out = out.j("bg", Obj.new().j("linear", val(f, "gdir") ?? Json.Int(180)).j("stops", Json.Array(stops)).done())
+        }
     } else if let bg = val(f, "bg") {
         out = out.j("bg", bg)
+    }
+    if let g = val(f, "glow") {
+        var list = List<Json>()
+        if let had = out.m.find(String("shadow")) {
+            if let Json.Array(l) = had.copy() { list = l }
+        }
+        list.push(g)
+        out = out.j("shadow", Json.Array(list))
     }
     if f.contains("ringw") or f.contains("ringc") {
         out = out.j("ring", Obj.new().j("w", val(f, "ringw") ?? Json.Int(3)).j("color", val(f, "ringc") ?? Json.Str(String("@accent/0.5"))).j("offset", val(f, "ringoff") ?? Json.Int(0)).done())

@@ -13,6 +13,8 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+
 A view that binds shared tables has `bind`, each `<data>` bound to one by its name: `{"sales": {"table": "sales", "where": {"year": 2026}, "order": "-day", "limit": 400, "fields": ["day", "total"], "write": true}}`, with what it doesn't say left out, and `data`, the rows the instance read of each by the same name, each its fields and its `id`. An app needs neither to draw it: the tree is built from them.
 
 A view the person answered has `answered`: `{"node": "n12", "form": true, "at": 1796216520000, "time": "14:02", "values": {"Ship": true}}`, the node pressed or the form sent, when, and for a form its values by name ([Answers](weft-spec.md#answers)). Its `tree` is then locked by the instance, so an app only draws it: the form's fields have the values sent and `disabled`, its submit button is a `box` row with a check icon and "Sent · 14:02", the reply button pressed is marked with an accent border and a check, and every other node that replied or sent has no `press`, `disabled`, and is quieter (`opacity`).
@@ -142,7 +144,7 @@ A **length** is a number of pixels, `"50%"` of the box it's in, `"fit"` (as big 
 
 A **colour** is `"@token"`, `"@token/0.15"` (that token, 15% opaque), `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or `"current"`. The tokens are loom's own, from `design/tokens.toml`, in the theme the app shows: `bg`, `side`, `raised`, `raised-2`, `hover`, `active`, `line`, `line-strong`, `ink`, `ink-2`, `ink-3`, `button`, `button-ink`, `bubble`, `ok`, `bad`, `warn`, the thread colours (`periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender`, `grey`, `coral`, `moss`, `teal`, `plum`), `accent` (the agent's colour, a thread colour) and `chart-1` to `chart-8` (`periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender` and `coral`, in that order).
 
-A **paint** is a colour, or a gradient: `{"linear": angle, "stops": [[at, colour], …]}`, the angle in degrees as CSS's (`90` is to the right), `at` from 0 to 1; or `{"radial": [cx, cy], "stops": …}`, its middle as fractions of the box.
+A **paint** is a colour, or a gradient with any number of stops: `{"linear": angle, "stops": [[at, colour], …]}`, the angle in degrees as CSS's (`90` is to the right), `at` from 0 to 1; `{"radial": [cx, cy], "stops": …}`, its middle as fractions of the box; or `{"conic": [cx, cy, angle], "stops": …}`, its middle as fractions of the box and the angle it starts from, in degrees clockwise from the top.
 
 ### Variants
 
@@ -154,13 +156,18 @@ A `draw` node is SVG and canvas alike, flattened by the instance into a list of 
 
 | `op` | Fields |
 |---|---|
-| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `alpha` |
-| `text` | `x`, `y`, `text`, `size`, `weight`, `font`, `fill`, `anchor` (`start`, `middle`, `end`), `base` (`alphabetic`, `middle`, `hanging`), `alpha` |
+| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `alpha`, effects |
+| `text` | `x`, `y`, `text`, `size`, `weight`, `font`, `fill`, `anchor` (`start`, `middle`, `end`), `base` (`alphabetic`, `middle`, `hanging`), `alpha`, effects |
 | `image` | `file`, `x`, `y`, `w`, `h` |
-| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha` |
+| `dots` | Many circles: `xyr`, three numbers a dot (`[x, y, r, x, y, r, …]`); `fill`, a paint for all, or `fills`, a colour a dot; `alpha`, effects. Weft 2 |
+| `rects` | Many rectangles: `xywh`, four numbers each; `r`, their corners; `fill` or `fills`; `alpha`, effects. Weft 2 |
+| `pixels` | A grid of `cols` × `rows` cells (1 to 256 each) filling the box `x`, `y`, `w`, `h`: `palette`, colours, and `cells`, a character a cell, row by row (`0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_` for the palette's first 64 colours; `.` for none); or `rgba`, the cells as RGBA bytes in base64. Sharp, cell by cell, unless `smooth`. `alpha`, effects. Weft 2 |
+| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha`, effects |
 | `pop` | Ends the group the last `push` started |
 
-A gradient's place in a drawing is in the drawing's space: `{"linear": [x1, y1, x2, y2], "stops": …}`, `{"radial": [cx, cy, r], "stops": …}`.
+A gradient's place in a drawing is in the drawing's space: `{"linear": [x1, y1, x2, y2], "stops": …}`, `{"radial": [cx, cy, r], "stops": …}`, `{"conic": [cx, cy, angle], "stops": …}` (the angle it starts from, in degrees clockwise from the top), each with any number of stops.
+
+The **effects** are `blur` (how far, as a Gaussian's σ in the drawing's units), `shadow` (`{"x", "y", "blur", "color"}`, cast under what's drawn, its `blur` a radius as CSS's; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus` or `difference`, with what's under it in the drawing only). What has them is blurred, laid over its shadow, then blended. A `push` with effects draws its ops as one layer and applies them to that; a `push` with only `alpha` is the same as each op inside having it. A batch's shapes are drawn a colour at a time, so where two colours overlap either may be on top.
 
 ## Charts
 
@@ -192,4 +199,4 @@ The app draws the plot inside its node, leaving room on the left for the y ticks
 
 ## Limits
 
-An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 5,000 ops in a drawing, 12 series and 2,000 points in a chart, 30 pictures.
+An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 20,000 ops in a drawing, 50,000 shapes in batches and 262,144 cells a view, 12 series and 2,000 points in a chart, 30 pictures.

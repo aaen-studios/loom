@@ -4536,6 +4536,7 @@ dependencies = [
  "qrcode",
  "raw-window-handle",
  "serde_json",
+ "tiny-skia",
  "tray-icon",
  "webview2-com",
  "windows 0.62.2",

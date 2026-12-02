@@ -20323,7 +20323,7 @@ impl Instance {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("delta")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).s("kind", block.kind.copy()).i("pos", 0).s("text", block.text.copy()).maybe("parent", inside).done()}")
                 } else if block.kind == "card" {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("card")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("card", block.card.copy()).done()}")
-                } else if block.kind == "view" and weft >= views.VERSION {
+                } else if block.kind == "view" and weft > 0 and views.draws(block.card.copy(), weft) {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("view", block.card.copy()).done()}")
                 }
                 b += 1

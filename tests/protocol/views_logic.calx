@@ -185,6 +185,22 @@ export default function View() {
 </script></view>
 "#
 
+const DRAWN: str = #"
+<view id="drawn"><script>
+export const state = { r: 3 }
+export default function View() {
+  return <canvas viewBox="0 0 100 100" draw={(g) => {
+    g.fill("accent").blur(2)
+    g.circle(50, 50, 10)
+    g.save(); g.translate(10, 10); g.fill("mint"); g.rect(0, 0, 5, 5); g.restore()
+    g.blur(null)
+    g.dots([1, 1, 1, 2, 2, 1], ["pink", "sky"])
+    g.group({ blend: "screen" }, (h) => h.circle(5, 5, state.r))
+  }} />
+}
+</script></view>
+"#
+
 // The first img node in a tree, or null.
 fn img_in(j: Json) -> Json {
     match j {
@@ -362,6 +378,12 @@ fn run(i: Instance, pictures: String) ! Error {
         drawn = img_in(at(next, "tree"))
     }
     try see(str_at(drawn.copy(), "file") != none and int_at(drawn.copy(), "iw") == some(80), "a picture by address it draws after it's shown is fetched, and goes in as the person's file", "{drawn}")
+
+    // --- A canvas drawn by calls ---
+    let called_msg = try show(mut app, chat.copy(), String("m_11"), String(DRAWN))
+    let called = view_in(called_msg.copy())
+    let ops = "{at(called.copy(), "tree")}"
+    try see(int_at(called.copy(), "v") == some(2) and ops.contains("\"op\":\"dots\"") and ops.contains("\"fills\":[\"@pink\",\"@sky\"]") and ops.contains("\"blur\":2") and ops.contains("\"blend\":\"screen\"") and ops.contains("\"fill\":\"@mint\""), "a canvas draws by calls in logic, its batches making it Weft 2", ops)
 
     // --- A script that doesn't run ---
     let broken = reply_text(try show(mut app, chat.copy(), String("m_7"), String(BROKEN)))

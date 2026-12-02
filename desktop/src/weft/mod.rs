@@ -7,6 +7,7 @@ pub mod draw;
 pub mod logic;
 mod paint;
 pub mod picks;
+mod raster;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -18,11 +19,13 @@ use serde_json::Value;
 /// The most nodes, deepness, ops in a drawing and points in a chart an app draws
 /// (docs/weft-ir.md, "Limits").
 /// The newest Weft version this renderer draws (docs/weft-spec.md), which `hello` says.
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
 const MOST_NODES: usize = 5000;
 const MOST_DEPTH: usize = 64;
-const MOST_OPS: usize = 5000;
+const MOST_OPS: usize = 20000;
 const MOST_POINTS: usize = 2000;
+/// The most cells a side a pixels op has.
+const MOST_SIDE: u32 = 256;
 
 /// A view, as its block in a message keeps it.
 #[derive(Debug)]
@@ -274,12 +277,26 @@ impl Color {
     }
 }
 
-/// A box's paint: a colour or a gradient across it.
+/// A box's paint: a colour or a gradient across it: linear at an angle, radial about
+/// a point, or conic about a point from an angle (fractions of the box, degrees).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     Color(Color),
     Linear(f32, Vec<(f32, Color)>),
     Radial([f32; 2], Vec<(f32, Color)>),
+    Conic([f32; 3], Vec<(f32, Color)>),
+}
+
+impl Paint {
+    /// Whether GPUI can't paint it itself, so it's drawn on the CPU: a gradient with
+    /// more than two stops, a radial or a conic one.
+    pub fn rich(&self) -> bool {
+        match self {
+            Paint::Color(_) => false,
+            Paint::Linear(_, s) => s.len() > 2,
+            Paint::Radial(..) | Paint::Conic(..) => true,
+        }
+    }
 }
 
 fn stops(v: Option<&Value>) -> Vec<(f32, Color)> {
@@ -308,16 +325,22 @@ impl Paint {
         }) {
             return Some(Paint::Radial(c, stops(v.get("stops"))));
         }
+        let n = nums(v.get("conic"));
+        if n.len() == 3 {
+            return Some(Paint::Conic([n[0], n[1], n[2]], stops(v.get("stops"))));
+        }
         None
     }
 }
 
-/// A paint in a drawing, in the drawing's own space.
+/// A paint in a drawing, in the drawing's own space: a colour, or a gradient from
+/// `[x1, y1, x2, y2]`, about `[cx, cy, r]`, or about `[cx, cy]` from an angle.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ink {
     Color(Color),
     Linear([f32; 4], Vec<(f32, Color)>),
     Radial([f32; 3], Vec<(f32, Color)>),
+    Conic([f32; 3], Vec<(f32, Color)>),
 }
 
 impl Ink {
@@ -332,8 +355,150 @@ impl Ink {
         if n.len() == 3 {
             return Some(Ink::Radial([n[0], n[1], n[2]], stops(v.get("stops"))));
         }
+        let n = nums(v.get("conic"));
+        if n.len() == 3 {
+            return Some(Ink::Conic([n[0], n[1], n[2]], stops(v.get("stops"))));
+        }
         None
     }
+
+    /// Whether GPUI's paths can't paint it: anything but a colour or a gradient of two
+    /// stops along a line.
+    pub fn rich(&self) -> bool {
+        match self {
+            Ink::Color(_) => false,
+            Ink::Linear(_, s) => s.len() > 2,
+            Ink::Radial(..) | Ink::Conic(..) => true,
+        }
+    }
+}
+
+/// How an op or a group mixes with what's under it in its drawing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Blend {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    Plus,
+    Difference,
+}
+
+/// A shadow under an op or a group: moved by `x`, `y`, blurred by `blur` (a radius, as
+/// a box's shadow has it), in `color`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FxShadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub color: Color,
+}
+
+/// An op's or a group's effects (docs/weft-ir.md, "Drawings"): a blur (its standard
+/// deviation, in the drawing's units), a shadow, and how it mixes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fx {
+    pub blur: f32,
+    pub shadow: Option<FxShadow>,
+    pub blend: Blend,
+}
+
+impl Fx {
+    fn of(o: &Value) -> Fx {
+        Fx {
+            blur: num(o, "blur").unwrap_or(0.0).max(0.0),
+            shadow: o.get("shadow").and_then(|s| {
+                Some(FxShadow {
+                    x: num(s, "x").unwrap_or(0.0),
+                    y: num(s, "y").unwrap_or(0.0),
+                    blur: num(s, "blur").unwrap_or(0.0).max(0.0),
+                    color: Color::of(s.get("color")?)?,
+                })
+            }),
+            blend: match o.get("blend").and_then(Value::as_str) {
+                Some("multiply") => Blend::Multiply,
+                Some("screen") => Blend::Screen,
+                Some("overlay") => Blend::Overlay,
+                Some("darken") => Blend::Darken,
+                Some("lighten") => Blend::Lighten,
+                Some("plus") => Blend::Plus,
+                Some("difference") => Blend::Difference,
+                _ => Blend::Normal,
+            },
+        }
+    }
+
+    /// Whether it has any effect at all.
+    pub fn any(&self) -> bool {
+        self.blur > 0.0 || self.shadow.is_some() || self.blend != Blend::Normal
+    }
+}
+
+/// A pixels op's cells: each a colour of its palette by place (`None` is clear), or
+/// RGBA bytes, four to a cell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cells {
+    Palette(Vec<Color>, Vec<Option<u8>>),
+    Rgba(Arc<Vec<u8>>),
+}
+
+/// What a pixels op's `cells` say: the palette's colours by `0`–`9`, `a`–`z`, `A`–`Z`,
+/// `-` and `_`, and `.` for clear.
+fn cell(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'z' => Some(b - b'a' + 10),
+        b'A'..=b'Z' => Some(b - b'A' + 36),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn pixels(o: &Value) -> Option<Op> {
+    let side = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=MOST_SIDE as u64).contains(n))
+            .map(|n| n as u32)
+    };
+    let (cols, rows) = (side("cols")?, side("rows")?);
+    let count = (cols * rows) as usize;
+    let cells = if let Some(b) = o.get("rgba").and_then(Value::as_str) {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b).ok()?;
+        if bytes.len() != count * 4 {
+            return None;
+        }
+        Cells::Rgba(Arc::new(bytes))
+    } else {
+        let palette: Vec<Color> = match o.get("palette") {
+            Some(Value::Array(a)) => a.iter().filter_map(Color::of).collect(),
+            _ => Vec::new(),
+        };
+        let text = o.get("cells").and_then(Value::as_str).unwrap_or_default();
+        if text.len() != count {
+            return None;
+        }
+        Cells::Palette(palette, text.bytes().map(cell).collect())
+    };
+    Some(Op::Pixels {
+        at: [
+            num(o, "x").unwrap_or(0.0),
+            num(o, "y").unwrap_or(0.0),
+            num(o, "w").unwrap_or(0.0),
+            num(o, "h").unwrap_or(0.0),
+        ],
+        cols,
+        rows,
+        cells,
+        smooth: o.get("smooth").and_then(Value::as_bool) == Some(true),
+        alpha: num(o, "alpha").unwrap_or(1.0),
+        fx: Fx::of(o),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1350,7 +1515,10 @@ pub enum Op {
         /// Round ends and corners, as Lucide's icons have.
         round_cap: bool,
         round_join: bool,
+        /// Filled by the even-odd rule.
+        even: bool,
         alpha: f32,
+        fx: Fx,
     },
     Text {
         x: f32,
@@ -1363,6 +1531,7 @@ pub enum Op {
         anchor: String,
         base: String,
         alpha: f32,
+        fx: Fx,
     },
     /// A canvas's picture: one of the person's files, by SHA-256, in the rect
     /// `x, y, w, h`.
@@ -1370,11 +1539,60 @@ pub enum Op {
         file: String,
         r: [f32; 4],
     },
+    /// Circles, three numbers each (`x`, `y`, `r`), in one colour or each its own.
+    Dots {
+        xyr: Vec<f32>,
+        fill: Option<Ink>,
+        fills: Vec<Color>,
+        alpha: f32,
+        fx: Fx,
+    },
+    /// Rectangles, four numbers each (`x`, `y`, `w`, `h`), with corners `r`.
+    Rects {
+        xywh: Vec<f32>,
+        r: f32,
+        fill: Option<Ink>,
+        fills: Vec<Color>,
+        alpha: f32,
+        fx: Fx,
+    },
+    /// A grid of `cols` × `rows` cells over `at` (`x`, `y`, `w`, `h`), sharp unless
+    /// `smooth`.
+    Pixels {
+        at: [f32; 4],
+        cols: u32,
+        rows: u32,
+        cells: Cells,
+        smooth: bool,
+        alpha: f32,
+        fx: Fx,
+    },
+    /// A group: what's in it is moved by `m`, and with `alpha` and effects, drawn as
+    /// one layer.
     Push {
         m: [f32; 6],
         alpha: f32,
+        fx: Fx,
     },
     Pop,
+}
+
+impl Op {
+    /// Whether GPUI's paths can't draw it, so its drawing is drawn on the CPU: an
+    /// effect, a gradient they don't have, pixels.
+    pub fn rich(&self) -> bool {
+        let ink = |i: &Option<Ink>| i.as_ref().is_some_and(Ink::rich);
+        match self {
+            Op::Path {
+                fill, stroke, fx, ..
+            } => fx.any() || ink(fill) || ink(stroke),
+            Op::Text { fx, .. } => fx.any(),
+            Op::Dots { fill, fx, .. } | Op::Rects { fill, fx, .. } => fx.any() || ink(fill),
+            Op::Pixels { .. } => true,
+            Op::Push { fx, .. } => fx.any(),
+            Op::Image { .. } | Op::Pop => false,
+        }
+    }
 }
 
 /// A path's command, in absolute coordinates.
@@ -1427,7 +1645,9 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         dash: nums(o.get("dash")),
                         round_cap: o.get("cap").and_then(Value::as_str) == Some("round"),
                         round_join: o.get("join").and_then(Value::as_str) == Some("round"),
+                        even: o.get("even").and_then(Value::as_bool) == Some(true),
                         alpha,
+                        fx: Fx::of(o),
                     },
                     "text" => Op::Text {
                         x: num(o, "x").unwrap_or(0.0),
@@ -1440,6 +1660,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         anchor: text(o, "anchor"),
                         base: text(o, "base"),
                         alpha,
+                        fx: Fx::of(o),
                     },
                     "image" => {
                         let file = text(o, "file");
@@ -1456,6 +1677,36 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                             ],
                         }
                     }
+                    "dots" | "rects" => {
+                        let dots = o.get("op").and_then(Value::as_str) == Some("dots");
+                        let mut list = nums(o.get(if dots { "xyr" } else { "xywh" }));
+                        list.truncate(list.len() - list.len() % if dots { 3 } else { 4 });
+                        let fill = o.get("fill").and_then(Ink::of);
+                        let fills = match o.get("fills") {
+                            Some(Value::Array(a)) => a.iter().filter_map(Color::of).collect(),
+                            _ => Vec::new(),
+                        };
+                        let fx = Fx::of(o);
+                        if dots {
+                            Op::Dots {
+                                xyr: list,
+                                fill,
+                                fills,
+                                alpha,
+                                fx,
+                            }
+                        } else {
+                            Op::Rects {
+                                xywh: list,
+                                r: num(o, "r").unwrap_or(0.0),
+                                fill,
+                                fills,
+                                alpha,
+                                fx,
+                            }
+                        }
+                    }
+                    "pixels" => pixels(o)?,
                     "push" => {
                         let m = nums(o.get("m"));
                         Op::Push {
@@ -1465,6 +1716,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                                 [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
                             },
                             alpha,
+                            fx: Fx::of(o),
                         }
                     }
                     "pop" => Op::Pop,
@@ -1646,6 +1898,8 @@ pub enum Kind {
         ops: Arc<Vec<Op>>,
         icon: bool,
         size: Option<f32>,
+        /// Whether GPUI's paths can't draw it, so it's drawn on the CPU (`Op::rich`).
+        rich: bool,
     },
     Chart(Arc<Chart>),
     Table {
@@ -1767,14 +2021,19 @@ impl Node {
                 ops: Arc::new(ops(v.get("ops"))?),
                 icon: true,
                 size: num(v, "size"),
+                rich: false,
             },
-            "draw" => Kind::Draw {
-                vb: four(v.get("vb")).unwrap_or([0.0, 0.0, 100.0, 100.0]),
-                fill: v.get("fit").and_then(Value::as_str) == Some("fill"),
-                ops: Arc::new(ops(v.get("ops"))?),
-                icon: false,
-                size: None,
-            },
+            "draw" => {
+                let ops = ops(v.get("ops"))?;
+                Kind::Draw {
+                    vb: four(v.get("vb")).unwrap_or([0.0, 0.0, 100.0, 100.0]),
+                    fill: v.get("fit").and_then(Value::as_str) == Some("fill"),
+                    rich: ops.iter().any(Op::rich),
+                    ops: Arc::new(ops),
+                    icon: false,
+                    size: None,
+                }
+            }
             "chart" => Kind::Chart(Arc::new(Chart::of(v))),
             "table" => {
                 let mut rows = Vec::new();

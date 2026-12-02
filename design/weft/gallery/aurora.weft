@@ -1,0 +1,77 @@
+<view title="Northern lights">
+<script>
+  const W = 640, H = 320, HORIZON = 228
+  // The same stars each time: a small hash of their number.
+  const rand = (n: number) => {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
+    return x - Math.floor(x)
+  }
+  const curtains = [
+    { color: "mint", base: 150, amp: 26, len: 92, phase: 0 },
+    { color: "teal", base: 120, amp: 20, len: 70, phase: 1.7 },
+    { color: "lavender", base: 96, amp: 16, len: 54, phase: 3.1 },
+  ]
+  const ridges = [
+    "M0 228 L40 196 L82 210 L130 168 L176 200 L214 182 L250 214 L300 228 Z",
+    "M330 228 L380 206 L428 176 L470 190 L520 150 L566 188 L604 176 L640 198 L640 228 Z",
+  ]
+
+  type Curtain = (typeof curtains)[number]
+  // A curtain's foot, its height there, and how it fades out towards the sides.
+  const foot = (c: Curtain, ci: number, x: number) => c.base + c.amp * Math.sin(x / 70 + c.phase) + 10 * Math.sin(x / 23 + ci)
+  const height = (c: Curtain, x: number) => c.len * (0.55 + 0.45 * Math.sin(x / 41 + c.phase) ** 2) * Math.min(1, Math.min(x, W - x) / 90)
+
+  // The band from a curtain's foot up `part` of its height.
+  function band(c: Curtain, ci: number, part: number) {
+    const xs: number[] = []
+    for (let x = 0; x <= W; x += 16) xs.push(x)
+    const low = xs.map((x) => `${x} ${foot(c, ci, x).toFixed(1)}`)
+    const high = xs.reverse().map((x) => `${x} ${(foot(c, ci, x) - part * height(c, x)).toFixed(1)}`)
+    return `M${low.join(" L")} L${high.join(" L")} Z`
+  }
+
+  // The curtains: bands that brighten towards their foot, and thin rays.
+  function lights(g, rays: boolean) {
+    curtains.forEach((c, ci) => {
+      g.fill(c.color)
+      for (const [part, a] of [[1, 0.2], [0.6, 0.25], [0.25, 0.35]]) g.alpha(a).path(band(c, ci, part))
+      if (!rays) return
+      const xywh: number[] = []
+      for (let x = 0; x <= W; x += 3) {
+        const h = height(c, x)
+        if (h > 1) xywh.push(x - 0.8, foot(c, ci, x) - h, 1.6, h)
+      }
+      g.alpha(0.4).rects(xywh)
+    })
+  }
+
+  function sky(g) {
+    g.fill({ linear: [0, 0, 0, H], stops: [[0, "#04060c"], [1, "#0c1a2a"]] }).rect(0, 0, W, H)
+    const stars: number[] = [], shine: string[] = []
+    for (let i = 0; i < 70; i++) {
+      stars.push(rand(i) * W, rand(i + 99) * (HORIZON - 40), 0.5 + rand(i + 7) * 1.1)
+      const a = Math.round(255 * (0.3 + 0.7 * Math.abs(Math.sin(i))))
+      shine.push("#e9ecff" + a.toString(16).padStart(2, "0"))
+    }
+    g.dots(stars, shine)
+    g.group({ blur: 3, blend: "screen" }, (l) => lights(l, true))
+    g.alpha(1).fill("#060a12").rect(0, HORIZON, W, H - HORIZON)
+    // The lights again in the water, faint.
+    g.save().translate(0, 2 * HORIZON).scale(1, -1)
+    g.group({ alpha: 0.22, blur: 3, blend: "screen" }, (l) => lights(l, false))
+    g.restore()
+    for (const d of ridges) g.alpha(1).fill("#02040a").path(d)
+    g.save().translate(0, 2 * HORIZON).scale(1, -1)
+    for (const d of ridges) g.alpha(0.6).fill("#03060d").path(d)
+    g.restore()
+    for (let i = 0; i < 9; i++) {
+      const x = 40 + i * 66 + 8 * Math.sin(i)
+      g.alpha(1).stroke("#1b2a3d", 1).line(x, 244 + i * 7, x + 40, 244 + i * 7)
+    }
+  }
+
+  export default function View() {
+    return <canvas class="w-full rounded-card" viewBox="0 0 640 320" draw={sky} />
+  }
+</script>
+</view>

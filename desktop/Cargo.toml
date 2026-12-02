@@ -34,6 +34,9 @@ futures-lite = "2.6.1"
 # The mic, for loom's own dictation (src/voice.rs): WASAPI on Windows, Core Audio on a
 # Mac. The core does the rest with what it records.
 cpal = "0.18.2"
+# Draws what GPUI's paths can't in a view's drawings: blurs, shadows, blend modes, every
+# gradient and pixels, on the CPU into a picture (src/weft/raster.rs). Already GPUI's, through resvg.
+tiny-skia = "0.11.4"
 
 [features]
 # Frame timing in perf.log in the data folder (src/perf.rs), for measuring the app.

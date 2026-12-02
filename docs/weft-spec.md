@@ -183,7 +183,7 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 ### Borders, corners, shadows and effects
 
-`border`, `border-0|2|4|8`, `border-t|r|b|l|x|y…`, `border-dashed`, `border-dotted`, `divide-x`, `divide-y`, `rounded`, `rounded-none|sm|md|lg|xl|2xl|3xl|full`, `rounded-t-…` and each corner, `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble` (loom's own radii), `ring`, `ring-1|2|4`, `ring-offset-…`, `outline-…`, `shadow-sm|shadow|shadow-md|shadow-lg|shadow-xl|shadow-none`, `opacity-0`…`opacity-100`, `blur-sm|blur|blur-md|blur-lg`, `backdrop-blur…`, `bg-gradient-to-t|tr|r|br|b|bl|l|tl` with `from-`, `via-`, `to-` and their stops (`from-10%`), `bg-[radial-gradient(…)]`, `mix-blend-…` (`multiply`, `screen`, `overlay`), `grayscale`, `invert`, `brightness-…`.
+`border`, `border-0|2|4|8`, `border-t|r|b|l|x|y…`, `border-dashed`, `border-dotted`, `divide-x`, `divide-y`, `rounded`, `rounded-none|sm|md|lg|xl|2xl|3xl|full`, `rounded-t-…` and each corner, `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble` (loom's own radii), `ring`, `ring-1|2|4`, `ring-offset-…`, `outline-…`, `shadow-sm|shadow|shadow-md|shadow-lg|shadow-xl|shadow-none`, `opacity-0`…`opacity-100`, `blur-sm|blur|blur-md|blur-lg`, `backdrop-blur…`, `bg-gradient-to-t|tr|r|br|b|bl|l|tl` with `from-`, `via-`, `to-` and their stops (`from-10%`), `bg-radial` and `bg-radial-[at_25%_25%]`, `bg-conic`, `bg-conic-90` and `bg-conic-[from_90deg_at_50%_50%]` with the same, `bg-[linear-gradient(…)]`, `bg-[radial-gradient(…)]` and `bg-[conic-gradient(…)]`, `glow-…` (a shadow with no offset: `glow-accent`, `glow-pink/60`, `glow-[0_0_24px_var(--pink)]`), `mix-blend-…` (on an svg's parts), `grayscale`, `invert`, `brightness-…`.
 
 ### Transforms and motion
 
@@ -232,6 +232,8 @@ A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:
 
 An `svg` is drawn natively as vectors, crisp at any size and themed: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use` (of something in the same `svg`), `title` and `marker`, with their usual attributes: `viewBox`, `d`, `x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `width`, `height`, `points`, `transform`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `opacity`, `fill-opacity`, `stroke-opacity`, `font-size`, `text-anchor`, `dominant-baseline`, `marker-end` and `vector-effect`. `fill` and `stroke` take tokens (`fill="var(--accent)"`, `class="fill-ok stroke-line"`) and `currentColor`, so a drawing follows the theme. What says no fill is filled with `currentColor`, not SVG's black. `animate` (SMIL) isn't drawn; classes animate an `svg`'s parts instead. Scripts, `foreignObject`, outside references and `image` with an address are refused.
 
+A part or a `g` can have effects: `filter="url(#glow)"` of a `<filter>` holding an `feGaussianBlur` (`stdDeviation`) or an `feDropShadow` (`dx`, `dy`, `stdDeviation`, `flood-color`, `flood-opacity`), `style="filter: blur(2px)"`, the classes `blur-…`, `shadow-…` and `glow-…`, and a blend, `mix-blend-mode` as an attribute, in `style` or as `mix-blend-…` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus-lighter`, `difference`). A blend mixes with what's under it in the drawing, not the page. A `g` with effects is drawn as one layer, then blurred, laid over its shadow and blended.
+
 ### Canvas
 
 A `canvas` draws from commands, for what's easier as code than as markup: many shapes, generated art, a game's board. Without logic, `draw={[…]}` is the commands as JSON; with logic, `draw={…}` is an expression giving them, worked out each time state changes.
@@ -245,7 +247,26 @@ A `canvas` draws from commands, for what's easier as code than as markup: many s
 ]} />
 ```
 
-The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale` and `alpha`. Fills take tokens, colours and gradients (`{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space. At most 5,000 commands.
+The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+
+- `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`: `[x, y, w, h, …]`, `r`): many shapes in one command, with `fill` for all or `fills`, a colour each. A view draws up to 50,000 shapes this way.
+- `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, and `palette` with `cells`, a character a cell from `0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`, `.` for none; or `rgba`, the cells as RGBA bytes in base64): a grid of cells over the box, sharp unless `"smooth": true`. 256 × 256 cells a command, 262,144 a view.
+- `group` (`ops`, the commands inside): drawn as one layer with its own effects.
+
+Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space. At most 20,000 commands.
+
+With logic, `draw` can also be a function that draws by calls, which the Worker turns into the same commands:
+
+```tsx
+<canvas viewBox="0 0 320 200" draw={(g) => {
+  g.fill("accent").circle(40, 40, 12)
+  g.group({ blur: 2, blend: "screen" }, (l) => l.fill("mint").rect(80, 20, 60, 120))
+}} />
+```
+
+`g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
+
+The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, with its words over the picture, without effects; it draws the rest with GPUI's paths.
 
 ## Charts
 
@@ -545,7 +566,8 @@ file = "examples/budget.weft"
 | Inline data | 2 MB |
 | A bound table | 10,000 rows |
 | A chart | 12 series, 2,000 points |
-| A canvas | 5,000 commands |
+| A drawing | 20,000 ops or commands; 50,000 shapes in batches a view |
+| Pixels | 256 × 256 cells a command, 262,144 a view |
 | Logic | 100 ms an event, 32 MB, state 256 KB, 30 events a second |
 | Views in a reply | 12 |
 | Updates | 10 a second for a view, coalesced to the display's rate in the apps |

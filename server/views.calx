@@ -109,7 +109,7 @@ pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
 
 // What a view's logic changes in it, which a kept copy of it takes on: the
 // rest (its pictures) stays the kept one's.
-const LIVE_FIELDS: str = "tree state data rev title width keyframes stopped"
+const LIVE_FIELDS: str = "v tree state data rev title width keyframes stopped"
 
 // `kept`, a view as a message keeps it, with what `now` (the same view, as its
 // logic left it) has changed.
@@ -414,38 +414,53 @@ pub fn shot(view: Json, rev: i64, light: Json, dark: Json) -> Made {
 // The newest Weft version the instance writes views in (docs/weft-spec.md).
 pub const VERSION: i64 = protocol.WEFT
 
+// Whether an app that draws Weft up to `weft` draws `view`, written in its `v`
+// (1 where it doesn't say).
+pub fn draws(view: Json, weft: i64) -> bool {
+    return weft >= (int_at(view, "v") ?? 1)
+}
+
 // A frame as an app that draws Weft up to `weft` gets it (protocol.md, "Views"):
-// as it is, for one that draws the views in it; for one too old, each view block
-// as the picture of it (a `file` block of its light picture), or, with none yet,
-// a line saying what it is; and none for a `view` frame, whose view such an app
-// sees once its reply is done.
+// as it is, for one that draws the views in it; for one too old for a view, that
+// view's block as the picture of it (a `file` block of its light picture), or,
+// with none yet, a line saying what it is; and none for a `view` frame of a view
+// it can't draw, which such an app sees once its reply is done.
 pub fn for_app(text: own String, weft: i64) -> String? {
     if weft >= VERSION or not text.contains("\"view\"") { return some(text) }
     let j = match parse(text.copy()) {
         ok(j) => j,
         err(_) => return some(text),
     }
-    if str_at(j.copy(), "t") == some(String("view")) { return none }
-    return some("{as_older(j)}")
+    if str_at(j.copy(), "t") == some(String("view")) {
+        if draws(at(j.copy(), "view"), weft) and weft > 0 { return some(text) }
+        return none
+    }
+    var swapped = false
+    let out = as_older(j, weft, mut swapped)
+    if not swapped { return some(text) }
+    return some("{out}")
 }
 
-fn as_older(j: Json) -> Json {
+fn as_older(j: Json, weft: i64, swapped: mut bool) -> Json {
     match j {
         Json.Object(m) => {
             if str_at(j.copy(), "kind") == some(String("view")) {
                 let v = at(j.copy(), "view")
-                if v != Json.Null { return pictured_block(j.copy(), v) }
+                if v != Json.Null and (weft == 0 or not draws(v.copy(), weft)) {
+                    swapped = true
+                    return pictured_block(j.copy(), v)
+                }
             }
             var o = Obj.new()
             for (key, v) in m {
-                o.m.insert(key.copy(), as_older(v.copy()))
+                o.m.insert(key.copy(), as_older(v.copy(), weft, mut swapped))
             }
             return o.done()
         },
         Json.Array(list) => {
             var out = List<Json>()
             for v in list {
-                out.push(as_older(v.copy()))
+                out.push(as_older(v.copy(), weft, mut swapped))
             }
             return Json.Array(out)
         },
@@ -1026,6 +1041,14 @@ fn an_older_app_gets_a_views_picture() {
     let bare = for_app(String(#"{"blocks":[{"kind":"view","view":{"id":"v","title":"Sales"}}]}"#), 0) ?? String()
     assert(bare.contains("\"kind\":\"text\"") and bare.contains("Sales: a view"))
     assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"v"}}"#), 0) == none)
+    // An app that draws Weft 1 gets a view in Weft 1 as it is, and the picture of one
+    // in Weft 2.
+    let both = #"{"blocks":[{"kind":"view","view":{"id":"a","v":1,"title":"Old"}},{"kind":"view","view":{"id":"b","v":2,"title":"New","picture":{"file":"def","width":682,"height":300}}}]}"#
+    let one = for_app(String(both), 1) ?? String()
+    assert(one.contains("\"id\":\"a\"") and one.contains("\"file\":\"def\"") and not one.contains("\"id\":\"b\""), one)
+    assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"a","v":1}}"#), 1) != none)
+    assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"b","v":2}}"#), 1) == none)
+    assert(for_app(String(both), 2) == some(String(both)))
 }
 
 @test
