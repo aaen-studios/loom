@@ -224,7 +224,7 @@ fn main() ! Error {
     try check(str_at(reset.copy(), "t") == some(String("result")) and bool_at(at(reset, "value"), "done") == some(true), "Reset computer is done at once")
     try check(until_state(state.copy(), short.copy(), "none", 20000), "and removes the computer")
     try check(not log_of(state.copy()).contains("volume rm -f loom-computer-u_1-{short}"), "but not its disk")
-    let remade = try say(mut app, chat2, String("m_r1"), String("/mcp computer_screenshot \{\}"))
+    let remade = try say(mut app, chat2.copy(), String("m_r1"), String("/mcp computer_screenshot \{\}"))
     try see(remade.contains("made just now"), "its next call makes it again from the image", remade.copy())
     let for_remove = try app.cmd("q_r2", "agent.create", Obj.new().s("name", String("Gone")).s("acp_agent", String("fake")).done())
     let gone = str_at(at(at(for_remove, "value"), "agent"), "id") ?? String()
@@ -235,6 +235,24 @@ fn main() ! Error {
     try check(until_state(state.copy(), gone.copy(), "none", 20000) and until_logged(state.copy(), "volume rm -f loom-computer-u_1-{gone}", 10000), "and removes the computer and its disk")
     let not_theirs = try app.cmd("q_r5", "computer.reset", Obj.new().s("agent", String("a_nobody")).done())
     try check(str_at(at(not_theirs, "error"), "code") == some(String("not_found")), "another's, or no agent's, is refused")
+
+    // --- Its system ---
+    let systems = "{at(try app.cmd("q_s1", "acp.list", Obj.new().done()), "value")}"
+    try check(systems.contains("\"computer_systems\"") and systems.contains("\"ubuntu\"") and systems.contains("\"fedora\"") and systems.contains("\"icon_svg\""), "acp.list lists the systems, with their logos")
+    let unknown = try app.cmd("q_s2", "agent.update", Obj.new().s("agent", short.copy()).s("computer_system", String("windows")).done())
+    try check(str_at(at(unknown, "error"), "code") == some(String("bad_request")), "a system loom hasn't is refused")
+    let moved = try app.cmd("q_s3", "agent.update", Obj.new().s("agent", short.copy()).s("computer_system", String("ubuntu")).done())
+    try check(str_at(at(at(moved, "value"), "agent"), "computer_system") == some(String("ubuntu")), "an agent's computer moves to another system")
+    try check(until_state(state.copy(), short.copy(), "exited", 20000), "which stops the computer")
+    let on_ubuntu = try say(mut app, chat2.copy(), String("m_s1"), String("/mcp computer_screenshot \{\}"))
+    try see(on_ubuntu.contains("made just now: Ubuntu 24.04") and log_of(state.copy()).contains("localhost/loom-computer-ubuntu:"), "its next call makes it again from that system's image", on_ubuntu.copy())
+    try check(log_of(state.copy()).contains("rm -f loom-computer-u_1-{short}") and not log_of(state.copy()).contains("volume rm -f loom-computer-u_1-{short}"), "keeping its disk")
+    let defaulted = try app.cmd("q_s4", "defaults.put", Obj.new().s("computer_system", String("fedora")).done())
+    try check(str_at(at(at(defaulted, "value"), "defaults"), "computer_system") == some(String("fedora")), "the default system can change")
+    let follows = try app.cmd("q_s5", "agent.update", Obj.new().s("agent", short.copy()).j("computer_system", Json.Null).done())
+    try check(str_at(at(at(follows, "value"), "agent"), "computer_system") == none, "and an agent can follow it again")
+    let on_fedora = try say(mut app, chat2, String("m_s2"), String("/mcp computer_screenshot \{\}"))
+    try see(on_fedora.contains("made just now: Fedora 42"), "which makes it on the default's", on_fedora.copy())
 
     _ = try app.cmd("q_9", "agent.delete", Obj.new().s("agent", short.copy()).done())
     try check(until_state(state.copy(), short.copy(), "none", 20000), "deleting the agent removes its computer")

@@ -44,10 +44,23 @@ impl Computer {
     }
 }
 
+/// A system a computer can have (PLAN.md, "Its system"), as acp.list gives it.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct System {
+    pub id: String,
+    pub name: String,
+    /// What's on it and how big it is, the line under the tiles.
+    pub about: String,
+    /// Its logo, one colour.
+    pub icon_svg: String,
+}
+
 #[derive(Default)]
 pub struct Computers {
     /// Each agent's, by agent id, as last heard.
     pub of: HashMap<String, Computer>,
+    /// The systems a computer can have, loom's default first.
+    pub systems: Vec<System>,
     /// Whether the instance runs computers, and why not, as acp.list said.
     pub here: bool,
     pub why: String,
@@ -111,6 +124,63 @@ impl Model {
             .get("computer_setting_up")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        self.computers.systems = v
+            .get("computer_systems")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|s_| System {
+                        id: s(s_, "id"),
+                        name: s(s_, "name"),
+                        about: s(s_, "about"),
+                        icon_svg: s(s_, "icon_svg"),
+                    })
+                    .filter(|s_| !s_.id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    /// The system `agent`'s computer is made on: its own, or the default's, or
+    /// loom's, the first. None where the instance names no systems.
+    pub fn system_of(&self, agent: &str) -> Option<&System> {
+        let known = |id: &str| self.computers.systems.iter().find(|s| s.id == id);
+        let own = self
+            .agent(agent)
+            .map(|a| a.computer_system.as_str())
+            .unwrap_or_default();
+        known(own)
+            .or_else(|| known(&self.defaults.computer_system))
+            .or_else(|| self.computers.systems.first())
+    }
+
+    /// The system new agents' computers are made on, as the defaults say.
+    pub fn default_system(&self) -> Option<&System> {
+        self.computers
+            .systems
+            .iter()
+            .find(|s| s.id == self.defaults.computer_system)
+            .or_else(|| self.computers.systems.first())
+    }
+
+    /// Puts `agent`'s computer on system `id`. The instance makes it again from that
+    /// image on its next use, with its files, and says so with `computer.state`.
+    pub fn set_computer_system(&mut self, agent: &str, id: &str) -> Value {
+        if let Some(a) = std::rc::Rc::make_mut(&mut self.agents)
+            .iter_mut()
+            .find(|a| a.id == agent)
+        {
+            a.computer_system = id.to_string();
+        }
+        let cmd = self.id("app.computer");
+        json!({"t": "cmd", "id": cmd, "name": "agent.update", "args": {"agent": agent, "computer_system": id}})
+    }
+
+    /// Puts new agents' computers, and those of agents that follow the default, on
+    /// system `id`.
+    pub fn set_default_system(&mut self, id: &str) -> Value {
+        self.defaults.computer_system = id.to_string();
+        self.put_defaults(json!({"computer_system": id}))
     }
 
     /// Set up, for what runs computers here: answered at once, and with
@@ -556,5 +626,48 @@ mod tests {
         assert_eq!(reset["args"], json!({"agent": "a_1"}));
         let removed = m.reset_computer("a_1", true);
         assert_eq!(removed["name"], "computer.remove");
+    }
+
+    #[test]
+    fn an_agent_follows_the_default_system_until_it_picks_one() {
+        let mut m = Model::new();
+        m.computers_listed(&json!({"computers": true, "computer_systems": [
+            {"id": "debian", "name": "Debian", "about": "Xfce.", "icon_svg": "<svg/>"},
+            {"id": "ubuntu", "name": "Ubuntu", "about": "Yaru.", "icon_svg": "<svg/>"},
+            {"id": "fedora", "name": "Fedora", "about": "Xfce.", "icon_svg": "<svg/>"},
+        ]}));
+        m.take(&json!({"t": "core.data", "what": "agents", "items": [
+            {"id": "a_1", "name": "One"},
+            {"id": "a_2", "name": "Two", "computer_system": "fedora"},
+            {"id": "a_3", "name": "Three", "computer_system": "windows"},
+        ]}));
+        let of = |m: &Model, a: &str| m.system_of(a).map(|s| s.id.clone());
+        assert_eq!(
+            of(&m, "a_1").as_deref(),
+            Some("debian"),
+            "loom's, the first"
+        );
+        assert_eq!(of(&m, "a_2").as_deref(), Some("fedora"));
+        assert_eq!(
+            of(&m, "a_3").as_deref(),
+            Some("debian"),
+            "one it doesn't know is the default"
+        );
+        let d = m.set_default_system("ubuntu");
+        assert_eq!(d["name"], "defaults.put");
+        assert_eq!(d["args"], json!({"computer_system": "ubuntu"}));
+        assert_eq!(of(&m, "a_1").as_deref(), Some("ubuntu"));
+        assert_eq!(of(&m, "a_2").as_deref(), Some("fedora"));
+        let f = m.set_computer_system("a_1", "fedora");
+        assert_eq!(f["name"], "agent.update");
+        assert_eq!(
+            f["args"],
+            json!({"agent": "a_1", "computer_system": "fedora"})
+        );
+        assert_eq!(of(&m, "a_1").as_deref(), Some("fedora"));
+        // An instance from before systems names none.
+        let mut old = Model::new();
+        old.computers_listed(&json!({"computers": true}));
+        assert!(old.system_of("a_1").is_none());
     }
 }

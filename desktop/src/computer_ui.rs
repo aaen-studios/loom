@@ -1114,6 +1114,96 @@ impl Loom {
 
     /// Computer, under Runs in the agent's settings: a switch, on unless the person
     /// turned it off. Where the instance runs none, it's off and greyed, with why.
+    /// The systems a computer can have as a row of tiles, each its logo and name, the
+    /// picked one filled, with what's on it on a line under them (PLAN.md, "Its
+    /// system"). None where the instance names no systems. A click on another calls
+    /// `pick` with its id.
+    pub(super) fn system_tiles(
+        &self,
+        prefix: &'static str,
+        picked: Option<String>,
+        pick: impl Fn(&mut Self, String) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let systems = self.model.computers.systems.clone();
+        if systems.is_empty() {
+            return None;
+        }
+        let p = self.p;
+        let pick = Rc::new(pick);
+        let about = systems
+            .iter()
+            .find(|s| Some(&s.id) == picked.as_ref())
+            .map(|s| s.about.clone())
+            .unwrap_or_default();
+        let mut row = div()
+            .grid()
+            .grid_cols(systems.len().clamp(1, 4) as u16)
+            .gap(px(space::S));
+        for s in systems {
+            let on = Some(&s.id) == picked.as_ref();
+            let ink = if on { p.button_ink } else { p.ink };
+            let id = s.id.clone();
+            let pick = pick.clone();
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("{prefix}-{}", s.id)))
+                    .role(Role::Button)
+                    .aria_label(s.name.clone())
+                    .min_w_0()
+                    .p(px(space::M))
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S))
+                    .rounded(px(radius::CARD))
+                    .border_1()
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(p.button).border_color(p.button))
+                    .when(!on, |d| {
+                        d.border_color(p.line).soft_hover(p.bg, p.hover, None)
+                    })
+                    .child(super::spools::mark_glyph(
+                        (!s.icon_svg.is_empty()).then_some(s.icon_svg.as_str()),
+                        &s.name,
+                        20.0,
+                        ink,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(size::SMALL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(ink)
+                            .truncate()
+                            .child(s.name.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            pick(this, id.clone());
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::S))
+                .px(px(space::L))
+                .pb(px(space::M))
+                .child(row)
+                .when(!about.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child(about),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn computer_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(a) = self
             .model
@@ -1245,10 +1335,24 @@ impl Loom {
                 this.send(f);
                 cx.notify();
             }));
+        let picked = self.model.system_of(&a.id).map(|s| s.id.clone());
+        let tiles = self.system_tiles(
+            "edit-system",
+            picked,
+            |this, id| {
+                let Some(agent) = this.model.editing.clone() else {
+                    return;
+                };
+                let f = this.model.set_computer_system(&agent, &id);
+                this.send(f);
+            },
+            cx,
+        );
         div()
             .flex()
             .flex_col()
             .child(switch)
+            .children(tiles)
             .child(self.row(None, "Reset computer", None, Some(reset.into_any_element())))
             .child(self.row(
                 None,

@@ -19664,10 +19664,28 @@ ACTA_KEY=secret:ACTA_KEY",
             }))
             .into_any_element();
         let rooms = self.router_group(&d, cx);
+        // The system computers are made on, where the instance runs them.
+        let system = if self.model.computers.here {
+            let picked = self.model.default_system().map(|s| s.id.clone());
+            self.system_tiles(
+                "default-system",
+                picked,
+                |this, id| {
+                    let f = this.model.set_default_system(&id);
+                    this.send(f);
+                },
+                cx,
+            )
+            .map(|tiles| self.group(Some("Computer"), vec![tiles]))
+        } else {
+            None
+        };
         // The rules sit by the permission mode, which they tighten or loosen.
         let mut groups = vec![new_agents, ways];
         groups.extend(self.rules_groups(cx));
-        groups.extend([models, rooms, instructions]);
+        groups.extend([models, rooms]);
+        groups.extend(system);
+        groups.push(instructions);
         self.settings_page("defaults-page", "Agent defaults", Some(save), groups)
     }
 
