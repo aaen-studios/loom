@@ -580,6 +580,14 @@ A look for the owner's T3 that `catalog.list` started ended ([PLAN.md](../PLAN.m
 { "t": "t3.found", "t3": { "found": [ { "address": "https://vps.tail1.ts.net:8444", "name": "vps", "where": "here", "server": "t3-vps" } ], "looking": false } }
 ```
 
+### `whatsnew`
+
+Release notes the instance read after the person's devices connected ([What's new](#whats-new)), to every live session of theirs: `whatsnew`, what they haven't seen, as `welcome`'s `whatsnew` would have it now. It comes only when the instance adds a release it didn't carry, and only to a person with something unseen. It isn't an event, so it isn't kept: a device that connects later has it in `welcome`. The apps open What's new with it, unless it shows those releases already, and leave out any release hidden already on one of the person's devices, so notes that crossed a `whatsnew.hide` don't open it again.
+
+```json
+{ "t": "whatsnew", "whatsnew": [{ "version": "0.6.0", "date": 1796500000000, "url": "https://github.com/aaen-studios/loom/releases/tag/v0.6.0", "notes": "New\n- …", "intro": "", "sections": [{ "title": "New", "items": ["…"] }] }] }
+```
+
 ### `error`
 
 Something the app sent couldn't be done. The socket stays open.
@@ -684,7 +692,7 @@ What the person has read in each conversation is kept on the instance, once for 
 
 After an update the apps show the new release's notes until the person hides them, once for the person, so hiding them on one device hides them on all ([PLAN.md](../PLAN.md#whats-new)).
 
-- **Where the notes come from.** The instance carries every release's notes, the message of each release tag (`server/release_notes.calx`, which `scripts/notes.calx` makes from the tags when a release is built). One whose own version isn't among them reads that release's signed `manifest.json`, whose `notes` are the same, once, when it starts.
+- **Where the notes come from.** The instance carries every release's notes, the message of each release tag (`server/release_notes.calx`, which `scripts/notes.calx` makes from the tags when a release is built). The release fetches the tags and makes it before it builds, and fails a release whose own tag isn't among them. One whose own version isn't among them, as a build from before its tag, reads that release's signed `manifest.json`, whose `notes` are the same, once, when it starts, and once it has them, each person connected who hasn't seen them gets a [`whatsnew`](#whatsnew) frame.
 - **What's unseen.** The instance keeps the newest release whose notes the person hid. `welcome`'s `whatsnew` is every release after it, up to the instance's own version, newest first; a person who never hid any gets only the running release's, and a person whose account is newer than that release gets none.
 - **Hiding.** `whatsnew.hide` with the newest version shown keeps it, and `whatsnew.hidden` goes to every device of the person's, which close What's new. `whatsnew.list` gives the newest releases again, for What's new opened from Settings or the quick switcher.
 

@@ -8521,6 +8521,8 @@ impl Model {
                 // An update under way, to an owner or admin; none once it's done.
                 self.server_update = f.get("update").map(ServerUpdate::of);
             }
+            // Release notes the instance read after this connection's welcome.
+            "whatsnew" => self.whatsnew_came(f),
             "core.server" => {
                 self.version = Some(ServerVersion {
                     loom: s(f, "loom"),

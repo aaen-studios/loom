@@ -3268,7 +3268,7 @@ impl Instance {
         let (move_to, move_done) = move.start()
         let (update_to, update_back) = update.start()
         let notes = whatsnew.carried()
-        let notes_back = whatsnew.fetch_missing(notes.copy(), config.version.copy())
+        let notes_back = whatsnew.fetch_missing(notes.copy(), config.version.copy(), config.release.manifest.copy(), config.release.key.copy())
         // A moved instance stays moved, and keeps telling devices where it went.
         var moved = Json.Null
         if let text = try store.meta("moved") {
@@ -4555,7 +4555,16 @@ impl Instance {
             i.close_routine_sessions()
             i.take_stopped()
             if let err(e) = i.store.truncate_log(mut i.wal_big) { eprintln("loom: database: {e}") }
-            while let r = i.notes_back.next() { i.notes = whatsnew.add(i.notes.copy(), r) }
+            while let r = i.notes_back.next() {
+                let had = whatsnew.has(i.notes.copy(), r.version.copy())
+                i.notes = whatsnew.add(i.notes.copy(), r)
+                if not had {
+                    match i.tell_notes() {
+                        ok => {},
+                        err(e) => eprintln("loom: what's new: {e}"),
+                    }
+                }
+            }
             while let d = i.install_done.next() {
                 match i.installed(d) {
                     ok => {},
@@ -11503,6 +11512,23 @@ impl Instance {
             out.push(whatsnew.json_of(r))
         }
         return out
+    }
+
+    // A release's notes the instance read late, after devices connected: each person
+    // connected gets what they haven't seen, as `welcome` would give it now, in a
+    // `whatsnew` frame, so What's new opens without waiting for the next connection.
+    fn tell_notes(i: Instance) ! Error {
+        var told = List<String>()
+        for (_, s) in i.sessions {
+            if not s.live or told.contains(s.user.copy()) { continue }
+            told.push(s.user.copy())
+            let unseen = try i.unseen_notes(s.user.copy())
+            if unseen.len() == 0 { continue }
+            let text = "{Obj.new().s("t", String("whatsnew")).j("whatsnew", Json.Array(unseen)).done()}"
+            for (_, o) in i.sessions {
+                if o.live and o.user == s.user { _ = i.server.send_text(o.socket, text.copy()) }
+            }
+        }
     }
 
     // --- Updating itself (PLAN.md, "Updates and versions"; server/update.calx) ---

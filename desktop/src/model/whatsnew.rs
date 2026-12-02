@@ -1,6 +1,7 @@
 //! What's new (PLAN.md, "What's new"): the notes of the releases the person hasn't seen,
-//! which `welcome` brings, shown in a popup until they hide them, which hides them on
-//! every device of theirs (`whatsnew.hide`, then `whatsnew.hidden`). Opened again from
+//! which `welcome` brings, or a `whatsnew` frame when the instance reads them later,
+//! shown in a popup until they hide them, which hides them on every device of theirs
+//! (`whatsnew.hide`, then `whatsnew.hidden`). Opened again from
 //! Settings or the quick switcher, it shows the newest releases (`whatsnew.list`). The
 //! instance decides what's unseen and splits the notes into sections; this keeps what it
 //! said and what's open.
@@ -91,6 +92,9 @@ pub struct WhatsNew {
     pub showing_listed: bool,
     /// The releases opened in it besides the first, by version.
     pub expanded: Vec<String>,
+    /// The newest release hidden, here or on another device, so notes that were on their
+    /// way as it was hidden don't open it again.
+    pub hidden: String,
 }
 
 impl WhatsNew {
@@ -112,7 +116,7 @@ impl WhatsNew {
 impl Model {
     /// `welcome`'s `whatsnew`: the popup opens with the releases the person hasn't seen.
     pub(super) fn whatsnew_welcome(&mut self, f: &Value) {
-        let unseen = releases_of(f.get("whatsnew"));
+        let unseen = self.not_hidden(f);
         if unseen.is_empty() {
             self.whatsnew.unseen.clear();
             if !self.whatsnew.showing_listed {
@@ -120,6 +124,34 @@ impl Model {
             }
             return;
         }
+        self.whatsnew_show(unseen);
+    }
+
+    /// The `whatsnew` frame: notes the instance read after the app connected. The popup
+    /// opens with them, unless it shows them already.
+    pub(super) fn whatsnew_came(&mut self, f: &Value) {
+        let unseen = self.not_hidden(f);
+        if unseen.is_empty()
+            || (self.whatsnew.open
+                && !self.whatsnew.showing_listed
+                && unseen == self.whatsnew.unseen)
+        {
+            return;
+        }
+        self.whatsnew_show(unseen);
+    }
+
+    /// A frame's `whatsnew`, without what was hidden already.
+    fn not_hidden(&self, f: &Value) -> Vec<Release> {
+        let mut unseen = releases_of(f.get("whatsnew"));
+        if !self.whatsnew.hidden.is_empty() {
+            let up_to = numbers(&self.whatsnew.hidden);
+            unseen.retain(|r| numbers(&r.version) > up_to);
+        }
+        unseen
+    }
+
+    fn whatsnew_show(&mut self, unseen: Vec<Release>) {
         if unseen != self.whatsnew.unseen || !self.whatsnew.open {
             self.whatsnew.expanded.clear();
         }
@@ -128,9 +160,18 @@ impl Model {
         self.whatsnew.open = true;
     }
 
+    /// Keeps `version` as hidden, when it's newer than what was.
+    fn mark_hidden(&mut self, version: &str) {
+        if self.whatsnew.hidden.is_empty() || numbers(version) > numbers(&self.whatsnew.hidden) {
+            self.whatsnew.hidden = version.to_string();
+        }
+    }
+
     /// `whatsnew.hidden`: hidden on one of the person's devices, so it closes here too.
     pub(super) fn whatsnew_hidden(&mut self, f: &Value) {
-        let up_to = numbers(&s(f, "version"));
+        let version = s(f, "version");
+        self.mark_hidden(&version);
+        let up_to = numbers(&version);
         self.whatsnew.unseen.retain(|r| numbers(&r.version) > up_to);
         if self.whatsnew.unseen.is_empty() && !self.whatsnew.showing_listed {
             self.whatsnew.open = false;
@@ -168,6 +209,7 @@ impl Model {
         self.whatsnew.expanded.clear();
         let newest = self.whatsnew.unseen.first()?.version.clone();
         self.whatsnew.unseen.clear();
+        self.mark_hidden(&newest);
         let id = self.id("app.whatsnew_hide");
         Some(json!({"t": "cmd", "id": id, "name": "whatsnew.hide", "args": {"version": newest}}))
     }
@@ -207,6 +249,38 @@ mod tests {
         assert!(!m.whatsnew.open && m.whatsnew.unseen.is_empty());
         // A welcome without any stays shut.
         m.take(&json!({"t": "welcome", "device": "d_1"}));
+        assert!(!m.whatsnew.open);
+    }
+
+    #[test]
+    fn notes_that_come_late_open_once() {
+        let mut m = Model::new();
+        // Connected before the instance had its own release's notes.
+        m.take(&json!({"t": "welcome", "device": "d_1"}));
+        assert!(!m.whatsnew.open);
+        m.take(&json!({"t": "whatsnew", "whatsnew": [release("0.6.0"), release("0.5.9")]}));
+        assert!(m.whatsnew.open && m.whatsnew.shown()[0].version == "0.6.0");
+        // The same again: still the one popup, as the person left it.
+        m.toggle_whatsnew_release("0.5.9");
+        m.take(&json!({"t": "whatsnew", "whatsnew": [release("0.6.0"), release("0.5.9")]}));
+        assert!(m.whatsnew.open && m.whatsnew.expanded == vec!["0.5.9".to_string()]);
+        // Hidden, then notes that were on their way, or a welcome from before the hide
+        // reached the instance: it stays shut.
+        assert!(m.hide_whatsnew().is_some());
+        m.take(&json!({"t": "whatsnew", "whatsnew": [release("0.6.0")]}));
+        assert!(!m.whatsnew.open);
+        m.take(&json!({"t": "welcome", "device": "d_1", "whatsnew": [release("0.6.0")]}));
+        assert!(!m.whatsnew.open);
+        // A newer release opens it again, with only what's new since.
+        m.take(&json!({"t": "whatsnew", "whatsnew": [release("0.6.1"), release("0.6.0")]}));
+        assert!(m.whatsnew.open && m.whatsnew.shown().len() == 1);
+    }
+
+    #[test]
+    fn hidden_on_another_device_before_the_notes_came() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "event", "kind": "whatsnew.hidden", "version": "0.6.0"}));
+        m.take(&json!({"t": "whatsnew", "whatsnew": [release("0.6.0")]}));
         assert!(!m.whatsnew.open);
     }
 

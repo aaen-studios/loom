@@ -1,11 +1,12 @@
 import Foundation
 
 // What's new (PLAN.md, "What's new"), as desktop/src/model/whatsnew.rs keeps it: the
-// notes of the releases the person hasn't seen, which `welcome` brings, shown in a sheet
-// until they hide them, which hides them on every device of theirs (`whatsnew.hide`, then
-// `whatsnew.hidden`). Opened again from Settings, it shows the newest releases
-// (`whatsnew.list`). The instance decides what's unseen and splits the notes into
-// sections; this keeps what it said and what's open.
+// notes of the releases the person hasn't seen, which `welcome` brings (or a `whatsnew`
+// frame when the instance reads them later), shown in a sheet until they hide them, which
+// hides them on every device of theirs (`whatsnew.hide`, then `whatsnew.hidden`). Opened
+// again from Settings, it shows the newest releases (`whatsnew.list`). The instance
+// decides what's unseen and splits the notes into sections; this keeps what it said and
+// what's open.
 
 /// One release's notes, as the instance gives them.
 struct Release: Equatable, Identifiable {
@@ -63,6 +64,9 @@ struct WhatsNewState {
     var showingListed = false
     /// The releases opened in it besides the first, by version.
     var expanded: Set<String> = []
+    /// The newest release hidden, here or on another device, so notes that were on their
+    /// way as it was hidden don't open it again.
+    var hidden = ""
 
     /// The releases the sheet shows, newest first.
     var shown: [Release] { showingListed ? listed : unseen }
@@ -73,20 +77,46 @@ let whatsNewList = "app.whatsnew"
 extension Model {
     /// `welcome`'s `whatsnew`: the sheet opens with the releases the person hasn't seen.
     func whatsNewWelcome(_ f: JSON) {
-        let unseen = f["whatsnew"].array.map(Release.init)
+        let unseen = notHidden(f)
         if unseen.isEmpty {
             whatsNew.unseen = []
             if !whatsNew.showingListed { whatsNew.open = false }
             return
         }
+        showWhatsNew(unseen)
+    }
+
+    /// The `whatsnew` frame: notes the instance read after the app connected. The sheet
+    /// opens with them, unless it shows them already.
+    func whatsNewCame(_ f: JSON) {
+        let unseen = notHidden(f)
+        if unseen.isEmpty || (whatsNew.open && !whatsNew.showingListed && unseen == whatsNew.unseen) { return }
+        showWhatsNew(unseen)
+    }
+
+    /// A frame's `whatsnew`, without what was hidden already.
+    private func notHidden(_ f: JSON) -> [Release] {
+        let unseen = f["whatsnew"].array.map(Release.init)
+        if whatsNew.hidden.isEmpty { return unseen }
+        let upTo = numbers(whatsNew.hidden)
+        return unseen.filter { upTo.lexicographicallyPrecedes(numbers($0.version)) }
+    }
+
+    private func showWhatsNew(_ unseen: [Release]) {
         if unseen != whatsNew.unseen || !whatsNew.open { whatsNew.expanded = [] }
         whatsNew.unseen = unseen
         whatsNew.showingListed = false
         whatsNew.open = true
     }
 
+    /// Keeps `version` as hidden, when it's newer than what was.
+    private func markHidden(_ version: String) {
+        if whatsNew.hidden.isEmpty || numbers(whatsNew.hidden).lexicographicallyPrecedes(numbers(version)) { whatsNew.hidden = version }
+    }
+
     /// `whatsnew.hidden`: hidden on one of the person's devices, so it closes here too.
     func whatsNewHidden(_ f: JSON) {
+        markHidden(f["version"].text)
         let upTo = numbers(f["version"].text)
         whatsNew.unseen.removeAll { numbers($0.version).lexicographicallyPrecedes(upTo) || numbers($0.version) == upTo }
         if whatsNew.unseen.isEmpty, !whatsNew.showingListed { whatsNew.open = false }
@@ -116,6 +146,7 @@ extension Model {
         whatsNew.expanded = []
         guard let newest = whatsNew.unseen.first?.version else { return nil }
         whatsNew.unseen = []
+        markHidden(newest)
         return ["t": "cmd", "id": JSON(id("app.whatsnew_hide")), "name": "whatsnew.hide", "args": ["version": JSON(newest)]]
     }
 }

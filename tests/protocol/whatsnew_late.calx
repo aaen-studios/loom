@@ -1,0 +1,106 @@
+module tests.protocol.whatsnew_late
+
+// What's new when the instance reads its own release's notes late (PLAN.md,
+// "What's new"): an instance that runs a release it carries no notes for reads
+// them from that release's signed manifest, here a test's own (--test-release),
+// served only once an app is connected. The app that connected without them gets
+// them in a `whatsnew` frame as they come, once; after it hides them, neither
+// that app nor a new connection gets them again.
+//
+//     calx tests/protocol/whatsnew_late.calx
+import std.bytes
+import std.crypto.{Ed25519Key}
+import std.fs
+import std.http.server.{Server}
+import std.json.{Json}
+import std.process.{exit}
+import std.thread.{Task}
+import server.store.{now}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, check}
+
+const VERSION: str = "9.9.9"
+
+struct Serving {
+    server: Server
+    dir: String
+}
+
+impl Task for Serving {
+    fn run(own self) {
+        var s = self
+        s.server.serve(s.dir.copy())
+    }
+}
+
+fn welcome_of(app: Session) -> Json {
+    for f in app.frames {
+        if str_at(f.copy(), "t") == some(String("welcome")) { return f.copy() }
+    }
+    return Json.Null
+}
+
+fn run(root: String, http: own Server, i: Instance) ! Error {
+    // --- Connected before the notes came: no whatsnew in welcome ---
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    try check(at(welcome_of(app), "whatsnew") == Json.Null, "welcome has no whatsnew while the instance hasn't its own release's notes")
+
+    // --- The notes come: the connected app hears them ---
+    _ = unsafe { Thread.spawn(Serving { server: http, dir: root.copy() }) }
+    let told = try app.until("whatsnew", "", 30000)
+    var first = Json.Null
+    var count: usize = 0
+    if let Json.Array(l) = at(told, "whatsnew") {
+        count = l.len()
+        if l.len() > 0 { first = l[0].copy() }
+    }
+    try check(count == 1 and str_at(first.copy(), "version") == some(String(VERSION)), "a whatsnew frame brings the release's notes to the app already connected")
+    try check("{at(first, "sections")}".contains("Notes that came late."), "with its sections, as welcome has them")
+    let again = match app.until("whatsnew", "", 2000) {
+        ok(_) => true,
+        err(_) => false,
+    }
+    try check(not again, "and only once")
+
+    // --- Hidden: not again, on this connection or the next ---
+    let hid = try app.cmd("h1", "whatsnew.hide", Obj.new().s("version", String(VERSION)).done())
+    try check(at(hid, "error") == Json.Null, "whatsnew.hide takes it")
+    let next = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    try check(at(welcome_of(next), "whatsnew") == Json.Null, "a new connection's welcome hasn't it once it's hidden")
+    let listed = at(try app.cmd("l1", "whatsnew.list", Obj.new().done()), "value")
+    try check("{at(listed.copy(), "releases")}".contains("Notes that came late.") and "{at(listed, "unseen")}" == "[]", "whatsnew.list lists it, and nothing is unseen")
+    app.close()
+    next.close()
+}
+
+fn main() ! Error {
+    let root = try fs.temp_dir()
+    // The release, signed with the test's key, dated after the account is made, so
+    // it isn't one from before the person joined. Served only once an app is connected.
+    let key = Ed25519Key.generate()
+    let manifest = "{Obj.new().s("version", String(VERSION)).i("at", now() / 1000 + 3600).s("notes", "loom {VERSION}\n\nNew\n- Notes that came late.\n").j("files", Obj.new().done()).done()}"
+    try fs.make_dir_all("{root}/rel")
+    try fs.write_text("{root}/rel/manifest.json", manifest.copy())
+    try fs.write_text("{root}/rel/manifest.json.sig", bytes.base64(key.sign(manifest.to_bytes())))
+    var http = try Server.listen(0)
+    http.log = false
+    let base = http.url()[..http.url().len() - 1].copy()
+    let public = bytes.hex(key.public_key().bytes())
+    let i = try Instance.start_with([String("--test-version"), String(VERSION), String("--test-release"), "{base}/rel/manifest.json", public])
+    let failed = match run(root.copy(), http, i.copy()) {
+        ok => String(),
+        err(e) => "{e}",
+    }
+    i.stop()
+    match fs.remove_dir_all(root) {
+        ok => {},
+        err(_) => {},
+    }
+    if failed.len() > 0 {
+        eprintln("\n{failed}")
+        exit(1)
+    }
+    println("\nwhat's new, late: all good")
+    exit(0)
+}
