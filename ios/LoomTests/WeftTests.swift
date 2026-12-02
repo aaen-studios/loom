@@ -204,6 +204,20 @@ struct WeftModelTests {
         #expect(parts(try #require(m.shown.first), tools: []).count == 1)
     }
 
+    @Test func aViewsPicturesAreFetchedWhole() throws {
+        let m = opened()
+        // An X post's avatar, kept as the person's file, twice; one still by its address
+        // isn't theirs yet.
+        let avatar: JSON = ["t": "img", "id": "n1", "file": "ab12", "fit": "cover", "s": ["w": 40, "h": 40, "r": [9999, 9999, 9999, 9999]]]
+        let waiting: JSON = ["t": "img", "id": "n2", "url": "https://pbs.twimg.com/a.jpg"]
+        came(m, [reply("m_1", view(box("n0", [avatar, waiting, avatar])))])
+        #expect(m.shown.first?.blocks.first?.view?.pictures == ["ab12", "ab12"])
+        let gets = m.fetches().filter { $0["t"] == "file.get" }
+        #expect(gets.filter { $0["file"] == "ab12" }.count == 1)
+        #expect(gets.first { $0["file"] == "ab12" }?["thumb"] == .null)
+        #expect(!m.fetches().contains { $0["t"] == "file.get" && $0["file"] == "ab12" })
+    }
+
     @Test func pressesGoAsTheirCommands() throws {
         let m = opened()
         let action = try #require(m.viewAct(message: "m_1", view: "view_1", WAct(action: "agent", value: ["ask": "why"])))

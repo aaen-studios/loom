@@ -48,6 +48,23 @@ impl PartialEq for View {
     }
 }
 
+/// The files the pictures in `n` and what's in it show, each once.
+fn pictures_in(n: &Node, out: &mut Vec<String>) {
+    if let Kind::Img { file, .. } = &n.kind {
+        if !file.is_empty() && !out.contains(file) {
+            out.push(file.clone());
+        }
+    }
+    if let Kind::Table { rows, .. } = &n.kind {
+        for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            pictures_in(c, out);
+        }
+    }
+    for c in &n.c {
+        pictures_in(c, out);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Width {
     Fill,
@@ -56,6 +73,14 @@ pub enum Width {
 }
 
 impl View {
+    /// The person's files its pictures show, by SHA-256, each once: what the app
+    /// fetches for it, whole, as the iPhone does.
+    pub fn pictures(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        pictures_in(&self.tree, &mut out);
+        out
+    }
+
     /// The view a block's `view` holds, or none when it isn't one an app can draw.
     pub fn of(v: &Value) -> Option<View> {
         let tree = v.get("tree")?;

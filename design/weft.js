@@ -463,8 +463,16 @@
     const el = div();
     el.style.display = "block";
     el.style.overflow = "hidden";
-    const src = typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? fileSrc(n.file, cx) : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
-    const placeholder = () => {
+    const src = !n.missing && typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? fileSrc(n.file, cx) : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
+    // A picture that didn't load says which source and why (`missing`, from the
+    // instance's page), which the lint tells the agent.
+    const given = typeof n.file === "string" && n.file ? "loom:file/" + n.file : typeof n.url === "string" ? n.url : "";
+    const missed = (why) => {
+      el.setAttribute("data-weft-missing", (n.missing && typeof n.missing.why === "string" && n.missing.why) || why);
+      el.setAttribute("data-weft-src", (n.missing && typeof n.missing.src === "string" && n.missing.src) || given);
+    };
+    const placeholder = (why) => {
+      missed(typeof why === "string" ? why : "the browser couldn't draw it");
       el.replaceChildren();
       el.style.display = "flex";
       el.style.alignItems = "center";
@@ -487,7 +495,7 @@
     }
     apply(el, decls(s, cx));
     if (!src) {
-      placeholder();
+      placeholder(given ? "it hasn't come in" : "it has no source");
       return el;
     }
     const i = document.createElement("img");
@@ -1639,6 +1647,12 @@
       return rgba(getComputedStyle(probe).color);
     };
     try {
+      // Pictures that didn't load: which source, and why.
+      for (const el of view.querySelectorAll("[data-weft-missing]")) {
+        const src = el.getAttribute("data-weft-src") || "";
+        const shown = src.length > 120 ? src.slice(0, 117) + "…" : src;
+        add("picture", el.getAttribute("data-weft"), `img src="${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. The person sees an empty picture there.`);
+      }
       // The view wider than what holds it.
       const room = contentWidth(root);
       const wide = Math.max(view.getBoundingClientRect().width, view.scrollWidth);

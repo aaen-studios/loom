@@ -12,8 +12,9 @@ module server.links
 // person's router, their other computers or the instance itself. An address
 // of a network of the person's own, or a name only it knows, isn't looked
 // up at all.
+import std.env.{variable}
 import std.json.{Json, parse}
-import std.http.{Header, get}
+import std.http.{Error as HttpError, Header, get}
 import std.net.{Ip}
 import std.thread.{Task}
 import std.text.utf8.{decode_lossy}
@@ -194,20 +195,41 @@ fn local_name(host: String) -> bool {
 /// Whether the page at `url` is looked up: an https address of a public
 /// host, by its name, on the usual port.
 pub fn lookable(url: String) -> bool {
+    return why_not_looked_up(url).len() == 0
+}
+
+/// Why the page at `url` isn't looked up, in words an agent is told ("it isn't
+/// https"), or "" when it is.
+pub fn why_not_looked_up(url: String) -> String {
     let u = match Url.parse(url) {
         ok(x) => x,
-        err(_) => return false,
+        err(_) => return String("it isn't an address loom can read"),
     }
-    if u.scheme != "https" { return false }
-    if let _ = u.user { return false }
+    if u.scheme != "https" { return "loom fetches over https only, and this is {u.scheme}" }
+    if let _ = u.user { return String("it has a name and a password in it") }
     if let port = u.port {
-        if port != 443 { return false }
+        if port != 443 { return "loom fetches from https's own port, 443, and this names {port}" }
     }
     let host = (u.host ?? String()).trim_suffix(".").copy()
-    if host.len() == 0 or local_name(host.copy()) { return false }
+    if host.len() == 0 or local_name(host.copy()) { return String("its host isn't a public name on the internet") }
     // An address, not a name: only a name has a certificate a stranger can't fake.
-    if Ip.parse(host) != none { return false }
-    return true
+    if Ip.parse(host) != none { return String("it names its host by an IP address, not by its name") }
+    return String()
+}
+
+/// The host:port on this computer that a test lets views' pictures come from
+/// over plain http (LOOM_TEST_PICTURES, as 127.0.0.1:PORT), or "" with none.
+fn test_pictures() -> String {
+    let given = variable(String("LOOM_TEST_PICTURES")) ?? String()
+    return if given.starts_with("127.0.0.1:") { given } else { String() }
+}
+
+/// Why the picture a view shows at `url` isn't fetched, or "" when it is: as a
+/// page's, but for one from the host a test names.
+pub fn why_picture_not_fetched(url: String) -> String {
+    let local = test_pictures()
+    if local.len() > 0 and url.starts_with("http://{local}/") { return String() }
+    return why_not_looked_up(url)
 }
 
 // --- A page's title and icon ---
@@ -592,6 +614,7 @@ pub struct Done {
     pub picture: List<u8>    // its preview picture, made small (files.page_picture), or empty
     pub picture_asked: bool
     pub direct: bool
+    pub why: String    // for a `direct` one with no picture: why it couldn't be had ("it answered 404")
 }
 
 struct Worker {
@@ -623,6 +646,29 @@ fn fetch(url: String, most: usize, accept: str) -> List<u8> ! Error {
     return r.body
 }
 
+// The picture a view shows at `url`, fetched and made the size views keep
+// (files.view_picture), or why it couldn't be had, in words an agent is told.
+fn view_picture_at(url: String) -> List<u8> ! Error {
+    let refused = why_picture_not_fetched(url.copy())
+    if refused.len() > 0 { fail refused }
+    var req = get(url, [Header { name: String("Accept"), value: String("image/*") }, Header { name: String("User-Agent"), value: String("Mozilla/5.0 (compatible; loom)") }], WAIT_MS, PICTURE_MOST)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(HttpError.TooLong) => fail "it's over {PICTURE_MOST / 1048576} MB, the most loom fetches for a view",
+        err(HttpError.Timeout) => fail "it didn't come within {WAIT_MS / 1000} seconds",
+        err(e) => fail "it couldn't be fetched: {e}",
+    }
+    if r.status != 200 { fail "it answered {r.status}" }
+    let n = r.body.len()
+    if files.sniff(r.body[..if n < 12 { n } else { 12 }]) == none {
+        let kind = r.header(String("Content-Type")) ?? String()
+        let said = kind[..kind.find(";") ?? kind.len()].trim().copy()
+        if said.len() > 0 { fail "what it gave isn't a PNG, a JPEG, a GIF or a WebP, but {said}" }
+        fail "what it gave isn't a PNG, a JPEG, a GIF or a WebP"
+    }
+    return try files.view_picture(r.body)
+}
+
 // An oEmbed answer, or one with nothing in it when it couldn't be had.
 fn embed_at(url: String) -> Embed {
     return match fetch(url, EMBED_MOST, "application/json") {
@@ -637,15 +683,11 @@ fn embed_at(url: String) -> Embed {
 // names; and when there's none of those, its address as it's shown
 // (`bare_address`), never a piece of one like "- YouTube".
 fn look_up(job: Job) -> Done {
-    var done = Done { url: job.url.copy(), title: String(), icon: List<u8>(), icon_asked: job.icon, picture: List<u8>(), picture_asked: job.picture, direct: job.direct }
+    var done = Done { url: job.url.copy(), title: String(), icon: List<u8>(), icon_asked: job.icon, picture: List<u8>(), picture_asked: job.picture, direct: job.direct, why: String() }
     if job.direct {
-        if lookable(job.url.copy()) {
-            if let ok(b) = fetch(job.url.copy(), PICTURE_MOST, "image/*") {
-                match files.view_picture(b) {
-                    ok(p) => done.picture = p,
-                    err(_) => {},
-                }
-            }
+        match view_picture_at(job.url.copy()) {
+            ok(p) => done.picture = p,
+            err(e) => done.why = "{e}",
         }
         return done
     }
@@ -745,6 +787,25 @@ fn looks_up_only_public_https_pages() {
     assert(not lookable(String("https://nas.local/")))
     assert(not lookable(String("https://example.com:8443/")))
     assert(not lookable(String("https://me:pw@example.com/")))
+    // What a view's picture's agent is told of one that isn't.
+    assert(why_not_looked_up(String("https://9to5google.com/neon")) == "")
+    assert(why_not_looked_up(String("http://9to5google.com/a.jpg")) == "loom fetches over https only, and this is http")
+    assert(why_not_looked_up(String("https://192.168.1.1/a.jpg")).contains("IP address"))
+    assert(why_not_looked_up(String("https://nas.local/a.jpg")).contains("isn't a public name"))
+    assert(why_not_looked_up(String("https://example.com:8443/a.jpg")).contains("8443"))
+    // A test's own host is one only with LOOM_TEST_PICTURES, and only over loopback.
+    assert(why_picture_not_fetched(String("http://127.0.0.1:9/a.jpg")).len() > 0)
+}
+
+@test
+fn says_why_a_views_picture_couldnt_be_had() {
+    let refused = match view_picture_at(String("https://pictures.invalid/a.jpg")) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(refused == "its host isn't a public name on the internet", refused)
+    let done = look_up(Job { url: String("http://example.org/a.jpg"), icon: false, picture: false, direct: true })
+    assert(done.picture.len() == 0 and done.why.starts_with("loom fetches over https only"), done.why)
 }
 
 @test

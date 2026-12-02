@@ -230,9 +230,8 @@ impl WeftView {
         on_act: OnAct,
     ) -> WeftView {
         let view = picked.as_ref().and_then(|p| p.tree.clone()).unwrap_or(view);
-        let mut wanted = Vec::new();
-        pictures(&view.tree, &mut wanted);
-        let files = wanted
+        let files = view
+            .pictures()
             .into_iter()
             .filter_map(|f| files.get(&f).map(|p| (f, p.clone())))
             .collect();
@@ -246,23 +245,6 @@ impl WeftView {
             files,
             on_act,
         }
-    }
-}
-
-/// The files a view's pictures show.
-fn pictures(n: &Node, out: &mut Vec<String>) {
-    if let Kind::Img { file, .. } = &n.kind {
-        if !file.is_empty() {
-            out.push(file.clone());
-        }
-    }
-    if let Kind::Table { rows, .. } = &n.kind {
-        for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
-            pictures(c, out);
-        }
-    }
-    for c in &n.c {
-        pictures(c, out);
     }
 }
 
