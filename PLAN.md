@@ -325,7 +325,7 @@ Weft grows from cards into real mini-apps: what loom's launch video shows, an ag
 - **Data from outside** comes through the instance only: the weather by place, and an https address the person said yes to.
 - **Shared state**: `keep` keeps a view's fields without a script; agents read a view (`read_view`), change its state (`patch`), and play in one (`agents`, `view_call`).
 - **A view's own theme**, **saved apps** (`save_view`, one state wherever an app is open, opened from anywhere and by other agents) and **export** to the person's files and the clipboard.
-- **Weft 2** is a view with a new kind of node; older apps draw its picture.
+- **Weft 2** is a view with a new kind of node or op (`v: 2`, view by view); apps that draw it say `weft: 2` in `hello`, and older ones draw its picture.
 
 ### Live views (0.6.2)
 

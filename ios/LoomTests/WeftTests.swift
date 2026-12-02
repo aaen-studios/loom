@@ -30,7 +30,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 21)
+        #expect(all.count == 29)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -61,6 +61,48 @@ struct WeftTreeTests {
             Issue.record("not a select")
         }
         #expect(v.tree.c[2].filter == "sales.region")
+    }
+
+    @Test func aDrawingReadsItsBatchesPixelsAndEffects() throws {
+        let draw: JSON = ["t": "draw", "id": "n1", "vb": [0, 0, 10, 10], "ops": [
+            ["op": "dots", "xyr": [1, 1, 1, 5, 5, 2, 9], "fills": ["@pink", "#00ff00"], "blend": "screen"],
+            ["op": "pixels", "x": 0, "y": 0, "w": 4, "h": 2, "cols": 2, "rows": 1, "palette": ["@ink"], "cells": "0."],
+            ["op": "push", "m": [1, 0, 0, 1, 0, 0], "blur": 2, "shadow": ["x": 0, "y": 0, "blur": 8, "color": "@accent"]],
+            ["op": "path", "d": [["M", 0, 0], ["L", 1, 1]], "fill": ["conic": [5, 5, 90], "stops": [[0, "@sky"], [1, "@gold"]]]],
+            ["op": "pop"],
+        ]]
+        let v = try #require(WeftView(view(box("n0", [draw]))))
+        guard case .draw(let d) = v.tree.c[0].kind else {
+            Issue.record("not a drawing")
+            return
+        }
+        #expect(d.ops.count == 5)
+        if case .dots(let b) = d.ops[0] {
+            // A number short of a dot is left off.
+            #expect(b.list.count == 6)
+            #expect(b.fills == [.token("pink", 1), .rgba(0x00ff_00ff)])
+            #expect(b.fx.blend == .screen)
+        } else {
+            Issue.record("not dots")
+        }
+        if case .pixels(let p) = d.ops[1] {
+            #expect(p.cols == 2 && p.rows == 1)
+            #expect(p.cells == .palette([.token("ink", 1)], [0, nil]))
+        } else {
+            Issue.record("not pixels")
+        }
+        if case .push(_, _, _, let fx) = d.ops[2] {
+            #expect(fx.blur == 2)
+            #expect(fx.shadow?.blur == 8)
+        } else {
+            Issue.record("not a group")
+        }
+        if case .path(_, let look) = d.ops[3], case .conic(let c, let stops)? = look.fill {
+            #expect(c == [5, 5, 90])
+            #expect(stops.count == 2)
+        } else {
+            Issue.record("not a conic gradient")
+        }
     }
 
     @Test func aTreePastItsLimitsIsntDrawn() {

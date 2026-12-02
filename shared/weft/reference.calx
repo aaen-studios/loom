@@ -86,7 +86,7 @@ pub const REFERENCE: str = #"
 - Layout: `flex`, `grid`, `block`, `hidden`, `flex-row`, `flex-col`, `flex-wrap`, `flex-1`, `grow`, `shrink-0`, `basis-…`, `items-…`, `justify-…`, `self-…`, `order-…`, `grid-cols-N`, `grid-cols-[200px_1fr]`, `col-span-N`, `row-span-N`, `relative`, `absolute`, `inset-…`, `top-…`, `z-…`, `overflow-hidden`, `overflow-auto`.
 - Colour tokens, which follow light and dark: surfaces `bg`, `side`, `raised`, `raised-2`, `hover`, `active`; lines `line`, `line-strong`; text `ink`, `ink-2`, `ink-3`; `button`, `button-ink`; `ok`, `bad`, `warn`, `accent`; the thread colours `periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender`, `grey`, `coral`, `moss`, `teal`, `plum`; `chart-1`…`chart-8`. After `bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, `from-`, `via-`, `to-`, `divide-`. `/N` sees through: `bg-accent/15`.
 - Tailwind's palette (`bg-emerald-500`), `black`, `white`, `transparent` and `bg-[#0f766e]` work too, the same in light and dark: pair them with `dark:`, or keep them off text.
-- Borders and effects: `border`, `border-2`, `border-t`…, `border-dashed`, `divide-x`, `divide-y`, `rounded`, `rounded-sm`…`rounded-3xl`, `rounded-full`, loom's own `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble`; `ring`, `shadow-sm`…`shadow-xl`, `opacity-…`, `blur-…`, `backdrop-blur…`, `bg-gradient-to-r` with `from-`, `via-`, `to-`, `grayscale`, `brightness-…`.
+- Borders and effects: `border`, `border-2`, `border-t`…, `border-dashed`, `divide-x`, `divide-y`, `rounded`, `rounded-sm`…`rounded-3xl`, `rounded-full`, loom's own `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble`; `ring`, `shadow-sm`…`shadow-xl`, `opacity-…`, `blur-…`, `backdrop-blur…`, `bg-gradient-to-r` with `from-`, `via-`, `to-`, and `bg-radial`, `bg-conic`, `bg-conic-90` with the same, `bg-[conic-gradient(…)]`, `glow-accent` (a shadow with no offset), `grayscale`, `brightness-…`.
 - Motion: `rotate-N`, `scale-N`, `translate-x-…`, `transition`, `duration-…`, `ease-…`, `ease-spring`, `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-in fade-in slide-in-from-bottom-2 zoom-in-95`; keyframes of your own in `<view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}}}}>` and `animate-[breathe_3s_ease-in-out_infinite]`.
 - Text: `text-xs` (12) `text-sm` (13) `text-base` (14) `text-lg` (16) `text-xl` (18) `text-2xl` (22) `text-3xl` (26) `text-4xl` (30) `text-5xl` (36) `text-6xl` (48), `text-[15px]`, `font-normal|medium|semibold|bold`, `font-mono`, `italic`, `underline`, `line-through`, `uppercase`, `capitalize`, `text-left|center|right`, `leading-…`, `tracking-…`, `tabular-nums`, `truncate`, `line-clamp-N`, `whitespace-nowrap`, `break-words`, `select-none`.
 - Variants: `hover:`, `pressed:` (or `active:`), `focus:`, `disabled:`, `selected:`, `checked:`, `open:`, `dark:`, `light:`, `group-hover:` (with `group`), and the view's own width: `sm:` (420 px), `md:` (600), `lg:` (800).
@@ -109,9 +109,17 @@ pub const REFERENCE: str = #"
 
 `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use`, `title` and `marker`, with their usual attributes (`viewBox`, `d`, `x`, `y`, `cx`, `r`, `points`, `transform`, `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `opacity`, `font-size`, `text-anchor`, `marker-end`…). `fill` and `stroke` take tokens (`fill="var(--accent)"`, `class="fill-ok stroke-line"`) and `currentColor`. No scripts, `foreignObject`, outside references or SMIL.
 
+Effects on a part or a `g`: `filter="url(#id)"` of a `<filter>` with `feGaussianBlur` or `feDropShadow`, `style="filter: blur(2px)"`, `blur-…`, `shadow-…`, `glow-…`, and `mix-blend-mode` or `mix-blend-…` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus-lighter`, `difference`), which mixes with the drawing only. A `g` with effects is one layer.
+
 ### canvas
 
-`<canvas class="w-full h-40" viewBox="0 0 200 100" draw={[{"op": "circle", "cx": 50, "cy": 50, "r": 30, "fill": "accent"}, …]} />` draws from commands: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (`d`), `poly` (`points`), `text` (`text`, `size`, `anchor`), `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`. Fills take tokens, colours and gradients (`{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`). With logic, `draw={…}` is an expression and `onPress` gets `{x, y}`. At most 5,000 commands.
+`<canvas class="w-full h-40" viewBox="0 0 200 100" draw={[{"op": "circle", "cx": 50, "cy": 50, "r": 30, "fill": "accent"}, …]} />` draws from commands: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (`d`), `poly` (`points`), `text` (`text`, `size`, `anchor`), `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+
+- `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`, `r`): many shapes in one command, `fill` for all or `fills`, a colour each;
+- `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, `palette`, `cells`: a character a cell, `0`–`9a`–`zA`–`Z-_` for the palette's colours, `.` for none; or `rgba` in base64), sharp unless `"smooth": true`;
+- `group` (`ops`), drawn as one layer.
+
+Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}`, `{"conic": [cx, cy, angle], …}`. Any command takes `alpha`, `blur`, `shadow` (`{"x", "y", "blur", "color"}`, a glow with no offset) and `blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). With logic, `draw={…}` is an expression, or a function that draws by calls, `draw={(g) => { g.fill("accent").circle(40, 40, 12); g.group({ blur: 2, blend: "screen" }, (l) => l.rect(0, 0, 20, 20)) }}`: `g` has each command as a call, `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `dots(xyr, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)`…, with an object of fields last, and `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, which hold for what's drawn after. `onPress` gets `{x, y}`. At most 20,000 commands, 50,000 shapes in `dots` and `rects`, and 262,144 cells (256 × 256 a command).
 
 ## Interaction
 
@@ -282,5 +290,5 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a canvas 5,000 commands; a bound table 10,000 rows; 12 views in a reply.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; a bound table 10,000 rows; 12 views in a reply.
 "#

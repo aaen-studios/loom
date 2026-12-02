@@ -7,12 +7,12 @@ import Foundation
 
 enum Weft {
     /// The newest Weft version this app draws, which `hello` says (the core's `weft`).
-    static let version = 1
+    static let version = 2
     /// The most nodes, depth, ops in a drawing, series and points in a chart, and
     /// pictures an app draws (docs/weft-ir.md, "Limits").
     static let mostNodes = 5000
     static let mostDepth = 64
-    static let mostOps = 5000
+    static let mostOps = 20000
     static let mostSeries = 12
     static let mostPoints = 2000
     static let mostPictures = 30
@@ -150,7 +150,7 @@ enum WLen: Equatable, Sendable {
 }
 
 /// A colour: one of loom's tokens with how opaque, a fixed one, none, or the text's.
-enum WColor: Equatable, Sendable {
+enum WColor: Hashable, Sendable {
     case token(String, Double)
     case rgba(UInt32)
     case transparent
@@ -198,6 +198,9 @@ enum WPaint: Equatable, Sendable {
     case linear(Double, [WStop])
     /// A gradient from a middle, as fractions of the box.
     case radial(Double, Double, [WStop])
+    /// A gradient around a middle (fractions of the box), from an angle in degrees, as
+    /// CSS's (0 is up, turning clockwise).
+    case conic(Double, Double, Double, [WStop])
 
     init?(_ v: JSON) {
         if v.string != nil {
@@ -215,15 +218,22 @@ enum WPaint: Equatable, Sendable {
             self = .radial(r[0], r[1], stops)
             return
         }
+        let c = v["conic"].array.compactMap(\.double)
+        if c.count == 3 {
+            self = .conic(c[0], c[1], c[2], stops)
+            return
+        }
         return nil
     }
 }
 
-/// A paint in a drawing, in the drawing's own space.
+/// A paint in a drawing, in the drawing's own space: from `[x1, y1, x2, y2]`, about
+/// `[cx, cy, r]`, or about `[cx, cy]` from an angle.
 enum WInk: Equatable, Sendable {
     case color(WColor)
     case linear([Double], [WStop])
     case radial([Double], [WStop])
+    case conic([Double], [WStop])
 
     init?(_ v: JSON) {
         if v.string != nil {
@@ -236,7 +246,62 @@ enum WInk: Equatable, Sendable {
         if l.count == 4 { self = .linear(l, stops); return }
         let r = v["radial"].array.compactMap(\.double)
         if r.count == 3 { self = .radial(r, stops); return }
+        let c = v["conic"].array.compactMap(\.double)
+        if c.count == 3 { self = .conic(c, stops); return }
         return nil
+    }
+}
+
+/// How an op or a group mixes with what's under it in its drawing.
+enum WBlend: String, Equatable, Sendable {
+    case normal, multiply, screen, overlay, darken, lighten, plus, difference
+}
+
+/// An op's or a group's effects (docs/weft-ir.md, "Drawings"): a blur (its standard
+/// deviation, in the drawing's units), a shadow (moved by `x`, `y`, blurred by a radius
+/// `blur`), and how it mixes.
+struct WFx: Equatable, Sendable {
+    var blur: Double = 0
+    var shadow: (x: Double, y: Double, blur: Double, color: WColor)?
+    var blend: WBlend = .normal
+
+    init() {}
+
+    init(_ o: JSON) {
+        blur = max(o["blur"].double ?? 0, 0)
+        let s = o["shadow"]
+        if case .object = s, let c = WColor(s["color"]) {
+            shadow = (s["x"].double ?? 0, s["y"].double ?? 0, max(s["blur"].double ?? 0, 0), c)
+        }
+        blend = o["blend"].string.flatMap(WBlend.init(rawValue:)) ?? .normal
+    }
+
+    /// Whether it has any effect at all.
+    var any: Bool { blur > 0 || shadow != nil || blend != .normal }
+
+    static func == (a: WFx, b: WFx) -> Bool {
+        a.blur == b.blur && a.blend == b.blend && a.shadow?.x == b.shadow?.x && a.shadow?.y == b.shadow?.y
+            && a.shadow?.blur == b.shadow?.blur && a.shadow?.color == b.shadow?.color
+    }
+}
+
+/// A pixels op's cells: each a colour of its palette by place (`nil` is clear), or
+/// RGBA bytes, four to a cell.
+enum WCells: Equatable, Sendable {
+    case palette([WColor], [UInt8?])
+    case rgba(Data)
+
+    /// What `cells` say: the palette's colours by `0`–`9`, `a`–`z`, `A`–`Z`, `-` and
+    /// `_`, and `.` for clear.
+    static func cell(_ b: UInt8) -> UInt8? {
+        switch b {
+        case 48...57: return b - 48
+        case 97...122: return b - 97 + 10
+        case 65...90: return b - 65 + 36
+        case 45: return 62
+        case 95: return 63
+        default: return nil
+        }
     }
 }
 
@@ -903,6 +968,7 @@ struct WPathLook: Equatable, Sendable {
     var join: String
     var evenOdd: Bool
     var alpha: Double
+    var fx = WFx()
 }
 
 /// A text op's look.
@@ -916,6 +982,47 @@ struct WTextLook: Equatable, Sendable {
     var anchor: String
     var base: String
     var alpha: Double
+    var fx = WFx()
+}
+
+/// Many shapes of one op (`dots`, three numbers each: x, y, r; `rects`, four: x, y, w,
+/// h, with corners `r`), in one paint or each in its own colour.
+struct WBatch: Equatable, Sendable {
+    var list: [Double]
+    var r: Double
+    var fill: WInk?
+    var fills: [WColor]
+    var alpha: Double
+    var fx: WFx
+}
+
+/// A grid of cells over `at` (x, y, w, h), sharp unless `smooth`.
+struct WPixels: Equatable, Sendable {
+    var at: [Double]
+    var cols: Int
+    var rows: Int
+    var cells: WCells
+    var smooth: Bool
+    var alpha: Double
+    var fx: WFx
+
+    init?(_ o: JSON) {
+        guard let c = o["cols"].int, let r = o["rows"].int, (1...256).contains(c), (1...256).contains(r) else { return nil }
+        cols = c
+        rows = r
+        if let b = o["rgba"].string {
+            guard let data = Data(base64Encoded: b), data.count == c * r * 4 else { return nil }
+            cells = .rgba(data)
+        } else {
+            let text = Array(o["cells"].text.utf8)
+            guard text.count == c * r else { return nil }
+            cells = .palette(o["palette"].array.compactMap(WColor.init), text.map(WCells.cell))
+        }
+        at = [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0]
+        smooth = o["smooth"].bool == true
+        alpha = o["alpha"].double ?? 1
+        fx = WFx(o)
+    }
 }
 
 /// A drawing's op, in the drawing's space.
@@ -923,7 +1030,11 @@ enum WOp: Equatable, Sendable {
     case path([WSeg], WPathLook)
     case text(String, WTextLook)
     case image(String, [Double])
-    case push(m: [Double], clip: [WSeg]?, alpha: Double)
+    case dots(WBatch)
+    case rects(WBatch)
+    case pixels(WPixels)
+    /// A group: what's in it moved by `m`, cut by `clip`; with effects, drawn as one layer.
+    case push(m: [Double], clip: [WSeg]?, alpha: Double, fx: WFx)
     case pop
 
     /// A drawing's ops, or none past the limit.
@@ -934,15 +1045,23 @@ enum WOp: Equatable, Sendable {
             let alpha = o["alpha"].double ?? 1
             switch o["op"].string {
             case "path":
-                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha))
+                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha, fx: WFx(o)))
             case "text":
-                return .text(o["text"].text, WTextLook(x: o["x"].double ?? 0, y: o["y"].double ?? 0, size: o["size"].double ?? 12, weight: o["weight"].double ?? 400, mono: o["font"].string == "mono", fill: WInk(o["fill"]), anchor: o["anchor"].text, base: o["base"].text, alpha: alpha))
+                return .text(o["text"].text, WTextLook(x: o["x"].double ?? 0, y: o["y"].double ?? 0, size: o["size"].double ?? 12, weight: o["weight"].double ?? 400, mono: o["font"].string == "mono", fill: WInk(o["fill"]), anchor: o["anchor"].text, base: o["base"].text, alpha: alpha, fx: WFx(o)))
             case "image":
                 guard let f = o["file"].string else { return nil }
                 return .image(f, [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0])
+            case "dots", "rects":
+                let dots = o["op"].string == "dots"
+                var list = o[dots ? "xyr" : "xywh"].array.compactMap(\.double)
+                list.removeLast(list.count % (dots ? 3 : 4))
+                let b = WBatch(list: list, r: o["r"].double ?? 0, fill: WInk(o["fill"]), fills: o["fills"].array.compactMap(WColor.init), alpha: alpha, fx: WFx(o))
+                return dots ? .dots(b) : .rects(b)
+            case "pixels":
+                return WPixels(o).map(WOp.pixels)
             case "push":
                 let m = o["m"].array.compactMap(\.double)
-                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha)
+                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha, fx: WFx(o))
             case "pop": return .pop
             default: return nil
             }

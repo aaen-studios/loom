@@ -3,7 +3,7 @@
 //! it, a press, a form sent, a field its logic hears, goes to the app as an `Act`;
 //! which tab shows, what's open and what's typed stay in the view's own `Ui` on screen.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -101,7 +101,8 @@ impl Theme {
                 (Some(a), Some(b)) => linear_gradient(angle.rem_euclid(360.0), stop(a), stop(b)),
                 _ => transparent_black().into(),
             },
-            Paint::Radial(_, stops) => match stops.first() {
+            // Drawn on the CPU behind the box's children (`Paint::rich`); its first colour here.
+            Paint::Radial(_, stops) | Paint::Conic(_, stops) => match stops.first() {
                 Some(s) => self.color(&s.1, current).into(),
                 None => transparent_black().into(),
             },
@@ -184,6 +185,8 @@ pub struct Ui {
     pressed: HashMap<String, (bool, Instant)>,
     /// What each field's tree said last, as words, so a change from the instance shows.
     seen: HashMap<String, String>,
+    /// Each drawing and box paint drawn on the CPU, by node, as last shown.
+    pics: HashMap<String, Rc<RefCell<Option<paint::Pic>>>>,
     /// What each field sent its logic last, and when, so an older value coming back
     /// doesn't undo it.
     sent: HashMap<String, (String, Instant)>,
@@ -199,6 +202,17 @@ pub struct Ui {
     subs: Vec<Subscription>,
     /// Whether a look again at fields holding against an older value is coming.
     rechecking: bool,
+}
+
+impl Drop for Ui {
+    /// Its pictures leave GPUI's atlas with it.
+    fn drop(&mut self) {
+        for (_, cell) in self.pics.drain() {
+            if let Some(p) = cell.borrow_mut().take() {
+                paint::orphan(p);
+            }
+        }
+    }
 }
 
 /// One view in the chat.
@@ -568,7 +582,7 @@ fn refine(t: Theme, r: &mut StyleRefinement, s: &Style, fg: Hsla, scale: f32) {
             r.overflow.y = Some(Overflow::Hidden);
         }
     }
-    if let Some(bg) = &s.bg {
+    if let Some(bg) = s.bg.as_ref().filter(|p| !p.rich()) {
         r.background = Some(t.paint(bg, fg).into());
     }
     if let Some(c) = &s.fg {
@@ -742,7 +756,7 @@ impl Draw {
             Kind::Box { .. } => self.boxed(n, l, window, cx),
             Kind::Text { .. } => self.text_node(n, l),
             Kind::Img { .. } => self.picture(n, l),
-            Kind::Draw { .. } => self.drawn(n, l),
+            Kind::Draw { .. } => self.drawn(n, l, cx),
             Kind::Chart(_) => self.chart(n, l, cx),
             Kind::Table { .. } => self.table(n, l, window, cx),
             Kind::Input { .. } => self.input_node(n, l, window, cx),
@@ -1081,10 +1095,39 @@ impl Draw {
                 }
             }
         }
-        let kids = self.children(&n.c, &l.inner, window, cx);
+        let mut kids = self.children(&n.c, &l.inner, window, cx);
+        if let Some(bg) = l.base.bg.clone().filter(Paint::rich) {
+            kids.insert(0, self.backdrop(n, bg, &l.base, l.outer.fg, cx));
+        }
         let d = self.start(&l);
         let d = self.lay_out(d, kids, &l.base);
         self.done(d, n, l)
+    }
+
+    /// A box's paint GPUI can't paint (`Paint::rich`), drawn on the CPU and painted
+    /// behind its children, inside its border.
+    fn backdrop(&self, n: &Node, bg: Paint, s: &Style, fg: Hsla, cx: &mut App) -> AnyElement {
+        let kept = self.pic(&n.id, "bg", cx);
+        let t = self.t;
+        let bw = s.bw.unwrap_or([0.0; 4]);
+        let r = s.r.unwrap_or([0.0; 4]);
+        let inner = |c: f32, a: f32, b: f32| px(((c - a.max(b)) * self.scale).max(0.0));
+        let radii = Corners {
+            top_left: inner(r[0], bw[0], bw[3]),
+            top_right: inner(r[1], bw[0], bw[1]),
+            bottom_right: inner(r[2], bw[2], bw[1]),
+            bottom_left: inner(r[3], bw[2], bw[3]),
+        };
+        canvas(
+            |_, _, _| (),
+            move |b, _, window, _| paint::box_paint(&bg, b, radii, t, fg, &kept, window),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .into_any_element()
     }
 
     /// A box's children in it, laid out as its grid says, in rows when GPUI's grid
@@ -1255,14 +1298,23 @@ impl Draw {
         self.done(d, n, l)
     }
 
+    /// Where node `id`'s picture drawn on the CPU is kept (`what` tells a box's paint
+    /// from its drawing).
+    fn pic(&self, id: &str, what: &str, cx: &mut App) -> Rc<RefCell<Option<paint::Pic>>> {
+        let key = format!("{id}/{what}");
+        self.ui
+            .update(cx, |u, _| u.pics.entry(key).or_default().clone())
+    }
+
     #[inline(never)]
-    fn drawn(&self, n: &Node, l: Box<Look>) -> AnyElement {
+    fn drawn(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
         let Kind::Draw {
             vb,
             fill,
             ops,
             icon,
             size: icon_size,
+            rich,
         } = &n.kind
         else {
             return div().into_any_element();
@@ -1276,11 +1328,24 @@ impl Draw {
                 _ => None,
             })
             .collect();
+        // What GPUI's paths can't draw is drawn on the CPU into a picture, kept.
+        let kept = rich.then(|| self.pic(&n.id, "draw", cx));
+        // Its corners as the box's, as the web clips it.
+        let r = l.base.r.unwrap_or([0.0; 4]).map(|c| px(c * self.scale));
+        let radii = Corners {
+            top_left: r[0],
+            top_right: r[1],
+            bottom_right: r[2],
+            bottom_left: r[3],
+        };
         // Its transform turns it with the node it's in (`Moved`).
         let picture = canvas(
             |_, _, _| (),
-            move |b, _, window, cx| {
-                paint::drawing(&ops, vb, fill, None, b, t, fg, &paths, window, cx)
+            move |b, _, window, cx| match &kept {
+                Some(kept) => {
+                    paint::picture(&ops, vb, fill, None, b, radii, t, fg, &paths, kept, window, cx)
+                }
+                None => paint::drawing(&ops, vb, fill, None, b, t, fg, &paths, window, cx),
             },
         )
         .size_full();

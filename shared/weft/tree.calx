@@ -3061,7 +3061,7 @@ fn a_view_that_draws_batches_is_weft_2() {
     assert(two.view.get(String("v")) == some(Json.Int(2)))
     // Paints and glows on boxes.
     let boxes = build(String(##"
-<view><box class="bg-radial from-sky via-mint to-transparent glow-pink p-4" /><box class="bg-conic-90 from-gold to-gold via-plum" /><box class="bg-[conic-gradient(from_45deg,_red,_blue)]" /><box style="background: radial-gradient(circle at top, white, black)" /></view>
+<view><box class="bg-radial from-sky via-mint to-transparent glow-pink p-4" /><box class="bg-conic-90 from-gold to-gold via-plum" /><box class="bg-[conic-gradient(from_45deg,_red,_blue)]" /><box style="background: radial-gradient(circle at top, white, black)" /><box class="bg-radial-[at_25%_75%] bg-conic-[from_30deg_at_10%_20%] from-sky to-mint" /></view>
 "##), Json.Null, Json.Null)
     assert(boxes.problems.len() == 0, "{boxes.problems}")
     let text = "{boxes.view}"
@@ -3069,4 +3069,6 @@ fn a_view_that_draws_batches_is_weft_2() {
     assert(text.contains(##""shadow":[{"x":0,"y":0,"blur":16,"spread":0,"color":"@pink"}]"##), text)
     assert(text.contains(##""conic":[0.5,0.5,90]"##) and text.contains(##""conic":[0.5,0.5,45]"##), text)
     assert(text.contains(##""radial":[0.5,0]"##), text)
+    // The last kind given wins, at its own place.
+    assert(text.contains(##""conic":[0.1,0.2,30]"##), text)
 }

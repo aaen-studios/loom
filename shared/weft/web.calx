@@ -108,6 +108,7 @@ pub const SCRIPT: str = ###"
     if (!p || typeof p !== "object") return null;
     if (typeof p.linear === "number") return `linear-gradient(${p.linear}deg, ${stopsCss(p.stops)})`;
     if (Array.isArray(p.radial)) return `radial-gradient(circle at ${p.radial[0] * 100}% ${p.radial[1] * 100}%, ${stopsCss(p.stops)})`;
+    if (Array.isArray(p.conic) && p.conic.length === 3) return `conic-gradient(from ${p.conic[2]}deg at ${p.conic[0] * 100}% ${p.conic[1] * 100}%, ${stopsCss(p.stops)})`;
     return null;
   }
 
@@ -571,25 +572,33 @@ pub const SCRIPT: str = ###"
     return el;
   }
 
-  // A drawing's ops as SVG, its `vb` scaled into the box.
+  // A drawing's ops as SVG, its `vb` scaled into the box. A group or an op with effects
+  // is drawn as one layer: blurred, over its shadow, mixed by its blend with what's in
+  // the drawing only.
   function drawing(ops, vb, fill, cx) {
     const svg = svgEl("svg", { viewBox: vb.join(" "), preserveAspectRatio: fill ? "none" : "xMidYMid meet", width: "100%", height: "100%" });
     svg.style.display = "block";
     svg.style.overflow = "visible";
+    svg.style.isolation = "isolate";
     const defs = svgEl("defs");
     svg.appendChild(defs);
     const stack = [svg];
+    const uid = (what) => `weft-${cx.uid}-${what}${++cx.ids}`;
+    const stopsOf = (p) => (Array.isArray(p.stops) ? p.stops : []).filter((s) => Array.isArray(s) && typeof s[0] === "number");
     const ink = (p) => {
       if (typeof p === "string") return color(p) || "none";
       if (!p || typeof p !== "object") return "none";
-      const id = `weft-${cx.uid}-g${++cx.ids}`;
+      const id = uid("g");
       let g;
       if (Array.isArray(p.linear) && p.linear.length === 4) {
         g = svgEl("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: p.linear[0], y1: p.linear[1], x2: p.linear[2], y2: p.linear[3] });
       } else if (Array.isArray(p.radial) && p.radial.length === 3) {
         g = svgEl("radialGradient", { id, gradientUnits: "userSpaceOnUse", cx: p.radial[0], cy: p.radial[1], r: p.radial[2] });
+      } else if (Array.isArray(p.conic) && p.conic.length === 3) {
+        defs.appendChild(conic(id, p.conic, stopsOf(p), vb));
+        return `url(#${id})`;
       } else return "none";
-      for (const st of Array.isArray(p.stops) ? p.stops : []) {
+      for (const st of stopsOf(p)) {
         const e = svgEl("stop", { offset: st[0] });
         e.style.stopColor = color(st[1]) || "transparent";
         g.appendChild(e);
@@ -597,6 +606,34 @@ pub const SCRIPT: str = ###"
       defs.appendChild(g);
       return `url(#${id})`;
     };
+    // An op's or a group's effects, on the element that draws it.
+    const effects = (o, e) => {
+      const blur = typeof o.blur === "number" && o.blur > 0 ? o.blur : 0;
+      const sh = o.shadow && typeof o.shadow === "object" ? o.shadow : null;
+      if (blur || sh) {
+        const pad = 3 * blur + (sh ? Math.abs(sh.x || 0) + Math.abs(sh.y || 0) + 2 * (sh.blur || 0) : 0);
+        const [x, y, w, h] = vb;
+        const id = uid("f");
+        const f = svgEl("filter", { id, filterUnits: "userSpaceOnUse", x: x - w - pad, y: y - h - pad, width: 3 * w + 2 * pad, height: 3 * h + 2 * pad });
+        f.setAttribute("color-interpolation-filters", "sRGB");
+        let from = "SourceGraphic";
+        if (blur) {
+          f.appendChild(svgEl("feGaussianBlur", { in: from, stdDeviation: blur, result: "blurred" }));
+          from = "blurred";
+        }
+        if (sh) {
+          const d = svgEl("feDropShadow", { in: from, dx: sh.x || 0, dy: sh.y || 0, stdDeviation: Math.max(0, sh.blur || 0) / 2 });
+          d.style.floodColor = color(sh.color) || "transparent";
+          f.appendChild(d);
+        }
+        defs.appendChild(f);
+        e.setAttribute("filter", `url(#${id})`);
+      }
+      const mode = { multiply: 1, screen: 1, overlay: 1, darken: 1, lighten: 1, difference: 1 }[o.blend] ? o.blend : o.blend === "plus" ? "plus-lighter" : null;
+      if (mode) e.style.mixBlendMode = mode;
+    };
+    const hasFx = (o) => (typeof o.blur === "number" && o.blur > 0) || !!(o.shadow && typeof o.shadow === "object") || (typeof o.blend === "string" && o.blend !== "normal");
+    const n = (x) => (typeof x === "number" && isFinite(x) ? +x.toFixed(3) : 0);
     for (const o of Array.isArray(ops) ? ops : []) {
       if (!o || typeof o !== "object") continue;
       const at = stack[stack.length - 1];
@@ -613,6 +650,7 @@ pub const SCRIPT: str = ###"
         }
         if (o.even) e.style.fillRule = "evenodd";
         if (alpha !== null) e.style.opacity = String(alpha);
+        effects(o, e);
         at.appendChild(e);
       } else if (o.op === "text") {
         const e = svgEl("text", { x: o.x || 0, y: o.y || 0 });
@@ -625,28 +663,193 @@ pub const SCRIPT: str = ###"
         if (o.base === "middle") e.style.dominantBaseline = "central";
         else if (o.base === "hanging") e.style.dominantBaseline = "hanging";
         if (alpha !== null) e.style.opacity = String(alpha);
+        effects(o, e);
         at.appendChild(e);
       } else if (o.op === "image") {
         if (typeof o.file !== "string") continue;
         at.appendChild(svgEl("image", { href: fileSrc(o.file, cx), x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0, preserveAspectRatio: "xMidYMid slice" }));
+      } else if (o.op === "dots" || o.op === "rects") {
+        // A path a colour: a batch's shapes of one colour are drawn together.
+        const dots = o.op === "dots";
+        const per = dots ? 3 : 4;
+        const list = (Array.isArray(dots ? o.xyr : o.xywh) ? (dots ? o.xyr : o.xywh) : []).map((v) => (typeof v === "number" && isFinite(v) ? v : 0));
+        const fills = Array.isArray(o.fills) ? o.fills.filter((c) => typeof c === "string") : [];
+        const r = typeof o.r === "number" && o.r > 0 ? o.r : 0;
+        const by = new Map();
+        for (let k = 0; k + per <= list.length; k += per) {
+          const i = k / per;
+          const key = fills.length ? fills[Math.min(i, fills.length - 1)] : "";
+          let d;
+          if (dots) {
+            const [x, y, rr] = list.slice(k, k + 3);
+            if (rr <= 0) continue;
+            d = `M${n(x - rr)} ${n(y)}a${n(rr)} ${n(rr)} 0 1 0 ${n(2 * rr)} 0a${n(rr)} ${n(rr)} 0 1 0 ${n(-2 * rr)} 0Z`;
+          } else {
+            const [x, y, w, h] = list.slice(k, k + 4);
+            if (w <= 0 || h <= 0) continue;
+            const c = Math.min(r, w / 2, h / 2);
+            d = c > 0
+              ? `M${n(x + c)} ${n(y)}h${n(w - 2 * c)}a${n(c)} ${n(c)} 0 0 1 ${n(c)} ${n(c)}v${n(h - 2 * c)}a${n(c)} ${n(c)} 0 0 1 ${n(-c)} ${n(c)}h${n(2 * c - w)}a${n(c)} ${n(c)} 0 0 1 ${n(-c)} ${n(-c)}v${n(2 * c - h)}a${n(c)} ${n(c)} 0 0 1 ${n(c)} ${n(-c)}Z`
+              : `M${n(x)} ${n(y)}h${n(w)}v${n(h)}h${n(-w)}Z`;
+          }
+          if (!by.has(key)) by.set(key, []);
+          by.get(key).push(d);
+        }
+        const into = hasFx(o) ? svgEl("g") : at;
+        for (const [key, ds] of by) {
+          const e = svgEl("path", { d: ds.join("") });
+          e.style.fill = key ? color(key) || "none" : o.fill !== undefined ? ink(o.fill) : "currentColor";
+          if (alpha !== null) e.style.opacity = String(alpha);
+          into.appendChild(e);
+        }
+        if (into !== at) {
+          effects(o, into);
+          at.appendChild(into);
+        }
+      } else if (o.op === "pixels") {
+        const e = pixels(o, defs, uid);
+        if (!e) continue;
+        if (alpha !== null) e.style.opacity = String(alpha);
+        effects(o, e);
+        at.appendChild(e);
       } else if (o.op === "push") {
         const g = svgEl("g");
         if (Array.isArray(o.m) && o.m.length === 6) g.setAttribute("transform", `matrix(${o.m.join(" ")})`);
         if (alpha !== null) g.style.opacity = String(alpha);
         if (Array.isArray(o.clip)) {
-          const id = `weft-${cx.uid}-c${++cx.ids}`;
+          const id = uid("c");
           const c = svgEl("clipPath", { id });
           c.appendChild(svgEl("path", { d: pathD(o.clip) }));
           defs.appendChild(c);
           g.setAttribute("clip-path", `url(#${id})`);
         }
-        at.appendChild(g);
-        stack.push(g);
+        if (hasFx(o)) {
+          // Effects come after the group's clip, as on the apps: a layer in the clip.
+          const layer = svgEl("g");
+          effects(o, layer);
+          g.appendChild(layer);
+          at.appendChild(g);
+          stack.push(layer);
+        } else {
+          at.appendChild(g);
+          stack.push(g);
+        }
       } else if (o.op === "pop") {
         if (stack.length > 1) stack.pop();
       }
     }
     return svg;
+  }
+
+  // A conic gradient, which SVG hasn't got: a pattern of thin wedges about its middle,
+  // each the colour at its angle, from the top and clockwise as CSS has it.
+  function conic(id, at, stops, vb) {
+    const [x, y, from] = at.map((v) => (typeof v === "number" && isFinite(v) ? v : 0));
+    const far = Math.hypot(Math.max(Math.abs(vb[0] - x), Math.abs(vb[0] + vb[2] - x)), Math.max(Math.abs(vb[1] - y), Math.abs(vb[1] + vb[3] - y)));
+    const R = 2 * far + 1;
+    const p = svgEl("pattern", { id, patternUnits: "userSpaceOnUse", x: x - R, y: y - R, width: 2 * R, height: 2 * R });
+    const sorted = stops.slice().sort((a, b) => a[0] - b[0]);
+    const at01 = (t) => {
+      if (!sorted.length) return "transparent";
+      if (t <= sorted[0][0]) return color(sorted[0][1]) || "transparent";
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const [pa, ca] = sorted[i], [pb, cb] = sorted[i + 1];
+        if (t <= pb) {
+          const f = pb > pa ? (t - pa) / (pb - pa) : 1;
+          return `color-mix(in srgb, ${color(ca) || "transparent"} ${+((1 - f) * 100).toFixed(2)}%, ${color(cb) || "transparent"})`;
+        }
+      }
+      return color(sorted[sorted.length - 1][1]) || "transparent";
+    };
+    const N = 120;
+    const pt = (deg) => {
+      const a = (deg * Math.PI) / 180;
+      return `${+(x + R * Math.sin(a)).toFixed(3)} ${+(y - R * Math.cos(a)).toFixed(3)}`;
+    };
+    for (let k = 0; k < N; k++) {
+      // Each a little wider than its share, so no seam shows between them.
+      const w = svgEl("path", { d: `M${x} ${y}L${pt(from + (k * 360) / N - 0.3)}L${pt(from + ((k + 1) * 360) / N + 0.3)}Z` });
+      w.style.fill = at01((k + 0.5) / N);
+      p.appendChild(w);
+    }
+    return p;
+  }
+
+  // A pixels op: its cells, a pixel a cell, sharp unless `smooth`. A cell of a fixed
+  // colour goes in one picture; a theme's colour is a mask of its cells over that
+  // colour, so it follows the theme as the rest of the view does.
+  function pixels(o, defs, uid) {
+    const cols = o.cols | 0, rows = o.rows | 0;
+    if (cols < 1 || rows < 1 || cols > 256 || rows > 256) return null;
+    const box = { x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0 };
+    const sharp = o.smooth ? "auto" : "pixelated";
+    const picture = (bytes) => {
+      const c = document.createElement("canvas");
+      c.width = cols;
+      c.height = rows;
+      const g = c.getContext("2d");
+      if (!g) return null;
+      const data = g.createImageData(cols, rows);
+      data.data.set(bytes);
+      g.putImageData(data, 0, 0);
+      const e = svgEl("image", { href: c.toDataURL("image/png"), ...box, preserveAspectRatio: "none" });
+      e.style.imageRendering = sharp;
+      return e;
+    };
+    if (typeof o.rgba === "string") {
+      let raw;
+      try {
+        raw = atob(o.rgba);
+      } catch {
+        return null;
+      }
+      if (raw.length !== cols * rows * 4) return null;
+      const bytes = new Uint8ClampedArray(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      return picture(bytes);
+    }
+    const palette = Array.isArray(o.palette) ? o.palette : [];
+    const cells = typeof o.cells === "string" ? o.cells : "";
+    const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_";
+    const fixed = palette.map((c) => {
+      const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(typeof c === "string" ? c : "");
+      if (!m) return null;
+      const v = parseInt(m[1], 16);
+      return [v >> 16, (v >> 8) & 255, v & 255, m[2] ? parseInt(m[2], 16) : 255];
+    });
+    const base = new Uint8ClampedArray(cols * rows * 4);
+    const masks = new Map();
+    let any = false;
+    for (let i = 0; i < Math.min(cells.length, cols * rows); i++) {
+      const k = ALPHABET.indexOf(cells[i]);
+      if (k < 0 || k >= palette.length) continue;
+      if (fixed[k]) {
+        base.set(fixed[k], i * 4);
+        any = true;
+      } else {
+        if (!masks.has(k)) masks.set(k, new Uint8ClampedArray(cols * rows * 4));
+        masks.get(k).set([255, 255, 255, 255], i * 4);
+      }
+    }
+    const g = svgEl("g");
+    if (any) {
+      const e = picture(base);
+      if (e) g.appendChild(e);
+    }
+    for (const [k, bytes] of masks) {
+      const e = picture(bytes);
+      if (!e) continue;
+      const id = uid("m");
+      const m = svgEl("mask", { id, maskUnits: "userSpaceOnUse", ...box });
+      m.style.maskType = "alpha";
+      m.appendChild(e);
+      defs.appendChild(m);
+      const r = svgEl("rect", box);
+      r.style.fill = color(palette[k]) || "transparent";
+      r.setAttribute("mask", `url(#${id})`);
+      g.appendChild(r);
+    }
+    return g;
   }
 
   function pathD(d) {

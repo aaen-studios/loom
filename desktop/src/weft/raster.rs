@@ -1,0 +1,1252 @@
+//! What GPUI's paths can't draw in a view's drawing (blurs, shadows, blend modes,
+//! gradients of more than two stops, radial and conic ones, and pixels), drawn on the
+//! CPU with tiny-skia into a picture at the screen's scale (docs/weft-ir.md,
+//! "Drawings"). A drawing that needs any of it is drawn here whole; its words are
+//! painted over the picture by GPUI, as `Word`s. A box's rich paint is drawn here too.
+
+use tiny_skia as sk;
+
+use super::{Blend, Cells, Color, Fx, Ink, Op, Paint, Seg};
+
+/// A colour as straight RGBA, each from 0 to 1.
+pub type Rgba = [f32; 4];
+
+/// Words of a drawing drawn here, painted over its picture by GPUI: where they go in
+/// the box's own pixels, how big, and in what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub size: f32,
+    pub weight: f32,
+    pub mono: bool,
+    pub color: Rgba,
+    pub anchor: String,
+    pub base: String,
+}
+
+/// A drawing's picture: premultiplied RGBA, `w` × `h` device pixels, and its words.
+pub struct Picture {
+    pub pixmap: sk::Pixmap,
+    pub words: Vec<Word>,
+}
+
+fn matrix(m: &[f32; 6]) -> sk::Transform {
+    sk::Transform::from_row(m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+fn sk_color(c: Rgba) -> sk::Color {
+    sk::Color::from_rgba(
+        c[0].clamp(0.0, 1.0),
+        c[1].clamp(0.0, 1.0),
+        c[2].clamp(0.0, 1.0),
+        c[3].clamp(0.0, 1.0),
+    )
+    .unwrap_or(sk::Color::TRANSPARENT)
+}
+
+fn blend_mode(b: Blend) -> sk::BlendMode {
+    match b {
+        Blend::Normal => sk::BlendMode::SourceOver,
+        Blend::Multiply => sk::BlendMode::Multiply,
+        Blend::Screen => sk::BlendMode::Screen,
+        Blend::Overlay => sk::BlendMode::Overlay,
+        Blend::Darken => sk::BlendMode::Darken,
+        Blend::Lighten => sk::BlendMode::Lighten,
+        Blend::Plus => sk::BlendMode::Plus,
+        Blend::Difference => sk::BlendMode::Difference,
+    }
+}
+
+/// A path's commands as tiny-skia's path, or none for one with nothing in it.
+pub fn path_of(d: &[Seg]) -> Option<sk::Path> {
+    let mut b = sk::PathBuilder::new();
+    let mut open = false;
+    for s in d {
+        match *s {
+            Seg::M(x, y) => {
+                b.move_to(x, y);
+                open = true;
+            }
+            Seg::L(x, y) if open => b.line_to(x, y),
+            Seg::C(x1, y1, x2, y2, x, y) if open => b.cubic_to(x1, y1, x2, y2, x, y),
+            Seg::Q(x1, y1, x, y) if open => b.quad_to(x1, y1, x, y),
+            Seg::Z if open => b.close(),
+            _ => {}
+        }
+    }
+    b.finish()
+}
+
+/// A rectangle with its corners rounded by `r`, into `b`.
+fn rounded(b: &mut sk::PathBuilder, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r <= 0.0 {
+        if let Some(rect) = sk::Rect::from_xywh(x, y, w, h) {
+            b.push_rect(rect);
+        }
+        return;
+    }
+    let k = 0.552_284_8 * r;
+    b.move_to(x + r, y);
+    b.line_to(x + w - r, y);
+    b.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+    b.line_to(x + w, y + h - r);
+    b.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+    b.line_to(x + r, y + h);
+    b.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+    b.line_to(x, y + r);
+    b.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    b.close();
+}
+
+/// A gradient's stops, each its place and colour, `alpha` more see-through.
+fn stops(s: &[(f32, Color)], color: &dyn Fn(&Color) -> Rgba, alpha: f32) -> Vec<sk::GradientStop> {
+    s.iter()
+        .map(|(at, c)| {
+            let mut c = color(c);
+            c[3] *= alpha;
+            sk::GradientStop::new(at.clamp(0.0, 1.0), sk_color(c))
+        })
+        .collect()
+}
+
+/// The colour `t` of the way through `stops` (each its place and colour), straight.
+fn along(stops: &[(f32, Rgba)], t: f32) -> Rgba {
+    let Some(first) = stops.first() else {
+        return [0.0; 4];
+    };
+    if t <= first.0 {
+        return first.1;
+    }
+    for w in stops.windows(2) {
+        let ((a, ca), (b, cb)) = (w[0], w[1]);
+        if t <= b {
+            let k = if b > a { (t - a) / (b - a) } else { 1.0 };
+            // Mixed premultiplied, as CSS mixes a gradient's colours.
+            let (pa, pb) = (ca[3], cb[3]);
+            let alpha = pa + (pb - pa) * k;
+            let mut out = [0.0, 0.0, 0.0, alpha];
+            for i in 0..3 {
+                let v = ca[i] * pa + (cb[i] * pb - ca[i] * pa) * k;
+                out[i] = if alpha > 0.0 { v / alpha } else { 0.0 };
+            }
+            return out;
+        }
+    }
+    stops[stops.len() - 1].1
+}
+
+/// What paints with `ink` in the space `ts` puts the drawing in, or a conic gradient's
+/// middle, start and stops when it's one, which tiny-skia hasn't and `conic` draws.
+enum Shade {
+    Shader(sk::Shader<'static>),
+    Conic([f32; 3], Vec<(f32, Rgba)>),
+}
+
+fn shade(
+    ink: &Ink,
+    color: &dyn Fn(&Color) -> Rgba,
+    alpha: f32,
+    ts: sk::Transform,
+) -> Option<Shade> {
+    let solid = |c: Rgba| {
+        let mut c = c;
+        c[3] *= alpha;
+        sk::Shader::SolidColor(sk_color(c))
+    };
+    Some(Shade::Shader(match ink {
+        Ink::Color(c) => solid(color(c)),
+        Ink::Linear([x1, y1, x2, y2], s) => {
+            let st = stops(s, color, alpha);
+            if (x1 - x2).abs() < 1e-6 && (y1 - y2).abs() < 1e-6 {
+                solid(color(&s.last()?.1))
+            } else {
+                sk::LinearGradient::new(
+                    sk::Point::from_xy(*x1, *y1),
+                    sk::Point::from_xy(*x2, *y2),
+                    st,
+                    sk::SpreadMode::Pad,
+                    ts,
+                )?
+            }
+        }
+        Ink::Radial([cx, cy, r], s) => {
+            let p = sk::Point::from_xy(*cx, *cy);
+            match sk::RadialGradient::new(
+                p,
+                p,
+                r.max(0.001),
+                stops(s, color, alpha),
+                sk::SpreadMode::Pad,
+                ts,
+            ) {
+                Some(sh) => sh,
+                None => solid(color(&s.last()?.1)),
+            }
+        }
+        Ink::Conic(c, s) => {
+            let list = s
+                .iter()
+                .map(|(at, c)| {
+                    let mut c = color(c);
+                    c[3] *= alpha;
+                    (*at, c)
+                })
+                .collect();
+            return Some(Shade::Conic(*c, list));
+        }
+    }))
+}
+
+/// A conic gradient over what `mask` covers, `ts` putting its space on the device.
+fn conic(
+    dst: &mut sk::Pixmap,
+    mask: &sk::Mask,
+    c: [f32; 3],
+    list: &[(f32, Rgba)],
+    ts: sk::Transform,
+    blend: sk::BlendMode,
+) {
+    let Some(inv) = ts.invert() else {
+        return;
+    };
+    let (w, h) = (dst.width(), dst.height());
+    let Some(mut layer) = sk::Pixmap::new(w, h) else {
+        return;
+    };
+    let cover = mask.data();
+    let px = layer.data_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            let m = cover[i];
+            if m == 0 {
+                continue;
+            }
+            let mut p = sk::Point::from_xy(x as f32 + 0.5, y as f32 + 0.5);
+            inv.map_point(&mut p);
+            // CSS's angle: 0 is up, and it turns clockwise.
+            let turn =
+                ((p.x - c[0]).atan2(c[1] - p.y).to_degrees() - c[2]).rem_euclid(360.0) / 360.0;
+            let col = along(list, turn);
+            let a = col[3] * m as f32 / 255.0;
+            px[i * 4] = (col[0] * a * 255.0).round() as u8;
+            px[i * 4 + 1] = (col[1] * a * 255.0).round() as u8;
+            px[i * 4 + 2] = (col[2] * a * 255.0).round() as u8;
+            px[i * 4 + 3] = (a * 255.0).round() as u8;
+        }
+    }
+    dst.draw_pixmap(
+        0,
+        0,
+        layer.as_ref(),
+        &sk::PixmapPaint {
+            blend_mode: blend,
+            ..Default::default()
+        },
+        sk::Transform::identity(),
+        None,
+    );
+}
+
+/// How a stroke is drawn.
+struct Line<'a> {
+    sw: f32,
+    dash: &'a [f32],
+    round_cap: bool,
+    round_join: bool,
+}
+
+/// Fills (or strokes, with `line`) `path` in `ink` onto `dst`.
+#[allow(clippy::too_many_arguments)]
+fn put(
+    dst: &mut sk::Pixmap,
+    path: &sk::Path,
+    ink: &Ink,
+    line: Option<&Line>,
+    even: bool,
+    alpha: f32,
+    blend: sk::BlendMode,
+    ts: sk::Transform,
+    color: &dyn Fn(&Color) -> Rgba,
+) {
+    let Some(sh) = shade(ink, color, alpha, ts) else {
+        return;
+    };
+    let rule = if even {
+        sk::FillRule::EvenOdd
+    } else {
+        sk::FillRule::Winding
+    };
+    let stroke = line.map(|l| sk::Stroke {
+        width: l.sw,
+        line_cap: if l.round_cap {
+            sk::LineCap::Round
+        } else {
+            sk::LineCap::Butt
+        },
+        line_join: if l.round_join {
+            sk::LineJoin::Round
+        } else {
+            sk::LineJoin::Miter
+        },
+        dash: if l.dash.len() >= 2
+            && l.dash.iter().all(|d| *d >= 0.0)
+            && l.dash.iter().any(|d| *d > 0.0)
+        {
+            let mut list = l.dash.to_vec();
+            if list.len() % 2 == 1 {
+                list.extend_from_slice(l.dash);
+            }
+            sk::StrokeDash::new(list, 0.0)
+        } else {
+            None
+        },
+        ..Default::default()
+    });
+    match sh {
+        Shade::Shader(shader) => {
+            let paint = sk::Paint {
+                shader,
+                blend_mode: blend,
+                anti_alias: true,
+                ..Default::default()
+            };
+            match &stroke {
+                Some(s) => dst.stroke_path(path, &paint, s, ts, None),
+                None => dst.fill_path(path, &paint, rule, ts, None),
+            }
+        }
+        Shade::Conic(c, list) => {
+            let Some(mut mask) = sk::Mask::new(dst.width(), dst.height()) else {
+                return;
+            };
+            match &stroke {
+                Some(s) => {
+                    let scale = (ts.sx * ts.sx + ts.ky * ts.ky).sqrt().max(0.001);
+                    if let Some(outline) = path.stroke(s, scale) {
+                        mask.fill_path(&outline, sk::FillRule::Winding, true, ts);
+                    }
+                }
+                None => mask.fill_path(path, rule, true, ts),
+            }
+            conic(dst, &mask, c, &list, ts, blend);
+        }
+    }
+}
+
+/// The smallest box of `pix` that has anything drawn in it, as `x0, y0, x1, y1`.
+fn content(pix: &sk::Pixmap) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = (pix.width(), pix.height());
+    let data = pix.data();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        let row = &data[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
+        let mut first = None;
+        let mut last = 0;
+        for x in 0..w {
+            if row[(x * 4 + 3) as usize] != 0 {
+                if first.is_none() {
+                    first = Some(x);
+                }
+                last = x;
+            }
+        }
+        if let Some(f) = first {
+            x0 = x0.min(f);
+            x1 = x1.max(last + 1);
+            y0 = y0.min(y);
+            y1 = y + 1;
+        }
+    }
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
+/// Three box blurs' widths that together blur as a Gaussian of `sigma` does.
+fn boxes(sigma: f32) -> [usize; 3] {
+    let ideal = (12.0 * sigma * sigma / 3.0 + 1.0).sqrt();
+    let mut lo = ideal.floor() as usize;
+    if lo.is_multiple_of(2) {
+        lo = lo.saturating_sub(1).max(1);
+    }
+    let hi = lo + 2;
+    let m = ((12.0 * sigma * sigma - 3.0 * (lo * lo) as f32 - 12.0 * lo as f32 - 9.0)
+        / (-4.0 * lo as f32 - 4.0))
+        .round();
+    let m = m.clamp(0.0, 3.0) as usize;
+    [0, 1, 2].map(|i| if i < m { lo } else { hi })
+}
+
+/// One box blur of radius `r` along rows (or, with `down`, columns) of an RGBA buffer
+/// `w` × `h`, from `src` into `dst`, what's past its edges clear.
+fn box_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, down: bool) {
+    let (lines, len, step, stride) = if down {
+        (w, h, w * 4, 4)
+    } else {
+        (h, w, 4, w * 4)
+    };
+    let n = (2 * r + 1) as u32;
+    let half = n / 2;
+    for line in 0..lines {
+        let base = line * stride;
+        let mut sum = [0u32; 4];
+        // The window starts at -r..=r around the first pixel.
+        for i in 0..=r.min(len.saturating_sub(1)) {
+            let at = base + i * step;
+            for c in 0..4 {
+                sum[c] += src[at + c] as u32;
+            }
+        }
+        for i in 0..len {
+            let at = base + i * step;
+            for c in 0..4 {
+                dst[at + c] = ((sum[c] + half) / n) as u8;
+            }
+            let add = i + r + 1;
+            if add < len {
+                let a = base + add * step;
+                for c in 0..4 {
+                    sum[c] += src[a + c] as u32;
+                }
+            }
+            if i >= r {
+                let a = base + (i - r) * step;
+                for c in 0..4 {
+                    sum[c] -= src[a + c] as u32;
+                }
+            }
+        }
+    }
+}
+
+/// `pix` blurred as a Gaussian of `sigma` pixels would, over what's drawn in it and
+/// three sigmas round it.
+pub fn blur(pix: &mut sk::Pixmap, sigma: f32) {
+    if sigma < 0.3 {
+        return;
+    }
+    let Some((x0, y0, x1, y1)) = content(pix) else {
+        return;
+    };
+    let pad = (sigma * 3.0).ceil() as u32 + 1;
+    let (w_all, h_all) = (pix.width(), pix.height());
+    let (x0, y0) = (x0.saturating_sub(pad), y0.saturating_sub(pad));
+    let (x1, y1) = ((x1 + pad).min(w_all), (y1 + pad).min(h_all));
+    let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let mut a = vec![0u8; w * h * 4];
+    {
+        let data = pix.data();
+        for y in 0..h {
+            let from = ((y0 as usize + y) * w_all as usize + x0 as usize) * 4;
+            a[y * w * 4..(y + 1) * w * 4].copy_from_slice(&data[from..from + w * 4]);
+        }
+    }
+    let mut b = vec![0u8; w * h * 4];
+    for size in boxes(sigma) {
+        let r = (size - 1) / 2;
+        box_pass(&a, &mut b, w, h, r, false);
+        box_pass(&b, &mut a, w, h, r, true);
+    }
+    let data = pix.data_mut();
+    for y in 0..h {
+        let to = ((y0 as usize + y) * w_all as usize + x0 as usize) * 4;
+        data[to..to + w * 4].copy_from_slice(&a[y * w * 4..(y + 1) * w * 4]);
+    }
+}
+
+/// `src`, with its effects, onto `dst`: blurred, over its shadow, mixed by its blend,
+/// `alpha` see-through. `unit` is how many device pixels a unit of the drawing is.
+fn composite(
+    mut src: sk::Pixmap,
+    fx: &Fx,
+    alpha: f32,
+    dst: &mut sk::Pixmap,
+    unit: f32,
+    color: &dyn Fn(&Color) -> Rgba,
+) {
+    if fx.blur > 0.0 {
+        blur(&mut src, fx.blur * unit);
+    }
+    let out = match &fx.shadow {
+        Some(sh) => {
+            let c = color(&sh.color);
+            let mut shadow = match sk::Pixmap::new(src.width(), src.height()) {
+                Some(p) => p,
+                None => return,
+            };
+            {
+                let from = src.data();
+                let to = shadow.data_mut();
+                for i in 0..from.len() / 4 {
+                    let a = from[i * 4 + 3] as f32 / 255.0 * c[3];
+                    to[i * 4] = (c[0] * a * 255.0).round() as u8;
+                    to[i * 4 + 1] = (c[1] * a * 255.0).round() as u8;
+                    to[i * 4 + 2] = (c[2] * a * 255.0).round() as u8;
+                    to[i * 4 + 3] = (a * 255.0).round() as u8;
+                }
+            }
+            blur(&mut shadow, sh.blur / 2.0 * unit);
+            let mut both = match sk::Pixmap::new(src.width(), src.height()) {
+                Some(p) => p,
+                None => return,
+            };
+            both.draw_pixmap(
+                (sh.x * unit).round() as i32,
+                (sh.y * unit).round() as i32,
+                shadow.as_ref(),
+                &sk::PixmapPaint::default(),
+                sk::Transform::identity(),
+                None,
+            );
+            both.draw_pixmap(
+                0,
+                0,
+                src.as_ref(),
+                &sk::PixmapPaint::default(),
+                sk::Transform::identity(),
+                None,
+            );
+            both
+        }
+        None => src,
+    };
+    dst.draw_pixmap(
+        0,
+        0,
+        out.as_ref(),
+        &sk::PixmapPaint {
+            opacity: alpha.clamp(0.0, 1.0),
+            blend_mode: blend_mode(fx.blend),
+            quality: sk::FilterQuality::Nearest,
+        },
+        sk::Transform::identity(),
+        None,
+    );
+}
+
+/// What's drawn into: the picture itself, or a group's layer with what it does once
+/// it's done.
+struct Target {
+    pix: sk::Pixmap,
+    fx: Fx,
+    alpha: f32,
+}
+
+/// A group: where what's in it goes, its matrix, and the alpha what's in it takes.
+struct Group {
+    target: usize,
+    m: [f32; 6],
+    alpha: f32,
+}
+
+fn times(a: &[f32; 6], b: &[f32; 6]) -> [f32; 6] {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+/// How many device pixels a unit is through `m`, on average across its axes.
+fn unit_of(m: &[f32; 6]) -> f32 {
+    ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0
+}
+
+/// A drawing's ops as a picture `w` × `h` device pixels, `m` putting the drawing's
+/// space on it, `scale` device pixels to the box's own, `color` saying how each of
+/// its colours shows and `file` giving each of the person's files it draws, by its
+/// SHA-256, when it's here.
+pub fn picture(
+    ops: &[Op],
+    m: [f32; 6],
+    w: u32,
+    h: u32,
+    scale: f32,
+    color: &dyn Fn(&Color) -> Rgba,
+    file: &dyn Fn(&str) -> Option<sk::Pixmap>,
+) -> Option<Picture> {
+    let mut targets = vec![Target {
+        pix: sk::Pixmap::new(w.max(1), h.max(1))?,
+        fx: Fx::default(),
+        alpha: 1.0,
+    }];
+    let mut stack = vec![Group {
+        target: 0,
+        m,
+        alpha: 1.0,
+    }];
+    let mut words = Vec::new();
+    for op in ops {
+        let top = stack
+            .last()
+            .map(|g| (g.target, g.m, g.alpha))
+            .unwrap_or((0, m, 1.0));
+        let (target, gm, galpha) = top;
+        let ts = matrix(&gm);
+        let unit = unit_of(&gm);
+        match op {
+            Op::Push { m: own, alpha, fx } => {
+                let inner = times(&gm, own);
+                if fx.any() {
+                    targets.push(Target {
+                        pix: sk::Pixmap::new(w.max(1), h.max(1))?,
+                        fx: fx.clone(),
+                        alpha: galpha * alpha,
+                    });
+                    stack.push(Group {
+                        target: targets.len() - 1,
+                        m: inner,
+                        alpha: 1.0,
+                    });
+                } else {
+                    stack.push(Group {
+                        target,
+                        m: inner,
+                        alpha: galpha * alpha,
+                    });
+                }
+            }
+            Op::Pop => {
+                if stack.len() > 1 {
+                    close(&mut stack, &mut targets, &gm, color);
+                }
+            }
+            Op::Text {
+                x,
+                y,
+                text,
+                size,
+                weight,
+                mono,
+                fill,
+                anchor,
+                base,
+                alpha,
+                ..
+            } => {
+                let mut c = match fill {
+                    Some(Ink::Color(c)) => color(c),
+                    _ => color(&Color::Current),
+                };
+                c[3] *= galpha * alpha;
+                let mut p = sk::Point::from_xy(*x, *y);
+                ts.map_point(&mut p);
+                words.push(Word {
+                    x: p.x / scale,
+                    y: p.y / scale,
+                    text: text.clone(),
+                    size: size * unit / scale,
+                    weight: *weight,
+                    mono: *mono,
+                    color: c,
+                    anchor: anchor.clone(),
+                    base: base.clone(),
+                });
+            }
+            Op::Image { file: sha, r } => {
+                // Filling its rect, cut to it, as CSS's `object-fit: cover`.
+                let Some(pic) = file(sha) else {
+                    continue;
+                };
+                let (iw, ih) = (pic.width() as f32, pic.height() as f32);
+                let k = (r[2] / iw).max(r[3] / ih);
+                let (cw, ch) = (iw * k, ih * k);
+                let place = ts.pre_concat(sk::Transform::from_row(
+                    k,
+                    0.0,
+                    0.0,
+                    k,
+                    r[0] + (r[2] - cw) / 2.0,
+                    r[1] + (r[3] - ch) / 2.0,
+                ));
+                let rect = sk::Rect::from_xywh(r[0], r[1], r[2], r[3]);
+                let mut clip = sk::Mask::new(w.max(1), h.max(1));
+                if let (Some(rect), Some(c)) = (rect, clip.as_mut()) {
+                    c.fill_path(
+                        &sk::PathBuilder::from_rect(rect),
+                        sk::FillRule::Winding,
+                        true,
+                        ts,
+                    );
+                }
+                targets[target].pix.draw_pixmap(
+                    0,
+                    0,
+                    pic.as_ref(),
+                    &sk::PixmapPaint {
+                        opacity: galpha.clamp(0.0, 1.0),
+                        quality: sk::FilterQuality::Bicubic,
+                        ..Default::default()
+                    },
+                    place,
+                    clip.as_ref(),
+                );
+            }
+            _ => {
+                let fx = fx_of(op);
+                if fx.any() {
+                    // On a layer of its own, then onto where it goes with its effects.
+                    let mut one = sk::Pixmap::new(w.max(1), h.max(1))?;
+                    draw_op(&mut one, op, ts, 1.0, sk::BlendMode::SourceOver, color);
+                    composite(
+                        one,
+                        &fx,
+                        galpha * op_alpha(op),
+                        &mut targets[target].pix,
+                        unit,
+                        color,
+                    );
+                } else {
+                    draw_op(
+                        &mut targets[target].pix,
+                        op,
+                        ts,
+                        galpha * op_alpha(op),
+                        sk::BlendMode::SourceOver,
+                        color,
+                    );
+                }
+            }
+        }
+    }
+    while stack.len() > 1 {
+        close(&mut stack, &mut targets, &m, color);
+    }
+    let pixmap = targets.swap_remove(0).pix;
+    Some(Picture { pixmap, words })
+}
+
+/// Ends the group on top of `stack`, putting its layer, when it has one, where it goes.
+fn close(
+    stack: &mut Vec<Group>,
+    targets: &mut Vec<Target>,
+    m: &[f32; 6],
+    color: &dyn Fn(&Color) -> Rgba,
+) {
+    let Some(g) = stack.pop() else {
+        return;
+    };
+    let below = stack.last().map(|b| b.target).unwrap_or(0);
+    if g.target != below && g.target == targets.len() - 1 {
+        if let Some(t) = targets.pop() {
+            composite(
+                t.pix,
+                &t.fx,
+                t.alpha,
+                &mut targets[below].pix,
+                unit_of(m),
+                color,
+            );
+        }
+    }
+}
+
+fn fx_of(op: &Op) -> Fx {
+    match op {
+        Op::Path { fx, .. }
+        | Op::Dots { fx, .. }
+        | Op::Rects { fx, .. }
+        | Op::Pixels { fx, .. } => fx.clone(),
+        _ => Fx::default(),
+    }
+}
+
+fn op_alpha(op: &Op) -> f32 {
+    match op {
+        Op::Path { alpha, .. }
+        | Op::Dots { alpha, .. }
+        | Op::Rects { alpha, .. }
+        | Op::Pixels { alpha, .. } => *alpha,
+        _ => 1.0,
+    }
+}
+
+/// One op that isn't words or a group onto `dst`, `alpha` see-through.
+fn draw_op(
+    dst: &mut sk::Pixmap,
+    op: &Op,
+    ts: sk::Transform,
+    alpha: f32,
+    blend: sk::BlendMode,
+    color: &dyn Fn(&Color) -> Rgba,
+) {
+    match op {
+        Op::Path {
+            d,
+            fill,
+            stroke,
+            sw,
+            dash,
+            round_cap,
+            round_join,
+            even,
+            ..
+        } => {
+            let Some(path) = path_of(d) else {
+                return;
+            };
+            if let Some(ink) = fill {
+                put(dst, &path, ink, None, *even, alpha, blend, ts, color);
+            }
+            if let Some(ink) = stroke {
+                let line = Line {
+                    sw: *sw,
+                    dash,
+                    round_cap: *round_cap,
+                    round_join: *round_join,
+                };
+                put(dst, &path, ink, Some(&line), false, alpha, blend, ts, color);
+            }
+        }
+        Op::Dots {
+            xyr, fill, fills, ..
+        } => {
+            batch(
+                dst,
+                xyr.as_chunks::<3>().0.iter().map(|d| (&d[..], 0.0)),
+                fill,
+                fills,
+                alpha,
+                blend,
+                ts,
+                color,
+                |b, d, _| {
+                    if d[2] > 0.0 {
+                        b.push_circle(d[0], d[1], d[2]);
+                    }
+                },
+            );
+        }
+        Op::Rects {
+            xywh,
+            r,
+            fill,
+            fills,
+            ..
+        } => {
+            batch(
+                dst,
+                xywh.as_chunks::<4>().0.iter().map(|d| (&d[..], *r)),
+                fill,
+                fills,
+                alpha,
+                blend,
+                ts,
+                color,
+                |b, d, r| {
+                    if d[2] > 0.0 && d[3] > 0.0 {
+                        rounded(b, d[0], d[1], d[2], d[3], r);
+                    }
+                },
+            );
+        }
+        Op::Pixels {
+            at,
+            cols,
+            rows,
+            cells,
+            smooth,
+            ..
+        } => {
+            let Some(grid) = cells_of(*cols, *rows, cells, color) else {
+                return;
+            };
+            let place = ts.pre_concat(sk::Transform::from_row(
+                at[2] / *cols as f32,
+                0.0,
+                0.0,
+                at[3] / *rows as f32,
+                at[0],
+                at[1],
+            ));
+            dst.draw_pixmap(
+                0,
+                0,
+                grid.as_ref(),
+                &sk::PixmapPaint {
+                    opacity: alpha.clamp(0.0, 1.0),
+                    blend_mode: blend,
+                    quality: if *smooth {
+                        sk::FilterQuality::Bilinear
+                    } else {
+                        sk::FilterQuality::Nearest
+                    },
+                },
+                place,
+                None,
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Many shapes, each `shape` adding its path: in one colour, one fill; each in its
+/// own, one fill a colour.
+#[allow(clippy::too_many_arguments)]
+fn batch<'a>(
+    dst: &mut sk::Pixmap,
+    items: impl Iterator<Item = (&'a [f32], f32)>,
+    fill: &Option<Ink>,
+    fills: &[Color],
+    alpha: f32,
+    blend: sk::BlendMode,
+    ts: sk::Transform,
+    color: &dyn Fn(&Color) -> Rgba,
+    shape: impl Fn(&mut sk::PathBuilder, &[f32], f32),
+) {
+    if fills.is_empty() {
+        let mut b = sk::PathBuilder::new();
+        for (d, r) in items {
+            shape(&mut b, d, r);
+        }
+        if let (Some(path), Some(ink)) = (
+            b.finish(),
+            fill.as_ref().or(Some(&Ink::Color(Color::Current))),
+        ) {
+            put(dst, &path, ink, None, false, alpha, blend, ts, color);
+        }
+        return;
+    }
+    // Each colour once, with every shape in it.
+    let mut by: Vec<(&Color, sk::PathBuilder)> = Vec::new();
+    for (i, (d, r)) in items.enumerate() {
+        let c = fills.get(i).unwrap_or(&fills[fills.len() - 1]);
+        let at = match by.iter().position(|(k, _)| *k == c) {
+            Some(k) => k,
+            None => {
+                by.push((c, sk::PathBuilder::new()));
+                by.len() - 1
+            }
+        };
+        shape(&mut by[at].1, d, r);
+    }
+    for (c, b) in by {
+        if let Some(path) = b.finish() {
+            put(
+                dst,
+                &path,
+                &Ink::Color(c.clone()),
+                None,
+                false,
+                alpha,
+                blend,
+                ts,
+                color,
+            );
+        }
+    }
+}
+
+/// A pixels op's cells as a picture a pixel a cell.
+fn cells_of(
+    cols: u32,
+    rows: u32,
+    cells: &Cells,
+    color: &dyn Fn(&Color) -> Rgba,
+) -> Option<sk::Pixmap> {
+    let mut grid = sk::Pixmap::new(cols, rows)?;
+    let px = grid.data_mut();
+    match cells {
+        Cells::Rgba(bytes) => {
+            for (i, c) in bytes.as_chunks::<4>().0.iter().enumerate() {
+                let a = c[3] as u32;
+                px[i * 4] = ((c[0] as u32 * a + 127) / 255) as u8;
+                px[i * 4 + 1] = ((c[1] as u32 * a + 127) / 255) as u8;
+                px[i * 4 + 2] = ((c[2] as u32 * a + 127) / 255) as u8;
+                px[i * 4 + 3] = c[3];
+            }
+        }
+        Cells::Palette(palette, idx) => {
+            let shown: Vec<[u8; 4]> = palette
+                .iter()
+                .map(|c| {
+                    let c = color(c);
+                    let a = c[3].clamp(0.0, 1.0);
+                    [
+                        (c[0] * a * 255.0).round() as u8,
+                        (c[1] * a * 255.0).round() as u8,
+                        (c[2] * a * 255.0).round() as u8,
+                        (a * 255.0).round() as u8,
+                    ]
+                })
+                .collect();
+            for (i, k) in idx.iter().enumerate() {
+                if let Some(c) = k.and_then(|k| shown.get(k as usize)) {
+                    px[i * 4..i * 4 + 4].copy_from_slice(c);
+                }
+            }
+        }
+    }
+    Some(grid)
+}
+
+/// A box's rich paint (`Paint::rich`) over `w` × `h` device pixels.
+pub fn paint_box(p: &Paint, w: u32, h: u32, color: &dyn Fn(&Color) -> Rgba) -> Option<sk::Pixmap> {
+    let mut pix = sk::Pixmap::new(w.max(1), h.max(1))?;
+    let (fw, fh) = (w as f32, h as f32);
+    let rect = sk::PathBuilder::from_rect(sk::Rect::from_xywh(0.0, 0.0, fw, fh)?);
+    let id = sk::Transform::identity();
+    let ink = match p {
+        Paint::Color(c) => Ink::Color(c.clone()),
+        Paint::Linear(angle, s) => {
+            // CSS's angle: 0 is up, clockwise; its line as long as the box is across
+            // that way, through its middle.
+            let a = angle.to_radians();
+            let (dx, dy) = (a.sin(), -a.cos());
+            let len = (fw * dx).abs() + (fh * dy).abs();
+            let (mx, my) = (fw / 2.0, fh / 2.0);
+            Ink::Linear(
+                [
+                    mx - dx * len / 2.0,
+                    my - dy * len / 2.0,
+                    mx + dx * len / 2.0,
+                    my + dy * len / 2.0,
+                ],
+                s.clone(),
+            )
+        }
+        Paint::Radial([cx, cy], s) => {
+            // As far as the farthest corner, as CSS's `farthest-corner`.
+            let (x, y) = (cx * fw, cy * fh);
+            let r = [(0.0, 0.0), (fw, 0.0), (0.0, fh), (fw, fh)]
+                .iter()
+                .map(|(a, b)| ((a - x) * (a - x) + (b - y) * (b - y)).sqrt())
+                .fold(0.0f32, f32::max);
+            Ink::Radial([x, y, r.max(1.0)], s.clone())
+        }
+        Paint::Conic([cx, cy, from], s) => Ink::Conic([cx * fw, cy * fh, *from], s.clone()),
+    };
+    put(
+        &mut pix,
+        &rect,
+        &ink,
+        None,
+        false,
+        1.0,
+        sk::BlendMode::SourceOver,
+        id,
+        color,
+    );
+    Some(pix)
+}
+
+/// A picture file as a pixmap, or none when it can't be read.
+pub fn file_pixmap(path: &str) -> Option<sk::Pixmap> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let mut data = img.into_raw();
+    for p in data.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = ((*c as u32 * a + 127) / 255) as u8;
+        }
+    }
+    sk::Pixmap::from_vec(data, sk::IntSize::from_wh(w, h)?)
+}
+
+/// A picture as GPUI takes one: BGRA, not premultiplied.
+pub fn bgra(pix: &sk::Pixmap) -> Vec<u8> {
+    let mut out = pix.data().to_vec();
+    for p in out.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        if a > 0 && a < 255 {
+            for c in p.iter_mut().take(3) {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+        p.swap(0, 2);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ink(c: &Color) -> Rgba {
+        match c {
+            Color::Rgba(n) => [
+                ((n >> 24) & 0xff) as f32 / 255.0,
+                ((n >> 16) & 0xff) as f32 / 255.0,
+                ((n >> 8) & 0xff) as f32 / 255.0,
+                (n & 0xff) as f32 / 255.0,
+            ],
+            _ => [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    fn at(p: &sk::Pixmap, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * p.width() + x) * 4) as usize;
+        let d = p.data();
+        [d[i], d[i + 1], d[i + 2], d[i + 3]]
+    }
+
+    #[test]
+    fn blurs_spread_and_keep_their_weight() {
+        let mut p = sk::Pixmap::new(41, 41).unwrap();
+        let i = (20 * 41 + 20) * 4;
+        p.data_mut()[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+        blur(&mut p, 3.0);
+        let total: u32 = p
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| c[3] as u32)
+            .sum();
+        // One pixel's weight, spread, with a little lost to rounding.
+        assert!((200..=300).contains(&total), "{total}");
+        assert!(at(&p, 20, 20)[3] > at(&p, 24, 20)[3] && at(&p, 24, 20)[3] > 0);
+    }
+
+    #[test]
+    fn draws_pixels_sharp_and_dots_in_their_colours() {
+        let ops = vec![
+            Op::Pixels {
+                at: [0.0, 0.0, 20.0, 10.0],
+                cols: 2,
+                rows: 1,
+                cells: Cells::Palette(
+                    vec![Color::Rgba(0xff0000ff), Color::Rgba(0x0000ffff)],
+                    vec![Some(0), Some(1)],
+                ),
+                smooth: false,
+                alpha: 1.0,
+                fx: Fx::default(),
+            },
+            Op::Dots {
+                xyr: vec![5.0, 15.0, 3.0, 15.0, 15.0, 3.0],
+                fill: None,
+                fills: vec![Color::Rgba(0x00ff00ff), Color::Rgba(0xffffffff)],
+                alpha: 1.0,
+                fx: Fx::default(),
+            },
+        ];
+        let pic = picture(
+            &ops,
+            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            20,
+            20,
+            1.0,
+            &ink,
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(at(&pic.pixmap, 9, 5), [255, 0, 0, 255]);
+        assert_eq!(at(&pic.pixmap, 10, 5), [0, 0, 255, 255]);
+        assert_eq!(at(&pic.pixmap, 5, 15), [0, 255, 0, 255]);
+        assert_eq!(at(&pic.pixmap, 15, 15), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_group_blends_as_one_layer() {
+        let square = |c: u32| Op::Path {
+            d: vec![
+                Seg::M(0.0, 0.0),
+                Seg::L(10.0, 0.0),
+                Seg::L(10.0, 10.0),
+                Seg::L(0.0, 10.0),
+                Seg::Z,
+            ],
+            fill: Some(Ink::Color(Color::Rgba(c))),
+            stroke: None,
+            sw: 1.0,
+            dash: vec![],
+            round_cap: false,
+            round_join: false,
+            even: false,
+            alpha: 1.0,
+            fx: Fx::default(),
+        };
+        let ops = vec![
+            square(0x808080ff),
+            Op::Push {
+                m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                alpha: 1.0,
+                fx: Fx {
+                    blend: Blend::Multiply,
+                    ..Fx::default()
+                },
+            },
+            square(0x808080ff),
+            Op::Pop,
+        ];
+        let pic = picture(
+            &ops,
+            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            10,
+            10,
+            1.0,
+            &ink,
+            &|_| None,
+        )
+        .unwrap();
+        let c = at(&pic.pixmap, 5, 5);
+        // 0.5 × 0.5: a quarter.
+        assert!((60..=68).contains(&c[0]), "{c:?}");
+    }
+
+    #[test]
+    fn a_conic_gradient_turns_from_its_angle() {
+        let p = paint_box(
+            &Paint::Conic(
+                [0.5, 0.5, 0.0],
+                vec![
+                    (0.0, Color::Rgba(0xff0000ff)),
+                    (1.0, Color::Rgba(0x0000ffff)),
+                ],
+            ),
+            40,
+            40,
+            &ink,
+        )
+        .unwrap();
+        // Just right of the top it's nearly red; just left of it, nearly blue.
+        let (right, left) = (at(&p, 21, 2), at(&p, 18, 2));
+        assert!(right[0] > 200 && left[2] > 200, "{right:?} {left:?}");
+    }
+
+    /// What a frame of the gallery's aurora costs, drawn at the chat's width, 682 × 340,
+    /// at 2×: `cargo test --release aurora_frame -- --ignored --nocapture`, once
+    /// `tests/weft/gallery_trees.calx` has written the iPhone's sample views.
+    #[test]
+    #[ignore = "a measurement"]
+    fn aurora_frame() {
+        let text = std::fs::read_to_string("../ios/Loom/Core/SampleViews.json").unwrap();
+        let all: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let aurora = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "aurora")
+            .unwrap();
+        let view = super::super::View::of(&aurora["view"]).unwrap();
+        fn draw(n: &super::super::Node) -> Option<(std::sync::Arc<Vec<Op>>, [f32; 4])> {
+            if let super::super::Kind::Draw { ops, vb, .. } = &n.kind {
+                return Some((ops.clone(), *vb));
+            }
+            n.c.iter().find_map(draw)
+        }
+        let (ops, vb) = draw(&view.tree).unwrap();
+        let (w, h, s) = (682u32, 340u32, 2.0f32);
+        let k = (w as f32 / vb[2]).min(h as f32 / vb[3]) * s;
+        let m = [k, 0.0, 0.0, k, -vb[0] * k, -vb[1] * k];
+        let start = std::time::Instant::now();
+        let n = 10;
+        for _ in 0..n {
+            picture(&ops, m, w * 2, h * 2, s, &ink, &|_| None).unwrap();
+        }
+        let each = start.elapsed() / n;
+        println!(
+            "aurora: {} ops, {each:?} a frame at {}x{}",
+            ops.len(),
+            w * 2,
+            h * 2
+        );
+    }
+}

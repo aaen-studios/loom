@@ -2,13 +2,227 @@
 //! and rings. Everything here was worked out by the instance; this only scales it to
 //! the box and paints it (docs/weft-ir.md, "Drawings" and "Charts").
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::*;
 
 use super::draw::Theme;
-use super::{Chart, Color, Ink, Op, Seg};
+use super::raster;
+use super::{Chart, Color, Ink, Op, Paint, Seg};
+
+/// A drawing or a box's paint drawn on the CPU (`raster`), as GPUI shows it: kept while
+/// what it was drawn from stays the same, by `key`. A drawing's ops are held with it, so
+/// the address its key has can't be another's while it's kept.
+pub struct Pic {
+    key: u64,
+    image: Arc<RenderImage>,
+    words: Vec<raster::Word>,
+    _ops: Option<Arc<Vec<Op>>>,
+}
+
+/// Pictures whose drawings went away with their view, for the next one drawn to take
+/// out of GPUI's atlas, which only a window can.
+static ORPHANS: Mutex<Vec<Arc<RenderImage>>> = Mutex::new(Vec::new());
+
+/// Lets GPUI's atlas go of a picture no longer shown.
+pub fn orphan(p: Pic) {
+    if let Ok(mut o) = ORPHANS.lock() {
+        o.push(p.image);
+    }
+}
+
+fn drop_orphans(window: &mut Window) {
+    let gone: Vec<Arc<RenderImage>> = match ORPHANS.lock() {
+        Ok(mut o) => o.drain(..).collect(),
+        Err(_) => return,
+    };
+    for image in gone {
+        let _ = window.drop_image(image);
+    }
+}
+
+/// How a colour shows, as straight RGBA from 0 to 1.
+fn rgba_of(t: Theme, c: &Color, current: Hsla) -> raster::Rgba {
+    let r: Rgba = t.color(c, current).into();
+    [r.r, r.g, r.b, r.a]
+}
+
+/// `kept`'s picture, drawn again by `make` (into `w` × `h` device pixels) when `key`
+/// changed, the one it replaces let go of.
+fn kept_picture(
+    kept: &RefCell<Option<Pic>>,
+    key: u64,
+    ops: Option<&Arc<Vec<Op>>>,
+    window: &mut Window,
+    make: impl FnOnce() -> Option<(tiny_skia::Pixmap, Vec<raster::Word>)>,
+) -> Option<(Arc<RenderImage>, Vec<raster::Word>)> {
+    drop_orphans(window);
+    let fresh = kept.borrow().as_ref().map(|p| p.key) != Some(key);
+    if fresh {
+        let (pix, words) = make()?;
+        let (w, h) = (pix.width(), pix.height());
+        let buffer = image::RgbaImage::from_raw(w, h, raster::bgra(&pix))?;
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+        let pic = Pic {
+            key,
+            image,
+            words,
+            _ops: ops.cloned(),
+        };
+        if let Some(old) = kept.replace(Some(pic)) {
+            let _ = window.drop_image(old.image);
+        }
+    }
+    let k = kept.borrow();
+    k.as_ref().map(|p| (p.image.clone(), p.words.clone()))
+}
+
+/// A matrix in the box's own pixels as GPUI's, which works in the screen's.
+fn gpui_matrix(m: &[f32; 6], s: f32) -> TransformationMatrix {
+    TransformationMatrix {
+        rotation_scale: [[m[0], m[2]], [m[1], m[3]]],
+        translation: [m[4] * s, m[5] * s],
+    }
+}
+
+/// A drawing GPUI's paths can't draw (`Op::rich`), drawn on the CPU into a picture at
+/// the screen's scale and painted in `b`, its corners rounded by `radii`, turned by `tf`
+/// when it is; its words over it.
+#[allow(clippy::too_many_arguments)]
+pub fn picture(
+    ops: &Arc<Vec<Op>>,
+    vb: [f32; 4],
+    fill: bool,
+    tf: Option<[f32; 6]>,
+    b: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    t: Theme,
+    current: Hsla,
+    paths: &HashMap<String, String>,
+    kept: &RefCell<Option<Pic>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let s = window.scale_factor();
+    let (bw, bh) = (b.size.width.f(), b.size.height.f());
+    let (w, h) = ((bw * s).ceil() as u32, (bh * s).ceil() as u32);
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return;
+    }
+    let mut hash = DefaultHasher::new();
+    (Arc::as_ptr(ops) as usize, w, h, t.p.dark).hash(&mut hash);
+    // A picture that has come since, drawn again with it.
+    let mut here: Vec<&String> = paths.keys().collect();
+    here.sort();
+    here.hash(&mut hash);
+    for c in [
+        rgba_of(t, &Color::Current, current),
+        rgba_of(t, &Color::Token("accent".into(), 1.0), current),
+    ] {
+        c.map(f32::to_bits).hash(&mut hash);
+    }
+    let key = hash.finish();
+    let Some((image, said)) = kept_picture(kept, key, Some(ops), window, || {
+        let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
+        let (sx, sy) = if fill {
+            (bw / vw, bh / vh)
+        } else {
+            let k = (bw / vw).min(bh / vh);
+            (k, k)
+        };
+        let (ox, oy) = (
+            (bw - vw * sx) / 2.0 - vb[0] * sx,
+            (bh - vh * sy) / 2.0 - vb[1] * sy,
+        );
+        let m = [sx * s, 0.0, 0.0, sy * s, ox * s, oy * s];
+        let color = |c: &Color| rgba_of(t, c, current);
+        let pic = raster::picture(ops, m, w, h, s, &color, &|sha| {
+            raster::file_pixmap(paths.get(sha)?)
+        })?;
+        Some((pic.pixmap, pic.words))
+    }) else {
+        return;
+    };
+    let shown = match tf {
+        Some(m) => window.paint_image_transformed(b, b, radii, image, 0, false, gpui_matrix(&m, s)),
+        None => window.paint_image(b, b, radii, image, 0, false),
+    };
+    let _ = shown;
+    for wd in said {
+        let (mut x, mut y) = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
+        if let Some(m) = tf {
+            (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        }
+        let anchor = match wd.anchor.as_str() {
+            "middle" => 0.5,
+            "end" => 1.0,
+            _ => 0.0,
+        };
+        let y = if wd.base == "hanging" {
+            y + wd.size * 0.4
+        } else {
+            y
+        };
+        let c = Rgba {
+            r: wd.color[0],
+            g: wd.color[1],
+            b: wd.color[2],
+            a: wd.color[3],
+        };
+        words(
+            &wd.text,
+            x,
+            y,
+            wd.size,
+            wd.weight,
+            wd.mono,
+            c.into(),
+            anchor,
+            wd.base != "middle" && wd.base != "hanging",
+            window,
+            cx,
+        );
+    }
+}
+
+/// A box's rich paint (`Paint::rich`) in `b`, its corners rounded by `radii`.
+pub fn box_paint(
+    p: &Paint,
+    b: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    t: Theme,
+    current: Hsla,
+    kept: &RefCell<Option<Pic>>,
+    window: &mut Window,
+) {
+    let s = window.scale_factor();
+    let (w, h) = (
+        (b.size.width.f() * s).ceil() as u32,
+        (b.size.height.f() * s).ceil() as u32,
+    );
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return;
+    }
+    let mut hash = DefaultHasher::new();
+    (format!("{p:?}"), w, h, t.p.dark).hash(&mut hash);
+    rgba_of(t, &Color::Token("accent".into(), 1.0), current)
+        .map(f32::to_bits)
+        .hash(&mut hash);
+    rgba_of(t, &Color::Current, current)
+        .map(f32::to_bits)
+        .hash(&mut hash);
+    let Some((image, _)) = kept_picture(kept, hash.finish(), None, window, || {
+        let color = |c: &Color| rgba_of(t, c, current);
+        Some((raster::paint_box(p, w, h, &color)?, Vec::new()))
+    }) else {
+        return;
+    };
+    let _ = window.paint_image(b, b, radii, image, 0, false);
+}
 
 /// A point in the drawing's space, through `m`, an affine matrix as SVG's.
 fn at(m: &[f32; 6], x: f32, y: f32) -> Point<Pixels> {
@@ -55,11 +269,101 @@ fn background(t: Theme, ink: &Ink, current: Hsla, alpha: f32, m: &[f32; 6]) -> B
                 None => transparent_black().into(),
             }
         }
-        Ink::Radial(_, s) => match s.last() {
+        // Drawn on the CPU (`picture`); here only as their last colour.
+        Ink::Radial(_, s) | Ink::Conic(_, s) => match s.last() {
             Some((_, c)) => with_alpha(t.color(c, current), alpha).into(),
             None => transparent_black().into(),
         },
     }
+}
+
+/// Dots and rects on GPUI's paths: each a quad, rounded, where nothing turns them, and
+/// a path where something does. `round` is a dot's, `r` a rect's corners.
+#[allow(clippy::too_many_arguments)]
+fn shapes(
+    list: &[f32],
+    per: usize,
+    r: f32,
+    fill: &Option<Ink>,
+    fills: &[Color],
+    alpha: f32,
+    m: &[f32; 6],
+    t: Theme,
+    current: Hsla,
+    window: &mut Window,
+) {
+    let flat = m[1].abs() < 1e-6 && m[2].abs() < 1e-6;
+    let ink = fill.clone().unwrap_or(Ink::Color(Color::Current));
+    for (i, d) in list.chunks_exact(per).enumerate() {
+        let bg = match fills.get(i).or(fills.last()) {
+            Some(c) => with_alpha(t.color(c, current), alpha).into(),
+            None => background(t, &ink, current, alpha, m),
+        };
+        let (x, y, w, h, corner) = if per == 3 {
+            (d[0] - d[2], d[1] - d[2], 2.0 * d[2], 2.0 * d[2], d[2])
+        } else {
+            (d[0], d[1], d[2], d[3], r)
+        };
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        if flat {
+            let (a, b) = (at(m, x, y), at(m, x + w, y + h));
+            let (l, top) = (a.x.min(b.x), a.y.min(b.y));
+            let size_ = size((a.x - b.x).abs(), (a.y - b.y).abs());
+            let k = corner * m[0].abs().min(m[3].abs());
+            window.paint_quad(
+                gpui_kit::fill(Bounds::new(point(l, top), size_), bg).corner_radii(px(k)),
+            );
+        } else {
+            let d = if per == 3 {
+                ellipse_segs(d[0], d[1], d[2])
+            } else {
+                rect_segs(x, y, w, h, corner)
+            };
+            if let Some(p) = path_of(&d, m, PathBuilder::fill()) {
+                window.paint_path(p, bg);
+            }
+        }
+    }
+}
+
+fn ellipse_segs(cx_: f32, cy: f32, r: f32) -> Vec<Seg> {
+    let k = 0.552_284_8 * r;
+    vec![
+        Seg::M(cx_ + r, cy),
+        Seg::C(cx_ + r, cy + k, cx_ + k, cy + r, cx_, cy + r),
+        Seg::C(cx_ - k, cy + r, cx_ - r, cy + k, cx_ - r, cy),
+        Seg::C(cx_ - r, cy - k, cx_ - k, cy - r, cx_, cy - r),
+        Seg::C(cx_ + k, cy - r, cx_ + r, cy - k, cx_ + r, cy),
+        Seg::Z,
+    ]
+}
+
+fn rect_segs(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<Seg> {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r == 0.0 {
+        return vec![
+            Seg::M(x, y),
+            Seg::L(x + w, y),
+            Seg::L(x + w, y + h),
+            Seg::L(x, y + h),
+            Seg::Z,
+        ];
+    }
+    let k = 0.552_284_8 * r;
+    vec![
+        Seg::M(x + r, y),
+        Seg::L(x + w - r, y),
+        Seg::C(x + w - r + k, y, x + w, y + r - k, x + w, y + r),
+        Seg::L(x + w, y + h - r),
+        Seg::C(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h),
+        Seg::L(x + r, y + h),
+        Seg::C(x + r - k, y + h, x, y + h - r + k, x, y + h - r),
+        Seg::L(x, y + r),
+        Seg::C(x, y + r - k, x + r - k, y, x + r, y),
+        Seg::Z,
+    ]
 }
 
 fn path_of(d: &[Seg], m: &[f32; 6], mut b: PathBuilder) -> Option<Path<Pixels>> {
@@ -204,7 +508,46 @@ pub fn drawing(
             .unwrap_or(&([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0));
         let scale = ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0;
         match op {
-            Op::Push { m: own, alpha } => stack.push((times(&m, own), group_alpha * alpha)),
+            Op::Push { m: own, alpha, .. } => stack.push((times(&m, own), group_alpha * alpha)),
+            Op::Dots {
+                xyr,
+                fill,
+                fills,
+                alpha,
+                ..
+            } => shapes(
+                xyr,
+                3,
+                0.0,
+                fill,
+                fills,
+                group_alpha * alpha,
+                &m,
+                t,
+                current,
+                window,
+            ),
+            Op::Rects {
+                xywh,
+                r,
+                fill,
+                fills,
+                alpha,
+                ..
+            } => shapes(
+                xywh,
+                4,
+                *r,
+                fill,
+                fills,
+                group_alpha * alpha,
+                &m,
+                t,
+                current,
+                window,
+            ),
+            // Drawn on the CPU (`picture`).
+            Op::Pixels { .. } => {}
             Op::Pop => {
                 if stack.len() > 1 {
                     stack.pop();
@@ -219,6 +562,7 @@ pub fn drawing(
                 round_cap,
                 round_join,
                 alpha,
+                ..
             } => {
                 let a = group_alpha * alpha;
                 if let Some(ink) = fill {
@@ -266,6 +610,7 @@ pub fn drawing(
                 anchor,
                 base,
                 alpha,
+                ..
             } => {
                 let color = match fill {
                     Some(Ink::Color(c)) => t.color(c, current),
