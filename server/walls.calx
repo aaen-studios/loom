@@ -54,6 +54,7 @@ pub fn never_tool(name: String) -> String? {
     if name == "use_device" or name == "list_devices" { return some(String(DEVICES)) }
     if name == "list_skills" or name == "read_skill" { return some(String(FRESH)) }
     if name == "browser_fill_secret" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. Ask for one with browser_ask_secret: they type it on a card, and it goes into the page without you seeing it.")) }
+    if name == "computer_type_secret" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. Ask for one with computer_ask_secret: they type it on a card, and it's typed on your computer without you seeing it.")) }
     if name == "list_secrets" or name == "ask_secret" or name == "run_with_secrets" or name == "fetch_with_secrets" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. On a page, ask for one with browser_ask_secret.")) }
     return none
 }
@@ -120,10 +121,10 @@ fn a_private_agent_is_a_fresh_start() {
     for n in names {
         assert(never(String(n)) != none)
     }
-    let tools: List<str> = ["use_device", "list_devices", "list_skills", "read_skill", "browser_fill_secret"]
+    let tools: List<str> = ["use_device", "list_devices", "list_skills", "read_skill", "browser_fill_secret", "computer_type_secret"]
     for t in tools {
         assert(never_tool(String(t)) != none)
     }
-    assert(never_tool(String("browser_ask_secret")) == none and never_tool(String("remember")) == none)
+    assert(never_tool(String("browser_ask_secret")) == none and never_tool(String("computer_ask_secret")) == none and never_tool(String("remember")) == none)
     assert(TOLD.contains("internet") and TOLD.contains("out of your reach"))
 }

@@ -451,6 +451,7 @@ while read -r op a b c d e; do
     keydown) xdotool keydown -- "$a" ;;
     keyup) xdotool keyup -- "$a" ;;
     type) t=$(printf '%s' "$a" | base64 -d) && xdotool type --delay 8 -- "$t" ;;
+    winclass) xdotool getactivewindow getwindowclassname 2>/dev/null ;;
     clipget) xclip -selection clipboard -o 2>/dev/null | base64 -w 0; echo ;;
     clipset) printf '%s' "$a" | base64 -d | xclip -selection clipboard -i ;;
     *) false ;;
@@ -606,6 +607,82 @@ fn only_checked_words_reach_the_helper() {
     assert(mods_of(Json.Null) == some(String("-")))
     assert(mods_of(Json.Array([Json.Str(String("Ctrl")), Json.Str(String("shift")), Json.Str(String("ctrl"))])) == some(String("ctrl,shift")))
     assert(mods_of(Json.Array([Json.Str(String("rm -rf"))])) == none)
+}
+
+// --- The person's secrets on it (PLAN.md, "Secrets") ---
+
+// What runs a command given secrets: each variable's name, then its value in
+// base64, a line each, on its input, put in its environment; then the command
+// (`$1`), as the agent's commands run, for `$2` seconds. A value is never one of
+// its arguments, which `ps` in the computer, or the runtime's on the server,
+// would show.
+pub const WITH_SECRETS: str = #"
+while IFS= read -r n && IFS= read -r v; do export "$n=$(printf '%s' "$v" | base64 -d)"; done
+exec timeout --kill-after=5 "$2" bash -lc "$1" </dev/null
+"#
+
+// The same for a command started in the background, whose output goes to the
+// log `$2`, and which goes on once this has returned.
+pub const WITH_SECRETS_AWAY: str = #"
+while IFS= read -r n && IFS= read -r v; do export "$n=$(printf '%s' "$v" | base64 -d)"; done
+setsid bash -lc "$1" >"$2" 2>&1 </dev/null &
+exit 0
+"#
+
+// The variables a command is given, from the instance: `env`, a list of
+// `{name, value}`. One whose name isn't a variable's is left out (the instance
+// checked them; this keeps a line of the input from being more than one).
+pub fn env_given(given: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    if let Json.Array(list) = given {
+        for e in list {
+            let name = str_at(e.copy(), "name") ?? String()
+            if name.len() == 0 or name.contains("\n") or name.contains("=") or name.contains(" ") { continue }
+            out.push((name, str_at(e, "value") ?? String()))
+        }
+    }
+    return out
+}
+
+// What WITH_SECRETS reads: each name, and its value in base64, a line each.
+pub fn env_input(vars: List<(String, String)>) -> List<u8> {
+    var text = String()
+    for (name, value) in vars { text.push_str("{name}\n{bytes.base64(value.to_bytes())}\n") }
+    return text.to_bytes()
+}
+
+// The windows a secret is never typed into, by their class as xdotool gives it:
+// terminals and text editors, where what's typed shows, so the next picture of
+// the screen would show it to the agent. A command takes one with computer_run's
+// secrets instead.
+const SHOWS_TYPING: str = " xfce4-terminal gnome-terminal gnome-terminal-server xterm uxterm urxvt rxvt konsole terminator tilix alacritty kitty wezterm foot lxterminal mate-terminal qterminal sakura st mousepad gedit gnome-text-editor xed pluma leafpad featherpad kate kwrite code vscodium geany "
+
+// Why a secret isn't typed where the focus is, in the window of class `class`,
+// or none when it may be.
+pub fn typing_refused(class: String) -> String? {
+    if class.len() == 0 { return some(String("Nothing on your computer's screen has the focus. Click the field the secret goes in first, then type it.")) }
+    let lower = class.to_lower_root()
+    if SHOWS_TYPING.contains(" {lower} ") or lower.contains("terminal") {
+        return some("The focus is in {class}, where what's typed shows, so loom won't type a secret there: the next picture of the screen would show it to you. Click a password field in a browser or an app first. For a command, give computer_run the secret in secrets.")
+    }
+    return none
+}
+
+@test
+fn a_secret_goes_in_on_the_input_never_the_arguments() {
+    let given = env_given(Json.Array([Obj.new().s("name", String("FIKEN_TOKEN")).s("value", String("fk live")).done(), Obj.new().s("name", String("A\nB")).s("value", String("x")).done(), Obj.new().s("name", String("")).s("value", String("y")).done()]))
+    assert(given.len() == 1 and given[0].0 == "FIKEN_TOKEN")
+    let input = String.from_utf8(env_input(given)) ?? String()
+    assert(input == "FIKEN_TOKEN\nZmsgbGl2ZQ==\n" and not input.contains("fk live"))
+    assert(WITH_SECRETS.contains("base64 -d") and WITH_SECRETS.contains(#"bash -lc "$1" </dev/null"#) and WITH_SECRETS_AWAY.contains(#">"$2" 2>&1"#))
+    assert(env_given(Json.Null).len() == 0)
+}
+
+@test
+fn a_secret_is_never_typed_where_it_shows() {
+    assert(typing_refused(String("firefox-esr")) == none and typing_refused(String("firefox")) == none and typing_refused(String("Soffice")) == none)
+    assert(typing_refused(String("Xfce4-terminal")) != none and typing_refused(String("Mousepad")) != none and typing_refused(String("cool-retro-terminal")) != none)
+    assert(typing_refused(String("")) != none)
 }
 
 // A point on the screen, in its own pixels, or none when it's off it.
@@ -1315,6 +1392,7 @@ impl Worker {
             for _ in text.runes() { count += 1 }
             return try self.after("Typed {count} characters.", args)
         }
+        if name == "type_secret" { return try self.type_secret(args) }
         if name == "key" {
             let key = (str_at(args.copy(), "key") ?? String()).trim().copy()
             if not key_ok(key.copy()) { return failed(String("key is a key or a combination, as xdotool names them: Return, Escape, ctrl+s, alt+Tab, super.")) }
@@ -1329,18 +1407,56 @@ impl Worker {
         return failed("loom has no tool computer_{name}.")
     }
 
+    // One of the person's secrets, or several, typed where the focus is (PLAN.md,
+    // "Secrets"): `fills`, each `{name, value}`, the next reached with Tab, and
+    // Return after the last with `submit`. Never where what's typed shows, as a
+    // terminal or an editor, whose picture would show it to the agent. `said` is
+    // what the agent's told went in, never the value.
+    fn type_secret(self: mut Worker, args: Json) -> Json ! Error {
+        let (_, class) = try self.act(String("winclass"))
+        if let why = typing_refused(class.trim().copy()) { return failed(why) }
+        var fills = List<Json>()
+        if let Json.Array(many) = at(args.copy(), "fills") { fills = many.copy() }
+        if fills.len() == 0 { return failed(String("There's nothing to type.")) }
+        for (k, f) in fills.enumerate() {
+            if k > 0 {
+                let (moved, _) = try self.act(String("key Tab 1"))
+                if not moved { return failed(String("It didn't move to the next field.")) }
+            }
+            let value = str_at(f.copy(), "value") ?? String()
+            if value.len() == 0 or value.len() > TYPE_MOST { return failed(String("That secret can't be typed: it's empty, or too long to type.")) }
+            // What the helper said isn't passed on: it could only be about the value.
+            let (done, _) = try self.act("type {bytes.base64(value.to_bytes())}")
+            if not done { return failed(String("It didn't type.")) }
+        }
+        if bool_at(args.copy(), "submit") ?? false {
+            let (pressed, _) = try self.act(String("key Return 1"))
+            if not pressed { return failed(String("It typed it, but Return didn't go through.")) }
+        }
+        return try self.after(str_at(args.copy(), "said") ?? String("Typed it."), args)
+    }
+
     // A command that runs on its own, whose output goes to a log in the computer.
+    // With secrets (`env`), they go in on its input, never its arguments.
     fn background(self: mut Worker, args: Json) -> Json ! Error {
         let command = str_at(args.copy(), "command") ?? String()
         if command.trim().len() == 0 { return failed(String("command is what to run, in bash.")) }
         self.next_log += 1
         let log = "/tmp/loom-run-{self.next_log}.log"
+        let given_env = env_given(at(args.copy(), "env"))
+        if given_env.len() > 0 {
+            let out = try self.rt.command().args([String("exec"), String("-i"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("bash"), String("-c"), String(WITH_SECRETS_AWAY), String("loom"), command, log.copy()]).input(env_input(given_env.copy())).output()
+            if not out.status.success() { return failed("It didn't start: {cut(out.error_text().trim().copy(), 1000)}") }
+            return content_of([text_of("Started it, with your person's secrets in its environment. What it prints goes to {log} in your computer, which computer_read_file reads, with every secret of theirs hidden.")])
+        }
         let (started, _, why) = self.rt.output([String("exec"), String("-d"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("bash"), String("-lc"), String(#"exec bash -lc "$1" > "$2" 2>&1"#), String("loom"), command, log.copy()])
         if not started { return failed("It didn't start: {why}") }
         return content_of([text_of("Started it. What it prints goes to {log} in your computer, which computer_read_file reads.")])
     }
 
     // A command the agent waits for, ended in the computer once it's past its time.
+    // With secrets (`env`), they go in on its input, never its arguments, where
+    // the runtime's own `ps` would show them.
     fn start_run(self: mut Worker, call: String, args: Json, woke: String) ! Error {
         let command = str_at(args.copy(), "command") ?? String()
         if command.trim().len() == 0 {
@@ -1349,6 +1465,14 @@ impl Worker {
         }
         let ms = ((int_at(args.copy(), "timeout") ?? (RUN_MS / 1000)) * 1000).max(1000).min(RUN_MOST_MS)
         let secs = ms / 1000
+        let given_env = env_given(at(args.copy(), "env"))
+        if given_env.len() > 0 {
+            let child = try self.rt.command().args([String("exec"), String("-i"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("bash"), String("-c"), String(WITH_SECRETS), String("loom"), command, "{secs}"]).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Stdout).spawn()
+            try child.write(env_input(given_env.copy()))
+            child.close_input()
+            self.runs.push(Running { call: call.copy(), child: child, out: List<u8>(), cut: false, ends: now() + ms + 15000, woke: woke.copy() })
+            return
+        }
         let child = try self.rt.command().args([String("exec"), String("--user"), String("agent"), String("-w"), String("/home/agent"), String("-e"), String("HOME=/home/agent"), String("-e"), String("DISPLAY=:0"), self.box.copy(), String("timeout"), String("--kill-after=5"), "{secs}", String("bash"), String("-lc"), command]).stdin(Stdio.Null).stdout(Stdio.Pipe).stderr(Stdio.Stdout).spawn()
         self.runs.push(Running { call: call.copy(), child: child, out: List<u8>(), cut: false, ends: now() + ms + 15000, woke: woke.copy() })
     }

@@ -40,6 +40,7 @@ import server.mcpclient.{Server}
 import server.mcpclient
 import server.reach
 import server.t3
+import server.vault
 
 const CALL_WAIT: u32 = 3600000    // message_agent waits on a whole reply
 const DENO_WAIT: u32 = 900000     // the first script waits while Deno is fetched
@@ -228,6 +229,7 @@ struct Code {
     used: List<Json>    // what the session's scripts and searches did, not yet given the instance (LOO-489)
     calls_now: List<Json>    // the calls the running script made: tool, ms, bytes, ok, error
     sigs_now: LinkedMap<String, Json>    // the short signatures of the tools it called
+    hide: List<String>    // the values its servers were given from the person's secrets, and their sign-ins, in every form, hidden in what a script tells the agent
 }
 
 // While a script runs, the agent program is told how it goes every
@@ -352,6 +354,7 @@ impl Code {
             // group chat's seat, has the servers its own chat has.
             if let ok(given) = link.fetch("/api/mcp/servers", 30000) {
                 self.known_icons = at(given.copy(), "icons")
+                self.hide = vault.forms_of(vault.texts(at(given.copy(), "hide")))
                 self.let_go(given.copy())
                 if self.signing.len() > 0 { self.signed_since(link, given.copy()) }
                 self.take_added(link, given)
@@ -378,6 +381,7 @@ impl Code {
             },
         }
         self.known_icons = at(given.copy(), "icons")
+        self.hide = vault.forms_of(vault.texts(at(given.copy(), "hide")))
         if let Json.Array(specs) = at(given, "servers") { self.take_in(link, specs.copy()) }
     }
 
@@ -806,7 +810,10 @@ impl Code {
         let began = unsafe { Instant.now() }
         self.calls_now = List<Json>()
         self.sigs_now = LinkedMap<String, Json>()
-        let result = self.run_script(link, args, progress)
+        // What it tells the agent has every value its servers were given from the
+        // person's secrets hidden, as a loom tool's result has (PLAN.md, "Secrets"):
+        // a server that echoes its own key shows the agent nothing.
+        let result = vault.hidden_in(self.run_script(link, args, progress), self.hide.copy())
         let refused = (str_at(at(result.copy(), "content").at(0) ?? Json.Null, "text") ?? String()).starts_with("The script wasn't run.")
         self.note_run(result.copy(), unsafe { Instant.now() }.nanos_since(began) / 1000000, refused)
         return result
@@ -1484,7 +1491,7 @@ fn opened(link: Link, name: String) -> Code ! Error {
         let has = if names.len() == 0 { String("none") } else { names.join(", ") }
         fail "this routine's agent has no MCP server {name}. It has: {has}"
     }
-    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>() }
+    var c = Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: at(given, "icons"), own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
     c.take_in(link, [spec])
     if c.signing.contains(name.copy()) {
         c.stop()
@@ -1559,7 +1566,7 @@ pub fn serve() ! Error {
     let base = env.variable(String("LOOM_URL")) else { fail "LOOM_URL isn't set: loom mcp is started by loom's instance" }
     let token = env.variable(String("LOOM_MCP_TOKEN")) else { fail "LOOM_MCP_TOKEN isn't set: loom mcp is started by loom's instance" }
     let link = Link { base: base, token: token }
-    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>() }
+    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, folder: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
     var input = io.Lines()
     while let line = input.next() {
         if line.trim().len() == 0 { continue }
