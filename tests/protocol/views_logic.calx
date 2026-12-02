@@ -7,15 +7,19 @@ module tests.protocol.views_logic
 // view.changed while a session watches it (view.watch), and stops ticking once
 // none does; a handler stuck in a loop is stopped, and the view says why,
 // while the others go on; a script has no network; an act() the view didn't
-// declare is refused; and a script that doesn't run is refused with its line.
+// declare is refused; a picture by address it draws only after it's shown is
+// fetched and goes in; and a script that doesn't run is refused with its line.
 //
 // Without Deno for this computer, or a network to fetch it, it's skipped, and
 // it says so.
 //
 //     calx tests/protocol/views_logic.calx
 import std.fs
+import std.http.server.{Response, Server}
+import std.image.{Color, Image, Kind}
 import std.json.{Json}
 import std.process.{exit}
+import std.thread.{Task}
 import std.time.{Instant}
 import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
@@ -167,9 +171,62 @@ export default function View() {
 </script></view>
 "#
 
+// A view that draws its avatar, from PICTURES (the test's own host), only once
+// it's pressed: an address the instance hasn't fetched when the view is shown.
+const LATER: str = #"
+<view id="later"><script>
+export const state = { on: false }
+export default function View() {
+  return <col>
+    {state.on ? <img src="PICTURES/avatar.jpg" class="w-10 h-10 rounded-full" /> : <text>No picture yet</text>}
+    <button onClick={() => { state.on = true }}>Show</button>
+  </col>
+}
+</script></view>
+"#
+
+// The first img node in a tree, or null.
+fn img_in(j: Json) -> Json {
+    match j {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") == some(String("img")) { return j.copy() }
+            for (_, v) in m {
+                let found = img_in(v.copy())
+                if found != Json.Null { return found }
+            }
+        },
+        Json.Array(xs) => {
+            for x in xs {
+                let found = img_in(x.copy())
+                if found != Json.Null { return found }
+            }
+        },
+        _ => {},
+    }
+    return Json.Null
+}
+
+// The pictures a view shows from somewhere else: GET /avatar.jpg, an 80 by 80
+// JPEG; anything else answers 404.
+struct Pictures {
+    server: Server
+}
+
+impl Task for Pictures {
+    fn run(own self) {
+        var p = self
+        loop {
+            let req = p.server.next() else { continue }
+            var res = Response.error(404)
+            if req.path == "/avatar.jpg" { res = Response.new(200, String("image/jpeg"), Image.new(80, 80, Kind.Rgb, Color.rgb(29, 155, 240)).encode_jpeg(85)) }
+            p.server.respond(req, res)
+        }
+    }
+}
+
 const BROKEN: str = "<view><script>\nexport const state = \{\}\nexport default function View() \{\n  return <text>\{</text>\n\}\n</script></view>"
 
-fn run(i: Instance) ! Error {
+fn run(i: Instance, pictures: String) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
     let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
@@ -288,6 +345,24 @@ fn run(i: Instance) ! Error {
     let previewed = reply_text(try reply_in_after(mut app, chat.copy(), String("m_9"), "/mcp preview_view {Obj.new().s("source", count_src.copy()).done()}"))
     try see(previewed.starts_with("preview_view:") and not previewed.contains("doesn't build"), "preview_view draws a view with logic", previewed)
 
+    // --- A picture by address it draws only after it's shown (LOO-596) ---
+    let later_msg = try show(mut app, chat.copy(), String("m_10"), String(LATER).replace("PICTURES", pictures.copy()))
+    let later = view_in(later_msg.copy())
+    let later_message = str_at(later_msg.copy(), "id") ?? String()
+    try see(img_in(at(later.copy(), "tree")) == Json.Null, "a view with logic that draws no picture yet shows", reply_text(later_msg))
+    var show_it = List<String>()
+    presses(at(later, "tree"), mut show_it)
+    _ = try event(mut app, mut n, later_message, String("later"), show_it[0].copy(), Json.Null)
+    // Its drawing with the address comes first, then, once it's fetched, the one
+    // with the person's file.
+    let asked = unsafe { Instant.now() }
+    var drawn = Json.Null
+    while str_at(drawn.copy(), "file") == none and unsafe { Instant.now() }.nanos_since(asked) < 20000000000 {
+        let next = try changed(mut app, String("later"), 20000)
+        drawn = img_in(at(next, "tree"))
+    }
+    try see(str_at(drawn.copy(), "file") != none and int_at(drawn.copy(), "iw") == some(80), "a picture by address it draws after it's shown is fetched, and goes in as the person's file", "{drawn}")
+
     // --- A script that doesn't run ---
     let broken = reply_text(try show(mut app, chat.copy(), String("m_7"), String(BROKEN)))
     try see(broken.starts_with("show_view failed: The view wasn't shown. Its script failed.") and broken.contains("line 4"), "a script that doesn't run is refused with its line", broken)
@@ -316,9 +391,15 @@ fn main() ! Error {
     let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
     let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
     if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
-    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    // The host a view's picture comes from, which the instance fetches from over
+    // loopback only because LOOM_TEST_PICTURES names it.
+    var server = try Server.listen(0)
+    server.log = false
+    let pictures = server.url().trim_suffix("/").copy()
+    _ = unsafe { Thread.spawn(Pictures { server: server }) }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1")).env(String("LOOM_TEST_PICTURES"), pictures.trim_prefix("http://").copy())
     let inst = try Instance.launch(data, cmd)
-    let failure: String? = match run(inst.copy()) {
+    let failure: String? = match run(inst.copy(), pictures) {
         ok => none,
         err(e) => some("{e}"),
     }
