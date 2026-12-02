@@ -248,6 +248,14 @@ fn css(leaves: List<Leaf>) -> String {
     out.push_str("  \}\n\}\n\n")
     out.push_str(":root[data-theme=\"light\"] \{\n  color-scheme: light;\n")
     out.push_str(css_block(leaves.copy(), String("light"), String("  ")))
+    out.push_str("\}\n\n")
+    // One part of a page in the other theme, such as a preview with its own light and dark switch.
+    out.push_str("/* An element with data-scheme=\"dark\" or \"light\" has that theme's colours, whatever the page's. */\n")
+    out.push_str("[data-scheme=\"dark\"] \{\n  color-scheme: dark;\n")
+    out.push_str(css_block(leaves.copy(), String("dark"), String("  ")))
+    out.push_str("\}\n\n")
+    out.push_str("[data-scheme=\"light\"] \{\n  color-scheme: light;\n")
+    out.push_str(css_block(leaves.copy(), String("light"), String("  ")))
     out.push_str("\}\n")
     return out
 }

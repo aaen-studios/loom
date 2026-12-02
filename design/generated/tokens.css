@@ -224,3 +224,78 @@
   --thread-teal: #11998e;
   --thread-plum: #9b4fb5;
 }
+
+/* An element with data-scheme="dark" or "light" has that theme's colours, whatever the page's. */
+[data-scheme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0b0c;
+  --side: #0f0f10;
+  --raised: #161618;
+  --raised-2: #1c1c1f;
+  --hover: #18181b;
+  --active: #202024;
+  --line: #222226;
+  --line-strong: #2e2e33;
+  --ink: #ededee;
+  --ink-2: #b4b4ba;
+  --ink-3: #86868f;
+  --button: #ededee;
+  --button-ink: #0b0b0c;
+  --bubble: #1c1c1f;
+  --ok: #6ccf9a;
+  --bad: #ff7a6b;
+  --warn: #f2a77a;
+  --find: #3b3417;
+  --find-current: #94781a;
+  --drop: #9ea8ff;
+  --board: #7d5fd6;
+  --thread-periwinkle: #9ea8ff;
+  --thread-mint: #74d6a6;
+  --thread-apricot: #f2a77a;
+  --thread-pink: #e893c9;
+  --thread-sky: #7cc8f0;
+  --thread-gold: #e8d27a;
+  --thread-lavender: #b49cff;
+  --thread-grey: #9aa0a6;
+  --thread-coral: #f29286;
+  --thread-moss: #b3d47a;
+  --thread-teal: #6fd4c8;
+  --thread-plum: #d39ae8;
+}
+
+[data-scheme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --side: #f7f7f8;
+  --raised: #f3f3f4;
+  --raised-2: #ececee;
+  --hover: #f0f0f2;
+  --active: #e8e8eb;
+  --line: #ebebed;
+  --line-strong: #dcdce0;
+  --ink: #111113;
+  --ink-2: #4a4a52;
+  --ink-3: #707079;
+  --button: #111113;
+  --button-ink: #ffffff;
+  --bubble: #f1f1f3;
+  --ok: #1f8a55;
+  --bad: #d4442f;
+  --warn: #c2621f;
+  --find: #fbefb4;
+  --find-current: #f2cc3d;
+  --drop: #5763e0;
+  --board: #7d5fd6;
+  --thread-periwinkle: #5763e0;
+  --thread-mint: #18a06a;
+  --thread-apricot: #e07a3d;
+  --thread-pink: #cf4f9d;
+  --thread-sky: #1f8fc7;
+  --thread-gold: #b8961a;
+  --thread-lavender: #7d5fd6;
+  --thread-grey: #6b7078;
+  --thread-coral: #d9534a;
+  --thread-moss: #6b8f23;
+  --thread-teal: #11998e;
+  --thread-plum: #9b4fb5;
+}

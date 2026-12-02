@@ -49,6 +49,51 @@ import Base from '../../layouts/Base.astro';
 			<p class="said" data-said></p>
 		</section>
 
+		<section class="package" data-view="package" hidden>
+			<div class="pkg-head">
+				<span class="mark" data-mark></span>
+				<div class="who">
+					<h1 data-name></h1>
+					<span data-by></span>
+				</div>
+				<div class="pkg-actions">
+					<button class="btn btn-quiet small" type="button" data-copy>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+							><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg
+						>
+						<span>Copy prompt</span>
+					</button>
+					<a class="btn btn-primary small" data-open>Open in loom</a>
+				</div>
+			</div>
+			<div class="pkg-body">
+				<div class="pkg-main">
+					<div class="stage" data-stage>
+						<div class="stage-bar">
+							<div class="seg" data-examples></div>
+							<div class="seg" data-schemes>
+								<button type="button" data-pick="light" aria-label="Light"
+									><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+										><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41"
+										></path></svg
+									></button
+								>
+								<button type="button" data-pick="dark" aria-label="Dark"
+									><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+										><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg
+									></button
+								>
+							</div>
+						</div>
+						<div class="frame" data-preview></div>
+					</div>
+					<p class="lead" data-description></p>
+					<div class="readme" data-readme></div>
+				</div>
+				<aside class="facts" data-facts></aside>
+			</div>
+		</section>
+
 		<section class="admin" data-view="admin" hidden>
 			<div class="bar">
 				<h1>Shop admin</h1>
@@ -154,6 +199,270 @@ import Base from '../../layouts/Base.astro';
 </style>
 
 <style is:global>
+	/* A package's page (src/scripts/shop-package.ts), whose facts and README the script makes. */
+	.package[hidden] {
+		display: none;
+	}
+	.package .pkg-head {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		margin-bottom: 22px;
+	}
+	.package .mark {
+		width: 44px;
+		height: 44px;
+		flex: none;
+		border-radius: 10px;
+		background: var(--button);
+		color: var(--button-ink);
+		font-size: 15px;
+		font-weight: var(--weight-semibold);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.package .who {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.package h1 {
+		font-size: 26px;
+		line-height: 1.2;
+		margin: 0;
+	}
+	.package .who span {
+		font-size: 14px;
+		color: var(--ink-3);
+	}
+	.package .pkg-actions {
+		display: flex;
+		gap: 8px;
+	}
+	.package .btn.small {
+		height: 36px;
+		padding: 0 14px;
+		border-radius: 9px;
+		font-size: 14px;
+	}
+	.package .btn.small svg {
+		width: 16px;
+		height: 16px;
+	}
+	.package .pkg-body {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 220px;
+		gap: 32px;
+	}
+	.package .pkg-main {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+	}
+	.package .stage {
+		padding: 12px 14px 18px;
+		border-radius: 14px;
+		background: var(--raised);
+		color: var(--ink);
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.package .stage-bar {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.package .seg {
+		display: inline-flex;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 8px;
+		background: var(--raised-2);
+		max-width: 100%;
+		overflow-x: auto;
+	}
+	.package .seg[hidden] {
+		visibility: hidden;
+	}
+	.package .seg button {
+		height: 26px;
+		padding: 0 10px;
+		border: 0;
+		border-radius: 6px;
+		background: none;
+		color: var(--ink-2);
+		font: inherit;
+		font-size: 13px;
+		font-weight: var(--weight-medium);
+		display: inline-flex;
+		align-items: center;
+		cursor: pointer;
+	}
+	.package [data-examples] {
+		min-width: 0;
+	}
+	.package [data-schemes] {
+		flex: none;
+	}
+	.package .seg button {
+		white-space: nowrap;
+		flex: none;
+	}
+	.package [data-schemes] button {
+		padding: 0 7px;
+	}
+	.package .seg button.on {
+		background: var(--picked);
+		color: var(--ink);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	}
+	.package .seg svg {
+		width: 14px;
+		height: 14px;
+	}
+	.package .frame {
+		min-height: 120px;
+		padding: 18px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+	}
+	.package .lead {
+		margin: 4px 0 0;
+		font-size: 16px;
+		color: var(--ink-2);
+		white-space: normal;
+	}
+	.package .readme {
+		font-size: 15px;
+		line-height: 1.65;
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
+	.package .readme :is(h1, h2, h3, h4) {
+		font-size: 17px;
+		font-weight: var(--weight-semibold);
+		margin: 22px 0 6px;
+	}
+	.package .readme p,
+	.package .readme ul,
+	.package .readme ol {
+		margin: 0 0 10px;
+	}
+	.package .readme code {
+		padding: 1px 5px;
+		border-radius: 5px;
+		background: var(--raised);
+		font-family: var(--mono);
+		font-size: 13px;
+	}
+	.package .readme pre {
+		padding: 10px 12px;
+		border-radius: 8px;
+		background: var(--raised);
+		overflow-x: auto;
+	}
+	.package .readme pre code {
+		padding: 0;
+		background: none;
+	}
+	.package .readme img {
+		max-width: 100%;
+		border-radius: 8px;
+	}
+	.package .readme a {
+		color: var(--ink);
+	}
+	.package .facts {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 10px 16px;
+		align-content: start;
+		font-size: 14px;
+	}
+	.package .facts .label,
+	.package .facts .quiet,
+	.package .quiet {
+		color: var(--ink-3);
+	}
+	.package .facts .lines {
+		display: flex;
+		flex-direction: column;
+		white-space: normal;
+	}
+	.package .chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.package .chip {
+		padding: 1px 8px;
+		border-radius: 6px;
+		background: var(--raised);
+		font-family: var(--mono);
+		font-size: 13px;
+	}
+	.package .report {
+		grid-column: 1 / -1;
+		justify-self: start;
+		margin-top: 6px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ink-3);
+		font: inherit;
+		font-size: 14px;
+		cursor: pointer;
+	}
+	.package .report:hover {
+		color: var(--ink);
+	}
+	.package .report-form {
+		grid-column: 1 / -1;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+	}
+	.package .report-form textarea {
+		width: 100%;
+		min-height: 72px;
+		padding: 8px 10px;
+		border: 1px solid var(--line-strong);
+		border-radius: 8px;
+		background: var(--bg);
+		color: var(--ink);
+		font: inherit;
+		font-size: 14px;
+		resize: vertical;
+	}
+	.package .said {
+		font-size: 13.5px;
+		color: var(--ink-2);
+		white-space: normal;
+	}
+	@media (max-width: 720px) {
+		.package .pkg-head {
+			flex-wrap: wrap;
+		}
+		.package .pkg-actions {
+			width: 100%;
+		}
+		.package .pkg-actions .btn {
+			flex: 1;
+		}
+		.package .pkg-body {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.package .frame {
+			padding: 12px;
+		}
+	}
+
 	/* The admin area (src/scripts/shop-admin.ts), whose rows the script makes. */
 	.wrap.shop.wide {
 		padding-top: 32px;
