@@ -1770,8 +1770,6 @@ const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password o
 const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 
-// What an agent with a computer is told once a session (PLAN.md, "Agent computers").
-const COMPUTER_TOLD: str = "[loom: You have a computer of your own: a Linux desktop, Debian with Xfce, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo apt-get installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
 const STEPS_TOLD: str = "[loom: While you work, your person sees each step you take as one short line, in your own words: give every call of loom's tools its doing, and a tool of your own that takes a description, as a shell command does, its description. One plain, specific line of under 10 words that says what the step does and why, such as \"Comparing the three cabins by price and distance\". The calls inside a run_code script aren't steps of their own: give run_code's.]"
 // What an agent is told of views while Weft is on (PLAN.md, "Weft"), once a session.
 const WEFT_TOLD: str = "[loom: Show anything richer than words as a view with show_view, which your person's apps draw natively in the chat: numbers to compare as a chart or a table (not a markdown table), a comparison, a form, a checklist to tick, a dashboard, a drawing or a small tool. Don't write a file or a page for these. show_view is one of loom's tools: if your tools are listed by name only, load it first. weft_guide gives the rest of Weft: its templates (Stat, Dashboard, Report, Kanban, Calendar, Receipt and more), the components your person keeps, and examples. html_render is only for what a view can't draw.]"
@@ -5098,6 +5096,25 @@ impl Instance {
         }
     }
 
+    // The system `user`'s agent `agent`'s computer is on: its own, or its person's
+    // default (Agent defaults).
+    fn system_of(i: Instance, user: String, agent: Json) -> systems.System {
+        let kept = match i.store.defaults(user) {
+            ok(d) => d,
+            err(_) => Json.Null,
+        }
+        return systems.system(some(defaults.system_of(agent, kept)))
+    }
+
+    // The system `user`'s agent `id`'s computer is on.
+    fn computer_system(i: Instance, user: String, id: String) -> systems.System {
+        let agent = match i.store.agent(user.copy(), id) {
+            ok(some(a)) => a,
+            _ => Json.Null,
+        }
+        return i.system_of(user, agent)
+    }
+
     // Whether `user`'s agent `id` has a computer here.
     fn has_computer(i: Instance, user: String, id: String) -> bool {
         return match i.store.agent(user.copy(), id) {
@@ -7550,8 +7567,9 @@ impl Instance {
         // A routine's run, in a session of its own, has the tools that say how
         // it went directly beside Code Mode's (LOO-384).
         if code_mode and routine { env.push(Obj.new().s("name", String("LOOM_ROUTINE")).s("value", String("1")).done()) }
-        // An agent with a computer has its tools directly in Code Mode too (PLAN.md, "Agent computers").
-        if i.computer_why(user.copy(), wanted.copy()) == none { env.push(Obj.new().s("name", String("LOOM_COMPUTER")).s("value", String("1")).done()) }
+        // An agent with a computer has its tools directly in Code Mode too, named
+        // for its system, whose id it's given (PLAN.md, "Agent computers").
+        if i.computer_why(user.copy(), wanted.copy()) == none { env.push(Obj.new().s("name", String("LOOM_COMPUTER")).s("value", i.system_of(user.copy(), wanted.copy()).id).done()) }
         let loom = Obj.new().s("name", String("loom")).s("command", exe).j("args", Json.Array([Json.Str(String("mcp"))])).j("env", Json.Array(env)).done()
         if code_mode { return Json.Array([loom]) }
         var out: List<Json> = [loom]
@@ -8520,7 +8538,7 @@ impl Instance {
                     with_computer = tools.weft_first(with_computer)
                     with_computer.extend(tools.weft_tools())
                 }
-                with_computer.extend(tools.computer_tools())
+                with_computer.extend(systems.tools_on(i.computer_system(grant.user.copy(), grant.agent.copy())))
                 return some(Response.new(200, String("application/json"), "{Obj.new().j("tools", Json.Array(with_computer)).done()}".to_bytes()))
             }
             if i.tools_body.len() == 0 {
@@ -20338,8 +20356,12 @@ impl Instance {
         let private = bool_at(wanted.copy(), "private") == some(true)
         let base = if code { "code" } else { "plain" }
         var kind = if private { "{base} private" } else { String(base) }
-        // With its computer's tools, or without (PLAN.md, "Agent computers").
-        if i.computer_why(user.copy(), wanted.copy()) == none { kind = "{kind} computer" }
+        // With its computer's tools, or without, and the system they're told of
+        // where it isn't the default (PLAN.md, "Agent computers").
+        if i.computer_why(user.copy(), wanted.copy()) == none {
+            let sys = i.system_of(user.copy(), wanted.copy()).id
+            kind = if sys == "debian" { "{kind} computer" } else { "{kind} computer {sys}" }
+        }
         if code { return kind }
         return "{kind} {i.servers_mark(user, wanted)}"
     }
@@ -20887,7 +20909,7 @@ impl Instance {
         }
         // That it has a computer, and what it is (PLAN.md, "Agent computers"), once a session.
         if str_at(told.copy(), "computer") == none and i.has_computer(user.copy(), agent.copy()) {
-            prompt.push(Obj.new().s("type", String("text")).s("text", String(COMPUTER_TOLD)).done())
+            prompt.push(Obj.new().s("type", String("text")).s("text", systems.told(i.computer_system(user.copy(), agent.copy()))).done())
             told = merge(told, Obj.new().s("computer", String("1")).done())
         }
         // That a password or a code is never asked for in the chat (PLAN.md, "The

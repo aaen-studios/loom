@@ -120,7 +120,9 @@ module tests.fake_agent.main
 //                         in the session's mcpServers, with JSON as its
 //                         arguments, and says "TOOL: RESULT", or "TOOL failed:
 //                         RESULT" for an error. /mcp list says the tools' names,
-//                         and /mcp hints each one's name and annotations, a line each
+//                         /mcp hints each one's name and annotations, a line each,
+//                         and /mcp about ["NAME", ...] the named ones' names and
+//                         descriptions (each one's with no list)
 //     /mcpkeep TOOL JSON  the same, through one loom mcp the session keeps, started
 //                         at its first /mcpkeep, as a real agent keeps its servers
 //     /mcpquiet TOOL JSON the same as /mcpkeep, saying nothing of what it gave
@@ -1061,6 +1063,13 @@ impl Agent {
             ok(j) => j,
             err(_) => return "the arguments aren't JSON: {args}",
         }
+        // The tools /mcp about tells of, where its JSON is a list of their names.
+        var named = List<String>()
+        if let Json.Array(names) = arguments.copy() {
+            for x in names {
+                named.push(x.as_str() ?? String())
+            }
+        }
         var p = LinkedMap<String, Json>()
         p.insert("name", js(tool.copy()))
         p.insert("arguments", arguments)
@@ -1073,7 +1082,7 @@ impl Agent {
         var m = LinkedMap<String, Json>()
         m.insert("jsonrpc", js(String("2.0")))
         m.insert("id", int(n))
-        let listing = tool == "list" or tool == "hints"
+        let listing = tool == "list" or tool == "hints" or tool == "about"
         m.insert("method", js(if listing { String("tools/list") } else { String("tools/call") }))
         m.insert("params", Json.Object(p))
         if let err(e) = child.write_text("{Json.Object(m)}\n") { return "loom mcp: {e}" }
@@ -1105,11 +1114,16 @@ impl Agent {
             }
             return "tools: {names.join(", ")}"
         }
-        if tool == "hints" {
+        if tool == "hints" or tool == "about" {
+            let field = if tool == "hints" { String("annotations") } else { String("description") }
             var lines = List<String>()
             if let Json.Array(tools) = result.get(String("tools")) ?? Json.Null {
                 for t in tools {
-                    lines.push("{(t.get(String("name")) ?? Json.Null).as_str() ?? String()} {t.get(String("annotations")) ?? Json.Null}")
+                    let name = (t.get(String("name")) ?? Json.Null).as_str() ?? String()
+                    if named.len() > 0 and not named.contains(name.copy()) { continue }
+                    let said = t.get(field.copy()) ?? Json.Null
+                    let shown = if tool == "about" { said.as_str() ?? String() } else { "{said}" }
+                    lines.push("{name} {shown}")
                 }
             }
             return lines.join("\n")
