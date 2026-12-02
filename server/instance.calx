@@ -15694,11 +15694,12 @@ impl Instance {
             return tool_text("Put back {name} as it was before. The one it replaced is kept: undo again puts it back.")
         }
         let source = str_at(args.copy(), "source") ?? String()
-        let checked = weft_teach.check(source.copy(), str_at(args, "example") ?? String(), try i.weft_saved(g.user.copy()))
+        let example = str_at(args, "example") ?? String()
+        let checked = weft_teach.check(source.copy(), example.copy(), try i.weft_saved(g.user.copy()))
         if checked.problems.len() > 0 { return tool_error(views.problems_told("It wasn't saved. Fix these and call again:", checked.problems)) }
         let had = try i.store.weft_component(g.user.copy(), checked.name.copy())
         if had == none and (try i.store.weft_components(g.user.copy())).len() >= weft_teach.COMPONENTS_MOST { return tool_error("Your person keeps {weft_teach.COMPONENTS_MOST} components already, the most there can be.") }
-        try i.store.set_weft_component(g.user.copy(), checked.name.copy(), weft_teach.to_keep(source.copy(), had.copy(), g.agent.copy(), now()))
+        try i.store.set_weft_component(g.user.copy(), checked.name.copy(), weft_teach.to_keep(source.copy(), example, had.copy(), g.agent.copy(), now()))
         i.log(g.user, g.agent.copy(), "skill", "Saved the view component {checked.name}", g.agent)
         return tool_text(weft_teach.saved_told(checked.name, source, had != none))
     }

@@ -347,7 +347,8 @@ fn used(name: String, source: String) -> String {
 
 // The package `author` publishes from their saved components `picked`
 // (`saved` is every one of theirs, by name, as the store keeps them), with an
-// example of each when none is given. Its capabilities are what its
+// example of each when none is given: the use of it its agent saved it with,
+// or else each prop it needs given its own name. Its capabilities are what its
 // components are found to do, so it never says less than it does; check
 // says what's wrong with it, if anything.
 pub fn made(author: String, saved: List<(String, Json)>, picked: List<String>, f: Fields) -> Package ! Error {
@@ -373,10 +374,15 @@ pub fn made(author: String, saved: List<(String, Json)>, picked: List<String>, f
     if given.len() == 0 {
         for c in components {
             var src = String()
+            var example = String()
             for (n, kept) in saved {
-                if n == c { src = str_at(kept.copy(), "source") ?? String() }
+                if n == c {
+                    src = str_at(kept.copy(), "source") ?? String()
+                    example = str_at(kept.copy(), "example") ?? String()
+                }
             }
-            given.push((c.copy(), "<view title=\"{c}\">\n{used(c.copy(), src)}\n</view>"))
+            let shown = if example.len() > 0 { example } else { used(c.copy(), src) }
+            given.push((c.copy(), "<view title=\"{c}\">\n{shown}\n</view>"))
         }
     }
     var taken = List<String>()
@@ -491,13 +497,16 @@ const POLL: str = #"
 
 @test
 fn a_package_is_made_from_saved_components_and_says_what_it_does() {
-    let saved: List<(String, Json)> = [(String("Budget"), Obj.new().s("source", String(BUDGET).trim().copy()).done()), (String("Poll"), Obj.new().s("source", String(POLL).trim().copy()).done())]
+    let saved: List<(String, Json)> = [(String("Budget"), Obj.new().s("source", String(BUDGET).trim().copy()).done()), (String("Poll"), Obj.new().s("source", String(POLL).trim().copy()).s("example", String(#"<Poll q="Lunch at 12?" />"#)).done())]
     let f = Fields { name: String("Cards"), version: String("1.0.0"), license: String("MIT"), description: String("Two cards"), categories: [String("finance")], examples: List<(String, String)>() }
     let p = match made(String("acme"), saved.copy(), [String("Budget"), String("Poll")], f.copy()) {
         ok(x) => x,
         err(e) => panic("{e}"),
     }
     assert(p.manifest.name == "acme/cards" and p.manifest.components.len() == 2 and p.manifest.examples.len() == 2)
+    // Poll's example is the use its agent saved it with.
+    let poll_example = String.from_utf8(p.file(p.manifest.examples[1].file.copy()) ?? List<u8>()) ?? String()
+    assert(poll_example.contains(#"<Poll q="Lunch at 12?" />"#))
     assert(p.manifest.caps.actions == [String("reply")])
     let r = package.check(p.copy(), Json.Null, String())
     if r.problems.len() > 0 { panic("{r.problems}") }
