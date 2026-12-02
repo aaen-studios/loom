@@ -134,11 +134,13 @@ jobs:
           - os: ubuntu-latest
             out: loom-linux
             push: loom-push-linux
+            shop: loom-shop-linux
           - os: windows-latest
             out: loom-windows.exe
           - os: ubuntu-24.04-arm
             out: loom-linux-arm64
             push: loom-push-linux-arm64
+            shop: loom-shop-linux-arm64
           - os: macos-latest
             out: loom-macos
     runs-on: ${{ matrix.os }}
@@ -172,10 +174,17 @@ jobs:
             grep -q "const VERSION: str = \"$version\"" push/main.calx
             calx build --release push/main.calx -o "build/release/${{ matrix.push }}"
           fi
+          # The component shop's server, for loom.rip (shop/README.md).
+          if [ -n "${{ matrix.shop }}" ]; then
+            perl -pi -e "s/^const VERSION: str = \".*\"/const VERSION: str = \"$version\"/" shop/main.calx
+            grep -q "const VERSION: str = \"$version\"" shop/main.calx
+            calx build --release shop/main.calx -o "build/release/${{ matrix.shop }}"
+          fi
           # Only the programs go in the release: a build also leaves its debug symbols
           # beside them (a .dSYM folder on macOS), which a release can't hold.
           cp "build/release/${{ matrix.out }}" dist/
           if [ -n "${{ matrix.push }}" ]; then cp "build/release/${{ matrix.push }}" dist/; fi
+          if [ -n "${{ matrix.shop }}" ]; then cp "build/release/${{ matrix.shop }}" dist/; fi
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -245,7 +254,8 @@ jobs:
             windows-desktop=loom.exe windows-installer=loom-setup.exe macos-desktop=loom-mac.dmg \
             linux-server=loom-linux windows-server=loom-windows.exe \
             linux-arm64-server=loom-linux-arm64 macos-server=loom-macos \
-            linux-push=loom-push-linux linux-arm64-push=loom-push-linux-arm64
+            linux-push=loom-push-linux linux-arm64-push=loom-push-linux-arm64 \
+            linux-shop=loom-shop-linux linux-arm64-shop=loom-shop-linux-arm64
           calx scripts/release.calx verify dist
 
       - name: Publish

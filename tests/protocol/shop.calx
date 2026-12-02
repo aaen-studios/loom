@@ -1,0 +1,164 @@
+module tests.protocol.shop
+
+// The component shop's server (docs/weft-spec.md, "The registry"), run as
+// `loom-shop`: an author's key is added to the shop, the first version they
+// publish waits for review and isn't listed, and once it's approved it's
+// found, its page has its examples' sources, and its archive comes with both
+// signatures, which check against the shop's key. A later version goes live
+// at once; a takedown is in the shop's signed list, and a version the key
+// didn't sign, or one already there, is refused.
+//
+//     calx tests/protocol/shop.calx
+import std.crypto.{Ed25519Key}
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json, parse}
+import std.http.{Response}
+import std.process.{Command, Stdio, exit}
+import shared.obj.{Obj, at, str_at}
+import shared.weft.package
+import tests.kit.{calx, check, end, remove_scratch}
+
+const WAIT: u64 = 180000    // the first start builds the shop
+
+const MANIFEST: str = #"
+name = "acme/cards"
+version = "VERSION"
+license = "MIT"
+description = "Cards for trips"
+categories = ["travel"]
+components = ["Tile"]
+
+[[examples]]
+name = "A trip"
+file = "examples/trip.weft"
+"#
+
+fn shop(data: String, args: List<str>) -> Command {
+    var list = List<String>()
+    for a in args { list.push(String(a)) }
+    return Command.new(calx()).arg(String("shop/main.calx")).args(list).arg(String("--data")).arg(data)
+}
+
+fn ran(data: String, args: List<str>) -> String ! Error {
+    let out = try shop(data, args).output()
+    if not out.status.success() { fail "loom-shop {args} failed: {out.error_text()}" }
+    return out.text().trim().copy()
+}
+
+fn archive_of(version: str) -> List<u8> ! Error {
+    let files: List<(String, List<u8>)> = [(String("weft.toml"), String(MANIFEST).replace("VERSION", version).to_bytes()), (String("components/Tile.weft"), String(#"<component name="Tile" props="to"><col class="gap-1 p-4 rounded-card bg-raised"><text class="font-semibold">{to}</text></col></component>"#).to_bytes()), (String("examples/trip.weft"), String(#"<view title="Trip"><Tile to="Voss" /></view>"#).to_bytes())]
+    return package.pack(try package.from_files(files))
+}
+
+fn json_of(r: Response) -> Json {
+    return match parse(String.from_utf8(r.body.copy()) ?? String()) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+fn fetch(url: String) -> (u32, Json, List<u8>) ! Error {
+    var req = get(url, List<Header>(), 20000, 4000000)
+    let r = try req.wait()
+    return (r.status, json_of(r.copy()), r.body.copy())
+}
+
+fn publish(base: String, key: Ed25519Key, version: str, archive: List<u8>) -> (u32, Json) ! Error {
+    let sig = package.sign(key.copy(), String("acme/cards"), String(version), archive.copy())
+    let headers: List<Header> = [Header { name: String("X-Loom-Key"), value: package.key_text(key.public_key()) }, Header { name: String("X-Loom-Signature"), value: sig }, Header { name: String("Content-Type"), value: String("application/zstd") }]
+    var req = post("{base}/api/publish", headers, archive, 30000, 65536)
+    let r = try req.wait()
+    return (r.status, json_of(r))
+}
+
+fn run(data: String) ! Error {
+    let shop_key = try ran(data.copy(), ["key"])
+    try check(shop_key.len() == 44, "loom-shop key makes the shop's key and says its public key")
+    let author = Ed25519Key.generate()
+    _ = try ran(data.copy(), ["author", "acme", "--name", "Acme"])
+    _ = try shop(data.copy(), ["add-key", "acme"]).arg(package.key_text(author.public_key())).arg(String("--label")).arg(String("Laptop")).output()
+    let server = try shop(data.copy(), ["serve", "--port", "0"]).stdout(Stdio.Pipe).own_group().spawn()
+    let line = server.wait_for_line(String("loom-shop: serving on"), WAIT) else {
+        server.kill()
+        fail "the shop didn't start"
+    }
+    let base = line.split(" ")[3].trim_suffix("/").trim_suffix(",").copy()
+    match steps(data.copy(), base, author, shop_key) {
+        ok => {
+            _ = end(server)
+        },
+        err(e) => {
+            _ = end(server)
+            fail "{e}"
+        },
+    }
+}
+
+fn steps(data: String, base: String, author: Ed25519Key, shop_key: String) ! Error {
+    let (_, key_said, _) = try fetch("{base}/api/key")
+    try check(str_at(key_said, "key") == some(shop_key.copy()), "GET /api/key gives the shop's key")
+    // The first version waits, and isn't listed.
+    let first = try archive_of("1.0.0")
+    let (status, taken) = try publish(base.copy(), author.copy(), "1.0.0", first.copy())
+    try check(status == 200 and str_at(taken.copy(), "state") == some(String("review")), "an author's first package waits for review")
+    let (_, empty, _) = try fetch("{base}/api/packages")
+    try check("{at(empty, "packages")}" == "[]", "a package in review isn't listed")
+    let (gone, _, _) = try fetch("{base}/api/packages/acme/cards/1.0.0/archive")
+    try check(gone == 410, "a version in review can't be downloaded")
+    // A version the key didn't sign is refused.
+    let other = Ed25519Key.generate()
+    let sig = package.sign(other, String("acme/cards"), String("1.0.1"), first.copy())
+    let headers: List<Header> = [Header { name: String("X-Loom-Key"), value: package.key_text(author.public_key()) }, Header { name: String("X-Loom-Signature"), value: sig }]
+    var bad = post("{base}/api/publish", headers, try archive_of("1.0.1"), 30000, 65536)
+    let bad_r = try bad.wait()
+    try check(bad_r.status == 422 and "{json_of(bad_r)}".contains("signature"), "a version its key didn't sign is refused")
+    // Approved, it's found, with what draws its preview.
+    _ = try ran(data.copy(), ["approve", "acme/cards", "1.0.0"])
+    let (_, found, _) = try fetch("{base}/api/packages?q=trips&category=travel")
+    let list = at(found, "packages")
+    try check("{list}".contains("\"acme/cards\"") and "{list}".contains("<Tile to=") and "{list}".contains("\"Tile\""), "once approved it's found, with its first example and its components' sources")
+    let (_, page, _) = try fetch("{base}/api/packages/acme/cards")
+    try check(str_at(page.copy(), "version") == some(String("1.0.0")) and "{at(page, "examples")}".contains("A trip"), "its page has its examples")
+    // Its archive comes with both signatures.
+    let (_, info, _) = try fetch("{base}/api/packages/acme/cards/1.0.0")
+    let (_, _, bytes) = try fetch("{base}/api/packages/acme/cards/1.0.0/archive?install=1")
+    let keys = package.shop_keys(shop_key.copy())
+    try check(package.trusted(keys.copy(), String("acme/cards"), String("1.0.0"), bytes.copy(), str_at(info.copy(), "author_key") ?? String(), str_at(info.copy(), "author_sig") ?? String(), str_at(info, "shop_sig") ?? String()), "its archive is signed by its author and countersigned by the shop")
+    let (_, counted, _) = try fetch("{base}/api/packages/acme/cards")
+    try check((counted.get(String("installs")) ?? Json.Null).as_i64() == some(1), "an install is counted")
+    // A later version goes live at once; one there already is refused.
+    let (_, second) = try publish(base.copy(), author.copy(), "1.1.0", try archive_of("1.1.0"))
+    try check(str_at(second, "state") == some(String("live")), "a trusted author's next version goes live once it's checked")
+    let (again, _) = try publish(base.copy(), author.copy(), "1.1.0", try archive_of("1.1.0"))
+    try check(again == 422, "a version already in the shop is refused")
+    // A takedown is in the signed list.
+    _ = try ran(data.copy(), ["take-down", "acme/cards", "1.1.0", "--reason", "spam"])
+    let (_, removed, _) = try fetch("{base}/api/removed")
+    let text = str_at(removed.copy(), "list") ?? String()
+    try check(text.contains("1.1.0") and package.removed_signed(keys, text.copy(), (removed.get(String("at")) ?? Json.Null).as_i64() ?? 0, str_at(removed, "signature") ?? String()), "a takedown is in the shop's signed list")
+    // A report.
+    var rep = post("{base}/api/report", [Header { name: String("Content-Type"), value: String("application/json") }], "{Obj.new().s("name", String("acme/cards")).s("reason", String("It copies another")).done()}".to_bytes(), 20000, 65536)
+    try check((try rep.wait()).status == 200, "anyone can report a package")
+}
+
+fn main() {
+    let data = match fs.temp_dir() {
+        ok(d) => d,
+        err(e) => {
+            eprintln("{e}")
+            exit(1)
+        },
+    }
+    match run(data.copy()) {
+        ok => {
+            remove_scratch(data)
+            println("shop: all passed")
+        },
+        err(e) => {
+            remove_scratch(data)
+            eprintln("{e}")
+            exit(1)
+        },
+    }
+}

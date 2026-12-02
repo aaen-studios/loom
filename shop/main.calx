@@ -1,0 +1,447 @@
+module shop.main
+
+// `loom-shop`, the Weft component shop's server (docs/weft-spec.md, "The
+// component shop"): its API at shop.loom.rip, and its pages at loom.rip/shop.
+//
+//     loom-shop serve [--data DIR] [--port 8792] [--host 127.0.0.1] [--api URL] [--site URL]
+//     loom-shop key [--data DIR]
+//     loom-shop author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]
+//     loom-shop add-key HANDLE KEY [--label LABEL]
+//     loom-shop queue | approve NAME VERSION | reject NAME VERSION --reason WHY
+//     loom-shop take-down NAME VERSION|* --reason WHY
+//     loom-shop version
+//
+// Its folder holds `shop.db`, `archives/`, and `shop.key`, the Ed25519 seed
+// it countersigns with, which `key` makes and whose public key loom is built
+// with (shared/weft/package.calx, SHOP_KEYS). Keep that file: versions it
+// signed can't be installed once it's gone.
+//
+// Run from source: calx shop/main.calx serve
+import std.bytes.{from_base64}
+import std.crypto.{Ed25519Key}
+import std.env
+import std.fs
+import std.http.server.{Response, Server}
+import std.http.server
+import std.io
+import std.json.{Json}
+import std.json
+import std.process.{exit}
+import std.signal
+import std.time.{Timestamp}
+import shared.obj.{Obj, str_at}
+import shared.weft.package
+import shop.registry.{Shop, UPLOADS_AN_HOUR}
+import shop.store
+import shop.store.{Author, LIVE, REVIEW}
+
+const VERSION: str = "0.1.0"
+const HOUR_MS: i64 = 3600000
+// The most a search gives at once.
+const PAGE: usize = 24
+// The most reports one address sends in an hour.
+const REPORTS_AN_HOUR: i64 = 10
+
+fn now() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+struct Args {
+    words: List<String>
+    data: String
+    port: u16
+    host: String
+    api: String
+    site: String
+    name: String
+    github: String
+    email: String
+    label: String
+    reason: String
+    admin: bool
+    verified: bool
+}
+
+fn read_args(given: List<String>) -> Args ! Error {
+    var a = Args { words: List<String>(), data: String("loom-shop-data"), port: 8792, host: String("127.0.0.1"), api: String("https://shop.loom.rip"), site: String("https://loom.rip"), name: String(), github: String(), email: String(), label: String(), reason: String(), admin: false, verified: false }
+    var i: usize = 0
+    while i < given.len() {
+        let w = given[i].copy()
+        if w == "--admin" {
+            a.admin = true
+            i += 1
+            continue
+        }
+        if w == "--verified" {
+            a.verified = true
+            i += 1
+            continue
+        }
+        if w.starts_with("--") {
+            if i + 1 >= given.len() { fail "{w} needs a value" }
+            let v = given[i + 1].copy()
+            if w == "--data" { a.data = v } else if w == "--host" { a.host = v } else if w == "--api" { a.api = v.trim_suffix("/") } else if w == "--site" { a.site = v.trim_suffix("/") } else if w == "--name" { a.name = v } else if w == "--github" { a.github = v } else if w == "--email" { a.email = v } else if w == "--label" { a.label = v } else if w == "--reason" { a.reason = v } else if w == "--port" {
+                let port = u16.parse(v.copy()) else { fail "--port takes a number, not {v}" }
+                a.port = port
+            } else {
+                fail "unknown option {w}"
+            }
+            i += 2
+            continue
+        }
+        a.words.push(w)
+        i += 1
+    }
+    return a
+}
+
+// The shop's key, made by `key`.
+fn shop_key(data: String, make: bool) -> Ed25519Key ! Error {
+    let path = "{data}/shop.key"
+    if fs.exists(path.copy()) {
+        let k = Ed25519Key.from_seed(try fs.read(path.copy())) else { fail "{path} isn't a 32-byte Ed25519 seed" }
+        return k
+    }
+    if not make { fail "no {path} yet: run `loom-shop key` once to make it" }
+    try fs.make_dir_all(data)
+    let k = Ed25519Key.generate()
+    let part = "{path}.part"
+    try fs.write(part.copy(), k.seed())
+    if env.os() != "windows" { try fs.set_mode(part.copy(), 0o600) }
+    try fs.rename(part, path)
+    return k
+}
+
+fn open_shop(a: Args) -> Shop ! Error {
+    try fs.make_dir_all(a.data.copy())
+    let s = try store.open("{a.data}/shop.db")
+    return Shop { store: s, data: a.data.copy(), key: try shop_key(a.data.copy(), false), api: a.api.copy() }
+}
+
+fn refuse(status: u16, code: str, message: String) -> Response {
+    return Response.json("{Obj.new().j("error", Obj.new().s("code", String(code)).s("message", message).done()).done()}", status)
+}
+
+fn ok_json(j: Json) -> Response {
+    return Response.json("{j}", 200).with_header(String("Cache-Control"), String("no-store"))
+}
+
+// A count of something one key did this hour, for a limit.
+struct Count {
+    since: i64
+    n: i64
+}
+
+pub struct Serving {
+    pub shop: Shop
+    pub server: Server
+    pub site: String
+    counts: Map<String, Count>
+    // Which addresses installed which package today, so one install counts once.
+    installed: Map<String, i64>
+    next_prune: i64
+}
+
+// Where a request came from: the address the proxy in front says, when it
+// came through one on this machine.
+pub fn client_of(req: server.Request) -> String {
+    let c = req.client.copy()
+    if c.starts_with("127.") or c == "::1" or c.starts_with("[::1]") {
+        if let cf = req.header(String("CF-Connecting-IP")) { return cf.trim().copy() }
+        if let xf = req.header(String("X-Forwarded-For")) { return xf.split(",")[0].trim().copy() }
+    }
+    return c
+}
+
+fn query_value(query: String, key: str) -> String {
+    for part in query.split("&") {
+        let (k, v) = part.split_once("=") else continue
+        if k == key { return url_decode(v) }
+    }
+    return String()
+}
+
+pub fn url_decode(text: String) -> String {
+    var out = List<u8>()
+    let b = text.to_bytes()
+    var i: usize = 0
+    while i < b.len() {
+        if b[i] == b'+' {
+            out.push(b' ')
+        } else if b[i] == b'%' and i + 2 < b.len() {
+            let hexed = String.from_utf8(b[i + 1..i + 3].copy()) ?? String()
+            if let n = u8.parse_radix(hexed, 16) {
+                out.push(n)
+                i += 3
+                continue
+            }
+            out.push(b[i])
+        } else {
+            out.push(b[i])
+        }
+        i += 1
+    }
+    return String.from_utf8(out) ?? String()
+}
+
+impl Serving {
+    // Whether `key` may do one more of what's counted, `most` an hour.
+    pub fn allow(mut self, key: String, most: i64) -> bool {
+        let t = now()
+        var c = self.counts.remove(key.copy()) ?? Count { since: t, n: 0 }
+        if t - c.since >= HOUR_MS { c = Count { since: t, n: 0 } }
+        if c.n >= most {
+            self.counts.insert(key.copy(), c)
+            return false
+        }
+        c.n += 1
+        self.counts.insert(key.copy(), c)
+        return true
+    }
+
+    fn run(mut self) {
+        loop {
+            match self.server.next_event(1000) {
+                some(Request(req)) => self.handle(req),
+                none => {
+                    if signal.take() != none { break }
+                },
+                _ => {},
+            }
+            let t = now()
+            if t >= self.next_prune {
+                self.next_prune = t + HOUR_MS
+                self.counts.clear()
+                self.installed.clear()
+                match self.shop.store.prune(t) {
+                    ok => {},
+                    err(e) => eprintln("loom-shop: pruning: {e}"),
+                }
+            }
+        }
+        self.server.shutdown()
+    }
+
+    fn handle(mut self, req: own server.Request) {
+        let res = match self.answer(req.copy()) {
+            ok(r) => r,
+            err(e) => {
+                eprintln("loom-shop: {req.method} {req.path}: {e}")
+                refuse(500, "failed", String("Something went wrong in the shop."))
+            },
+        }
+        self.server.respond(req, res)
+    }
+
+    fn answer(mut self, req: server.Request) -> Response ! Error {
+        let path = req.path.copy()
+        if path.starts_with("/api/") { return try self.api(req) }
+        if path == "/healthz" { return Response.text(String("ok")) }
+        return refuse(404, "not_found", String("Nothing is here."))
+    }
+
+    // --- The API ---
+
+    fn api(mut self, req: server.Request) -> Response ! Error {
+        let parts = req.path[5..].trim_suffix("/").split("/")
+        let get = req.method == "GET" or req.method == "HEAD"
+        if parts.len() == 1 and parts[0] == "key" and get {
+            return ok_json(Obj.new().s("key", package.key_text(self.shop.key.public_key())).done())
+        }
+        if parts.len() == 1 and parts[0] == "removed" and get {
+            return ok_json(try self.shop.removed(now()))
+        }
+        if parts.len() == 1 and parts[0] == "packages" and get {
+            let q = query_value(req.query.copy(), "q")
+            let category = query_value(req.query.copy(), "category")
+            let newest = query_value(req.query.copy(), "sort") == "new"
+            let offset = usize.parse(query_value(req.query.copy(), "offset")) ?? 0
+            let (found, more) = try self.shop.search(q, category, newest, offset, PAGE)
+            var o = Obj.new().j("packages", Json.Array(found))
+            if more { o = o.i("next", i64.wrap(offset + PAGE)) }
+            return ok_json(o.done())
+        }
+        if parts.len() >= 3 and parts[0] == "packages" and get {
+            let name = "{parts[1]}/{parts[2]}"
+            let pkg = try self.shop.store.package(name.copy()) else return refuse(404, "not_found", "The shop has no {name}.")
+            if parts.len() == 3 {
+                if pkg.removed { return refuse(410, "removed", "{name} was taken down.") }
+                let d = try self.shop.detail(pkg)
+                if d == Json.Null { return refuse(404, "not_found", "{name} has no live version yet.") }
+                return ok_json(d)
+            }
+            let version = parts[3].copy()
+            let v = try self.shop.store.version(name.copy(), version.copy()) else return refuse(404, "not_found", "The shop has no {name} {version}.")
+            if v.state != LIVE or pkg.removed { return refuse(410, "removed", "{name} {version} can't be installed: it's {if pkg.removed { String("taken down") } else { v.state.copy() }}.") }
+            if parts.len() == 4 { return ok_json(self.shop.install_info(v)) }
+            if parts.len() == 5 and parts[4] == "archive" {
+                if query_value(req.query.copy(), "install") == "1" {
+                    let who = "{client_of(req.copy())} {name}"
+                    if not self.installed.contains(who.copy()) {
+                        self.installed.insert(who, now())
+                        try self.shop.store.add_install(name.copy())
+                    }
+                }
+                return Response.new(200, String("application/zstd"), try self.shop.archive(name, version)).with_header(String("Cache-Control"), String("public, max-age=31536000, immutable"))
+            }
+            if parts.len() >= 6 and parts[4] == "files" {
+                let file = parts[5..].join("/")
+                if not file.starts_with("pictures/") { return refuse(404, "not_found", String("Only a package's pictures are served.")) }
+                let p = try self.shop.unpacked(name, version)
+                let bytes = p.file(file.copy()) else return refuse(404, "not_found", "The package has no {file}.")
+                return Response.new(200, server.content_type(file), bytes).with_header(String("Cache-Control"), String("public, max-age=31536000, immutable")).with_header(String("X-Content-Type-Options"), String("nosniff")).with_header(String("Content-Security-Policy"), String("default-src 'none'"))
+            }
+            return refuse(404, "not_found", String("Nothing is here."))
+        }
+        if parts.len() == 2 and parts[0] == "authors" and get {
+            let a = try self.shop.store.author(parts[1].copy()) else return refuse(404, "not_found", "No author is called {parts[1]}.")
+            if a.banned { return refuse(404, "not_found", "No author is called {parts[1]}.") }
+            var pkgs = List<Json>()
+            for p in try self.shop.store.packages_of(a.handle.copy()) {
+                if not p.listed or p.removed or p.latest.len() == 0 { continue }
+                let s = try self.shop.summary(p)
+                if s != Json.Null { pkgs.push(s) }
+            }
+            return ok_json(Obj.new().s("handle", a.handle.copy()).s("name", a.name.copy()).s("picture", a.picture.copy()).b("verified", a.verified).j("packages", Json.Array(pkgs)).done())
+        }
+        if parts.len() == 1 and parts[0] == "publish" and req.method == "POST" {
+            let key = (req.header(String("X-Loom-Key")) ?? String()).trim().copy()
+            let sig = (req.header(String("X-Loom-Signature")) ?? String()).trim().copy()
+            if key.len() == 0 or sig.len() == 0 { return refuse(401, "unsigned", String("A package comes with X-Loom-Key and X-Loom-Signature: the author's key and its signature.")) }
+            if not self.allow("publish {key}", UPLOADS_AN_HOUR) { return refuse(429, "too_many", "That key has uploaded {UPLOADS_AN_HOUR} versions this hour: try again later.") }
+            let taken = try self.shop.publish(req.body.copy(), key, sig, now())
+            var problems = List<Json>()
+            for p in taken.problems { problems.push(Json.Str(p.copy())) }
+            var why = List<Json>()
+            for w in taken.why { why.push(Json.Str(w.copy())) }
+            let body = Obj.new().s("state", taken.state.copy()).j("why", Json.Array(why)).j("problems", Json.Array(problems)).done()
+            if taken.state == "refused" { return Response.json("{body}", 422) }
+            return ok_json(body)
+        }
+        if parts.len() == 1 and parts[0] == "report" and req.method == "POST" {
+            if not self.allow("report {client_of(req.copy())}", REPORTS_AN_HOUR) { return refuse(429, "too_many", String("That's enough reports for an hour.")) }
+            let body = match json.parse(req.text() ?? String()) {
+                ok(j) => j,
+                err(_) => Json.Null,
+            }
+            let name = str_at(body.copy(), "name") ?? String()
+            let reason = (str_at(body.copy(), "reason") ?? String()).trim().copy()
+            if try self.shop.store.package(name.copy()) == none { return refuse(404, "not_found", "The shop has no {name}.") }
+            if reason.len() == 0 or reason.len() > 1000 { return refuse(400, "bad_reason", String("Say what's wrong with it, in 1000 characters at most.")) }
+            let id = try self.shop.store.report(name, str_at(body, "version") ?? String(), reason, client_of(req), now())
+            return ok_json(Obj.new().i("report", id).done())
+        }
+        return refuse(404, "not_found", String("Nothing is here."))
+    }
+}
+
+fn serve(a: Args) ! Error {
+    let shop = try open_shop(a.copy())
+    signal.handle()
+    var s = try Server.listen(a.port, a.host.copy())
+    s.log = false
+    s.max_body = package.MOST_BYTES + 65536
+    try s.wake_on_signal()
+    println("loom-shop: serving on http://{a.host}:{s.port}/, key {package.key_text(shop.key.public_key())}")
+    io.flush()
+    var r = Serving { shop: shop, server: s, site: a.site.copy(), counts: Map<String, Count>(), installed: Map<String, i64>(), next_prune: 0 }
+    r.run()
+}
+
+fn need(a: Args, n: usize, usage: str) ! Error {
+    if a.words.len() != n { fail "usage: loom-shop {usage}" }
+}
+
+fn run(a: Args, cmd: String) ! Error {
+    if cmd == "serve" {
+        try serve(a)
+        return
+    }
+    if cmd == "key" {
+        let k = try shop_key(a.data.copy(), true)
+        println(package.key_text(k.public_key()))
+        return
+    }
+    let shop = try open_shop(a.copy())
+    let t = now()
+    if cmd == "author" {
+        try need(a.copy(), 2, "author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]")
+        let handle = a.words[1].copy()
+        if not package.author_ok(handle.copy()) { fail "{handle} isn't a handle: lowercase letters, digits and hyphens" }
+        let had = try shop.store.author(handle.copy())
+        var x = had ?? Author { handle: handle.copy(), name: handle.copy(), picture: String(), github: String(), email: String(), verified: false, banned: false, admin: false, created: t }
+        if a.name.len() > 0 { x.name = a.name.copy() }
+        if a.github.len() > 0 { x.github = a.github.to_lower_root() }
+        if a.email.len() > 0 { x.email = a.email.to_lower_root() }
+        if a.admin { x.admin = true }
+        if a.verified { x.verified = true }
+        try shop.store.put_author(x)
+        try shop.store.log(String("cli"), "author", handle.copy(), String(), t)
+        println("loom-shop: {handle} is an author")
+    } else if cmd == "add-key" {
+        try need(a.copy(), 3, "add-key HANDLE KEY [--label LABEL]")
+        if try shop.store.author(a.words[1].copy()) == none { fail "{a.words[1]} isn't an author: add them with `loom-shop author` first" }
+        let bytes = from_base64(a.words[2].copy()) ?? List<u8>()
+        if bytes.len() != 32 { fail "KEY is an Ed25519 public key in base64" }
+        try shop.store.add_key(a.words[2].copy(), a.words[1].copy(), a.label.copy(), t)
+        try shop.store.log(String("cli"), "add key", a.words[1].copy(), a.label.copy(), t)
+        println("loom-shop: that key publishes as {a.words[1]}")
+    } else if cmd == "queue" {
+        for v in try shop.store.in_state(REVIEW) {
+            var why = List<String>()
+            if let Json.Array(xs) = v.why.copy() {
+                for x in xs { why.push(x.as_str() ?? String()) }
+            }
+            println("{v.name} {v.version}: {why.join("; ")}")
+        }
+    } else if cmd == "approve" {
+        try need(a.copy(), 3, "approve NAME VERSION")
+        try shop.approve(a.words[1].copy(), a.words[2].copy(), String("cli"), t)
+        println("loom-shop: {a.words[1]} {a.words[2]} is live")
+    } else if cmd == "reject" {
+        try need(a.copy(), 3, "reject NAME VERSION --reason WHY")
+        try shop.reject(a.words[1].copy(), a.words[2].copy(), String("cli"), a.reason.copy(), t)
+        println("loom-shop: {a.words[1]} {a.words[2]} is rejected")
+    } else if cmd == "take-down" {
+        try need(a.copy(), 3, "take-down NAME VERSION|* --reason WHY")
+        try shop.take_down(a.words[1].copy(), a.words[2].copy(), String("cli"), a.reason.copy(), t)
+        println("loom-shop: {a.words[1]} {a.words[2]} is taken down")
+    } else {
+        fail "unknown command {cmd}"
+    }
+}
+
+const USAGE: str = "usage: loom-shop serve [--data DIR] [--port N] [--host ADDR] [--api URL] [--site URL]\n       loom-shop key [--data DIR]\n       loom-shop author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]\n       loom-shop add-key HANDLE KEY [--label LABEL]\n       loom-shop queue | approve NAME VERSION | reject NAME VERSION --reason WHY\n       loom-shop take-down NAME VERSION|* --reason WHY"
+
+fn main() {
+    let a = match read_args(env.args()) {
+        ok(a) => a,
+        err(e) => {
+            eprintln("loom-shop: {e}")
+            exit(2)
+        },
+    }
+    let cmd = if a.words.len() > 0 { a.words[0].copy() } else { String() }
+    if cmd == "version" {
+        println("loom-shop {VERSION}")
+        return
+    }
+    if cmd.len() == 0 {
+        eprintln(USAGE)
+        exit(2)
+    }
+    match run(a, cmd) {
+        ok => {},
+        err(e) => {
+            eprintln("loom-shop: {e}")
+            exit(1)
+        },
+    }
+}
+
+@test
+fn a_query_is_read_and_decoded() {
+    assert(query_value(String("q=finance%20cards&sort=new"), "q") == "finance cards")
+    assert(query_value(String("q=a+b"), "q") == "a b" and query_value(String("x=1"), "q") == "")
+    assert(url_decode(String("%E2%9C%93")) == "✓")
+}

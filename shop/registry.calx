@@ -1,0 +1,511 @@
+module shop.registry
+
+// What the shop does with packages (docs/weft-spec.md, "The registry" and
+// "Moderation"): takes an author's upload, checks it, and either refuses it,
+// puts it live with the shop's countersignature, or sends it to Elliot's
+// review queue; approves, rejects and takes down versions; and says what's
+// in it, as the API and the pages give it.
+//
+// A version goes to the queue when it's its author's first package, when it
+// asks for more than the version before it could do, or when a check flags
+// it: an action that comes from a prop, pictures, or a name too close to a
+// verified author's. Otherwise it's live as soon as it's checked.
+
+import std.crypto.{Ed25519Key}
+import std.fs
+import std.image.{Image}
+import std.json.{Json}
+import shared.obj.{Obj, at, str_at}
+import shared.weft.package
+import shared.weft.package.{Package, can_do, caps_json, caps_of, check, compare, countersign, digest, manifest_json, more, satisfies, sign_removed, signed_by, sources, unpack}
+import shop.store.{Author, Pkg, Store, Version, LIVE, REJECTED, REMOVED, REVIEW}
+import shop.store.{open as shop_open}
+
+// The largest a picture may be, each way.
+const PICTURE_SIDE: i64 = 4096
+// The most versions an author may upload in an hour.
+pub const UPLOADS_AN_HOUR: i64 = 20
+
+pub struct Shop {
+    pub store: Store
+    // Where its archives are kept: DIR/archives.
+    pub data: String
+    // What it countersigns with.
+    pub key: Ed25519Key
+    // Its API's address, as https://shop.loom.rip.
+    pub api: String
+}
+
+// What came of an upload: refused with problems, in review with why, or live.
+pub struct Taken {
+    pub state: String
+    pub why: List<String>
+    pub problems: List<String>
+}
+
+fn refused(problems: List<String>) -> Taken {
+    return Taken { state: String("refused"), why: List<String>(), problems: problems.copy() }
+}
+
+fn words(list: List<String>) -> Json {
+    var out = List<Json>()
+    for w in list { out.push(Json.Str(w.copy())) }
+    return Json.Array(out)
+}
+
+fn json_words(j: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(xs) = j {
+        for x in xs {
+            if let s = x.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+// Edits that turn one into the other, up to 2.
+fn distance(a: String, b: String) -> i64 {
+    let x = a.to_bytes()
+    let y = b.to_bytes()
+    if x.len() > y.len() + 2 or y.len() > x.len() + 2 { return 3 }
+    var prev = List<i64>()
+    for j in 0..y.len() + 1 { prev.push(i64.saturate(f64.nearest(j))) }
+    for i in 0..x.len() {
+        var cur = List<i64>()
+        cur.push(i64.saturate(f64.nearest(i + 1)))
+        for j in 0..y.len() {
+            let cost = if x[i] == y[j] { 0i64 } else { 1i64 }
+            var best = prev[j] + cost
+            if prev[j + 1] + 1 < best { best = prev[j + 1] + 1 }
+            if cur[j] + 1 < best { best = cur[j] + 1 }
+            cur.push(best)
+        }
+        prev = cur
+    }
+    return prev[y.len()]
+}
+
+// Whether two names read as the same at a glance: the same without hyphens,
+// or one or two letters apart (one, for a short name).
+pub fn too_close(a: String, b: String) -> bool {
+    if a == b { return false }
+    let x = a.replace("-", "")
+    let y = b.replace("-", "")
+    if x == y { return true }
+    let d = distance(x.copy(), y.copy())
+    let short = x.len() < 6 or y.len() < 6
+    return d <= (if short { 1 } else { 2 })
+}
+
+impl Shop {
+    pub fn archive_path(self, name: String, version: String) -> String {
+        return "{self.data}/archives/{name}/{version}.tar.zst"
+    }
+
+    // Where a version's files are fetched: its pictures.
+    pub fn files_base(self, name: String, version: String) -> String {
+        return "{self.api}/api/packages/{name}/{version}/files"
+    }
+
+    pub fn archive(self, name: String, version: String) -> List<u8> ! Error {
+        return try fs.read(self.archive_path(name, version))
+    }
+
+    pub fn unpacked(self, name: String, version: String) -> Package ! Error {
+        return try unpack(try self.archive(name, version))
+    }
+
+    // The newest live version of `name` in `range`.
+    pub fn resolve(self, name: String, range: String) -> String? ! Error {
+        var best = String()
+        for v in try self.store.versions(name) {
+            if v.state != LIVE or not satisfies(v.version.copy(), range.copy()) { continue }
+            if best.len() == 0 or compare(v.version.copy(), best.copy()) > 0 { best = v.version.copy() }
+        }
+        if best.len() == 0 { return none }
+        return some(best)
+    }
+
+    // The components of the packages `p` requires, and theirs, as a view's
+    // build takes them; and what's missing.
+    pub fn deps(self, p: Package) -> (Json, List<String>) ! Error {
+        var out = Obj.new()
+        var missing = List<String>()
+        var todo = p.manifest.requires.copy()
+        var seen = List<String>()
+        while todo.len() > 0 {
+            let (name, range) = todo.remove(0)
+            if seen.contains(name.copy()) { continue }
+            seen.push(name.copy())
+            let found = try self.resolve(name.copy(), range.copy())
+            let version = found else {
+                missing.push("it requires {name} {range}, which the shop doesn't have")
+                continue
+            }
+            let dep = try self.unpacked(name.copy(), version.copy())
+            if let Json.Object(m) = sources(dep.copy(), self.files_base(name.copy(), version.copy())) {
+                for (k, v) in m { out.m.insert(k.copy(), v.copy()) }
+            }
+            for r in dep.manifest.requires.copy() { todo.push(r.copy()) }
+        }
+        return (out.done(), missing)
+    }
+
+    // Why a version of `author`'s goes to review, beside the checks' flags.
+    fn review_why(self, author: String, p: Package) -> List<String> ! Error {
+        var why = List<String>()
+        if not try self.store.author_trusted(author.copy()) { why.push("{author}'s first package") }
+        if let before = try self.store.last_live(p.manifest.name.copy()) {
+            let had = caps_of(at(before.manifest, "capabilities"))
+            let asks = more(p.manifest.caps.copy(), had)
+            if asks.len() > 0 { why.push("Asks for more than {before.version}: {asks.join("; ")}") }
+        }
+        // A name, or an author's handle, too close to a verified author's.
+        let short = package.short_of(p.manifest.name.copy())
+        for a in try self.store.authors() {
+            if not a.verified or a.handle == author { continue }
+            if too_close(author.copy(), a.handle.copy()) { why.push("{author} is close to the verified {a.handle}") }
+            for q in try self.store.packages_of(a.handle.copy()) {
+                if too_close(short.copy(), package.short_of(q.name.copy())) { why.push("{p.manifest.name} is close to the verified {q.name}") }
+            }
+        }
+        return why
+    }
+
+    // Takes an upload: `archive`, signed with `author_key` (`signature`, the
+    // author's of its name, version and bytes). Refused, it's kept nowhere.
+    pub fn publish(self, archive: List<u8>, author_key: String, signature: String, now: i64) -> Taken ! Error {
+        let author = try self.store.key_author(author_key.copy()) else return refused(["That key isn't linked to a shop account: link this loom on loom.rip first."])
+        let a = try self.store.author(author.copy()) else return refused(["That key's account is gone."])
+        if a.banned { return refused(["{author} can't publish in the shop."]) }
+        let p = match unpack(archive.copy()) {
+            ok(p) => p,
+            err(e) => return refused(["{e}"]),
+        }
+        let name = p.manifest.name.copy()
+        let version = p.manifest.version.copy()
+        if package.author_of(name.copy()) != author { return refused(["You publish as {author}: name it {author}/{package.short_of(name.copy())}."]) }
+        if not signed_by(author_key.copy(), name.copy(), version.copy(), archive.copy(), signature.copy()) { return refused(["The signature isn't this key's, of {name} {version} and these bytes."]) }
+        if let pkg = try self.store.package(name.copy()) {
+            if pkg.removed { return refused(["{name} was taken down, and can't take new versions."]) }
+        }
+        for v in try self.store.versions(name.copy()) {
+            if v.version == version { return refused(["{name} {version} is in the shop already: give it a new version."]) }
+            if v.state != REJECTED and compare(version.copy(), v.version.copy()) < 0 { return refused(["{name} has {v.version} already: a new version is newer than that."]) }
+        }
+        let (deps, missing) = try self.deps(p.copy())
+        let base = self.files_base(name.copy(), version.copy())
+        let report = check(p.copy(), deps, base.copy())
+        var problems = report.problems.copy()
+        for m in missing { problems.push(m.copy()) }
+        for path in p.pictures() {
+            match Image.decode(p.file(path.copy()) ?? List<u8>()) {
+                ok(im) => {
+                    if i64.wrap(im.width()) > PICTURE_SIDE or i64.wrap(im.height()) > PICTURE_SIDE { problems.push("{path} is {im.width()}×{im.height()}: {PICTURE_SIDE} each way at most") }
+                },
+                err(e) => problems.push("{path} isn't a picture loom reads: {e}"),
+            }
+        }
+        if problems.len() > 0 { return refused(problems) }
+        var why = try self.review_why(author.copy(), p.copy())
+        for f in report.flags.copy() { why.push(f.copy()) }
+        let live = why.len() == 0
+        // Kept: its archive, then its row.
+        let path = self.archive_path(name.copy(), version.copy())
+        try fs.make_dir_all("{self.data}/archives/{name}")
+        let part = "{path}.part"
+        try fs.write(part.copy(), archive.copy())
+        try fs.rename(part, path)
+        var examples = List<Json>()
+        for e in p.manifest.examples.copy() {
+            examples.push(Obj.new().s("name", e.name.copy()).s("file", e.file.copy()).s("source", p.text(e.file.copy()) ?? String()).done())
+        }
+        let v = Version { name: name.copy(), version: version.copy(), state: String(if live { LIVE } else { REVIEW }), manifest: manifest_json(p.manifest.copy()), readme: p.text(String("README.md")) ?? String(), sources: sources(p.copy(), base), examples: Json.Array(examples), sha: digest(archive.copy()), size: i64.wrap(archive.len()), author_key: author_key.copy(), author_sig: signature.copy(), shop_sig: if live { countersign(self.key.copy(), name.copy(), version.copy(), archive.copy(), author_key.copy()) } else { String() }, why: words(why.copy()), findings: words(report.flags.copy()), reason: String(), created: now, decided: if live { now } else { 0 } }
+        try self.store.put_version(v)
+        var pkg = try self.store.package(name.copy()) ?? Pkg { name: name.copy(), author: author.copy(), latest: String(), installs: 0, listed: true, removed: false, created: now, updated: now }
+        if live {
+            pkg.latest = try self.store.newest_live(name.copy())
+            pkg.updated = now
+        }
+        try self.store.put_package(pkg)
+        try self.store.log(author.copy(), if live { "publish" } else { "upload" }, "{name} {version}", why.join("; "), now)
+        return Taken { state: String(if live { LIVE } else { REVIEW }), why: why, problems: List<String>() }
+    }
+
+    // A version in review approved: countersigned, and live.
+    pub fn approve(self, name: String, version: String, who: String, now: i64) ! Error {
+        var v = try self.store.version(name.copy(), version.copy()) else { fail "{name} {version} isn't in the shop" }
+        if v.state != REVIEW { fail "{name} {version} is {v.state}, not waiting for review" }
+        let archive = try self.archive(name.copy(), version.copy())
+        v.shop_sig = countersign(self.key.copy(), name.copy(), version.copy(), archive, v.author_key.copy())
+        v.state = String(LIVE)
+        v.decided = now
+        try self.store.put_version(v)
+        try self.refresh(name.copy(), now)
+        try self.store.log(who, "approve", "{name} {version}", String(), now)
+    }
+
+    // A version in review rejected, with a reason its author sees.
+    pub fn reject(self, name: String, version: String, who: String, reason: String, now: i64) ! Error {
+        var v = try self.store.version(name.copy(), version.copy()) else { fail "{name} {version} isn't in the shop" }
+        if v.state != REVIEW { fail "{name} {version} is {v.state}, not waiting for review" }
+        if reason.trim().len() == 0 { fail "say why, for its author" }
+        v.state = String(REJECTED)
+        v.reason = reason.trim().copy()
+        v.decided = now
+        try self.store.put_version(v)
+        try self.store.log(who, "reject", "{name} {version}", reason.trim().copy(), now)
+    }
+
+    // A version, or with "*" a whole package, taken down: turned off
+    // wherever it's installed.
+    pub fn take_down(self, name: String, version: String, who: String, why: String, now: i64) ! Error {
+        var pkg = try self.store.package(name.copy()) else { fail "{name} isn't in the shop" }
+        if version == "*" {
+            pkg.removed = true
+            pkg.listed = false
+        } else {
+            var v = try self.store.version(name.copy(), version.copy()) else { fail "{name} {version} isn't in the shop" }
+            v.state = String(REMOVED)
+            v.decided = now
+            v.reason = why.copy()
+            try self.store.put_version(v)
+        }
+        pkg.updated = now
+        try self.store.put_package(pkg)
+        try self.refresh(name.copy(), now)
+        try self.store.log(who, "take down", "{name} {version}", why, now)
+    }
+
+    // A package listed again, or unlisted: still installable by name, but
+    // not found by search or browsing.
+    pub fn set_listed(self, name: String, listed: bool, who: String, now: i64) ! Error {
+        var pkg = try self.store.package(name.copy()) else { fail "{name} isn't in the shop" }
+        pkg.listed = listed
+        try self.store.put_package(pkg)
+        try self.store.log(who, if listed { "list" } else { "unlist" }, name, String(), now)
+    }
+
+    // An author banned, which unlists everything of theirs and stops their
+    // uploads, or let back.
+    pub fn set_banned(self, handle: String, banned: bool, who: String, why: String, now: i64) ! Error {
+        var a = try self.store.author(handle.copy()) else { fail "{handle} isn't an author here" }
+        a.banned = banned
+        try self.store.put_author(a)
+        try self.store.log(who, if banned { "ban" } else { "unban" }, handle, why, now)
+    }
+
+    pub fn set_verified(self, handle: String, verified: bool, who: String, now: i64) ! Error {
+        var a = try self.store.author(handle.copy()) else { fail "{handle} isn't an author here" }
+        a.verified = verified
+        try self.store.put_author(a)
+        try self.store.log(who, if verified { "verify" } else { "unverify" }, handle, String(), now)
+    }
+
+    fn refresh(self, name: String, now: i64) ! Error {
+        var pkg = try self.store.package(name.copy()) else return
+        pkg.latest = try self.store.newest_live(name)
+        pkg.updated = now
+        try self.store.put_package(pkg)
+    }
+
+    // What's been taken down, signed: {list, at, signature}, `list` the JSON
+    // text of each {name, version}, which instances read daily and at each install.
+    pub fn removed(self, now: i64) -> Json ! Error {
+        let list = "{Json.Array(try self.store.removed())}"
+        return Obj.new().s("list", list.copy()).i("at", now).s("signature", sign_removed(self.key.copy(), list, now)).done()
+    }
+
+    // --- What the API gives ---
+
+    // A package as a search lists it: {name, author, verified, version,
+    // description, categories, capabilities, can_do, installs, updated,
+    // components, preview: {name, source}, sources}.
+    pub fn summary(self, pkg: Pkg) -> Json ! Error {
+        let v = try self.store.version(pkg.name.copy(), pkg.latest.copy()) else return Json.Null
+        let a = try self.store.author(pkg.author.copy())
+        let m = v.manifest.copy()
+        var preview = Json.Null
+        if let Json.Array(xs) = v.examples.copy() {
+            if xs.len() > 0 { preview = Obj.new().s("name", str_at(xs[0].copy(), "name") ?? String()).s("source", str_at(xs[0].copy(), "source") ?? String()).done() }
+        }
+        let caps = caps_of(at(m.copy(), "capabilities"))
+        return Obj.new().s("name", pkg.name.copy()).s("author", pkg.author.copy()).b("verified", a.map(|x| x.verified) ?? false).s("version", pkg.latest.copy()).s("description", str_at(m.copy(), "description") ?? String()).j("categories", at(m.copy(), "categories")).j("capabilities", caps_json(caps.copy())).j("can_do", words(can_do(caps))).i("installs", pkg.installs).i("updated", pkg.updated).j("components", at(m, "components")).j("preview", preview).j("sources", try self.with_deps(v)).done()
+    }
+
+    // A version's components and those of every package it requires, as a
+    // view's build takes them: what its examples are drawn with.
+    fn with_deps(self, v: Version) -> Json ! Error {
+        var out = Obj.new()
+        var todo = List<(String, String)>()
+        if let Json.Object(m) = at(v.manifest.copy(), "requires") {
+            for (k, r) in m { todo.push((k.copy(), r.as_str() ?? String("*"))) }
+        }
+        var seen = List<String>()
+        while todo.len() > 0 {
+            let (name, range) = todo.remove(0)
+            if seen.contains(name.copy()) { continue }
+            seen.push(name.copy())
+            let version = try self.resolve(name.copy(), range) else continue
+            let dep = try self.store.version(name.copy(), version) else continue
+            if let Json.Object(m) = dep.sources.copy() {
+                for (k, x) in m { out.m.insert(k.copy(), x.copy()) }
+            }
+            if let Json.Object(m) = at(dep.manifest, "requires") {
+                for (k, r) in m { todo.push((k.copy(), r.as_str() ?? String("*"))) }
+            }
+        }
+        if let Json.Object(m) = v.sources {
+            for (k, x) in m { out.m.insert(k.copy(), x.copy()) }
+        }
+        return out.done()
+    }
+
+    // A package's page: its summary, its README, every example's source,
+    // its live versions and its author.
+    pub fn detail(self, pkg: Pkg) -> Json ! Error {
+        let summary = try self.summary(pkg.copy())
+        if summary == Json.Null { return Json.Null }
+        let v = try self.store.version(pkg.name.copy(), pkg.latest.copy()) else return Json.Null
+        var versions = List<Json>()
+        for x in try self.store.versions(pkg.name.copy()) {
+            if x.state != LIVE { continue }
+            versions.push(Obj.new().s("version", x.version.copy()).i("created", x.created).j("capabilities", at(x.manifest.copy(), "capabilities")).done())
+        }
+        var examples = List<Json>()
+        if let Json.Array(xs) = v.examples.copy() {
+            for x in xs { examples.push(Obj.new().s("name", str_at(x.copy(), "name") ?? String()).s("source", str_at(x, "source") ?? String()).done()) }
+        }
+        let a = try self.store.author(pkg.author.copy())
+        var author = Obj.new().s("handle", pkg.author.copy())
+        if let x = a {
+            author = author.s("name", x.name.copy()).s("picture", x.picture.copy()).b("verified", x.verified)
+        }
+        var out = summary
+        if let Json.Object(m) = out.copy() {
+            var o = Obj.new()
+            for (k, x) in m { o.m.insert(k.copy(), x.copy()) }
+            o = o.s("readme", v.readme.copy()).s("license", str_at(v.manifest.copy(), "license") ?? String()).j("examples", Json.Array(examples)).j("versions", Json.Array(versions)).j("author_info", author.done())
+            out = o.done()
+        }
+        return out
+    }
+
+    // What an instance installs: {name, version, sha256, size, author_key,
+    // author_sig, shop_sig, archive, manifest}.
+    pub fn install_info(self, v: Version) -> Json {
+        return Obj.new().s("name", v.name.copy()).s("version", v.version.copy()).s("sha256", v.sha.copy()).i("size", v.size).s("author_key", v.author_key.copy()).s("author_sig", v.author_sig.copy()).s("shop_sig", v.shop_sig.copy()).s("archive", "{self.api}/api/packages/{v.name}/{v.version}/archive").j("manifest", v.manifest.copy()).done()
+    }
+
+    // The listed packages that match: words in the name, the description or
+    // a component's name, and a category, most installed or newest first.
+    pub fn search(self, words_: String, category: String, newest: bool, offset: usize, most: usize) -> (List<Json>, bool) ! Error {
+        let ws = words_.to_lower_root().split_whitespace()
+        var found = List<Json>()
+        var skipped: usize = 0
+        var more_after = false
+        for pkg in try self.store.listed(newest) {
+            let v = try self.store.version(pkg.name.copy(), pkg.latest.copy()) else continue
+            let m = v.manifest.copy()
+            if category.len() > 0 and not json_words(at(m.copy(), "categories")).contains(category.copy()) { continue }
+            let hay = "{pkg.name} {str_at(m.copy(), "description") ?? String()} {json_words(at(m, "components")).join(" ")}".to_lower_root()
+            if not ws.all(|w| hay.contains(w.copy())) { continue }
+            if skipped < offset {
+                skipped += 1
+                continue
+            }
+            if found.len() >= most {
+                more_after = true
+                break
+            }
+            found.push(try self.summary(pkg))
+        }
+        return (found, more_after)
+    }
+}
+
+// --- Tests ---
+
+fn scratch() -> Shop {
+    let dir = fs.temp_dir()!
+    return Shop { store: shop_open(String(":memory:"))!, data: dir, key: Ed25519Key.generate(), api: String("https://shop.test") }
+}
+
+const MANIFEST: str = #"
+name = "acme/cards"
+version = "VERSION"
+license = "MIT"
+description = "Cards"
+components = ["Tile"]
+
+[capabilities]
+actions = [ACTIONS]
+
+[[examples]]
+name = "A card"
+file = "examples/card.weft"
+"#
+
+fn upload(s: Shop, author: Ed25519Key, version: str, actions: str, now: i64) -> Taken {
+    let toml = String(MANIFEST).replace("VERSION", version).replace("ACTIONS", actions)
+    let card = if actions.len() > 0 { String(#"<component name="Tile" props="x"><button action="reply" value="{x}">{x}</button></component>"#) } else { String(#"<component name="Tile" props="x"><text>{x}</text></component>"#) }
+    let example = if actions.len() > 0 { String(#"<view actions="reply"><Tile x="hi" /></view>"#) } else { String(#"<view><Tile x="hi" /></view>"#) }
+    let p = match package.from_files([(String("weft.toml"), toml.to_bytes()), (String("components/Tile.weft"), card.to_bytes()), (String("examples/card.weft"), example.to_bytes())]) {
+        ok(p) => p,
+        err(e) => panic("{e}"),
+    }
+    let a = package.pack(p)
+    let sig = package.sign(author, String("acme/cards"), String(version), a.copy())
+    return s.publish(a, package.key_text(author.public_key()), sig, now)!
+}
+
+@test
+fn a_first_package_waits_and_later_ones_go_live() {
+    let s = scratch()
+    let author = Ed25519Key.generate()
+    s.store.put_author(Author { handle: String("acme"), name: String("Acme"), picture: String(), github: String(), email: String(), verified: false, banned: false, admin: false, created: 1 })!
+    s.store.add_key(package.key_text(author.public_key()), String("acme"), String("Laptop"), 1)!
+    let first = upload(s, author.copy(), "1.0.0", "", 2)
+    assert(first.state == "review" and first.why[0].contains("first package"), "{first.why}")
+    assert(s.store.listed(false)!.len() == 0)
+    s.approve(String("acme/cards"), String("1.0.0"), String("elliot"), 3)!
+    assert(s.store.listed(false)!.len() == 1)
+    // Signed by the shop once it's live.
+    let v = s.store.version(String("acme/cards"), String("1.0.0"))!!
+    let keys = package.shop_keys(package.key_text(s.key.public_key()))
+    assert(package.trusted(keys, String("acme/cards"), String("1.0.0"), s.archive(String("acme/cards"), String("1.0.0"))!, v.author_key.copy(), v.author_sig.copy(), v.shop_sig.copy()))
+    let second = upload(s, author.copy(), "1.1.0", "", 4)
+    assert(second.state == "live", "{second.why}")
+    // More capabilities go to review again.
+    let third = upload(s, author.copy(), "1.2.0", "\"reply\"", 5)
+    assert(third.state == "review" and third.why[0].contains("Asks for more"), "{third.why}")
+    // An old version, or one already there, is refused.
+    assert(upload(s, author.copy(), "1.0.5", "", 6).state == "refused")
+    assert(upload(s, author.copy(), "1.1.0", "", 6).state == "refused")
+    // Search finds it; a takedown is in the signed list.
+    let (found, _) = s.search(String("card"), String(), false, 0, 20)!
+    assert(found.len() == 1 and str_at(found[0].copy(), "version") == some(String("1.1.0")))
+    s.take_down(String("acme/cards"), String("1.1.0"), String("elliot"), String("spam"), 7)!
+    let removed = s.removed(8)!
+    assert((str_at(removed.copy(), "list") ?? String()).contains("1.1.0"))
+    assert(package.removed_signed(package.shop_keys(package.key_text(s.key.public_key())), str_at(removed.copy(), "list") ?? String(), 8, str_at(removed, "signature") ?? String()))
+    assert(s.store.audit(20)!.len() >= 5)
+    fs.remove_dir_all(s.data.copy())!
+}
+
+@test
+fn a_key_that_isnt_linked_or_a_wrong_name_is_refused() {
+    let s = scratch()
+    let author = Ed25519Key.generate()
+    assert(upload(s, author.copy(), "1.0.0", "", 1).problems[0].contains("isn't linked"))
+    s.store.put_author(Author { handle: String("other"), name: String(), picture: String(), github: String(), email: String(), verified: false, banned: false, admin: false, created: 1 })!
+    s.store.add_key(package.key_text(author.public_key()), String("other"), String(), 1)!
+    assert(upload(s, author, "1.0.0", "", 2).problems[0].contains("You publish as other"))
+    fs.remove_dir_all(s.data.copy())!
+}
+
+@test
+fn names_too_close_read_as_the_same() {
+    assert(too_close(String("acme"), String("acne")) and too_close(String("finance-cards"), String("financecards")) and too_close(String("finance-cards"), String("finance-card")))
+    assert(not too_close(String("acme"), String("acme")) and not too_close(String("weather"), String("budget")))
+}

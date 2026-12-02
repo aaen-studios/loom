@@ -1,0 +1,456 @@
+module shop.store
+
+// What the shop keeps (docs/weft-spec.md, "The registry"): its authors and
+// their keys, its packages and every version of each, people's reports, and
+// an audit log of every decision, in SQLite, `DIR/shop.db`. Each version's
+// archive is a file beside it, `DIR/archives/AUTHOR/NAME/VERSION.tar.zst`.
+import std.json.{Json}
+import std.json
+import std.sqlite.{Database, SqliteError, Value}
+import shared.obj.{Obj}
+import shared.weft.package.{compare}
+
+pub const SCHEMA: str = #"
+CREATE TABLE IF NOT EXISTS authors (
+  handle TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  picture TEXT NOT NULL DEFAULT '',
+  github TEXT UNIQUE,
+  email TEXT UNIQUE,
+  verified INTEGER NOT NULL DEFAULT 0,
+  banned INTEGER NOT NULL DEFAULT 0,
+  admin INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS keys (
+  key TEXT PRIMARY KEY,
+  author TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS packages (
+  name TEXT PRIMARY KEY,
+  author TEXT NOT NULL,
+  latest TEXT NOT NULL DEFAULT '',
+  installs INTEGER NOT NULL DEFAULT 0,
+  listed INTEGER NOT NULL DEFAULT 1,
+  removed INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS versions (
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  state TEXT NOT NULL,
+  manifest TEXT NOT NULL,
+  readme TEXT NOT NULL DEFAULT '',
+  sources TEXT NOT NULL DEFAULT '{}',
+  examples TEXT NOT NULL DEFAULT '[]',
+  sha TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  author_key TEXT NOT NULL,
+  author_sig TEXT NOT NULL,
+  shop_sig TEXT NOT NULL DEFAULT '',
+  why TEXT NOT NULL DEFAULT '[]',
+  findings TEXT NOT NULL DEFAULT '[]',
+  reason TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  decided INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (name, version)
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL,
+  by TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  closed INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  who TEXT NOT NULL,
+  what TEXT NOT NULL,
+  target TEXT NOT NULL,
+  why TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  author TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS links (
+  code TEXT PRIMARY KEY,
+  key TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  author TEXT NOT NULL DEFAULT '',
+  answer TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS logins (
+  token TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS versions_state ON versions (state);
+CREATE INDEX IF NOT EXISTS packages_author ON packages (author);
+"#
+
+// A version's state: waiting for review, live, rejected, or taken down.
+pub const REVIEW: str = "review"
+pub const LIVE: str = "live"
+pub const REJECTED: str = "rejected"
+pub const REMOVED: str = "removed"
+
+pub struct Store {
+    pub db: Database
+}
+
+fn text(v: Value) -> String {
+    return v.as_text() ?? String()
+}
+
+fn int(v: Value) -> i64 {
+    return v.as_int() ?? 0
+}
+
+fn parsed(raw: String) -> Json {
+    return match json.parse(raw) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+fn t(s: String) -> Value {
+    return Value.Text(s.copy())
+}
+
+pub struct Author {
+    pub handle: String
+    pub name: String
+    pub picture: String
+    pub github: String
+    pub email: String
+    pub verified: bool
+    pub banned: bool
+    pub admin: bool
+    pub created: i64
+}
+
+pub struct Version {
+    pub name: String
+    pub version: String
+    pub state: String
+    pub manifest: Json
+    pub readme: String
+    pub sources: Json
+    pub examples: Json
+    pub sha: String
+    pub size: i64
+    pub author_key: String
+    pub author_sig: String
+    pub shop_sig: String
+    pub why: Json
+    pub findings: Json
+    pub reason: String
+    pub created: i64
+    pub decided: i64
+}
+
+pub struct Pkg {
+    pub name: String
+    pub author: String
+    pub latest: String
+    pub installs: i64
+    pub listed: bool
+    pub removed: bool
+    pub created: i64
+    pub updated: i64
+}
+
+const AUTHOR_COLS: str = "handle, name, picture, coalesce(github, ''), coalesce(email, ''), verified, banned, admin, created"
+const VERSION_COLS: str = "name, version, state, manifest, readme, sources, examples, sha, size, author_key, author_sig, shop_sig, why, findings, reason, created, decided"
+const PKG_COLS: str = "name, author, latest, installs, listed, removed, created, updated"
+
+fn author_of(r: List<Value>) -> Author {
+    return Author { handle: text(r[0].copy()), name: text(r[1].copy()), picture: text(r[2].copy()), github: text(r[3].copy()), email: text(r[4].copy()), verified: int(r[5].copy()) != 0, banned: int(r[6].copy()) != 0, admin: int(r[7].copy()) != 0, created: int(r[8].copy()) }
+}
+
+fn version_of(r: List<Value>) -> Version {
+    return Version { name: text(r[0].copy()), version: text(r[1].copy()), state: text(r[2].copy()), manifest: parsed(text(r[3].copy())), readme: text(r[4].copy()), sources: parsed(text(r[5].copy())), examples: parsed(text(r[6].copy())), sha: text(r[7].copy()), size: int(r[8].copy()), author_key: text(r[9].copy()), author_sig: text(r[10].copy()), shop_sig: text(r[11].copy()), why: parsed(text(r[12].copy())), findings: parsed(text(r[13].copy())), reason: text(r[14].copy()), created: int(r[15].copy()), decided: int(r[16].copy()) }
+}
+
+fn pkg_of(r: List<Value>) -> Pkg {
+    return Pkg { name: text(r[0].copy()), author: text(r[1].copy()), latest: text(r[2].copy()), installs: int(r[3].copy()), listed: int(r[4].copy()) != 0, removed: int(r[5].copy()) != 0, created: int(r[6].copy()), updated: int(r[7].copy()) }
+}
+
+pub fn open(path: String) -> Store ! SqliteError {
+    let db = try Database.open(path)
+    _ = try db.execute(String("PRAGMA journal_mode=WAL"))
+    try db.execute_script(String(SCHEMA))
+    return Store { db: db }
+}
+
+impl Store {
+    // --- Authors ---
+
+    pub fn author(self, handle: String) -> Author? ! SqliteError {
+        let r = try self.db.query_one("SELECT {AUTHOR_COLS} FROM authors WHERE handle = ?", [t(handle)]) else return none
+        return some(author_of(r))
+    }
+
+    pub fn author_by(self, column: str, value: String) -> Author? ! SqliteError {
+        let r = try self.db.query_one("SELECT {AUTHOR_COLS} FROM authors WHERE {column} = ?", [t(value)]) else return none
+        return some(author_of(r))
+    }
+
+    pub fn authors(self) -> List<Author> ! SqliteError {
+        var out = List<Author>()
+        for r in try self.db.query("SELECT {AUTHOR_COLS} FROM authors ORDER BY created DESC") { out.push(author_of(r)) }
+        return out
+    }
+
+    // Makes an author, or changes the one with that handle.
+    pub fn put_author(self, a: Author) ! SqliteError {
+        let github = if a.github.len() > 0 { t(a.github.copy()) } else { Value.Null }
+        let email = if a.email.len() > 0 { t(a.email.copy()) } else { Value.Null }
+        _ = try self.db.execute(String("INSERT INTO authors (handle, name, picture, github, email, verified, banned, admin, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(handle) DO UPDATE SET name = excluded.name, picture = excluded.picture, github = excluded.github, email = excluded.email, verified = excluded.verified, banned = excluded.banned, admin = excluded.admin"), [t(a.handle.copy()), t(a.name.copy()), t(a.picture.copy()), github, email, Value.Int(if a.verified { 1 } else { 0 }), Value.Int(if a.banned { 1 } else { 0 }), Value.Int(if a.admin { 1 } else { 0 }), Value.Int(a.created)])
+    }
+
+    // --- Keys ---
+
+    pub fn add_key(self, key: String, author: String, label: String, at: i64) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO keys (key, author, label, created) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET author = excluded.author, label = excluded.label, revoked = 0"), [t(key), t(author), t(label), Value.Int(at)])
+    }
+
+    // The author a key publishes as, while it isn't revoked.
+    pub fn key_author(self, key: String) -> String? ! SqliteError {
+        let r = try self.db.query_one(String("SELECT author FROM keys WHERE key = ? AND revoked = 0"), [t(key)]) else return none
+        return some(text(r[0].copy()))
+    }
+
+    pub fn revoke_key(self, key: String) -> bool ! SqliteError {
+        return (try self.db.execute(String("UPDATE keys SET revoked = 1 WHERE key = ? AND revoked = 0"), [t(key)])) > 0
+    }
+
+    // An author's keys that publish: each {key, label, created}.
+    pub fn keys_of(self, author: String) -> List<Json> ! SqliteError {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT key, label, created FROM keys WHERE author = ? AND revoked = 0 ORDER BY created"), [t(author)]) {
+            out.push(Obj.new().s("key", text(r[0].copy())).s("label", text(r[1].copy())).i("created", int(r[2].copy())).done())
+        }
+        return out
+    }
+
+    // --- Packages and versions ---
+
+    pub fn package(self, name: String) -> Pkg? ! SqliteError {
+        let r = try self.db.query_one("SELECT {PKG_COLS} FROM packages WHERE name = ?", [t(name)]) else return none
+        return some(pkg_of(r))
+    }
+
+    pub fn put_package(self, p: Pkg) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO packages (name, author, latest, installs, listed, removed, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET latest = excluded.latest, installs = excluded.installs, listed = excluded.listed, removed = excluded.removed, updated = excluded.updated"), [t(p.name.copy()), t(p.author.copy()), t(p.latest.copy()), Value.Int(p.installs), Value.Int(if p.listed { 1 } else { 0 }), Value.Int(if p.removed { 1 } else { 0 }), Value.Int(p.created), Value.Int(p.updated)])
+    }
+
+    pub fn packages_of(self, author: String) -> List<Pkg> ! SqliteError {
+        var out = List<Pkg>()
+        for r in try self.db.query("SELECT {PKG_COLS} FROM packages WHERE author = ? ORDER BY updated DESC", [t(author)]) { out.push(pkg_of(r)) }
+        return out
+    }
+
+    pub fn all_packages(self) -> List<Pkg> ! SqliteError {
+        var out = List<Pkg>()
+        for r in try self.db.query("SELECT {PKG_COLS} FROM packages ORDER BY updated DESC") { out.push(pkg_of(r)) }
+        return out
+    }
+
+    // The listed packages with a live version, most installed or newest first.
+    pub fn listed(self, newest: bool) -> List<Pkg> ! SqliteError {
+        let order = if newest { "updated DESC" } else { "installs DESC, updated DESC" }
+        var out = List<Pkg>()
+        for r in try self.db.query("SELECT {PKG_COLS} FROM packages WHERE listed = 1 AND removed = 0 AND latest != '' AND author NOT IN (SELECT handle FROM authors WHERE banned = 1) ORDER BY {order}") { out.push(pkg_of(r)) }
+        return out
+    }
+
+    pub fn add_install(self, name: String) ! SqliteError {
+        _ = try self.db.execute(String("UPDATE packages SET installs = installs + 1 WHERE name = ?"), [t(name)])
+    }
+
+    pub fn version(self, name: String, version: String) -> Version? ! SqliteError {
+        let r = try self.db.query_one("SELECT {VERSION_COLS} FROM versions WHERE name = ? AND version = ?", [t(name), t(version)]) else return none
+        return some(version_of(r))
+    }
+
+    // A package's versions, newest first by when they came.
+    pub fn versions(self, name: String) -> List<Version> ! SqliteError {
+        var out = List<Version>()
+        for r in try self.db.query("SELECT {VERSION_COLS} FROM versions WHERE name = ? ORDER BY created DESC", [t(name)]) { out.push(version_of(r)) }
+        return out
+    }
+
+    pub fn in_state(self, state: str) -> List<Version> ! SqliteError {
+        var out = List<Version>()
+        for r in try self.db.query("SELECT {VERSION_COLS} FROM versions WHERE state = ? ORDER BY created", [Value.Text(String(state))]) { out.push(version_of(r)) }
+        return out
+    }
+
+    pub fn put_version(self, v: Version) ! SqliteError {
+        _ = try self.db.execute("INSERT INTO versions ({VERSION_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name, version) DO UPDATE SET state = excluded.state, shop_sig = excluded.shop_sig, reason = excluded.reason, decided = excluded.decided, findings = excluded.findings, why = excluded.why", [t(v.name.copy()), t(v.version.copy()), t(v.state.copy()), t("{v.manifest}"), t(v.readme.copy()), t("{v.sources}"), t("{v.examples}"), t(v.sha.copy()), Value.Int(v.size), t(v.author_key.copy()), t(v.author_sig.copy()), t(v.shop_sig.copy()), t("{v.why}"), t("{v.findings}"), t(v.reason.copy()), Value.Int(v.created), Value.Int(v.decided)])
+    }
+
+    // Whether the author has had a package approved, or gone live, before.
+    pub fn author_trusted(self, author: String) -> bool ! SqliteError {
+        let r = try self.db.query_one(String("SELECT count(*) FROM versions v JOIN packages p ON p.name = v.name WHERE p.author = ? AND v.state IN ('live', 'removed') AND v.decided > 0"), [t(author)]) else return false
+        return int(r[0].copy()) > 0
+    }
+
+    // The newest version that went live before, for a new one to be
+    // compared with.
+    pub fn last_live(self, name: String) -> Version? ! SqliteError {
+        var best: Version? = none
+        for v in try self.versions(name) {
+            if v.state != LIVE and v.state != REMOVED { continue }
+            if let b = best.copy() {
+                if compare(v.version.copy(), b.version.copy()) > 0 { best = some(v.copy()) }
+            } else {
+                best = some(v.copy())
+            }
+        }
+        return best
+    }
+
+    // The newest live version, which the package's page shows.
+    pub fn newest_live(self, name: String) -> String ! SqliteError {
+        var best = String()
+        for v in try self.versions(name) {
+            if v.state != LIVE { continue }
+            if best.len() == 0 or compare(v.version.copy(), best.copy()) > 0 { best = v.version.copy() }
+        }
+        return best
+    }
+
+    // Every version taken down, and every version of a package taken down
+    // whole, as {name, version}: what instances turn off.
+    pub fn removed(self) -> List<Json> ! SqliteError {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT name, version FROM versions WHERE state = 'removed' ORDER BY name, version")) {
+            out.push(Obj.new().s("name", text(r[0].copy())).s("version", text(r[1].copy())).done())
+        }
+        for r in try self.db.query(String("SELECT name FROM packages WHERE removed = 1 ORDER BY name")) {
+            out.push(Obj.new().s("name", text(r[0].copy())).s("version", String("*")).done())
+        }
+        return out
+    }
+
+    // --- Reports and the log ---
+
+    pub fn report(self, name: String, version: String, reason: String, by: String, at: i64) -> i64 ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO reports (name, version, reason, by, created) VALUES (?, ?, ?, ?, ?)"), [t(name), t(version), t(reason), t(by), Value.Int(at)])
+        return self.db.last_insert_id()
+    }
+
+    // Reports, open ones first: each {id, name, version, reason, by, created, closed, outcome}.
+    pub fn reports(self, open_only: bool) -> List<Json> ! SqliteError {
+        let filter = if open_only { "WHERE closed = 0" } else { "" }
+        var out = List<Json>()
+        for r in try self.db.query("SELECT id, name, version, reason, by, created, closed, outcome FROM reports {filter} ORDER BY closed != 0, created DESC LIMIT 500") {
+            out.push(Obj.new().i("id", int(r[0].copy())).s("name", text(r[1].copy())).s("version", text(r[2].copy())).s("reason", text(r[3].copy())).s("by", text(r[4].copy())).i("created", int(r[5].copy())).i("closed", int(r[6].copy())).s("outcome", text(r[7].copy())).done())
+        }
+        return out
+    }
+
+    pub fn close_report(self, id: i64, outcome: String, at: i64) -> bool ! SqliteError {
+        return (try self.db.execute(String("UPDATE reports SET closed = ?, outcome = ? WHERE id = ? AND closed = 0"), [Value.Int(at), t(outcome), Value.Int(id)])) > 0
+    }
+
+    pub fn log(self, who: String, what: str, target: String, why: String, at: i64) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO audit (at, who, what, target, why) VALUES (?, ?, ?, ?, ?)"), [Value.Int(at), t(who), Value.Text(String(what)), t(target), t(why)])
+    }
+
+    // The audit log, newest first: each {at, who, what, target, why}.
+    pub fn audit(self, most: i64) -> List<Json> ! SqliteError {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT at, who, what, target, why FROM audit ORDER BY id DESC LIMIT ?"), [Value.Int(most)]) {
+            out.push(Obj.new().i("at", int(r[0].copy())).s("who", text(r[1].copy())).s("what", text(r[2].copy())).s("target", text(r[3].copy())).s("why", text(r[4].copy())).done())
+        }
+        return out
+    }
+
+    // --- Sessions, sign-in links and instance links ---
+
+    pub fn put_session(self, token: String, author: String, at: i64, expires: i64) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO sessions (token, author, created, expires) VALUES (?, ?, ?, ?)"), [t(token), t(author), Value.Int(at), Value.Int(expires)])
+    }
+
+    pub fn session(self, token: String, now: i64) -> String? ! SqliteError {
+        let r = try self.db.query_one(String("SELECT author FROM sessions WHERE token = ? AND expires > ?"), [t(token), Value.Int(now)]) else return none
+        return some(text(r[0].copy()))
+    }
+
+    pub fn end_session(self, token: String) ! SqliteError {
+        _ = try self.db.execute(String("DELETE FROM sessions WHERE token = ?"), [t(token)])
+    }
+
+    pub fn put_login(self, token: String, email: String, at: i64) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO logins (token, email, created) VALUES (?, ?, ?)"), [t(token), t(email), Value.Int(at)])
+    }
+
+    // The email a sign-in link was sent to, once, within `within` ms of `now`.
+    pub fn use_login(self, token: String, now: i64, within: i64) -> String? ! SqliteError {
+        let r = try self.db.query_one(String("SELECT email FROM logins WHERE token = ? AND used = 0 AND created > ?"), [t(token.copy()), Value.Int(now - within)]) else return none
+        _ = try self.db.execute(String("UPDATE logins SET used = ? WHERE token = ?"), [Value.Int(now), t(token)])
+        return some(text(r[0].copy()))
+    }
+
+    pub fn put_link(self, code: String, key: String, label: String, at: i64) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO links (code, key, label, created) VALUES (?, ?, ?, ?)"), [t(code), t(key), t(label), Value.Int(at)])
+    }
+
+    // A link code: {code, key, label, created, author, answer}.
+    pub fn link(self, code: String) -> Json? ! SqliteError {
+        let r = try self.db.query_one(String("SELECT code, key, label, created, author, answer FROM links WHERE code = ?"), [t(code)]) else return none
+        return some(Obj.new().s("code", text(r[0].copy())).s("key", text(r[1].copy())).s("label", text(r[2].copy())).i("created", int(r[3].copy())).s("author", text(r[4].copy())).s("answer", text(r[5].copy())).done())
+    }
+
+    pub fn answer_link(self, code: String, author: String, answer: str) ! SqliteError {
+        _ = try self.db.execute(String("UPDATE links SET author = ?, answer = ? WHERE code = ? AND answer = ''"), [t(author), Value.Text(String(answer)), t(code)])
+    }
+
+    // Takes away what has run out: sessions, sign-in links and link codes.
+    pub fn prune(self, now: i64) ! SqliteError {
+        _ = try self.db.execute(String("DELETE FROM sessions WHERE expires < ?"), [Value.Int(now)])
+        _ = try self.db.execute(String("DELETE FROM logins WHERE created < ?"), [Value.Int(now - 86400000)])
+        _ = try self.db.execute(String("DELETE FROM links WHERE created < ?"), [Value.Int(now - 86400000)])
+    }
+}
+
+@test
+fn it_keeps_authors_packages_and_versions() {
+    let s = open(String(":memory:"))!
+    s.put_author(Author { handle: String("acme"), name: String("Acme"), picture: String(), github: String("acme"), email: String(), verified: false, banned: false, admin: false, created: 1 })!
+    assert(s.author(String("acme"))!.map(|a| a.name.copy()) == some(String("Acme")))
+    assert(s.author_by("github", String("acme"))! != none)
+    s.add_key(String("K1"), String("acme"), String("Laptop"), 2)!
+    assert(s.key_author(String("K1"))! == some(String("acme")))
+    assert(s.revoke_key(String("K1"))! and s.key_author(String("K1"))! == none)
+    s.put_package(Pkg { name: String("acme/cards"), author: String("acme"), latest: String(), installs: 0, listed: true, removed: false, created: 3, updated: 3 })!
+    let v = Version { name: String("acme/cards"), version: String("1.0.0"), state: String(REVIEW), manifest: Json.Null, readme: String(), sources: Json.Null, examples: Json.Null, sha: String("ab"), size: 10, author_key: String("K1"), author_sig: String("s"), shop_sig: String(), why: Json.Null, findings: Json.Null, reason: String(), created: 4, decided: 0 }
+    s.put_version(v.copy())!
+    assert(not s.author_trusted(String("acme"))!)
+    var live = v.copy()
+    live.state = String(LIVE)
+    live.decided = 5
+    s.put_version(live)!
+    assert(s.author_trusted(String("acme"))! and s.newest_live(String("acme/cards"))! == "1.0.0")
+    assert(s.listed(false)!.len() == 0)
+    s.log(String("elliot"), "approve", String("acme/cards 1.0.0"), String(), 6)!
+    assert(s.audit(10)!.len() == 1)
+    let id = s.report(String("acme/cards"), String("1.0.0"), String("spam"), String(), 7)!
+    assert(s.reports(true)!.len() == 1 and s.close_report(id, String("kept"), 8)! and s.reports(true)!.len() == 0)
+}

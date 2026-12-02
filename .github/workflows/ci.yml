@@ -53,6 +53,7 @@ jobs:
               - 'server/**'
               - 'core/**'
               - 'push/**'
+              - 'shop/**'
               - 'tests/**'
               - 'scripts/**'
               - 'design/**'
