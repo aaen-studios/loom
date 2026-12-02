@@ -1400,7 +1400,11 @@ impl Draw {
         else {
             return div().into_any_element();
         };
-        // Locked, as an answered view has it: what was sent, as words.
+        // Locked, as an answered view has it: what was sent, as words, or a range's
+        // slider where it was left.
+        if n.disabled && kind == "range" {
+            return self.range_node(n, l, value, *range, cx);
+        }
         if n.disabled {
             let p = self.t.p;
             let empty = value.trim().is_empty();
@@ -1771,7 +1775,8 @@ impl Draw {
 
     /// A range: the app's own slider, as settings has it, a track with a knob. A press
     /// on it, and a drag from there anywhere in the window, sets it at its steps, and
-    /// its logic hears it as it hears typing.
+    /// its logic hears it as it hears typing. Locked, it shows where it was sent, and
+    /// takes no press.
     #[inline(never)]
     fn range_node(
         &self,
@@ -1784,10 +1789,15 @@ impl Draw {
         let p = self.t.p;
         let s = self.scale;
         let knob = 14.0 * s;
-        self.hears(n, "range", cx);
-        let sliding = self.ui.read(cx).sliding.as_deref() == Some(n.id.as_str());
-        self.follow(&n.id, value, sliding, cx);
-        let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
+        let locked = n.disabled;
+        let sliding = !locked && self.ui.read(cx).sliding.as_deref() == Some(n.id.as_str());
+        let now = if locked {
+            Value::String(value.to_string())
+        } else {
+            self.hears(n, "range", cx);
+            self.follow(&n.id, value, sliding, cx);
+            self.value_of(&n.id, Value::String(value.to_string()), cx)
+        };
         let at = logic::range_place(now.as_str().unwrap_or_default(), range);
         let rail = self
             .ui
@@ -1841,7 +1851,7 @@ impl Draw {
             .when(l.base.w.is_none() && l.base.grow.is_none(), |d| d.w_full())
             .relative()
             .h(px(18.0 * s))
-            .cursor_pointer()
+            .when(!locked, |d| d.cursor_pointer())
             .child(follower)
             // The track and its fill run between the knob's middles at either end.
             .child(
@@ -1852,7 +1862,11 @@ impl Draw {
                     .left(px(knob / 2.0))
                     .right(px(knob / 2.0))
                     .child(bar(div()).left_0().right_0().bg(p.line_strong))
-                    .child(bar(div()).left_0().w(relative(at)).bg(p.ink)),
+                    .child(bar(div()).left_0().w(relative(at)).bg(if locked {
+                        p.ink_3
+                    } else {
+                        p.ink
+                    })),
             )
             .child(
                 div()
@@ -1874,10 +1888,12 @@ impl Draw {
                             .shadow_sm(),
                     ),
             )
-            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                ui.update(cx, |u, _| u.sliding = Some(id.clone()));
-                Draw::slide(&ui, &id, e.position.x, &rail, range, knob, cx);
+            .when(!locked, |d| {
+                d.on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    ui.update(cx, |u, _| u.sliding = Some(id.clone()));
+                    Draw::slide(&ui, &id, e.position.x, &rail, range, knob, cx);
+                })
             });
         self.done(d, n, l)
     }
