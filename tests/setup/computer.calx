@@ -355,7 +355,9 @@ pub fn crash_signs(said: String) -> List<String> {
         } else if l.starts_with("window: ") {
             if l.to_lower_root().contains("crash") { out.push(l) }
         } else if l.starts_with("log: ") {
-            if l.contains("Sandbox: ") and (l.contains("EPERM") or l.contains("chroot") or l.contains("not permitted")) {
+            // Firefox's own look at whether it can make a user namespace, as on
+            // Docker, which won't let it, isn't a crash: it does without.
+            if l.contains("Sandbox: ") and (l.contains("EPERM") or l.contains("chroot") or l.contains("not permitted")) and not l.contains("CanCreateUserNamespace") {
                 out.push(l)
             } else if let said_at = l.find("exited on signal ") {
                 let rest = l[said_at + 17..].copy()
@@ -372,7 +374,7 @@ pub fn crash_signs(said: String) -> List<String> {
 fn a_crashed_firefox_is_told_from_a_quiet_one() {
     let crashed = String("log: Sandbox: chroot: EPERM\nlog: [Parent 77, IPC I/O Parent] WARNING: process 912 exited on signal 11: file ipc/chromium/src/base/process_util_posix.cc:265\ndump: /home/agent/.config/mozilla/firefox/Crash Reports/pending/0b.dmp\nwindow: Gah. Your tab just crashed. — Mozilla Firefox\nfirefox: running")
     assert(crash_signs(crashed).len() == 4)
-    let quiet = String("log: [Parent 77, IPC I/O Parent] WARNING: process 913 exited on signal 9: file x.cc:1\nlog: Sandbox: Unexpected EOF\nwindow: Heavy page 5 — Mozilla Firefox\nfirefox: running")
+    let quiet = String("log: [Parent 77, IPC I/O Parent] WARNING: process 913 exited on signal 9: file x.cc:1\nlog: Sandbox: Unexpected EOF\nlog: [373] Sandbox: CanCreateUserNamespace() clone() failure: EPERM\nwindow: Heavy page 5 — Mozilla Firefox\nfirefox: running")
     assert(crash_signs(quiet).len() == 0)
 }
 
