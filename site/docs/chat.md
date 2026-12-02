@@ -104,6 +104,8 @@ When an agent makes you something you want to keep, such as a drum machine or a 
 
 An app is the same wherever it's open. Click its chip to open it beside the chat, or press Ctrl+K (⌘K on a Mac) and type its name: your apps are under **Apps**. The chat stays as it was beside it, and the app stays open while you go to another chat. Its head has the agent that made it, then a small window, which puts it at the chat's corner, full screen, and close. What you do in it shows in the chat it came from, and on your other devices, at once.
 
+On the iPhone, tap the chip, or pull down the agents list to search and type its name: your apps come first. It opens in a sheet as tall as the app, over the chat or the list. Its menu makes it full height.
+
 Any of your agents can open one in its reply too ("open Biscuit's drum machine"), and an agent can rename one or remove it; it asks you first before it removes one, and the chats it was open in keep it as it was. You keep up to 200 apps.
 
 On the iPhone, search on the agents list finds your apps first, and a tap opens one in a sheet over the chat or the list. A tap on its chip opens the same sheet.
