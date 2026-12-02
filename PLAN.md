@@ -314,6 +314,19 @@ Each is a card under LOO-517, merged to main behind the `weft` flag until the de
 | W8 | Teaching: templates, saved components, the guide, `weft_guide` and the gallery, the eval suite, Weft first in the defaults, the flag on | The eval suite passes and agents use views by themselves |
 | W9 | The component shop: packages, the registry and its admin area on loom.rip, the Shop tab, the agents' tools | A component is published from the app, reviewed, installed by an agent and drawn |
 
+### Weft for real apps (0.6.2)
+
+Weft grows from cards into real mini-apps: what loom's launch video shows, an agent can make with `show_view`, on the desktop and the iPhone, and the video's scenes are the tests ([docs/weft-apps.md](docs/weft-apps.md), the plan until each part moves into the spec). Decided on 2 December 2026:
+
+- **Smooth things run in the apps as data; logic stays on the instance.** Transitions on every change, springs, keyframes in drawings, stroke draw-in, path morphing, 3D, particles and a sequencer's clock are played by the apps at the display's rate, as keyframes already are. A script can tick with `requestAnimationFrame` for simulations; its drawings go out as `view.frame` deltas that aren't kept, 60 a second to the desktop's own instance and 30 to others.
+- **Sound**: named sounds (loom's drums, a person's files, a small synth) and a sequencer the apps play against their audio clock, so a playhead (`current:`) and its sound land together. Only after the person's press in the view, never off screen or in the background, with a setting to turn it off and a speaker on a view to mute it. The iPhone's silent switch silences it.
+- **Input**: pointer, hover, wheel and key handlers with coordinates, multi-touch, a colour picker.
+- **Drawing**: 20,000 ops with batches, blur, glow, blend modes, every gradient, pixel grids and particles that may spill out of their card. The desktop draws effects on the CPU (tiny-skia), and its vendored GPUI learns to transform everything a box paints, for 3D.
+- **Data from outside** comes through the instance only: the weather by place, and an https address the person said yes to.
+- **Shared state**: `keep` keeps a view's fields without a script; agents read a view (`read_view`), change its state (`patch`), and play in one (`agents`, `view_call`).
+- **A view's own theme**, **saved apps** (`save_view`, one state wherever an app is open, opened from anywhere and by other agents) and **export** to the person's files and the clipboard.
+- **Weft 2** is a view with a new kind of node; older apps draw its picture.
+
 ## Plugins
 
 Agents and people can extend loom itself:
