@@ -672,7 +672,9 @@ impl Serving {
             let newest = query_value(req.query.copy(), "sort") == "new"
             let offset = usize.parse(query_value(req.query.copy(), "offset")) ?? 0
             let (found, more) = try self.shop.search(q, category, newest, offset, PAGE)
-            var o = Obj.new().j("packages", Json.Array(found))
+            var cats = List<Json>()
+            for c in package.CATEGORIES.split(" ") { cats.push(Json.Str(c.copy())) }
+            var o = Obj.new().j("packages", Json.Array(found)).j("categories", Json.Array(cats))
             if more { o = o.i("next", i64.wrap(offset + PAGE)) }
             return ok_json(o.done())
         }
