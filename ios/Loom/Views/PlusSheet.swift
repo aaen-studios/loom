@@ -1,103 +1,81 @@
 import Photos
 import SwiftUI
 
-/// The composer's + menu on an iPhone (PLAN.md, "The composer's + menu"): a sheet from the
-/// bottom with a search, the newest photos in a row, and the same groups as the desktop's
-/// menu. Skills, Routines and Recent files open their lists in the sheet, with a way back.
+/// The composer's + menu on an iPhone (PLAN.md, "The composer's + menu"), as a system
+/// sheet: medium and large, the system's grabber and background, the system's search
+/// field, the newest photos in a row, and the desktop menu's groups as a list. Skills,
+/// Routines and Recent files push their lists, with the system's back button.
 struct PlusSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     /// What the person picked, for the composer to do.
     var take: (PlusTake) -> Void
     @State private var query = ""
-    @State private var open: PlusSub?
+    @State private var path: [PlusSub] = []
     /// The routine that asks "Run it now?" in its row, by id.
     @State private var confirm: String?
-    @FocusState private var searching: Bool
+    @State private var searching = false
     var searchFirst = false
 
     var body: some View {
         let model = session.model
-        VStack(spacing: 0) {
-            if let open {
-                header(open)
-            } else {
-                search
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let open {
-                        sub(open)
-                    } else {
-                        if query.isEmpty {
-                            RecentPhotos { take(.photo($0)) } more: { take(.photos) }
-                                .padding(.bottom, Tokens.Space.s)
-                        }
-                        let groups = model.plusGroups(query)
-                        if groups.isEmpty {
-                            none("Nothing matches “\(query.trimmingCharacters(in: .whitespaces))”.")
-                        }
-                        ForEach(Array(groups.enumerated()), id: \.offset) { n, group in
-                            if n > 0 { line }
-                            ForEach(Array(group.enumerated()), id: \.offset) { _, row in
-                                self.row(row)
-                            }
-                        }
+        NavigationStack(path: $path) {
+            List {
+                if query.isEmpty {
+                    // The newest photos, tight under the search, from the list's edge.
+                    Section {
+                        RecentPhotos { take(.photo($0)) } more: { take(.photos) }
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                            .listRowBackground(Color.clear)
                     }
                 }
-                .padding(.horizontal, Tokens.Space.s)
-                .padding(.bottom, Tokens.Space.m)
+                let groups = model.plusGroups(query)
+                if groups.isEmpty {
+                    ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces))
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                    Section {
+                        ForEach(Array(group.enumerated()), id: \.offset) { _, row in self.row(row) }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .contentMargins(.top, Tokens.Space.s, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a file, skill or routine")
+            .onSubmit(of: .search) {
+                if let first = model.plusGroups(query).first?.first { pick(first) }
+            }
+            .navigationTitle("Add")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+            .navigationDestination(for: PlusSub.self) { which in
+                List {
+                    sub(which)
+                }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(.compact)
+                .scrollContentBackground(.hidden)
+                .navigationTitle(title(.open(which)))
+                .navigationBarTitleDisplayMode(.inline)
             }
         }
-        .padding(.top, Tokens.Space.m)
-        .background(P.raised)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(Tokens.Radius.card * 2)
         .onAppear {
             for f in model.loadPlus() { session.send(f) }
             if searchFirst { searching = true }
             // `-plus skills` or `-plus routines` at launch opens that list, for screenshots.
             let args = ProcessInfo.processInfo.arguments
-            if let i = args.firstIndex(of: "-plus"), i + 1 < args.count {
-                open = ["skills": .skills, "routines": .routines, "recent": .recent][args[i + 1]]
+            if let i = args.firstIndex(of: "-plus"), i + 1 < args.count, let which = ["skills": PlusSub.skills, "routines": .routines, "recent": .recent][args[i + 1]] {
+                path = [which]
             }
         }
-    }
-
-    private var search: some View {
-        HStack(spacing: Tokens.Space.s) {
-            Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
-            TextField("Find a file, skill or routine…", text: $query)
-                .font(Fonts.ui(Tokens.PhoneSize.small))
-                .focused($searching)
-                .submitLabel(.go)
-                .onSubmit {
-                    if let first = session.model.plusGroups(query).first?.first { pick(first) }
-                }
-        }
-        .padding(.horizontal, Tokens.Space.m)
-        .frame(height: 40)
-        .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
-        .padding(.horizontal, Tokens.Space.m)
-        .padding(.bottom, Tokens.Space.s)
-    }
-
-    private func header(_ which: PlusSub) -> some View {
-        HStack {
-            Button {
-                open = nil
-                confirm = nil
-            } label: {
-                Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).foregroundStyle(P.ink2)
-                    .frame(width: 40, height: 40)
-            }
-            .accessibilityLabel("Back")
-            Text(title(.open(which))).font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
-            Spacer()
-        }
-        .padding(.horizontal, Tokens.Space.s)
-        .padding(.bottom, Tokens.Space.xs)
     }
 
     @ViewBuilder
@@ -105,23 +83,16 @@ struct PlusSheet: View {
         let rows = session.model.plusSub(which)
         if rows.isEmpty {
             switch which {
-            case .recent: none("No files sent yet.")
-            case .skills: none("No skills yet. Make one in loom on your computer.")
-            case .routines: none("No routines yet. Make one in Settings.")
+            case .recent: ContentUnavailableView("No files sent yet", systemImage: "doc")
+            case .skills: ContentUnavailableView("No skills yet", systemImage: "book", description: Text("Make one in loom on your computer."))
+            case .routines: ContentUnavailableView("No routines yet", systemImage: "clock", description: Text("Make one in Settings."))
             }
         }
-        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-            self.row(row)
+        Section {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                self.row(row)
+            }
         }
-    }
-
-    private var line: some View {
-        Rectangle().fill(P.line).frame(height: 1).padding(.horizontal, Tokens.Space.s).padding(.vertical, Tokens.Space.xs)
-    }
-
-    private func none(_ text: String) -> some View {
-        Text(text).font(Fonts.small).foregroundStyle(P.ink3)
-            .padding(.horizontal, Tokens.Space.m).padding(.vertical, Tokens.Space.s)
     }
 
     private func title(_ row: PlusRow) -> String {
@@ -172,50 +143,47 @@ struct PlusSheet: View {
             HStack(spacing: Tokens.Space.s) {
                 Text("Run \(r.name) now?").font(Fonts.small).foregroundStyle(P.ink).lineLimit(1)
                 Spacer()
-                Button("Cancel") { confirm = nil }.buttonStyle(.loomQuiet)
+                Button("Cancel") { confirm = nil }.buttonStyle(.borderless)
                 Button("Run") {
                     session.send(session.model.runRoutine(r.id))
                     dismiss()
                 }
-                .buttonStyle(.loom)
+                .buttonStyle(.borderedProminent)
+                .tint(P.button)
+                .foregroundStyle(P.buttonInk)
             }
-            .padding(.horizontal, Tokens.Space.m)
-            .frame(minHeight: 48)
-            .background(P.hover, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+        } else if case .open(let which) = row {
+            // A list of its own: pushed, with the system's chevron.
+            NavigationLink(value: which) { label(row) }
         } else {
             Button {
                 pick(row)
             } label: {
-                HStack(spacing: Tokens.Space.m) {
-                    Image(systemName: icon(row)).font(.system(size: 15)).foregroundStyle(P.ink2).frame(width: 22)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title(row)).font(Fonts.ui(Tokens.PhoneSize.small)).foregroundStyle(P.ink)
-                        if let d = detail(row) {
-                            Text(d.0).font(Fonts.caption).foregroundStyle(d.1)
-                        }
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if case .open = row {
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(P.ink3)
-                    }
-                }
-                .padding(.horizontal, Tokens.Space.m)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                label(row)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
+            .foregroundStyle(P.ink)
         }
+    }
+
+    private func label(_ row: PlusRow) -> some View {
+        HStack(spacing: Tokens.Space.m) {
+            Image(systemName: icon(row)).font(.system(size: 17)).foregroundStyle(P.ink2).frame(width: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title(row)).font(Fonts.ui(Tokens.PhoneSize.body)).foregroundStyle(P.ink)
+                if let d = detail(row) {
+                    Text(d.0).font(Fonts.small).foregroundStyle(d.1)
+                }
+            }
+            .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func pick(_ row: PlusRow) {
         switch row {
         case .attach: take(.files)
         case .emoji: take(.emoji)
-        case .open(let which):
-            searching = false
-            open = which
+        case .open(let which): path = [which]
         case .file(let f): take(.sent(f.file))
         case .skill(let k): take(.skill(k.name))
         case .routine(let r): confirm = r.id
@@ -239,18 +207,29 @@ enum PlusTake {
     case startT3
 }
 
-/// The newest photos on the phone, a row of them to tap, then one that opens the picker.
-/// Only once the person lets loom see their photos; before, the picker alone.
+/// The newest photos on the phone, a row of them to tap, after a tile that opens the
+/// system's photo picker. Only once the person lets loom see their photos; before, the
+/// picker's tile alone.
 private struct RecentPhotos: View {
     var pick: (PHAsset) -> Void
     var more: () -> Void
     @State private var assets: [PHAsset] = []
     @State private var thumbs: [String: UIImage] = [:]
-    private static let side: CGFloat = 72
+    private static let side: CGFloat = 76
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Tokens.Space.s) {
+            HStack(spacing: 6) {
+                Button(action: more) {
+                    VStack(spacing: 4) {
+                        Image(systemName: "photo.on.rectangle").font(.system(size: 20))
+                        Text("Photos").font(Fonts.caption)
+                    }
+                    .foregroundStyle(P.ink)
+                    .frame(width: Self.side, height: Self.side)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
                 ForEach(assets, id: \.localIdentifier) { a in
                     Button {
                         pick(a)
@@ -259,26 +238,19 @@ private struct RecentPhotos: View {
                             if let image = thumbs[a.localIdentifier] {
                                 Image(uiImage: image).resizable().scaledToFill()
                             } else {
-                                P.bubble
+                                Color(uiColor: .secondarySystemGroupedBackground)
                             }
                         }
                         .frame(width: Self.side, height: Self.side)
-                        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Photo")
                 }
-                Button(action: more) {
-                    VStack(spacing: 4) {
-                        Image(systemName: "photo.on.rectangle").font(.system(size: 18))
-                        Text("Photos").font(Fonts.caption)
-                    }
-                    .foregroundStyle(P.ink2)
-                    .frame(width: Self.side, height: Self.side)
-                    .background(P.bubble, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
-                }
             }
-            .padding(.horizontal, Tokens.Space.m)
         }
+        // From the list's edge, as its rows are, and past it as it scrolls.
+        .scrollClipDisabled()
         .task { await load() }
     }
 
@@ -309,3 +281,4 @@ private struct RecentPhotos: View {
         }
     }
 }
+
