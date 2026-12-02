@@ -15600,8 +15600,14 @@ impl Instance {
                 if most == none or n > (most ?? 0) { most = some(n) }
             }
         }
-        for (_, room) in try i.store.rooms(user) {
+        for (_, room) in try i.store.rooms(user.copy()) {
             if let n = int_at(room, "order") {
+                if most == none or n > (most ?? 0) { most = some(n) }
+            }
+        }
+        // Folders have places in the same list, so the end is after them too.
+        for g in try i.store.groups(user) {
+            if let n = int_at(g, "order") {
                 if most == none or n > (most ?? 0) { most = some(n) }
             }
         }
@@ -22548,28 +22554,42 @@ impl Instance {
             // list in the sidebar (PLAN.md, "The sidebar"): each keeps its place as
             // `order`, an agent on itself and a group chat on its room. Where one
             // sits isn't a change to it: no revision.
-            let Json.Array(ids) = at(args.copy(), "items") else return Answer.Refused(String("bad_request"), String("items is the agents' and group chats' ids, in order."))
+            let Json.Array(ids) = at(args.copy(), "items") else return Answer.Refused(String("bad_request"), String("items is the agents', group chats' and folders' ids, in order."))
             var agents = List<Json>()
             var rooms_in = List<(String, Json)>()
-            var kinds = List<bool>()
+            var folders = List<Json>()
+            var kinds = List<u8>()    // 0 an agent, 1 a group chat, 2 a folder
             for id in ids.copy() {
-                let Json.Str(s) = id else return Answer.Refused(String("bad_request"), String("items is the agents' and group chats' ids, in order."))
+                let Json.Str(s) = id else return Answer.Refused(String("bad_request"), String("items is the agents', group chats' and folders' ids, in order."))
                 if let old = try i.store.agent(user.copy(), s.copy()) {
                     agents.push(old)
-                    kinds.push(true)
+                    kinds.push(0)
                     continue
                 }
-                let c = try i.store.conversation(user.copy(), s.copy()) else return Answer.Refused(String("not_found"), "There's no agent or group chat {s}.")
+                // A folder keeps its place among them too, so it can sit anywhere in the list.
+                if let g = try i.store.group(user.copy(), s.copy()) {
+                    folders.push(g)
+                    kinds.push(2)
+                    continue
+                }
+                let c = try i.store.conversation(user.copy(), s.copy()) else return Answer.Refused(String("not_found"), "There's no agent, group chat or folder {s}.")
                 let room = at(c, "room")
-                if room == Json.Null { return Answer.Refused(String("not_found"), "There's no agent or group chat {s}.") }
+                if room == Json.Null { return Answer.Refused(String("not_found"), "There's no agent, group chat or folder {s}.") }
                 rooms_in.push((s.copy(), room))
-                kinds.push(false)
+                kinds.push(1)
             }
             var moved: i64 = 0
-            var (na, nr): (usize, usize) = (0, 0)
-            for (k, is_agent) in kinds.enumerate() {
+            var (na, nr, nf): (usize, usize, usize) = (0, 0, 0)
+            for (k, kind) in kinds.enumerate() {
                 let place = i64.wrap(k)
-                if is_agent {
+                if kind == 2 {
+                    let old = folders[nf].copy()
+                    nf += 1
+                    if int_at(old.copy(), "order") == some(place) { continue }
+                    let group = merge(old, Obj.new().i("order", place).done())
+                    try i.store.put_group(user.copy(), group.copy())
+                    try i.event(user.copy(), "group.updated", Obj.new().j("group", group).s("by", device.copy()).done())
+                } else if kind == 0 {
                     let old = agents[na].copy()
                     na += 1
                     if int_at(old.copy(), "order") == some(place) { continue }

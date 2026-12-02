@@ -135,7 +135,7 @@ extension Model {
         let listed = Set(out.flatMap { $0.items.map(\.id) })
         let made = rooms.filter { !listed.contains($0.id) }.map { SideItem.room($0.id) }
             + agents.filter { !listed.contains($0.id) }.map { SideItem.agent($0.id) }
-        if let i = out.firstIndex(where: { $0.part == .list }) { out[i].items += made }
+        if let i = out.lastIndex(where: { $0.part == .list }) { out[i].items += made }
         return out
     }
 
@@ -155,15 +155,107 @@ extension Model {
         return rows
     }
 
-    /// Every agent and group chat in the person's order, as `sidebar.order` takes them:
-    /// the core's, with what was made since at the end.
+    /// Every agent, group chat and folder in the person's order, as `sidebar.order` takes
+    /// them: the core's, with what was made since, and a folder not placed yet, at the end.
     private func wholeOrder(_ sections: [SideSection]) -> [String] {
-        let here = Set(sections.flatMap { $0.items.map(\.id) })
+        func ids(_ s: SideSection) -> [String] { (s.part.folder.map { [$0] } ?? []) + s.items.map(\.id) }
+        let here = Set(sections.flatMap(ids))
         var order = sideOrder.filter { here.contains($0) }
         for s in sections {
-            for it in s.items where !order.contains(it.id) { order.append(it.id) }
+            for id in ids(s) where !order.contains(id) { order.append(id) }
         }
         return order
+    }
+
+    /// Where the folder `folder`, long pressed and dragged, lands when it's let go just
+    /// before the row at `index` of `listRows`: before the folder or the row out of the
+    /// folders there, else after the one above, or after the folder that one's in, as
+    /// folders don't go in folders. Nil in its own place.
+    func folderDrop(_ folder: String, at index: Int) -> SideDrop? {
+        let rows = listRows
+        guard let head = rows.firstIndex(where: { if case .folder(folder, _, _) = $0 { return true } else { return false } }) else { return nil }
+        var end = head + 1
+        while end < rows.count, case .item(let it) = rows[end], folderOf(it.id) == folder { end += 1 }
+        guard index < head || index > end else { return nil }
+        if index < rows.count {
+            switch rows[index] {
+            case .folder(let id, _, _): return .before(id)
+            case .item(let it) where folderOf(it.id) == nil: return .before(it.id)
+            default: break
+            }
+        }
+        guard index > 0 else { return nil }
+        switch rows[index - 1] {
+        case .folder(let id, _, _): return .after(id)
+        case .item(let it): return folderOf(it.id).map { .after($0) } ?? .after(it.id)
+        }
+    }
+
+    /// Moves the folder `folder`, with what's in it, to `to`: before or after a row out of
+    /// the folders, or another folder; dropped by a row in another folder, after that
+    /// folder. It shows there at once, and the new order to tell the instance comes back,
+    /// or nil when it's where it was.
+    func dropFolder(_ folder: String, _ to: SideDrop) -> JSON? {
+        enum Slot {
+            case row(SideItem)
+            case folder(SideSection)
+            var id: String {
+                switch self {
+                case .row(let it): return it.id
+                case .folder(let s): return s.part.folder ?? ""
+                }
+            }
+        }
+        let sections = sideSections
+        guard let first = sections.firstIndex(where: { $0.part.listed }),
+              let last = sections.lastIndex(where: { $0.part.listed }) else { return nil }
+        var slots: [Slot] = []
+        for s in sections[first...last] {
+            if s.part.folder != nil { slots.append(.folder(s)) } else { slots += s.items.map { .row($0) } }
+        }
+        guard let was = slots.firstIndex(where: { if case .folder = $0 { return $0.id == folder } else { return false } }) else { return nil }
+        let t: String, after: Bool
+        switch to {
+        case .before(let x): (t, after) = (x, false)
+        case .after(let x): (t, after) = (x, true)
+        case .folder: return nil
+        }
+        let at: Int, behind: Bool
+        if let k = slots.firstIndex(where: { $0.id == t }) {
+            (at, behind) = (k, after)
+        } else if let k = slots.firstIndex(where: { if case .folder(let s) = $0 { return s.has(t) } else { return false } }) {
+            // By a row in another folder: after that folder.
+            (at, behind) = (k, true)
+        } else {
+            return nil
+        }
+        guard at != was else { return nil }
+        var place = behind ? at + 1 : at
+        let moved = slots.remove(at: was)
+        if was < place { place -= 1 }
+        guard place != was else { return nil }
+        slots.insert(moved, at: place)
+        var order = wholeOrder(sections).filter { $0 != folder }
+        let before = place > 0 ? order.firstIndex(of: slots[place - 1].id).map { $0 + 1 } : nil
+        let next = place + 1 < slots.count ? order.firstIndex(of: slots[place + 1].id) : nil
+        order.insert(folder, at: before ?? next ?? order.count)
+        // The list again, as the core gives it: the rows between folders together, and the
+        // first run even when empty.
+        var listed: [SideSection] = []
+        var rows = SideSection(part: .list)
+        for slot in slots {
+            switch slot {
+            case .row(let it): rows.items.append(it)
+            case .folder(let s):
+                if !rows.items.isEmpty || listed.isEmpty { listed.append(rows) }
+                rows = SideSection(part: .list)
+                listed.append(s)
+            }
+        }
+        if !rows.items.isEmpty || listed.isEmpty { listed.append(rows) }
+        sidebar = Array(sections[..<first]) + listed + Array(sections[(last + 1)...])
+        sideOrder = order
+        return ["t": "cmd", "id": JSON(id("app.order")), "name": "sidebar.order", "args": ["items": JSON(order)]]
     }
 
     /// Where a row moved in the list lands, as SwiftUI's onMove gives it: the row at

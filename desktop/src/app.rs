@@ -96,7 +96,8 @@ pub use switcher_ui::bind_app_keys;
 /// An agent or a group chat being dragged in the sidebar to a new place, with what its
 /// floating copy under the pointer shows: the row lifted, its thread in its shape (or a
 /// group chat's members' threads woven) and its name. A tile drags among the tiles, a
-/// row among the list's rows and onto folders.
+/// row among the list's rows and onto folders. A folder lifts whole, its name over its
+/// rows, and drags among the rows and the other folders.
 #[derive(Clone)]
 pub struct SideDrag {
     id: String,
@@ -109,6 +110,8 @@ pub struct SideDrag {
     tile: bool,
     /// The rail's: its thread alone, no name.
     rail: bool,
+    /// A folder's rows, when it's a folder.
+    rows: Option<Vec<SideDrag>>,
     p: Palette,
 }
 
@@ -122,6 +125,7 @@ impl SideDrag {
             weave: Vec::new(),
             tile: false,
             rail: false,
+            rows: None,
             p,
         }
     }
@@ -135,7 +139,43 @@ impl SideDrag {
             weave: colors,
             tile: false,
             rail: false,
+            rows: None,
             p,
+        }
+    }
+
+    fn folder(id: &str, name: &str, rows: Vec<SideDrag>, p: Palette) -> Self {
+        SideDrag {
+            id: id.to_string(),
+            name: name.to_string().into(),
+            tint: p.ink_3,
+            outline: None,
+            weave: Vec::new(),
+            tile: false,
+            rail: false,
+            rows: Some(rows),
+            p,
+        }
+    }
+
+    /// Its thread, or a group chat's threads woven.
+    fn mark(&self) -> Div {
+        if self.weave.is_empty() {
+            div().child(thread::strand(
+                format!("drag-{}", self.id),
+                Mood::Idle,
+                self.tint,
+                self.outline.as_deref(),
+                26.0,
+                10.0,
+                None,
+            ))
+        } else {
+            div()
+                .w(px(26.0))
+                .h(px(14.0))
+                .flex_none()
+                .child(thread::weave(self.weave.clone(), 0.0, 1.0, 14.0))
         }
     }
 
@@ -190,23 +230,67 @@ impl Render for SideDrag {
                         .child(self.name.clone()),
                 );
         }
-        let mark = if self.weave.is_empty() {
-            div().child(thread::strand(
-                format!("drag-{}", self.id),
-                Mood::Idle,
-                self.tint,
-                self.outline.as_deref(),
-                26.0,
-                10.0,
-                None,
-            ))
-        } else {
-            div()
-                .w(px(26.0))
-                .h(px(14.0))
-                .flex_none()
-                .child(thread::weave(self.weave.clone(), 0.0, 1.0, 14.0))
-        };
+        if let Some(rows) = &self.rows {
+            // A folder, lifted whole: its name over its rows on the sidebar, a short line
+            // over their threads on the rail.
+            let card = div()
+                .flex()
+                .flex_col()
+                .rounded(px(radius::CARD))
+                .bg(p.raised_2)
+                .shadow_lg()
+                .opacity(0.96)
+                .py(px(space::XS));
+            let card = if self.rail {
+                card.w(px(RAIL_ROW))
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .w(px(space::L))
+                            .h(px(1.0))
+                            .my(px(space::XS))
+                            .bg(p.line_strong),
+                    )
+                    .children(rows.iter().map(|r| {
+                        div()
+                            .size(px(RAIL_ROW))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(r.mark())
+                    }))
+            } else {
+                card.w(px(layout::SIDEBAR - 2.0 * space::S))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::XS))
+                            .px(px(space::M))
+                            .py(px(space::XS))
+                            .text_size(px(size::CAPTION))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink_3)
+                            .child(div().min_w_0().truncate().child(self.name.clone()))
+                            .child(Icon::new(Ico::ChevronDown).xsmall()),
+                    )
+                    .children(rows.iter().map(|r| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::M))
+                            .px(px(space::M))
+                            .py(px(space::S))
+                            .text_size(px(size::BODY))
+                            .text_color(p.ink_2)
+                            .child(r.mark())
+                            .child(div().min_w_0().truncate().child(r.name.clone()))
+                    }))
+            };
+            return div().pt(px(space::M)).pl(px(space::S)).child(card);
+        }
+        let mark = self.mark();
         // Lifted a little down and to the right of where it was taken, so the line
         // where it lands shows beside it.
         div().pt(px(space::M)).pl(px(space::S)).child(
@@ -705,6 +789,8 @@ pub struct Loom {
     /// it would land beside, true for over it, where the line shows.
     side_dragging: Option<String>,
     side_drop: Option<(String, bool)>,
+    /// Where a folder being dragged lands if it's let go now.
+    side_folder_to: Option<model::Drop>,
     /// Whether the agent menu shows the folders to move the agent to.
     menu_folders: bool,
     /// Whether the agent menu shows the agent's threads, to open one.
@@ -1964,6 +2050,7 @@ ACTA_KEY=secret:ACTA_KEY",
             hidden_open: false,
             side_dragging: None,
             side_drop: None,
+            side_folder_to: None,
             menu_folders: false,
             menu_threads: false,
             menu_private: false,
@@ -3702,7 +3789,8 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Makes a row of the sidebar's list, or one of the rail's, take a dragged agent or
     /// group chat: over its upper half it lands before the row, else after it, where a
     /// thin line shows, and a drop puts it there (`model::Model::drop_item`). While it's
-    /// dragged, its own row stays behind faded. Tiles drag only among tiles.
+    /// dragged, its own row stays behind faded. Tiles drag only among tiles. A folder
+    /// dragged over it lands as `model::Model::folder_drop_at` says.
     fn droppable(
         &self,
         row: Stateful<Div>,
@@ -3716,34 +3804,29 @@ ACTA_KEY=secret:ACTA_KEY",
             .as_ref()
             .filter(|(at, _)| at == id)
             .map(|(_, over)| *over);
-        let faded = self.side_dragging.as_deref() == Some(id);
+        let faded = self
+            .side_dragging
+            .as_deref()
+            .is_some_and(|d| d == id || self.model.folder_of(id) == Some(d));
         let (at, dropped) = (id.to_string(), id.to_string());
         let inset = if rail { space::S } else { space::M };
         row.relative()
             .when(faded, |d| d.opacity(0.35))
             .on_drag_move(
                 cx.listener(move |this, e: &DragMoveEvent<SideDrag>, _, cx| {
-                    let (tile, id) = {
-                        let d = e.drag(cx);
-                        (d.tile, d.id.clone())
-                    };
-                    if tile {
-                        return;
-                    }
-                    let mut changed = this.side_dragging.as_deref() != Some(id.as_str());
-                    this.side_dragging = Some(id);
-                    if e.bounds.contains(&e.event.position) {
-                        let here = Some((at.clone(), e.event.position.y < e.bounds.center().y));
-                        changed |= this.side_drop != here;
-                        this.side_drop = here;
-                    }
-                    if changed {
+                    let upper = e.event.position.y < e.bounds.center().y;
+                    let over = e.bounds.contains(&e.event.position);
+                    if this.side_drag_over(e.drag(cx), &at, over, upper, rail) {
                         cx.notify();
                     }
                 }),
             )
             .can_drop(|d, _, _| d.downcast_ref::<SideDrag>().is_some_and(|d| !d.tile))
             .on_drop(cx.listener(move |this, d: &SideDrag, _, cx| {
+                if d.rows.is_some() {
+                    this.drop_folder_now(&d.id, cx);
+                    return;
+                }
                 let over = this
                     .side_drop
                     .as_ref()
@@ -3774,6 +3857,48 @@ ACTA_KEY=secret:ACTA_KEY",
                         .when(!over, |d| d.bottom(px(-2.0))),
                 )
             })
+    }
+
+    /// What a drag over a row or a folder's name, `at`, shows: which one is dragged,
+    /// faded where it was, and while the pointer is over it (its upper half or not), the
+    /// line where it would land. True when that changed.
+    fn side_drag_over(
+        &mut self,
+        d: &SideDrag,
+        at: &str,
+        over: bool,
+        upper: bool,
+        rail: bool,
+    ) -> bool {
+        if d.tile {
+            return false;
+        }
+        let mut changed = self.side_dragging.as_deref() != Some(d.id.as_str());
+        self.side_dragging = Some(d.id.clone());
+        if over {
+            let here = if d.rows.is_some() {
+                let to = self.model.folder_drop_at(&d.id, at, upper, rail);
+                self.side_folder_to = to.as_ref().map(|(to, _)| to.clone());
+                to.map(|(_, line)| line)
+            } else {
+                Some((at.to_string(), upper))
+            };
+            changed |= self.side_drop != here;
+            self.side_drop = here;
+        }
+        changed
+    }
+
+    /// Lets go of the folder `folder` where it would land.
+    fn drop_folder_now(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if let Some(to) = self.side_folder_to.take() {
+            if let Some(f) = self.model.drop_folder(folder, &to) {
+                self.send(f);
+            }
+        }
+        self.side_drop = None;
+        self.side_dragging = None;
+        cx.notify();
     }
 
     /// Makes a pinned agent's tile, on the sidebar or the rail, take another tile
@@ -7647,13 +7772,15 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// A folder's head: a click opens or shuts it, a right-click has the New menu with
-    /// Rename and Delete, and an agent or a group chat dropped on it goes in, last. While
-    /// it's being renamed, its name is a field.
+    /// Rename and Delete, and an agent or a group chat dropped on it goes in, last. It
+    /// drags, lifting what's in it, to a new place in the list, and another folder
+    /// dropped on it goes beside it. While it's being renamed, its name is a field.
     fn folder_head(
         &self,
         folder: &str,
         name: &str,
         collapsed: bool,
+        items: &[model::SideItem],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.p;
@@ -7668,11 +7795,21 @@ ACTA_KEY=secret:ACTA_KEY",
         let id = folder.to_string();
         let menu_id = folder.to_string();
         let drop_id = folder.to_string();
+        let at = folder.to_string();
+        let line = self
+            .side_drop
+            .as_ref()
+            .filter(|(at, _)| at == folder)
+            .map(|(_, over)| *over);
+        let faded = self.side_dragging.as_deref() == Some(folder);
         self.group_head(
             SharedString::from(format!("folder-{folder}")),
             name.to_string(),
             Some(!collapsed),
         )
+        .relative()
+        .when(faded, |d| d.opacity(0.35))
+        .on_drag(self.folder_drag(folder, name, items), SideDrag::ghost)
         .role(Role::Button)
         .aria_label(name.to_string())
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -7687,16 +7824,51 @@ ACTA_KEY=secret:ACTA_KEY",
                 this.open_ctx(e.position, Ctx::Folder(menu_id.clone()), cx);
             }),
         )
-        .on_drag_move(cx.listener(|this, e: &DragMoveEvent<SideDrag>, _, cx| {
-            // Over a folder's name, the line goes: it goes in the folder.
-            if e.bounds.contains(&e.event.position) && this.side_drop.is_some() {
-                this.side_drop = None;
-                cx.notify();
-            }
-        }))
+        .on_drag_move(
+            cx.listener(move |this, e: &DragMoveEvent<SideDrag>, _, cx| {
+                let d = e.drag(cx);
+                let over = e.bounds.contains(&e.event.position);
+                let changed = if d.rows.is_some() {
+                    let upper = e.event.position.y < e.bounds.center().y;
+                    this.side_drag_over(d, &at, over, upper, false)
+                } else if over && this.side_drop.is_some() {
+                    // Over a folder's name, the line goes: it goes in the folder.
+                    this.side_drop = None;
+                    true
+                } else {
+                    false
+                };
+                if changed {
+                    cx.notify();
+                }
+            }),
+        )
         .can_drop(|d, _, _| d.downcast_ref::<SideDrag>().is_some_and(|d| !d.tile))
-        .drag_over::<SideDrag>(move |s, _, _, _| s.bg(p.hover).text_color(p.ink))
+        .drag_over::<SideDrag>(move |s, d, _, _| {
+            if d.rows.is_some() {
+                s
+            } else {
+                s.bg(p.hover).text_color(p.ink)
+            }
+        })
+        .when_some(line, move |d, over| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(space::M))
+                    .right(px(space::M))
+                    .h(px(2.0))
+                    .rounded_full()
+                    .bg(p.drop)
+                    .when(over, |d| d.top(px(-2.0)))
+                    .when(!over, |d| d.bottom(px(-2.0))),
+            )
+        })
         .on_drop(cx.listener(move |this, d: &SideDrag, _, cx| {
+            if d.rows.is_some() {
+                this.drop_folder_now(&d.id, cx);
+                return;
+            }
             for f in this
                 .model
                 .drop_item(&d.id, &model::Drop::Folder(drop_id.clone()))
@@ -7708,6 +7880,22 @@ ACTA_KEY=secret:ACTA_KEY",
             cx.notify();
         }))
         .into_any_element()
+    }
+
+    /// A folder lifted to drag, with its rows.
+    fn folder_drag(&self, folder: &str, name: &str, items: &[model::SideItem]) -> SideDrag {
+        let p = self.p;
+        let rows = items
+            .iter()
+            .filter_map(|it| match it {
+                model::SideItem::Agent(id) => self.model.agent(id).map(|a| SideDrag::of(a, p)),
+                model::SideItem::Room(id) => self
+                    .model
+                    .room(id)
+                    .map(|r| SideDrag::room(r, self.room_colors(r), p)),
+            })
+            .collect();
+        SideDrag::folder(folder, name, rows, p)
     }
 
     /// An agent or a group chat in the sidebar's list, or in a folder: its row, which
@@ -7823,7 +8011,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     name,
                     collapsed,
                 } => {
-                    list = list.child(self.folder_head(id, name, *collapsed, cx));
+                    list = list.child(self.folder_head(id, name, *collapsed, &sec.items, cx));
                     if !collapsed {
                         for it in &sec.items {
                             list = list.children(self.side_row(it, cx));
@@ -8008,6 +8196,7 @@ ACTA_KEY=secret:ACTA_KEY",
         if !cx.has_active_drag() {
             self.side_dragging = None;
             self.side_drop = None;
+            self.side_folder_to = None;
         }
         let key = self.sidebar_key(railed);
         let view = match &self.side_view {
@@ -8353,14 +8542,29 @@ ACTA_KEY=secret:ACTA_KEY",
             .py(px(space::XS));
         for (n, sec) in self.model.rail_parts().iter().enumerate() {
             if n > 0 {
-                list = list.child(
-                    div()
-                        .w(px(space::L))
-                        .h(px(1.0))
-                        .my(px(space::XS))
+                let line = div().w(px(space::L)).h(px(1.0)).bg(p.line_strong);
+                // The line over a folder's threads is where the folder is taken to drag.
+                list = list.child(match &sec.part {
+                    model::SidePart::Folder { id, name, .. } => div()
+                        .id(SharedString::from(format!("rail-folder-{id}")))
+                        .w(px(RAIL_ROW))
+                        .h(px(1.0 + 2.0 * space::XS))
                         .flex_none()
-                        .bg(p.line_strong),
-                );
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_grab()
+                        .when(self.side_dragging.as_deref() == Some(id.as_str()), |d| {
+                            d.opacity(0.35)
+                        })
+                        .on_drag(
+                            self.folder_drag(id, name, &sec.items).rail(),
+                            SideDrag::ghost,
+                        )
+                        .child(line)
+                        .into_any_element(),
+                    _ => line.my(px(space::XS)).flex_none().into_any_element(),
+                });
             }
             for it in &sec.items {
                 list = list.children(self.rail_item(it, &sec.part, cx));
