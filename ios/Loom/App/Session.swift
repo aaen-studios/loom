@@ -363,15 +363,16 @@ final class Session {
         case .granted:
             then()
         case .undetermined:
-            AVAudioApplication.requestRecordPermission { [weak self] ok in
-                Task { @MainActor in
-                    guard let self else { return }
-                    if ok {
-                        then()
-                    } else {
-                        self.micWanted = false
-                        self.model.notice = "loom can't hear the mic. Turn it on in Settings › Apps › loom."
-                    }
+            // The system answers on its own thread, so this waits for it here rather than
+            // handing it a block of the main actor's, which Swift 6 traps on there.
+            Task { [weak self] in
+                let ok = await AVAudioApplication.requestRecordPermission()
+                guard let self else { return }
+                if ok {
+                    then()
+                } else {
+                    self.micWanted = false
+                    self.model.notice = "loom can't hear the mic. Turn it on in Settings › Apps › loom."
                 }
             }
         default:
