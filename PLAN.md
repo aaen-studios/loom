@@ -300,7 +300,7 @@ People publish components and component libraries, and people and agents browse,
 
 ### Phases
 
-Each is a card under LOO-517, merged to main behind the `weft` flag (`LOOM_WEFT=1` in the instance's environment, off by default) until the desktop renderer is solid, and then on by default.
+Each is a card under LOO-517, merged to main behind the `weft` flag until the desktop renderer was solid. Weft is on by default from 0.6.0, and `LOOM_WEFT=0` in the instance's environment turns it off.
 
 | # | Phase | Done when |
 |---|---|---|
