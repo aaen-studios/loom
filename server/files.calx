@@ -339,6 +339,20 @@ const PAGE_PICTURE_MOST: u32 = 8192
 /// at most `PAGE_PICTURE` pixels a side: a JPEG, or a PNG when it has alpha. A
 /// PNG or a JPEG whose header says it's too big isn't read.
 pub fn page_picture(data: List<u8>) -> List<u8> ! Error {
+    return try picture_at_most(data, PAGE_PICTURE)
+}
+
+/// The longest side of a picture a view shows by its address (PLAN.md, "Weft"), as
+/// loom keeps it, in pixels: twice the chat's width, for a sharp one.
+pub const VIEW_PICTURE: usize = 1600
+
+/// A picture a view shows by its address, fetched by the instance and made at most
+/// `VIEW_PICTURE` pixels a side, as `page_picture` does.
+pub fn view_picture(data: List<u8>) -> List<u8> ! Error {
+    return try picture_at_most(data, VIEW_PICTURE)
+}
+
+fn picture_at_most(data: List<u8>, side: usize) -> List<u8> ! Error {
     if let (w, h) = header_size(data.copy()) {
         if w == 0 or h == 0 or w > PAGE_PICTURE_MOST or h > PAGE_PICTURE_MOST { fail "it's {w} by {h} pixels" }
     }
@@ -346,7 +360,7 @@ pub fn page_picture(data: List<u8>) -> List<u8> ! Error {
         ok(i) => i,
         err(why) => fail "it isn't a picture loom can read: {why}",
     }
-    let small = im.thumbnail(PAGE_PICTURE, PAGE_PICTURE)
+    let small = im.thumbnail(side, side)
     if small.kind().has_alpha() { return small.encode_png() }
     return small.to(Kind.Rgb).encode_jpeg(82)
 }

@@ -15,7 +15,7 @@ import std.fs
 import std.json.{Json, parse}
 import std.net.{Waker}
 import std.thread.{Task}
-import shared.obj.{Obj, bool_at, str_at}
+import shared.obj.{Obj, bool_at, int_at, str_at}
 import core.cache.{Cache, own_folder}
 import core.conn.{Conn, ToApp}
 import core.pushbox
@@ -217,6 +217,7 @@ impl Task for Boot {
         var conn = Conn.new(server, token, service, cache, b.inbox, b.to_app)
         conn.wakers_to = some(b.wakers_to)
         conn.tz = str_at(cfg.copy(), "tz")
+        conn.weft = int_at(cfg.copy(), "weft") ?? 0
         conn.local = str_at(cfg.copy(), "mode") == some(String("local"))
         // Fake voice services in place of the real ones, for tests (core/voice.calx).
         conn.voice.at = str_at(cfg.copy(), "voice_at")

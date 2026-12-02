@@ -198,6 +198,7 @@ pub struct Conn {
     transfers: List<Transfer>
     pub updater: Updater?    // looks for new releases of the app; none in tests and dev builds
     pub tz: String?          // the system's time zone, an IANA name, as the app found it
+    pub weft: i64            // the newest Weft its app draws views in, which hello says; 0 for an app that draws none
     pub wakers_to: Sender<Waker>?    // where the loop's Waker goes, for the app's sends to wake it
     net: Net?             // what the loop waits on, once the app has its Waker
     waker: Waker?         // the Net's, which the socket, requests and commands wake
@@ -282,6 +283,7 @@ impl Conn {
             transfers: List<Transfer>(),
             updater: none,
             tz: none,
+            weft: 0,
             wakers_to: none,
             net: none,
             waker: none,
@@ -534,7 +536,9 @@ impl Conn {
         // A connection that died without a close, as a sleeping laptop's does, ends
         // after 45 s with nothing from the instance, and the core reconnects.
         let ws = open(url, ping_interval_ms: APP_QUIET_MS, ping_timeout_ms: APP_WAIT_MS)
-        let hello = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).done()).done()
+        var said = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).done())
+        if self.weft > 0 { said = said.i("weft", self.weft) }
+        let hello = said.done()
         match ws.send_text("{hello}") {
             ok => {},
             err(_) => {},    // receive says how it ended

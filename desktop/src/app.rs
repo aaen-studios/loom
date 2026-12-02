@@ -23841,7 +23841,7 @@ fn details_box(p: Palette, key: &str, raw: &str, scale: f32) -> impl IntoElement
 }
 
 /// A card's button, as tall as an approval's: the main one filled, the rest outlined.
-fn card_button(
+pub fn card_button(
     p: Palette,
     id: impl Into<SharedString>,
     label: &str,
@@ -30445,6 +30445,9 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     if let Ok(tz) = iana_time_zone::get_timezone() {
         config["tz"] = tz.into();
     }
+    // The newest Weft its views are drawn in (PLAN.md, "Weft"), which the core tells the
+    // instance, so a view comes as itself rather than its picture.
+    config["weft"] = crate::weft::VERSION.into();
     if !dir.is_empty() {
         config["update"] = "".into();
         if let Some(server) = server {

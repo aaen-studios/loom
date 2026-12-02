@@ -578,6 +578,7 @@ pub struct Job {
     pub url: String
     pub icon: bool    // the site's icon is wanted too: the instance has none for it yet
     pub picture: bool    // its preview picture is wanted too, for a link pasted in the composer
+    pub direct: bool    // the address is a picture a view shows (PLAN.md, "Weft"): only it is fetched, as `picture`
 }
 
 pub struct Done {
@@ -587,6 +588,7 @@ pub struct Done {
     pub icon_asked: bool    // the job asked for it, so empty means the site has none
     pub picture: List<u8>    // its preview picture, made small (files.page_picture), or empty
     pub picture_asked: bool
+    pub direct: bool
 }
 
 struct Worker {
@@ -632,7 +634,18 @@ fn embed_at(url: String) -> Embed {
 // names; and when there's none of those, its address as it's shown
 // (`bare_address`), never a piece of one like "- YouTube".
 fn look_up(job: Job) -> Done {
-    var done = Done { url: job.url.copy(), title: String(), icon: List<u8>(), icon_asked: job.icon, picture: List<u8>(), picture_asked: job.picture }
+    var done = Done { url: job.url.copy(), title: String(), icon: List<u8>(), icon_asked: job.icon, picture: List<u8>(), picture_asked: job.picture, direct: job.direct }
+    if job.direct {
+        if lookable(job.url.copy()) {
+            if let ok(b) = fetch(job.url.copy(), PICTURE_MOST, "image/*") {
+                match files.view_picture(b) {
+                    ok(p) => done.picture = p,
+                    err(_) => {},
+                }
+            }
+        }
+        return done
+    }
     if not lookable(job.url.copy()) { return done }
     var embed = Embed { title: String(), picture: none }
     if let e = oembed_for(job.url.copy()) { embed = embed_at(e) }

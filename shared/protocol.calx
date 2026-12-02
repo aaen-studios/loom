@@ -9,6 +9,10 @@ import std.json.{Json, parse}
 pub const NEWEST: i32 = 2
 pub const OLDEST: i32 = 1
 
+// The newest Weft version views are written in (docs/weft-spec.md): an app that says
+// it draws it in hello gets views as they are, and one that doesn't, their pictures.
+pub const WEFT: i64 = 1
+
 // From this version on, a browser.frame comes as a binary message (`binary`),
 // and before it as JSON text with its JPEG in base64.
 pub const BINARY_FRAMES: i32 = 2

@@ -56,7 +56,7 @@ A run has `text` (a `\n` in it is a line break) and what's different about it: `
 - `{"action": "reply", "value": "Book Fjellro"}`, and so for `agent`, `open`, `copy` and `routine`: the app sends `view.action` with them;
 - `{"handler": "h3"}`: the app sends `view.event` with the node's id, the handler and `null`;
 - `{"submit": true}`: inside a `box` with `form`, the app sends that form's action or handler with its fields' values by `name`, `{"From": "Oslo", "Bike": true}`;
-- with `confirm` (words), the app asks in its own popup first.
+- with `confirm` (words), the app asks first, in place: the row the node is in (or the node, in a column) becomes the words, then Cancel and a button named as the node is, which sends the press.
 
 A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields: each `input`, `select` and `toggle` in it with a `name`. A `form` that replies sends its fields as lines, `Name: value`, in the order they're in.
 

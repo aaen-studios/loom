@@ -319,11 +319,12 @@ The app may send frames as soon as it has `welcome`. It doesn't wait for `synced
 ### `hello`
 
 ```json
-{ "t": "hello", "token": "<device token>", "versions": [1, 2], "after": 1041, "device": { "tz": "Europe/Oslo", "active": true, "front": "c_9" } }
+{ "t": "hello", "token": "<device token>", "versions": [1, 2], "weft": 1, "after": 1041, "device": { "tz": "Europe/Oslo", "active": true, "front": "c_9" } }
 ```
 
 - `versions`: the protocol versions the app speaks.
 - `after`: the last event `seq` the app has stored. `0` for a device that has nothing yet.
+- `weft`? the newest [Weft](#views) version the app draws views in, `1` now. An app without it gets each view as its picture.
 - `device`: what changed about the device since it logged in, all optional: `tz`, `name`, `active` (whether someone is using it right now: its window focused, or the phone's app in front), and `front` (the conversation in front of them there, or `""` for none). A reply that comes into the conversation in front of someone using a device is read at once ([Unread](#unread)).
 
 ### `send`
@@ -835,13 +836,16 @@ An agent says where each page (`html_render`), file (`attach_files`) and card (`
 
 ## Views
 
-A view is a piece of native UI an agent wrote in Weft and put in its reply ([PLAN.md](../PLAN.md#weft), [docs/weft-spec.md](../docs/weft-spec.md)). It's behind the instance's `weft` setting (`LOOM_WEFT=1` in its environment) until Weft is on by default; with it off, `show_view` and `update_view` aren't offered.
+A view is a piece of native UI an agent wrote in Weft and put in its reply ([PLAN.md](../PLAN.md#weft), [docs/weft-spec.md](../docs/weft-spec.md)). It's behind the instance's `weft` setting (`LOOM_WEFT=1` in its environment) until Weft is on by default; with it off, `show_view`, `update_view` and `preview_view` aren't offered.
 
 - **The block.** `{"kind": "view", "view": {…}}`, placed as a card is ([Where things go in a reply](#where-things-go-in-a-reply)), with `fit` as a page has. Its `view` has `id`, `v` (the Weft version, `1`), `title`, `width` (`fill`, `fit` or pixels), `tree` (the resolved tree, [docs/weft-ir.md](../docs/weft-ir.md)), `actions` (the actions it declared), `logic` (true for a view with a script), `rev` (how many times it has changed), and once they're made `picture` and `picture_dark` (the person's files, as a page's are), and `state` and `data` where it has them.
 - **While the reply is written**, `show_view` sends a `view` frame (`run`, `message`, `block`, `view`) where `here` puts it, as a card's `card` frame, and again, at the same `block`, for each `update_view` of it in the same reply. The finished reply has it in `message.created`. `update_view` of a view in an earlier reply changes the kept message and sends `message.updated` with all of it.
 - **`view.changed`** (an event, with a number) says a view changed by its logic or its data, which can change it many times a second, so it carries only the view: `message`, `view` (its id), `rev`, and whichever of `tree`, `state` and `data` changed. The message keeps the view as it is now.
 - **From the apps**, as commands: `view.action` (`message`, `view`, `action`, `value`) for a button or a form whose action only the instance does, `agent` (the agent that showed it is woken, as a draft's card wakes it, told what was pressed) or `routine`; `reply`, `open` and `copy` the app does itself, a reply sent as the person's message; `view.event` (`message`, `view`, `node`, `handler`, `value`) for a view with logic; `view.watch` (`views`: the `message` and `view` of each on screen) for timers and live data; `view.export` (`message`, `view`, `format`: `png`, `pdf` or `html`, `scheme`, `width`), which answers with the file.
-- **Versions.** `hello`'s `weft` is the newest Weft version the app draws. Each view keeps its pictures for an app that draws an older one, or none.
+- **Its pictures.** Each time a view is shown or changes, the agent's browser draws it with Weft's web renderer (`design/weft.js`, built into the instance as `shared/weft/web.calx` by `scripts/weft_web.calx`) at the desktop's width (682 pixels), the whole of it, cut to what's drawn, at a scale of 2, in the light and then the dark, as `html_render`'s page is, and keeps them as the person's files `<title>.jpg`. Once both are in, the view gets `picture` and `picture_dark`, each `{file, width, height, page_width}`, without a new `rev`, sent as any change to it is. Pictures of a `rev` the view has moved past are dropped, as that one's own are coming. With no browser it goes without.
+- **Pictures by address.** An `img` with an https `url` is fetched by the instance on the links thread, never by the apps: at most 24 a view, each once however many views wait on it, none at a private address, at most 4 MiB, made at most 1600 pixels a side. It's kept as the person's file, and the view changes where it is then, the `img` getting `file`, `iw` and `ih` in place of `url`, one `rev` on. One that can't be had stays as it was.
+- **Versions.** `hello`'s `weft` is the newest Weft version the app draws. An app without it, or with an older one, gets each view block in every frame, event and result as its picture: a `file` block of `picture`'s file, `<title>.jpg` of type `image/jpeg` with its `width` and `height`, placed as the view was; or, before it has one, a `text` block, `<title>: a view this app is too old to show. Update loom to see it.` It gets no `view` frames, and sees the view once its reply is done. On `hello`, an app that draws Weft gets a `view` frame for each view in a reply still being written, as it gets its text and cards.
+- **`preview_view`** (an agent tool: `source`, `data`?, `state`?, `scheme`? `light` or `dark`, `width`? 682) builds the view as `show_view` would, without showing it, and has the agent's browser draw it with Weft's web renderer as `html_preview` draws a page, the whole of it at `width`, then run `weft.lint` on it. Its result is the picture, the size, and the lint's findings, at most 12, each `kind: text` (`overflow`, `contrast`, `crowding` or `small`), or that nothing's wrong with how it looks, and what the console said, if anything. A view that doesn't build is refused, line by line, as `show_view` refuses it. It runs without asking, as a read.
 
 ## Teaching a task, and proposals
 
