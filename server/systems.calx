@@ -25,9 +25,9 @@ pub struct System {
 // The systems a computer can have, the default first.
 pub fn systems() -> List<System> {
     return [
-        System { id: String("debian"), name: String("Debian"), driver: String("x11"), desktop: String("Debian with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 1.7 GB.") },
-        System { id: String("ubuntu"), name: String("Ubuntu"), driver: String("x11"), desktop: String("Ubuntu 24.04 with Xfce"), about: String("Xfce with Ubuntu's look, Firefox, LibreOffice, a terminal and a file manager. About 1.9 GB.") },
-        System { id: String("fedora"), name: String("Fedora"), driver: String("x11"), desktop: String("Fedora 42 with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 2.1 GB.") },
+        System { id: String("debian"), name: String("Debian"), driver: String("x11"), desktop: String("Debian with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 2.4 GB.") },
+        System { id: String("ubuntu"), name: String("Ubuntu"), driver: String("x11"), desktop: String("Ubuntu 24.04 with Xfce"), about: String("Xfce with Ubuntu's look, Firefox, LibreOffice, a terminal and a file manager. About 2.7 GB.") },
+        System { id: String("fedora"), name: String("Fedora"), driver: String("x11"), desktop: String("Fedora 42 with Xfce"), about: String("Xfce, Firefox, LibreOffice, a terminal and a file manager. About 3.1 GB.") },
     ]
 }
 
