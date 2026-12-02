@@ -423,7 +423,6 @@ pub fn summary(p: Package, problems: List<String>) -> Json {
     return Obj.new().s("name", m.name.copy()).s("version", m.version.copy()).s("license", m.license.copy()).s("description", m.description.copy()).j("categories", Json.Array(cats)).j("components", Json.Array(comps)).j("caps", package.caps_json(m.caps.copy())).j("can_do", Json.Array(can)).j("examples", Json.Array(exs)).j("problems", Json.Array(probs)).done()
 }
 
-
 // A view of a package's example, built with its components (and those of the
 // packages it requires) as the shop gives them: null where it doesn't build.
 pub fn view_of(sources: Json, source: String) -> Json {
