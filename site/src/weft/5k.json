@@ -97,6 +97,31 @@
              "clamp": 1,
              "ws": "nowrap"
             },
+            "v": {
+             "sm": {
+              "display": "none"
+             }
+            },
+            "runs": [
+             {
+              "text": "Now"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n6",
+            "s": {
+             "display": "none",
+             "overflow": "hidden",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "v": {
+             "sm": {
+              "display": "block"
+             }
+            },
             "runs": [
              {
               "text": "Best now"
@@ -107,7 +132,7 @@
          },
          {
           "t": "box",
-          "id": "n6",
+          "id": "n7",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -121,7 +146,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n7",
+            "id": "n8",
             "s": {
              "size": 22,
              "weight": 600,
@@ -138,7 +163,7 @@
          },
          {
           "t": "text",
-          "id": "n8",
+          "id": "n9",
           "s": {
            "fg": "@ok",
            "size": 13,
@@ -155,7 +180,7 @@
        },
        {
         "t": "box",
-        "id": "n9",
+        "id": "n10",
         "s": {
          "display": "flex",
          "dir": "col",
@@ -181,7 +206,7 @@
         "c": [
          {
           "t": "box",
-          "id": "n10",
+          "id": "n11",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -197,11 +222,36 @@
           "c": [
            {
             "t": "text",
-            "id": "n11",
+            "id": "n12",
             "s": {
              "overflow": "hidden",
              "clamp": 1,
              "ws": "nowrap"
+            },
+            "v": {
+             "sm": {
+              "display": "none"
+             }
+            },
+            "runs": [
+             {
+              "text": "April"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n13",
+            "s": {
+             "display": "none",
+             "overflow": "hidden",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "v": {
+             "sm": {
+              "display": "block"
+             }
             },
             "runs": [
              {
@@ -213,7 +263,7 @@
          },
          {
           "t": "box",
-          "id": "n12",
+          "id": "n14",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -227,7 +277,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n13",
+            "id": "n15",
             "s": {
              "size": 22,
              "weight": 600,
@@ -246,7 +296,7 @@
        },
        {
         "t": "box",
-        "id": "n14",
+        "id": "n16",
         "s": {
          "display": "flex",
          "dir": "col",
@@ -272,7 +322,7 @@
         "c": [
          {
           "t": "box",
-          "id": "n15",
+          "id": "n17",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -288,7 +338,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n16",
+            "id": "n18",
             "s": {
              "overflow": "hidden",
              "clamp": 1,
@@ -304,7 +354,7 @@
          },
          {
           "t": "box",
-          "id": "n17",
+          "id": "n19",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -318,7 +368,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n18",
+            "id": "n20",
             "s": {
              "size": 22,
              "weight": 600,
@@ -332,133 +382,149 @@
             ]
            },
            {
-            "t": "chart",
-            "id": "n19",
-            "kind": "sparkline",
-            "series": [
-             {
-              "name": "y",
-              "color": "@accent",
-              "mark": "line",
-              "points": [
-               [
-                0,
-                0.3
-               ],
-               [
-                0.1429,
-                0.4
-               ],
-               [
-                0.2857,
-                0.45
-               ],
-               [
-                0.4286,
-                0.55
-               ],
-               [
-                0.5714,
-                0.5
-               ],
-               [
-                0.7143,
-                0.6
-               ],
-               [
-                0.8571,
-                0.65
-               ],
-               [
-                1,
-                0.7
-               ]
-              ]
-             }
-            ],
-            "x": {
-             "labels": false,
-             "ticks": []
-            },
-            "y": {
-             "labels": false,
-             "ticks": []
-            },
-            "legend": "none",
-            "legend_items": [
-             {
-              "name": "y",
-              "color": "@accent"
-             }
-            ],
-            "grid": "none",
-            "tips": [
-             {
-              "at": 0,
-              "title": "0",
-              "values": [
-               "6"
-              ]
-             },
-             {
-              "at": 0.1429,
-              "title": "1",
-              "values": [
-               "8"
-              ]
-             },
-             {
-              "at": 0.2857,
-              "title": "2",
-              "values": [
-               "9"
-              ]
-             },
-             {
-              "at": 0.4286,
-              "title": "3",
-              "values": [
-               "11"
-              ]
-             },
-             {
-              "at": 0.5714,
-              "title": "4",
-              "values": [
-               "10"
-              ]
-             },
-             {
-              "at": 0.7143,
-              "title": "5",
-              "values": [
-               "12"
-              ]
-             },
-             {
-              "at": 0.8571,
-              "title": "6",
-              "values": [
-               "13"
-              ]
-             },
-             {
-              "at": 1,
-              "title": "7",
-              "values": [
-               "14"
-              ]
-             }
-            ],
+            "t": "box",
+            "id": "n21",
             "s": {
+             "display": "none",
+             "dir": "row",
+             "align": "center",
              "grow": 1,
              "shrink": 1,
              "basis": 0,
-             "h": 32,
              "minw": 0,
-             "maxw": 80,
-             "w": "full"
-            }
+             "maxw": 80
+            },
+            "v": {
+             "sm": {
+              "display": "flex"
+             }
+            },
+            "c": [
+             {
+              "t": "chart",
+              "id": "n22",
+              "kind": "sparkline",
+              "series": [
+               {
+                "name": "y",
+                "color": "@accent",
+                "mark": "line",
+                "points": [
+                 [
+                  0,
+                  0.3
+                 ],
+                 [
+                  0.1429,
+                  0.4
+                 ],
+                 [
+                  0.2857,
+                  0.45
+                 ],
+                 [
+                  0.4286,
+                  0.55
+                 ],
+                 [
+                  0.5714,
+                  0.5
+                 ],
+                 [
+                  0.7143,
+                  0.6
+                 ],
+                 [
+                  0.8571,
+                  0.65
+                 ],
+                 [
+                  1,
+                  0.7
+                 ]
+                ]
+               }
+              ],
+              "x": {
+               "labels": false,
+               "ticks": []
+              },
+              "y": {
+               "labels": false,
+               "ticks": []
+              },
+              "legend": "none",
+              "legend_items": [
+               {
+                "name": "y",
+                "color": "@accent"
+               }
+              ],
+              "grid": "none",
+              "tips": [
+               {
+                "at": 0,
+                "title": "0",
+                "values": [
+                 "6"
+                ]
+               },
+               {
+                "at": 0.1429,
+                "title": "1",
+                "values": [
+                 "8"
+                ]
+               },
+               {
+                "at": 0.2857,
+                "title": "2",
+                "values": [
+                 "9"
+                ]
+               },
+               {
+                "at": 0.4286,
+                "title": "3",
+                "values": [
+                 "11"
+                ]
+               },
+               {
+                "at": 0.5714,
+                "title": "4",
+                "values": [
+                 "10"
+                ]
+               },
+               {
+                "at": 0.7143,
+                "title": "5",
+                "values": [
+                 "12"
+                ]
+               },
+               {
+                "at": 0.8571,
+                "title": "6",
+                "values": [
+                 "13"
+                ]
+               },
+               {
+                "at": 1,
+                "title": "7",
+                "values": [
+                 "14"
+                ]
+               }
+              ],
+              "s": {
+               "w": "full",
+               "h": 32
+              }
+             }
+            ]
            }
           ]
          }
@@ -468,7 +534,7 @@
      },
      {
       "t": "chart",
-      "id": "n20",
+      "id": "n23",
       "kind": "area",
       "series": [
        {

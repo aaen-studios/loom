@@ -1,9 +1,36 @@
 <view title="5 km since spring">
   <col class="gap-4">
     <grid class="grid-cols-3 gap-3">
-      <Stat label="Best now" value="26:05" delta="-3:35" tone="ok" />
-      <Stat label="In April" value="29:40" />
-      <Stat label="Runs" value="83" trend={[6, 8, 9, 11, 10, 12, 13, 14]} />
+      <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
+        <row class="gap-1.5 text-sm text-ink-3">
+          <text class="truncate sm:hidden">Now</text>
+          <text class="truncate hidden sm:block">Best now</text>
+        </row>
+        <row class="items-end justify-between gap-3">
+          <text class="text-2xl font-semibold tabular-nums leading-tight">26:05</text>
+        </row>
+        <text class="text-sm font-medium text-ok">-3:35</text>
+      </col>
+      <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
+        <row class="gap-1.5 text-sm text-ink-3">
+          <text class="truncate sm:hidden">April</text>
+          <text class="truncate hidden sm:block">In April</text>
+        </row>
+        <row class="items-end justify-between gap-3">
+          <text class="text-2xl font-semibold tabular-nums leading-tight">29:40</text>
+        </row>
+      </col>
+      <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
+        <row class="gap-1.5 text-sm text-ink-3">
+          <text class="truncate">Runs</text>
+        </row>
+        <row class="items-end justify-between gap-3">
+          <text class="text-2xl font-semibold tabular-nums leading-tight">83</text>
+          <row class="hidden sm:flex flex-1 min-w-0 max-w-20">
+            <chart type="sparkline" class="w-full h-8" data={[6, 8, 9, 11, 10, 12, 13, 14]} colors="accent" />
+          </row>
+        </row>
+      </col>
     </grid>
     <chart type="area" class="h-40" x="month" y="best" format="duration" curve="smooth" min={1500} max={1800} data={[
       {"month": "Apr", "best": 1780}, {"month": "May", "best": 1745}, {"month": "Jun", "best": 1700},
