@@ -82,6 +82,9 @@ targets:
         INFOPLIST_FILE: Loom/Info.plist
         CODE_SIGN_ENTITLEMENTS: Loom/Loom.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The App icon setting's Light and Dark (Loom/App/Prefs.swift, AppIcon).
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Light AppIcon-Dark"
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_STRICT_CONCURRENCY: complete
         ENABLE_PREVIEWS: YES

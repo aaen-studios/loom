@@ -10,8 +10,9 @@
 //    `aarch64-ios-sim`, into build/ios/<platform>/, with its header loomcore.h;
 // 2. gives the header a module map, so Swift imports it as `LoomCore`;
 // 3. puts the libraries in build/ios/LoomCore.xcframework, which the app links;
-// 4. puts the app icon scripts/icons.calx makes, design/logo/ios/AppIcon.appiconset,
-//    in build/ios/Icons.xcassets, since Xcode's asset compiler doesn't follow links;
+// 4. puts the app icons scripts/icons.calx makes, design/logo/ios/AppIcon.appiconset
+//    and the alternates AppIcon-Light and AppIcon-Dark, in build/ios/Icons.xcassets,
+//    since Xcode's asset compiler doesn't follow links;
 // 5. puts Twemoji's pictures, design/twemoji/svg, in build/ios/Twemoji.xcassets, each
 //    keeping its vectors;
 // 6. puts Spools' marks, server/catalog/*.svg, and Voice's, shared/voice/*.svg, in
@@ -62,7 +63,16 @@ fn icons() ! Error {
     }
     try fs.make_dir_all(catalog.copy())
     try fs.write_text("{catalog}/Contents.json", String("\{\n  \"info\" : \{\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  \}\n\}\n"))
-    try fs.copy_dir_all(String("design/logo/ios/AppIcon.appiconset"), "{catalog}/AppIcon.appiconset")
+    for set in ["AppIcon", "AppIcon-Light", "AppIcon-Dark"] {
+        try fs.copy_dir_all("design/logo/ios/{set}.appiconset", "{catalog}/{set}.appiconset")
+    }
+    // The pictures Settings › App icon picks from, as images the app can draw.
+    for (name, png) in [("app-icon-automatic", "app-auto-256"), ("app-icon-light", "app-light-256"), ("app-icon-dark", "app-256")] {
+        let set = "{catalog}/{name}.imageset"
+        try fs.make_dir_all(set.copy())
+        try fs.copy("design/logo/png/{png}.png", "{set}/{png}.png")
+        try fs.write_text("{set}/Contents.json", "\{\n  \"images\" : [\n    \{\n      \"filename\" : \"{png}.png\",\n      \"idiom\" : \"universal\"\n    \}\n  ],\n  \"info\" : \{\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  \}\n\}\n")
+    }
 }
 
 /// Twemoji's pictures (PLAN.md, "Emoji") as build/ios/Twemoji.xcassets: each SVG in

@@ -11,7 +11,7 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSScreen, NSSound, NSView, NSWindow};
+use objc2_app_kit::{NSApplication, NSImage, NSScreen, NSSound, NSView, NSWindow};
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSBundle, NSData, NSError, NSObject, NSObjectProtocol, NSPoint,
     NSProcessInfo, NSRect, NSSize, NSString,
@@ -452,6 +452,38 @@ pub fn cant_update(bundle: &Path) -> Option<&'static str> {
         return Some("loom can't change the folder it's in. Move it to Applications, or ask whoever runs this Mac to update it.");
     }
     None
+}
+
+/// The Dock's icon while loom runs: the light or the dark one from loom's bundle
+/// (scripts/mac.calx), or, with `by_system` on macOS 26 and later, the bundle's own,
+/// which follows the system's appearance and its tint. A build from source has no
+/// bundle, and keeps the Dock's.
+pub fn set_dock_icon(dark: bool, by_system: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let version = NSProcessInfo::processInfo().operatingSystemVersion();
+    if by_system && version.majorVersion >= 26 {
+        // SAFETY: on the main thread, as AppKit asks.
+        unsafe { app.setApplicationIconImage(None) };
+        return;
+    }
+    let Some(bundle) = bundle() else {
+        return;
+    };
+    let name = if dark {
+        "loom-dark.icns"
+    } else {
+        "loom-light.icns"
+    };
+    let file = bundle.join("Contents/Resources").join(name);
+    let path = NSString::from_str(&file.to_string_lossy());
+    let Some(image) = NSImage::initWithContentsOfFile(NSImage::alloc(), &path) else {
+        return;
+    };
+    // SAFETY: on the main thread, as AppKit asks.
+    unsafe { app.setApplicationIconImage(Some(&image)) };
 }
 
 #[cfg(test)]

@@ -7,15 +7,21 @@ The mark is **the knot**: one thread with a loop that crosses itself, the same k
 | [`knot.svg`](knot.svg) | The mark, in `currentColor`, on a 32 × 32 grid. Use this everywhere you can. |
 | `png/light-<size>.png` | The mark in ink (`#111113`) on transparent, for light backgrounds. 16 to 1024 px. |
 | `png/dark-<size>.png` | The mark in `#ededee` on transparent, for dark backgrounds. 16 to 1024 px. |
-| `png/app-<size>.png` | The app icon: the mark in white on a dark rounded square. 16 to 1024 px. |
-| `png/app-light-<size>.png` | The light app icon: the mark in ink on a white rounded square with a hairline edge. 16 to 1024 px. |
+| `png/app-<size>.png` | The dark app icon: the mark in white on a dark rounded square. 16 to 1024 px. |
+| `png/app-light-<size>.png` | The light app icon: the mark in ink on a white rounded square with a hairline edge. 16 to 1024 px. It's the default everywhere. |
+| `png/app-auto-<size>.png` | The App icon setting's Automatic: the light app icon above the diagonal and the dark one below it. 64, 128 and 256 px. |
 | [`app-light.ico`](app-light.ico) | The Windows icon: the light app icon at 16, 24, 32, 48, 64, 128 and 256 px. It's loom.exe's first icon, the one Explorer shows. |
-| [`app.ico`](app.ico) | The dark app icon at the same sizes, loom.exe's second. The window, the taskbar and loom's shortcuts take whichever matches loom's theme, which follows the system's unless it's changed in Settings. |
+| [`app.ico`](app.ico) | The dark app icon at the same sizes, loom.exe's second. |
 | [`wordmark.svg`](wordmark.svg) | The wordmark, "loom" in Geist SemiBold with its tracking, as outlined paths in `currentColor`, for places without Geist. `calx scripts/wordmark.calx` makes it. |
-| [`app.icns`](app.icns) | The Mac icon: the app icon inset on Apple's grid (824 of 1024 px, with room for the shadow macOS adds), 16 to 1024 px. |
-| [`ios/AppIcon.appiconset`](ios/AppIcon.appiconset) | The iPhone icon at 1024 px, for Xcode: the app icon as an opaque square (iOS rounds it), the mark alone in light for dark mode, and in gray for tinted. |
+| [`loom.icon`](loom.icon) | The Mac icon for macOS 26 and later, as Icon Composer keeps it: white with the mark in ink, and in dark mode near black with the mark in light. macOS makes its tinted look from it. `scripts/mac.calx` compiles it with actool into the app's `Assets.car`. |
+| [`app-light.icns`](app-light.icns) | The light Mac icon: the light app icon inset on Apple's grid (824 of 1024 px, with room for the shadow macOS adds), 16 to 1024 px. Older macOS shows it. |
+| [`app.icns`](app.icns) | The dark Mac icon, the same way. |
+| [`ios/AppIcon.appiconset`](ios/AppIcon.appiconset) | The iPhone icon at 1024 px, for Xcode: the light app icon as an opaque square (iOS rounds it), the mark alone in light for dark mode, and in gray for tinted. |
+| [`ios/AppIcon-Light.appiconset`](ios/AppIcon-Light.appiconset), [`ios/AppIcon-Dark.appiconset`](ios/AppIcon-Dark.appiconset) | The iPhone's alternate icons: the light and the dark app icon as opaque squares. |
 
-`calx scripts/icons.calx` makes the Apple icons from `png/app-1024.png` and `png/dark-1024.png`, and the light app icon and `app-light.ico` from `png/app-1024.png` and `png/light-1024.png`.
+**Which icon shows.** The light one, unless the theme is dark. The desktop app's Settings › Appearance › App icon is Automatic, Light or Dark. Automatic follows loom's theme, which follows the system's unless it's changed in Settings: on Windows the window, the taskbar and loom's shortcuts take the matching icon, and on a Mac the Dock does while loom runs. With the theme left to the system on macOS 26 and later, the Dock shows the app's own icon, which follows the system's light, dark and tinted looks. On the iPhone, Settings › App icon's Automatic is the app's own icon, which iOS shows in the look of the person's home screen, and Light and Dark are the alternate icons.
+
+`calx scripts/icons.calx` makes the light app icon's and Automatic's PNGs, `app-light.ico`, `loom.icon`, both `.icns` and the iPhone's sets, from `png/app-1024.png`, `png/light-1024.png` and `png/dark-1024.png`.
 
 ## Drawing it
 

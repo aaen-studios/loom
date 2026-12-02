@@ -31,173 +31,183 @@ struct SettingsView: View {
     var body: some View {
         let model = session.model
         NavigationStack {
-            List {
-                Section("Account") {
-                    Row(label: "Username", value: username.isEmpty ? "—" : username)
-                    Row(label: "This phone", value: model.thisDevice?.name ?? UIDevice.current.name)
-                }
-                Section("Instance") {
-                    Row(label: "Address", value: server.isEmpty ? "—" : server)
-                    Row(label: "Connection", value: connection(model.conn))
-                }
-                Section {
-                    NavigationLink {
-                        AddDeviceView()
-                    } label: {
-                        Text("Add a device").font(Fonts.body).foregroundStyle(P.ink)
+            ScrollViewReader { scroll in
+                List {
+                    Section("Account") {
+                        Row(label: "Username", value: username.isEmpty ? "—" : username)
+                        Row(label: "This phone", value: model.thisDevice?.name ?? UIDevice.current.name)
                     }
-                }
-                if !model.devices.isEmpty {
-                    Section("Your devices") {
-                        ForEach(model.devices) { d in
-                            HStack {
-                                Image(systemName: icon(d.kind)).foregroundStyle(P.ink3).frame(width: 22)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(d.name).font(Fonts.body).foregroundStyle(P.ink)
-                                    if d.id != model.me?.device, let line = seen(d) {
-                                        Text(line).font(Fonts.caption).foregroundStyle(P.ink3)
+                    Section("Instance") {
+                        Row(label: "Address", value: server.isEmpty ? "—" : server)
+                        Row(label: "Connection", value: connection(model.conn))
+                    }
+                    Section {
+                        NavigationLink {
+                            AddDeviceView()
+                        } label: {
+                            Text("Add a device").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                    }
+                    if !model.devices.isEmpty {
+                        Section("Your devices") {
+                            ForEach(model.devices) { d in
+                                HStack {
+                                    Image(systemName: icon(d.kind)).foregroundStyle(P.ink3).frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(d.name).font(Fonts.body).foregroundStyle(P.ink)
+                                        if d.id != model.me?.device, let line = seen(d) {
+                                            Text(line).font(Fonts.caption).foregroundStyle(P.ink3)
+                                        }
+                                    }
+                                    Spacer()
+                                    if d.id == model.me?.device {
+                                        Text("This phone").font(Fonts.caption).foregroundStyle(P.ink3)
                                     }
                                 }
-                                Spacer()
-                                if d.id == model.me?.device {
-                                    Text("This phone").font(Fonts.caption).foregroundStyle(P.ink3)
-                                }
-                            }
-                            .swipeActions {
-                                if d.id != model.me?.device {
-                                    Button("Remove", role: .destructive) { session.send(model.removeDevice(d.id)) }
+                                .swipeActions {
+                                    if d.id != model.me?.device {
+                                        Button("Remove", role: .destructive) { session.send(model.removeDevice(d.id)) }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                if model.hasPassword == false {
+                    if model.hasPassword == false {
+                        Section {
+                            SetPassword()
+                        }
+                    }
                     Section {
-                        SetPassword()
-                    }
-                }
-                Section {
-                    NavigationLink {
-                        SpoolsView()
-                    } label: {
-                        Text("Spools").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                    NavigationLink {
-                        SecretsView()
-                    } label: {
-                        Text("Secrets").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                    NavigationLink {
-                        RoutinesView()
-                    } label: {
-                        Text("Routines").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                }
-                Section("Chat") {
-                    Picker(selection: $replies) {
-                        Text("Bubbles").tag(Prefs.bubbles)
-                        Text("Plain").tag(Prefs.plain)
-                    } label: {
-                        Text("Agent replies").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                    .tint(P.ink3)
-                    Toggle(isOn: $vibrant) {
-                        Text("Vibrant bubbles").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                    Toggle(isOn: $showContext) {
-                        Text("Show context").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                    NavigationLink {
-                        EmojiSettingsView()
-                    } label: {
-                        Text("Emoji").font(Fonts.body).foregroundStyle(P.ink)
-                    }
-                }
-                Section {
-                    HStack {
-                        Text("Notifications").font(Fonts.body).foregroundStyle(P.ink)
-                        Spacer()
-                        switch notifications {
-                        case .authorized, .provisional, .ephemeral:
-                            Text("On").font(Fonts.body).foregroundStyle(P.ink3)
-                        case .denied:
-                            Button("Open Settings") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            }
-                            .font(Fonts.body)
-                        default:
-                            Button("Turn on") {
-                                Task {
-                                    _ = await Notifications.ask()
-                                    notifications = await Notifications.status()
-                                }
-                            }
-                            .font(Fonts.body)
+                        NavigationLink {
+                            SpoolsView()
+                        } label: {
+                            Text("Spools").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        NavigationLink {
+                            SecretsView()
+                        } label: {
+                            Text("Secrets").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        NavigationLink {
+                            RoutinesView()
+                        } label: {
+                            Text("Routines").font(Fonts.body).foregroundStyle(P.ink)
                         }
                     }
-                    NavigationLink {
-                        SoundsView()
-                    } label: {
-                        Text("Sounds").font(Fonts.body).foregroundStyle(P.ink)
+                    Section("App icon") {
+                        AppIconPicker()
                     }
-                } footer: {
-                    Text("The lock screen needs push on your instance")
-                        .font(Fonts.caption)
-                }
-                Section {
-                    NavigationLink {
-                        VoiceView()
-                    } label: {
-                        Text("Voice").font(Fonts.body).foregroundStyle(P.ink)
+                    .id("app-icon")
+                    Section("Chat") {
+                        Picker(selection: $replies) {
+                            Text("Bubbles").tag(Prefs.bubbles)
+                            Text("Plain").tag(Prefs.plain)
+                        } label: {
+                            Text("Agent replies").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        .tint(P.ink3)
+                        Toggle(isOn: $vibrant) {
+                            Text("Vibrant bubbles").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        Toggle(isOn: $showContext) {
+                            Text("Show context").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        NavigationLink {
+                            EmojiSettingsView()
+                        } label: {
+                            Text("Emoji").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                    }
+                    Section {
+                        HStack {
+                            Text("Notifications").font(Fonts.body).foregroundStyle(P.ink)
+                            Spacer()
+                            switch notifications {
+                            case .authorized, .provisional, .ephemeral:
+                                Text("On").font(Fonts.body).foregroundStyle(P.ink3)
+                            case .denied:
+                                Button("Open Settings") {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        UIApplication.shared.open(url)
+                                    }
+                                }
+                                .font(Fonts.body)
+                            default:
+                                Button("Turn on") {
+                                    Task {
+                                        _ = await Notifications.ask()
+                                        notifications = await Notifications.status()
+                                    }
+                                }
+                                .font(Fonts.body)
+                            }
+                        }
+                        NavigationLink {
+                            SoundsView()
+                        } label: {
+                            Text("Sounds").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                    } footer: {
+                        Text("The lock screen needs push on your instance")
+                            .font(Fonts.caption)
+                    }
+                    Section {
+                        NavigationLink {
+                            VoiceView()
+                        } label: {
+                            Text("Voice").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                    }
+                    Section {
+                        NavigationLink {
+                            WhatsNewView()
+                        } label: {
+                            Text("What's new").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                    }
+                    Section("Credits") {
+                        EmojiCredits()
+                    }
+                    Section {
+                        Button(role: .destructive) {
+                            confirmSignOut = true
+                        } label: {
+                            Text("Sign out").font(Fonts.body).foregroundStyle(P.bad)
+                        }
+                    } footer: {
+                        Text("loom \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")\(session.sample ? ", on sample data" : "")")
+                            .font(Fonts.caption)
                     }
                 }
-                Section {
-                    NavigationLink {
-                        WhatsNewView()
-                    } label: {
-                        Text("What's new").font(Fonts.body).foregroundStyle(P.ink)
+                // `-appIcon` at launch scrolls to App icon, for its screenshots.
+                .task {
+                    if ProcessInfo.processInfo.arguments.contains("-appIcon") { scroll.scrollTo("app-icon", anchor: .center) }
+                }
+                .scrollContentBackground(.hidden)
+                .background(P.side)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }.font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
                     }
                 }
-                Section("Credits") {
-                    EmojiCredits()
-                }
-                Section {
-                    Button(role: .destructive) {
-                        confirmSignOut = true
-                    } label: {
-                        Text("Sign out").font(Fonts.body).foregroundStyle(P.bad)
+                .confirmationDialog("Sign out of this instance?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                    Button("Sign out", role: .destructive) {
+                        session.signOut()
+                        dismiss()
                     }
-                } footer: {
-                    Text("loom \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")\(session.sample ? ", on sample data" : "")")
-                        .font(Fonts.caption)
+                } message: {
+                    Text("Your agents and chats stay on the instance")
                 }
+                .navigationDestination(isPresented: $addingDevice) { AddDeviceView() }
+                .navigationDestination(isPresented: $emojiSettings) { EmojiSettingsView() }
+                .navigationDestination(isPresented: $spoolsOpen) { SpoolsView() }
+                .navigationDestination(isPresented: $routinesOpen) { RoutinesView() }
+                .navigationDestination(isPresented: $secretsOpen) { SecretsView() }
+                .navigationDestination(isPresented: $soundsOpen) { SoundsView() }
+                .navigationDestination(isPresented: $voiceOpen) { VoiceView() }
             }
-            .scrollContentBackground(.hidden)
-            .background(P.side)
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
-                }
-            }
-            .confirmationDialog("Sign out of this instance?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) {
-                    session.signOut()
-                    dismiss()
-                }
-            } message: {
-                Text("Your agents and chats stay on the instance")
-            }
-            .navigationDestination(isPresented: $addingDevice) { AddDeviceView() }
-            .navigationDestination(isPresented: $emojiSettings) { EmojiSettingsView() }
-            .navigationDestination(isPresented: $spoolsOpen) { SpoolsView() }
-            .navigationDestination(isPresented: $routinesOpen) { RoutinesView() }
-            .navigationDestination(isPresented: $secretsOpen) { SecretsView() }
-            .navigationDestination(isPresented: $soundsOpen) { SoundsView() }
-            .navigationDestination(isPresented: $voiceOpen) { VoiceView() }
         }
         .task { notifications = await Notifications.status() }
         .onAppear {
@@ -318,6 +328,46 @@ private struct SetPassword: View {
                 open = true
             } label: {
                 Text("Set a password").font(Fonts.body).foregroundStyle(P.ink)
+            }
+        }
+    }
+}
+
+/// Settings › App icon: each icon as a picture with its name under it, the one in use
+/// ringed in ink (AppIcon).
+private struct AppIconPicker: View {
+    @State private var now = AppIcon.current
+
+    var body: some View {
+        HStack {
+            ForEach(AppIcon.allCases) { icon in
+                Button {
+                    now = icon
+                    icon.use()
+                } label: {
+                    VStack(spacing: 6) {
+                        Image("app-icon-\(icon.rawValue)")
+                            .resizable()
+                            .frame(width: 52, height: 52)
+                            .padding(3)
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(now == icon ? P.ink : .clear, lineWidth: 2))
+                        Text(icon.title)
+                            .font(now == icon ? Fonts.ui(Tokens.PhoneSize.caption, .medium) : Fonts.caption)
+                            .foregroundStyle(now == icon ? P.ink : P.ink2)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(now == icon ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 8)
+        // `-appIcon light` or `dark` at launch picks it, for screenshots of the home screen.
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            if let at = args.firstIndex(of: "-appIcon"), at + 1 < args.count, let icon = AppIcon(rawValue: args[at + 1]) {
+                now = icon
+                icon.use()
             }
         }
     }
