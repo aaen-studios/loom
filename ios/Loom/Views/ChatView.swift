@@ -560,7 +560,9 @@ struct ChatView: View {
         let model = session.model
         if model.messages.contains(where: { $0.id == to }) {
             model.jumpTo = nil
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(to, anchor: .center) }
+            // `-top` at launch puts its top at the top, for screenshots of a tall one.
+            let anchor: UnitPoint = ProcessInfo.processInfo.arguments.contains("-top") ? .top : .center
+            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(to, anchor: anchor) }
             lit = to
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                 if lit == to { withAnimation { lit = nil } }
@@ -1217,7 +1219,9 @@ struct Reply: View {
     @ViewBuilder
     private func placed(_ i: Int) -> some View {
         let b = message.blocks[i]
-        if let f = b.file {
+        if b.kind == "view" {
+            WeftInChat(message: message.id, view: b.view, tint: P.thread(agent?.color ?? ""))
+        } else if let f = b.file {
             if f.isPage {
                 FileView(file: f)
                     .padding(2)
@@ -1297,6 +1301,8 @@ struct Reply: View {
             if let f = b.file { FileView(file: f) }
         case "card":
             if let c = b.card { CardView(card: c, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "") }
+        case "view":
+            WeftInChat(message: message.id, view: b.view, tint: P.thread(agent?.color ?? ""))
         case "notice" where !b.text.isEmpty:
             // One line from loom, not the agent's own words: small and quiet.
             Text(b.text).font(Fonts.caption).foregroundStyle(P.ink3)

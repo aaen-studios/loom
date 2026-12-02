@@ -1,0 +1,343 @@
+import Foundation
+import Testing
+@testable import Loom
+
+// Views (Weft/): their trees read as docs/weft-ir.md has them, their boxes laid out, what
+// a press in one sends, the filters and sorts picked here, and `view.changed` applied.
+
+/// A view with `tree`, as a block's `view` holds it.
+private func view(_ tree: JSON, id: String = "view_1", rev: Int = 0, logic: Bool = false) -> JSON {
+    ["id": JSON(id), "v": 1, "title": "Sales", "width": "fill", "rev": JSON(rev), "logic": JSON(logic), "actions": ["agent"], "tree": tree]
+}
+
+private func words(_ id: String, _ text: String) -> JSON {
+    ["t": "text", "id": JSON(id), "runs": [["text": JSON(text)]]]
+}
+
+private func box(_ id: String, _ c: [JSON], s: JSON = [:]) -> JSON {
+    ["t": "box", "id": JSON(id), "s": s, "c": .array(c)]
+}
+
+/// A reply in `c_1` that shows `v`.
+private func reply(_ id: String, _ v: JSON) -> JSON {
+    ["id": JSON(id), "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1_795_187_000_000, "blocks": [["kind": "view", "view": v]]]
+}
+
+/// The words of every text node in a tree, in order.
+private func said(_ n: WNode) -> String { n.words }
+
+@MainActor
+struct WeftTreeTests {
+    @Test func everyGalleryViewReads() {
+        let all = Sample.views
+        #expect(all.count == 21)
+        for (name, v) in all {
+            #expect(WeftView(v) != nil, "\(name) didn't read")
+        }
+    }
+
+    @Test func aTreeReadsItsKindsAndStyles() throws {
+        let tree = box("n0", [
+            words("n1", "Revenue"),
+            ["t": "progress", "id": "n2", "value": .number(0.4)],
+            ["t": "select", "id": "n3", "value": "EU", "options": [["value": "EU", "label": "EU"], ["value": "US", "label": "US"]], "style": "segmented", "filter": "sales.region"],
+        ], s: ["display": "flex", "dir": "row", "gap": [8, 12], "fg": "@ink-2/0.5", "bg": "#ff000080", "w": "50%", "p": [4, 8, 4, 8]])
+        let v = try #require(WeftView(view(tree)))
+        #expect(v.id == "view_1")
+        #expect(v.width == .fill)
+        let s = v.tree.s
+        #expect(s.dir == "row")
+        #expect(s.gap == [8, 12])
+        #expect(s.fg == .token("ink-2", 0.5))
+        #expect(s.bg == .color(.rgba(0xff00_0080)))
+        #expect(s.w == .pct(0.5))
+        #expect(v.tree.c.count == 3)
+        #expect(said(v.tree.c[0]) == "Revenue")
+        if case .progress(let p, _) = v.tree.c[1].kind { #expect(p == 0.4) } else { Issue.record("not a progress") }
+        if case .select(let sel) = v.tree.c[2].kind {
+            #expect(sel.segmented)
+            #expect(sel.options.map(\.value) == ["EU", "US"])
+        } else {
+            Issue.record("not a select")
+        }
+        #expect(v.tree.c[2].filter == "sales.region")
+    }
+
+    @Test func aTreePastItsLimitsIsntDrawn() {
+        var deep: JSON = words("leaf", "Deep")
+        for i in 0..<70 { deep = box("b\(i)", [deep]) }
+        #expect(WeftView(view(deep)) == nil)
+    }
+
+    @Test func aFormThatRepliesSaysItsFieldsAsLines() {
+        #expect(replyLines([("From", "Oslo"), ("Bike", true), ("Late", false), ("Seats", 2)]) == "From: Oslo\nBike: yes\nLate: no\nSeats: 2")
+        #expect(stoppedWords("it took too long") == "This view stopped: it took too long")
+        #expect(typedValue("number", "4") == JSON(4))
+        #expect(typedValue("number", "4.5") == .number(4.5))
+        #expect(typedValue("number", "") == .null)
+        #expect(typedValue("text", "4") == "4")
+    }
+}
+
+@MainActor
+struct WeftLayoutTests {
+    /// Every item `size` big, whatever it's offered.
+    private func fixed(_ size: CGSize) -> WMeasure { { _, _, _ in size } }
+
+    private func sized(_ w: Double, grow: Double = 0) -> WItem {
+        var it = WItem()
+        it.w = .px(w)
+        it.h = .px(20)
+        it.grow = grow
+        return it
+    }
+
+    @Test func aRowGrowsItsItemsIntoWhatsLeft() {
+        var b = WBox()
+        b.row = true
+        b.gap = [0, 10]
+        let out = WeftFlow.layout(b, [sized(50, grow: 1), sized(50, grow: 1)], width: .exactly(300), height: nil, measure: fixed(CGSize(width: 50, height: 20)))
+        #expect(out.frames[0] == CGRect(x: 0, y: 0, width: 145, height: 20))
+        #expect(out.frames[1] == CGRect(x: 155, y: 0, width: 145, height: 20))
+        #expect(out.size.height == 20)
+    }
+
+    @Test func aRowSpreadsItsItemsAndKeepsInsideItsPadding() {
+        var b = WBox()
+        b.row = true
+        b.justify = "between"
+        b.pad = [8, 12, 8, 12]
+        let out = WeftFlow.layout(b, [sized(40), sized(40), sized(40)], width: .exactly(224), height: nil, measure: fixed(.zero))
+        #expect(out.frames.map(\.minX) == [12, 92, 172])
+        #expect(out.frames.allSatisfy { $0.minY == 8 })
+        #expect(out.size == CGSize(width: 224, height: 36))
+    }
+
+    @Test func aRowThatWrapsStartsANewLine() {
+        var b = WBox()
+        b.row = true
+        b.wrap = true
+        b.gap = [4, 4]
+        let out = WeftFlow.layout(b, [sized(60), sized(60), sized(60)], width: .exactly(130), height: nil, measure: fixed(.zero))
+        #expect(out.frames[1].minX == 64)
+        #expect(out.frames[2].minX == 0)
+        #expect(out.frames[2].minY == 24)
+        #expect(out.size.height == 44)
+    }
+
+    @Test func aColumnStretchesAndCentres() {
+        var b = WBox()
+        b.align = "center"
+        let out = WeftFlow.layout(b, [sized(40), WItem()], width: .exactly(200), height: nil, measure: fixed(CGSize(width: 30, height: 10)))
+        #expect(out.frames[0].minX == 80)
+        #expect(out.frames[1].minY == 20)
+        #expect(out.frames[1].width == 30)
+    }
+
+    @Test func aGridSharesItsColumns() {
+        var b = WBox()
+        b.mode = .grid
+        b.cols = [.fr(1), .fr(1)]
+        b.gap = [6, 10]
+        let items = (0..<3).map { _ in WItem() }
+        let out = WeftFlow.layout(b, items, width: .exactly(210), height: nil, measure: fixed(CGSize(width: 10, height: 20)))
+        #expect(out.frames[0] == CGRect(x: 0, y: 0, width: 100, height: 20))
+        #expect(out.frames[1] == CGRect(x: 110, y: 0, width: 100, height: 20))
+        #expect(out.frames[2] == CGRect(x: 0, y: 26, width: 100, height: 20))
+    }
+
+    @Test func aGridItemSpansColumns() {
+        var b = WBox()
+        b.mode = .grid
+        b.cols = [.px(50), .fr(1), .fr(1)]
+        var wide = WItem()
+        wide.col = [0, 2]
+        let out = WeftFlow.layout(b, [WItem(), wide], width: .exactly(250), height: nil, measure: fixed(CGSize(width: 10, height: 20)))
+        #expect(out.frames[0].width == 50)
+        #expect(out.frames[1] == CGRect(x: 50, y: 0, width: 200, height: 20))
+    }
+
+    @Test func lengthsResolveAgainstTheirBox() {
+        #expect(WLen.pct(0.25).resolve(400) == 100)
+        #expect(WLen.full.resolve(320) == 320)
+        #expect(WLen.px(12).resolve(nil) == 12)
+        #expect(WLen.fit.resolve(100) == nil)
+        #expect(WeftFlow.clamp(500, 0, 300) == 300)
+        #expect(WeftFlow.clamp(10, 40, nil) == 40)
+    }
+}
+
+@MainActor
+struct WeftModelTests {
+    private func opened() -> Model {
+        let m = caughtUp()
+        m.select("a_1")
+        return m
+    }
+
+    @Test func aViewBlockIsDrawnAndOneThatCantBeSaysSo() throws {
+        let m = opened()
+        came(m, [reply("m_1", view(box("n0", [words("n1", "Hi")])))])
+        let b = try #require(m.shown.first?.blocks.first)
+        #expect(b.kind == "view")
+        #expect(b.view?.title == "Sales")
+        let ps = parts(try #require(m.shown.first), tools: [])
+        #expect(ps.count == 1)
+        came(m, [reply("m_2", ["id": "view_2", "title": "Broken"])])
+        #expect(m.shown.first?.blocks.first?.view == nil)
+        #expect(parts(try #require(m.shown.first), tools: []).count == 1)
+    }
+
+    @Test func pressesGoAsTheirCommands() throws {
+        let m = opened()
+        let action = try #require(m.viewAct(message: "m_1", view: "view_1", WAct(action: "agent", value: ["ask": "why"])))
+        #expect(action["name"] == "view.action")
+        #expect(action["args"] == ["message": "m_1", "view": "view_1", "action": "agent", "value": ["ask": "why"]])
+        let event = try #require(m.viewAct(message: "m_1", view: "view_1", .event("n4", "h2", 3)))
+        #expect(event["name"] == "view.event")
+        #expect(event["args"] == ["message": "m_1", "view": "view_1", "node": "n4", "handler": "h2", "value": 3])
+        let said = try #require(m.viewAct(message: "m_1", view: "view_1", WAct(action: "reply", value: "From: Oslo")))
+        #expect(said["t"] == "send")
+        #expect(said["agent"] == "a_1")
+        #expect(said["text"] == "From: Oslo")
+        #expect(m.viewAct(message: "m_1", view: "view_1", WAct(action: "open", value: "https://loom.rip")) == nil)
+    }
+
+    @Test func aSortCyclesAndAFilterClears() {
+        #expect(WeftPicked.nextSort(nil, "total") == "total")
+        #expect(WeftPicked.nextSort("total", "total") == "-total")
+        #expect(WeftPicked.nextSort("-total", "total") == nil)
+        #expect(WeftPicked.nextSort("-day", "total") == "total")
+        var p = WeftPicked()
+        let first = p.pick("filter", ["filter": "sales.region", "value": "EU"])
+        let same = p.pick("filter", ["filter": "sales.region", "value": "EU"])
+        #expect(first)
+        #expect(!same)
+        #expect(p.filter("sales.region") == "EU")
+        let cleared = p.pick("filter", ["filter": "sales.region", "value": ""])
+        #expect(cleared)
+        #expect(p.isEmpty)
+    }
+
+    @Test func aPickAsksForTheViewsTreeAndDrawsIt() throws {
+        let m = opened()
+        let own = box("n0", [words("n1", "All rows")])
+        came(m, [reply("m_1", view(own))])
+        let ask = try #require(m.viewAct(message: "m_1", view: "view_1", .filter("sales.region", "EU")))
+        #expect(ask["name"] == "view.filter")
+        #expect(ask["args"] == ["message": "m_1", "view": "view_1", "filters": ["sales.region": "EU"], "sort": [:]])
+        let v = try #require(m.shown.first?.blocks.first?.view)
+        #expect(m.weftShown("m_1", v).view.tree.words == "All rows")
+        m.take(["t": "result", "id": ask["id"], "ok": true, "value": ["tree": box("n0", [words("n1", "EU rows")])]])
+        let (drawn, picked, _) = m.weftShown("m_1", v)
+        #expect(drawn.tree.words == "EU rows")
+        #expect(picked?.filter("sales.region") == "EU")
+        // An older ask's answer, come after, is left.
+        let again = try #require(m.viewAct(message: "m_1", view: "view_1", .sort("n5", "total")))
+        let later = try #require(m.viewAct(message: "m_1", view: "view_1", .sort("n5", "total")))
+        m.take(["t": "result", "id": later["id"], "ok": true, "value": ["tree": box("n0", [words("n1", "Newest")])]])
+        m.take(["t": "result", "id": again["id"], "ok": true, "value": ["tree": box("n0", [words("n1", "Older")])]])
+        #expect(m.weftShown("m_1", v).view.tree.words == "Newest")
+        // Nothing picked any more: the view's own tree, and nothing asked.
+        #expect(m.viewAct(message: "m_1", view: "view_1", .filter("sales.region", .null)) != nil)
+        #expect(m.viewAct(message: "m_1", view: "view_1", .sort("n5", "total")) == nil)
+        #expect(m.weftShown("m_1", v).view.tree.words == "All rows")
+    }
+
+    @Test func aViewChangedUnderItsPicksIsAskedForAgain() throws {
+        let m = opened()
+        came(m, [reply("m_1", view(box("n0", [words("n1", "One")])))])
+        _ = m.viewAct(message: "m_1", view: "view_1", .filter("sales.region", "EU"))
+        #expect(m.weftSettle().isEmpty)
+        m.take(["t": "event", "kind": "view.changed", "seq": 3, "message": "m_1", "view": "view_1", "rev": 1, "tree": box("n0", [words("n1", "Two")])])
+        let again = m.weftSettle()
+        #expect(again.count == 1)
+        #expect(again.first?["name"] == "view.filter")
+    }
+
+    @Test func viewChangedTakesItsTreeOrItsOps() throws {
+        let m = opened()
+        came(m, [reply("m_1", view(box("n0", [words("n1", "Before"), words("n2", "Kept")]), rev: 2, logic: true))])
+        m.take(["t": "event", "kind": "view.changed", "seq": 3, "message": "m_1", "view": "view_1", "rev": 3, "tree": box("n0", [words("n1", "After"), words("n2", "Kept")])])
+        #expect(m.shown.first?.blocks.first?.view?.tree.words.contains("After") == true)
+        #expect(m.shown.first?.blocks.first?.view?.rev == 3)
+        // As ops, once it's long.
+        m.take(["t": "event", "kind": "view.changed", "seq": 4, "message": "m_1", "view": "view_1", "rev": 4,
+                "ops": [["op": "runs", "id": "n1", "runs": [["text": "Third"]]], ["op": "style", "id": "n2", "s": ["weight": 600]]]])
+        let v = try #require(m.shown.first?.blocks.first?.view)
+        #expect(v.tree.words.contains("Third"))
+        #expect(v.tree.c[1].s.weight == 600)
+        // An older one is left.
+        m.take(["t": "event", "kind": "view.changed", "seq": 5, "message": "m_1", "view": "view_1", "rev": 1, "tree": box("n0", [words("n1", "Old")])])
+        #expect(m.shown.first?.blocks.first?.view?.tree.words.contains("Third") == true)
+        // Its logic stopped: it says why under its last tree.
+        m.take(["t": "event", "kind": "view.changed", "seq": 6, "message": "m_1", "view": "view_1", "rev": 5, "stopped": "it took too long"])
+        #expect(m.shown.first?.blocks.first?.view?.stopped == "it took too long")
+        // Read again from a cache that hasn't caught up, it keeps its newest self.
+        came(m, [reply("m_1", view(box("n0", [words("n1", "Before")]), rev: 2, logic: true))])
+        #expect(m.shown.first?.blocks.first?.view?.rev == 5)
+    }
+
+    @Test func aViewInAReplyBeingWrittenTakesItsPlace() throws {
+        let m = opened()
+        m.take(["t": "view", "message": "m_9", "block": 1, "view": view(box("n0", [words("n1", "Live")]))])
+        #expect(m.live["m_9"]?.count == 2)
+        #expect(m.live["m_9"]?[1].view?.tree.words == "Live")
+    }
+
+    @Test func theInstanceHearsWhichViewsAreOnScreen() throws {
+        let m = opened()
+        _ = m.weftOnScreen("m_1", "view_1", true)
+        let watch = try #require(m.watchFrame())
+        #expect(watch["name"] == "view.watch")
+        #expect(watch["args"] == ["views": [["message": "m_1", "view": "view_1"]]])
+        #expect(m.watchFrame() == nil)
+        _ = m.weftOnScreen("m_1", "view_1", false)
+        #expect(m.watchFrame()?["args"] == ["views": []])
+        // After a reconnect it's told again.
+        _ = m.weftOnScreen("m_1", "view_1", true)
+        _ = m.watchFrame()
+        m.take(["t": "core.conn", "state": "connecting"])
+        #expect(m.watchFrame() == nil)
+        m.take(["t": "core.conn", "state": "live"])
+        m.take(["t": "synced", "seq": 9])
+        #expect(m.pending.contains { $0["name"] == "view.watch" })
+    }
+}
+
+struct WeftPaceTests {
+    @Test func typingGoesAtMostEvery50ms() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        var t = WThrottle()
+        #expect(t.push("a", t0) == .send("a"))
+        guard case .wait(let after) = t.push("ab", t0.addingTimeInterval(0.01)) else {
+            Issue.record("didn't wait")
+            return
+        }
+        #expect(abs(after - 0.04) < 0.000_001)
+        #expect(t.push("abc", t0.addingTimeInterval(0.02)) == .held)
+        #expect(t.due(t0.addingTimeInterval(0.05)) == "abc")
+        #expect(t.push("abcd", t0.addingTimeInterval(0.2)) == .send("abcd"))
+    }
+
+    @Test func aFieldFollowsItsTreeUnlessThePersonIsInIt() {
+        let now = Date(timeIntervalSince1970: 1000)
+        #expect(WFollow.of(seen: nil, tree: "1", focused: false, sent: nil, now: now) == .take)
+        #expect(WFollow.of(seen: "1", tree: "1", focused: false, sent: nil, now: now) == .same)
+        #expect(WFollow.of(seen: "1", tree: "2", focused: true, sent: nil, now: now) == .hold)
+        #expect(WFollow.of(seen: "1", tree: "2", focused: false, sent: ("3", now.addingTimeInterval(-0.5)), now: now) == .hold)
+        #expect(WFollow.of(seen: "1", tree: "2", focused: false, sent: ("3", now.addingTimeInterval(-2)), now: now) == .take)
+    }
+
+    @Test func anAnswerForTheViewsOlderSelfShowsAMoment() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var k = WeftKept()
+        k.answer = (["t": "box"], 1, 1)
+        k.asked = (2, now)
+        #expect(k.shown(rev: 1, now: now).tree != nil)
+        let (tree, until) = k.shown(rev: 2, now: now.addingTimeInterval(0.1))
+        #expect(tree != nil)
+        #expect(until == now.addingTimeInterval(WeftPace.keep))
+        #expect(k.shown(rev: 2, now: now.addingTimeInterval(0.4)).tree == nil)
+    }
+}

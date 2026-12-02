@@ -1,0 +1,315 @@
+import Foundation
+import Observation
+
+// The app's side of what a person does in a view (docs/weft-spec.md, "Logic" and
+// "Interaction without logic"), as desktop/src/weft/logic.rs and picks.rs have it: when a
+// field's events go, whether a change from the instance shows in a field, the filters and
+// sorts picked here, and which views are on screen. The script, the filtering and the
+// sorting run on the instance; this only paces what goes to it and keeps what's the
+// device's own.
+
+enum WeftPace {
+    /// A field's typing goes to its logic at most this often.
+    static let every: TimeInterval = 0.05
+    /// A search field's typing filters at most this often.
+    static let search: TimeInterval = 0.15
+    /// How long a value a field sent holds against older ones coming back.
+    static let echo: TimeInterval = 1
+    /// How long which views are on screen stays the same before the instance is told.
+    static let settle: TimeInterval = 0.25
+    /// How long a view's last filtered tree stays drawn after the view itself changed,
+    /// while the tree for its new self is on its way.
+    static let keep: TimeInterval = 0.3
+}
+
+/// What a press in a view asks the app to do: one of the view's actions with its value,
+/// such as `reply` with the words to send; `event` for its logic; `filter` or `sort`,
+/// kept here.
+struct WAct: Equatable, Sendable {
+    var action: String
+    var value: JSON
+
+    /// What a view's logic hears: its `handler` heard `value` from `node`.
+    static func event(_ node: String, _ handler: String, _ value: JSON) -> WAct {
+        WAct(action: "event", value: ["node": JSON(node), "handler": JSON(handler), "value": value])
+    }
+
+    /// A filter control's pick: the data `filter` (`name.field`) by `value`, null when
+    /// it's cleared.
+    static func filter(_ filter: String, _ value: JSON) -> WAct {
+        WAct(action: "filter", value: ["filter": JSON(filter), "value": value])
+    }
+
+    /// A sortable column pressed: table `table` by `field`.
+    static func sort(_ table: String, _ field: String) -> WAct {
+        WAct(action: "sort", value: ["table": JSON(table), "field": JSON(field)])
+    }
+}
+
+/// A field's typing, sent at most every `every`, the last value always.
+struct WThrottle: Equatable {
+    var every: TimeInterval = WeftPace.every
+    var last: Date?
+    var waiting: JSON?
+    var armed = false
+
+    enum Push: Equatable {
+        /// Goes now.
+        case send(JSON)
+        /// Waits: `due` sends it after this long.
+        case wait(TimeInterval)
+        /// Waits for a `due` already coming.
+        case held
+    }
+
+    mutating func push(_ v: JSON, _ now: Date) -> Push {
+        let since = last.map { now.timeIntervalSince($0) }
+        if !armed && (since == nil || since! >= every) {
+            last = now
+            return .send(v)
+        }
+        waiting = v
+        if armed { return .held }
+        armed = true
+        return .wait(every - min(since ?? 0, every))
+    }
+
+    /// The value that waited, once its time came.
+    mutating func due(_ now: Date) -> JSON? {
+        armed = false
+        guard let v = waiting else { return nil }
+        waiting = nil
+        last = now
+        return v
+    }
+}
+
+/// What a field does with the value its tree has now.
+enum WFollow: Equatable {
+    /// The tree says what it said.
+    case same
+    /// The tree changed it: the field shows it.
+    case take
+    /// Not now: the person is in the field, or it's an older value than the one the
+    /// field just sent.
+    case hold
+
+    /// Whether a field takes `tree`, its value in the tree now, given what the tree said
+    /// last (`seen`), whether the person is in it, and what it sent last and when.
+    static func of(seen: String?, tree: String, focused: Bool, sent: (String, Date)?, now: Date) -> WFollow {
+        guard let seen else { return .take }
+        if seen == tree { return .same }
+        if focused { return .hold }
+        if let (v, at) = sent, v != tree, now.timeIntervalSince(at) < WeftPace.echo { return .hold }
+        return .take
+    }
+}
+
+/// What the person picked in a view's filters and sorts, kept on this device only.
+struct WeftPicked: Equatable, Sendable {
+    /// Each filter set now, by `name.field`.
+    var filters: [String: JSON] = [:]
+    /// Each sorted table, by its node's id: `field`, or `-field` reversed.
+    var sorts: [String: String] = [:]
+
+    var isEmpty: Bool { filters.isEmpty && sorts.isEmpty }
+
+    /// What a filter control shows: its pick, as words, when it has one.
+    func filter(_ key: String) -> String? { filters[key].map(plain) }
+
+    func sort(_ table: String) -> String? { sorts[table] }
+
+    /// A pick from the view (`filter` with `{filter, value}`, `sort` with `{table,
+    /// field}`), kept. Says whether it changed anything.
+    mutating func pick(_ action: String, _ value: JSON) -> Bool {
+        switch action {
+        case "filter":
+            let key = value["filter"].text
+            if key.isEmpty { return false }
+            let v = value["value"]
+            if v.isNull || v.string == "" { return filters.removeValue(forKey: key) != nil }
+            if filters[key] == v { return false }
+            filters[key] = v
+            return true
+        case "sort":
+            let (table, field) = (value["table"].text, value["field"].text)
+            if table.isEmpty || field.isEmpty { return false }
+            sorts[table] = WeftPicked.nextSort(sorts[table], field)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// `view.filter`'s arguments for the view `view` in `message`.
+    func args(_ message: String, _ view: String) -> JSON {
+        ["message": JSON(message), "view": JSON(view), "filters": .object(filters), "sort": .object(sorts.mapValues(JSON.string))]
+    }
+
+    /// A sortable column pressed: sorted by it, then reversed, then not sorted. A table
+    /// sorted by another column starts again at this one.
+    static func nextSort(_ now: String?, _ field: String) -> String? {
+        if now == field { return "-\(field)" }
+        if now == "-\(field)" { return nil }
+        return field
+    }
+}
+
+/// A view's picks, and what's been asked for them, as desktop/src/model/weft_picks.rs's
+/// `Kept`.
+struct WeftKept: Equatable, Sendable {
+    var picked = WeftPicked()
+    /// The newest tree the instance gave, the rev of the view it's for, and which ask it
+    /// answered.
+    var answer: (tree: JSON, rev: Int, seq: Int)?
+    /// The rev the last ask was for, and when it went.
+    var asked: (rev: Int, at: Date)?
+
+    static func == (a: WeftKept, b: WeftKept) -> Bool {
+        a.picked == b.picked && a.answer?.tree == b.answer?.tree && a.answer?.rev == b.answer?.rev && a.answer?.seq == b.answer?.seq
+            && a.asked?.rev == b.asked?.rev && a.asked?.at == b.asked?.at
+    }
+
+    /// The tree a view at `rev` draws for its picks: the answer while it's for this rev,
+    /// or for a while after the view changed, until the new answer comes, so it doesn't
+    /// flicker. With the time the answer stops showing, when it's an older one's.
+    func shown(rev: Int, now: Date) -> (tree: JSON?, until: Date?) {
+        guard let a = answer else { return (nil, nil) }
+        if a.rev == rev { return (a.tree, nil) }
+        if let asked, now.timeIntervalSince(asked.at) < WeftPace.keep {
+            return (a.tree, asked.at.addingTimeInterval(WeftPace.keep))
+        }
+        return (nil, nil)
+    }
+}
+
+/// What the views in the chat keep for the model: each view's picks, the asks on their
+/// way, the views with logic on screen and what the instance was told of them, and each
+/// view as its last `view.changed` left it, which a message read again from the cache
+/// keeps until the cache has caught up.
+struct WeftState: Sendable {
+    /// Picks by view, as "message view".
+    var kept: [String: WeftKept] = [:]
+    /// Each `view.filter` on its way, by its command's id: its view's key, its ask, and
+    /// the rev of the view it asked for.
+    var asks: [String: (key: String, seq: Int, rev: Int)] = [:]
+    var seq = 0
+    /// The views with logic on screen now, as "message view".
+    var screen: Set<String> = []
+    /// What the instance was told last, or nil when it's been told nothing since it
+    /// connected.
+    var told: Set<String>?
+    /// How many times `screen` has changed, so a look after `settle` knows it held.
+    var screenChanges = 0
+    /// The view as its newest change left it, by "message view".
+    var changed: [String: WeftView] = [:]
+
+    static func key(_ message: String, _ view: String) -> String { "\(message) \(view)" }
+}
+
+/// A view's state on screen: which tab shows, what's open, what's picked and typed, which
+/// press is asking first, which tip shows, and how its fields' typing is paced. Kept by
+/// the view while it's on screen, as the desktop's `Ui`.
+@MainActor
+@Observable
+final class WeftUi {
+    /// Which tab each set of tabs shows.
+    var picked: [String: Int] = [:]
+    /// Whether each details is open.
+    var open: [String: Bool] = [:]
+    /// What the person set each field to.
+    var values: [String: JSON] = [:]
+    /// A press that asks first: the node pressed and the words it asks, drawn in place of
+    /// its row until it's answered.
+    var asking: (id: String, words: String)?
+    /// Which of each chart's tips shows, by the chart's node.
+    var tips: [String: Int] = [:]
+    /// Which node's words show over it, after a long press.
+    var tip: String?
+
+    /// What each field's tree said last, as words, so a change from the instance shows.
+    @ObservationIgnored var seen: [String: String] = [:]
+    /// What each field sent last, and when, so an older value coming back doesn't undo it.
+    @ObservationIgnored var sent: [String: (String, Date)] = [:]
+    @ObservationIgnored var throttles: [String: WThrottle] = [:]
+    /// When each node with an entrance first showed, and when each animation started.
+    @ObservationIgnored var entered: [String: Date] = [:]
+    @ObservationIgnored var started: [String: Date] = [:]
+    /// Where what's pressed goes, as the view drawn last says.
+    @ObservationIgnored var act: (WAct) -> Void = { _ in }
+
+    func firstSeen(_ key: String, entrance: Bool) -> Date {
+        if entrance {
+            if let t = entered[key] { return t }
+            entered[key] = .now
+            return entered[key]!
+        }
+        if let t = started[key] { return t }
+        started[key] = .now
+        return started[key]!
+    }
+
+    /// A field's value as the person set it, or as its tree says.
+    func value(_ id: String, _ tree: JSON) -> JSON { values[id] ?? tree }
+
+    /// Whether field `id` takes `tree`, its value in the tree now: when it does, what the
+    /// person set goes.
+    @discardableResult
+    func follow(_ id: String, _ tree: String, focused: Bool) -> WFollow {
+        let f = WFollow.of(seen: seen[id], tree: tree, focused: focused, sent: sent[id], now: .now)
+        if f == .take {
+            if sent[id]?.0 == tree { sent[id] = nil }
+            if values[id] != nil { values[id] = nil }
+            seen[id] = tree
+        }
+        return f
+    }
+
+    /// A field's new value, heard: kept, and sent to its logic's `handler` at most every
+    /// 50 ms, or as its filter's pick at most every 150 ms, the last always.
+    func typed(_ id: String, text: String, kind: String, handler: String?, filter: String?) {
+        values[id] = .string(text)
+        let every: TimeInterval
+        let send: (JSON) -> Void
+        let value: JSON
+        if let handler {
+            every = WeftPace.every
+            guard let v = typedValue(kind, text) else { return }
+            value = v
+            send = { [weak self] v in self?.act(.event(id, handler, v)) }
+        } else if let filter {
+            every = WeftPace.search
+            value = .string(text)
+            send = { [weak self] v in self?.act(.filter(filter, v)) }
+        } else {
+            return
+        }
+        sent[id] = (text, .now)
+        var t = throttles[id] ?? WThrottle(every: every)
+        let push = t.push(value, .now)
+        throttles[id] = t
+        switch push {
+        case .send(let v): send(v)
+        case .wait(let after):
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(after))
+                guard let self, var t = self.throttles[id] else { return }
+                let v = t.due(.now)
+                self.throttles[id] = t
+                if let v { send(v) }
+            }
+        case .held: break
+        }
+    }
+
+    /// A pick that goes at once (a select's option, a switch): kept, and its logic hears
+    /// `raw`, the option's own value, a number where it's one.
+    func picked(_ id: String, value: JSON, raw: JSON, handler: String?, filter: String?) {
+        values[id] = value
+        if let handler {
+            sent[id] = (plain(value), .now)
+            act(.event(id, handler, raw))
+        }
+        if let filter { act(.filter(filter, raw)) }
+    }
+}
