@@ -21,6 +21,11 @@ struct ChatView: View {
     /// The conversation this chat told the core is in front.
     @State private var front = ""
     @State private var atBottom = true
+    /// Whether the chat was drawn with its messages come and none: what comes next is
+    /// scrolled to its end.
+    @State private var waited = false
+    /// Whether the messages have been on their way long enough to show they're coming.
+    @State private var ghosts = false
     @State private var openThoughts: Set<String> = []
     /// A message's text open to select from.
     @State private var reading: Reading?
@@ -50,10 +55,12 @@ struct ChatView: View {
         let approvals = here ? model.shownApprovals : []
         let stacked = stackedLines(messages)
         let live = !warming && here && model.liveMode.on && model.liveMode.conversation == model.conversation
+        // Its messages on their way: not come yet, or come as none with more being fetched.
+        let loading = !warming && here && messages.isEmpty && approvals.isEmpty && model.messagesComing
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Tokens.Space.l + 2) {
-                    if model.moreMessages {
+                    if model.moreMessages && !messages.isEmpty {
                         Text("Earlier messages are on your computer.")
                             .font(Fonts.caption).foregroundStyle(P.ink3)
                             .frame(maxWidth: .infinity)
@@ -174,21 +181,50 @@ struct ChatView: View {
             .onChange(of: messages.count) { _, _ in
                 if let to = model.jumpTo, !model.reaching { jump(to, proxy) }
             }
-            .onChange(of: Follow(messages: messages, approvals: approvals.count)) { before, _ in
+            .onChange(of: Follow(messages: messages, approvals: approvals.count)) { before, now in
                 // Follow a reply as it's written, unless the person scrolled up to read.
                 // A chat's first page opens at its end by itself (defaultScrollAnchor), so
                 // it isn't scrolled to as well: that laid out its rows a second time while
                 // the chat was sliding in.
                 if atBottom && !before.messages.isEmpty {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) }
+                } else if waited && !now.messages.isEmpty {
+                    // A chat the core hadn't fetched (LOO-551): its messages come once it's
+                    // been drawn empty, and the anchor alone left it blank until a scroll.
+                    // They're laid out first, then shown from their end.
+                    waited = false
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
                 }
             }
+            .onChange(of: here && model.messagesCame && messages.isEmpty, initial: true) { _, empty in
+                if empty { waited = true }
+            }
             .overlay {
-                // Only once its messages have come, not while it opens.
-                if messages.isEmpty && approvals.isEmpty && here && model.messagesCame {
+                // Only once its messages have come, not while it opens or while the core
+                // fetches them.
+                if messages.isEmpty && approvals.isEmpty && here && !model.messagesComing {
                     Text("Nothing here yet")
                         .font(Fonts.body).foregroundStyle(P.ink3)
                 }
+            }
+            .overlay(alignment: .bottom) {
+                if ghosts && loading {
+                    GhostBubbles(color: agent?.color ?? "")
+                        .transition(.opacity)
+                }
+            }
+            // While the messages are on their way (LOO-551): blank bubbles, once a
+            // moment has passed, so a chat whose messages are here at once never shows
+            // them.
+            .task(id: loading) {
+                ghosts = false
+                guard loading else { return }
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.2)) { ghosts = true }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // The composer writes to the agent's chat, or a thread an agent made, so
@@ -552,6 +588,42 @@ struct ChatView: View {
     private struct Follow: Equatable {
         var messages: [Message]
         var approvals: Int
+    }
+
+    /// A chat's messages on their way: three blank bubbles over the composer, one on the
+    /// person's side and two on the agent's, pulsing softly.
+    private struct GhostBubbles: View {
+        var color: String
+        @Environment(\.accessibilityReduceMotion) private var still
+        @State private var dim = false
+
+        var body: some View {
+            VStack(spacing: Tokens.Space.m) {
+                bubble(P.personBubble(color), width: 0.62, height: 40, on: .trailing)
+                bubble(P.bubble, width: 0.78, height: 60, on: .leading)
+                bubble(P.bubble, width: 0.54, height: 40, on: .leading)
+            }
+            .padding(.horizontal, Tokens.PhoneSpace.gutter)
+            .padding(.bottom, Tokens.Space.l)
+            .opacity(dim ? 0.55 : 1)
+            .onAppear {
+                guard !still else { return }
+                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true }
+            }
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Loading messages")
+        }
+
+        private func bubble(_ fill: Color, width: CGFloat, height: CGFloat, on side: Alignment) -> some View {
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous)
+                    .fill(fill)
+                    .frame(width: g.size.width * width)
+                    .frame(maxWidth: .infinity, alignment: side)
+            }
+            .frame(height: height)
+        }
     }
 
     /// Goes to the message `to` a quote names and lights it for a moment, or reaches back

@@ -35,6 +35,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private var gone: [JSON] = []
     private var recent: [String] = ["🎉", "👍", "😭"]
     private var stopped = false
+    /// `-uncached` has each chat's messages come as they do for a chat the core hasn't
+    /// fetched yet, the first time it's opened on a phone: none at first, then all of them
+    /// a moment later. `filled` says which are being fetched (false) and which came (true).
+    private let uncached = ProcessInfo.processInfo.arguments.contains("-uncached")
+    private var filled: [String: Bool] = [:]
 
     init(inbox: Inbox, signedIn: Bool = true) {
         self.inbox = inbox
@@ -88,6 +93,21 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             groups = []
             runs = []
             approvals = []
+        }
+        // `-longChats` puts 150 older messages before each chat's own, as a page the core
+        // gives of a long chat.
+        if args.contains("-longChats") {
+            for c in conversations {
+                let id = c["id"].text, agent = c["agent"].text
+                guard !agent.isEmpty, let first = messages[id]?.first?["at"].int else { continue }
+                messages[id] = (0..<150).map { n -> JSON in
+                    let at = JSON(first - (150 - n) * 60_000)
+                    let text = JSON(n % 2 == 0 ? "Older question \(n / 2 + 1) about the plan for this week, and what's left of it?" : "An older answer, number \(n / 2 + 1). It runs over a few lines on a phone, as most replies do, so the chat is tall before its newest messages.")
+                    return n % 2 == 0
+                        ? ["id": JSON("msg_old_\(id)_\(n)"), "conversation": JSON(id), "role": "person", "from": "d_4", "at": at, "blocks": [["kind": "text", "text": text]]]
+                        : ["id": JSON("msg_old_\(id)_\(n)"), "conversation": JSON(id), "role": "agent", "agent": JSON(agent), "at": at, "blocks": [["kind": "text", "text": text]]]
+                } + (messages[id] ?? [])
+            }
         }
         queue.async { [self] in
             if self.signedIn {
@@ -744,7 +764,21 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         case "approvals": items = approvals
         case "devices": items = Sample.devices
         case "sidebar": items = sidebar()
-        case "messages": items = messages[f["conversation"].text] ?? []
+        case "messages":
+            let c = f["conversation"].text
+            if uncached && filled[c] != true {
+                // As the core answers for a chat it hasn't fetched yet: what it has, none,
+                // with more to come, and `core.filled` once they've come.
+                if filled[c] == nil {
+                    filled[c] = false
+                    later(3) { [self] in
+                        filled[c] = true
+                        tell(["t": "core.filled", "conversation": JSON(c)])
+                    }
+                }
+                return ["t": "core.data", "id": f["id"], "what": "messages", "items": [], "more": true]
+            }
+            items = messages[c] ?? []
         case "emoji": items = own
         default: break
         }
