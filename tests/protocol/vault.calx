@@ -208,6 +208,14 @@ fn run(i: Instance, fake: String) ! Error {
     let post_args = Obj.new().s("url", address.copy()).s("method", String("POST")).s("body", String(#"{"month":3}"#)).j("headers", Obj.new().s("Content-Type", String("application/json")).j("Authorization", Obj.new().s("secret", String("FIKEN_TOKEN")).s("prefix", String("Bearer ")).done()).done()).done()
     let posted = try say(mut app, conversation.copy(), "m_12", "/mcp fetch_with_secrets {post_args}")
     try see(posted.contains(#""method":"POST""#) and posted.contains(#"{\"month\":3}"#) and posted.contains("Bearer •••••") and not asked_since(app, mark) and clean(posted.copy()), "a POST with a body goes there without asking now", posted.copy())
+    let patch_args = Obj.new().s("url", address.copy()).s("method", String("patch")).s("body", String(#"{"paid":true}"#)).j("headers", Obj.new().s("Content-Type", String("application/json")).j("Authorization", Obj.new().s("secret", String("FIKEN_TOKEN")).s("prefix", String("Bearer ")).done()).done()).done()
+    let patched = try say(mut app, conversation.copy(), "m_12b", "/mcp fetch_with_secrets {patch_args}")
+    try see(patched.contains(#""method":"PATCH""#) and patched.contains(#"{\"paid\":true}"#) and patched.contains("Bearer •••••") and clean(patched.copy()), "a PATCH goes with its body, by its name", patched.copy())
+    let delete_args = Obj.new().s("url", address.copy()).s("method", String("DELETE")).j("headers", Obj.new().j("Authorization", Obj.new().s("secret", String("FIKEN_TOKEN")).s("prefix", String("Bearer ")).done()).done()).done()
+    let deleted = try say(mut app, conversation.copy(), "m_12c", "/mcp fetch_with_secrets {delete_args}")
+    try see(deleted.contains(#""method":"DELETE""#) and deleted.contains("Bearer •••••") and clean(deleted.copy()), "and a DELETE", deleted.copy())
+    let options = try say(mut app, conversation.copy(), "m_12d", "/mcp fetch_with_secrets {Obj.new().s("url", address.copy()).s("method", String("OPTIONS")).j("headers", Obj.new().j("Authorization", Obj.new().s("secret", String("FIKEN_TOKEN")).done()).done()).done()}")
+    try see(options.contains("method is GET, POST, PUT, PATCH or DELETE, not OPTIONS") and options.contains("curl -X OPTIONS"), "another method is refused, saying run_with_secrets can", options.copy())
 
     // --- Asking for a new one on a card ---
     let ask_args = Obj.new().s("name", String("ACTA_KEY")).s("what", String("your Acta key")).s("why", String("To read your boards")).j("use", Json.Array([Obj.new().s("in", String("commands")).done(), Obj.new().s("in", String("calls")).s("host", String("acta.example")).done()])).done()

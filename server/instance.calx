@@ -1821,9 +1821,8 @@ const PROPOSALS_WAITING_MOST: usize = 50
 const TASK_RESTARTED: str = "[loom: The instance restarted while you worked on this task. Carry on from where you were.]"
 const TASK_UPDATE_FAILED: str = "[loom: loom stopped your turn on this task for an update, which then didn't go in. Carry on from where you were.]"
 const TASK_RESUMED: str = "[loom: Your person paused this task, and has resumed it now. Carry on from where you stopped.]"
-// The methods fetch_with_secrets makes a call with: what std.http can send
-// (PUT, PATCH and DELETE wait on CLX-353).
-const FETCH_METHODS: str = "GET POST"
+// The methods fetch_with_secrets makes a call with.
+const FETCH_METHODS: str = "GET POST PUT PATCH DELETE"
 const SECRETS_TOLD: str = "[loom: Never ask your person for a password or a code in the chat, and never hand them your browser or computer to type one they keep. Use their secrets by name (list_secrets), without seeing them: browser_fill_secret in your browser, computer_type_secret on your computer, computer_run's secrets, run_with_secrets and fetch_with_secrets, in scripts and gates too. For one they don't keep, ask on a card: browser_ask_secret, computer_ask_secret or ask_secret.]"
 // What an agent is told of the calx in its shell (PLAN.md, "Calx for agents"), once a session.
 const CALX_TOLD: str = "[loom: `calx` in your shell runs Calx scripts (https://calxlang.com, every page as Markdown from https://calxlang.com/llms.txt). loom gives you it, so don't install it: the first run on a computer that had none can take a minute while loom fetches it.]"
@@ -6120,7 +6119,7 @@ impl Instance {
             let lower = address.to_lower_root()
             if not lower.starts_with("https://") and not lower.starts_with("http://") { return some(tool_error(String("url is an http or https address, such as https://api.fiken.no/api/v2/companies."))) }
             let method = (str_at(args.copy(), "method") ?? String("GET")).trim().to_upper_root()
-            if not " {FETCH_METHODS} ".contains(" {method} ") { return some(tool_error("method is {FETCH_METHODS.replace(" ", " or ")}: loom can't make a {method} call yet. run_with_secrets can, with curl -X {method}.")) }
+            if not " {FETCH_METHODS} ".contains(" {method} ") { return some(tool_error("method is GET, POST, PUT, PATCH or DELETE, not {method}. run_with_secrets can make any call, with curl -X {method}.")) }
             let (headers, why) = vault.headers_of(at(args.copy(), "headers"))
             if why.len() > 0 { return some(tool_error(why)) }
             let host = vault.host_of(address.copy())
