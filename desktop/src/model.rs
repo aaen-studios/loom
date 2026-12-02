@@ -17963,6 +17963,16 @@ mod tests {
         assert_eq!(files, vec!["ab12"]);
         assert!(asked.iter().all(|f| f["thumb"].is_null()));
         assert!(m.file_fetches().is_empty());
+        // Until it's here, or when it can't be had, a quiet picture icon sized to its box.
+        use crate::weft::draw::placeholder_icon;
+        assert_eq!(
+            (
+                placeholder_icon(40.0),
+                placeholder_icon(120.0),
+                placeholder_icon(20.0)
+            ),
+            (16.0, 24.0, 12.0)
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -358,6 +359,13 @@ fn stopped_line(p: Palette, why: String) -> Div {
         .text_size(px(crate::tokens::size::CAPTION))
         .text_color(p.ink_3)
         .child(stopped_words(&why))
+}
+
+/// The side of the picture icon a picture that isn't here shows, in pixels, for a box
+/// whose shorter side is `side`: two fifths of it, 12 to 24, as the iPhone and the
+/// web renderer size it. A 40px avatar gets 16.
+pub fn placeholder_icon(side: f32) -> f32 {
+    (side * 0.4).clamp(12.0, 24.0)
 }
 
 /// The line under a stopped view, from the words why (docs/weft-spec.md, "Logic"):
@@ -1121,6 +1129,7 @@ impl Draw {
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_lines)]
     fn picture(&self, n: &Node, l: Box<Look>) -> AnyElement {
         let Kind::Img {
             file,
@@ -1162,16 +1171,41 @@ impl Draw {
                 };
                 d.overflow_hidden().child(i)
             }
-            None => d
-                .when(base.w.is_none(), |d| d.w_full())
-                .when(base.h.is_none(), |d| d.h(px(120.0)))
-                .bg(self.t.p.raised_2)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(self.t.p.ink_3)
-                .text_size(px(12.0 * self.scale))
-                .child(alt.clone()),
+            // Not here, or it couldn't be had: a quiet picture on the grey, sized to
+            // the box, with its alt under it where there's room.
+            None => {
+                let px_of = |l: &Option<Len>| match l {
+                    Some(Len::Px(v)) => Some(*v),
+                    _ => None,
+                };
+                let w = px_of(&base.w);
+                let h = px_of(&base.h).or(base.h.is_none().then_some(120.0));
+                let side = match (w, h) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (Some(a), None) | (None, Some(a)) => a,
+                    (None, None) => 120.0,
+                };
+                let roomy = h.unwrap_or(120.0) >= 64.0 && w.unwrap_or(f32::MAX) >= 64.0;
+                let ink = self.t.p.ink_3;
+                d.when(base.w.is_none(), |d| d.w_full())
+                    .when(base.h.is_none(), |d| d.h(px(120.0)))
+                    .bg(self.t.p.raised_2)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0 * self.scale))
+                    .items_center()
+                    .justify_center()
+                    .text_color(ink)
+                    .text_size(px(12.0 * self.scale))
+                    .when(side >= 20.0, |d| {
+                        d.child(
+                            Icon::new(gpui_kit::assets::IconName::Image)
+                                .size(px(placeholder_icon(side) * self.scale))
+                                .text_color(ink),
+                        )
+                    })
+                    .when(roomy && !alt.is_empty(), |d| d.child(alt.clone()))
+            }
         };
         self.done(d, n, l)
     }

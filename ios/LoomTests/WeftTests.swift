@@ -216,6 +216,10 @@ struct WeftModelTests {
         #expect(gets.filter { $0["file"] == "ab12" }.count == 1)
         #expect(gets.first { $0["file"] == "ab12" }?["thumb"] == .null)
         #expect(!m.fetches().contains { $0["t"] == "file.get" && $0["file"] == "ab12" })
+        // One that can't be had shows a picture icon two fifths of its box, 12 to 24.
+        #expect(WPicture.icon(40) == 16)
+        #expect(WPicture.icon(120) == 24)
+        #expect(WPicture.icon(20) == 12)
     }
 
     @Test func pressesGoAsTheirCommands() throws {

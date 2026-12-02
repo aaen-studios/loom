@@ -760,11 +760,16 @@ struct WWords: View {
     }
 }
 
-/// A picture: the person's file, or a quiet box with its words while it isn't here.
+/// A picture: the person's file, or, while it isn't here or couldn't be had, a quiet
+/// picture icon on the grey with its alt under it where there's room.
 struct WPicture: View {
     let img: WImg
     let path: String?
     let t: WText
+
+    /// The icon's side for a box whose shorter side is `side`: two fifths of it, 12 to
+    /// 24, as the desktop and the web renderer size it. A 40pt avatar gets 16.
+    static func icon(_ side: Double) -> Double { min(24, max(12, side * 0.4)) }
 
     var body: some View {
         if let path, let ui = UIImage(contentsOfFile: path) {
@@ -778,11 +783,28 @@ struct WPicture: View {
             .accessibilityLabel(img.alt)
         } else {
             WeftLeafLayout(least: 0, flexible: true) {
-                Text(img.alt)
-                    .font(weftFont(12))
+                GeometryReader { g in
+                    let side = min(g.size.width, g.size.height)
+                    VStack(spacing: 6) {
+                        if side >= 20 {
+                            Image(systemName: "photo")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: WPicture.icon(side), height: WPicture.icon(side))
+                        }
+                        if !img.alt.isEmpty, g.size.width >= 64, g.size.height >= 64 {
+                            Text(img.alt)
+                                .font(weftFont(12))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                     .foregroundStyle(P.ink3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: g.size.width, height: g.size.height)
+                }
+                .background(P.raised2)
             }
+            .accessibilityLabel(img.alt)
         }
     }
 }
