@@ -1515,7 +1515,8 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
         if sorted.len() > 0 { rows = sort_rows(rows, sorted) }
     }
     if rows.len() > 500 { b.problem(el.copy(), "this table has {rows.len()} rows: 500 at most") }
-    var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows)).s("_id", tid)
+    let mins = column_mins(rows.copy(), cols, face_of(sty.s.copy(), Face { size: 14.0, weight: 400.0, mono: false }))
+    var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows)).j("mins", mins).s("scroll", String("x")).s("_id", tid)
     if has(el.copy(), "sticky") { n = n.b("sticky", true) }
     out.push(n.done())
     return out
@@ -1524,6 +1525,143 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
 fn found_sort(m: LinkedMap<String, String>, k: String) -> String? {
     if let v = m.find(k) { return some(v.copy()) }
     return none
+}
+
+// The most a column is widened for one word: a longer word may still break.
+const WIDEST_WORD: f64 = 240.0
+// Room for the chevron a sorted head shows beside its words.
+const SORT_ROOM: f64 = 16.0
+
+// What text is drawn in: its size, its weight, and whether it's monospaced.
+struct Face {
+    size: f64
+    weight: f64
+    mono: bool
+}
+
+// `f` as a style (a node's `s`, or a run) changes it.
+fn face_of(s: Json, f: Face) -> Face {
+    var out = Face { size: f.size, weight: f.weight, mono: f.mono }
+    if let size = (s.get(String("size")) ?? Json.Null).as_f64() { out.size = size }
+    if let w = (s.get(String("weight")) ?? Json.Null).as_f64() { out.weight = w }
+    let bold = s.get(String("b")) ?? Json.Null
+    if bold == Json.Bool(true) { out.weight = 700.0 } else if let w = bold.as_f64() { out.weight = w }
+    if let font = (s.get(String("font")) ?? Json.Null).as_str() { out.mono = font == "mono" }
+    if s.get(String("code")) == some(Json.Bool(true)) { out.mono = true }
+    return out
+}
+
+// A character's width in ems, as a sans face's run, a little wide so a word
+// measured with them fits where it's drawn.
+fn em_of(r: rune, mono: bool) -> f64 {
+    let u = u32(r)
+    if u >= 0x1100 { return 1.0 }
+    if mono { return 0.62 }
+    if " ijlft.,:;'|!()[]r".contains("{r}") { return 0.34 }
+    if "mwMW@%".contains("{r}") { return 0.9 }
+    if r >= 'A' and r <= 'Z' { return 0.7 }
+    if r >= '0' and r <= '9' { return 0.62 }
+    return 0.57
+}
+
+fn word_room(r: rune, f: Face) -> f64 {
+    return em_of(r, f.mono) * f.size * (if f.weight >= 600.0 { 1.08 } else { 1.0 })
+}
+
+// The widest word in a node and what's in it: words run on across a text's
+// runs till a space; a node with a width in pixels is that wide.
+fn longest_word(n: Json, f: Face) -> f64 {
+    let s = n.get(String("s")) ?? Json.Null
+    let nf = face_of(s.copy(), f)
+    var most = (s.get(String("w")) ?? Json.Null).as_f64() ?? 0.0
+    if let Json.Array(runs) = n.get(String("runs")) ?? Json.Null {
+        var word = 0.0
+        for run in runs {
+            let rf = face_of(run.copy(), Face { size: nf.size, weight: nf.weight, mono: nf.mono })
+            let text = (run.get(String("text")) ?? Json.Null).as_str() ?? String()
+            for r in text.runes() {
+                if is_space(r) {
+                    word = 0.0
+                } else {
+                    word += word_room(r, Face { size: rf.size, weight: rf.weight, mono: rf.mono })
+                    if word > most { most = word }
+                }
+            }
+        }
+    }
+    if let Json.Array(kids) = n.get(String("c")) ?? Json.Null {
+        for k in kids {
+            let w = longest_word(k, Face { size: nf.size, weight: nf.weight, mono: nf.mono }) + side_room(s.copy())
+            if w > most { most = w }
+        }
+    }
+    return most
+}
+
+// A box's padding and border, left and right.
+fn side_room(s: Json) -> f64 {
+    var room = 0.0
+    for k in ["p", "bw"] {
+        if let Json.Array(sides) = s.get(String(k)) ?? Json.Null {
+            if sides.len() == 4 { room += (sides[1].as_f64() ?? 0.0) + (sides[3].as_f64() ?? 0.0) }
+        }
+    }
+    return room
+}
+
+// Each column's least width, in pixels: its widest cell's longest word (no more
+// than WIDEST_WORD) with the cell's padding and border, so its words wrap only
+// between them. A cell across several columns adds nothing; one down several
+// rows keeps its columns from the rows below it.
+fn column_mins(rows: List<Json>, cols: i64, f: Face) -> Json {
+    let n = usize.wrap(cols.max(0))
+    var mins = List<f64>()
+    var taken = List<i64>()
+    for _ in 0..n {
+        mins.push(0.0)
+        taken.push(0)
+    }
+    for r in rows {
+        var col: usize = 0
+        if let Json.Array(cells) = r.get(String("cells")) ?? Json.Null {
+            for c in cells {
+                while col < n and taken[col] > 0 { col += 1 }
+                let span = usize.wrap(((c.get(String("span")) ?? Json.Null).as_i64() ?? 1).max(1))
+                let down = ((c.get(String("rowspan")) ?? Json.Null).as_i64() ?? 1).max(1)
+                if span == 1 and col < n {
+                    let s = c.get(String("s")) ?? Json.Null
+                    let cf = face_of(s.copy(), Face { size: f.size, weight: f.weight, mono: f.mono })
+                    var word = 0.0
+                    if let Json.Array(kids) = c.get(String("c")) ?? Json.Null {
+                        for k in kids {
+                            let w = longest_word(k, Face { size: cf.size, weight: cf.weight, mono: cf.mono })
+                            if w > word { word = w }
+                        }
+                    }
+                    if word > WIDEST_WORD { word = WIDEST_WORD }
+                    var least = word + side_room(s)
+                    if c.get(String("sort")) != none { least += SORT_ROOM }
+                    if least > mins[col] { mins[col] = least }
+                }
+                if down > 1 {
+                    var k = col
+                    while k < n and k < col + span {
+                        taken[k] = down
+                        k += 1
+                    }
+                }
+                col += span
+            }
+        }
+        for k in 0..n {
+            if taken[k] > 0 { taken[k] -= 1 }
+        }
+    }
+    var out = List<Json>()
+    for m in mins {
+        out.push(Json.Int(i64.saturate(m.ceil())))
+    }
+    return Json.Array(out)
 }
 
 // A table written cell by cell, its body sorted by the column whose `th` has
@@ -2180,6 +2318,28 @@ fn a_hand_written_table_sorts_by_its_heads() {
     let t = "{b.view}"
     assert(b.problems.len() == 0 and t.contains("\"sort\":\"Name\"") and t.contains("\"sort\":\"age\""), t)
     assert((t.find("\"Al\"") ?? 0) < (t.find("\"Bo\"") ?? 0), t)
+}
+
+@test
+fn a_table_keeps_each_column_as_wide_as_its_longest_word() {
+    let long = "x".repeat(60)
+    let src = "<view><table><tr><th>Day</th><th>Customer</th><th>Note</th></tr><tr><td rowspan=\"2\">2026-11-29</td><td>Vega Nord</td><td>{long}</td></tr><tr><td>Bo</td><td>ok</td></tr><tr><td colspan=\"3\">{long}</td></tr></table></view>"
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = b.view.pointer(String("/tree/c/0")) ?? Json.Null
+    assert(t.get(String("scroll")) == some(Json.Str(String("x"))), "{t}")
+    // "2026-11-29" at 14 px with 12 px each side; the head's "Customer" at weight
+    // 500, wider than "Nord"; a word wider than any column held to WIDEST_WORD. The
+    // row under the date's two rows starts in the second column, and the cell
+    // across all three adds nothing.
+    assert("{t.get(String("mins")) ?? Json.Null}" == "[110,88,264]", "{t.get(String("mins")) ?? Json.Null}")
+    // A sortable head has room for its chevron; a bold word is wider.
+    let rows = #"<view><data name="s" rows={[{"customer": "Fjellro"}]} /><table data="s" sort /></view>"#
+    let sorted = build(String(rows), Json.Null, Json.Null).view.pointer(String("/tree/c/0/mins")) ?? Json.Null
+    assert("{sorted}" == "[103]", "{sorted}")
+    let plain = build(String("<view><table><tr><td>Fjellro</td></tr></table></view>"), Json.Null, Json.Null).view.pointer(String("/tree/c/0/mins")) ?? Json.Null
+    let bold = build(String("<view><table><tr><td><b>Fjellro</b></td></tr></table></view>"), Json.Null, Json.Null).view.pointer(String("/tree/c/0/mins")) ?? Json.Null
+    assert("{plain} {bold}" == "[69] [73]", "{plain} {bold}")
 }
 
 @test

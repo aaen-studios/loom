@@ -591,8 +591,8 @@ struct WContent: View {
             .accessibilityHidden(d.icon && node.label == nil)
         case .chart(let ch):
             WChartView(id: node.id, ch: ch, theme: ctx.theme, ui: ctx.ui)
-        case .table(let cols, let rows, let sticky):
-            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, s: s, ctx: ctx)
+        case .table(let cols, let rows, let sticky, let mins):
+            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, mins: mins, s: s, ctx: ctx)
         case .input(let i):
             WInputView(node: node, input: i, ctx: ctx)
         case .select(let sel):
@@ -865,22 +865,48 @@ struct WChartView: View {
 
 // MARK: Tables
 
-/// A table: its cells on a grid of even columns, `minmax(0, 1fr)` each, as the web
-/// renderer has it, a word wider than its column broken to fit. A head cell that sorts
-/// shows a chevron while it does.
+/// A table: its cells on a grid of even columns, as the web renderer has it. With its
+/// columns' least widths (`mins`), each is `minmax(least, 1fr)` and the table scrolls
+/// sideways once they add up to more than it has, so words wrap only between them;
+/// without, each is `minmax(0, 1fr)`, a word wider than its column broken to fit. A
+/// head cell that sorts shows a chevron while it does.
 struct WTableView: View {
     let node: WNode
     let cols: Int
     let rows: [WRow]
     let sticky: Bool
+    let mins: [Double]
     let s: WStyle
     let ctx: WCtx
+
+    @ViewBuilder
     var body: some View {
+        if mins.isEmpty {
+            grid
+        } else {
+            let wide = (0..<cols).reduce(0.0) { $0 + least($1) } + box.gap[1] * Double(max(cols - 1, 0))
+            WeftScrollLayout {
+                grid.hidden().accessibilityHidden(true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    grid.containerRelativeFrame(.horizontal) { w, _ in max(w, wide) }
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            }
+        }
+    }
+
+    private func least(_ c: Int) -> Double { c < mins.count ? mins[c] : 0 }
+
+    private var box: WBox {
         var b = WBox()
         b.mode = .grid
-        b.cols = Array(repeating: .minmax(0, .fr(1)), count: cols)
+        b.cols = (0..<cols).map { WTrack.minmax(least($0), .fr(1)) }
         b.gap = s.gap ?? [0, 0]
-        let grid = WeftBoxLayout(box: b) {
+        return b
+    }
+
+    private var grid: some View {
+        WeftBoxLayout(box: box) {
             ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                 ForEach(Array(row.cells.enumerated()), id: \.offset) { c, cell in
                     cellView(cell, key: "\(node.id)-r\(r)c\(c)")
@@ -895,7 +921,6 @@ struct WTableView: View {
                 }
             }
         }
-        return grid
     }
 
     private func cellStyle(_ cell: WCell) -> WStyle {

@@ -1215,12 +1215,15 @@ impl Draw {
 
     #[inline(never)]
     fn table(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
-        let Kind::Table { cols, rows } = &n.kind else {
+        let Kind::Table { cols, rows, mins } = &n.kind else {
             return div().into_any_element();
         };
+        if !mins.is_empty() {
+            return self.wide_table(n, rows, mins, l, window, cx);
+        }
         let mut cells = Vec::new();
         for cell in rows.iter().flatten() {
-            cells.push(self.cell(&n.id, cell, &l.inner, window, cx));
+            cells.push(self.cell(&n.id, cell, &l.inner, None, window, cx));
         }
         let d = self
             .start(&l)
@@ -1230,12 +1233,67 @@ impl Draw {
         self.done(d, n, l)
     }
 
+    /// A table whose columns keep their words whole: each row a line of cells, each at
+    /// least as wide as its columns' least widths, the rest shared evenly, and the
+    /// table scrolling sideways once they add up to more than it has. GPUI's grid
+    /// can't take a least width for each column.
+    #[inline(never)]
+    fn wide_table(
+        &self,
+        n: &Node,
+        rows: &[Vec<super::Cell>],
+        mins: &[f32],
+        l: Box<Look>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let [row_gap, col_gap] = l.base.gap.unwrap_or([0.0, 0.0]);
+        let gap = col_gap * self.scale;
+        let mins: Vec<f32> = mins.iter().map(|m| m * self.scale).collect();
+        let mut lines = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut at = 0;
+            let mut cells = Vec::with_capacity(row.len());
+            for cell in row {
+                let least = super::spans_least(&mins, at, cell.span, gap);
+                cells.push(self.cell(&n.id, cell, &l.inner, Some(least), window, cx));
+                at += cell.span.max(1);
+            }
+            lines.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(gap))
+                    .children(cells)
+                    .into_any_element(),
+            );
+        }
+        let wide = super::spans_least(&mins, 0, mins.len(), gap);
+        let mut l = l;
+        if l.base.overflow.is_none() {
+            l.base.overflow = Some("scroll-x".into());
+        }
+        let d = self.start(&l).flex().flex_col().child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w(px(wide))
+                .gap(px(row_gap * self.scale))
+                .children(lines),
+        );
+        self.done(d, n, l)
+    }
+
+    /// A table's cell; with `least`, a cell in a row of a wide table, sharing the
+    /// row evenly by its span but never narrower than that.
     #[inline(never)]
     fn cell(
         &self,
         table: &str,
         cell: &super::Cell,
         inner: &Ctx,
+        least: Option<f32>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -1253,7 +1311,11 @@ impl Draw {
         let kids = self.children(&cell.c, &ctx, window, cx);
         let mut c = div().flex().flex_col().min_w_0();
         refine(self.t, c.style(), &cell.s, inner.fg, self.scale);
-        if cell.span > 1 {
+        if let Some(least) = least {
+            c.style().flex_basis = Some(px(0.0).into());
+            c.style().flex_grow = Some(cell.span.max(1) as f32);
+            c = c.min_w(px(least));
+        } else if cell.span > 1 {
             c = c.col_span(cell.span as u16);
         }
         match &cell.sort {
