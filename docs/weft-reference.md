@@ -42,7 +42,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 ### Media
 
-- `img`: a picture; `src` an https address (fetched and kept for the person), a loom file (`loom:file/<sha256>`) or a `data:` URI; `alt`, `fit` (`cover`, `contain`, `fill`).
+- `img`: a picture; `src` an https address (fetched and kept for the person), a loom file (`loom:file/<sha256>`) or a `data:` URI (a PNG, JPEG, GIF or WebP in base64, 150 KB at most, kept for the person as a file); `alt`, `fit` (`cover`, `contain`, `fill`).
 - `icon`: a Lucide icon by name (`name="check"`), sized by `size` or its text, coloured by its text colour.
 - `badge`: a pill of text; `tone` is `neutral`, `ok`, `bad`, `warn`, `accent` or a colour.
 - `avatar`: a round picture (`src`) or initials (`name`).

@@ -97,7 +97,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 
 | Element | What it is |
 |---|---|
-| `img` | A picture: `src` is an `https` address, which the instance fetches when the view is shown and keeps as the person's file, a loom file (`loom:file/<sha256>`), or a `data:` URI. `alt`, `fit` (`cover`, `contain`, `fill`), and a size from its classes or its own |
+| `img` | A picture: `src` is an `https` address, which the instance fetches when the view is shown and keeps as the person's file, a loom file (`loom:file/<sha256>`), or a `data:` URI (a PNG, JPEG, GIF or WebP in base64, 150 KB at most), which the instance keeps as the person's file when the view is shown, so every app draws it by its file. `alt`, `fit` (`cover`, `contain`, `fill`), and a size from its classes or its own |
 | `icon` | One of loom's icons by name, Lucide's names (`icon name="check"`), drawn as the apps draw theirs: Lucide's on the desktop and loom.rip, the system's symbol for the same on the iPhone. Sized by `size` or its text size, coloured by its text colour |
 | `badge` | A small pill of text: `tone` is `neutral`, `ok`, `bad`, `warn`, `accent` or a colour |
 | `avatar` | A round picture (`src`), or initials (`name`) on a thread colour picked from the name, as loom's badges are |

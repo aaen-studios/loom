@@ -71,30 +71,35 @@ pub fn thumb_of(data: List<u8>) -> (List<u8>, String) ! Error {
 
 // --- Pictures a reply names (PLAN.md, "Mentions") ---
 
-/// A picture in an agent's folder or the shared one that a reply names, to make a
-/// thumbnail of: the reply's `message`, of `user`, names it as `named`, and it's at
-/// `path`.
+/// A picture to make smaller on the picture thread: one in an agent's folder or the
+/// shared one that a reply names, to make a thumbnail of (the reply's `message`, of
+/// `user`, names it as `named`, and it's at `path`); or, with a `side`, a person's file
+/// a view draws (`named` its SHA), for the page its pictures are taken of
+/// (`shot_picture`).
 pub struct Picture {
     pub user: String
     pub message: String
     pub named: String
     pub path: String
-    pub key: String    // the picture's path, size and time, which its thumbnail is kept by
+    pub key: String    // what it's kept by: a thumbnail by the picture's path, size and time; a view's by its SHA and side
+    pub side: usize    // 0 for a thumbnail; else at most this many pixels a side, for a view's page
 }
 
-/// Its thumbnail, or why there's none.
+/// Its thumbnail, or a view's picture of it, or why there's none.
 pub struct Pictured {
     pub user: String
     pub message: String
     pub named: String
     pub path: String
     pub key: String
+    pub side: usize
     pub thumb: List<u8>    // empty when it couldn't be made
     pub mime: String
     pub error: String
 }
 
-fn picture_thumb(path: String) -> (List<u8>, String) ! Error {
+fn picture_thumb(path: String, side: usize) -> (List<u8>, String) ! Error {
+    if side > 0 { return try shot_picture(try fs.read(path), side) }
     return try thumb_of(try fs.read(path))
 }
 
@@ -108,9 +113,9 @@ impl Task for PictureWorker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            let out = match picture_thumb(job.path.copy()) {
-                ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, thumb: t.0.copy(), mime: t.1.copy(), error: String() },
-                err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, thumb: List<u8>(), mime: String(), error: "{e}" },
+            let out = match picture_thumb(job.path.copy(), job.side) {
+                ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, thumb: t.0.copy(), mime: t.1.copy(), error: String() },
+                err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, thumb: List<u8>(), mime: String(), error: "{e}" },
             }
             w.done.send(out)
             w.wake.wake()
@@ -118,9 +123,9 @@ impl Task for PictureWorker {
     }
 }
 
-/// Starts the thread that makes thumbnails of the pictures replies name, and gives the
-/// end that sends it work and the one its thumbnails come back on. It wakes the loop
-/// with each.
+/// Starts the thread that makes thumbnails of the pictures replies name, and the
+/// pictures of a person's files a view's page draws, and gives the end that sends it
+/// work and the one they come back on. It wakes the loop with each.
 pub fn start_pictures(wake: LoopWaker) -> (Sender<Picture>, Receiver<Pictured>) {
     let jobs = Receiver<Picture>()
     let to = jobs.sender()
@@ -436,6 +441,19 @@ pub fn emoji_png(data: List<u8>) -> List<u8> ! Error {
     return square.encode_png()
 }
 
+/// A picture a view gives as a `data:` address (`data:image/png;base64,…`), which the
+/// instance keeps as the person's file: its bytes and type, a PNG, a JPEG, a GIF or a
+/// WebP. How big it may be is the view's to say (shared/weft/tree.calx).
+pub fn data_picture(src: String) -> (List<u8>, String) ! Error {
+    let comma = src.find(",") else { fail "it has no data" }
+    let head = src[..comma].to_lower_root()
+    if not head.starts_with("data:image/") or not head.ends_with(";base64") { fail "it isn't a picture in base64" }
+    let data = bytes.from_base64(src[comma + 1..].trim().copy()) ?? { fail "it isn't base64" }
+    let mime = sniff(data[..if data.len() < 12 { data.len() } else { 12 }]) ?? String()
+    if not agent_image(mime.copy()) { fail "it isn't a PNG, a JPEG, a GIF or a WebP" }
+    return (data, mime)
+}
+
 /// Whether loom makes thumbnails of this type.
 pub fn thumbable(mime: String) -> bool {
     return mime == "image/png" or mime == "image/jpeg"
@@ -536,6 +554,23 @@ fn a_views_picture_is_made_its_shown_size_for_its_shot() {
     assert(kind == "image/jpeg" and Image.decode(photo)!.width() == 682)
     let (clear, clear_kind) = shot_picture(Image.new(40, 30, Kind.Rgba, Color.rgba(0, 0, 0, 100)).encode_png(), 682)!
     assert(clear_kind == "image/png" and Image.decode(clear)!.width() == 40)
+}
+
+@test
+fn a_data_picture_is_its_bytes_and_type() {
+    let png = Image.new(4, 3, Kind.Rgb, Color.rgb(20, 120, 200)).encode_png()
+    let (got, mime) = data_picture("data:image/png;base64,{bytes.base64(png.copy())}")!
+    assert(got == png and mime == "image/png")
+    // Its type is what its bytes say, whatever the address says.
+    let (_, said) = data_picture("data:image/jpeg;base64,{bytes.base64(png)}")!
+    assert(said == "image/png")
+    for bad in ["data:image/png,raw", "data:text/plain;base64,aGk=", "data:image/png;base64,aGk=", "data:image/png;base64"] {
+        let not_one = match data_picture(String(bad)) {
+            ok(_) => false,
+            err(_) => true,
+        }
+        assert(not_one, bad)
+    }
 }
 
 @test
