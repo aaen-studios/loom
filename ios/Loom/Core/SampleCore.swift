@@ -35,6 +35,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private var gone: [JSON] = []
     private var recent: [String] = ["🎉", "👍", "😭"]
     private var stopped = false
+    /// `-uncached` has each chat's messages come as they do for a chat the core hasn't
+    /// fetched yet, the first time it's opened on a phone: none at first, then all of them
+    /// a moment later. `filled` says which are being fetched (false) and which came (true).
+    private let uncached = ProcessInfo.processInfo.arguments.contains("-uncached")
+    private var filled: [String: Bool] = [:]
 
     init(inbox: Inbox, signedIn: Bool = true) {
         self.inbox = inbox
@@ -744,7 +749,21 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         case "approvals": items = approvals
         case "devices": items = Sample.devices
         case "sidebar": items = sidebar()
-        case "messages": items = messages[f["conversation"].text] ?? []
+        case "messages":
+            let c = f["conversation"].text
+            if uncached && filled[c] != true {
+                // As the core answers for a chat it hasn't fetched yet: what it has, none,
+                // with more to come, and `core.filled` once they've come.
+                if filled[c] == nil {
+                    filled[c] = false
+                    later(1.5) { [self] in
+                        filled[c] = true
+                        tell(["t": "core.filled", "conversation": JSON(c)])
+                    }
+                }
+                return ["t": "core.data", "id": f["id"], "what": "messages", "items": [], "more": true]
+            }
+            items = messages[c] ?? []
         case "emoji": items = own
         default: break
         }
