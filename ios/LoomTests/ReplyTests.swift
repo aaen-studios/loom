@@ -278,6 +278,34 @@ import Testing
         #expect(kept.ownAnswer == "Tell her Friday" && kept.chosen == nil && kept.answered == 5)
     }
 
+    // LOO-510: a form's answers go into the chat the form is in, where the instance takes
+    // them, and the card keeps them, in place of the person's message.
+    @Test func aFormSentGoesToItsChatAndStaysOnItsCard() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        func watering(_ more: [String: JSON] = [:]) -> JSON {
+            var card: [String: JSON] = ["id": "card_1", "type": "form", "title": "Next watering",
+                                        "fields": [["label": "Litres", "kind": "number", "required": true, "value": 2, "placeholder": "2"]]]
+            for (k, v) in more { card[k] = v }
+            return ["id": "m_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1, "status": "done",
+                    "blocks": [["kind": "card", "card": .object(card)]]]
+        }
+        came(m, [watering()])
+        let f = try #require(m.sendForm(message: "m_1", card: "card_1", typed: ["3"]))
+        #expect(f["conversation"] == "c_1")
+        #expect(f["form"] == ["message": "m_1", "card": "card_1", "answers": ["Litres": "3"]])
+        // The instance keeps them on the card, then the message, which isn't shown.
+        var person = message("m_2", in: "c_1", role: "person", text: "Litres: 3")
+        if case .object(var o) = person {
+            o["form"] = f["form"]
+            person = .object(o)
+        }
+        came(m, [watering(["answers": ["Litres": "3"], "answered": 5]), person])
+        #expect(m.shown.count == 1)
+        let card = try #require(m.shown.first?.blocks.first?.card)
+        #expect(card.answers == ["Litres": "3"] && card.answered == 5)
+    }
+
     @Test func aCardInAReplyStillBeingWrittenAnswersLater() throws {
         let card = try #require(Card(["id": "card_1", "type": "form", "title": "Next watering", "fields": []]))
         var live = card

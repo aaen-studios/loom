@@ -3862,8 +3862,17 @@ final class Model {
             let cid = id("m_form")
             formErrors[key] = nil
             formSending[cid] = key
-            return ["t": "send", "cid": JSON(cid), "agent": JSON(agent), "text": "",
-                    "form": ["message": JSON(message), "card": JSON(card), "answers": answers]]
+            var frame: [String: JSON] = ["t": "send", "cid": JSON(cid), "agent": JSON(agent), "text": "",
+                                         "form": ["message": JSON(message), "card": JSON(card), "answers": answers]]
+            // Into the chat the form is in, as `send` does: the instance takes a form's
+            // answers only there.
+            if let room {
+                frame.removeValue(forKey: "agent")
+                frame["conversation"] = JSON(room)
+            } else if let shown = conversation {
+                frame["conversation"] = JSON(shown)
+            }
+            return .object(frame)
         }
     }
 
