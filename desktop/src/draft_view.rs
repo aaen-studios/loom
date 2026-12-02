@@ -679,7 +679,11 @@ fn open_failed(x: &Parts) -> Option<AnyElement> {
                     .flex_none()
                     .cursor_pointer()
                     .soft_ink(p.ink_3, p.ink)
-                    .child(if d.details_open { "Details ‹" } else { "Details ›" })
+                    .child(if d.details_open {
+                        "Details ‹"
+                    } else {
+                        "Details ›"
+                    })
                     .on_click(x.toggle(Toggle::Details, !d.details_open)),
             )
         });
@@ -742,7 +746,12 @@ fn from_pick(x: &Parts, value: &str) -> AnyElement {
                 .child(Icon::new(Ico::ChevronDown).xsmall()),
         )
         .on_click(x.toggle(Toggle::From, !d.from_open));
-    let mut out = div().flex_1().min_w_0().flex().flex_col().child(div().flex().child(pick));
+    let mut out = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(div().flex().child(pick));
     if d.from_open {
         let mut list = div()
             .mt(px(space::XS))
@@ -758,38 +767,39 @@ fn from_pick(x: &Parts, value: &str) -> AnyElement {
             let this = x.this.clone();
             let (message, card_id, account) = (d.message.clone(), x.card.id.clone(), id.clone());
             let chosen = *id == d.account;
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("draft-account-{key}-{n}")))
-                    .role(Role::Button)
-                    .flex()
-                    .items_center()
-                    .gap(px(space::S))
-                    .px(px(space::S + 2.0))
-                    .py(px(space::XS + 2.0))
-                    .when(n > 0, |r| r.border_t_1().border_color(p.line))
-                    .cursor_pointer()
-                    .soft_hover(transparent_black(), p.hover, None)
-                    .child(
-                        div()
-                            .w(px(12.0))
-                            .flex_none()
-                            .text_color(p.ink_2)
-                            .children(chosen.then(|| Icon::new(Ico::Check).xsmall())),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(p.ink)
-                            .child(if who.is_empty() { id.clone() } else { who.clone() }),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = this.update(cx, |loom, cx| {
-                            loom.pick_draft_account(&message, &card_id, &account, cx)
-                        });
-                    }),
-            );
+            list =
+                list.child(
+                    div()
+                        .id(SharedString::from(format!("draft-account-{key}-{n}")))
+                        .role(Role::Button)
+                        .flex()
+                        .items_center()
+                        .gap(px(space::S))
+                        .px(px(space::S + 2.0))
+                        .py(px(space::XS + 2.0))
+                        .when(n > 0, |r| r.border_t_1().border_color(p.line))
+                        .cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .child(
+                            div()
+                                .w(px(12.0))
+                                .flex_none()
+                                .text_color(p.ink_2)
+                                .children(chosen.then(|| Icon::new(Ico::Check).xsmall())),
+                        )
+                        .child(div().min_w_0().truncate().text_color(p.ink).child(
+                            if who.is_empty() {
+                                id.clone()
+                            } else {
+                                who.clone()
+                            },
+                        ))
+                        .on_click(move |_, _, cx| {
+                            let _ = this.update(cx, |loom, cx| {
+                                loom.pick_draft_account(&message, &card_id, &account, cx)
+                            });
+                        }),
+                );
         }
         out = out.child(list);
     }

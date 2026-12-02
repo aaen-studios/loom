@@ -426,8 +426,14 @@ mod tests {
         ));
         assert_eq!(failed.shown(0), Shown::Open);
         assert!(failed.picks_account() && failed.account_wanted());
-        assert_eq!(failed.accounts[1], ("gmail_home".to_string(), "home@example.com".to_string()));
-        assert_eq!((failed.fix.as_str(), failed.details.as_str()), ("account", "{\"successful\":false}"));
+        assert_eq!(
+            failed.accounts[1],
+            ("gmail_home".to_string(), "home@example.com".to_string())
+        );
+        assert_eq!(
+            (failed.fix.as_str(), failed.details.as_str()),
+            ("account", "{\"successful\":false}")
+        );
         assert!(matches!(
             draft_of(card("rejected", json!({}))).shown(0),
             Shown::Rejected { .. }
