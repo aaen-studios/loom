@@ -1,0 +1,584 @@
+module server.live
+
+// Live views (PLAN.md, "Live views"): a view that keeps itself up to date for a
+// while, without its agent staying awake. Each is a routine bound to the view
+// (server/routines.calx), so it runs on routines' clock, gates, events, runs
+// and costs. What's here is the routine's `live`: what the agent asks for,
+// how long it lasts, what its script's answer changes in the view, and what
+// the apps are told of it.
+//
+// It updates by one of three, as the agent picks:
+//
+// - `script`: TypeScript, run as Code Mode runs a script (`loom script`), with
+//   the agent's MCP servers and loom's tools that only read, and no model.
+//   What it returns changes the view's data, state or source.
+// - `agent`: the agent wakes with a prompt, in a quiet turn, and changes the
+//   view with update_view. Each update is a turn.
+// - `events`: either of those, run when something happens (a T3 thread's run
+//   ends, an Acta board moves, a bound table's rows change, a routine runs, a
+//   webhook) rather than on a clock, or both.
+import std.json.{Json, parse}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+
+// How often it may update, in minutes: a script from every minute, the agent
+// from every 5, as routines are.
+pub const EVERY_LEAST_SCRIPT: i64 = 1
+pub const EVERY_LEAST_AGENT: i64 = 5
+pub const EVERY_MOST: i64 = 60
+// How often when it doesn't say: a script every 5 minutes, the agent every 15.
+pub const EVERY_SCRIPT: i64 = 5
+pub const EVERY_AGENT: i64 = 15
+
+// How long it lasts, in minutes, when it doesn't say, and the most it may ask
+// for at once. Until the person's next message lasts at most a day too.
+pub const FOR_DEFAULT: i64 = 120
+pub const FOR_MOST: i64 = 1440
+// The most updates it may ask to end after.
+pub const UPDATES_MOST: i64 = 10000
+
+// A script's time, in seconds: 30 unless it says, 120 at most.
+pub const SECONDS: i64 = 30
+pub const SECONDS_MOST: i64 = 120
+// A script's size, in bytes.
+pub const SCRIPT_MOST: usize = 100000
+// An agent's prompt, in bytes.
+pub const PROMPT_MOST: usize = 4000
+
+// The agent's turns one live view may cost before it pauses, unless it says:
+// 24 is every 5 minutes for 2 hours. 200 at most.
+pub const TURNS_DEFAULT: i64 = 24
+pub const TURNS_MOST: i64 = 200
+
+// Past values a view keeps of each name its script adds to, for a chart of
+// change: 100 unless it says, 500 at most.
+pub const KEEP_DEFAULT: i64 = 100
+pub const KEEP_MOST: i64 = 500
+
+// How many live views may be on (live or paused) at once: an agent's, and a
+// person's in all.
+pub const PER_AGENT: usize = 10
+pub const PER_PERSON: usize = 30
+
+// Failures in a row that pause it, and tell its agent.
+pub const FAILS_PAUSE: i64 = 3
+
+// While loom runs this many scripts of routines and live views at once, or
+// this many agent turns, an update waits for its next time (`busy`).
+pub const BUSY_GATES: usize = 8
+pub const BUSY_TURNS: usize = 12
+
+// How long the person must have used none of their devices to be away, for a
+// live view that pauses while they are: 15 minutes.
+pub const AWAY_MS: i64 = 900000
+
+// What one update may say, in bytes: a notification, a summary, a done.
+const SAID_MOST: usize = 300
+
+// The ways it may follow the chat.
+pub const PLACEMENTS: str = "inline follow header"
+
+// What show_view's and update_view's `live` asks for, read and checked.
+pub struct Asked {
+    pub kind: String    // script, agent or events
+    pub script: String
+    pub prompt: String
+    pub every: i64    // minutes, or 0 for no clock
+    pub outside: Json    // a T3 thread or an Acta board, as a routine's event takes it, or null
+    pub tables: List<String>
+    pub routines: List<String>    // as given: names or ids
+    pub webhook: bool
+    pub for_min: i64    // how long it lasts, in minutes, when it says
+    pub until: String    // a time of day, "22:00", or ""
+    pub until_ms: i64    // a time in Unix ms, or 0
+    pub updates: i64    // ends after this many, or 0
+    pub reply: bool    // ends at the person's next message in that chat
+    pub placement: String
+    pub notify: bool
+    pub keep: i64
+    pub away: bool
+    pub seconds: i64
+    pub turns: i64
+    pub model: String
+    pub effort: String
+}
+
+fn none_asked() -> Asked {
+    return Asked { kind: String(), script: String(), prompt: String(), every: 0, outside: Json.Null, tables: List<String>(), routines: List<String>(), webhook: false, for_min: 0, until: String(), until_ms: 0, updates: 0, reply: false, placement: String("inline"), notify: true, keep: KEEP_DEFAULT, away: false, seconds: SECONDS, turns: TURNS_DEFAULT, model: String(), effort: String() }
+}
+
+const KEYS: str = "script prompt every on for until updates reply placement notify keep away timeout turns model effort"
+
+// What `live` asks for, or why it can't be: show_view's and update_view's,
+// as the tools' descriptions say it.
+pub fn read(j: Json) -> (Asked, String) {
+    var a = none_asked()
+    let Json.Object(m) = j.copy() else return (a, String("live is an object: \{\"script\": \"…\", \"every\": 5\}, or \{\"prompt\": \"…\"\} to be woken, with how long it lasts."))
+    for (k, _) in m {
+        if not " {KEYS} ".contains(" {k} ") { return (a, "live has no {k}. It takes {KEYS.replace(" ", ", ")}.") }
+    }
+    for key in ["script", "prompt", "until", "placement", "model", "effort"] {
+        let v = at(j.copy(), key)
+        if v != Json.Null and v.as_str() == none and not (key == "until" and v.as_i64() != none) { return (a, "live's {key} is text.") }
+    }
+    a.script = str_at(j.copy(), "script") ?? String()
+    a.prompt = (str_at(j.copy(), "prompt") ?? String()).trim().copy()
+    if a.script.len() > SCRIPT_MOST { return (a, "live's script is up to {SCRIPT_MOST} bytes.") }
+    if a.prompt.len() > PROMPT_MOST { return (a, "live's prompt is up to {PROMPT_MOST} bytes.") }
+    if a.script.trim().len() == 0 and a.prompt.len() == 0 { return (a, String("live needs a script (TypeScript that returns the view's new data), or a prompt you're woken with to change it. A script costs no turns: use one unless an update needs your judgement.")) }
+    // What happens, beside or instead of a clock.
+    let (outside, tables, routines, webhook, on_why) = read_on(at(j.copy(), "on"))
+    if on_why.len() > 0 { return (a, on_why) }
+    a.outside = outside
+    a.tables = tables
+    a.routines = routines
+    a.webhook = webhook
+    let has_on = a.outside != Json.Null or a.tables.len() > 0 or a.routines.len() > 0 or a.webhook
+    let scripted = a.script.trim().len() > 0
+    a.kind = if has_on and at(j.copy(), "every") == Json.Null { String("events") } else if scripted { String("script") } else { String("agent") }
+    // How often: none for one that follows events alone.
+    let least = if scripted { EVERY_LEAST_SCRIPT } else { EVERY_LEAST_AGENT }
+    let given_every = at(j.copy(), "every")
+    if given_every != Json.Null {
+        let n = given_every.as_i64() else return (a, String("live's every is minutes, a whole number."))
+        if n < least or n > EVERY_MOST { return (a, if scripted { "live's every is {least} to {EVERY_MOST} minutes for a script." } else { "live's every is {least} to {EVERY_MOST} minutes when you're woken for each update. A script can update every minute." }) }
+        a.every = n
+    } else if not has_on {
+        a.every = if scripted { EVERY_SCRIPT } else { EVERY_AGENT }
+    }
+    // How long.
+    if let n = int_at(j.copy(), "for") {
+        if n < 1 or n > FOR_MOST { return (a, "live's for is 1 to {FOR_MOST} minutes. Renew it when that's up.") }
+        a.for_min = n
+    } else if at(j.copy(), "for") != Json.Null {
+        return (a, String("live's for is minutes, a whole number."))
+    }
+    let until = at(j.copy(), "until")
+    if let ms = until.as_i64() {
+        a.until_ms = ms
+    } else if let t = until.as_str() {
+        a.until = t.trim().copy()
+    }
+    if let n = int_at(j.copy(), "updates") {
+        if n < 1 or n > UPDATES_MOST { return (a, "live's updates is 1 to {UPDATES_MOST}.") }
+        a.updates = n
+    }
+    a.reply = bool_at(j.copy(), "reply") ?? false
+    a.placement = str_at(j.copy(), "placement") ?? String("inline")
+    if not " {PLACEMENTS} ".contains(" {a.placement} ") { return (a, String("live's placement is inline (where it was shown), follow (at the bottom of the chat) or header (in the chat's header).")) }
+    a.notify = bool_at(j.copy(), "notify") ?? true
+    if let n = int_at(j.copy(), "keep") {
+        if n < 0 or n > KEEP_MOST { return (a, "live's keep is 0 to {KEEP_MOST} past values.") }
+        a.keep = n
+    }
+    a.away = bool_at(j.copy(), "away") ?? false
+    if let n = int_at(j.copy(), "timeout") {
+        if n < 1 or n > SECONDS_MOST { return (a, "live's timeout is 1 to {SECONDS_MOST} seconds.") }
+        a.seconds = n
+    }
+    if let n = int_at(j.copy(), "turns") {
+        if n < 1 or n > TURNS_MOST { return (a, "live's turns is 1 to {TURNS_MOST}.") }
+        a.turns = n
+    }
+    a.model = (str_at(j.copy(), "model") ?? String()).trim().copy()
+    a.effort = (str_at(j, "effort") ?? String()).trim().copy()
+    return (a, String())
+}
+
+// What `on` names: one T3 thread or Acta board, as a routine's event takes it
+// (watches.trigger_of checks it further), the person's shared tables, other
+// routines, and a webhook. Or why it can't be.
+fn read_on(j: Json) -> (Json, List<String>, List<String>, bool, String) {
+    var outside = Json.Null
+    var tables = List<String>()
+    var routines = List<String>()
+    var webhook = false
+    if j == Json.Null { return (outside, tables, routines, webhook, String()) }
+    let Json.Array(items) = j else return (outside, tables, routines, webhook, String("live's on is a list: [\{\"t3\": \"THREAD\"\}, \{\"acta\": \"workspace/board\"\}, \{\"table\": \"NAME\"\}, \{\"routine\": \"NAME\"\}, \{\"webhook\": true\}]."))
+    if items.len() > 8 { return (outside, tables, routines, webhook, String("live's on has up to 8.")) }
+    for item in items {
+        if let thread = str_at(item.copy(), "t3") {
+            if outside != Json.Null { return (outside, tables, routines, webhook, String("live's on follows one T3 thread or Acta board, not two.")) }
+            var e = Obj.new().s("integration", String("t3")).j("target", Obj.new().s("thread", thread).done())
+            if let s = str_at(item.copy(), "server") { e = e.s("server", s) }
+            outside = e.done()
+        } else if let board = str_at(item.copy(), "acta") {
+            if outside != Json.Null { return (outside, tables, routines, webhook, String("live's on follows one T3 thread or Acta board, not two.")) }
+            var target = Obj.new().s("board", board)
+            if let card = str_at(item.copy(), "card") { target = target.s("card", card) }
+            var e = Obj.new().s("integration", String("acta")).j("target", target.done()).s("kind", str_at(item.copy(), "kind") ?? String("all"))
+            if let to = str_at(item.copy(), "to") { e = e.s("to", to) }
+            if let s = str_at(item.copy(), "server") { e = e.s("server", s) }
+            outside = e.done()
+        } else if let t = str_at(item.copy(), "table") {
+            if not tables.contains(t.copy()) { tables.push(t) }
+        } else if let r = str_at(item.copy(), "routine") {
+            if not routines.contains(r.copy()) { routines.push(r) }
+        } else if bool_at(item.copy(), "webhook") == some(true) {
+            webhook = true
+        } else {
+            return (outside, tables, routines, webhook, "live's on has {item}, which isn't one: \{\"t3\": THREAD, \"server\"?\}, \{\"acta\": BOARD, \"card\"?, \"kind\"?, \"to\"?\}, \{\"table\": NAME\}, \{\"routine\": NAME\} or \{\"webhook\": true\}.")
+        }
+    }
+    return (outside, tables, routines, webhook, String())
+}
+
+// When it ends, in Unix ms, from `now`: the time it names, or `for` minutes
+// on, or FOR_DEFAULT; until the person's next message lasts up to a day unless
+// it says. `clock_ms` is when `until`'s time of day comes next, worked out in
+// the person's time zone (0 for none, -1 for one that isn't a time).
+pub fn ends_at(a: Asked, now: i64, clock_ms: i64) -> (i64, String) {
+    if a.until.len() > 0 {
+        if clock_ms <= 0 { return (0, "live's until is a time of day, as 22:00, or Unix ms, not {a.until}.") }
+        return (clock_ms, String())
+    }
+    if a.until_ms > 0 {
+        if a.until_ms <= now { return (0, String("live's until has passed.")) }
+        if a.until_ms > now + FOR_MOST * 60000 { return (0, "live's until is within a day ({FOR_MOST} minutes). Renew it when that's up.") }
+        return (a.until_ms, String())
+    }
+    if a.for_min > 0 { return (now + a.for_min * 60000, String()) }
+    if a.reply or a.updates > 0 { return (now + FOR_MOST * 60000, String()) }
+    return (now + FOR_DEFAULT * 60000, String())
+}
+
+// How long a renewal adds, in ms: what it lasted when it was made, or what
+// it's given (minutes).
+pub fn renewal(live: Json, given_min: i64) -> i64 {
+    if given_min > 0 { return (if given_min > FOR_MOST { FOR_MOST } else { given_min }) * 60000 }
+    let lasted = int_at(live, "lasts") ?? (FOR_DEFAULT * 60000)
+    return if lasted > FOR_MOST * 60000 { FOR_MOST * 60000 } else if lasted < 60000 { FOR_DEFAULT * 60000 } else { lasted }
+}
+
+// The live view's record, as the routine keeps it under `live`.
+pub fn kept(a: Asked, message: String, view: String, conversation: String, title: String, until: i64, now: i64, tables: List<String>, routines: List<String>) -> Json {
+    var t = List<Json>()
+    for x in tables { t.push(Json.Str(x.copy())) }
+    var r = List<Json>()
+    for x in routines { r.push(Json.Str(x.copy())) }
+    return Obj.new().s("message", message).s("view", view).s("conversation", conversation).s("title", title).s("kind", a.kind.copy()).i("every", a.every).i("until", until).i("lasts", until - now).i("updates", a.updates).b("reply", a.reply).s("placement", a.placement.copy()).b("notify", a.notify).i("keep", a.keep).b("away", a.away).i("turns_most", a.turns).j("tables", Json.Array(t)).j("routines", Json.Array(r)).b("webhook", a.webhook).s("state", String("live")).i("count", 0).i("turns", 0).i("tokens", 0).i("failures", 0).i("started", now).done()
+}
+
+// The schedule its routine runs on: every few minutes, or none.
+pub fn schedule(every: i64) -> Json {
+    if every <= 0 { return Json.Null }
+    return Obj.new().i("every", every).done()
+}
+
+// The gate its routine runs for a script: TypeScript, with its seconds.
+pub fn gate(a: Asked) -> Json {
+    if a.script.trim().len() == 0 { return Json.Null }
+    return Obj.new().s("ts", a.script.copy()).i("timeout", a.seconds).done()
+}
+
+// What its agent is asked each time, for one that wakes it: the agent's own
+// prompt, then what loom says of the run.
+pub fn prompt(a: Asked) -> String {
+    return a.prompt.copy()
+}
+
+// --- What a script's run says (PLAN.md, "Live views") ---
+//
+// `loom script` prints what the script returned, as JSON, on its first line,
+// and what it logged after. An object with any of the keys below changes the
+// view; any other object is its new data, by name; null changes nothing.
+
+const RESULT_KEYS: str = "data state patch add source done notify wake summary"
+
+pub struct Said {
+    pub change: Json    // update_view's args: data, state, source; null for none
+    pub patch: Json    // fields to set in its state, the rest kept
+    pub add: Json    // rows to add to data by name, keeping the newest `keep`
+    pub done: String    // why it's done, which ends it, or ""
+    pub notify: String    // a notification for the person, or ""
+    pub wake: String    // wakes the agent: "yes", or what to ask it, or ""
+    pub summary: String    // a line for where it's folded, or ""
+    pub logged: String
+    pub why: String    // what's wrong with what it returned, or ""
+}
+
+fn nothing_said(logged: own String) -> Said {
+    return Said { change: Json.Null, patch: Json.Null, add: Json.Null, done: String(), notify: String(), wake: String(), summary: String(), logged: logged, why: String() }
+}
+
+// `s` cut at `most` bytes, on a character's edge, with "…".
+pub fn cut_bytes(s: String, most: usize) -> String {
+    if s.len() <= most { return s.copy() }
+    var out = String()
+    for r in s.runes() {
+        if out.len() + "{r}".len() > most - 3 { break }
+        out.push(r)
+    }
+    return "{out}…"
+}
+
+fn short(s: String) -> String {
+    return cut_bytes(s.trim().copy(), SAID_MOST)
+}
+
+// A value that's true, or text: "yes" for true, the text, or "".
+fn flag(v: Json) -> String {
+    if v.as_bool() == some(true) { return String("yes") }
+    if let s = v.as_str() { return short(s) }
+    return String()
+}
+
+// What `printed`, a script's output, asks of the view.
+pub fn said(printed: String) -> Said {
+    let text = printed.trim()
+    let cut_at = text.find("\n") ?? text.len()
+    let first = text[..cut_at].trim().copy()
+    let logged = if cut_at < text.len() { text[cut_at + 1..].trim().copy() } else { String() }
+    var s = nothing_said(logged)
+    if first.len() == 0 or first == "null" { return s }
+    let j = match parse(first.copy()) {
+        ok(v) => v,
+        err(_) => {
+            s.why = String("Its script's answer isn't JSON.")
+            return s
+        },
+    }
+    let Json.Object(m) = j.copy() else {
+        s.why = "Its script returned {short(first)}: a live view's script returns an object, its new data by name (\{\"tasks\": [...]\}) or \{\"data\", \"state\", \"add\", \"done\", \"notify\"\}, or null for no change."
+        return s
+    }
+    // An object of none of them is its data, by name; one with some of them
+    // has the rest as its data too, beside data's own, which win.
+    var known = 0
+    var named = Obj.new()
+    for (k, v) in m {
+        if " {RESULT_KEYS} ".contains(" {k} ") { known += 1 } else { named.m.insert(k.copy(), v.copy()) }
+    }
+    if known == 0 {
+        s.change = Obj.new().j("data", j).done()
+        return s
+    }
+    let extra = named.done()
+    var change = Obj.new()
+    var changes = false
+    for key in ["data", "state", "source"] {
+        var v = at(j.copy(), key)
+        if key == "data" and extra != Obj.new().done() {
+            if let Json.Object(_) = v.copy() { v = merge(extra.copy(), v) } else if v == Json.Null { v = extra.copy() }
+        }
+        if v == Json.Null { continue }
+        if key == "source" and v.as_str() == none {
+            s.why = String("Its script's source is text, the view's whole new Weft.")
+            return s
+        }
+        if key != "source" {
+            let Json.Object(_) = v.copy() else {
+                s.why = "Its script's {key} is an object, by name."
+                return s
+            }
+        }
+        change = change.j(key, v)
+        changes = true
+    }
+    if changes { s.change = change.done() }
+    let patch = at(j.copy(), "patch")
+    if patch != Json.Null {
+        let Json.Object(_) = patch.copy() else {
+            s.why = String("Its script's patch is an object: the state's fields to set.")
+            return s
+        }
+        s.patch = patch
+    }
+    let add = at(j.copy(), "add")
+    if add != Json.Null {
+        let Json.Object(_) = add.copy() else {
+            s.why = String("Its script's add is an object: \{\"cpu\": \{\"t\": \"12:05\", \"v\": 41\}\} adds that row to data.cpu.")
+            return s
+        }
+        s.add = add
+    }
+    s.done = flag(at(j.copy(), "done"))
+    s.notify = flag(at(j.copy(), "notify"))
+    if s.notify == "yes" { s.notify = String() }
+    s.wake = flag(at(j.copy(), "wake"))
+    s.summary = short(str_at(j, "summary") ?? String())
+    return s
+}
+
+// `data` with each row of `add` added to its name's list, keeping the newest
+// `keep` of each: the view's history, for a chart of how it changed.
+pub fn with_added(data: Json, add: Json, keep: i64) -> Json {
+    let Json.Object(m) = add else return data.copy()
+    var out = data.copy()
+    let most: usize = if keep < 1 { 1 } else { usize.wrap(keep) }
+    for (name, v) in m {
+        var rows = match data.get(name.copy()) {
+            some(Json.Array(rs)) => rs.copy(),
+            _ => List<Json>(),
+        }
+        match v.copy() {
+            Json.Array(more) => rows.extend(more.copy()),
+            _ => rows.push(v.copy()),
+        }
+        while rows.len() > most { _ = rows.remove(0) }
+        var o = Obj.new()
+        o.m.insert(name.copy(), Json.Array(rows))
+        out = merge(out, o.done())
+    }
+    return out
+}
+
+// --- What the apps are told (protocol.md, "Live views") ---
+
+// How it updates, in words, for the badge and the list: "A script, every 5
+// min", "Casper, every 15 min", "When the thread ends · every 15 min if not".
+pub fn runs_words(live: Json, agent: String, on: String) -> String {
+    let kind = str_at(live.copy(), "kind") ?? String("script")
+    let every = int_at(live, "every") ?? 0
+    let who = if kind == "agent" { agent.copy() } else { String("A script") }
+    let clock = if every == 1 { String("every minute") } else if every > 0 { "every {every} min" } else { String() }
+    if on.len() > 0 {
+        let first = "{on[..1].to_upper_root()}{on[1..]}"
+        if clock.len() == 0 { return first }
+        return "{first} · {clock} if not"
+    }
+    if clock.len() == 0 { return who }
+    return "{who}, {clock}"
+}
+
+// When it ends, in words: "until your next message", "until 22:00", "for 12
+// more updates", or as it ended.
+pub fn ends_words(live: Json, clock: String) -> String {
+    let state = str_at(live.copy(), "state") ?? String("live")
+    if state == "ended" { return String("ended") }
+    let most = int_at(live.copy(), "updates") ?? 0
+    let count = int_at(live.copy(), "count") ?? 0
+    if bool_at(live.copy(), "reply") == some(true) { return String("until your next message") }
+    if most > 0 {
+        let left = most - count
+        return if left == 1 { String("for 1 more update") } else { "for {left} more updates" }
+    }
+    if clock.len() > 0 { return "until {clock}" }
+    return String()
+}
+
+// The view's `live`, as the apps draw it: its badge's state, when it last
+// updated, until when, and how, with its routine's id for the commands.
+// `updating` is said only in live.changed, not kept.
+pub fn badge(id: String, live: Json, runs: String, ends: String) -> Json {
+    var o = Obj.new().s("id", id).s("state", str_at(live.copy(), "state") ?? String("live")).s("kind", str_at(live.copy(), "kind") ?? String("script")).i("every", int_at(live.copy(), "every") ?? 0).i("until", int_at(live.copy(), "until") ?? 0).b("reply", bool_at(live.copy(), "reply") ?? false).i("count", int_at(live.copy(), "count") ?? 0).i("turns", int_at(live.copy(), "turns") ?? 0).s("placement", str_at(live.copy(), "placement") ?? String("inline")).s("runs", runs).s("ends", ends)
+    for key in ["updated", "failed", "ended", "failures"] {
+        if let n = int_at(live.copy(), key) {
+            if n > 0 { o = o.i(key, n) }
+        }
+    }
+    for key in ["error", "why", "summary"] {
+        if let s = str_at(live.copy(), key) {
+            if s.len() > 0 { o = o.s(key, s) }
+        }
+    }
+    return o.done()
+}
+
+// Why it ended or paused, in words, for its badge and its agent.
+pub const ENDED_TIME: str = "Its time was up."
+pub const ENDED_REPLY: str = "Your person wrote in the chat."
+pub const ENDED_UPDATES: str = "It made all its updates."
+pub const ENDED_STOPPED: str = "Your person stopped it."
+pub const ENDED_DONE: str = "Its script said it's done."
+pub const ENDED_GONE: str = "Its view was deleted."
+pub const ENDED_AGENT: str = "Its agent stopped it."
+
+// How long an ended live view's routine is kept, so it can be renewed: a week.
+pub const ENDED_KEEP_MS: i64 = 604800000
+
+// What its agent is told when its live view paused after failing.
+pub fn paused_note(title: String, id: String, error: String) -> String {
+    return "[loom: Your live view \"{title}\" ({id}) failed {FAILS_PAUSE} updates in a row, so it's paused, still showing its last good data. The last failure: {error}\n\nFix what's wrong, then call update_view with id {id} and live with the fixed script (or prompt), which starts it again; or live_view with do resume once what it depends on is back. If it can't work, stop it with live_view, do stop, and say so in a line.]"
+}
+
+// What its agent is told when it's woken for an update (`kind` agent, or a
+// script that asked with wake): what to do, and the view's data now.
+pub fn wake_note(title: String, id: String, asked: String, data: Json) -> String {
+    let shown = cut_bytes("{data}", 6000)
+    var note = "[loom: This turn updates your live view \"{title}\" (id {id}) in the chat. Look at what it should show now, and change it with update_view, id {id}: data by name, state, or a new source. Your answer here isn't shown, so say nothing else and post nothing."
+    if asked.len() > 0 and asked != "yes" { note = "{note}\n\nIts script asks: {asked}" }
+    return "{note}\n\nIts data now:\n\n```json\n{shown}\n```]"
+}
+
+// Whether an update should wait for its next time, and why: loom's busy, or
+// the person is away and it pauses while they are.
+pub fn wait_why(gates: usize, turns: usize, agent_kind: bool, away: bool, pauses_away: bool) -> String {
+    if gates >= BUSY_GATES or (agent_kind and turns >= BUSY_TURNS) { return String("loom was busy, so it waited for its next time") }
+    if away and pauses_away { return String("your person was away, so it waited") }
+    return String()
+}
+
+@test
+fn reads_a_live_script() {
+    let (a, why) = read(parse(#"{"script": "return {tasks: []}", "every": 5, "reply": true, "placement": "follow"}"#)!)
+    assert(why == "" and a.kind == "script" and a.every == 5 and a.reply and a.placement == "follow")
+    let (b, why_b) = read(parse(#"{"prompt": "Sum up the inbox"}"#)!)
+    assert(why_b == "" and b.kind == "agent" and b.every == EVERY_AGENT)
+    let (c, why_c) = read(parse(#"{"script": "return null", "on": [{"t3": "th_9", "server": "t3-vps"}, {"table": "deploys"}]}"#)!)
+    assert(why_c == "" and c.kind == "events" and c.every == 0 and c.tables.len() == 1)
+    assert(str_at(at(c.outside, "target"), "thread") == some(String("th_9")))
+}
+
+@test
+fn refuses_what_it_cant_be() {
+    let (_, none_given) = read(parse(#"{"every": 5}"#)!)
+    assert(none_given.contains("needs a script"))
+    let (_, fast_agent) = read(parse(#"{"prompt": "x", "every": 1}"#)!)
+    assert(fast_agent.contains("5 to 60"))
+    let (_, two) = read(parse(#"{"script": "x", "on": [{"t3": "a"}, {"acta": "w/b"}]}"#)!)
+    assert(two.contains("not two"))
+    let (_, odd) = read(parse(#"{"script": "x", "sometimes": true}"#)!)
+    assert(odd.contains("has no sometimes"))
+    let (_, where) = read(parse(#"{"script": "x", "placement": "top"}"#)!)
+    assert(where.contains("placement"))
+}
+
+@test
+fn ends_two_hours_on_unless_it_says() {
+    let (a, _) = read(parse(#"{"script": "x"}"#)!)
+    assert(ends_at(a, 1000, 0) == (1000 + 7200000, String()))
+    let (b, _) = read(parse(#"{"script": "x", "for": 30}"#)!)
+    assert(ends_at(b, 0, 0).0 == 1800000)
+    let (c, _) = read(parse(#"{"script": "x", "reply": true}"#)!)
+    assert(ends_at(c, 0, 0).0 == FOR_MOST * 60000)
+    let (d, _) = read(parse(#"{"script": "x", "until": "22:00"}"#)!)
+    assert(ends_at(d.copy(), 0, 500).0 == 500 and ends_at(d, 0, -1).1.contains("time of day"))
+}
+
+@test
+fn a_script_says_what_changes() {
+    let plain = said("{#"{"tasks":[1,2]}"#}\nlogged a line")
+    assert(plain.why == "" and "{plain.change}" == #"{"data":{"tasks":[1,2]}}"# and plain.logged == "logged a line")
+    let full = said(String(#"{"data":{"a":[]},"add":{"cpu":{"v":4}},"done":"Phase done","notify":"CI is red","summary":"7/12"}"#))
+    assert(full.why == "" and full.done == "Phase done" and full.notify == "CI is red" and full.summary == "7/12" and full.add != Json.Null)
+    assert(said(String("null")).change == Json.Null)
+    assert(said(String("[1]")).why.contains("returns an object"))
+    let mixed = said(String(#"{"tasks":[1],"summary":"1 open","data":{"stats":[2]}}"#))
+    assert(mixed.why == "" and "{mixed.change}" == #"{"data":{"tasks":[1],"stats":[2]}}"# and mixed.summary == "1 open")
+}
+
+@test
+fn history_keeps_the_newest() {
+    let data = parse(#"{"cpu":[{"v":1},{"v":2}]}"#)!
+    let added = with_added(data, parse(#"{"cpu":{"v":3},"mem":[{"v":9}]}"#)!, 2)
+    assert("{added}" == #"{"cpu":[{"v":2},{"v":3}],"mem":[{"v":9}]}"#)
+}
+
+@test
+fn says_how_it_runs_and_ends() {
+    let live = parse(#"{"kind":"script","every":5,"reply":true,"state":"live"}"#)!
+    assert(runs_words(live.copy(), String("Casper"), String()) == "A script, every 5 min")
+    assert(runs_words(live.copy(), String("Casper"), String("when the thread th_9 finishes")) == "When the thread th_9 finishes · every 5 min if not")
+    assert(ends_words(live, String("22:00")) == "until your next message")
+    assert(ends_words(parse(#"{"updates":12,"count":2}"#)!, String()) == "for 10 more updates")
+    assert(ends_words(parse(#"{"until":5}"#)!, String("22:00")) == "until 22:00")
+}
+
+@test
+fn waits_when_loom_is_busy_or_the_person_away() {
+    assert(wait_why(BUSY_GATES, 0, false, false, false).contains("busy"))
+    assert(wait_why(0, BUSY_TURNS, false, false, false) == "")
+    assert(wait_why(0, BUSY_TURNS, true, false, false).contains("busy"))
+    assert(wait_why(0, 0, false, true, true).contains("away"))
+    assert(wait_why(0, 0, false, true, false) == "")
+}

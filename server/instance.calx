@@ -84,6 +84,7 @@ import server.noise
 import server.plugins
 import server.push
 import server.routines
+import server.live as live_rules
 import server.routine_gate
 import server.gate
 import server.gates
@@ -1081,6 +1082,33 @@ enum ViewChange {
     Pictures(Map<String, Json>)
     Shots(i64, Json, Json)
     Set(Json)    // as a view with logic was drawn, in place of what it was
+    Live(Json)    // its live view's badge, as server/live.calx gives it
+}
+
+// `had` as `how` changes it, built again with the person's `saved` components
+// where it changes its source, data or state.
+fn view_changed(had: Json, how: ViewChange, saved: Json) -> views.Made {
+    let m = match how {
+        ViewChange.Args(a) => views.changed(had.copy(), a.copy(), saved.copy()),
+        ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
+        ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
+        ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
+        ViewChange.Live(b) => views.Made { view: merge(had.copy(), Obj.new().j("live", b.copy()).done()), problems: List<String>(), warnings: List<String>() },
+    }
+    // A live view stays live whatever changes it.
+    let tag = at(had, "live")
+    if tag == Json.Null or at(m.view.copy(), "live") != Json.Null { return m }
+    return views.Made { view: merge(m.view.copy(), Obj.new().j("live", tag).done()), problems: m.problems.copy(), warnings: m.warnings.copy() }
+}
+
+// Whether a change of `how` takes the view's pictures again: not for its own
+// pictures, or its live badge alone.
+fn reshoots(how: ViewChange) -> bool {
+    return match how {
+        ViewChange.Shots(_, _, _) => false,
+        ViewChange.Live(_) => false,
+        _ => true,
+    }
 }
 
 // A view with logic drawn by a Worker of its own for the first time, before
@@ -2329,6 +2357,42 @@ fn config_allowed(options: Json, id: String, value: String) -> bool {
     }
     return true
 }
+
+// Where routine `r`'s live view is, as a change looks for it: in the turn
+// that showed it while that goes on, else in its message (PLAN.md, "Live views").
+fn live_wait(user: String, r: Json) -> ViewWait {
+    let l = at(r.copy(), "live")
+    let g = Grant { user: user.copy(), agent: str_at(r, "agent") ?? String(), conversation: str_at(l.copy(), "conversation") ?? String(), gate: String() }
+    return ViewWait { g: g, run: str_at(l.copy(), "run") ?? String(), id: str_at(l, "view") ?? String() }
+}
+
+// Routine `r`'s live view's badge, as its view keeps it (server/live.calx):
+// how it updates, in `agent_name`'s words, and until when, on its person's clock.
+fn live_badge(r: Json, agent_name: String) -> Json {
+    let l = at(r.copy(), "live")
+    let until = int_at(l.copy(), "until") ?? 0
+    let clock = if until > 0 { card_answers.clock(until, str_at(r.copy(), "tz") ?? String("UTC")) } else { String() }
+    let runs = live_rules.runs_words(l.copy(), agent_name, str_at(l.copy(), "on") ?? String())
+    return live_rules.badge(str_at(r, "id") ?? String(), l.copy(), runs, live_rules.ends_words(l, clock))
+}
+
+// A live view's name, for its badge, the list and the log: its view's title.
+fn live_title(view: Json) -> String {
+    let title = (str_at(view, "title") ?? String()).trim().copy()
+    return if title.len() > 0 { title } else { String("Live view") }
+}
+
+// A tool's result `result`, with `more` said after what it says.
+fn with_said(result: Json, more: String) -> Json {
+    var text = String()
+    if let Json.Array(parts) = at(result.copy(), "content") {
+        for p in parts { text = "{text}{str_at(p.copy(), "text") ?? String()}" }
+    }
+    return merge(result, tool_text("{text} {more}"))
+}
+
+// Why routine.put and routine.delete leave a live view's routine alone.
+const LIVE_NOT_ROUTINE: str = "That routine keeps a live view up to date: its agent changes it with update_view's live, and live.renew, live.pause, live.resume and live.stop change it here."
 
 fn answer_text(a: Answer) -> Json {
     return match a {
@@ -9095,12 +9159,15 @@ impl Instance {
         if req.path != "/api/mcp/call" or req.method != "POST" {
             return some(http_error(404, "not_found", String("There's nothing here.")))
         }
-        if grant.gate.len() > 0 { return some(json_response(200, tool_error(String("A routine's script reaches your person's MCP servers with loom tool, not loom's own tools.")))) }
+        // A live view's script may call loom's tools that only read (shared/tools.calx, SCRIPT_TOOLS).
+        let live_script = grant.gate.len() > 0 and try i.live_gate(grant.copy())
+        if grant.gate.len() > 0 and not live_script { return some(json_response(200, tool_error(String("A routine's script reaches your person's MCP servers with loom tool, not loom's own tools.")))) }
         let body = match parse(req.text() ?? String()) {
             ok(j) => j,
             err(_) => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
         }
         let name = str_at(body.copy(), "name") ?? String()
+        if live_script and not " {tools.SCRIPT_TOOLS} ".contains(" {name} ") { return some(json_response(200, tool_error("A live view's script calls loom's tools that only read: {tools.SCRIPT_TOOLS.replace(" ", ", ")}. To change something, wake your agent: return wake."))) }
         // The line a tool takes for its step (shared/tools.calx) is the agent's
         // words for its person, not one of the tool's arguments.
         let args = without(at(body, "arguments"), "doing")
@@ -9887,6 +9954,13 @@ impl Instance {
         }
         if name == "update_view" and views.on() {
             return try i.update_view(req, g, args)
+        }
+        // A live view's routine, by its view's id (PLAN.md, "Live views").
+        if name == "live_view" and views.on() {
+            return some(try i.live_view_tool(g, args))
+        }
+        if name == "list_live_views" and views.on() {
+            return some(try i.live_list_tool(g))
         }
         // preview_view draws the view in the agent's browser with Weft's web renderer,
         // as the chat shows it, and lints it there (server/views.calx). One with
@@ -12685,6 +12759,12 @@ impl Instance {
                 i.next_due = t
                 break
             }
+            // A live view runs on its own rules, and ends in its time.
+            if at(r.copy(), "live") != Json.Null {
+                if let err(e) = i.live_due(user.copy(), r.copy(), t) { eprintln("loom: a live view: {e}") }
+                fired += 1
+                continue
+            }
             let s = routines.read(at(r.copy(), "schedule")) else { continue }
             let tz = str_at(r.copy(), "tz") ?? String("UTC")
             let was = int_at(r.copy(), "next") ?? t
@@ -12739,6 +12819,8 @@ impl Instance {
             try i.open_gate(user, r, conversation_id, run_id.copy(), by, came, t, checks, none)
             return Answer.Value(Obj.new().s("run", run_id).done())
         }
+        // A live view that wakes its agent for each update.
+        if at(r.copy(), "live") != Json.Null { return try i.live_turn(user, r, conversation, run_id, by, came, String()) }
         try i.start_routine(user, r, conversation, run_id.copy(), by, came, String(), t, no_choice(), List<String>())
         return Answer.Value(Obj.new().s("run", run_id).done())
     }
@@ -12818,8 +12900,16 @@ impl Instance {
             if checks.secrets.len() > 0 or vault.hidden_everywhere(n, v.copy()) { hide.push(v.copy()) }
         }
         i.routine_work.gates.insert(run_id.copy(), GateWait { user: user.copy(), routine: id.copy(), conversation: conversation.copy(), by: by.copy(), came: came.copy(), at: t, seconds: checks.seconds, token: token.copy(), posted: List<String>(), test: test.copy(), wrote: List<String>(), tried: if test == none { Json.Null } else { r.copy() }, hide: hide })
-        i.log(user.copy(), agent_id.copy(), "routine", if testing { "Tested the script of the routine {name}" } else { "Checked the routine {name}'s gate" }, by)
-        let job = match i.gate_job(user.copy(), agent_id, run_id.copy(), id, checks, token) {
+        // A live view's script is given its view's data and state, and what
+        // happened, and the apps show it updating.
+        var input = String()
+        if checks.ts.trim().len() > 0 {
+            input = try i.live_input(user.copy(), r.copy(), came.copy())
+            if not testing { i.live_updating(user.copy(), r.copy()) }
+        } else {
+            i.log(user.copy(), agent_id.copy(), "routine", if testing { "Tested the script of the routine {name}" } else { "Checked the routine {name}'s gate" }, by)
+        }
+        let job = match i.gate_job(user.copy(), agent_id, run_id.copy(), id, checks, token, input) {
             ok(j) => j,
             err(e) => {
                 i.gate_done(routine_gate.Done { run: run_id.copy(), code: none, out: String(), errors: String(), timed_out: false, broke: "{e}" })
@@ -12941,8 +13031,28 @@ impl Instance {
     // loom tool, loom state and loom post; and with the person's secrets it
     // names (gate_secrets). A Calx script is written into the agent's folder and
     // run with the Calx loom has there (routines.calx_run).
-    fn gate_job(i: mut Instance, user: String, agent_id: String, run: String, routine: String, checks: routines.Gate, token: String) -> routine_gate.Job ! Error {
+    //
+    // A live view's TypeScript (`ts`) runs here, as `loom script`, sandboxed as
+    // run_code is (server/mcp.calx), wherever its agent runs: given `input`, its
+    // view as it is, and loom's tools that only read.
+    fn gate_job(i: mut Instance, user: String, agent_id: String, run: String, routine: String, checks: routines.Gate, token: String, input: String) -> routine_gate.Job ! Error {
         let agent = try i.store.agent(user.copy(), agent_id.copy()) else { fail "its agent was deleted" }
+        if checks.ts.trim().len() > 0 {
+            let folder = "{try fs.absolute(i.data.copy())}/live/{user}"
+            try fs.make_dir_all(folder.copy())
+            let file = "{folder}/{routine}.ts"
+            let given = "{folder}/{routine}.json"
+            try fs.write_text(file.copy(), checks.ts.copy())
+            try fs.write_text(given.copy(), input)
+            let address = i.server.url()
+            let base = if address.ends_with("/") { address[..address.len() - 1].copy() } else { address }
+            var env = List<(String, String)>()
+            env.push((String("LOOM_URL"), base))
+            env.push((String("LOOM_MCP_TOKEN"), token.copy()))
+            env.push((String("LOOM_ROUTINE"), routine.copy()))
+            let ms = u64.wrap(checks.seconds) * 1000
+            return routine_gate.Job { run: run.copy(), program: i.loom_exe(), args: [String("script"), file, given, "{ms}"], env: env, dir: folder, ms: ms + 5000 }
+        }
         let program = str_at(agent.copy(), "acp_agent") ?? String()
         let acp_agent = try i.store.acp_agent(program.copy()) else { fail "there's no ACP agent named {program}" }
         let folder = i.agent_folder(user.copy(), agent.copy())
@@ -13043,6 +13153,11 @@ impl Instance {
         }
         // Deleted while its gate ran, with its runs.
         let r = try i.store.routine(w.user.copy(), w.routine.copy()) else return
+        // A live view's script: what it returned changes its view.
+        if at(r.copy(), "live") != Json.Null {
+            try i.live_script_done(w, r, d)
+            return
+        }
         let agent_id = str_at(r.copy(), "agent") ?? String()
         let script_only = bool_at(r.copy(), "script_only") == some(true)
         let (what, said, steer) = routines.gate_end(d.code, d.out.copy(), d.errors.copy(), d.timed_out, d.broke.copy(), w.seconds, script_only)
@@ -13210,6 +13325,11 @@ impl Instance {
         let name = str_at(r.copy(), "name") ?? String("A routine")
         let agent_id = str_at(r.copy(), "agent") ?? String()
         var conversation = Json.Null
+        // A live view's is the chat its view is in.
+        let live_chat = str_at(at(r.copy(), "live"), "conversation") ?? String()
+        if live_chat.len() > 0 {
+            if let c = try i.store.conversation(user.copy(), live_chat) { return c }
+        }
         if str_at(r.copy(), "post") == some(String("thread")) {
             if let kept = try i.store.routine_thread(user.copy(), id.copy()) {
                 let c = try i.store.conversation(user.copy(), kept) ?? Json.Null
@@ -13255,7 +13375,7 @@ impl Instance {
         }
         i.routine_runs.insert(run_id.copy(), RoutineRun { user: user.copy(), routine: id.copy() })
         i.quiet_turns.insert(run_id.copy(), QuietTurn { routine: id.copy(), posted: posted.copy(), step: String(), of: String(), model: choice.model.copy(), effort: choice.effort.copy(), other: choice.agent.len() > 0 })
-        let how = if by == "schedule" { routines.describe(routines.read(at(r.copy(), "schedule")) ?? routines.Schedule.Every(routines.EVERY_LEAST)) } else if by == "webhook" { String("by its webhook, with what it sent below the prompt") } else if by == "event" { String("by an event outside loom it follows, with what happened below the prompt") } else { String("now, as the person asked") }
+        let how = if by == "schedule" { routines.describe(routines.schedule_of(r.copy()) ?? routines.Schedule.Every(routines.EVERY_LEAST)) } else if by == "live" { String("for its live view") } else if by == "webhook" { String("by its webhook, with what it sent below the prompt") } else if by == "event" { String("by an event outside loom it follows, with what happened below the prompt") } else { String("now, as the person asked") }
         i.log(user.copy(), agent_id, "routine", "Ran the routine {name}", by.copy())
         let has_flow = if let Json.Array(steps) = at(r.copy(), "flow") { steps.len() > 0 } else { false }
         // What its gate printed stays with it; what it chose is said in its history.
@@ -13333,6 +13453,11 @@ impl Instance {
     // it costs as routine.list says it.
     fn routine_ran(i: Instance, user: String, r: Json) ! Error {
         try i.store.put_routine(user.copy(), r.copy())
+        // A live view's routine isn't one of the person's routines: the apps hear of it as a live view.
+        if at(r.copy(), "live") != Json.Null {
+            try i.event(user.copy(), "live.changed", Obj.new().j("live", try i.live_shown(user, r)).done())
+            return
+        }
         try i.event(user.copy(), "routine.updated", Obj.new().j("routine", try i.routine_now(user, r)).done())
     }
 
@@ -13441,6 +13566,13 @@ impl Instance {
         var ran = Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts))
         if status == "quiet" and routines.reads_like_report(said.copy()) { ran = ran.b("unposted", true) }
         try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, ran.done()))
+        // A live view's turn: counted against its turns, and it goes on.
+        if at(r.copy(), "live") != Json.Null {
+            try i.live_turn_done(rr.user.copy(), r, status, error.copy() ?? String(), spent)
+            return
+        }
+        // Live views that follow this routine update now.
+        try i.live_follows(rr.user.copy(), String("routine"), rr.routine.copy())
         let last = merge(at(r.copy(), "last"), Obj.new().s("status", status.copy()).maybe("error", error.copy()).done())
         // Failures in a row: five turn it off, and its person hears so whether
         // or not it notifies.
@@ -14252,6 +14384,624 @@ impl Instance {
         }
     }
 
+    // --- Live views (PLAN.md, "Live views") ---
+    //
+    // A live view is a routine bound to a view (server/live.calx): its `live`
+    // says which view, how it updates and until when, and it runs on routines'
+    // clock, gates, watches and runs. Its routine is on while it's live, and off
+    // once it's paused or has ended, its view showing what it last did.
+
+    // The person's time zone, for when a live view ends and its words.
+    fn live_tz(i: Instance, user: String) -> String ! Error {
+        let tz = try i.store.user_tz(user)
+        return if routines.known_zone(tz.copy()) { tz } else { String("UTC") }
+    }
+
+    // Whether the person is using one of their devices now.
+    fn present(i: Instance, user: String) -> bool {
+        for (_, s) in i.sessions {
+            if s.live and s.user == user and s.active { return true }
+        }
+        return false
+    }
+
+    // `agent`'s newest live view of its view `view_id`, as its routine.
+    fn live_of_view(i: Instance, user: String, agent: String, view_id: String) -> Json? ! Error {
+        var found: Json? = none
+        var newest: i64 = -1
+        for r in try i.store.routines(user) {
+            let l = at(r.copy(), "live")
+            if l == Json.Null or str_at(r.copy(), "agent") != some(agent.copy()) or str_at(l.copy(), "view") != some(view_id.copy()) { continue }
+            let started = int_at(l, "started") ?? 0
+            if started > newest {
+                newest = started
+                found = some(r.copy())
+            }
+        }
+        return found
+    }
+
+    // The live view `key` names, by its routine's id or its view's: `agent`'s
+    // when one is given, else any of the person's.
+    fn live_find(i: Instance, user: String, key: String, agent: String) -> Json? ! Error {
+        if let r = try i.store.routine(user.copy(), key.copy()) {
+            if at(r.copy(), "live") != Json.Null and (agent.len() == 0 or str_at(r.copy(), "agent") == some(agent.copy())) { return some(r) }
+        }
+        if agent.len() > 0 { return try i.live_of_view(user, agent, key) }
+        var found: Json? = none
+        var newest: i64 = -1
+        for r in try i.store.routines(user) {
+            let l = at(r.copy(), "live")
+            if str_at(l.copy(), "view") != some(key.copy()) { continue }
+            let started = int_at(l, "started") ?? 0
+            if started > newest {
+                newest = started
+                found = some(r.copy())
+            }
+        }
+        return found
+    }
+
+    // Whether gate grant `g`'s run is a live view's script.
+    fn live_gate(i: Instance, g: Grant) -> bool ! Error {
+        let w = i.routine_work.gates.find(g.gate.copy()) else return false
+        let r = try i.store.routine(w.user.copy(), w.routine.copy()) else return false
+        return at(r, "live") != Json.Null
+    }
+
+    // show_view's or update_view's `live` (`a`) for `g`'s view `view`, in the
+    // message `message` of `conversation`, written by the turn `run` while it
+    // goes on: its routine, made or changed, kept, and started. What the agent
+    // is told of it, or why it can't be (`.1`).
+    fn put_live(i: mut Instance, g: Grant, a: live_rules.Asked, run: String, message: String, conversation: String, view: Json) -> (String, String) ! Error {
+        let view_id = str_at(view.copy(), "id") ?? String()
+        if message.len() == 0 or conversation.len() == 0 { return (String(), String("it isn't in a chat.")) }
+        let title = live_title(view.copy())
+        let had = try i.live_of_view(g.user.copy(), g.agent.copy(), view_id.copy()) ?? Json.Null
+        let had_id = str_at(had.copy(), "id") ?? String()
+        let t = now()
+        // How many are on, the agent's and its person's, and those long ended let go.
+        var mine: usize = 0
+        var all: usize = 0
+        for r in try i.store.routines(g.user.copy()) {
+            let l = at(r.copy(), "live")
+            if l == Json.Null or str_at(r.copy(), "id") == some(had_id.copy()) { continue }
+            if str_at(l.copy(), "state") == some(String("ended")) {
+                if t - (int_at(l, "ended") ?? t) > live_rules.ENDED_KEEP_MS { _ = try i.store.delete_routine(g.user.copy(), str_at(r, "id") ?? String()) }
+                continue
+            }
+            all += 1
+            if str_at(r, "agent") == some(g.agent.copy()) { mine += 1 }
+        }
+        if mine >= live_rules.PER_AGENT { return (String(), "you have {live_rules.PER_AGENT} live views on, the most an agent may. Stop one with live_view first.") }
+        if all >= live_rules.PER_PERSON { return (String(), "your person has {live_rules.PER_PERSON} live views on, the most there may be. Stop one with live_view first.") }
+        let tz = try i.live_tz(g.user.copy())
+        var clock_ms: i64 = 0
+        if a.until.len() > 0 {
+            clock_ms = match routines.clock_of(a.until.copy()) {
+                some(m) => routines.next(routines.Schedule.Times { days: routines.EVERY_DAY, times: [m] }, tz.copy(), t, 60000),
+                none => -1,
+            }
+        }
+        let (until, until_why) = live_rules.ends_at(a.copy(), t, clock_ms)
+        if until_why.len() > 0 { return (String(), until_why) }
+        // What it follows outside loom, as a routine's event: a T3 thread on the
+        // person's T3 server, or an Acta board on their Acta, unless it names one.
+        var event = a.outside.copy()
+        if event != Json.Null {
+            if (str_at(event.copy(), "server") ?? String()).len() == 0 {
+                var server = String()
+                if str_at(event.copy(), "integration") == some(String("acta")) {
+                    if let (acta_name, _, _, _) = i.acta_of(g.user.copy()) { server = acta_name }
+                } else {
+                    let t3s = i.t3_servers(g.user.copy())
+                    if t3s.len() == 1 { server = t3s[0].name.copy() }
+                    if t3s.len() > 1 { return (String(), String("live's on names a T3 thread, and your person has more than one T3 server: give its server too.")) }
+                }
+                if server.len() == 0 { return (String(), String("live's on follows a server your person hasn't connected.")) }
+                event = merge(event, Obj.new().s("server", server).done())
+            }
+            let (e, why) = watches.trigger_of(event)
+            if why.len() > 0 { return (String(), "live's on: {why}") }
+            let server = str_at(e.copy(), "server") ?? String()
+            if i.server_as(g.user.copy(), server.copy()) == none { return (String(), "live's on: {server} isn't one of your person's MCP servers over HTTP.") }
+            event = e
+        }
+        var on = List<String>()
+        if event != Json.Null { on.push(watches.describe(event.copy())) }
+        for name in a.tables.copy() {
+            if try i.store.shared_table(g.user.copy(), name.copy()) == none { return (String(), "live's on: there's no table {name}. list_tables gives their names.") }
+            on.push("when the table {name} changes")
+        }
+        var routine_ids = List<String>()
+        for key in a.routines.copy() {
+            var found = Json.Null
+            for r in try i.store.routines(g.user.copy()) {
+                if at(r.copy(), "live") != Json.Null { continue }
+                if str_at(r.copy(), "id") == some(key.copy()) or (str_at(r.copy(), "name") ?? String()).to_lower_root() == key.to_lower_root() { found = r.copy() }
+            }
+            if found == Json.Null { return (String(), "live's on: there's no routine {key}. list_routines gives their names.") }
+            routine_ids.push(str_at(found.copy(), "id") ?? String())
+            on.push("when the routine {str_at(found, "name") ?? key.copy()} runs")
+        }
+        if a.webhook { on.push(String("when its webhook is called")) }
+        var kept = live_rules.kept(a.copy(), message.copy(), view_id.copy(), conversation.copy(), title.copy(), until, t, a.tables.copy(), routine_ids)
+        kept = merge(kept, Obj.new().s("run", run.copy()).s("ask", a.prompt.copy()).s("on", on.join(" or ")).i("seen", t).done())
+        // A change keeps what it has done so far.
+        if had != Json.Null {
+            let was = at(had.copy(), "live")
+            kept = merge(kept, Obj.new().i("count", int_at(was.copy(), "count") ?? 0).i("tokens", int_at(was.copy(), "tokens") ?? 0).i("started", int_at(was, "started") ?? t).done())
+        }
+        let id = if had_id.len() > 0 { had_id.copy() } else { try i.store.new_id("rt") }
+        let hook = if a.webhook { str_at(had.copy(), "hook") ?? "h_{bytes.hex(random_bytes(12))}" } else { String() }
+        let secret = if a.webhook { str_at(had.copy(), "secret") ?? bytes.hex(random_bytes(32)) } else { String() }
+        let scripted = a.script.trim().len() > 0
+        // A script's first run comes at once, so a script that fails is known
+        // soon; the agent's first turn comes after `every`. One that follows
+        // events only is due when it ends.
+        let next = if a.every <= 0 { until } else if scripted { t } else { (t + a.every * i.minute_ms).min(until) }
+        let r = Obj.new().s("id", id.copy()).s("name", title.copy()).s("agent", g.agent.copy()).s("prompt", a.prompt.copy()).j("schedule", live_rules.schedule(a.every)).maybe("hook", if a.webhook { some(hook.copy()) } else { none }).maybe("secret", if a.webhook { some(secret.copy()) } else { none }).s("when", on.join(" or ")).s("tz", tz).b("on", true).b("notify", false).b("catch_up", false).s("post", String("chat")).s("conversation", conversation.copy()).i("next", next).j("last", at(had.copy(), "last")).j("event", event).j("gate", live_rules.gate(a.copy())).b("script_only", scripted).maybe("model", if a.model.len() > 0 { some(a.model.copy()) } else { none }).maybe("effort", if a.effort.len() > 0 { some(a.effort.copy()) } else { none }).j("live", kept).s("by", g.agent.copy()).i("at", t).done()
+        try i.live_save(g.user.copy(), r.copy())
+        try i.routine_watch(g.user.copy(), Answer.Value(Obj.new().j("routine", r.copy()).done()))
+        i.log(g.user.copy(), g.agent.copy(), "routine", if had == Json.Null { "Made the view {title} live" } else { "Changed how the view {title} stays live" }, g.agent.copy())
+        let tag = live_badge(r.copy(), i.agent_name(g.user.copy(), g.agent.copy()))
+        let ends = str_at(tag.copy(), "ends") ?? String()
+        var said = "It's live: {(str_at(tag, "runs") ?? String()).to_lower_root()}{if ends.len() > 0 { ", {ends}" } else { String() }}."
+        said = if scripted { "{said} Its script runs now and then on its own, costing you no turns; after {live_rules.FAILS_PAUSE} failures in a row it pauses, and you're told." } else { "{said} Each update is a turn of yours, {a.turns} at most before it pauses." }
+        said = "{said} live_view renews, pauses or stops it, by its id {view_id}; update_view with live changes how it updates."
+        if a.webhook { said = "{said} Its webhook: POST {i.server.url()}hooks/{hook}, with the header Authorization: Bearer {secret}." }
+        return (said, String())
+    }
+
+    // Routine `r` as it is now: kept, the person's devices told (live.changed),
+    // and its view's badge changed to say so.
+    fn live_save(i: mut Instance, user: String, r: Json) ! Error {
+        try i.routine_ran(user.copy(), r.copy())
+        let tag = live_badge(r.copy(), i.agent_name(user.copy(), str_at(r.copy(), "agent") ?? String()))
+        _ = try i.live_change(user, r, ViewChange.Live(tag))
+    }
+
+    // Routine `r`'s live view as live.list and live.changed give it: its badge,
+    // where it is, whose it is, what it runs, and what it has cost.
+    fn live_shown(i: Instance, user: String, r: Json) -> Json ! Error {
+        let l = at(r.copy(), "live")
+        let agent = str_at(r.copy(), "agent") ?? String()
+        let agent_name = i.agent_name(user, agent.copy())
+        let ts = str_at(at(r.copy(), "gate"), "ts") ?? String()
+        let does = if ts.len() > 0 { ts } else { str_at(l.copy(), "ask") ?? String() }
+        var o = Obj.new().s("view", str_at(l.copy(), "view") ?? String()).s("message", str_at(l.copy(), "message") ?? String()).s("conversation", str_at(l.copy(), "conversation") ?? String()).s("title", str_at(l.copy(), "title") ?? String()).s("agent", agent).s("agent_name", agent_name.copy()).s("does", live_rules.cut_bytes(does, 4000)).s("on", str_at(l.copy(), "on") ?? String()).i("next", int_at(r.copy(), "next") ?? 0).i("started", int_at(l.copy(), "started") ?? 0).i("tokens", int_at(l.copy(), "tokens") ?? 0).i("turns_most", int_at(l.copy(), "turns_most") ?? 0).i("updates", int_at(l, "updates") ?? 0)
+        if let hook = str_at(r.copy(), "hook") { o = o.s("hook", hook) }
+        return merge(live_badge(r, agent_name), o.done())
+    }
+
+    // The apps show routine `r`'s live view updating, until its view or badge
+    // changes next (protocol.md, "Live views"): a frame, not kept.
+    fn live_updating(i: Instance, user: String, r: Json) {
+        let l = at(r.copy(), "live")
+        i.publish(user, Obj.new().s("t", String("live")).s("id", str_at(r, "id") ?? String()).s("conversation", str_at(l.copy(), "conversation") ?? String()).s("message", str_at(l.copy(), "message") ?? String()).s("view", str_at(l, "view") ?? String()).b("updating", true).done())
+    }
+
+    // Routine `r`'s view as it is now: in the turn that showed it while that
+    // goes on, else in its message. none once it's gone.
+    fn live_view_now(i: mut Instance, user: String, r: Json) -> Json? ! Error {
+        let w = live_wait(user.copy(), r.copy())
+        if let run = i.runs.find(w.run.copy()) {
+            for b in run.blocks {
+                if b.kind == "view" and str_at(b.card.copy(), "id") == some(w.id.copy()) { return some(b.card.copy()) }
+            }
+        }
+        try i.views_keep(user.copy())
+        let msg = try i.store.message(user, str_at(at(r, "live"), "message") ?? String()) else return none
+        return views.find(msg, w.id)
+    }
+
+    // Changes routine `r`'s view as `how` says, where it is. none once it's
+    // gone. Its pictures for older apps are taken again as a table-bound
+    // view's are, at most every few seconds, not at each update.
+    fn live_change(i: mut Instance, user: String, r: Json, how: ViewChange) -> views.Made? ! Error {
+        let w = live_wait(user.copy(), r.copy())
+        if i.runs.contains(w.run.copy()) { return try i.change_view(w, how) }
+        try i.views_keep(user.copy())
+        let message = str_at(at(r, "live"), "message") ?? String()
+        let msg = try i.store.message(user.copy(), message.copy()) else return none
+        let saved = try i.weft_saved(user.copy())
+        let made = try i.change_in_message(w.copy(), msg, how, saved, false)
+        if made != none and reshoots(how) { i.data_shots.insert("{user} {message} {w.id}", w) }
+        return made
+    }
+
+    // What routine `r`'s script is given, as `live`: its view's id, data and
+    // state now, what happened (`came`, for one that follows events), and how
+    // far it has got.
+    fn live_input(i: mut Instance, user: String, r: Json, came: String) -> String ! Error {
+        let view = try i.live_view_now(user, r.copy()) ?? Json.Null
+        let l = at(r, "live")
+        let given = Obj.new().s("view", str_at(l.copy(), "view") ?? String()).j("data", at(view.copy(), "data")).j("state", at(view, "state")).s("event", came).i("count", int_at(l.copy(), "count") ?? 0).i("started", int_at(l.copy(), "started") ?? 0).i("until", int_at(l, "until") ?? 0).done()
+        return "{given}"
+    }
+
+    // Routine `r`'s live view is due at `t`: it ends once its time is up,
+    // waits for its next time while loom is busy or, when it says so, while
+    // its person is away, and else updates, by its script or its agent.
+    fn live_due(i: mut Instance, user: String, r: Json, t: i64) ! Error {
+        let l = at(r.copy(), "live")
+        let until = int_at(l.copy(), "until") ?? 0
+        if t >= until {
+            try i.live_end(user, r, String(live_rules.ENDED_TIME))
+            return
+        }
+        let s = routines.schedule_of(r.copy()) else {
+            // One that follows events alone is due only to end.
+            try i.store.put_routine(user, merge(r, Obj.new().i("next", until).done()))
+            return
+        }
+        let was = int_at(r.copy(), "next") ?? t
+        let when = routines.after_run(s, str_at(r.copy(), "tz") ?? String("UTC"), was, t, i.minute_ms).min(until)
+        let seen = if i.present(user.copy()) { t } else { int_at(l.copy(), "seen") ?? t }
+        let timed = merge(r.copy(), Obj.new().i("next", when).j("live", merge(l.copy(), Obj.new().i("seen", seen).done())).done())
+        let by_agent = (str_at(at(r.copy(), "gate"), "ts") ?? String()).len() == 0
+        let why = live_rules.wait_why(i.routine_work.gates.len(), i.runs.len(), by_agent, t - seen > live_rules.AWAY_MS, bool_at(l, "away") == some(true))
+        if why.len() > 0 {
+            try i.routine_skipped(user, timed, str_at(r, "conversation") ?? String(), String("schedule"), t, why, true)
+            return
+        }
+        _ = try i.fire(user, timed, String("schedule"), String())
+    }
+
+    // Routine `r`'s live view wakes its agent for an update in a quiet turn of
+    // its own, `run_id`, in `conversation`: its prompt, what its script asked
+    // (`asked`), and its view's data now. It pauses once it has had its turns.
+    fn live_turn(i: mut Instance, user: String, r: Json, conversation: Json, run_id: String, by: String, came: String, asked: String) -> Answer ! Error {
+        let l = at(r.copy(), "live")
+        let most = int_at(l.copy(), "turns_most") ?? live_rules.TURNS_DEFAULT
+        if (int_at(l.copy(), "turns") ?? 0) >= most {
+            try i.live_pause(user, r, "It has had its {most} turns. Renew it to go on.")
+            return Answer.Refused(String("limit"), String("The live view had all its turns."))
+        }
+        let view = try i.live_view_now(user.copy(), r.copy()) else {
+            try i.live_end(user, r, String(live_rules.ENDED_GONE))
+            return Answer.Refused(String("not_found"), String(live_rules.ENDED_GONE))
+        }
+        let ask = str_at(l.copy(), "ask") ?? String()
+        let note = live_rules.wake_note(str_at(l.copy(), "title") ?? String(), str_at(l, "view") ?? String(), asked, at(view, "data"))
+        let prompt = if ask.len() > 0 { "{ask}\n\n{note}" } else { note }
+        i.live_updating(user.copy(), r.copy())
+        try i.start_routine(user, merge(r, Obj.new().s("prompt", prompt).done()), conversation, run_id.copy(), by, came, String(), now(), no_choice(), List<String>())
+        return Answer.Value(Obj.new().s("run", run_id).done())
+    }
+
+    // Routine `r`'s live view's script ended (`d`), for its run `w`: what it
+    // returned changes its view, or it failed, and the view keeps what it had.
+    fn live_script_done(i: mut Instance, w: GateWait, r: Json, d: routine_gate.Done) ! Error {
+        let user = w.user.copy()
+        let (what, failed_why) = routines.gate_outcome(d.code, d.out.copy(), d.errors.copy(), d.timed_out, d.broke.copy(), w.seconds)
+        if what == "failed" {
+            try i.live_failed(user, r, d.run.copy(), failed_why, true)
+            return
+        }
+        let s = live_rules.said(d.out.copy())
+        if s.why.len() > 0 {
+            try i.live_failed(user, r, d.run.copy(), s.why.copy(), true)
+            return
+        }
+        let had = try i.live_view_now(user.copy(), r.copy()) else {
+            try i.live_end(user, r, String(live_rules.ENDED_GONE))
+            return
+        }
+        let l = at(r.copy(), "live")
+        let g = Grant { user: user.copy(), agent: str_at(r.copy(), "agent") ?? String(), conversation: str_at(l.copy(), "conversation") ?? String(), gate: String() }
+        // What changes: its data by name, with what it adds kept as history,
+        // its state, with what it patches, and its source, with its tables read again.
+        var args = if s.change == Json.Null { Obj.new().done() } else { s.change.copy() }
+        if s.add != Json.Null {
+            let data_now = merge(at(had.copy(), "data"), at(args.copy(), "data"))
+            args = merge(args, Obj.new().j("data", live_rules.with_added(data_now, s.add.copy(), int_at(l.copy(), "keep") ?? live_rules.KEEP_DEFAULT)).done())
+        }
+        if s.patch != Json.Null {
+            let state_now = if at(args.copy(), "state") != Json.Null { at(args.copy(), "state") } else { at(had.copy(), "state") }
+            args = merge(args, Obj.new().j("state", merge(state_now, s.patch.copy())).done())
+        }
+        if str_at(args.copy(), "source") != none {
+            let (bound, unread) = try i.with_bound(g.copy(), args.copy())
+            if unread.len() > 0 {
+                try i.live_failed(user, r, d.run.copy(), views.problems_told("Its script's source doesn't build:", unread), true)
+                return
+            }
+            args = bound
+        }
+        let next = views.changed(had.copy(), args.copy(), try i.weft_saved(user.copy()))
+        if next.problems.len() > 0 {
+            try i.live_failed(user, r, d.run.copy(), views.problems_told("What its script returned doesn't build:", next.problems), true)
+            return
+        }
+        let t = now()
+        let count = (int_at(l.copy(), "count") ?? 0) + 1
+        var nl = merge(l.copy(), Obj.new().i("count", count).i("updated", t).i("failures", 0).s("error", String()).done())
+        if s.summary.len() > 0 { nl = merge(nl, Obj.new().s("summary", s.summary.copy()).done()) }
+        let nr = merge(r.copy(), Obj.new().j("live", nl.copy()).i("failures", 0).j("last", Obj.new().i("at", w.at).s("status", String("quiet")).done()).done())
+        let tag = live_badge(nr.copy(), i.agent_name(user.copy(), g.agent.copy()))
+        let view = merge(next.view.copy(), Obj.new().j("live", tag.copy()).done())
+        let lw = live_wait(user.copy(), nr.copy())
+        if views.is_logic(view.copy()) {
+            // Drawn by its Worker first, as update_view's is; no call waits on it.
+            let call = try i.store.new_id("vw")
+            try i.view_try(ViewStart { kind: String("update"), call: call, g: g.copy(), run: lw.run.copy(), wanted: String(), fit: String(), view: view, warnings: next.warnings, args: Json.Null, log: List<String>(), chat: String() })
+        } else {
+            // Unchanged but for its badge, it isn't built again.
+            let same = without(without(next.view.copy(), "rev"), "live") == without(without(had.copy(), "rev"), "live")
+            let how = if same { ViewChange.Live(tag) } else { ViewChange.Set(view.copy()) }
+            if try i.live_change(user.copy(), nr.copy(), how) == none {
+                try i.live_end(user, nr, String(live_rules.ENDED_GONE))
+                return
+            }
+            if not same { try i.fetch_view_pictures(lw, view, false) }
+        }
+        // Its run, which woke no one.
+        if let kept = try i.store.routine_run(user.copy(), w.routine.copy(), d.run.copy()) {
+            let said = if s.summary.len() > 0 { s.summary.copy() } else { String("Updated its view.") }
+            try i.store.put_routine_run(user.copy(), w.routine.copy(), merge(kept, Obj.new().s("status", String("quiet")).i("ended", t).s("said", said).done()))
+        }
+        try i.store.routine_run_went(d.run.copy(), String("quiet"))
+        try i.store.count_routine_day(user.copy(), w.routine.copy(), routines.day_of(t), true, false, 0, 0)
+        let title = str_at(l.copy(), "title") ?? String()
+        if s.notify.len() > 0 and bool_at(l.copy(), "notify") != some(false) {
+            i.log(user.copy(), g.agent.copy(), "notify", "Notified you: {title}", g.agent.copy())
+            try i.event(user.copy(), "notify", Obj.new().s("agent", g.agent.copy()).s("conversation", g.conversation.copy()).s("title", title.copy()).s("body", s.notify.copy()).s("about", String("live.flagged")).done())
+        }
+        if s.done.len() > 0 {
+            try i.live_end(user, nr, if s.done == "yes" { String(live_rules.ENDED_DONE) } else { "{live_rules.ENDED_DONE} {s.done}" })
+            return
+        }
+        let most = int_at(l, "updates") ?? 0
+        if most > 0 and count >= most {
+            try i.live_end(user, nr, String(live_rules.ENDED_UPDATES))
+            return
+        }
+        try i.routine_ran(user.copy(), nr.copy())
+        // It asked for its agent's judgement: a turn, counted as one.
+        if s.wake.len() > 0 {
+            let conversation = try i.routine_chat(user.copy(), nr.copy())
+            let run_id = try i.store.new_id("run")
+            _ = try i.live_turn(user, nr, conversation, run_id, String("live"), w.came.copy(), s.wake.copy())
+        }
+    }
+
+    // Routine `r`'s live view's agent turn ended (`status`, `error`), having
+    // spent `spent` tokens: counted against its turns, an update unless it
+    // failed, and it pauses once it has had its turns.
+    fn live_turn_done(i: mut Instance, user: String, r: Json, status: String, error: String, spent: i64) ! Error {
+        let l = at(r.copy(), "live")
+        let turns = (int_at(l.copy(), "turns") ?? 0) + 1
+        var nl = merge(l.copy(), Obj.new().i("turns", turns).i("tokens", (int_at(l.copy(), "tokens") ?? 0) + spent).done())
+        // A turn it had while paused, as when it was told it failed, only counts.
+        if str_at(l.copy(), "state") != some(String("live")) {
+            try i.routine_ran(user, merge(r, Obj.new().j("live", nl).done()))
+            return
+        }
+        if status == "failed" or status == "limit" {
+            try i.live_failed(user, merge(r, Obj.new().j("live", nl).done()), String(), if error.len() > 0 { error.copy() } else { "Its turn ended {status}." }, false)
+            return
+        }
+        let count = (int_at(l.copy(), "count") ?? 0) + 1
+        nl = merge(nl, Obj.new().i("count", count).i("updated", now()).i("failures", 0).s("error", String()).done())
+        let nr = merge(r.copy(), Obj.new().j("live", nl.copy()).i("failures", 0).done())
+        let most = int_at(l.copy(), "updates") ?? 0
+        if most > 0 and count >= most {
+            try i.live_end(user, nr, String(live_rules.ENDED_UPDATES))
+            return
+        }
+        let turns_most = int_at(l, "turns_most") ?? live_rules.TURNS_DEFAULT
+        if turns >= turns_most {
+            try i.live_pause(user, nr, "It has had its {turns_most} turns. Renew it to go on.")
+            return
+        }
+        try i.live_save(user, nr)
+    }
+
+    // Routine `r`'s live view's update failed (`error`), in its run `run` (""
+    // for a turn, whose run is kept already): its view keeps its last good data
+    // and says so, and after FAILS_PAUSE in a row it pauses. A script's agent
+    // is told then, in a turn of its own, to fix it (`tell`).
+    fn live_failed(i: mut Instance, user: String, r: Json, run: String, error: String, tell: bool) ! Error {
+        let id = str_at(r.copy(), "id") ?? String()
+        let l = at(r.copy(), "live")
+        let t = now()
+        let failures = (int_at(l.copy(), "failures") ?? 0) + 1
+        let said = live_rules.cut_bytes(error.trim().copy(), 500)
+        var nl = merge(l.copy(), Obj.new().i("failures", failures).i("failed", t).s("error", said.copy()).done())
+        var nr = merge(r.copy(), Obj.new().j("last", Obj.new().i("at", t).s("status", String("failed")).s("error", said.copy()).done()).done())
+        if run.len() > 0 {
+            if let kept = try i.store.routine_run(user.copy(), id.copy(), run.copy()) { try i.store.put_routine_run(user.copy(), id.copy(), merge(kept, Obj.new().s("status", String("failed")).s("error", said.copy()).i("ended", t).done())) }
+            try i.store.routine_run_went(run, String("failed"))
+            try i.store.count_routine_day(user.copy(), id.copy(), routines.day_of(t), true, false, 0, 0)
+        }
+        let pauses = failures == live_rules.FAILS_PAUSE
+        if pauses {
+            nl = merge(nl, Obj.new().s("state", String("paused")).s("why", "It failed {live_rules.FAILS_PAUSE} updates in a row.").done())
+            nr = merge(nr, Obj.new().b("on", false).i("next", 0).done())
+        }
+        nr = merge(nr, Obj.new().j("live", nl.copy()).done())
+        try i.live_save(user.copy(), nr.copy())
+        if not pauses { return }
+        let title = str_at(nl.copy(), "title") ?? String()
+        let agent = str_at(nr.copy(), "agent") ?? String()
+        i.log(user.copy(), agent.copy(), "routine", "Paused the live view {title} after {live_rules.FAILS_PAUSE} failures in a row", String("live"))
+        if not tell { return }
+        let conversation = try i.routine_chat(user.copy(), nr.copy())
+        let prompt = live_rules.paused_note(title, str_at(nl, "view") ?? String(), said)
+        let run_id = try i.store.new_id("run")
+        try i.start_routine(user, merge(nr, Obj.new().s("prompt", prompt).done()), conversation, run_id, String("live"), String(), String(), t, no_choice(), List<String>())
+    }
+
+    // Pauses routine `r`'s live view, for `why`: it stays as it is, with its
+    // time still running, until it's resumed or renewed.
+    fn live_pause(i: mut Instance, user: String, r: Json, why: String) ! Error {
+        let l = merge(at(r.copy(), "live"), Obj.new().s("state", String("paused")).s("why", why).done())
+        try i.live_save(user, merge(r, Obj.new().j("live", l).b("on", false).i("next", 0).done()))
+    }
+
+    // Ends routine `r`'s live view, for `why`: its view stays as it last was,
+    // and what it followed is let go. Its routine is kept a while, so it can
+    // be renewed.
+    fn live_end(i: mut Instance, user: String, r: Json, why: String) ! Error {
+        let id = str_at(r.copy(), "id") ?? String()
+        let l = at(r.copy(), "live")
+        let title = str_at(l.copy(), "title") ?? String()
+        let ended = merge(l, Obj.new().s("state", String("ended")).i("ended", now()).s("why", why.copy()).done())
+        try i.live_save(user.copy(), merge(r.copy(), Obj.new().j("live", ended).b("on", false).i("next", 0).done()))
+        try i.routine_unwatched(user.copy(), id)
+        i.log(user, str_at(r, "agent") ?? String(), "routine", "Ended the live view {title}: {why}", String("live"))
+    }
+
+    // The person wrote in `conversation`: its live views that last until then end.
+    fn live_replied(i: mut Instance, user: String, conversation: String) ! Error {
+        for r in try i.store.routines(user.copy()) {
+            let l = at(r.copy(), "live")
+            if bool_at(l.copy(), "reply") != some(true) or str_at(l.copy(), "state") == some(String("ended")) or str_at(l, "conversation") != some(conversation.copy()) { continue }
+            try i.live_end(user.copy(), r, String(live_rules.ENDED_REPLY))
+        }
+    }
+
+    // Something live views follow happened: the person's table `key` changed
+    // (`kind` table), or their routine `key` ran (`kind` routine). Those that
+    // follow it update now.
+    fn live_follows(i: mut Instance, user: String, kind: String, key: String) ! Error {
+        let list = if kind == "table" { "tables" } else { "routines" }
+        var due = List<Json>()
+        for r in try i.store.routines(user.copy()) {
+            let l = at(r.copy(), "live")
+            if l == Json.Null or str_at(l.copy(), "state") != some(String("live")) { continue }
+            if let Json.Array(xs) = at(l, list) {
+                if xs.contains(Json.Str(key.copy())) { due.push(r.copy()) }
+            }
+        }
+        if due.len() == 0 { return }
+        var came = "The table {key} changed."
+        if kind == "routine" {
+            let name = str_at(try i.store.routine(user.copy(), key.copy()) ?? Json.Null, "name") ?? key.copy()
+            came = "The routine {name} ran."
+        }
+        for r in due { _ = try i.fire(user.copy(), r, String("event"), came.copy()) }
+    }
+
+    // Renews, pauses, resumes, stops or runs (`what`) routine `r`'s live view,
+    // for `by`: the person's device, or its agent (`agent`). Renewing adds
+    // `minutes`, or what it lasted when it was made.
+    fn live_do(i: mut Instance, user: String, by: String, r: Json, what: String, minutes: i64, agent: bool) -> Answer ! Error {
+        let l = at(r.copy(), "live")
+        let state = str_at(l.copy(), "state") ?? String("live")
+        let t = now()
+        if what == "stop" {
+            if state == "ended" { return Answer.Refused(String("not_live"), String("It has ended already.")) }
+            try i.live_end(user, r, String(if agent { live_rules.ENDED_AGENT } else { live_rules.ENDED_STOPPED }))
+            return Answer.Value(Obj.new().done())
+        }
+        if what == "pause" {
+            if state != "live" { return Answer.Refused(String("not_live"), String("It isn't live.")) }
+            try i.live_pause(user, r, String(if agent { "Its agent paused it." } else { "Paused." }))
+            return Answer.Value(Obj.new().done())
+        }
+        if what == "resume" {
+            if state == "ended" { return Answer.Refused(String("not_live"), String("It has ended: renew starts it again.")) }
+            if state == "live" { return Answer.Refused(String("live"), String("It's live already.")) }
+            if (int_at(l.copy(), "until") ?? 0) <= t { return Answer.Refused(String("not_live"), String("Its time is up: renew it.")) }
+            let nl = merge(l, Obj.new().s("state", String("live")).i("failures", 0).s("why", String()).done())
+            try i.live_save(user, merge(r, Obj.new().j("live", nl).b("on", true).i("next", t).done()))
+            return Answer.Value(Obj.new().done())
+        }
+        if what == "renew" {
+            let until = int_at(l.copy(), "until") ?? t
+            let from = if until > t and state != "ended" { until } else { t }
+            let next_until = (from + live_rules.renewal(l.copy(), minutes)).min(t + live_rules.FOR_MOST * 60000)
+            let every = int_at(l.copy(), "every") ?? 0
+            let nl = merge(l, Obj.new().s("state", String("live")).i("until", next_until).i("turns", 0).i("failures", 0).i("ended", 0).s("why", String()).done())
+            let next = if every > 0 { (t + every * i.minute_ms).min(next_until) } else { next_until }
+            let nr = merge(r, Obj.new().j("live", nl).b("on", true).i("next", next).done())
+            try i.live_save(user.copy(), nr.copy())
+            if state == "ended" { try i.routine_watch(user.copy(), Answer.Value(Obj.new().j("routine", nr).done())) }
+            i.log(user, str_at(r, "agent") ?? String(), "routine", "Renewed a live view", by)
+            return Answer.Value(Obj.new().done())
+        }
+        if what == "run" {
+            if state != "live" { return Answer.Refused(String("not_live"), String("It isn't live: resume or renew it first.")) }
+            return try i.fire(user, r, by, String())
+        }
+        return Answer.Refused(String("bad_request"), String("do is renew, pause, resume, stop or run."))
+    }
+
+    // live.list, and live.renew, live.pause, live.resume, live.stop and
+    // live.run by id (protocol.md, "Live views").
+    fn live_cmd(i: mut Instance, user: String, by: String, name: String, args: Json) -> Answer ! Error {
+        if name == "live.list" {
+            let in_chat = str_at(args.copy(), "conversation") ?? String()
+            let t = now()
+            var shown = List<Json>()
+            for r in try i.store.routines(user.copy()) {
+                let l = at(r.copy(), "live")
+                if l == Json.Null { continue }
+                if str_at(l.copy(), "state") == some(String("ended")) and t - (int_at(l.copy(), "ended") ?? t) > live_rules.ENDED_KEEP_MS {
+                    _ = try i.store.delete_routine(user.copy(), str_at(r, "id") ?? String())
+                    continue
+                }
+                if in_chat.len() > 0 and str_at(l, "conversation") != some(in_chat.copy()) { continue }
+                shown.push(try i.live_shown(user.copy(), r))
+            }
+            return Answer.Value(Obj.new().j("lives", Json.Array(shown)).done())
+        }
+        let what = name["live.".len()..].copy()
+        if not " renew pause resume stop run ".contains(" {what} ") { return Answer.Refused(String("unknown_command"), "There's no command {name}.") }
+        let id = str_at(args.copy(), "id") ?? String()
+        let r = try i.live_find(user.copy(), id.copy(), String()) else return Answer.Refused(String("not_found"), "There's no live view {id}.")
+        let rid = str_at(r.copy(), "id") ?? String()
+        let answer = try i.live_do(user.copy(), by, r, what, int_at(args, "for") ?? 0, false)
+        let Answer.Value(v) = answer else return answer
+        let now_r = try i.store.routine(user.copy(), rid) else return Answer.Value(v)
+        return Answer.Value(merge(v, Obj.new().j("live", try i.live_shown(user, now_r)).done()))
+    }
+
+    // live_view: one of the agent's live views, by its view's id, renewed,
+    // paused, resumed, stopped or run now.
+    fn live_view_tool(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
+        if id.len() == 0 { return tool_error(String("id is empty: give the live view's id, as show_view gave it.")) }
+        let what = (str_at(args.copy(), "do") ?? String()).trim().copy()
+        let r = try i.live_find(g.user.copy(), id.copy(), g.agent.copy()) else return tool_error("You have no live view {id}. list_live_views lists yours.")
+        let rid = str_at(r.copy(), "id") ?? String()
+        return match try i.live_do(g.user.copy(), g.agent.copy(), r, what, int_at(args, "for") ?? 0, true) {
+            Answer.Value(_) => tool_text(try i.live_line(g.user.copy(), try i.store.routine(g.user.copy(), rid) ?? Json.Null)),
+            Answer.Refused(_, why) => tool_error(why),
+        }
+    }
+
+    // list_live_views: the agent's live views, a line each.
+    fn live_list_tool(i: Instance, g: Grant) -> Json ! Error {
+        var lines = List<String>()
+        for r in try i.store.routines(g.user.copy()) {
+            if at(r.copy(), "live") == Json.Null or str_at(r.copy(), "agent") != some(g.agent.copy()) { continue }
+            lines.push(try i.live_line(g.user.copy(), r))
+        }
+        if lines.len() == 0 { return tool_text(String("You have no live views. show_view's live makes one.")) }
+        return tool_text(lines.join("\n"))
+    }
+
+    // Routine `r`'s live view in a line, for its agent: its id, how it stands,
+    // how it updates, until when, and what it has done.
+    fn live_line(i: Instance, user: String, r: Json) -> String ! Error {
+        let l = at(r.copy(), "live")
+        if l == Json.Null { return String("It's gone.") }
+        let tag = live_badge(r.copy(), i.agent_name(user, str_at(r, "agent") ?? String()))
+        let state = str_at(l.copy(), "state") ?? String("live")
+        var line = "- {str_at(l.copy(), "view") ?? String()} \"{str_at(l.copy(), "title") ?? String()}\": {state}. {str_at(tag.copy(), "runs") ?? String()}"
+        let ends = str_at(tag, "ends") ?? String()
+        if ends.len() > 0 and state != "ended" { line = "{line}, {ends}" }
+        line = "{line}. {int_at(l.copy(), "count") ?? 0} updates, {int_at(l.copy(), "turns") ?? 0} of {int_at(l.copy(), "turns_most") ?? 0} turns."
+        let why = str_at(l.copy(), "why") ?? String()
+        if why.len() > 0 and state != "live" { line = "{line} {why}" }
+        let error = str_at(l, "error") ?? String()
+        if error.len() > 0 { line = "{line} Its last failure: {error}" }
+        return line
+    }
+
     // A T3 thread an agent started through loom (`/api/mcp/done`, from Code Mode's
     // t3_thread_launch): a watch that wakes the agent in its chat when the thread's
     // run ends, once.
@@ -14651,18 +15401,45 @@ impl Instance {
                 if b.kind == "view" { count += 1 }
             }
         }
+        // A live view (PLAN.md, "Live views"): what it asks for is checked first,
+        // and it gets an id of its own, so a later view_1 is never taken for it.
+        let live_given = at(args.copy(), "live")
+        if live_given != Json.Null {
+            let (_, why) = live_rules.read(live_given.copy())
+            if why.len() > 0 { return some(tool_error(why)) }
+        }
+        let first_id = if live_given != Json.Null { "live_{bytes.hex(random_bytes(3))}" } else { "view_{count + 1}" }
         // Its bound tables are read as the agent reads them, and it's built with their rows.
         let (bound, unread) = try i.with_bound(g.copy(), args)
         if unread.len() > 0 { return some(tool_error(views.refused(unread))) }
-        let m = views.made(bound, "view_{count + 1}", 0, try i.weft_saved(g.user.copy()))
+        let m = views.made(bound, first_id, 0, try i.weft_saved(g.user.copy()))
         if m.problems.len() > 0 { return some(tool_error(views.refused(m.problems))) }
         if views.is_logic(m.view.copy()) {
             let call = try i.store.new_id("vw")
             i.hold_call(call.copy(), req)
-            try i.view_try(ViewStart { kind: String("show"), call: call, g: g.copy(), run: run_id.copy(), wanted: wanted, fit: fit, view: m.view, warnings: m.warnings, args: Json.Null, log: List<String>(), chat: String() })
+            try i.view_try(ViewStart { kind: String("show"), call: call, g: g.copy(), run: run_id.copy(), wanted: wanted, fit: fit, view: m.view, warnings: m.warnings, args: live_given, log: List<String>(), chat: String() })
             return none
         }
-        return some(try i.place_view(g, run_id, wanted, fit, m))
+        let view_id = str_at(m.view.copy(), "id") ?? String()
+        let placed = try i.place_view(g.copy(), run_id.copy(), wanted, fit, m)
+        return some(try i.placed_live(g, run_id, view_id, placed, live_given))
+    }
+
+    // show_view's result `placed` for view `view_id`, which goes live as
+    // `given` asks once it's in the reply, with what the agent's told of it.
+    fn placed_live(i: mut Instance, g: Grant, run_id: String, view_id: String, placed: own Json, given: Json) -> Json ! Error {
+        if given == Json.Null or bool_at(placed.copy(), "isError") == some(true) { return placed }
+        let (a, _) = live_rules.read(given)
+        var message = String()
+        var conversation = String()
+        if let r = i.runs.find(run_id.copy()) {
+            message = r.message.copy()
+            conversation = r.conversation.copy()
+        }
+        let view = try i.find_view(ViewWait { g: g.copy(), run: run_id.copy(), id: view_id.copy() }) else return placed
+        let (said, why) = try i.put_live(g, a, run_id, message, conversation, view)
+        if why.len() > 0 { return with_said(placed, "It's shown, but it isn't live: {why}") }
+        return with_said(placed, said)
     }
 
     // Puts the view `m` made in the run `run_id`'s reply, where `wanted` and
@@ -14725,20 +15502,35 @@ impl Instance {
     fn update_view(i: mut Instance, req: Request, g: Grant, args: Json) -> Json? ! Error {
         let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
         if id.len() == 0 { return some(tool_error(String("id is empty: give the id of the view to change."))) }
+        // Its `live` (PLAN.md, "Live views"): checked before anything changes.
+        let live_given = at(args.copy(), "live")
+        let stops = live_given == Json.Bool(false)
+        if live_given != Json.Null and not stops {
+            let (_, why) = live_rules.read(live_given.copy())
+            if why.len() > 0 { return some(tool_error(why)) }
+        }
         let run = i.calling_run(g.copy())
         // A routine's run changes a view in its agent's chat too.
         let (at_g, chat) = try i.view_chat(g.copy(), run.copy(), id.copy())
         let w = ViewWait { g: at_g.copy(), run: run, id: id.copy() }
-        var given = args.copy()
+        // live false stops it, and leaves the view as it is.
+        if stops {
+            let r = try i.live_of_view(at_g.user.copy(), at_g.agent.copy(), id.copy()) else return some(tool_error("{id} isn't a live view."))
+            if str_at(at(r.copy(), "live"), "state") == some(String("ended")) { return some(tool_error("{id} isn't live any more.")) }
+            try i.live_end(at_g.user.copy(), r, String(live_rules.ENDED_AGENT))
+            if at(args.copy(), "source") == Json.Null and at(args.copy(), "data") == Json.Null and at(args.copy(), "state") == Json.Null { return some(tool_text("Stopped: {id} isn't live any more, and shows what it last did.")) }
+        }
+        var given = without(args.copy(), "live")
         if let had = try i.find_view(w.copy()) {
             // Its bound tables are read again, as a new source binds them.
             let source = str_at(args.copy(), "source") ?? str_at(had.copy(), "source") ?? String()
-            let (bound, unread) = try i.with_bound(g.copy(), merge(args.copy(), Obj.new().s("source", source).done()))
+            let (bound, unread) = try i.with_bound(g.copy(), merge(given.copy(), Obj.new().s("source", source).done()))
             if unread.len() > 0 { return some(tool_error(views.refused(unread))) }
             given = bound
             let next = views.changed(had, given.copy(), try i.weft_saved(g.user.copy()))
             if next.problems.len() > 0 { return some(tool_error(views.refused(next.problems))) }
             if views.is_logic(next.view.copy()) {
+                if not stops { _ = try i.update_live(w.copy(), live_given.copy()) }
                 let call = try i.store.new_id("vw")
                 i.hold_call(call.copy(), req)
                 try i.view_try(ViewStart { kind: String("update"), call: call, g: at_g.copy(), run: w.run.copy(), wanted: String(), fit: String(), view: next.view, warnings: next.warnings, args: Json.Null, log: List<String>(), chat: chat })
@@ -14750,10 +15542,43 @@ impl Instance {
         try i.view_reset(g.user.copy(), id.copy())
         // Its pictures from data: and its folder are read again, as they may have changed.
         let (_, told) = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), m.view.copy(), true)
-        try i.fetch_view_pictures(w, m.view.copy(), false)
+        try i.fetch_view_pictures(w.copy(), m.view.copy(), false)
         var warnings = m.warnings.copy()
         for t in told { warnings.push(t.copy()) }
-        return some(tool_text("Changed {id} in {chat}.{views.advice(warnings)}"))
+        let said = if stops { String(" It isn't live any more.") } else { try i.update_live(w, live_given) }
+        return some(tool_text("Changed {id} in {chat}.{views.advice(warnings)}{said}"))
+    }
+
+    // update_view's `live` (`given`, an object) for the view `w` says: it goes
+    // live, or its live view changes to what's given. What the agent's told of
+    // it, after a space, or "" for no `live`.
+    fn update_live(i: mut Instance, w: ViewWait, given: Json) -> String ! Error {
+        let Json.Object(_) = given.copy() else return String()
+        let (a, _) = live_rules.read(given)
+        let view = try i.find_view(w.copy()) else return String()
+        let (message, conversation, run) = try i.view_home(w.copy()) else return String()
+        let (said, why) = try i.put_live(w.g.copy(), a, run, message, conversation, view)
+        if why.len() > 0 { return " It isn't live: {why}" }
+        return " {said}"
+    }
+
+    // Where the view `w` says is: its message, its chat, and the turn writing
+    // it while that goes on (or "").
+    fn view_home(i: Instance, w: ViewWait) -> (String, String, String)? ! Error {
+        if let r = i.runs.find(w.run.copy()) {
+            for b in r.blocks {
+                if b.kind == "view" and str_at(b.card.copy(), "id") == some(w.id.copy()) { return some((r.message.copy(), r.conversation.copy(), r.id.copy())) }
+            }
+        }
+        if w.g.conversation.len() == 0 { return none }
+        let messages = try i.view_messages(w.copy())
+        var n = messages.len()
+        while n > 0 {
+            n -= 1
+            if str_at(messages[n].copy(), "agent") != some(w.g.agent.copy()) { continue }
+            if views.find(messages[n].copy(), w.id.copy()) != none { return some((str_at(messages[n].copy(), "id") ?? String(), w.g.conversation.copy(), String())) }
+        }
+        return none
     }
 
     // The chat the view `id` is in for an update_view from `g`'s run `run`:
@@ -14854,7 +15679,7 @@ impl Instance {
         }
         if w.g.conversation.len() == 0 { return none }
         try i.views_keep(w.g.user.copy())
-        let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
+        let messages = try i.view_messages(w.copy())
         var n = messages.len()
         while n > 0 {
             n -= 1
@@ -14864,17 +15689,31 @@ impl Instance {
         return none
     }
 
+    // The messages of `w`'s chat a view of its agent's is looked for in, oldest
+    // first: the newest 200, and before them the message of the agent's live
+    // view with `w`'s id, when that's older (PLAN.md, "Live views").
+    fn view_messages(i: Instance, w: ViewWait) -> List<Json> ! Error {
+        let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
+        for m in messages {
+            if str_at(m.copy(), "agent") == some(w.g.agent.copy()) and views.find(m.copy(), w.id.copy()) != none { return messages.copy() }
+        }
+        let r = try i.live_of_view(w.g.user.copy(), w.g.agent.copy(), w.id.copy()) else return messages
+        let far = try i.store.message(w.g.user.copy(), str_at(at(r, "live"), "message") ?? String()) else return messages
+        if str_at(far.copy(), "conversation") != some(w.g.conversation.copy()) { return messages }
+        var out = List<Json>()
+        out.push(far)
+        out.extend(messages)
+        return out
+    }
+
     // Changes the view `w` says, as `how` says: in the reply being written, where
     // the apps get it as a `view` frame, or in one of the agent's earlier replies
     // in its chat, which is kept changed and sent as message.updated. The view as
     // changed, or what's wrong with the change; none when there's no such view.
     fn change_view(i: mut Instance, w: ViewWait, how: ViewChange) -> views.Made? ! Error {
-        // A view that changed, other than by getting its own pictures, looks different
-        // now: its pictures are taken again.
-        let reshoot = match how {
-            ViewChange.Shots(_, _, _) => false,
-            _ => true,
-        }
+        // A view that changed, other than by getting its own pictures or its
+        // live badge, looks different now: its pictures are taken again.
+        let reshoot = reshoots(how)
         // The person's saved components, for a change that builds it again.
         let saved = try i.weft_saved(w.g.user.copy())
         var frame = Json.Null
@@ -14886,12 +15725,7 @@ impl Instance {
             while k < r.blocks.len() {
                 if r.blocks[k].kind == "view" and str_at(r.blocks[k].card.copy(), "id") == some(w.id.copy()) {
                     let had = r.blocks[k].card.copy()
-                    let m = match how {
-                        ViewChange.Args(a) => views.changed(had.copy(), a.copy(), saved.copy()),
-                        ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
-                        ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
-                        ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
-                    }
+                    let m = view_changed(had.copy(), how, saved.copy())
                     if m.problems.len() == 0 and m.view != had {
                         r.blocks[k].card = m.view.copy()
                         frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(k))).j("view", m.view.copy()).done()
@@ -14913,34 +15747,37 @@ impl Instance {
         if w.g.conversation.len() == 0 { return none }
         // What views' logic changed since their messages were last kept goes in first.
         try i.views_keep(w.g.user.copy())
-        let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
+        let messages = try i.view_messages(w.copy())
         var n = messages.len()
         while n > 0 {
             n -= 1
             let msg = messages[n].copy()
             if str_at(msg.copy(), "agent") != some(w.g.agent.copy()) { continue }
-            var blocks = views.blocks_of(msg.copy())
-            var j: usize = 0
-            while j < blocks.len() {
-                if views.is_view(blocks[j].copy(), w.id.copy()) {
-                    let had = at(blocks[j].copy(), "view")
-                    let c = match how {
-                        ViewChange.Args(a) => views.changed(had.copy(), a.copy(), saved.copy()),
-                        ViewChange.Pictures(kept) => views.pictured(had.copy(), kept.copy()),
-                        ViewChange.Shots(rev, light, dark) => views.shot(had.copy(), rev, light.copy(), dark.copy()),
-                        ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
-                    }
-                    if c.problems.len() > 0 or c.view == had { return some(c) }
-                    blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", c.view.copy()).done())
-                    let changed = merge(msg.copy(), Obj.new().j("blocks", Json.Array(blocks)).done())
-                    try i.store.put_message(w.g.user.copy(), changed.copy())
-                    try i.note_binds(w.g.user.copy(), str_at(changed.copy(), "id") ?? String(), c.view.copy())
-                    try i.event(w.g.user.copy(), "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done())
-                    if reshoot { try i.shoot_view(w.copy(), c.view.copy()) }
-                    return some(c)
-                }
-                j += 1
+            if let c = try i.change_in_message(w.copy(), msg, how, saved.copy(), reshoot) { return some(c) }
+        }
+        return none
+    }
+
+    // Changes the view `w` says in the kept message `msg`, as `how` says: kept
+    // changed, and sent as message.updated. As change_view gives it, or none
+    // when it isn't in that message.
+    fn change_in_message(i: mut Instance, w: ViewWait, msg: Json, how: ViewChange, saved: Json, reshoot: bool) -> views.Made? ! Error {
+        var blocks = views.blocks_of(msg.copy())
+        var j: usize = 0
+        while j < blocks.len() {
+            if views.is_view(blocks[j].copy(), w.id.copy()) {
+                let had = at(blocks[j].copy(), "view")
+                let c = view_changed(had.copy(), how, saved.copy())
+                if c.problems.len() > 0 or c.view == had { return some(c) }
+                blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", c.view.copy()).done())
+                let changed = merge(msg.copy(), Obj.new().j("blocks", Json.Array(blocks)).done())
+                try i.store.put_message(w.g.user.copy(), changed.copy())
+                try i.note_binds(w.g.user.copy(), str_at(changed.copy(), "id") ?? String(), c.view.copy())
+                try i.event(w.g.user.copy(), "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done())
+                if reshoot { try i.shoot_view(w.copy(), c.view.copy()) }
+                return some(c)
             }
+            j += 1
         }
         return none
     }
@@ -15537,7 +16374,9 @@ impl Instance {
         }
         for w in s.warnings { made.warnings.push(w.copy()) }
         if s.kind == "show" {
-            let result = try i.place_view(s.g.copy(), s.run.copy(), s.wanted.copy(), s.fit.copy(), made)
+            let view_id = str_at(made.view.copy(), "id") ?? String()
+            let placed = try i.place_view(s.g.copy(), s.run.copy(), s.wanted.copy(), s.fit.copy(), made)
+            let result = try i.placed_live(s.g.copy(), s.run.copy(), view_id, placed, s.args.copy())
             i.answer_call(s.call.copy(), result)
         } else if s.kind == "update" {
             let id = str_at(made.view.copy(), "id") ?? String()
@@ -16098,6 +16937,7 @@ impl Instance {
             if i.tables_read.len() > 1000 { i.tables_read = Map<String, i64>() }
             i.tables_read.insert(key.copy(), t)
             let (user, table) = key.split_once("\n") else continue
+            try i.live_follows(user.copy(), String("table"), table.copy())
             try i.read_bound_views(user, table)
         }
         var shoot = List<String>()
@@ -19540,6 +20380,8 @@ impl Instance {
         }
         // The next message its program suggested is spent, whatever was sent.
         try i.suggest(user.copy(), conversation_id.copy(), String())
+        // Live views here that last until the person's next message end.
+        try i.live_replied(user.copy(), conversation_id.copy())
         // The files, uploaded first with POST /files.
         var sent_files = List<Json>()
         if let Json.Array(ids) = at(f, "files") {
@@ -27518,12 +28360,21 @@ impl Instance {
             for (id, runs, quiet, tokens, oldest) in try i.store.routine_costs(user.copy(), t - routines.COST_DAYS * 86400000, String()) { costs.insert(id.copy(), routines.cost(runs, quiet, tokens, oldest, t)) }
             var shown = List<Json>()
             for r in try i.store.routines(user.copy()) {
+                // Live views' are listed by live.list.
+                if at(r.copy(), "live") != Json.Null { continue }
                 let cost = if let c = costs.find(str_at(r.copy(), "id") ?? String()) { c.copy() } else { routines.cost(0, 0, 0, t, t) }
                 shown.push(try i.routine_shown(user.copy(), r, cost))
             }
             return Answer.Value(Obj.new().j("routines", Json.Array(shown)).done())
         }
+        if name.starts_with("live.") { return try i.live_cmd(user, device, name, args) }
         if name == "routine.put" {
+            // A live view's routine changes with update_view's live, or live.*.
+            if let id = str_at(args.copy(), "id") {
+                if let had = try i.store.routine(user.copy(), id) {
+                    if at(had, "live") != Json.Null { return Answer.Refused(String("bad_request"), String(LIVE_NOT_ROUTINE)) }
+                }
+            }
             let put = try i.put_routine(user.copy(), device, args)
             try i.routine_watch(user, put.copy())
             return put
@@ -27624,7 +28475,7 @@ impl Instance {
             if from <= 0 or to <= from or to - from > CALENDAR_MOST_MS { return Answer.Refused(String("bad_request"), String("from and to are Unix ms, to after from, up to 8 days apart.")) }
             var out = List<Json>()
             for r in try i.store.routines(user) {
-                if bool_at(r.copy(), "on") == some(false) { continue }
+                if bool_at(r.copy(), "on") == some(false) or at(r.copy(), "live") != Json.Null { continue }
                 let s = routines.read(at(r.copy(), "schedule")) else { continue }
                 let (times, more) = routines.between(s, str_at(r.copy(), "tz") ?? String("UTC"), int_at(r.copy(), "next") ?? 0, from, to, i.minute_ms, CALENDAR_TIMES_MOST)
                 if times.len() == 0 { continue }
@@ -27679,6 +28530,7 @@ impl Instance {
         if name == "routine.delete" or name == "routine.run" {
             let id = str_at(args, "id") ?? String()
             let r = try i.store.routine(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), "There's no routine {id}.")
+            if at(r.copy(), "live") != Json.Null { return Answer.Refused(String("bad_request"), String(LIVE_NOT_ROUTINE)) }
             if name == "routine.run" { return try i.fire(user, r, device, String()) }
             _ = try i.store.delete_routine(user.copy(), id.copy())
             try i.routine_unwatched(user.copy(), id.copy())

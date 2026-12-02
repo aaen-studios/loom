@@ -22,6 +22,7 @@ module server.mcp
 // asks for, or 2025-11-25.
 import std.bytes
 import std.env
+import std.fs
 import std.http.{Header, Request, get, post}
 import std.io
 import std.json.{Json, parse}
@@ -1294,7 +1295,7 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
 
 // Whether `cmd` is one of the commands a routine's script calls.
 pub fn is_gate_command(cmd: String) -> bool {
-    return cmd == "tool" or cmd == "state" or cmd == "post" or cmd == "gate"
+    return cmd == "tool" or cmd == "state" or cmd == "post" or cmd == "gate" or cmd == "script"
 }
 
 fn gate_link() -> Link? {
@@ -1355,6 +1356,7 @@ pub fn gate_command(words: List<String>) -> u8 {
 fn gate_run(link: Link, cmd: String, words: List<String>) -> String ! Error {
     if cmd == "state" { return try state_run(link, words) }
     if cmd == "gate" { return try ready_gate(link) }
+    if cmd == "script" { return try script_gate(link, words) }
     if cmd == "post" {
         var notify = false
         var words_said = List<String>()
@@ -1501,6 +1503,159 @@ fn opened(link: Link, name: String) -> Code ! Error {
         fail "{why}"
     }
     return c
+}
+
+// --- `loom script`: a live view's TypeScript (PLAN.md, "Live views") ---
+//
+//     loom script FILE [INPUT [MS]]
+//
+// Runs the TypeScript in FILE as Code Mode runs a script, in a Deno with no
+// permissions, with `live` given as INPUT's JSON (the view's data and state,
+// and how many times it has updated), for MS ms at most. Its calls reach the
+// person's MCP servers its code names, which start as Code Mode starts them,
+// and loom's own tools a script may call (tools.SCRIPT_TOOLS), through the
+// gate's grant, under the agent's rules. It prints what the script returned,
+// as JSON, on its first line, and what it logged after; a script that fails
+// exits 1, saying why. Every value the servers were given from the person's
+// secrets, and their sign-ins, is hidden in both.
+
+// Code Mode's client for one script, with nothing started yet.
+fn script_code() -> Code {
+    return Code { on: true, deno: String(), loaded: true, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, cache: String(), warm: none, spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: false, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
+}
+
+// The spaces of the servers `code` calls: "mcp.acta" for mcp.acta.list_tasks.
+pub fn spaces_called(code: String) -> List<String> {
+    var out = List<String>()
+    for path in codemode.calls_in(code) {
+        var cut_at: usize = 0
+        var k: usize = 0
+        for b in path.to_bytes() {
+            if b == 46 { cut_at = k }
+            k += 1
+        }
+        if cut_at == 0 { continue }
+        let space = path[..cut_at].copy()
+        if not out.contains(space.copy()) { out.push(space) }
+    }
+    return out
+}
+
+fn script_gate(link: Link, words: List<String>) -> String ! Error {
+    if words.len() == 0 { fail "name the script: loom script FILE [INPUT [MS]]" }
+    let code = (try fs.read_text(words[0].copy())) ?? String()
+    if code.trim().len() == 0 { fail "the script is empty" }
+    let input = if words.len() > 1 { (try fs.read_text(words[1].copy())) ?? String("null") } else { String("null") }
+    let given_ms = if words.len() > 2 { i64.parse(words[2].copy()) ?? 30000 } else { 30000 }
+    // Its own end comes a little before its gate's, so its servers stop and its folder goes.
+    let limit: u64 = if given_ms > 4000 { u64.wrap(given_ms - 2000) } else { u64.wrap(given_ms) }
+    var c = script_code()
+    let deno = try c.deno_path(link)
+    try c.find_cache()
+    let wanted = spaces_called(code.copy())
+    let given = try link.fetch("/api/mcp/servers", 30000)
+    c.known_icons = at(given.copy(), "icons")
+    c.hide = vault.forms_of(vault.texts(at(given.copy(), "hide")))
+    var specs = List<Json>()
+    if let Json.Array(all) = at(given, "servers") {
+        for s in all {
+            if wanted.contains(codemode.space_of(str_at(s.copy(), "name") ?? String())) { specs.push(s.copy()) }
+        }
+    }
+    c.take_in(link, specs)
+    if wanted.contains(String("loom")) {
+        var req = link.ask_tools()
+        if let ok(t) = answer_of(mut req) {
+            var mine = List<Json>()
+            if let Json.Array(l) = at(t, "tools") {
+                for x in l {
+                    if " {tools.SCRIPT_TOOLS} ".contains(" {str_at(x.copy(), "name") ?? String()} ") { mine.push(x.copy()) }
+                }
+            }
+            c.tools.extend(codemode.tools_of(String("loom"), mine))
+        }
+    }
+    let wrong = c.not_tools(code.copy())
+    if wrong.len() > 0 {
+        c.stop()
+        fail "It wasn't run. {wrong.join(" ")}"
+    }
+    var child = match codemode.wait(deno, c.cache.copy()) {
+        ok(ch) => ch,
+        err(e) => {
+            c.stop()
+            fail "Deno didn't start: {e}"
+        },
+    }
+    // `live` on the same line as its first, so the lines it's told of are its own.
+    let line = codemode.run_line("const live = {input}; {code}")
+    var logged = List<String>()
+    var size: usize = 0
+    var calls: usize = 0
+    var spent: u64 = 0
+    var value = Json.Null
+    var why = String()
+    if let err(e) = child.write_text(line) { why = "Deno didn't take the script: {e}" }
+    while why.len() == 0 {
+        if spent >= limit {
+            why = "it ran out of time, after {limit / 1000} seconds"
+            break
+        }
+        let began = unsafe { Instant.now() }
+        let got = child.read_line(limit - spent)
+        spent += unsafe { Instant.now() }.nanos_since(began) / 1000000
+        let text = got else {
+            if not child.ended() { continue }
+            let out = child.wait()
+            let said_now = codemode.said_of(out.error_text().trim().copy(), 1)
+            why = if said_now.len() > 0 { said_now } else { "Deno stopped: {out.status}" }
+            break
+        }
+        let m = match parse(text.copy()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        let kind = str_at(m.copy(), "t") ?? String()
+        if kind == "call" {
+            let id = at(m.copy(), "id")
+            let path = str_at(m.copy(), "tool") ?? String()
+            calls += 1
+            let answer = if path == "keep" or path == "kept" {
+                Obj.new().j("id", id).b("ok", false).s("error", String("A live view's script keeps nothing between runs: live.data and live.state are what the view has now.")).done()
+            } else if calls > codemode.CALLS_MOST {
+                Obj.new().j("id", id).b("ok", false).s("error", "A script makes {codemode.CALLS_MOST} tool calls at most, and this one has.").done()
+            } else {
+                match c.call(link, path, at(m, "args")) {
+                    ok(v) => Obj.new().j("id", id).b("ok", true).j("value", v).done(),
+                    err(e) => Obj.new().j("id", id).b("ok", false).s("error", "{e}").done(),
+                }
+            }
+            if let err(_) = child.write_text("{answer}\n") { continue }
+            continue
+        }
+        if kind == "end" {
+            if at(m.copy(), "ok") == Json.Bool(true) {
+                value = at(m, "value")
+            } else {
+                why = codemode.said_of(str_at(m, "error") ?? String(), 1)
+            }
+            break
+        }
+        let line_text = if kind == "log" { str_at(m, "text") ?? String() } else { text }
+        if size <= codemode.OUTPUT_MOST {
+            size += line_text.len() + 1
+            logged.push(line_text)
+        }
+    }
+    child.kill_tree()
+    _ = child.wait()
+    let hide = c.hide.copy()
+    c.stop()
+    if why.len() > 0 {
+        let said_before = if logged.len() > 0 { "\nIt logged:\n{logged.join("\n")}" } else { String() }
+        fail "{vault.hidden("{why}{said_before}", hide.copy())}"
+    }
+    return vault.hidden("{value}\n{logged.join("\n")}".trim().copy(), hide)
 }
 
 // --- `loom gate`: a ready-made gate (server/gates.calx) ---
