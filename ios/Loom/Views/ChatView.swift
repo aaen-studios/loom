@@ -30,6 +30,8 @@ struct ChatView: View {
     @State private var lit: String?
     /// The chat's pins, open in a sheet from the header's pin.
     @State private var pinsOpen = false
+    /// The agent's computer, open in a sheet from the header's monitor.
+    @State private var computerOpen = false
     /// The context's card, open in a sheet from the header's ring.
     @State private var contextOpen = false
     @AppStorage(Prefs.showContext) private var showContext = false
@@ -250,6 +252,24 @@ struct ChatView: View {
                     .accessibilityLabel(fill.tip)
                 }
             }
+            // The agent's computer, where it has one, with a green dot while it's awake.
+            if thread == nil, roomId == nil, model.showsComputer(agentId) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    let awake = model.computer(agentId).running
+                    Button {
+                        computerOpen = true
+                    } label: {
+                        Image(systemName: "display")
+                            .symbolRenderingMode(.monochrome)
+                            .overlay(alignment: .topTrailing) {
+                                if awake {
+                                    Circle().fill(P.ok).frame(width: 6, height: 6).offset(x: 3, y: -2)
+                                }
+                            }
+                    }
+                    .accessibilityLabel(awake ? "Computer, awake" : "Computer")
+                }
+            }
             if thread == nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     // The chat's pins, with how many there are.
@@ -368,6 +388,10 @@ struct ChatView: View {
         .sheet(isPresented: warming ? .constant(false) : $pinsOpen) {
             PinsSheet(agent: agent)
         }
+        .sheet(isPresented: warming ? .constant(false) : $computerOpen) {
+            ComputerSheet(agentId: agentId)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: warming || !showContext ? .constant(false) : $contextOpen) {
             ContextSheet()
         }
@@ -434,6 +458,11 @@ struct ChatView: View {
         // `-context` opens the context's card, for screenshots of the sheet.
         if thread == nil, args.contains("-context") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { contextOpen = true }
+        }
+        // `-computer` opens the agent's computer (`-control` takes control in it too), for
+        // screenshots of the sheet.
+        if thread == nil, args.contains("-computer") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { computerOpen = true }
         }
         // `-openSteps <message>` opens that reply's steps, for screenshots of them.
         if thread == nil, let i = args.firstIndex(of: "-openSteps"), i + 1 < args.count {

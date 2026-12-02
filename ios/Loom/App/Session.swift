@@ -29,7 +29,7 @@ final class Session {
         let sample = true
         #endif
         self.sample = sample
-        let inbox = Inbox { [weak self] frames in self?.receive(frames) }
+        let inbox = Inbox { [weak self] frames, pictures in self?.receive(frames, pictures) }
         if sample {
             core = SampleCore(inbox: inbox, signedIn: signedIn && !args.contains("-signedOut"))
         } else {
@@ -90,7 +90,10 @@ final class Session {
         }
     }
 
-    private func receive(_ frames: [JSON]) {
+    private func receive(_ frames: [JSON], _ pictures: [Picture]) {
+        for p in pictures {
+            model.takePicture(p)
+        }
         for f in frames {
             switch f["t"].text {
             case "core.device_ask":

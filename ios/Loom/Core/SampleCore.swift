@@ -21,6 +21,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var voice = SampleVoice()
     /// Settings › Secrets, and the values `secret.reveal` gives (SampleVault.swift).
     var vault = SampleVault()
+    /// Each agent's computer, and what the person typed on it (SampleComputer.swift).
+    var computer = SampleComputer()
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []
@@ -78,6 +80,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "core.conn", "state": "signed_out", "why": "not logged in"])
             }
         }
+    }
+
+    /// A picture of a computer's screen, as the core hands on a binary message.
+    func tell(_ p: Picture) {
+        if !stopped { inbox.push(p) }
     }
 
     func tell(_ f: JSON) {
@@ -342,6 +349,10 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 voiceCmd(f)
             case "emoji.add", "emoji.rename", "emoji.delete", "emoji.restore":
                 ownEmoji(f)
+            case "acp.list":
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [], "computers": true]])
+            case "computer.watch", "computer.take", "computer.give", "computer.input":
+                computerCmd(f)
             case "agent.file":
                 let path = f["args"]["path"].text
                 let name = (path as NSString).lastPathComponent
