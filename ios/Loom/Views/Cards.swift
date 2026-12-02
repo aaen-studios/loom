@@ -229,13 +229,57 @@ struct CardLines: View {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                 GridRow {
                     Text(l.label).foregroundStyle(P.ink3)
-                    Text(l.value).foregroundStyle(P.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    if l.id.isEmpty {
+                        Text(l.value).foregroundStyle(P.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        NamedValue(line: l).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .font(Fonts.small)
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// A name the core put in an id's place on an ask's card (LOO-514): a mark before it,
+/// the agent's thread, a routine's clock or a chat's bubble, and a long press shows the
+/// id, to copy.
+struct NamedValue: View {
+    var line: Shown.Line
+
+    var body: some View {
+        HStack(spacing: 5) {
+            switch line.kind {
+            case "agent": Wisp().stroke(P.thread(line.color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round)).frame(width: 14, height: 8)
+            case "routine": Image(systemName: "clock").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
+            case "conversation": Image(systemName: "message").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
+            default: EmptyView()
+            }
+            Text(line.value).foregroundStyle(P.ink)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Section(line.id) {
+                Button("Copy id", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.id }
+            }
+        }
+        .accessibilityHint(line.id)
+    }
+}
+
+/// One wave of an agent's thread, across its frame: what a card draws before its name.
+struct Wisp: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let room = r.height / 2 - 0.8
+        for i in 0...24 {
+            let u = CGFloat(i) / 24
+            let pt = CGPoint(x: r.minX + u * r.width, y: r.midY - sin(u * 2 * .pi) * room)
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        }
+        return p
     }
 }
 

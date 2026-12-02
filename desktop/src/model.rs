@@ -6592,7 +6592,7 @@ pub struct Approval {
 pub struct Shown {
     /// `script`, `mcp`, `plugin`, `device`, `install`, or empty.
     pub what: String,
-    pub lines: Vec<(String, String)>,
+    pub lines: Vec<AskLine>,
     pub more: u64,
     pub code: String,
     pub raw: String,
@@ -6609,6 +6609,31 @@ pub struct Shown {
     pub steps_more: u64,
     /// Why the agent makes the call, in its own words.
     pub reason: String,
+}
+
+/// One of what a call is given, on its card: what it is and its value. A value that was
+/// an id the instance named (LOO-514) is the name, with the `id`, for hover, what it's
+/// the id of (`agent`, `routine`, `conversation`, …), for the mark before it, and an
+/// agent's thread colour.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct AskLine {
+    pub label: String,
+    pub value: String,
+    pub id: String,
+    pub kind: String,
+    pub color: String,
+}
+
+impl AskLine {
+    fn of(v: &Value) -> AskLine {
+        AskLine {
+            label: s(v, "label"),
+            value: s(v, "value"),
+            id: s(v, "id"),
+            kind: s(v, "kind"),
+            color: s(v, "color"),
+        }
+    }
 }
 
 /// A service's badge on a card (`shared/badge.calx`): its initial on one of the thread
@@ -6689,7 +6714,11 @@ impl Shown {
         let effect = v.get("effect").unwrap_or(&Value::Null);
         Shown {
             what: s(v, "what"),
-            lines: pairs(v.get("lines")),
+            lines: v
+                .get("lines")
+                .and_then(Value::as_array)
+                .map(|ls| ls.iter().map(AskLine::of).collect())
+                .unwrap_or_default(),
             more: v.get("more").and_then(Value::as_u64).unwrap_or(0),
             code: s(v, "code"),
             raw: s(v, "raw"),
@@ -14759,7 +14788,11 @@ mod tests {
             m.approvals[0].shown,
             Shown {
                 what: "mcp".into(),
-                lines: vec![("Query".into(), "invoices".into())],
+                lines: vec![AskLine {
+                    label: "Query".into(),
+                    value: "invoices".into(),
+                    ..AskLine::default()
+                }],
                 title: "Search".into(),
                 place: "acta · search".into(),
                 badges: vec![acta],
@@ -14777,6 +14810,36 @@ mod tests {
         );
         // One the core didn't title takes the question's own title.
         assert_eq!(m.approvals[1].shown.title, "Run ls");
+        // An id the instance named is its name, with what it is and the id (LOO-514).
+        m.take(&json!({"t": "core.data", "what": "approvals", "items": [
+            {"call": "tc_3", "run": "run_1", "tool": "other", "title": "Changes a routine", "detail": {"id": "rt_2", "agent": "a_1", "note": "x"},
+             "shown": {"what": "", "more": 0, "code": "", "raw": "", "title": "Changes a routine", "lines": [
+                {"label": "Routine", "value": "Morning brief", "id": "rt_2", "kind": "routine"},
+                {"label": "Agent", "value": "Juniper", "id": "a_1", "kind": "agent", "color": "sky"},
+                {"label": "Note", "value": "x"}]}}]}));
+        let lines = &m.approvals[0].shown.lines;
+        assert_eq!(
+            lines
+                .iter()
+                .map(|l| (
+                    l.value.as_str(),
+                    l.id.as_str(),
+                    l.kind.as_str(),
+                    l.color.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("Morning brief", "rt_2", "routine", ""),
+                ("Juniper", "a_1", "agent", "sky"),
+                ("x", "", "", "")
+            ]
+        );
+        assert_eq!(lines[0].label, "Routine");
+        m.take(&json!({"t": "core.data", "what": "approvals", "items": [
+            {"call": "tc_1", "run": "run_1", "tool": "other", "title": "Use search on the MCP server acta", "can_always": true,
+             "detail": {"server": "acta", "tool": "search", "arguments": {"query": "invoices"}},
+             "shown": {"what": "mcp", "lines": [{"label": "Query", "value": "invoices"}], "more": 0, "code": "", "raw": "", "title": "Search"}},
+            {"call": "tc_2", "run": "run_1", "tool": "execute", "title": "Run ls", "detail": {"command": "ls"}}]}));
         // One the core didn't put in words still shows all of it, under Details.
         assert_eq!(m.approvals[1].shown.raw, "{\n  \"command\": \"ls\"\n}");
         // Answered here, it says how until the instance takes it away.
