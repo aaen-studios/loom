@@ -84,7 +84,7 @@ import server.noise
 import server.plugins
 import server.push
 import server.routines
-import server.live as lives
+import server.live as live_rules
 import server.routine_gate
 import server.gate
 import server.gates
@@ -2372,8 +2372,8 @@ fn live_badge(r: Json, agent_name: String) -> Json {
     let l = at(r.copy(), "live")
     let until = int_at(l.copy(), "until") ?? 0
     let clock = if until > 0 { card_answers.clock(until, str_at(r.copy(), "tz") ?? String("UTC")) } else { String() }
-    let runs = lives.runs_words(l.copy(), agent_name, str_at(l.copy(), "on") ?? String())
-    return lives.badge(str_at(r, "id") ?? String(), l.copy(), runs, lives.ends_words(l, clock))
+    let runs = live_rules.runs_words(l.copy(), agent_name, str_at(l.copy(), "on") ?? String())
+    return live_rules.badge(str_at(r, "id") ?? String(), l.copy(), runs, live_rules.ends_words(l, clock))
 }
 
 // A live view's name, for its badge, the list and the log: its view's title.
@@ -14453,7 +14453,7 @@ impl Instance {
     // message `message` of `conversation`, written by the turn `run` while it
     // goes on: its routine, made or changed, kept, and started. What the agent
     // is told of it, or why it can't be (`.1`).
-    fn put_live(i: mut Instance, g: Grant, a: lives.Asked, run: String, message: String, conversation: String, view: Json) -> (String, String) ! Error {
+    fn put_live(i: mut Instance, g: Grant, a: live_rules.Asked, run: String, message: String, conversation: String, view: Json) -> (String, String) ! Error {
         let view_id = str_at(view.copy(), "id") ?? String()
         if message.len() == 0 or conversation.len() == 0 { return (String(), String("it isn't in a chat.")) }
         let title = live_title(view.copy())
@@ -14467,14 +14467,14 @@ impl Instance {
             let l = at(r.copy(), "live")
             if l == Json.Null or str_at(r.copy(), "id") == some(had_id.copy()) { continue }
             if str_at(l.copy(), "state") == some(String("ended")) {
-                if t - (int_at(l, "ended") ?? t) > lives.ENDED_KEEP_MS { _ = try i.store.delete_routine(g.user.copy(), str_at(r, "id") ?? String()) }
+                if t - (int_at(l, "ended") ?? t) > live_rules.ENDED_KEEP_MS { _ = try i.store.delete_routine(g.user.copy(), str_at(r, "id") ?? String()) }
                 continue
             }
             all += 1
             if str_at(r, "agent") == some(g.agent.copy()) { mine += 1 }
         }
-        if mine >= lives.PER_AGENT { return (String(), "you have {lives.PER_AGENT} live views on, the most an agent may. Stop one with live_view first.") }
-        if all >= lives.PER_PERSON { return (String(), "your person has {lives.PER_PERSON} live views on, the most there may be. Stop one with live_view first.") }
+        if mine >= live_rules.PER_AGENT { return (String(), "you have {live_rules.PER_AGENT} live views on, the most an agent may. Stop one with live_view first.") }
+        if all >= live_rules.PER_PERSON { return (String(), "your person has {live_rules.PER_PERSON} live views on, the most there may be. Stop one with live_view first.") }
         let tz = try i.live_tz(g.user.copy())
         var clock_ms: i64 = 0
         if a.until.len() > 0 {
@@ -14483,7 +14483,7 @@ impl Instance {
                 none => -1,
             }
         }
-        let (until, until_why) = lives.ends_at(a.copy(), t, clock_ms)
+        let (until, until_why) = live_rules.ends_at(a.copy(), t, clock_ms)
         if until_why.len() > 0 { return (String(), until_why) }
         // What it follows outside loom, as a routine's event: a T3 thread on the
         // person's T3 server, or an Acta board on their Acta, unless it names one.
@@ -14525,7 +14525,7 @@ impl Instance {
             on.push("when the routine {str_at(found, "name") ?? key.copy()} runs")
         }
         if a.webhook { on.push(String("when its webhook is called")) }
-        var kept = lives.kept(a.copy(), message.copy(), view_id.copy(), conversation.copy(), title.copy(), until, t, a.tables.copy(), routine_ids)
+        var kept = live_rules.kept(a.copy(), message.copy(), view_id.copy(), conversation.copy(), title.copy(), until, t, a.tables.copy(), routine_ids)
         kept = merge(kept, Obj.new().s("run", run.copy()).s("ask", a.prompt.copy()).s("on", on.join(" or ")).i("seen", t).done())
         // A change keeps what it has done so far.
         if had != Json.Null {
@@ -14540,14 +14540,14 @@ impl Instance {
         // soon; the agent's first turn comes after `every`. One that follows
         // events only is due when it ends.
         let next = if a.every <= 0 { until } else if scripted { t } else { (t + a.every * i.minute_ms).min(until) }
-        let r = Obj.new().s("id", id.copy()).s("name", title.copy()).s("agent", g.agent.copy()).s("prompt", a.prompt.copy()).j("schedule", lives.schedule(a.every)).maybe("hook", if a.webhook { some(hook.copy()) } else { none }).maybe("secret", if a.webhook { some(secret.copy()) } else { none }).s("when", on.join(" or ")).s("tz", tz).b("on", true).b("notify", false).b("catch_up", false).s("post", String("chat")).s("conversation", conversation.copy()).i("next", next).j("last", at(had.copy(), "last")).j("event", event).j("gate", lives.gate(a.copy())).b("script_only", scripted).maybe("model", if a.model.len() > 0 { some(a.model.copy()) } else { none }).maybe("effort", if a.effort.len() > 0 { some(a.effort.copy()) } else { none }).j("live", kept).s("by", g.agent.copy()).i("at", t).done()
+        let r = Obj.new().s("id", id.copy()).s("name", title.copy()).s("agent", g.agent.copy()).s("prompt", a.prompt.copy()).j("schedule", live_rules.schedule(a.every)).maybe("hook", if a.webhook { some(hook.copy()) } else { none }).maybe("secret", if a.webhook { some(secret.copy()) } else { none }).s("when", on.join(" or ")).s("tz", tz).b("on", true).b("notify", false).b("catch_up", false).s("post", String("chat")).s("conversation", conversation.copy()).i("next", next).j("last", at(had.copy(), "last")).j("event", event).j("gate", live_rules.gate(a.copy())).b("script_only", scripted).maybe("model", if a.model.len() > 0 { some(a.model.copy()) } else { none }).maybe("effort", if a.effort.len() > 0 { some(a.effort.copy()) } else { none }).j("live", kept).s("by", g.agent.copy()).i("at", t).done()
         try i.live_save(g.user.copy(), r.copy())
         try i.routine_watch(g.user.copy(), Answer.Value(Obj.new().j("routine", r.copy()).done()))
         i.log(g.user.copy(), g.agent.copy(), "routine", if had == Json.Null { "Made the view {title} live" } else { "Changed how the view {title} stays live" }, g.agent.copy())
         let tag = live_badge(r.copy(), i.agent_name(g.user.copy(), g.agent.copy()))
         let ends = str_at(tag.copy(), "ends") ?? String()
         var said = "It's live: {(str_at(tag, "runs") ?? String()).to_lower_root()}{if ends.len() > 0 { ", {ends}" } else { String() }}."
-        said = if scripted { "{said} Its script runs now and then on its own, costing you no turns; after {lives.FAILS_PAUSE} failures in a row it pauses, and you're told." } else { "{said} Each update is a turn of yours, {a.turns} at most before it pauses." }
+        said = if scripted { "{said} Its script runs now and then on its own, costing you no turns; after {live_rules.FAILS_PAUSE} failures in a row it pauses, and you're told." } else { "{said} Each update is a turn of yours, {a.turns} at most before it pauses." }
         said = "{said} live_view renews, pauses or stops it, by its id {view_id}; update_view with live changes how it updates."
         if a.webhook { said = "{said} Its webhook: POST {i.server.url()}hooks/{hook}, with the header Authorization: Bearer {secret}." }
         return (said, String())
@@ -14569,7 +14569,7 @@ impl Instance {
         let agent_name = i.agent_name(user, agent.copy())
         let ts = str_at(at(r.copy(), "gate"), "ts") ?? String()
         let does = if ts.len() > 0 { ts } else { str_at(l.copy(), "ask") ?? String() }
-        var o = Obj.new().s("view", str_at(l.copy(), "view") ?? String()).s("message", str_at(l.copy(), "message") ?? String()).s("conversation", str_at(l.copy(), "conversation") ?? String()).s("title", str_at(l.copy(), "title") ?? String()).s("agent", agent).s("agent_name", agent_name.copy()).s("does", lives.cut_bytes(does, 4000)).s("on", str_at(l.copy(), "on") ?? String()).i("next", int_at(r.copy(), "next") ?? 0).i("started", int_at(l.copy(), "started") ?? 0).i("tokens", int_at(l.copy(), "tokens") ?? 0).i("turns_most", int_at(l.copy(), "turns_most") ?? 0).i("updates", int_at(l, "updates") ?? 0)
+        var o = Obj.new().s("view", str_at(l.copy(), "view") ?? String()).s("message", str_at(l.copy(), "message") ?? String()).s("conversation", str_at(l.copy(), "conversation") ?? String()).s("title", str_at(l.copy(), "title") ?? String()).s("agent", agent).s("agent_name", agent_name.copy()).s("does", live_rules.cut_bytes(does, 4000)).s("on", str_at(l.copy(), "on") ?? String()).i("next", int_at(r.copy(), "next") ?? 0).i("started", int_at(l.copy(), "started") ?? 0).i("tokens", int_at(l.copy(), "tokens") ?? 0).i("turns_most", int_at(l.copy(), "turns_most") ?? 0).i("updates", int_at(l, "updates") ?? 0)
         if let hook = str_at(r.copy(), "hook") { o = o.s("hook", hook) }
         return merge(live_badge(r, agent_name), o.done())
     }
@@ -14627,7 +14627,7 @@ impl Instance {
         let l = at(r.copy(), "live")
         let until = int_at(l.copy(), "until") ?? 0
         if t >= until {
-            try i.live_end(user, r, String(lives.ENDED_TIME))
+            try i.live_end(user, r, String(live_rules.ENDED_TIME))
             return
         }
         let s = routines.schedule_of(r.copy()) else {
@@ -14640,7 +14640,7 @@ impl Instance {
         let seen = if i.present(user.copy()) { t } else { int_at(l.copy(), "seen") ?? t }
         let timed = merge(r.copy(), Obj.new().i("next", when).j("live", merge(l.copy(), Obj.new().i("seen", seen).done())).done())
         let by_agent = (str_at(at(r.copy(), "gate"), "ts") ?? String()).len() == 0
-        let why = lives.wait_why(i.routine_work.gates.len(), i.runs.len(), by_agent, t - seen > lives.AWAY_MS, bool_at(l, "away") == some(true))
+        let why = live_rules.wait_why(i.routine_work.gates.len(), i.runs.len(), by_agent, t - seen > live_rules.AWAY_MS, bool_at(l, "away") == some(true))
         if why.len() > 0 {
             try i.routine_skipped(user, timed, str_at(r, "conversation") ?? String(), String("schedule"), t, why, true)
             return
@@ -14653,17 +14653,17 @@ impl Instance {
     // (`asked`), and its view's data now. It pauses once it has had its turns.
     fn live_turn(i: mut Instance, user: String, r: Json, conversation: Json, run_id: String, by: String, came: String, asked: String) -> Answer ! Error {
         let l = at(r.copy(), "live")
-        let most = int_at(l.copy(), "turns_most") ?? lives.TURNS_DEFAULT
+        let most = int_at(l.copy(), "turns_most") ?? live_rules.TURNS_DEFAULT
         if (int_at(l.copy(), "turns") ?? 0) >= most {
             try i.live_pause(user, r, "It has had its {most} turns. Renew it to go on.")
             return Answer.Refused(String("limit"), String("The live view had all its turns."))
         }
         let view = try i.live_view_now(user.copy(), r.copy()) else {
-            try i.live_end(user, r, String(lives.ENDED_GONE))
-            return Answer.Refused(String("not_found"), String(lives.ENDED_GONE))
+            try i.live_end(user, r, String(live_rules.ENDED_GONE))
+            return Answer.Refused(String("not_found"), String(live_rules.ENDED_GONE))
         }
         let ask = str_at(l.copy(), "ask") ?? String()
-        let note = lives.wake_note(str_at(l.copy(), "title") ?? String(), str_at(l, "view") ?? String(), asked, at(view, "data"))
+        let note = live_rules.wake_note(str_at(l.copy(), "title") ?? String(), str_at(l, "view") ?? String(), asked, at(view, "data"))
         let prompt = if ask.len() > 0 { "{ask}\n\n{note}" } else { note }
         i.live_updating(user.copy(), r.copy())
         try i.start_routine(user, merge(r, Obj.new().s("prompt", prompt).done()), conversation, run_id.copy(), by, came, String(), now(), no_choice(), List<String>())
@@ -14679,13 +14679,13 @@ impl Instance {
             try i.live_failed(user, r, d.run.copy(), failed_why, true)
             return
         }
-        let s = lives.said(d.out.copy())
+        let s = live_rules.said(d.out.copy())
         if s.why.len() > 0 {
             try i.live_failed(user, r, d.run.copy(), s.why.copy(), true)
             return
         }
         let had = try i.live_view_now(user.copy(), r.copy()) else {
-            try i.live_end(user, r, String(lives.ENDED_GONE))
+            try i.live_end(user, r, String(live_rules.ENDED_GONE))
             return
         }
         let l = at(r.copy(), "live")
@@ -14695,7 +14695,7 @@ impl Instance {
         var args = if s.change == Json.Null { Obj.new().done() } else { s.change.copy() }
         if s.add != Json.Null {
             let data_now = merge(at(had.copy(), "data"), at(args.copy(), "data"))
-            args = merge(args, Obj.new().j("data", lives.with_added(data_now, s.add.copy(), int_at(l.copy(), "keep") ?? lives.KEEP_DEFAULT)).done())
+            args = merge(args, Obj.new().j("data", live_rules.with_added(data_now, s.add.copy(), int_at(l.copy(), "keep") ?? live_rules.KEEP_DEFAULT)).done())
         }
         if s.patch != Json.Null {
             let state_now = if at(args.copy(), "state") != Json.Null { at(args.copy(), "state") } else { at(had.copy(), "state") }
@@ -14731,7 +14731,7 @@ impl Instance {
             let same = without(without(next.view.copy(), "rev"), "live") == without(without(had.copy(), "rev"), "live")
             let how = if same { ViewChange.Live(tag) } else { ViewChange.Set(view.copy()) }
             if try i.live_change(user.copy(), nr.copy(), how) == none {
-                try i.live_end(user, nr, String(lives.ENDED_GONE))
+                try i.live_end(user, nr, String(live_rules.ENDED_GONE))
                 return
             }
             if not same { try i.fetch_view_pictures(lw, view, false) }
@@ -14749,12 +14749,12 @@ impl Instance {
             try i.event(user.copy(), "notify", Obj.new().s("agent", g.agent.copy()).s("conversation", g.conversation.copy()).s("title", title.copy()).s("body", s.notify.copy()).s("about", String("live.flagged")).done())
         }
         if s.done.len() > 0 {
-            try i.live_end(user, nr, if s.done == "yes" { String(lives.ENDED_DONE) } else { "{lives.ENDED_DONE} {s.done}" })
+            try i.live_end(user, nr, if s.done == "yes" { String(live_rules.ENDED_DONE) } else { "{live_rules.ENDED_DONE} {s.done}" })
             return
         }
         let most = int_at(l, "updates") ?? 0
         if most > 0 and count >= most {
-            try i.live_end(user, nr, String(lives.ENDED_UPDATES))
+            try i.live_end(user, nr, String(live_rules.ENDED_UPDATES))
             return
         }
         try i.routine_ran(user.copy(), nr.copy())
@@ -14787,10 +14787,10 @@ impl Instance {
         let nr = merge(r.copy(), Obj.new().j("live", nl.copy()).i("failures", 0).done())
         let most = int_at(l.copy(), "updates") ?? 0
         if most > 0 and count >= most {
-            try i.live_end(user, nr, String(lives.ENDED_UPDATES))
+            try i.live_end(user, nr, String(live_rules.ENDED_UPDATES))
             return
         }
-        let turns_most = int_at(l, "turns_most") ?? lives.TURNS_DEFAULT
+        let turns_most = int_at(l, "turns_most") ?? live_rules.TURNS_DEFAULT
         if turns >= turns_most {
             try i.live_pause(user, nr, "It has had its {turns_most} turns. Renew it to go on.")
             return
@@ -14807,7 +14807,7 @@ impl Instance {
         let l = at(r.copy(), "live")
         let t = now()
         let failures = (int_at(l.copy(), "failures") ?? 0) + 1
-        let said = lives.cut_bytes(error.trim().copy(), 500)
+        let said = live_rules.cut_bytes(error.trim().copy(), 500)
         var nl = merge(l.copy(), Obj.new().i("failures", failures).i("failed", t).s("error", said.copy()).done())
         var nr = merge(r.copy(), Obj.new().j("last", Obj.new().i("at", t).s("status", String("failed")).s("error", said.copy()).done()).done())
         if run.len() > 0 {
@@ -14815,9 +14815,9 @@ impl Instance {
             try i.store.routine_run_went(run, String("failed"))
             try i.store.count_routine_day(user.copy(), id.copy(), routines.day_of(t), true, false, 0, 0)
         }
-        let pauses = failures == lives.FAILS_PAUSE
+        let pauses = failures == live_rules.FAILS_PAUSE
         if pauses {
-            nl = merge(nl, Obj.new().s("state", String("paused")).s("why", "It failed {lives.FAILS_PAUSE} updates in a row.").done())
+            nl = merge(nl, Obj.new().s("state", String("paused")).s("why", "It failed {live_rules.FAILS_PAUSE} updates in a row.").done())
             nr = merge(nr, Obj.new().b("on", false).i("next", 0).done())
         }
         nr = merge(nr, Obj.new().j("live", nl.copy()).done())
@@ -14825,10 +14825,10 @@ impl Instance {
         if not pauses { return }
         let title = str_at(nl.copy(), "title") ?? String()
         let agent = str_at(nr.copy(), "agent") ?? String()
-        i.log(user.copy(), agent.copy(), "routine", "Paused the live view {title} after {lives.FAILS_PAUSE} failures in a row", String("live"))
+        i.log(user.copy(), agent.copy(), "routine", "Paused the live view {title} after {live_rules.FAILS_PAUSE} failures in a row", String("live"))
         if not tell { return }
         let conversation = try i.routine_chat(user.copy(), nr.copy())
-        let prompt = lives.paused_note(title, str_at(nl, "view") ?? String(), said)
+        let prompt = live_rules.paused_note(title, str_at(nl, "view") ?? String(), said)
         let run_id = try i.store.new_id("run")
         try i.start_routine(user, merge(nr, Obj.new().s("prompt", prompt).done()), conversation, run_id, String("live"), String(), String(), t, no_choice(), List<String>())
     }
@@ -14858,7 +14858,7 @@ impl Instance {
         for r in try i.store.routines(user.copy()) {
             let l = at(r.copy(), "live")
             if bool_at(l.copy(), "reply") != some(true) or str_at(l.copy(), "state") == some(String("ended")) or str_at(l, "conversation") != some(conversation.copy()) { continue }
-            try i.live_end(user.copy(), r, String(lives.ENDED_REPLY))
+            try i.live_end(user.copy(), r, String(live_rules.ENDED_REPLY))
         }
     }
 
@@ -14893,7 +14893,7 @@ impl Instance {
         let t = now()
         if what == "stop" {
             if state == "ended" { return Answer.Refused(String("not_live"), String("It has ended already.")) }
-            try i.live_end(user, r, String(if agent { lives.ENDED_AGENT } else { lives.ENDED_STOPPED }))
+            try i.live_end(user, r, String(if agent { live_rules.ENDED_AGENT } else { live_rules.ENDED_STOPPED }))
             return Answer.Value(Obj.new().done())
         }
         if what == "pause" {
@@ -14912,7 +14912,7 @@ impl Instance {
         if what == "renew" {
             let until = int_at(l.copy(), "until") ?? t
             let from = if until > t and state != "ended" { until } else { t }
-            let next_until = (from + lives.renewal(l.copy(), minutes)).min(t + lives.FOR_MOST * 60000)
+            let next_until = (from + live_rules.renewal(l.copy(), minutes)).min(t + live_rules.FOR_MOST * 60000)
             let every = int_at(l.copy(), "every") ?? 0
             let nl = merge(l, Obj.new().s("state", String("live")).i("until", next_until).i("turns", 0).i("failures", 0).i("ended", 0).s("why", String()).done())
             let next = if every > 0 { (t + every * i.minute_ms).min(next_until) } else { next_until }
@@ -14939,7 +14939,7 @@ impl Instance {
             for r in try i.store.routines(user.copy()) {
                 let l = at(r.copy(), "live")
                 if l == Json.Null { continue }
-                if str_at(l.copy(), "state") == some(String("ended")) and t - (int_at(l.copy(), "ended") ?? t) > lives.ENDED_KEEP_MS {
+                if str_at(l.copy(), "state") == some(String("ended")) and t - (int_at(l.copy(), "ended") ?? t) > live_rules.ENDED_KEEP_MS {
                     _ = try i.store.delete_routine(user.copy(), str_at(r, "id") ?? String())
                     continue
                 }
@@ -15405,7 +15405,7 @@ impl Instance {
         // and it gets an id of its own, so a later view_1 is never taken for it.
         let live_given = at(args.copy(), "live")
         if live_given != Json.Null {
-            let (_, why) = lives.read(live_given.copy())
+            let (_, why) = live_rules.read(live_given.copy())
             if why.len() > 0 { return some(tool_error(why)) }
         }
         let first_id = if live_given != Json.Null { "live_{bytes.hex(random_bytes(3))}" } else { "view_{count + 1}" }
@@ -15429,7 +15429,7 @@ impl Instance {
     // `given` asks once it's in the reply, with what the agent's told of it.
     fn placed_live(i: mut Instance, g: Grant, run_id: String, view_id: String, placed: own Json, given: Json) -> Json ! Error {
         if given == Json.Null or bool_at(placed.copy(), "isError") == some(true) { return placed }
-        let (a, _) = lives.read(given)
+        let (a, _) = live_rules.read(given)
         var message = String()
         var conversation = String()
         if let r = i.runs.find(run_id.copy()) {
@@ -15506,7 +15506,7 @@ impl Instance {
         let live_given = at(args.copy(), "live")
         let stops = live_given == Json.Bool(false)
         if live_given != Json.Null and not stops {
-            let (_, why) = lives.read(live_given.copy())
+            let (_, why) = live_rules.read(live_given.copy())
             if why.len() > 0 { return some(tool_error(why)) }
         }
         let run = i.calling_run(g.copy())
@@ -15517,7 +15517,7 @@ impl Instance {
         if stops {
             let r = try i.live_of_view(at_g.user.copy(), at_g.agent.copy(), id.copy()) else return some(tool_error("{id} isn't a live view."))
             if str_at(at(r.copy(), "live"), "state") == some(String("ended")) { return some(tool_error("{id} isn't live any more.")) }
-            try i.live_end(at_g.user.copy(), r, String(lives.ENDED_AGENT))
+            try i.live_end(at_g.user.copy(), r, String(live_rules.ENDED_AGENT))
             if at(args.copy(), "source") == Json.Null and at(args.copy(), "data") == Json.Null and at(args.copy(), "state") == Json.Null { return some(tool_text("Stopped: {id} isn't live any more, and shows what it last did.")) }
         }
         var given = without(args.copy(), "live")
@@ -15554,7 +15554,7 @@ impl Instance {
     // it, after a space, or "" for no `live`.
     fn update_live(i: mut Instance, w: ViewWait, given: Json) -> String ! Error {
         let Json.Object(_) = given.copy() else return String()
-        let (a, _) = lives.read(given)
+        let (a, _) = live_rules.read(given)
         let view = try i.find_view(w.copy()) else return String()
         let (message, conversation, run) = try i.view_home(w.copy()) else return String()
         let (said, why) = try i.put_live(w.g.copy(), a, run, message, conversation, view)
