@@ -105,6 +105,7 @@ impl Theme {
 
 /// What a press in a view asks the app to do: one of the view's actions with its
 /// value, such as `reply` with the words to send.
+#[derive(Clone)]
 pub struct Act {
     pub action: String,
     pub value: Value,
@@ -124,6 +125,9 @@ pub struct Ui {
     hover: HashMap<String, usize>,
     menus: HashSet<String>,
     plots: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
+    /// A press that asks first (`confirm`): the node pressed and the words it asks,
+    /// drawn in place of its row until it's answered.
+    asking: Option<(String, String)>,
 }
 
 /// One view in the chat.
@@ -594,6 +598,12 @@ impl Draw {
     /// children are gathered before they're added, so a deep tree keeps little on the
     /// stack at each level of it.
     fn node(&self, n: &Node, ctx: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
+        // A press asking first, in a column: the question takes the node's place.
+        if ctx.column {
+            if let Some(words) = self.asking_for(n, cx) {
+                return self.asking_row(n, words).into_any_element();
+            }
+        }
         let l = self.look(n, ctx);
         match &n.kind {
             Kind::Box { .. } => self.boxed(n, l, window, cx),
@@ -693,6 +703,17 @@ impl Draw {
 
     #[inline(never)]
     fn boxed(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        // A press asking first, in this row: the row is the question, Cancel and the
+        // action, until it's answered (LOO-520, option C).
+        if !l.inner.column {
+            for k in &n.c {
+                if let Some(words) = self.asking_for(k, cx) {
+                    let row = self.asking_row(k, words).into_any_element();
+                    let d = self.lay_out(self.start(&l), vec![row], &l.base);
+                    return self.done(d, n, l);
+                }
+            }
+        }
         let kids = self.children(&n.c, &l.inner, window, cx);
         let d = self.start(&l);
         let d = self.lay_out(d, kids, &l.base);
@@ -1233,6 +1254,69 @@ impl Draw {
         self.ui.read(cx).values.get(id).cloned().unwrap_or(start)
     }
 
+    /// The words `n` asks, while a press of it is asking first.
+    fn asking_for(&self, n: &Node, cx: &App) -> Option<String> {
+        match &self.ui.read(cx).asking {
+            Some((id, words)) if *id == n.id => Some(words.clone()),
+            _ => None,
+        }
+    }
+
+    /// A press asking first, in place of the row it's in: its words, then Cancel and
+    /// the action, named as the node pressed is.
+    #[inline(never)]
+    fn asking_row(&self, n: &Node, words: String) -> Div {
+        let p = self.t.p;
+        let label = words_in(n);
+        let label = if label.trim().is_empty() {
+            "Yes".to_string()
+        } else {
+            label
+        };
+        let act = match &n.press {
+            Some(Press::Action { action, value, .. }) => Some(Act {
+                action: action.clone(),
+                value: value.clone(),
+            }),
+            _ => None,
+        };
+        let (no, yes) = (self.ui.clone(), self.ui.clone());
+        let on_act = self.on_act.clone();
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0 * self.scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.0 * self.scale))
+                    .text_color(p.ink_2)
+                    .child(words),
+            )
+            .child(
+                crate::app::card_button(p, format!("{}-{}-no", self.key, n.id), "Cancel", false)
+                    .on_click(move |_, _, cx| Self::stop_asking(&no, cx)),
+            )
+            .child(
+                crate::app::card_button(p, format!("{}-{}-yes", self.key, n.id), &label, true)
+                    .on_click(move |_, window, cx| {
+                        Self::stop_asking(&yes, cx);
+                        if let Some(a) = act.clone() {
+                            on_act(a, window, cx);
+                        }
+                    }),
+            )
+    }
+
+    fn stop_asking(ui: &Entity<Ui>, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            u.asking = None;
+            cx.notify();
+        });
+    }
+
     fn set_value(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
         let id = id.to_string();
         ui.update(cx, |u, cx| {
@@ -1697,7 +1781,18 @@ impl Draw {
         }
         if let Some(press) = n.press.clone() {
             let (on_act, ui, form) = (self.on_act.clone(), self.ui.clone(), ctx.form.clone());
+            let id = n.id.clone();
             s = s.cursor_pointer().on_click(move |_, window, cx| match &press {
+                Press::Action {
+                    confirm: Some(words),
+                    ..
+                } => {
+                    let asked = (id.clone(), words.clone());
+                    ui.update(cx, |u, cx| {
+                        u.asking = Some(asked);
+                        cx.notify();
+                    });
+                }
                 Press::Action { action, value, .. } => on_act(
                     Act {
                         action: action.clone(),
@@ -1759,4 +1854,18 @@ fn form_values(form: &Form, ui: &Entity<Ui>, cx: &App) -> Vec<(String, Value)> {
             (f.name.clone(), v)
         })
         .collect()
+}
+
+/// The words in a node and the nodes in it, as a button's label.
+fn words_in(n: &Node) -> String {
+    let mut out = String::new();
+    if let Kind::Text { runs } = &n.kind {
+        for r in runs {
+            out.push_str(&r.text);
+        }
+    }
+    for k in &n.c {
+        out.push_str(&words_in(k));
+    }
+    out.trim().to_string()
 }

@@ -1,5 +1,5 @@
 <view title="Voss, Saturday" width="fit">
-  <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-500 to-indigo-600 w-72">
+  <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-700 to-indigo-800 w-72">
     <row class="justify-between items-start">
       <col><text class="text-sm opacity-80">Voss · Saturday</text><text class="text-5xl font-semibold">-4°</text></col>
       <icon name="cloud-snow" size="44" />

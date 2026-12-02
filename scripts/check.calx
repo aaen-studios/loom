@@ -131,10 +131,12 @@ fn main() ! Error {
     // And the page guide, as html_render's description has it.
     let guide = try Command.new(calx()).arg(String("scripts/page_guide.calx")).arg(String("--check")).status()
     if not guide.success() { failed.push(String("page guide")) }
-    // Weft's guide, as show_view's description has it, and its gallery, each
+    // Weft's guide, as show_view's description has it, its web renderer, and its gallery, each
     // of which builds with no problems.
     let weft_guide = try Command.new(calx()).arg(String("scripts/weft_guide.calx")).arg(String("--check")).status()
     if not weft_guide.success() { failed.push(String("Weft guide")) }
+    let weft_web = try Command.new(calx()).arg(String("scripts/weft_web.calx")).arg(String("--check")).status()
+    if not weft_web.success() { failed.push(String("Weft's web renderer")) }
     let gallery = try Command.new(calx()).arg(String("tests/weft/build.calx")).arg(String("--all")).output()
     if not gallery.status.success() {
         show(gallery.copy())

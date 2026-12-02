@@ -7,9 +7,12 @@ module server.views
 // told why. What's here makes a view's block from show_view's or update_view's
 // arguments; the instance places it, as it places a card.
 import std.env.{variable}
-import std.json.{Json}
-import shared.obj.{Obj, at, int_at, str_at}
+import std.json.{Json, parse}
+import shared.obj.{Obj, at, int_at, merge, str_at, without}
 import shared.weft.tree.{build}
+import shared.weft.web
+import server.pages.{themed}
+import shared.protocol
 
 // The most bytes of Weft a view's source may be.
 const SOURCE_MOST: usize = 200000
@@ -66,9 +69,192 @@ pub fn changed(had: Json, args: Json) -> Made {
     return made(given.done(), id, (int_at(had, "rev") ?? 0) + 1)
 }
 
+// The most pictures by address a view has fetched for it.
+pub const PICTURES_MOST: usize = 24
+
+// The addresses of the pictures in `view` the instance hasn't fetched yet: each
+// `img` with a `url` and no `file` (docs/weft-ir.md), once each, at most
+// PICTURES_MOST.
+pub fn picture_urls(view: Json) -> List<String> {
+    var out = List<String>()
+    gather_urls(at(view, "tree"), mut out)
+    return out
+}
+
+fn gather_urls(j: Json, out: mut List<String>) {
+    match j {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
+                if let u = str_at(j.copy(), "url") {
+                    if not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
+                }
+            }
+            for (_, v) in m {
+                gather_urls(v.copy(), mut out)
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                gather_urls(v.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+// `view` with the pictures `kept` has (each address's `{file, iw, ih}`, as the
+// person's file) in place of their addresses, one rev on when any changed.
+pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
+    var swapped = false
+    let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
+    if not swapped { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
+    let rev = (int_at(view.copy(), "rev") ?? 0) + 1
+    return Made { view: merge(view.copy(), Obj.new().j("tree", tree).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }
+}
+
+fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
+    match j {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
+                if let u = str_at(j.copy(), "url") {
+                    if let k = kept.find(u) {
+                        swapped = true
+                        return merge(without(j.copy(), "url"), k.copy())
+                    }
+                }
+            }
+            var o = Obj.new()
+            for (key, v) in m {
+                o.m.insert(key.copy(), with_kept(v.copy(), kept, mut swapped))
+            }
+            return o.done()
+        },
+        Json.Array(list) => {
+            var out = List<Json>()
+            for v in list {
+                out.push(with_kept(v.copy(), kept, mut swapped))
+            }
+            return Json.Array(out)
+        },
+        _ => return j.copy(),
+    }
+}
+
+// `view` with its pictures for apps too old to draw it (`picture` and
+// `picture_dark`, each `{file, width, height, page_width}`), taken of it at
+// `rev`: none for a view that has changed since, whose own are coming.
+pub fn shot(view: Json, rev: i64, light: Json, dark: Json) -> Made {
+    if int_at(view.copy(), "rev") != some(rev) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
+    var o = Obj.new()
+    if light != Json.Null { o = o.j("picture", light.copy()) }
+    if dark != Json.Null { o = o.j("picture_dark", dark.copy()) }
+    return Made { view: merge(view.copy(), o.done()), problems: List<String>(), warnings: List<String>() }
+}
+
+// The newest Weft version the instance writes views in (docs/weft-spec.md).
+pub const VERSION: i64 = protocol.WEFT
+
+// A frame as an app that draws Weft up to `weft` gets it (protocol.md, "Views"):
+// as it is, for one that draws the views in it; for one too old, each view block
+// as the picture of it (a `file` block of its light picture), or, with none yet,
+// a line saying what it is; and none for a `view` frame, whose view such an app
+// sees once its reply is done.
+pub fn for_app(text: own String, weft: i64) -> String? {
+    if weft >= VERSION or not text.contains("\"view\"") { return some(text) }
+    let j = match parse(text.copy()) {
+        ok(j) => j,
+        err(_) => return some(text),
+    }
+    if str_at(j.copy(), "t") == some(String("view")) { return none }
+    return some("{as_older(j)}")
+}
+
+fn as_older(j: Json) -> Json {
+    match j {
+        Json.Object(m) => {
+            if str_at(j.copy(), "kind") == some(String("view")) {
+                let v = at(j.copy(), "view")
+                if v != Json.Null { return pictured_block(j.copy(), v) }
+            }
+            var o = Obj.new()
+            for (key, v) in m {
+                o.m.insert(key.copy(), as_older(v.copy()))
+            }
+            return o.done()
+        },
+        Json.Array(list) => {
+            var out = List<Json>()
+            for v in list {
+                out.push(as_older(v.copy()))
+            }
+            return Json.Array(out)
+        },
+        _ => return j.copy(),
+    }
+}
+
+// A view block as an older app gets it: its picture, as a picture an agent put
+// in its reply, where it was placed; or a line with its title.
+fn pictured_block(block: Json, view: Json) -> Json {
+    let title = str_at(view.copy(), "title") ?? String("View")
+    let p = at(view.copy(), "picture")
+    var o = Obj.new()
+    if let file = str_at(p.copy(), "file") {
+        o = o.s("kind", String("file")).s("file", file).s("name", "{title}.jpg").s("mime", String("image/jpeg"))
+        if let w = int_at(p.copy(), "width") { o = o.i("width", w) }
+        if let h = int_at(p, "height") { o = o.i("height", h) }
+    } else {
+        o = o.s("kind", String("text")).s("text", "{title}: a view this app is too old to show. Update loom to see it.")
+    }
+    for key in ["place", "fit", "name_in_reply"] {
+        let v = at(block.copy(), key)
+        if v != Json.Null { o = o.j(key, v) }
+    }
+    return o.done()
+}
+
 // What the agent is told of a view that couldn't be made.
 pub fn refused(problems: List<String>) -> String {
-    var out = String("The view wasn't shown. Fix these and call again:")
+    return problems_told("The view wasn't shown. Fix these and call again:", problems)
+}
+
+// What the agent is told of a view preview_view couldn't draw.
+pub fn unbuilt(problems: List<String>) -> String {
+    return problems_told("The view doesn't build. Fix these and preview it again:", problems)
+}
+
+// A page that draws `view` with Weft's web renderer (design/weft.js), with
+// loom's look, as the chat shows it: what the instance's browser takes a
+// picture of, and lints (preview_view). window.weft.lint(root) gives the
+// lint's findings once it's drawn.
+pub fn page(view: Json) -> String {
+    // The tree as a script's literal: JSON is one, but for a `</` that would end the script.
+    let tree = "{view}".replace("</", "<\\/")
+    let html = "<!doctype html><html><head><style>body \{ margin: 0; background: var(--bg); \} #weft \{ padding: 0; \}</style></head><body><div id=\"weft\"></div>\n<script>\n{web.SCRIPT}\n</script>\n<script>window.weft.render({tree}, document.getElementById(\"weft\"));</script></body></html>"
+    return themed(html, String("loom"))
+}
+
+// The lint's findings, as the browser gives them (preview_view), in words for
+// the agent: none found, or each, at most TOLD_MOST.
+pub fn findings(said: Json) -> String {
+    let list = match said {
+        Json.Array(l) => l.copy(),
+        _ => return String("\nIt couldn't be checked for how it looks."),
+    }
+    if list.len() == 0 { return String("\nNothing's wrong with how it looks.") }
+    var out = if list.len() == 1 { String("\nOne thing looks wrong:") } else { "\n{list.len()} things look wrong:" }
+    var n: usize = 0
+    for f in list {
+        if n == TOLD_MOST { break }
+        let kind = str_at(f.copy(), "kind") ?? String()
+        out.push_str("\n- {kind}: {str_at(f, "text") ?? String()}")
+        n += 1
+    }
+    return out
+}
+
+fn problems_told(lead: str, problems: List<String>) -> String {
+    var out = String(lead)
     var n: usize = 0
     for p in problems {
         if n == TOLD_MOST {
@@ -159,4 +345,33 @@ fn changes_a_view() {
     let c = changed(m.view, Obj.new().s("source", String("<view><text>Two</text></view>")).done())
     assert(c.problems.len() == 0 and str_at(c.view.copy(), "id") == some(String("view_1")) and int_at(c.view.copy(), "rev") == some(1))
     assert("{at(c.view, "tree")}".contains("Two"))
+}
+
+@test
+fn fetched_pictures_take_their_addresses_place() {
+    let m = made(Obj.new().s("source", String(#"<view><img src="https://example.org/a.jpg" alt="A" /><row><img src="https://example.org/b.png" alt="B" /><img src="https://example.org/a.jpg" alt="A again" /></row></view>"#)).done(), String("v"), 0)
+    assert(m.problems.len() == 0)
+    let urls = picture_urls(m.view.copy())
+    assert(urls.len() == 2 and urls[0] == "https://example.org/a.jpg" and urls[1] == "https://example.org/b.png")
+    var kept = Map<String, Json>()
+    kept.insert(String("https://example.org/a.jpg"), Obj.new().s("file", String("abc")).i("iw", 640).i("ih", 480).done())
+    let p = pictured(m.view.copy(), kept)
+    let text = "{at(p.view.copy(), "tree")}"
+    assert(int_at(p.view.copy(), "rev") == some(1) and text.contains("\"file\":\"abc\"") and not text.contains("a.jpg") and text.contains("b.png"))
+    assert(picture_urls(p.view.copy()).len() == 1)
+    // Nothing kept for it: the view as it was.
+    assert(int_at(pictured(m.view, Map<String, Json>()).view, "rev") == some(0))
+}
+
+@test
+fn an_older_app_gets_a_views_picture() {
+    let shown = #"{"t":"event","kind":"message.created","message":{"blocks":[{"kind":"text","text":"Here"},{"kind":"view","place":"end","view":{"id":"v","title":"Sales","rev":1,"picture":{"file":"abc","width":682,"height":200,"page_width":682}}}]}}"#
+    let older = for_app(String(shown), 0) ?? String()
+    assert(older.contains("\"kind\":\"file\"") and older.contains("\"file\":\"abc\"") and older.contains("Sales.jpg") and older.contains("\"place\":\"end\"") and not older.contains("\"kind\":\"view\""))
+    // One that draws it gets it as it is.
+    assert(for_app(String(shown), VERSION) == some(String(shown)))
+    // No picture yet: a line saying what it is. A view frame goes to no older app.
+    let bare = for_app(String(#"{"blocks":[{"kind":"view","view":{"id":"v","title":"Sales"}}]}"#), 0) ?? String()
+    assert(bare.contains("\"kind\":\"text\"") and bare.contains("Sales: a view"))
+    assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"v"}}"#), 0) == none)
 }

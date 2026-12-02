@@ -14,6 +14,8 @@ use serde_json::Value;
 
 /// The most nodes, deepness, ops in a drawing and points in a chart an app draws
 /// (docs/weft-ir.md, "Limits").
+/// The newest Weft version this renderer draws (docs/weft-spec.md), which `hello` says.
+pub const VERSION: i64 = 1;
 const MOST_NODES: usize = 5000;
 const MOST_DEPTH: usize = 64;
 const MOST_OPS: usize = 5000;

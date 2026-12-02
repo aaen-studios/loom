@@ -328,7 +328,7 @@ What a view can make happen outside itself is a short list, each declared on the
 
 - An action from a press is the person's: `open`, `copy` and `reply` work only from their click or key, never from a timer.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
-- A button's `confirm="Delete all three?"` asks first, in loom's own small popup, which the view can't draw over.
+- A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
 ## Live data
 

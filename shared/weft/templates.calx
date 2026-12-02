@@ -11,7 +11,7 @@ pub const SOURCE: str = #"
     </row>
     <row class="items-end justify-between gap-3">
       <text class="text-2xl font-semibold tabular-nums leading-tight">{value}</text>
-      <chart if="trend" type="sparkline" class="w-20 h-8 shrink-0" data={trend} colors="{tone == 'neutral' ? 'accent' : tone}" />
+      <chart if="trend" type="sparkline" class="flex-1 min-w-0 max-w-20 h-8" data={trend} colors="{tone == 'neutral' ? 'accent' : tone}" />
     </row>
     <text if="delta" class="text-sm font-medium {tone == 'neutral' ? 'text-ink-2' : 'text-' + tone}">{delta}</text>
     <text if="note" class="text-xs text-ink-3">{note}</text>

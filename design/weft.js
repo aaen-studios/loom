@@ -1,0 +1,1903 @@
+// Weft's web renderer: draws the tree the instance resolves for a view (docs/weft-ir.md)
+// into a page, as the desktop's GPUI renderer (desktop/src/weft/) draws it natively.
+//
+//   weft.render(view, root, opts)  draws `view` into `root`, replacing what's there.
+//     opts.onPress(press, value, nodeId)  a press: {action, value}, {handler} (value null),
+//       a form sent ({submit: true, action | handler}, its fields by name: lines of
+//       "Name: value" for a reply, an object otherwise), or a field's `on` ({handler}, its
+//       new value). Return false to leave it to the page: `confirm` is then asked with
+//       window.confirm, `open` opens and `copy` copies.
+//     opts.accent  the agent's colour, for @accent: "#rrggbb", "@mint" or "mint".
+//   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
+(() => {
+  "use strict";
+  const SVG = "http://www.w3.org/2000/svg";
+  const THREAD = {
+    light: { periwinkle: "#5763e0", mint: "#18a06a", apricot: "#e07a3d", pink: "#cf4f9d", sky: "#1f8fc7", gold: "#b8961a", lavender: "#7d5fd6", grey: "#6b7078", coral: "#d9534a", moss: "#6b8f23", teal: "#11998e", plum: "#9b4fb5" },
+    dark: { periwinkle: "#9ea8ff", mint: "#74d6a6", apricot: "#f2a77a", pink: "#e893c9", sky: "#7cc8f0", gold: "#e8d27a", lavender: "#b49cff", grey: "#9aa0a6", coral: "#f29286", moss: "#b3d47a", teal: "#6fd4c8", plum: "#d39ae8" },
+  };
+  const CHART = ["periwinkle", "mint", "apricot", "pink", "sky", "gold", "lavender", "coral"];
+  const EASE = { linear: "linear", in: "ease-in", out: "ease-out", "in-out": "ease-in-out", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" };
+  const ITEMS = { start: "flex-start", end: "flex-end", center: "center", stretch: "stretch", baseline: "baseline" };
+  const SPREAD = { start: "flex-start", end: "flex-end", center: "center", between: "space-between", around: "space-around", evenly: "space-evenly", stretch: "stretch" };
+  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]" };
+  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open"];
+  const CHEVRON = { down: "M6 9l6 6 6-6", right: "M9 18l6-6-6-6" };
+  let seq = 0;
+
+  // ---- The page's own CSS, added once.
+
+  function ensureCss() {
+    if (document.getElementById("weft-css")) return;
+    const vars = (t) => Object.entries(THREAD[t]).map(([k, v]) => `--weft-${k}:${v};`).join("");
+    const css = `
+:root{${vars("light")}}
+@media (prefers-color-scheme: dark){:root:not([data-loom-theme="light"]){${vars("dark")}}}
+:root[data-loom-theme="dark"]{${vars("dark")}}
+.weft-view{--weft-accent:var(--weft-periwinkle);position:relative;font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55;color:var(--ink);text-align:left;min-width:0;overflow-wrap:break-word}
+.weft-view,.weft-view *,.weft-view *::before,.weft-view *::after{box-sizing:border-box}
+.weft-view ::placeholder{color:var(--ink-3);opacity:1}
+.weft-b{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;cursor:pointer;text-align:inherit;line-height:inherit}
+.weft-view [tabindex]:focus-visible,.weft-b:focus-visible{outline:2px solid var(--weft-accent);outline-offset:2px}
+.weft-field{font:inherit;color:inherit;background:transparent;border:0;padding:0;margin:0;outline:none;width:100%;min-width:0;height:100%;border-radius:0}
+.weft-tab:hover:not([aria-selected="true"]){color:var(--ink-2)!important}
+.weft-seg:not([aria-checked="true"]):hover{color:var(--ink)!important}
+.weft-md>:first-child{margin-top:0}.weft-md>:last-child{margin-bottom:0}
+.weft-md p,.weft-md ul,.weft-md ol,.weft-md pre,.weft-md blockquote{margin:0 0 10px}
+.weft-md h1,.weft-md h2,.weft-md h3,.weft-md h4,.weft-md h5,.weft-md h6{font-weight:600;line-height:1.3;margin:14px 0 6px;color:inherit}
+.weft-md h1{font-size:19px}.weft-md h2{font-size:16px}.weft-md h3{font-size:14.5px}.weft-md h4,.weft-md h5,.weft-md h6{font-size:14px}
+.weft-md ul,.weft-md ol{padding-left:20px}.weft-md li+li{margin-top:2px}
+.weft-md code{font-family:var(--font-mono,monospace);font-size:.9em;background:var(--raised-2);border-radius:4px;padding:1px 4px}
+.weft-md pre{font-family:var(--font-mono,monospace);font-size:12.5px;background:var(--raised);border:0;border-radius:8px;padding:10px 12px;overflow:auto;white-space:pre}
+.weft-md pre code{background:none;padding:0;font-size:inherit}
+.weft-md a{color:var(--weft-accent);text-decoration:underline}
+.weft-md blockquote{border-left:2px solid var(--line-strong);padding-left:12px;color:var(--ink-2)}
+.weft-md hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+.weft-tip{position:absolute;z-index:50;pointer-events:none;background:var(--raised);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;line-height:18px;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,.08)}
+@keyframes weft-spin{to{transform:rotate(360deg)}}
+@keyframes weft-pulse{50%{opacity:.5}}
+@keyframes weft-bounce{0%,100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}
+@keyframes weft-ping{75%,100%{transform:scale(2);opacity:0}}
+@keyframes weft-shimmer{0%,100%{opacity:1}50%{opacity:.55}}
+`;
+    const s = document.createElement("style");
+    s.id = "weft-css";
+    s.textContent = css;
+    document.head.appendChild(s);
+  }
+
+  // ---- Colours and lengths.
+
+  function tokenVar(name) {
+    const m = /^chart-(\d+)$/.exec(name);
+    if (m) name = CHART[Math.min(8, Math.max(1, +m[1])) - 1];
+    if (name === "accent") return "var(--weft-accent)";
+    if (name in THREAD.light) return `var(--weft-${name})`;
+    return `var(--${name.replace(/[^a-z0-9-]/gi, "")})`;
+  }
+
+  function color(c) {
+    if (typeof c !== "string") return null;
+    if (c === "current" || c === "currentColor") return "currentColor";
+    if (c === "transparent") return "transparent";
+    if (c[0] === "@") {
+      const [name, a] = c.slice(1).split("/");
+      const v = tokenVar(name);
+      if (a === undefined) return v;
+      const p = Math.max(0, Math.min(1, parseFloat(a) || 0)) * 100;
+      return `color-mix(in srgb, ${v} ${+p.toFixed(2)}%, transparent)`;
+    }
+    if (/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c)) return c;
+    if (/^[a-z]+$/i.test(c) || /^(rgb|hsl)a?\([^;{}]*\)$/i.test(c)) return c;
+    return null;
+  }
+
+  function stopsCss(stops) {
+    return (Array.isArray(stops) ? stops : []).map((s) => `${color(s[1]) || "transparent"} ${+(s[0] * 100).toFixed(2)}%`).join(", ");
+  }
+
+  function paint(p) {
+    if (typeof p === "string") return color(p);
+    if (!p || typeof p !== "object") return null;
+    if (typeof p.linear === "number") return `linear-gradient(${p.linear}deg, ${stopsCss(p.stops)})`;
+    if (Array.isArray(p.radial)) return `radial-gradient(circle at ${p.radial[0] * 100}% ${p.radial[1] * 100}%, ${stopsCss(p.stops)})`;
+    return null;
+  }
+
+  function len(v) {
+    if (typeof v === "number" && isFinite(v)) return v + "px";
+    if (v === "fit") return "fit-content";
+    if (v === "full") return "100%";
+    if (v === "auto") return "auto";
+    if (typeof v === "string" && /^-?\d+(\.\d+)?%$/.test(v)) return v;
+    return null;
+  }
+
+  function px4(a) {
+    return Array.isArray(a) && a.length === 4 ? a.map((x) => (typeof x === "number" ? x : 0) + "px").join(" ") : null;
+  }
+
+  function track(t) {
+    if (typeof t === "number") return t + "px";
+    if (typeof t === "string") {
+      if (/^\d+(\.\d+)?fr$/.test(t)) return `minmax(0, ${t})`;
+      return { auto: "auto", min: "min-content", max: "max-content" }[t] || "auto";
+    }
+    if (t && Array.isArray(t.minmax)) return `minmax(${track1(t.minmax[0])}, ${track1(t.minmax[1])})`;
+    return "auto";
+  }
+  function track1(t) {
+    return typeof t === "string" && /fr$/.test(t) ? t : track(t);
+  }
+
+  function place(p) {
+    if (!Array.isArray(p)) return null;
+    const [start, span] = p;
+    if (span < 0) return `${start > 0 ? start : 1} / -1`;
+    const end = `span ${Math.max(1, span || 1)}`;
+    return `${start > 0 ? start : "auto"} / ${end}`;
+  }
+
+  function transform(t) {
+    if (!t || typeof t !== "object") return null;
+    const out = [];
+    if (t.tx || t.ty) out.push(`translate(${t.tx || 0}px, ${t.ty || 0}px)`);
+    if (t.rotate) out.push(`rotate(${t.rotate}deg)`);
+    if (Array.isArray(t.scale)) out.push(`scale(${t.scale[0]}, ${t.scale[1]})`);
+    else if (typeof t.scale === "number") out.push(`scale(${t.scale})`);
+    if (Array.isArray(t.skew)) out.push(`skew(${t.skew[0]}deg, ${t.skew[1]}deg)`);
+    return out.length ? out.join(" ") : "none";
+  }
+
+  // A style (docs/weft-ir.md, "Style") as CSS declarations, but for `display` and
+  // `clamp`, which each kind of node sets for itself.
+  function decls(s, cx) {
+    const d = [];
+    const put = (k, v) => {
+      if (v !== null && v !== undefined && v !== "") d.push([k, String(v)]);
+    };
+    if (!s || typeof s !== "object") return d;
+    if (s.dir) put("flex-direction", { row: "row", col: "column", "row-rev": "row-reverse", "col-rev": "column-reverse" }[s.dir]);
+    if (s.wrap !== undefined) put("flex-wrap", s.wrap ? "wrap" : "nowrap");
+    if (Array.isArray(s.gap)) {
+      put("row-gap", s.gap[0] + "px");
+      put("column-gap", s.gap[1] + "px");
+    }
+    if (s.align) put("align-items", ITEMS[s.align]);
+    if (s.justify) put("justify-content", SPREAD[s.justify]);
+    if (s.self) put("align-self", ITEMS[s.self]);
+    if (s.content) put("align-content", SPREAD[s.content]);
+    if (typeof s.grow === "number") put("flex-grow", s.grow);
+    if (typeof s.shrink === "number") put("flex-shrink", s.shrink);
+    if (s.basis !== undefined) put("flex-basis", len(s.basis));
+    if (Array.isArray(s.cols)) put("grid-template-columns", s.cols.map(track).join(" "));
+    if (Array.isArray(s.rows)) put("grid-template-rows", s.rows.map(track).join(" "));
+    if (s.flow) put("grid-auto-flow", { row: "row", col: "column", "row-dense": "row dense", "col-dense": "column dense" }[s.flow]);
+    if (s.col) put("grid-column", place(s.col));
+    if (s.row) put("grid-row", place(s.row));
+    if (s.pos) put("position", s.pos === "abs" ? "absolute" : "relative");
+    if (Array.isArray(s.inset)) ["top", "right", "bottom", "left"].forEach((k, i) => s.inset[i] !== null && put(k, len(s.inset[i])));
+    if (typeof s.z === "number") put("z-index", Math.round(s.z));
+    for (const [k, p] of [["w", "width"], ["h", "height"], ["minw", "min-width"], ["minh", "min-height"], ["maxw", "max-width"], ["maxh", "max-height"]]) {
+      if (s[k] !== undefined) put(p, len(s[k]));
+    }
+    if (typeof s.aspect === "number" && s.aspect > 0) put("aspect-ratio", s.aspect);
+    if (s.p) put("padding", px4(s.p));
+    if (Array.isArray(s.m) && s.m.length === 4) put("margin", s.m.map((x) => (typeof x === "number" ? x + "px" : "auto")).join(" "));
+    if (s.overflow === "hidden") put("overflow", "hidden");
+    else if (s.overflow === "scroll") put("overflow", "auto");
+    else if (s.overflow === "scroll-x") (put("overflow-x", "auto"), put("overflow-y", "hidden"));
+    else if (s.overflow === "scroll-y") (put("overflow-y", "auto"), put("overflow-x", "hidden"));
+    if (s.bg !== undefined) put("background", paint(s.bg));
+    if (s.fg !== undefined) put("color", color(s.fg));
+    if (Array.isArray(s.bw)) {
+      put("border-width", px4(s.bw));
+      put("border-style", s.bs || "solid");
+    } else if (s.bs) put("border-style", s.bs);
+    if (s.bc !== undefined) put("border-color", color(s.bc));
+    if (s.r) put("border-radius", px4(s.r));
+    if (s.ring && typeof s.ring === "object") {
+      put("outline", `${s.ring.w || 1}px solid ${color(s.ring.color) || "currentColor"}`);
+      put("outline-offset", (s.ring.offset || 0) + "px");
+    }
+    if (Array.isArray(s.shadow)) put("box-shadow", s.shadow.map((h) => `${h.x || 0}px ${h.y || 0}px ${h.blur || 0}px ${h.spread || 0}px ${color(h.color) || "transparent"}`).join(", ") || "none");
+    if (typeof s.opacity === "number") put("opacity", s.opacity);
+    const filters = [];
+    if (typeof s.blur === "number") filters.push(`blur(${s.blur}px)`);
+    if (s.filter && typeof s.filter === "object") {
+      if (typeof s.filter.grayscale === "number") filters.push(`grayscale(${s.filter.grayscale})`);
+      if (typeof s.filter.brightness === "number") filters.push(`brightness(${s.filter.brightness})`);
+      if (typeof s.filter.invert === "number") filters.push(`invert(${s.filter.invert})`);
+    }
+    if (filters.length) put("filter", filters.join(" "));
+    if (typeof s.bblur === "number") put("backdrop-filter", `blur(${s.bblur}px)`);
+    if (s.tf) {
+      put("transform", transform(s.tf));
+      if (Array.isArray(s.tf.origin)) put("transform-origin", `${s.tf.origin[0] * 100}% ${s.tf.origin[1] * 100}%`);
+    }
+    if (s.tr && typeof s.tr === "object") {
+      const props = { colors: "color, background-color, border-color, outline-color, fill, stroke, box-shadow", opacity: "opacity", transform: "transform", size: "width, height" };
+      const list = (Array.isArray(s.tr.props) ? s.tr.props : ["colors"]).map((p) => props[p]).filter(Boolean).join(", ");
+      put("transition-property", list || "all");
+      put("transition-duration", (s.tr.ms || 150) + "ms");
+      put("transition-timing-function", EASE[s.tr.ease] || "ease");
+      put("transition-delay", (s.tr.delay || 0) + "ms");
+    }
+    if (s.anim && typeof s.anim === "object" && s.anim.name) {
+      const own = cx && cx.view && cx.view.keyframes && Object.prototype.hasOwnProperty.call(cx.view.keyframes, s.anim.name);
+      const name = own ? `weft-${cx.uid}-${clean(s.anim.name)}` : `weft-${clean(s.anim.name)}`;
+      const iter = s.anim.iter === "inf" ? "infinite" : typeof s.anim.iter === "number" ? s.anim.iter : 1;
+      put("animation", `${name} ${s.anim.ms || 1000}ms ${EASE[s.anim.ease] || "ease"} ${s.anim.delay || 0}ms ${iter} ${s.anim.dir || "normal"}`);
+    }
+    if (typeof s.size === "number") put("font-size", s.size + "px");
+    if (typeof s.weight === "number") put("font-weight", s.weight);
+    if (s.font) put("font-family", s.font === "mono" ? "var(--font-mono, monospace)" : "var(--font, system-ui, sans-serif)");
+    if (s.italic !== undefined) put("font-style", s.italic ? "italic" : "normal");
+    if (typeof s.lhpx === "number") put("line-height", s.lhpx + "px");
+    else if (typeof s.lh === "number") put("line-height", s.lh);
+    if (typeof s.track === "number") put("letter-spacing", s.track + "em");
+    if (s.talign) put("text-align", s.talign);
+    if (s.case) put("text-transform", { upper: "uppercase", lower: "lowercase", cap: "capitalize" }[s.case]);
+    if (s.deco) put("text-decoration-line", { underline: "underline", strike: "line-through", none: "none" }[s.deco]);
+    if (s.num === "tabular") put("font-variant-numeric", "tabular-nums");
+    if (s.ws) put("white-space", s.ws);
+    if (s.wbreak === "words") put("overflow-wrap", "anywhere");
+    else if (s.wbreak === "all") put("word-break", "break-all");
+    if (s.select === false) put("user-select", "none");
+    if (s.display === "none") put("display", "none");
+    return d;
+  }
+
+  function clean(name) {
+    return String(name).replace(/[^a-z0-9_-]/gi, "_");
+  }
+
+  function apply(el, list) {
+    for (const [k, v] of list) el.style.setProperty(k, v);
+  }
+
+  // A node's style as it holds now (its own, with the variants for the theme and the
+  // view's width over it), and the variants that wait on the pointer or a state.
+  function resolve(n, cx) {
+    const base = Object.assign({}, n.s && typeof n.s === "object" ? n.s : {});
+    const states = [];
+    if (n.v && typeof n.v === "object") {
+      const rank = (parts) => Math.min(...parts.map((p) => (RANK.indexOf(p) + 1) || 99));
+      const keys = Object.keys(n.v)
+        .map((k) => ({ k, parts: k.split("+") }))
+        .sort((a, b) => a.parts.length - b.parts.length || rank(a.parts) - rank(b.parts));
+      for (const { k, parts } of keys) {
+        let holds = true;
+        const st = [];
+        for (const p of parts) {
+          if (p === "dark") holds = holds && cx.dark;
+          else if (p === "light") holds = holds && !cx.dark;
+          else if (p === "sm") holds = holds && cx.width >= 420;
+          else if (p === "md") holds = holds && cx.width >= 600;
+          else if (p === "lg") holds = holds && cx.width >= 800;
+          else if (p in STATES || p === "group-hover") st.push(p);
+          else holds = false;
+        }
+        if (!holds) continue;
+        if (!st.length) Object.assign(base, n.v[k]);
+        else states.push([st, n.v[k]]);
+      }
+    }
+    return { base, states };
+  }
+
+  function stateRules(n, states, cx) {
+    for (const [st, style] of states) {
+      const list = decls(style, cx);
+      if (style.display && style.display !== "none") list.push(["display", style.display === "block" ? "flex" : style.display]);
+      if (!list.length) continue;
+      const own = st.filter((p) => p !== "group-hover").map((p) => STATES[p]).join("");
+      const group = st.includes("group-hover") ? "[data-weft-group]:hover " : "";
+      const sel = `[data-weft-view="${cx.uid}"] ${group}[data-weft="${cssId(n.id)}"]${own}`;
+      cx.rules.push(`${sel}{${list.map(([k, v]) => `${k}:${v} !important`).join(";")}}`);
+    }
+  }
+
+  function cssId(id) {
+    return String(id).replace(/["\\]/g, "");
+  }
+
+  // ---- Building the tree.
+
+  function div(cls) {
+    const e = document.createElement("div");
+    if (cls) e.className = cls;
+    return e;
+  }
+
+  function svgEl(tag, attrs) {
+    const e = document.createElementNS(SVG, tag);
+    if (attrs) for (const k in attrs) if (attrs[k] !== null && attrs[k] !== undefined) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function node(n, cx) {
+    if (!n || typeof n !== "object") return div();
+    const { base, states } = resolve(n, cx);
+    const make = KINDS[n.t] || other;
+    const el = make(n, base, cx);
+    el.setAttribute("data-weft", String(n.id || ""));
+    el.setAttribute("data-weft-kind", KINDS[n.t] ? n.t : "other");
+    if (base.display === "none") el.style.display = "none";
+    if (base.group) el.setAttribute("data-weft-group", "");
+    if (typeof n.label === "string") el.setAttribute("aria-label", n.label);
+    if (n.heading >= 1 && n.heading <= 6 && !el.hasAttribute("role")) {
+      el.setAttribute("role", "heading");
+      el.setAttribute("aria-level", String(n.heading));
+    }
+    stateRules(n, states, cx);
+    if (n.press && typeof n.press === "object") pressable(el, n, cx);
+    if (typeof n.tip === "string" && n.tip) tipOn(el, n.tip, cx);
+    if (base.enter && typeof base.enter === "object" && !cx.state.entered.has(n.id)) {
+      cx.state.entered.add(n.id);
+      const e = base.enter;
+      const from = { opacity: typeof e.fade === "number" ? e.fade : 1, transform: `translate(${e.x || 0}px, ${e.y || 0}px) scale(${typeof e.scale === "number" ? e.scale : 1})` };
+      cx.after.push(() => el.animate && el.animate([from, { opacity: el.style.opacity || 1, transform: "none" }], { duration: e.ms || 200, easing: EASE[e.ease] || "ease-out" }));
+    }
+    return el;
+  }
+
+  function kids(n) {
+    return Array.isArray(n.c) ? n.c : [];
+  }
+
+  function box(n, s, cx) {
+    const el = div();
+    el.style.display = s.display === "grid" ? "grid" : "flex";
+    if (s.display !== "grid" && !s.dir) el.style.flexDirection = "column";
+    apply(el, decls(s, cx));
+    if (typeof n.role === "string" && /^(list|listitem|form|group)$/.test(n.role)) el.setAttribute("role", n.role);
+    let inner = cx;
+    if (n.form && typeof n.form === "object") {
+      const fields = [];
+      fieldsOf(n, fields);
+      inner = Object.assign({}, cx, { form: { press: n.form, fields } });
+    }
+    for (const k of kids(n)) el.appendChild(node(k, inner));
+    return el;
+  }
+
+  function fieldsOf(n, out) {
+    const list = kids(n).slice();
+    if (n.t === "table" && Array.isArray(n.rows)) for (const r of n.rows) for (const c of (r && r.cells) || []) list.push(...((c && c.c) || []));
+    for (const k of list) {
+      if (!k || typeof k !== "object") continue;
+      if ((k.t === "input" || k.t === "select" || k.t === "toggle") && typeof k.name === "string" && k.name) {
+        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.value === undefined || k.value === null ? "" : String(k.value) });
+      }
+      fieldsOf(k, out);
+    }
+  }
+
+  function runs(list, into) {
+    for (const r of Array.isArray(list) ? list : []) {
+      if (!r || typeof r.text !== "string") continue;
+      const href = typeof r.href === "string" && /^https?:\/\//i.test(r.href) ? r.href : null;
+      const plain = !href && !r.b && !r.i && !r.u && !r.strike && !r.code && !r.kbd && !r.mark && !r.sub && !r.sup && !r.fg && !r.bg && !r.size && !r.font;
+      let el = into;
+      if (!plain) {
+        el = document.createElement(href ? "a" : "span");
+        if (href) {
+          el.href = href;
+          el.target = "_blank";
+          el.rel = "noopener noreferrer";
+          el.style.color = "var(--weft-accent)";
+          el.style.textDecoration = "underline";
+        }
+        const st = el.style;
+        if (r.b) st.fontWeight = r.b === true ? "700" : String(r.b);
+        if (r.i) st.fontStyle = "italic";
+        const lines = [r.u && "underline", r.strike && "line-through"].filter(Boolean);
+        if (lines.length) st.textDecorationLine = lines.join(" ");
+        if (r.code || r.kbd) {
+          st.fontFamily = "var(--font-mono, monospace)";
+          st.fontSize = "0.9em";
+          st.padding = "1px 4px";
+          st.borderRadius = "4px";
+          st.background = "var(--raised-2)";
+          if (r.kbd) st.border = "1px solid var(--line-strong)";
+        }
+        if (r.mark) st.background = "color-mix(in srgb, var(--warn) 25%, transparent)";
+        if (r.sub || r.sup) {
+          st.verticalAlign = r.sub ? "sub" : "super";
+          st.fontSize = "0.75em";
+        }
+        if (r.fg) st.color = color(r.fg) || "";
+        if (r.bg) st.background = color(r.bg) || "";
+        if (typeof r.size === "number") st.fontSize = r.size + "px";
+        if (r.font === "mono") st.fontFamily = "var(--font-mono, monospace)";
+        into.appendChild(el);
+      }
+      r.text.split("\n").forEach((part, i) => {
+        if (i) el.appendChild(document.createElement("br"));
+        if (part) el.appendChild(document.createTextNode(part));
+      });
+    }
+  }
+
+  function text(n, s, cx) {
+    const el = div();
+    const display = s.display === "flex" || s.display === "grid" ? s.display : "block";
+    el.style.display = display;
+    apply(el, decls(s, cx));
+    let into = el;
+    if (display !== "block") {
+      into = document.createElement("span");
+      into.style.minWidth = "0";
+      el.appendChild(into);
+    }
+    runs(n.runs, into);
+    if (typeof s.clamp === "number" && s.clamp > 0) {
+      into.setAttribute("data-weft-clamp", "");
+      if (into !== el) into.style.display = "block";
+      if (s.clamp === 1) {
+        into.style.overflow = "hidden";
+        into.style.textOverflow = "ellipsis";
+        into.style.whiteSpace = "nowrap";
+      } else {
+        into.style.display = "-webkit-box";
+        into.style.webkitBoxOrient = "vertical";
+        into.style.webkitLineClamp = String(s.clamp);
+        into.style.overflow = "hidden";
+      }
+    }
+    return el;
+  }
+
+  function img(n, s, cx) {
+    const el = div();
+    el.style.display = "block";
+    el.style.overflow = "hidden";
+    const src = typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? "/files/" + n.file : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
+    const placeholder = () => {
+      el.replaceChildren();
+      el.style.display = "flex";
+      el.style.alignItems = "center";
+      el.style.justifyContent = "center";
+      el.style.background = "var(--raised-2)";
+      el.style.color = "var(--ink-2)";
+      el.style.fontSize = "12px";
+      if (!s.h && !(n.iw && n.ih)) el.style.height = "120px";
+      if (n.alt) el.textContent = n.alt;
+    };
+    if (s.w === undefined && s.h === undefined) {
+      if (n.iw > 0 && n.ih > 0) {
+        el.style.width = n.iw + "px";
+        el.style.maxWidth = "100%";
+        el.style.aspectRatio = `${n.iw} / ${n.ih}`;
+      } else {
+        el.style.width = "100%";
+        el.style.height = src ? "160px" : "120px";
+      }
+    }
+    apply(el, decls(s, cx));
+    if (!src) {
+      placeholder();
+      return el;
+    }
+    const i = document.createElement("img");
+    i.src = src;
+    i.alt = typeof n.alt === "string" ? n.alt : "";
+    i.style.cssText = `display:block;width:100%;height:100%;max-width:none;object-fit:${{ cover: "cover", contain: "contain", fill: "fill" }[n.fit] || "fill"}`;
+    i.addEventListener("error", placeholder, { once: true });
+    el.appendChild(i);
+    if (i.alt) el.setAttribute("role", "img");
+    return el;
+  }
+
+  function icon(n, s, cx) {
+    const el = div();
+    el.style.display = "block";
+    el.style.flex = "none";
+    const size = typeof n.size === "number" ? n.size + "px" : "1.15em";
+    el.style.width = size;
+    el.style.height = size;
+    apply(el, decls(s, cx));
+    const svg = drawing(n.ops, [0, 0, 24, 24], false, cx);
+    svg.setAttribute("aria-hidden", "true");
+    el.appendChild(svg);
+    return el;
+  }
+
+  function draw(n, s, cx) {
+    const el = div();
+    el.style.display = "block";
+    const vb = Array.isArray(n.vb) && n.vb.length === 4 ? n.vb : [0, 0, 100, 100];
+    if (s.w === undefined) el.style.width = "100%";
+    if (s.h === undefined && s.aspect === undefined) el.style.aspectRatio = `${Math.max(vb[2], 0.001)} / ${Math.max(vb[3], 0.001)}`;
+    apply(el, decls(s, cx));
+    if (s.r) el.style.overflow = "hidden";
+    el.appendChild(drawing(n.ops, vb, n.fit === "fill", cx));
+    return el;
+  }
+
+  // A drawing's ops as SVG, its `vb` scaled into the box.
+  function drawing(ops, vb, fill, cx) {
+    const svg = svgEl("svg", { viewBox: vb.join(" "), preserveAspectRatio: fill ? "none" : "xMidYMid meet", width: "100%", height: "100%" });
+    svg.style.display = "block";
+    svg.style.overflow = "visible";
+    const defs = svgEl("defs");
+    svg.appendChild(defs);
+    const stack = [svg];
+    const ink = (p) => {
+      if (typeof p === "string") return color(p) || "none";
+      if (!p || typeof p !== "object") return "none";
+      const id = `weft-${cx.uid}-g${++cx.ids}`;
+      let g;
+      if (Array.isArray(p.linear) && p.linear.length === 4) {
+        g = svgEl("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: p.linear[0], y1: p.linear[1], x2: p.linear[2], y2: p.linear[3] });
+      } else if (Array.isArray(p.radial) && p.radial.length === 3) {
+        g = svgEl("radialGradient", { id, gradientUnits: "userSpaceOnUse", cx: p.radial[0], cy: p.radial[1], r: p.radial[2] });
+      } else return "none";
+      for (const st of Array.isArray(p.stops) ? p.stops : []) {
+        const e = svgEl("stop", { offset: st[0] });
+        e.style.stopColor = color(st[1]) || "transparent";
+        g.appendChild(e);
+      }
+      defs.appendChild(g);
+      return `url(#${id})`;
+    };
+    for (const o of Array.isArray(ops) ? ops : []) {
+      if (!o || typeof o !== "object") continue;
+      const at = stack[stack.length - 1];
+      const alpha = typeof o.alpha === "number" ? o.alpha : null;
+      if (o.op === "path") {
+        const e = svgEl("path", { d: pathD(o.d) });
+        e.style.fill = o.fill !== undefined ? ink(o.fill) : "none";
+        e.style.stroke = o.stroke !== undefined ? ink(o.stroke) : "none";
+        if (o.stroke !== undefined) {
+          e.style.strokeWidth = String(typeof o.sw === "number" ? o.sw : 1);
+          if (o.cap) e.style.strokeLinecap = o.cap;
+          if (o.join) e.style.strokeLinejoin = o.join;
+          if (Array.isArray(o.dash) && o.dash.length) e.style.strokeDasharray = o.dash.join(" ");
+        }
+        if (o.even) e.style.fillRule = "evenodd";
+        if (alpha !== null) e.style.opacity = String(alpha);
+        at.appendChild(e);
+      } else if (o.op === "text") {
+        const e = svgEl("text", { x: o.x || 0, y: o.y || 0 });
+        e.textContent = String(o.text || "").replace(/\n/g, " ");
+        e.style.fontSize = (typeof o.size === "number" ? o.size : 12) + "px";
+        e.style.fontWeight = String(o.weight || 400);
+        e.style.fontFamily = o.font === "mono" ? "var(--font-mono, monospace)" : "inherit";
+        e.style.fill = o.fill !== undefined ? ink(o.fill) : "currentColor";
+        e.style.textAnchor = { middle: "middle", end: "end" }[o.anchor] || "start";
+        if (o.base === "middle") e.style.dominantBaseline = "central";
+        else if (o.base === "hanging") e.style.dominantBaseline = "hanging";
+        if (alpha !== null) e.style.opacity = String(alpha);
+        at.appendChild(e);
+      } else if (o.op === "image") {
+        if (typeof o.file !== "string") continue;
+        at.appendChild(svgEl("image", { href: "/files/" + o.file.replace(/[^0-9a-f]/gi, ""), x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0, preserveAspectRatio: "xMidYMid slice" }));
+      } else if (o.op === "push") {
+        const g = svgEl("g");
+        if (Array.isArray(o.m) && o.m.length === 6) g.setAttribute("transform", `matrix(${o.m.join(" ")})`);
+        if (alpha !== null) g.style.opacity = String(alpha);
+        if (Array.isArray(o.clip)) {
+          const id = `weft-${cx.uid}-c${++cx.ids}`;
+          const c = svgEl("clipPath", { id });
+          c.appendChild(svgEl("path", { d: pathD(o.clip) }));
+          defs.appendChild(c);
+          g.setAttribute("clip-path", `url(#${id})`);
+        }
+        at.appendChild(g);
+        stack.push(g);
+      } else if (o.op === "pop") {
+        if (stack.length > 1) stack.pop();
+      }
+    }
+    return svg;
+  }
+
+  function pathD(d) {
+    if (!Array.isArray(d)) return "";
+    const n = (x) => (typeof x === "number" && isFinite(x) ? +x.toFixed(3) : 0);
+    return d
+      .map((c) => {
+        if (!Array.isArray(c) || !/^[MLCQZ]$/.test(c[0])) return "";
+        return c[0] + c.slice(1).map(n).join(" ");
+      })
+      .join("");
+  }
+
+  function table(n, s, cx) {
+    const el = div();
+    const cols = Math.max(1, Math.floor(n.cols) || 1);
+    el.style.display = "grid";
+    el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    apply(el, decls(s, cx));
+    el.setAttribute("role", "table");
+    for (const r of Array.isArray(n.rows) ? n.rows : []) {
+      const row = div();
+      row.style.display = "contents";
+      row.setAttribute("role", "row");
+      for (const cell of (r && r.cells) || []) {
+        const c = div();
+        c.style.display = "flex";
+        c.style.flexDirection = "column";
+        c.style.minWidth = "0";
+        apply(c, decls(cell.s, cx));
+        if (cell.span > 1) c.style.gridColumn = `span ${Math.floor(cell.span)}`;
+        if (cell.rowspan > 1) c.style.gridRow = `span ${Math.floor(cell.rowspan)}`;
+        if (cell.align) c.style.textAlign = cell.align;
+        c.setAttribute("role", cell.head || r.head ? "columnheader" : "cell");
+        for (const k of Array.isArray(cell.c) ? cell.c : []) c.appendChild(node(k, cx));
+        row.appendChild(c);
+      }
+      el.appendChild(row);
+    }
+    return el;
+  }
+
+  // What a field's handler hears as it changes: text at most every 50 ms.
+  function onChange(n, cx) {
+    let timer = 0, last = 0;
+    return (value, now) => {
+      cx.state.values[n.id] = value;
+      if (typeof n.on !== "string" || !n.on) return;
+      const send = () => {
+        last = Date.now();
+        timer = 0;
+        emit(cx, { handler: n.on }, cx.state.values[n.id], n.id);
+      };
+      clearTimeout(timer);
+      if (now || Date.now() - last >= 50) send();
+      else timer = setTimeout(send, 50 - (Date.now() - last));
+    };
+  }
+
+  function input(n, s, cx) {
+    const el = div();
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    if ((!n.s || !Object.keys(n.s).length) && !/^(checkbox|range|color)$/.test(n.kind)) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+    apply(el, decls(s, cx));
+    const kind = typeof n.kind === "string" ? n.kind : "text";
+    const changed = onChange(n, cx);
+    const now = n.id in cx.state.values ? cx.state.values[n.id] : kind === "checkbox" ? n.value === true || n.value === "true" : n.value === undefined || n.value === null ? "" : String(n.value);
+    let f;
+    if (kind === "area") {
+      f = document.createElement("textarea");
+      f.rows = n.rows > 0 ? n.rows : 3;
+      f.style.resize = "vertical";
+      f.style.height = "auto";
+      f.style.paddingBlock = "8px";
+      el.style.alignItems = "stretch";
+    } else {
+      f = document.createElement("input");
+      f.type = { number: "number", range: "range", checkbox: "checkbox", color: "color", search: "search" }[kind] || "text";
+      for (const k of ["min", "max", "step"]) if (n[k] !== undefined && n[k] !== null) f.setAttribute(k, String(n[k]));
+    }
+    f.className = "weft-field";
+    if (n.name) f.name = n.name;
+    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : { date: "YYYY-MM-DD", time: "HH:MM" }[kind] || "";
+    if (hint && kind !== "checkbox" && kind !== "range" && kind !== "color") f.placeholder = hint;
+    if (typeof n.label === "string") f.setAttribute("aria-label", n.label);
+    if (kind === "checkbox") {
+      f.checked = now === true;
+      f.style.cssText = "width:16px;height:16px;margin:0;accent-color:var(--weft-accent)";
+      if (f.checked) el.setAttribute("data-checked", "");
+      f.addEventListener("change", () => {
+        el.toggleAttribute("data-checked", f.checked);
+        changed(f.checked, true);
+      });
+    } else {
+      f.value = String(now);
+      if (kind === "range") f.style.accentColor = "var(--weft-accent)";
+      if (kind === "color") f.style.cssText = "width:28px;height:24px;padding:0;border:0;background:none";
+      f.addEventListener("input", () => changed(f.value, kind === "range" || kind === "color"));
+    }
+    el.appendChild(f);
+    return el;
+  }
+
+  function select(n, s, cx) {
+    const el = div();
+    const options = (Array.isArray(n.options) ? n.options : []).filter((o) => o && typeof o === "object").map((o) => ({ value: String(o.value ?? ""), label: String(o.label ?? o.value ?? "") }));
+    const changed = onChange(n, cx);
+    let now = n.id in cx.state.values ? cx.state.values[n.id] : String(n.value ?? "");
+    if (n.style === "segmented" || options.length <= 1) {
+      // The app's own segments, as settings has them, on its track.
+      apply(el, [["display", "flex"], ["flex-direction", "row"], ["padding", "2px"], ["gap", "2px"], ["border-radius", "8px"], ["background", "var(--raised-2)"], ["width", "100%"]]);
+      apply(el, decls(s, cx));
+      el.setAttribute("role", "radiogroup");
+      if (n.label) el.setAttribute("aria-label", n.label);
+      const segs = options.map((o) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "weft-b weft-seg";
+        b.setAttribute("role", "radio");
+        b.textContent = o.label;
+        b.style.cssText = "flex:1 1 0;display:flex;align-items:center;justify-content:center;height:26px;padding:0 12px;border-radius:6px;font-size:12.5px;min-width:0;white-space:nowrap";
+        b.addEventListener("click", () => {
+          now = o.value;
+          paintSegs();
+          changed(now, true);
+        });
+        el.appendChild(b);
+        return b;
+      });
+      const paintSegs = () =>
+        segs.forEach((b, i) => {
+          const on = options[i].value === now;
+          b.setAttribute("aria-checked", String(on));
+          b.style.background = on ? (cx.dark ? "var(--line-strong)" : "var(--bg)") : "transparent";
+          b.style.color = on ? "var(--ink)" : "var(--ink-2)";
+          b.style.fontWeight = on ? "500" : "400";
+          b.style.boxShadow = on ? "0 1px 2px rgba(0,0,0,.06)" : "none";
+        });
+      paintSegs();
+      return el;
+    }
+    el.style.display = "flex";
+    el.style.flexDirection = "column";
+    apply(el, decls(s, cx));
+    const wrap = div();
+    wrap.style.cssText = "position:relative;display:flex;align-items:center";
+    const sel = document.createElement("select");
+    sel.className = "weft-field";
+    sel.style.cssText = "appearance:none;-webkit-appearance:none;height:34px;padding:0 32px 0 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);cursor:pointer;width:100%";
+    if (n.name) sel.name = n.name;
+    if (n.label) sel.setAttribute("aria-label", n.label);
+    for (const o of options) {
+      const op = document.createElement("option");
+      op.value = o.value;
+      op.textContent = o.label;
+      sel.appendChild(op);
+    }
+    sel.value = now;
+    sel.addEventListener("change", () => changed(sel.value, true));
+    const chev = chevron("down");
+    chev.style.cssText = "position:absolute;right:10px;width:14px;height:14px;pointer-events:none;color:var(--ink-3)";
+    wrap.append(sel, chev);
+    el.appendChild(wrap);
+    return el;
+  }
+
+  function chevron(which) {
+    const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+    const p = svgEl("path", { d: CHEVRON[which] });
+    p.style.cssText = "fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round";
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function toggle(n, s, cx) {
+    const el = div();
+    apply(el, [["display", "flex"], ["flex-direction", "row"], ["align-items", "center"], ["column-gap", "10px"]]);
+    apply(el, decls(s, cx));
+    const changed = onChange(n, cx);
+    let on = n.id in cx.state.values ? cx.state.values[n.id] === true : n.value === true;
+    // The app's own switch, as settings has it.
+    const sw = document.createElement("button");
+    sw.type = "button";
+    sw.className = "weft-b";
+    sw.setAttribute("role", "switch");
+    sw.style.cssText = "position:relative;flex:none;width:38px;height:22px;border-radius:6px;transition:background-color .15s";
+    const knob = div();
+    knob.style.cssText = "position:absolute;top:3px;width:16px;height:16px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.15);transition:left .15s,background-color .15s";
+    sw.appendChild(knob);
+    const show = () => {
+      sw.setAttribute("aria-checked", String(on));
+      sw.style.background = on ? "var(--button)" : "var(--line-strong)";
+      knob.style.left = on ? "19px" : "3px";
+      knob.style.background = on ? "var(--button-ink)" : "var(--bg)";
+      el.toggleAttribute("data-checked", on);
+    };
+    const flip = () => {
+      on = !on;
+      show();
+      changed(on, true);
+    };
+    sw.addEventListener("click", flip);
+    el.appendChild(sw);
+    if (Array.isArray(n.runs) && n.runs.length) {
+      const label = document.createElement("span");
+      label.style.cursor = "pointer";
+      runs(n.runs, label);
+      label.addEventListener("click", flip);
+      el.appendChild(label);
+      if (!n.label) sw.setAttribute("aria-label", label.textContent);
+    }
+    show();
+    return el;
+  }
+
+  function tabs(n, s, cx) {
+    const el = div();
+    el.style.display = "flex";
+    el.style.flexDirection = "column";
+    apply(el, decls(s, cx));
+    const titles = Array.isArray(n.titles) ? n.titles.map(String) : [];
+    const bar = div();
+    bar.setAttribute("role", "tablist");
+    bar.style.cssText = "display:flex;flex-direction:row;column-gap:16px;border-bottom:1px solid var(--line)";
+    const panels = kids(n).map((k) => {
+      const p = div();
+      p.setAttribute("role", "tabpanel");
+      p.appendChild(node(k, cx));
+      return p;
+    });
+    const picked = () => (n.id in cx.state.picked ? cx.state.picked[n.id] : Math.max(0, Math.floor(n.picked) || 0));
+    const buttons = titles.map((t, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "weft-b weft-tab";
+      b.setAttribute("role", "tab");
+      b.textContent = t;
+      b.style.cssText = "padding:0 0 6px;margin-bottom:-1px;font-size:13px;border-bottom:2px solid transparent;transition:color .15s";
+      b.addEventListener("click", () => {
+        cx.state.picked[n.id] = i;
+        show();
+      });
+      bar.appendChild(b);
+      return b;
+    });
+    const show = () => {
+      const now = picked();
+      buttons.forEach((b, i) => {
+        const on = i === now;
+        b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
+        b.style.color = on ? "var(--ink)" : "var(--ink-3)";
+        b.style.fontWeight = on ? "500" : "400";
+        b.style.borderBottomColor = on ? "var(--ink)" : "transparent";
+      });
+      panels.forEach((p, i) => (p.style.display = i === now ? "contents" : "none"));
+    };
+    el.appendChild(bar);
+    panels.forEach((p) => el.appendChild(p));
+    show();
+    return el;
+  }
+
+  function details(n, s, cx) {
+    const el = div();
+    apply(el, [["display", "flex"], ["flex-direction", "column"], ["row-gap", "8px"]]);
+    apply(el, decls(s, cx));
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "weft-b";
+    head.style.cssText = "display:flex;align-items:center;column-gap:6px;font-weight:500;align-self:flex-start";
+    const mark = div();
+    mark.style.cssText = "width:12px;height:12px;flex:none;color:var(--ink-3)";
+    const label = document.createElement("span");
+    runs(n.summary, label);
+    head.append(mark, label);
+    const body = div();
+    for (const k of kids(n)) body.appendChild(node(k, cx));
+    const show = () => {
+      const open = n.id in cx.state.open ? cx.state.open[n.id] : n.open === true;
+      head.setAttribute("aria-expanded", String(open));
+      el.toggleAttribute("data-open", open);
+      mark.replaceChildren(chevron(open ? "down" : "right"));
+      body.style.display = open ? "contents" : "none";
+    };
+    head.addEventListener("click", () => {
+      cx.state.open[n.id] = !(n.id in cx.state.open ? cx.state.open[n.id] : n.open === true);
+      show();
+    });
+    el.append(head, body);
+    show();
+    return el;
+  }
+
+  function progress(n, s, cx) {
+    const el = div();
+    el.style.display = "block";
+    apply(el, [["height", "6px"], ["width", "100%"], ["border-radius", "9999px"], ["background", "var(--raised-2)"]]);
+    apply(el, decls(s, cx));
+    el.style.overflow = "hidden";
+    const v = Math.max(0, Math.min(1, +n.value || 0));
+    el.setAttribute("role", "progressbar");
+    el.setAttribute("aria-valuenow", String(Math.round(v * 100)));
+    el.setAttribute("aria-valuemin", "0");
+    el.setAttribute("aria-valuemax", "100");
+    const bar = div();
+    bar.style.cssText = `height:100%;width:${v * 100}%;border-radius:9999px;background:${color(n.color) || "var(--weft-accent)"}`;
+    el.appendChild(bar);
+    return el;
+  }
+
+  function ring(n, s, cx) {
+    const el = div();
+    const size = typeof n.size === "number" ? n.size : 64;
+    const w = typeof n.width === "number" ? n.width : 6;
+    apply(el, decls(s, cx));
+    apply(el, [["position", "relative"], ["flex", "none"], ["width", size + "px"], ["height", size + "px"], ["display", "block"]]);
+    const v = Math.max(0, Math.min(1, +n.value || 0));
+    const r = (size - w) / 2;
+    const svg = svgEl("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}`, "aria-hidden": "true" });
+    svg.style.cssText = "position:absolute;inset:0;display:block";
+    const back = svgEl("circle", { cx: size / 2, cy: size / 2, r });
+    back.style.cssText = `fill:none;stroke:var(--raised-2);stroke-width:${w}`;
+    svg.appendChild(back);
+    if (v > 0) {
+      const arc = svgEl("circle", { cx: size / 2, cy: size / 2, r, pathLength: 100, transform: `rotate(-90 ${size / 2} ${size / 2})` });
+      arc.style.cssText = `fill:none;stroke:${color(n.color) || "var(--weft-accent)"};stroke-width:${w};stroke-dasharray:${v * 100} 100`;
+      svg.appendChild(arc);
+    }
+    const mid = div();
+    mid.style.cssText = "position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center";
+    for (const k of kids(n)) mid.appendChild(node(k, cx));
+    el.append(svg, mid);
+    el.setAttribute("role", "progressbar");
+    el.setAttribute("aria-valuenow", String(Math.round(v * 100)));
+    return el;
+  }
+
+  function code(n, s, cx) {
+    const el = div();
+    apply(el, [["display", "block"], ["background", "var(--raised)"], ["padding", "12px"], ["border-radius", "8px"], ["overflow-x", "auto"]]);
+    apply(el, decls(s, cx));
+    el.style.fontFamily = "var(--font-mono, monospace)";
+    el.style.fontSize = "12.5px";
+    el.style.whiteSpace = "pre";
+    el.textContent = typeof n.text === "string" ? n.text : "";
+    if (typeof n.lang === "string") el.setAttribute("data-lang", n.lang);
+    return el;
+  }
+
+  function md(n, s, cx) {
+    const el = div("weft-md");
+    el.style.display = "block";
+    apply(el, decls(s, cx));
+    el.innerHTML = markdown(typeof n.text === "string" ? n.text : "");
+    for (const a of el.querySelectorAll("a")) {
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+    return el;
+  }
+
+  function web(n, s, cx) {
+    const el = div();
+    apply(el, [["display", "block"], ["width", "100%"], ["height", "320px"], ["border-radius", "10px"], ["overflow", "hidden"]]);
+    apply(el, decls(s, cx));
+    if (typeof n.html === "string") {
+      const f = document.createElement("iframe");
+      f.setAttribute("sandbox", "allow-scripts");
+      f.srcdoc = n.html;
+      f.title = typeof n.label === "string" ? n.label : "Page";
+      f.style.cssText = "display:block;width:100%;height:100%;border:0;background:transparent";
+      el.appendChild(f);
+    } else {
+      apply(el, [["display", "flex"], ["align-items", "center"], ["justify-content", "center"], ["background", "var(--raised-2)"], ["color", "var(--ink-2)"], ["font-size", "12px"]]);
+      el.textContent = "Page";
+    }
+    return el;
+  }
+
+  function other(n, s, cx) {
+    const el = div();
+    el.style.display = "flex";
+    el.style.flexDirection = "column";
+    apply(el, decls(s, cx));
+    return el;
+  }
+
+  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web };
+
+  // ---- Markdown, the small part of it a view's `md` needs.
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  function inline(s) {
+    const codes = [];
+    s = s.replace(/`([^`]+)`/g, (_, c) => (codes.push(c), `\u0000${codes.length - 1}\u0000`));
+    s = esc(s);
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>');
+    s = s.replace(/\*\*(?=\S)(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(?=\S)(.+?)__/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*\w])\*(?=\S)(.+?)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_(?=\S)(.+?)_(?!\w)/g, "$1<em>$2</em>");
+    s = s.replace(/~~(?=\S)(.+?)~~/g, "<del>$1</del>");
+    return s.replace(/\u0000(\d+)\u0000/g, (_, k) => `<code>${esc(codes[+k])}</code>`);
+  }
+
+  function markdown(text) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const item = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
+    const starts = /^(#{1,6}\s|\s*```|\s*>|\s*([-*+]|\d+[.)])\s)/;
+    let html = "", i = 0;
+    while (i < lines.length) {
+      const l = lines[i];
+      let m;
+      if (/^\s*```/.test(l)) {
+        const buf = [];
+        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) buf.push(lines[i]);
+        i++;
+        html += `<pre><code>${esc(buf.join("\n"))}</code></pre>`;
+      } else if (!l.trim()) i++;
+      else if ((m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l))) {
+        html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`;
+        i++;
+      } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) {
+        html += "<hr>";
+        i++;
+      } else if (/^\s*>/.test(l)) {
+        const buf = [];
+        for (; i < lines.length && /^\s*>/.test(lines[i]); i++) buf.push(lines[i].replace(/^\s*>\s?/, ""));
+        html += `<blockquote>${inline(buf.join(" "))}</blockquote>`;
+      } else if ((m = item.exec(l))) {
+        const ordered = /\d/.test(m[1]);
+        const items = [];
+        while (i < lines.length && (m = item.exec(lines[i])) && /\d/.test(m[1]) === ordered) {
+          let t = m[2];
+          for (i++; i < lines.length && lines[i].trim() && !item.test(lines[i]) && /^\s/.test(lines[i]); i++) t += " " + lines[i].trim();
+          items.push(`<li>${inline(t)}</li>`);
+        }
+        html += ordered ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`;
+      } else {
+        const buf = [];
+        for (; i < lines.length && lines[i].trim() && !(buf.length && starts.test(lines[i])); i++) buf.push(lines[i].trim());
+        html += `<p>${inline(buf.join(" "))}</p>`;
+      }
+    }
+    return html;
+  }
+
+  // ---- Charts (docs/weft-ir.md, "Charts"), drawn once their box is laid out.
+
+  function chart(n, s, cx) {
+    const el = div();
+    if (s.h === undefined) el.style.height = "200px";
+    if (s.w === undefined) el.style.width = "100%";
+    apply(el, decls(s, cx));
+    el.style.display = "flex";
+    const round = n.kind === "pie" || n.kind === "donut";
+    const surface = div();
+    surface.style.cssText = "position:relative;flex:1 1 0;min-width:0;min-height:40px;height:100%";
+    const items = Array.isArray(n.legend_items) ? n.legend_items : [];
+    // A pie is as wide as it is tall, its legend beside it.
+    if (round && items.length && n.legend === "right") surface.style.flex = `0 1 ${typeof s.h === "number" ? s.h : 200}px`;
+    const legend = (vertical) => {
+      const l = div();
+      l.style.cssText = `display:flex;flex-direction:${vertical ? "column" : "row"};${vertical ? "justify-content:center" : "flex-wrap:wrap"};gap:${vertical ? 6 : 14}px;font-size:12px;line-height:1.5;color:var(--ink-2)`;
+      for (const it of items) {
+        const row = div();
+        row.style.cssText = "display:flex;align-items:center;column-gap:6px";
+        const sw = div();
+        sw.style.cssText = `width:8px;height:8px;border-radius:2px;flex:none;background:${color(it && it.color) || "var(--ink)"}`;
+        const name = document.createElement("span");
+        name.textContent = String((it && it.name) || "");
+        row.append(sw, name);
+        l.appendChild(row);
+      }
+      return l;
+    };
+    const where = items.length ? n.legend : "none";
+    if (where === "right") {
+      el.style.flexDirection = "row";
+      el.style.columnGap = "16px";
+      el.append(surface, legend(true));
+    } else if (where === "bottom" || where === "top") {
+      el.style.flexDirection = "column";
+      el.style.rowGap = "8px";
+      if (where === "top") el.append(legend(false), surface);
+      else el.append(surface, legend(false));
+    } else {
+      el.style.flexDirection = "column";
+      el.appendChild(surface);
+    }
+    el.setAttribute("role", "img");
+    if (!n.label) el.setAttribute("aria-label", (n.kind || "chart") + (items.length ? ": " + items.map((i) => i.name).join(", ") : ""));
+    let size = "";
+    const redraw = () => {
+      size = surface.clientWidth + "x" + surface.clientHeight;
+      plot(n, surface, cx);
+    };
+    surface.addEventListener("mousemove", (e) => {
+      const k = hit(n, surface, e);
+      if (k !== cx.state.hover[n.id]) {
+        if (k === null) delete cx.state.hover[n.id];
+        else cx.state.hover[n.id] = k;
+        redraw();
+      }
+    });
+    surface.addEventListener("mouseleave", () => {
+      if (n.id in cx.state.hover) {
+        delete cx.state.hover[n.id];
+        redraw();
+      }
+    });
+    cx.after.push(() => {
+      redraw();
+      if (typeof ResizeObserver === "function") {
+        new ResizeObserver(() => {
+          if (surface.clientWidth + "x" + surface.clientHeight !== size) redraw();
+        }).observe(surface);
+      }
+    });
+    return el;
+  }
+
+  let measurer = null;
+  function textWidth(t, size, family, weight) {
+    measurer = measurer || document.createElement("canvas").getContext("2d");
+    measurer.font = `${weight || 400} ${size}px ${family}`;
+    return measurer.measureText(t).width;
+  }
+
+  function axes(ch) {
+    const ticks = (a) => (a && Array.isArray(a.ticks) ? a.ticks.filter((t) => t && typeof t.at === "number").map((t) => [t.at, String(t.label ?? "")]) : []);
+    return { x: ticks(ch.x), y: ticks(ch.y), xl: !!ch.x && ch.x.labels !== false, yl: !!ch.y && ch.y.labels !== false };
+  }
+
+  // Where the plot goes in a W x H surface, with room for its ticks' words.
+  function plotBox(ch, W, H, family) {
+    if (ch.kind === "pie" || ch.kind === "donut") return { x: 0, y: 0, w: W, h: H };
+    if (ch.kind === "sparkline") return { x: 2, y: 2, w: Math.max(1, W - 4), h: Math.max(1, H - 4) };
+    const a = axes(ch);
+    const left = a.yl && a.y.length ? Math.max(0, ...a.y.map((t) => textWidth(t[1], 11, family))) + 8 : 4;
+    const bottom = a.xl && a.x.length ? 20 : 4;
+    return { x: left, y: 6, w: Math.max(1, W - left - 6), h: Math.max(1, H - 6 - bottom) };
+  }
+
+  function hit(ch, surface, e) {
+    const tips = Array.isArray(ch.tips) ? ch.tips : [];
+    if (!tips.length) return null;
+    const r = surface.getBoundingClientRect();
+    const P = plotBox(ch, r.width, r.height, getComputedStyle(surface).fontFamily);
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (ch.kind === "pie" || ch.kind === "donut") {
+      const rad = Math.max(1, Math.min(P.w, P.h) / 2 - 2);
+      const fx = (x - (P.x + P.w / 2)) / rad, fy = (y - (P.y + P.h / 2)) / rad;
+      const d = Math.hypot(fx, fy);
+      if (d > 1 || d < (ch.hole || 0)) return null;
+      const turn = (((Math.atan2(fx, -fy) / (2 * Math.PI)) % 1) + 1) % 1;
+      const sl = (ch.series && ch.series[0] && ch.series[0].slices) || [];
+      const k = sl.findIndex((s) => turn >= s[0] && turn < s[1]);
+      return k < 0 ? null : k;
+    }
+    const fx = (x - P.x) / P.w, fy = 1 - (y - P.y) / P.h;
+    if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+    let best = null, d = Infinity;
+    tips.forEach((t, i) => {
+      if (t && typeof t.at === "number" && Math.abs(t.at - fx) < d) (d = Math.abs(t.at - fx)), (best = i);
+    });
+    return best;
+  }
+
+  // A line through points, curved through them when smooth (Catmull-Rom).
+  function through(pts, smooth) {
+    if (!pts.length) return "";
+    const f = (v) => +v.toFixed(2);
+    let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+    if (!smooth || pts.length < 3) {
+      for (const p of pts.slice(1)) d += `L${f(p[0])} ${f(p[1])}`;
+      return d;
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+      d += `C${f(p1[0] + (p2[0] - p0[0]) / 6)} ${f(p1[1] + (p2[1] - p0[1]) / 6)} ${f(p2[0] - (p3[0] - p1[0]) / 6)} ${f(p2[1] - (p3[1] - p1[1]) / 6)} ${f(p2[0])} ${f(p2[1])}`;
+    }
+    return d;
+  }
+
+  function plot(ch, surface, cx) {
+    const W = surface.clientWidth, H = surface.clientHeight;
+    surface.replaceChildren();
+    if (!W || !H) return;
+    const family = getComputedStyle(surface).fontFamily;
+    const svg = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+    svg.style.cssText = "display:block;overflow:visible";
+    surface.appendChild(svg);
+    const P = plotBox(ch, W, H, family);
+    const fx = (f) => P.x + f * P.w, fy = (f) => P.y + P.h - f * P.h;
+    const series = (Array.isArray(ch.series) ? ch.series : []).slice(0, 12);
+    const scol = (i) => color(series[i] && series[i].color) || tokenVar(`chart-${(i % 8) + 1}`);
+    const hover = ch.id in cx.state.hover ? cx.state.hover[ch.id] : null;
+    const round = ch.kind === "pie" || ch.kind === "donut";
+    const add = (tag, attrs, style) => {
+      const e = svgEl(tag, attrs);
+      if (style) e.style.cssText = style;
+      svg.appendChild(e);
+      return e;
+    };
+    const words = (t, x, y, anchor, fill, weight) => {
+      const e = add("text", { x, y, "text-anchor": anchor, "dominant-baseline": "central" }, `font-size:11px;font-weight:${weight || 400};fill:${fill}`);
+      e.textContent = t;
+    };
+    const a = axes(ch);
+    if (!round && ch.kind !== "sparkline") {
+      if (ch.grid === "y" || ch.grid === "both") for (const [at] of a.y) add("rect", { x: P.x, y: fy(at), width: P.w, height: 1 }, "fill:var(--line);fill-opacity:.8");
+      if (ch.grid === "x" || ch.grid === "both") for (const [at] of a.x) add("rect", { x: fx(at), y: P.y, width: 1, height: P.h }, "fill:var(--line);fill-opacity:.8");
+      if (a.yl) for (const [at, label] of a.y) words(label, P.x - 8, fy(at), "end", "var(--ink-3)");
+      if (a.xl) {
+        a.x.forEach(([at, label], i) => {
+          const last = a.x.length - 1;
+          const anchor = a.x.length > 1 && i === 0 && at < 0.02 ? "start" : a.x.length > 1 && i === last && at > 0.98 ? "end" : "middle";
+          words(label, fx(at), P.y + P.h + 12, anchor, "var(--ink-3)");
+        });
+      }
+    }
+    series.forEach((s, i) => {
+      if (!s || typeof s !== "object") return;
+      const c = scol(i);
+      const rows = (k) => (Array.isArray(s[k]) ? s[k].slice(0, 2000).filter(Array.isArray) : []);
+      if (s.mark === "line" || s.mark === "area") {
+        const raw = rows("points");
+        const pts = raw.map((q) => [fx(+q[0] || 0), fy(+q[1] || 0)]);
+        if (pts.length < 2) return;
+        const smooth = s.curve === "smooth";
+        if (s.mark === "area") {
+          let d = through(pts, smooth);
+          if (raw.some((q) => q[2])) for (const q of raw.slice().reverse()) d += `L${fx(+q[0] || 0).toFixed(2)} ${fy(+q[2] || 0).toFixed(2)}`;
+          else d += `L${pts[pts.length - 1][0]} ${fy(0)}L${pts[0][0]} ${fy(0)}`;
+          add("path", { d: d + "Z" }, `fill:${c};fill-opacity:.18;stroke:none`);
+        }
+        add("path", { d: through(pts, smooth) }, `fill:none;stroke:${c};stroke-width:${ch.kind === "sparkline" ? 1.5 : 2};stroke-linejoin:round;stroke-linecap:round`);
+      } else if (s.mark === "bar") {
+        for (const q of rows("bars")) {
+          const l = fx(+q[0] || 0), r = fx(+q[1] || 0), top = fy(+q[3] || 0), bot = fy(+q[2] || 0);
+          const w = Math.max(1, r - l), h = Math.max(0, bot - top);
+          const rr = Math.max(0, Math.min((r - l) / 4, 3, h));
+          add("path", { d: `M${l} ${bot}L${l} ${top + rr}Q${l} ${top} ${l + rr} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot}Z` }, `fill:${c}`);
+        }
+      } else if (s.mark === "dot") {
+        for (const q of rows("points")) add("circle", { cx: fx(+q[0] || 0), cy: fy(+q[1] || 0), r: q[2] > 0 ? q[2] : 3.5 }, `fill:${c};fill-opacity:.85`);
+      } else if (s.mark === "slices") {
+        const cxp = P.x + P.w / 2, cyp = P.y + P.h / 2;
+        const r = Math.max(1, Math.min(P.w, P.h) / 2 - 2);
+        const hole = Math.max(0, Math.min(0.95, +ch.hole || 0));
+        const colors = Array.isArray(s.colors) ? s.colors : [];
+        const pt = (rad, f) => [cxp + rad * Math.sin(f * 2 * Math.PI), cyp - rad * Math.cos(f * 2 * Math.PI)];
+        rows("slices").forEach((sl, k) => {
+          const from = +sl[0] || 0, to = Math.min(+sl[1] || 0, from + 0.99999);
+          if (to <= from) return;
+          const ro = r + (hover === k ? 3 : 0);
+          const big = to - from > 0.5 ? 1 : 0;
+          const [ax, ay] = pt(ro, from), [bx, by] = pt(ro, to);
+          let d = `M${ax} ${ay}A${ro} ${ro} 0 ${big} 1 ${bx} ${by}`;
+          if (hole > 0) {
+            const [cx2, cy2] = pt(r * hole, to), [dx, dy] = pt(r * hole, from);
+            d += `L${cx2} ${cy2}A${r * hole} ${r * hole} 0 ${big} 0 ${dx} ${dy}Z`;
+          } else d += `L${cxp} ${cyp}Z`;
+          add("path", { d }, `fill:${color(colors[k]) || scol(k)}`);
+        });
+        rows("slices").forEach((sl) => {
+          const [ax, ay] = pt(r * hole, +sl[0] || 0), [bx, by] = pt(r + 3, +sl[0] || 0);
+          add("path", { d: `M${ax} ${ay}L${bx} ${by}` }, "stroke:var(--bg);stroke-width:1.5;fill:none");
+        });
+      } else if (s.mark === "cells") {
+        const colors = Array.isArray(s.colors) ? s.colors : [];
+        const from = color(colors[0]) || "var(--raised-2)", to = color(colors[1]) || c;
+        for (const q of rows("cells")) {
+          const l = fx(+q[0] || 0), r = fx(+q[1] || 0), top = fy(+q[3] || 0), bot = fy(+q[2] || 0);
+          const t = Math.max(0, Math.min(1, +q[4] || 0));
+          add("rect", { x: l + 1, y: top + 1, width: Math.max(1, r - l - 2), height: Math.max(1, bot - top - 2), rx: 3 }, `fill:color-mix(in srgb, ${to} ${+(t * 100).toFixed(1)}%, ${from})`);
+        }
+      }
+    });
+    if (ch.goal && typeof ch.goal.at === "number") {
+      const y = fy(ch.goal.at);
+      add("path", { d: `M${P.x} ${y}L${P.x + P.w} ${y}` }, "stroke:var(--ink-3);stroke-width:1;stroke-dasharray:4 3;fill:none");
+      if (ch.goal.label) words(String(ch.goal.label), P.x + P.w - 2, y - 8, "end", "var(--ink-2)", 500);
+    }
+    // What's under the pointer.
+    const tip = hover !== null && Array.isArray(ch.tips) ? ch.tips[hover] : null;
+    if (!tip) return;
+    let anchor = P.x + P.w / 2;
+    if (!round && typeof tip.at === "number") {
+      anchor = fx(tip.at);
+      add("rect", { x: anchor, y: P.y, width: 1, height: P.h }, "fill:var(--ink-3);fill-opacity:.6");
+      series.forEach((s, i) => {
+        if (s.mark !== "line" && s.mark !== "area") return;
+        const q = (s.points || []).find((q) => Array.isArray(q) && Math.abs(q[0] - tip.at) < 0.0001);
+        if (q) add("circle", { cx: fx(q[0]), cy: fy(q[1]), r: 3 }, `fill:${scol(i)};stroke:var(--bg);stroke-width:2`);
+      });
+    }
+    const box = div("weft-tip");
+    const title = div();
+    title.style.fontWeight = "600";
+    title.textContent = String(tip.title ?? "");
+    box.appendChild(title);
+    (Array.isArray(tip.values) ? tip.values : []).forEach((v, i) => {
+      const line = div();
+      line.style.cssText = "display:flex;align-items:center;column-gap:6px;color:var(--ink-2)";
+      const sw = div();
+      const sc = round ? color(series[0] && series[0].colors && series[0].colors[hover]) : scol(i);
+      sw.style.cssText = `width:8px;height:8px;border-radius:2px;flex:none;background:${sc || "var(--ink-3)"}`;
+      const name = round || series.length < 2 || !(series[i] && series[i].name) ? String(v) : `${series[i].name}  ${v}`;
+      const t = document.createElement("span");
+      t.style.whiteSpace = "pre";
+      t.textContent = name;
+      line.append(sw, t);
+      box.appendChild(line);
+    });
+    surface.appendChild(box);
+    const bw = box.offsetWidth;
+    let left = anchor + 10;
+    if (left + bw > W) left = anchor - 10 - bw;
+    box.style.left = Math.max(0, left) + "px";
+    box.style.top = "2px";
+  }
+
+  // ---- Pressing and tips.
+
+  function formValues(form, cx) {
+    return form.fields.map((f) => [f.name, f.id in cx.state.values ? cx.state.values[f.id] : f.start]);
+  }
+
+  function said(v) {
+    return v === true ? "yes" : v === false ? "no" : v === null || v === undefined ? "" : String(v);
+  }
+
+  function emit(cx, press, value, id) {
+    const on = cx.opts && typeof cx.opts.onPress === "function" ? cx.opts.onPress : null;
+    if (on) {
+      try {
+        if (on(press, value, id) !== false) return;
+      } catch (e) {
+        console.error(e);
+        return;
+      }
+    }
+    if (press.confirm && !window.confirm(String(press.confirm))) return;
+    if (press.action === "open" && typeof value === "string" && /^https?:\/\//i.test(value)) window.open(value, "_blank", "noopener");
+    else if (press.action === "copy" && navigator.clipboard) navigator.clipboard.writeText(said(typeof value === "object" && value ? JSON.stringify(value) : value)).catch(() => {});
+    cx.root.dispatchEvent(new CustomEvent("weft:press", { bubbles: true, detail: { press, value, node: id } }));
+  }
+
+  function pressable(el, n, cx) {
+    const p = n.press;
+    el.style.cursor = "pointer";
+    if (!el.hasAttribute("role")) el.setAttribute("role", "button");
+    el.tabIndex = 0;
+    const go = (e) => {
+      e.stopPropagation();
+      if (p.submit === true) {
+        const form = cx.form;
+        if (!form) return;
+        const fp = form.press;
+        const vals = formValues(form, cx);
+        const press = { submit: true };
+        if (typeof fp.handler === "string") press.handler = fp.handler;
+        else press.action = fp.action;
+        if (p.confirm || fp.confirm) press.confirm = p.confirm || fp.confirm;
+        const value = press.action === "reply" ? vals.map(([k, v]) => `${k}: ${said(v)}`).join("\n") : Object.fromEntries(vals);
+        emit(cx, press, value, n.id);
+      } else if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
+      else if (typeof p.action === "string") emit(cx, Object.assign({}, p), p.value === undefined ? null : p.value, n.id);
+    };
+    el.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest("a[href]")) return;
+      go(e);
+    });
+    el.addEventListener("keydown", (e) => {
+      if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      go(e);
+    });
+  }
+
+  function tipOn(el, words, cx) {
+    let box = null;
+    el.addEventListener("mouseenter", () => {
+      box = div("weft-tip");
+      box.textContent = words;
+      box.style.whiteSpace = "normal";
+      box.style.maxWidth = "280px";
+      cx.container.appendChild(box);
+      const c = cx.container.getBoundingClientRect(), r = el.getBoundingClientRect();
+      const left = Math.max(0, Math.min(r.left - c.left + r.width / 2 - box.offsetWidth / 2, c.width - box.offsetWidth));
+      box.style.left = left + "px";
+      box.style.top = r.bottom - c.top + 6 + "px";
+    });
+    el.addEventListener("mouseleave", () => {
+      if (box) box.remove();
+      box = null;
+    });
+  }
+
+  // ---- Drawing a view.
+
+  function contentWidth(el) {
+    const cs = getComputedStyle(el);
+    return Math.max(0, el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+  }
+
+  function rgba(s) {
+    s = String(s || "").trim();
+    let m;
+    if ((m = /^#([0-9a-f]{3,8})$/i.exec(s))) {
+      let h = m[1];
+      if (h.length <= 4) h = h.split("").map((c) => c + c).join("");
+      const n = parseInt(h.slice(0, 6), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255, h.length === 8 ? parseInt(h.slice(6), 16) / 255 : 1];
+    }
+    if ((m = /^rgba?\(([^)]*)\)$/i.exec(s))) {
+      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat);
+      return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+    }
+    if ((m = /^color\(srgb\s+([^)]*)\)$/i.exec(s))) {
+      const p = m[1].split(/[\s/]+/).filter(Boolean).map(parseFloat);
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1];
+    }
+    return null;
+  }
+
+  function isDark(el) {
+    const c = rgba(getComputedStyle(el).getPropertyValue("--bg"));
+    if (c) return lum(c) < 0.4;
+    return !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+
+  function lum(c) {
+    const f = (v) => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+
+  // Whether a tree is within what an app draws (docs/weft-ir.md, "Limits").
+  function fits(tree) {
+    if (!tree || typeof tree !== "object") return false;
+    let nodes = 0, pictures = 0;
+    const walk = (n, depth) => {
+      if (!n || typeof n !== "object") return true;
+      if (++nodes > 5000 || depth > 64) return false;
+      if (Array.isArray(n.ops) && n.ops.length > 5000) return false;
+      if (n.t === "img" && ++pictures > 30) return false;
+      if (n.t === "chart" && Array.isArray(n.series)) {
+        if (n.series.length > 12) return false;
+        for (const s of n.series) for (const k of ["points", "bars", "slices", "cells"]) if (s && Array.isArray(s[k]) && s[k].length > 2000) return false;
+      }
+      for (const k of kids(n)) if (!walk(k, depth + 1)) return false;
+      if (n.t === "table" && Array.isArray(n.rows)) for (const r of n.rows) for (const c of (r && r.cells) || []) for (const k of (c && c.c) || []) if (!walk(k, depth + 1)) return false;
+      return true;
+    };
+    return walk(tree, 0);
+  }
+
+  function bands(w) {
+    return (w >= 420 ? 1 : 0) + (w >= 600 ? 1 : 0) + (w >= 800 ? 1 : 0);
+  }
+
+  function render(view, root, opts) {
+    if (!root || !view || typeof view !== "object") return;
+    ensureCss();
+    opts = opts || {};
+    const prev = root.__weft;
+    if (prev && prev.watch) prev.watch.disconnect();
+    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set() };
+    const uid = (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
+    const container = div("weft-view");
+    container.setAttribute("data-weft-view", uid);
+    if (typeof view.id === "string") container.setAttribute("data-weft-id", view.id);
+    const room = contentWidth(root);
+    if (view.width === "fit") {
+      container.style.width = "fit-content";
+      container.style.maxWidth = "100%";
+    } else if (typeof view.width === "number" && view.width > 0) {
+      container.style.width = view.width + "px";
+      container.style.maxWidth = "100%";
+    }
+    if (typeof opts.accent === "string") {
+      const a = opts.accent[0] === "@" || opts.accent[0] === "#" ? color(opts.accent) : color("@" + opts.accent);
+      if (a) container.style.setProperty("--weft-accent", a);
+    }
+    root.replaceChildren(container);
+    const width = typeof view.width === "number" ? Math.min(view.width, room) : room;
+    const cx = { uid, ids: 0, state, dark: isDark(container), width, opts, rules: [], after: [], view, container, root, form: null };
+    if (view.keyframes && typeof view.keyframes === "object") {
+      for (const [name, frames] of Object.entries(view.keyframes)) {
+        if (!Array.isArray(frames)) continue;
+        const body = frames
+          .filter((f) => Array.isArray(f) && typeof f[0] === "number")
+          .map(([at, st]) => {
+            st = st && typeof st === "object" ? st : {};
+            const list = decls(st, null);
+            const t = transform(st);
+            if (t && t !== "none") list.push(["transform", t]);
+            return `${+(at * 100).toFixed(3)}%{${list.map(([k, v]) => `${k}:${v}`).join(";")}}`;
+          })
+          .join("");
+        cx.rules.push(`@keyframes weft-${uid}-${clean(name)}{${body}}`);
+      }
+    }
+    let tree = null;
+    try {
+      if (fits(view.tree)) tree = node(view.tree, cx);
+    } catch (e) {
+      console.error(e);
+    }
+    if (!tree) {
+      tree = div();
+      tree.textContent = "This view couldn't be drawn";
+      tree.style.color = "var(--ink-2)";
+    }
+    if (cx.rules.length) {
+      const style = document.createElement("style");
+      style.textContent = cx.rules.join("\n");
+      container.appendChild(style);
+    }
+    container.appendChild(tree);
+    for (const f of cx.after) f();
+    const kept = { id: view.id, state, watch: null };
+    root.__weft = kept;
+    if (typeof ResizeObserver === "function" && view.width !== "fit") {
+      const band = bands(width);
+      kept.watch = new ResizeObserver(() => {
+        const w = typeof view.width === "number" ? Math.min(view.width, contentWidth(root)) : contentWidth(root);
+        if (bands(w) !== band && root.__weft === kept) render(view, root, opts);
+      });
+      kept.watch.observe(root);
+    }
+  }
+
+  // ---- Checking what's drawn.
+
+  function snippet(el) {
+    const t = (el.textContent || "").replace(/\s+/g, " ").trim();
+    const words = t.split(" ").slice(0, 6).join(" ");
+    return words.length > 48 ? words.slice(0, 47) + "…" : words + (words.length < t.length ? "…" : "");
+  }
+
+  // A node as an agent knows it: a text by its words, anything else by what it is.
+  function named(el) {
+    const id = el.getAttribute("data-weft");
+    const kind = el.getAttribute("data-weft-kind") || "box";
+    const s = kind === "text" || kind === "toggle" ? snippet(el) : "";
+    return s ? `"${s}" (${id})` : `${kind} ${id}`;
+  }
+
+  function nodeOf(el, top) {
+    const n = el.closest("[data-weft]");
+    return n && top.contains(n) ? n : null;
+  }
+
+  // Turned, scaled or moved by a transform, whose box isn't where it's laid out.
+  function moved(el, cs) {
+    return (cs || getComputedStyle(el)).transform !== "none";
+  }
+
+  function lint(root) {
+    const out = [];
+    const seen = new Set();
+    const add = (kind, node, text) => {
+      if (out.length >= 30 || !node || seen.has(kind + " " + node)) return;
+      seen.add(kind + " " + node);
+      out.push({ kind, node, text });
+    };
+    const view = root && root.querySelector(".weft-view");
+    if (!view) return out;
+    // Measured as it settles: what plays once (a node's entrance, a transition) is
+    // played to its end first.
+    for (const a of view.getAnimations({ subtree: true })) {
+      const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+      if (t && isFinite(t.endTime)) a.finish();
+    }
+    const shown = (el) => el.getClientRects().length > 0;
+    const els = [...view.querySelectorAll("[data-weft]")].filter(shown);
+    const top = els[0];
+    const probe = div();
+    probe.style.display = "none";
+    view.appendChild(probe);
+    const resolveColor = (css) => {
+      probe.style.color = "";
+      probe.style.color = css;
+      return rgba(getComputedStyle(probe).color);
+    };
+    try {
+      // The view wider than what holds it.
+      const room = contentWidth(root);
+      const wide = Math.max(view.getBoundingClientRect().width, view.scrollWidth);
+      if (top && wide > room + 1) {
+        // The node that reaches furthest, the innermost of those that reach as far.
+        const edge = root.getBoundingClientRect().left + root.clientLeft + (parseFloat(getComputedStyle(root).paddingLeft) || 0) + room;
+        let far = top, most = -Infinity;
+        for (const el of els) {
+          const right = el.getBoundingClientRect().right;
+          if (right > most + 0.5 || (right > most - 0.5 && far.contains(el))) (far = el), (most = Math.max(most, right));
+        }
+        const past = most > edge + 1 && far !== top ? `; ${named(far)} reaches ${Math.round(most - edge)}px past its edge` : "";
+        add("overflow", far.getAttribute("data-weft"), `The view is ${Math.round(wide)}px wide but has ${Math.round(room)}px${past}. Make it narrower, or let it wrap or shrink.`);
+      }
+      overflow(els, add);
+      textChecks(view, els, add, resolveColor);
+      crowding(els, add);
+    } finally {
+      probe.remove();
+    }
+    return out;
+  }
+
+  const OPAQUE = new Set(["chart", "draw", "icon", "input", "select", "web", "img", "ring", "progress", "code"]);
+
+  // What doesn't fit its box: a text wider or taller than its own box, and a node that
+  // reaches past the room the box it's in gives it, up to the first box that scrolls or
+  // cuts it off. Only the deepest box is told, which the ones around it overflow by.
+  function overflow(els, add) {
+    const boxes = new Map();
+    const boxOf = (el) => {
+      let b = boxes.get(el);
+      if (b) return b;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const p = (k) => parseFloat(cs[k]) || 0;
+      b = {
+        cs,
+        r,
+        room: { left: r.left + p("borderLeftWidth") + p("paddingLeft"), right: r.right - p("borderRightWidth") - p("paddingRight"), top: r.top + p("borderTopWidth") + p("paddingTop"), bottom: r.bottom - p("borderBottomWidth") - p("paddingBottom") },
+        sx: /auto|scroll/.test(cs.overflowX),
+        sy: /auto|scroll/.test(cs.overflowY),
+        cx: cs.overflowX !== "visible",
+        cy: cs.overflowY !== "visible",
+      };
+      boxes.set(el, b);
+      return b;
+    };
+    const found = new Map();
+    const note = (box, axis, by, worst, side) => {
+      const had = found.get(box);
+      if (!had || by > had.by) found.set(box, { axis, by, worst, side });
+    };
+    const up = (el) => (el.parentElement ? el.parentElement.closest("[data-weft]") : null);
+    for (const el of els) {
+      const kind = el.getAttribute("data-weft-kind");
+      const b = boxOf(el);
+      if (b.cs.display === "contents" || b.cs.display === "inline") continue;
+      // Its own text, past its box.
+      if (!OPAQUE.has(kind) && !el.querySelector("[data-weft]") && !el.matches("[data-weft-clamp], :has([data-weft-clamp])")) {
+        // A line's glyphs may reach past a tight line height; that's not overflow.
+        const size = parseFloat(b.cs.fontSize) || 14, lh = parseFloat(b.cs.lineHeight) || size * 1.2;
+        const x = b.sx ? 0 : el.scrollWidth - el.clientWidth;
+        const y = b.sy ? 0 : el.scrollHeight - el.clientHeight - Math.max(0, size * 1.4 - lh);
+        if (x > 1) note(el, "x", x, null, "right");
+        else if (y > 1) note(el, "y", y, null, "bottom");
+      }
+      if (b.cs.position === "absolute" || b.cs.position === "fixed" || (!b.r.width && !b.r.height) || moved(el, b.cs)) continue;
+      // Itself, past the boxes it's in.
+      for (let a = up(el); a; a = up(a)) {
+        const p = boxOf(a);
+        if (moved(a, p.cs)) break;
+        if (p.cs.display !== "contents") {
+          const right = b.r.right - p.room.right, left = p.room.left - b.r.left;
+          const bottom = b.r.bottom - p.room.bottom, top = p.room.top - b.r.top;
+          const x = p.sx ? 0 : Math.max(right, left), y = p.sy ? 0 : Math.max(bottom, top);
+          if (x > 1 && x >= y) note(a, "x", x, el, right >= left ? "right" : "left");
+          else if (y > 1) note(a, "y", y, el, bottom >= top ? "bottom" : "top");
+          if (p.cx || p.cy) break;
+        }
+      }
+    }
+    const all = [...found.keys()];
+    for (const box of all) {
+      if (all.some((o) => o !== box && box.contains(o))) continue;
+      const f = found.get(box);
+      const b = boxOf(box);
+      let how = "spills out";
+      for (let a = box; a; a = up(a)) {
+        const p = boxOf(a);
+        if (f.axis === "x" ? p.cx : p.cy) {
+          how = a === box ? "is cut off" : `is cut off by ${a.getAttribute("data-weft")}`;
+          break;
+        }
+      }
+      if (f.worst) {
+        const room = f.axis === "x" ? b.room.right - b.room.left : b.room.bottom - b.room.top;
+        add("overflow", f.worst.getAttribute("data-weft"), `${named(f.worst)} reaches ${Math.round(f.by)}px past the ${f.axis === "x" ? "width" : "height"} of ${named(box)}, which has ${Math.round(room)}px for it, and ${how}.`);
+      } else {
+        const dim = f.axis === "x" ? `${box.scrollWidth}px wide in a ${box.clientWidth}px box` : `${box.scrollHeight}px tall in a ${box.clientHeight}px box`;
+        add("overflow", box.getAttribute("data-weft"), `The text of ${named(box)} is ${dim}, and ${how === "spills out" ? "spills out" : "the rest " + how}.`);
+      }
+    }
+  }
+
+
+  // The colour behind a point of an element: its backgrounds, nearest last, laid over
+  // the page's.
+  function behind(el, x, y, resolveColor) {
+    const layers = [];
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.backgroundImage && cs.backgroundImage.includes("gradient")) {
+        const g = gradientAt(cs.backgroundImage, e.getBoundingClientRect(), x, y);
+        if (g) {
+          layers.push(g);
+          if (g[3] >= 1) break;
+        }
+      }
+      const c = rgba(cs.backgroundColor);
+      if (c && c[3] > 0) {
+        layers.push(c);
+        if (c[3] >= 1) break;
+      }
+    }
+    let base = [255, 255, 255, 1];
+    if (!layers.length || layers[layers.length - 1][3] < 1) {
+      const page = rgba(getComputedStyle(document.body).backgroundColor);
+      const html = rgba(getComputedStyle(document.documentElement).backgroundColor);
+      base = page && page[3] >= 1 ? page : html && html[3] >= 1 ? html : resolveColor("var(--bg, #fff)") || base;
+    } else base = layers.pop();
+    for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+    return base;
+  }
+
+  function over(a, b) {
+    const t = a[3];
+    return [a[0] * t + b[0] * (1 - t), a[1] * t + b[1] * (1 - t), a[2] * t + b[2] * (1 - t), 1];
+  }
+
+  // A linear gradient's colour at a point of its box, from its computed value.
+  function gradientAt(image, r, x, y) {
+    const body = /linear-gradient\((.*)\)$/i.exec(image.trim());
+    const cols = [...image.matchAll(/(rgba?\([^)]*\)|color\(srgb[^)]*\))\s*(-?[\d.]+%)?/gi)].map((m) => [rgba(m[1]), m[2] ? parseFloat(m[2]) / 100 : null]).filter((c) => c[0]);
+    if (!cols.length) return null;
+    cols.forEach((c, i) => c[1] === null && (c[1] = cols.length > 1 ? i / (cols.length - 1) : 0));
+    let t = 0.5;
+    if (body) {
+      const m = /^\s*(-?[\d.]+)deg/.exec(body[1]);
+      const a = ((m ? parseFloat(m[1]) : 180) * Math.PI) / 180;
+      const dx = Math.sin(a), dy = -Math.cos(a);
+      const length = Math.abs(r.width * dx) + Math.abs(r.height * dy) || 1;
+      t = ((x - (r.left + r.width / 2)) * dx + (y - (r.top + r.height / 2)) * dy) / length + 0.5;
+    }
+    t = Math.max(0, Math.min(1, t));
+    for (let i = 0; i < cols.length - 1; i++) {
+      const [ca, pa] = cols[i], [cb, pb] = cols[i + 1];
+      if (t <= pb || i === cols.length - 2) {
+        const f = pb > pa ? Math.max(0, Math.min(1, (t - pa) / (pb - pa))) : 0;
+        return ca.map((v, k) => v + (cb[k] - v) * f);
+      }
+    }
+    return cols[0][0];
+  }
+
+  function ratio(a, b) {
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  // Whether text's colour is one of loom's own (a token, or the default ink), which
+  // the theme already pairs with its surfaces: only a view's own colours are held to
+  // WCAG's 4.5:1, and loom's to 3:1, so a view built from loom's pieces isn't told
+  // about loom's palette.
+  function tokenInk(pe, view) {
+    for (let e = pe; e && e !== view.parentElement; e = e.parentElement) {
+      const c = e.style && e.style.color;
+      if (c) return /^(var\(--|color-mix\(in srgb, var\(--)/.test(c) || c === "currentcolor";
+    }
+    return true;
+  }
+
+  function textChecks(view, els, add, resolveColor) {
+    const walk = document.createTreeWalker(view, NodeFilter.SHOW_TEXT, {
+      acceptNode: (t) => (!t.data.trim() || t.parentElement.closest("svg, style, script, select, textarea, iframe, .weft-tip") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    const range = document.createRange();
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      const pe = t.parentElement;
+      range.selectNodeContents(t);
+      const r = range.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const host = nodeOf(pe, view);
+      if (!host) continue;
+      const id = host.getAttribute("data-weft");
+      const cs = getComputedStyle(pe);
+      const size = parseFloat(cs.fontSize) || 14;
+      const weight = parseFloat(cs.fontWeight) || 400;
+      const words = `"${snip(t.data)}"`;
+      if (size < 10.95) add("small", id, `${words} (${id}) is ${+size.toFixed(1)}px; text should be at least 11px.`);
+      const fg = rgba(cs.color);
+      if (!fg) continue;
+      let alpha = fg[3];
+      for (let e = pe; e && e !== view.parentElement; e = e.parentElement) {
+        // What an endless animation does to it now is not how it looks.
+        const o = e.getAnimations().length ? e.style.opacity || "1" : getComputedStyle(e).opacity;
+        alpha *= isNaN(parseFloat(o)) ? 1 : parseFloat(o);
+      }
+      const bg = behind(pe, r.left + r.width / 2, r.top + r.height / 2, resolveColor);
+      const ink = over([fg[0], fg[1], fg[2], alpha], bg);
+      const c = ratio(ink, bg);
+      const large = size >= 18 || (weight >= 600 && size >= 14);
+      const need = large || tokenInk(pe, view) ? 3 : 4.5;
+      if (c < need) add("contrast", id, `${words} (${id}) has a contrast of ${c.toFixed(1)}:1 against what's behind it; it needs ${need}:1.`);
+      touching((range.getClientRects()[0] || r).height, r, pe, host, view, id, words, add);
+    }
+    // A drawing's words, at the size its box scales them to.
+    for (const t of view.querySelectorAll('[data-weft-kind="draw"] text')) {
+      const m = t.getScreenCTM && t.getScreenCTM();
+      if (!m || !t.getClientRects().length || !t.textContent.trim()) continue;
+      const size = (parseFloat(getComputedStyle(t).fontSize) || 12) * Math.hypot(m.a, m.b);
+      const host = nodeOf(t, view);
+      if (host && size < 10.95) {
+        const id = host.getAttribute("data-weft");
+        add("small", id, `"${snip(t.textContent)}" in drawing ${id} shows at ${+size.toFixed(1)}px; text should be at least 11px.`);
+      }
+    }
+  }
+
+  function snip(s) {
+    const t = s.replace(/\s+/g, " ").trim();
+    const w = t.split(" ").slice(0, 6).join(" ");
+    return w.length > 48 ? w.slice(0, 47) + "…" : w + (w.length < t.length ? "…" : "");
+  }
+
+  function drawnSides(cs) {
+    const bg = rgba(cs.backgroundColor);
+    const filled = (bg && bg[3] > 0.02) || (cs.backgroundImage && cs.backgroundImage !== "none");
+    const side = (k) => filled || ((parseFloat(cs[`border${k}Width`]) || 0) > 0 && cs[`border${k}Style`] !== "none" && (rgba(cs[`border${k}Color`]) || [0, 0, 0, 1])[3] > 0.02);
+    return { top: side("Top"), right: side("Right"), bottom: side("Bottom"), left: side("Left") };
+  }
+
+  // Text that touches the drawn edge of the box it's in.
+  function touching(line, r, pe, host, view, id, words, add) {
+    let box = null;
+    for (let e = pe; e && e !== view; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      // A run's chip or highlight is drawn round its glyphs; it isn't a box.
+      if (cs.display === "contents" || cs.display === "inline") continue;
+      const d = drawnSides(cs);
+      if (d.top || d.right || d.bottom || d.left) {
+        box = { e, cs, d };
+        break;
+      }
+    }
+    if (!box) return;
+    const b = box.e.getBoundingClientRect(), cs = box.cs;
+    // The line's own room above and below its glyphs.
+    const lh = parseFloat(getComputedStyle(pe).lineHeight) || r.height * 1.2;
+    const lead = Math.max(0, (lh - line) / 2);
+    const gaps = {
+      top: r.top - lead - (b.top + (parseFloat(cs.borderTopWidth) || 0)),
+      bottom: b.bottom - (parseFloat(cs.borderBottomWidth) || 0) - (r.bottom + lead),
+      left: r.left - (b.left + (parseFloat(cs.borderLeftWidth) || 0)),
+      right: b.right - (parseFloat(cs.borderRightWidth) || 0) - r.right,
+    };
+    for (const side of ["top", "right", "bottom", "left"]) {
+      if (box.d[side] && gaps[side] < 1 && gaps[side] > -3) {
+        const owner = nodeOf(box.e, view);
+        const where = owner && owner !== host ? `its box ${owner.getAttribute("data-weft")}` : "its own box";
+        add("crowding", id, `${words} (${id}) touches the ${side} edge of ${where}; give that box some padding.`);
+        return;
+      }
+    }
+  }
+
+  function crowding(els, add) {
+    for (const el of els) {
+      const cs = getComputedStyle(el);
+      if (!/flex|grid/.test(cs.display)) continue;
+      const items = [];
+      const gather = (p) => {
+        for (const k of p.children) {
+          if (k.hasAttribute("data-weft")) items.push(k);
+          else if (getComputedStyle(k).display === "contents") gather(k);
+        }
+      };
+      gather(el);
+      const drawn = items.filter((k) => k.getClientRects().length && getComputedStyle(k).position !== "absolute");
+      for (let i = 0; i + 1 < drawn.length; i++) {
+        const a = drawn[i], b = drawn[i + 1];
+        const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+        if (!ra.width || !ra.height || !rb.width || !rb.height) continue;
+        const da = drawnSides(getComputedStyle(a)), db = drawnSides(getComputedStyle(b));
+        const side = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top) > 0;
+        let gap, faces;
+        if (side) {
+          const [l, r, dl, dr] = ra.left <= rb.left ? [ra, rb, da, db] : [rb, ra, db, da];
+          gap = r.left - l.right;
+          faces = dl.right && dr.left;
+        } else {
+          const [t, u, dt, du] = ra.top <= rb.top ? [ra, rb, da, db] : [rb, ra, db, da];
+          gap = u.top - t.bottom;
+          faces = dt.bottom && du.top;
+        }
+        if (faces && gap < 3.5) {
+          add("crowding", b.getAttribute("data-weft"), `${named(a)} and ${named(b)} are ${Math.max(0, Math.round(gap))}px apart; give them at least 4px between them.`);
+        }
+      }
+    }
+  }
+
+  window.weft = { render, lint };
+})();
