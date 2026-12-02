@@ -197,7 +197,7 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 Keyframes animate `opacity`, `scale`, `rotate`, `translate`, the colours and `width`/`height`. Motion stops off screen, holds still when the person's system asks for less motion, and runs at the display's rate.
 
-On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. A transition eases a hover and a press there; `group-hover` changes at once.
+On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. A transition eases a hover and a press there; `group-hover` changes at once and doesn't move a node.
 
 ### Variants
 

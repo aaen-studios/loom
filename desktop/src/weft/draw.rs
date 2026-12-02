@@ -818,11 +818,13 @@ impl Draw {
         let state = |states: &[(&'static str, Style)], name: &str| {
             states.iter().position(|(s, _)| *s == name)
         };
+        // GPUI's pressed style can't move a node, so one that does is followed here,
+        // and its hover with it, so the press is put over the hover as GPUI would.
+        let press = state(states, "pressed").is_some_and(|i| states[i].1.tf.is_some());
         let follow = Follows {
             hover: state(states, "hover")
-                .is_some_and(|i| base.tr.is_some() || states[i].1.tf.is_some()),
-            // GPUI's pressed style can't move a node, so one that does is followed here.
-            press: state(states, "pressed").is_some_and(|i| states[i].1.tf.is_some()),
+                .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
+            press,
         };
         if base.anim.is_none() && base.enter.is_none() && !follow.hover && !follow.press {
             return follow;
@@ -1395,6 +1397,8 @@ impl Draw {
         let ctx = Ctx {
             fg,
             size: cell.s.size.map(|s| s * self.scale).unwrap_or(inner.size),
+            // A table's perspective is its cells', not what's inside them.
+            persp: None,
             ..inner.clone()
         };
         let kids = self.children(&cell.c, &ctx, window, cx);
@@ -2767,17 +2771,22 @@ impl Draw {
             });
         }
         if follow.press {
-            // Held from a press on it until the button comes up, on it or anywhere else.
-            let hold = |on: bool, ui: Entity<Ui>, id: String| {
-                move |_: &MouseUpEvent, _: &mut Window, cx: &mut App| {
+            // Held from a press on it until the button comes up, on it or anywhere else,
+            // or, should that be missed (the window left mid-press), until the pointer
+            // moves over it with the button up.
+            let let_go = |ui: Entity<Ui>, id: String| {
+                move |cx: &mut App| {
                     ui.update(cx, |u, cx| {
-                        if u.pressed.get(&id).is_some_and(|(was, _)| *was != on) {
-                            u.pressed.insert(id.clone(), (on, Instant::now()));
+                        if u.pressed.get(&id).is_some_and(|(was, _)| *was) {
+                            u.pressed.insert(id.clone(), (false, Instant::now()));
                             cx.notify();
                         }
                     });
                 }
             };
+            let up = let_go(self.ui.clone(), n.id.clone());
+            let up_out = let_go(self.ui.clone(), n.id.clone());
+            let moved = let_go(self.ui.clone(), n.id.clone());
             let (ui, id) = (self.ui.clone(), n.id.clone());
             s = s
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -2786,14 +2795,13 @@ impl Draw {
                         cx.notify();
                     });
                 })
-                .on_mouse_up(
-                    MouseButton::Left,
-                    hold(false, self.ui.clone(), n.id.clone()),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    hold(false, self.ui.clone(), n.id.clone()),
-                );
+                .on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
+                .on_mouse_move(move |e, _, cx| {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        moved(cx);
+                    }
+                });
         }
         if let Some(st) = pressed {
             s = s.active(move |mut r| {

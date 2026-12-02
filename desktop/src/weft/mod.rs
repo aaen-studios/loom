@@ -755,7 +755,17 @@ impl Tf {
             rx: lerp(self.rx, b.rx, k),
             ry: lerp(self.ry, b.ry, k),
             tz: lerp(self.tz, b.tz, k),
-            persp: lerp(self.persp, b.persp, k),
+            // Eased in 1 / distance, as CSS's matrices ease it, none being 0, so going
+            // to or from no perspective doesn't pass an eye up close.
+            persp: {
+                let near = |d: f32| if d > 0.0 { 1.0 / d } else { 0.0 };
+                let n = lerp(near(self.persp), near(b.persp), k);
+                if n > 0.0 {
+                    1.0 / n
+                } else {
+                    0.0
+                }
+            },
             backface: b.backface,
         }
     }
@@ -1219,6 +1229,17 @@ impl Style {
             basis, cols, rows, col, row, abs, inset, w, h, minw, minh, maxw, maxh, aspect, p, m,
             overflow, bg, fg, bw, bc, bs, r, ring, shadow, opacity, size, weight, mono, italic,
             lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter);
+        // `b`'s transform leaves the perspective this one gives and whether its back
+        // shows, unless it sets them, as CSS's `perspective` and `backface-visibility`
+        // stay under a state that changes `transform`.
+        if let (Some(t), Some(own)) = (a.tf.as_mut(), self.tf.filter(|_| b.tf.is_some())) {
+            if t.persp == 0.0 {
+                t.persp = own.persp;
+            }
+            if t.backface {
+                t.backface = own.backface;
+            }
+        }
         a
     }
 }
@@ -2386,6 +2407,33 @@ mod tests {
         assert_eq!((half.rx, half.ry), (6.0, -15.0));
         // A perspective alone doesn't move the box it's on.
         assert!(Tf::of(&json!({"persp": 300})).unwrap().moves_only());
+    }
+
+    #[test]
+    fn a_perspective_eases_without_bringing_the_eye_close() {
+        let near = Tf {
+            persp: 500.0,
+            ..Tf::default()
+        };
+        let none = Tf::default();
+        // Most of the way to none, the eye is far off, not 5 px away.
+        assert!(near.mix(&none, 0.99).persp > 10_000.0);
+        assert_eq!(near.mix(&none, 1.0).persp, 0.0);
+        assert!(none.mix(&near, 0.01).persp > 10_000.0);
+        assert!((near.mix(&near, 0.5).persp - 500.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_state_keeps_the_perspective_and_back_it_doesnt_set() {
+        let own = Style::of(&json!({"tf": {"rotate": 12, "persp": 300, "backface": false}}));
+        let hover = Style::of(&json!({"tf": {"scale": 1.1}}));
+        let tf = own.with(&hover).tf.unwrap();
+        assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
+        assert_eq!((tf.persp, tf.backface), (300.0, false));
+        let flat = Style::of(&json!({"tf": {"persp": 800, "backface": true}}));
+        let tf = own.with(&flat).tf.unwrap();
+        // `backface: true` is also what's left unsaid, so it can't turn the back on.
+        assert_eq!((tf.persp, tf.backface), (800.0, false));
     }
 
     /// GPUI's primitives are read by the shaders as these sizes: a change to them is a
