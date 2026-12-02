@@ -3,11 +3,13 @@
 //! it, a press, a form sent, goes to the app as an `Act`; which tab shows, what's
 //! open and what's typed stay in the view's own `Ui` on screen.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -18,7 +20,8 @@ use serde_json::{json, Value};
 
 use super::paint::F as _;
 use super::{
-    paint, reply_lines, Color, Form, Kind, Len, Node, Paint, Press, Run, Style, Track, View, Width,
+    eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
+    Key, Kind, Len, Node, Paint, Press, Run, Style, Tf, Tr, Track, View, Width,
 };
 use crate::app::Palette;
 
@@ -128,6 +131,12 @@ pub struct Ui {
     /// A press that asks first (`confirm`): the node pressed and the words it asks,
     /// drawn in place of its row until it's answered.
     asking: Option<(String, String)>,
+    /// When each node with an entrance first showed, so it plays once.
+    entered: HashMap<String, Instant>,
+    /// When each node's animation started, by the node and the animation.
+    started: HashMap<String, Instant>,
+    /// Whether the pointer is on each node whose hover moves or eases, and since when.
+    hovered: HashMap<String, (bool, Instant)>,
 }
 
 /// One view in the chat.
@@ -211,10 +220,15 @@ struct Look {
     states: Vec<(&'static str, Style)>,
     outer: Ctx,
     inner: Ctx,
+    /// Whether its hover is followed here, for a transition or a move, not by GPUI's.
+    follow: bool,
 }
 
 /// What drawing one view needs.
 struct Draw {
+    view: Arc<View>,
+    /// Whether something in it moves, so the next frame is drawn too.
+    moving: Cell<bool>,
     t: Theme,
     width: f32,
     scale: f32,
@@ -236,6 +250,8 @@ impl RenderOnce for WeftView {
             _ => self.room,
         };
         let d = Draw {
+            view: self.view.clone(),
+            moving: Cell::new(false),
             t: self.theme,
             width,
             scale: self.scale,
@@ -252,6 +268,9 @@ impl RenderOnce for WeftView {
             group: None,
         };
         let root = d.node(&self.view.tree, &ctx, window, cx);
+        if d.moving.get() {
+            window.request_animation_frame();
+        }
         div()
             .id(ElementId::Name(format!("weft-{}", self.key).into()))
             .min_w_0()
@@ -604,7 +623,7 @@ impl Draw {
                 return self.asking_row(n, words).into_any_element();
             }
         }
-        let l = self.look(n, ctx);
+        let l = self.look(n, ctx, cx);
         match &n.kind {
             Kind::Box { .. } => self.boxed(n, l, window, cx),
             Kind::Text { .. } => self.text_node(n, l),
@@ -630,8 +649,9 @@ impl Draw {
 
     /// How a node looks now, and what the nodes inside it take from it.
     #[inline(never)]
-    fn look(&self, n: &Node, ctx: &Ctx) -> Box<Look> {
-        let (base, states) = self.styles(n);
+    fn look(&self, n: &Node, ctx: &Ctx, cx: &mut App) -> Box<Look> {
+        let (mut base, mut states) = self.styles(n);
+        let follow = self.motion(n, &mut base, &mut states, ctx.fg, cx);
         let fg = base
             .fg
             .as_ref()
@@ -660,7 +680,215 @@ impl Draw {
             states,
             outer: ctx.clone(),
             inner,
+            follow,
         })
+    }
+
+    /// What moves a node now, worked into its style as it shows this frame: its
+    /// entrance, its animation, and its hover when that eases (`tr`) or moves it. Says
+    /// whether its hover is followed here, which takes it out of `states`.
+    #[inline(never)]
+    fn motion(
+        &self,
+        n: &Node,
+        base: &mut Style,
+        states: &mut Vec<(&'static str, Style)>,
+        fg: Hsla,
+        cx: &mut App,
+    ) -> bool {
+        let hover = states.iter().position(|(s, _)| *s == "hover");
+        let follow = hover.is_some_and(|i| base.tr.is_some() || states[i].1.tf.is_some());
+        if base.anim.is_none() && base.enter.is_none() && !follow {
+            return false;
+        }
+        let now = Instant::now();
+        let still = cx.reduce_motion();
+        if let Some(i) = hover.filter(|_| follow) {
+            let (_, st) = states.remove(i);
+            let (on, since) = match self.ui.read(cx).hovered.get(&n.id) {
+                Some((on, t)) => (*on, Some(*t)),
+                None => (false, None),
+            };
+            let k = match (since, &base.tr) {
+                (Some(t), Some(tr)) if !still && tr.ms > 0.0 => {
+                    let raw = ((since_ms(t, now) - tr.delay) / tr.ms).clamp(0.0, 1.0);
+                    if raw < 1.0 {
+                        self.moving.set(true);
+                    }
+                    eased(tr.ease, raw)
+                }
+                _ => 1.0,
+            };
+            let tr = base.tr.clone();
+            *base = self.between(base, &st, on, k, tr.as_ref(), fg);
+        }
+        if let Some(a) = base.anim.clone() {
+            let keys: &[Key] = match self.view.keyframes.get(&a.name) {
+                Some(k) => k,
+                None => own_keys(&a.name).unwrap_or(&[]),
+            };
+            let start = self.first_seen(false, &format!("{}/{}", n.id, a.name), now, cx);
+            let ms = since_ms(start, now);
+            if !still && !keys.is_empty() {
+                if a.going(ms) {
+                    self.moving.set(true);
+                }
+                if let Some(p) = a.phase(ms) {
+                    self.keyed(base, keys, p, a.ease, fg);
+                }
+            }
+        }
+        if let Some(e) = base.enter.clone() {
+            let start = self.first_seen(true, &n.id, now, cx);
+            let raw = if still || e.ms <= 0.0 {
+                1.0
+            } else {
+                since_ms(start, now) / e.ms
+            };
+            if raw < 1.0 {
+                self.moving.set(true);
+                let k = eased(e.ease, raw);
+                base.opacity = Some(base.opacity.unwrap_or(1.0) * lerp(e.fade, 1.0, k));
+                let mut tf = base.tf.unwrap_or_default();
+                tf.tx[0] += (1.0 - k) * e.x;
+                tf.ty[0] += (1.0 - k) * e.y;
+                let s = lerp(e.scale, 1.0, k);
+                tf.scale = [tf.scale[0] * s, tf.scale[1] * s];
+                base.tf = Some(tf);
+            }
+        }
+        follow
+    }
+
+    /// When a node first showed, or its animation started, by `id`.
+    fn first_seen(&self, enter: bool, id: &str, now: Instant, cx: &mut App) -> Instant {
+        self.ui.update(cx, |u, _| {
+            let m = if enter {
+                &mut u.entered
+            } else {
+                &mut u.started
+            };
+            match m.get(id) {
+                Some(t) => *t,
+                None => {
+                    m.insert(id.to_string(), now);
+                    now
+                }
+            }
+        })
+    }
+
+    /// A node's style `k` of the way from how it was to how it is now, as its hover
+    /// came (`on`) or went: what `tr` eases moves along, the rest is as it is now.
+    fn between(
+        &self,
+        base: &Style,
+        hover: &Style,
+        on: bool,
+        k: f32,
+        tr: Option<&Tr>,
+        fg: Hsla,
+    ) -> Style {
+        let over = base.with(hover);
+        let (from, to) = if on { (base, &over) } else { (&over, base) };
+        let mut now = to.clone();
+        let Some(tr) = tr.filter(|_| k < 1.0) else {
+            return now;
+        };
+        if tr.colors {
+            let ink =
+                |c: &Option<Color>, or: Hsla| c.as_ref().map(|c| self.t.color(c, fg)).unwrap_or(or);
+            if from.fg.is_some() || to.fg.is_some() {
+                now.fg = Some(solid(blend(ink(&from.fg, fg), ink(&to.fg, fg), k)));
+            }
+            let none = transparent_black();
+            if from.bc.is_some() || to.bc.is_some() {
+                now.bc = Some(solid(blend(ink(&from.bc, none), ink(&to.bc, none), k)));
+            }
+            let flat = |p: &Option<Paint>| match p {
+                None => Some(none),
+                Some(Paint::Color(c)) => Some(self.t.color(c, fg)),
+                _ => None,
+            };
+            if from.bg.is_some() || to.bg.is_some() {
+                if let (Some(a), Some(b)) = (flat(&from.bg), flat(&to.bg)) {
+                    now.bg = Some(Paint::Color(solid(blend(a, b, k))));
+                }
+            }
+        }
+        if tr.opacity && (from.opacity.is_some() || to.opacity.is_some()) {
+            now.opacity = Some(lerp(
+                from.opacity.unwrap_or(1.0),
+                to.opacity.unwrap_or(1.0),
+                k,
+            ));
+        }
+        if tr.transform && (from.tf.is_some() || to.tf.is_some()) {
+            now.tf = Some(
+                from.tf
+                    .unwrap_or_default()
+                    .mix(&to.tf.unwrap_or_default(), k),
+            );
+        }
+        now
+    }
+
+    /// A node's style at `p` through an animation's keyframes, eased by `e`.
+    #[inline(never)]
+    fn keyed(&self, base: &mut Style, keys: &[Key], p: f32, e: Ease, fg: Hsla) {
+        if let Some(o) = track_num(keys, |k| k.opacity, Some(base.opacity.unwrap_or(1.0)), p, e) {
+            base.opacity = Some(o);
+        }
+        let own = base.tf.unwrap_or_default();
+        let mut tf = own;
+        let mut moved = false;
+        type Part = fn(&Key) -> Option<[f32; 2]>;
+        let pairs: [(Part, &mut [f32; 2]); 4] = [
+            (|k| k.tx, &mut tf.tx),
+            (|k| k.ty, &mut tf.ty),
+            (|k| k.scale, &mut tf.scale),
+            (|k| k.skew, &mut tf.skew),
+        ];
+        for (get, into) in pairs {
+            if let Some(v) = track_pair(keys, get, *into, p, e) {
+                *into = v;
+                moved = true;
+            }
+        }
+        if let Some(r) = track_num(keys, |k| k.rotate, Some(own.rotate), p, e) {
+            tf.rotate = r;
+            moved = true;
+        }
+        if moved {
+            base.tf = Some(tf);
+        }
+        let none = transparent_black();
+        let ink = |c: &Option<Color>| c.as_ref().map(|c| self.t.color(c, fg));
+        let own_bg = match &base.bg {
+            Some(Paint::Color(c)) => self.t.color(c, fg),
+            _ => none,
+        };
+        if let Some(c) = track(keys, |k| ink(&k.bg), Some(own_bg), p, e, blend) {
+            base.bg = Some(Paint::Color(solid(c)));
+        }
+        let own_fg = ink(&base.fg).unwrap_or(fg);
+        if let Some(c) = track(keys, |k| ink(&k.fg), Some(own_fg), p, e, blend) {
+            base.fg = Some(solid(c));
+        }
+        let own_bc = ink(&base.bc).unwrap_or(none);
+        if let Some(c) = track(keys, |k| ink(&k.bc), Some(own_bc), p, e, blend) {
+            base.bc = Some(solid(c));
+        }
+        let px_of = |l: Option<Len>| match l {
+            Some(Len::Px(v)) => Some(v),
+            _ => None,
+        };
+        if let Some(w) = track_num(keys, |k| k.w, px_of(base.w), p, e) {
+            base.w = Some(Len::Px(w));
+        }
+        if let Some(h) = track_num(keys, |k| k.h, px_of(base.h), p, e) {
+            base.h = Some(Len::Px(h));
+        }
     }
 
     /// The node's own box, with its style.
@@ -680,9 +908,10 @@ impl Draw {
             base,
             states,
             outer,
+            follow,
             ..
         } = *l;
-        self.finish(d, n, &base, states, &outer)
+        self.finish(d, n, &base, states, &outer, follow)
     }
 
     /// Nodes, drawn, in order.
@@ -865,9 +1094,13 @@ impl Draw {
             return div().into_any_element();
         };
         let (ops, vb, fill, t, fg) = (ops.clone(), *vb, *fill, self.t, l.inner.fg);
+        let tf = l.base.tf;
         let picture = canvas(
             |_, _, _| (),
-            move |b, _, window, cx| paint::drawing(&ops, vb, fill, b, t, fg, window, cx),
+            move |b, _, window, cx| {
+                let m = tf.and_then(|tf| turned(&tf, b));
+                paint::drawing(&ops, vb, fill, m, b, t, fg, window, cx)
+            },
         )
         .size_full();
         let base = &l.base;
@@ -997,6 +1230,7 @@ impl Draw {
             .unwrap_or(self.t.tint);
         let (value, width, track) = (*value, *width * self.scale, self.t.p.raised_2);
         let s = ring_size * self.scale;
+        let tf = l.base.tf;
         let middle = div()
             .absolute()
             .inset_0()
@@ -1014,7 +1248,10 @@ impl Draw {
             .child(
                 canvas(
                     |_, _, _| (),
-                    move |b, _, window, _| paint::ring(b, value, width, track, c, window),
+                    move |b, _, window, _| {
+                        let m = tf.and_then(|tf| turned(&tf, b));
+                        paint::ring(b, value, width, track, c, m, window)
+                    },
                 )
                 .size_full(),
             )
@@ -1726,6 +1963,7 @@ impl Draw {
         base: &Style,
         states: Vec<(&'static str, Style)>,
         ctx: &Ctx,
+        follow: bool,
     ) -> AnyElement {
         let (t, scale, fg) = (self.t, self.scale, ctx.fg);
         let mut d = d;
@@ -1757,10 +1995,21 @@ impl Draw {
             .as_deref()
             .filter(|o| o.starts_with("scroll"))
             .map(str::to_string);
-        if n.press.is_none() && n.tip.is_none() && pressed.is_none() && scroll.is_none() {
-            return d.into_any_element();
+        if n.press.is_none() && n.tip.is_none() && pressed.is_none() && scroll.is_none() && !follow
+        {
+            return self.moved(d.into_any_element(), base);
         }
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
+        if follow {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            s = s.on_hover(move |inside: &bool, _, cx| {
+                let (on, id) = (*inside, id.clone());
+                ui.update(cx, |u, cx| {
+                    u.hovered.insert(id, (on, Instant::now()));
+                    cx.notify();
+                });
+            });
+        }
         if let Some(st) = pressed {
             s = s.active(move |mut r| {
                 refine(t, &mut r, &st, fg, scale);
@@ -1833,7 +2082,129 @@ impl Draw {
                 }
             });
         }
-        s.into_any_element()
+        self.moved(s.into_any_element(), base)
+    }
+
+    /// The node moved by its transform's `tx` and `ty`, where it has any.
+    fn moved(&self, el: AnyElement, base: &Style) -> AnyElement {
+        match base.tf {
+            Some(tf) if tf.tx != [0.0, 0.0] || tf.ty != [0.0, 0.0] => Moved {
+                child: el,
+                tf,
+                scale: self.scale,
+            }
+            .into_any_element(),
+            _ => el,
+        }
+    }
+}
+
+fn since_ms(t: Instant, now: Instant) -> f32 {
+    now.saturating_duration_since(t).as_secs_f32() * 1000.0
+}
+
+/// `a` `k` of the way to `b`, as CSS mixes colours: by how opaque each is, so a fade
+/// from nothing doesn't pass through black.
+fn blend(a: Hsla, b: Hsla, k: f32) -> Hsla {
+    let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+    let alpha = a.a + (b.a - a.a) * k;
+    if alpha <= 0.0 {
+        return transparent_black();
+    }
+    let ch = |x: f32, y: f32| (x * a.a + (y * b.a - x * a.a) * k) / alpha;
+    Rgba {
+        r: ch(a.r, b.r),
+        g: ch(a.g, b.g),
+        b: ch(a.b, b.b),
+        a: alpha,
+    }
+    .into()
+}
+
+/// A colour as the tree's own, for a style.
+fn solid(h: Hsla) -> Color {
+    let c: Rgba = h.into();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    Color::Rgba(byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a))
+}
+
+/// A transform's turn, scale and skew in `b`, as a matrix, for what a view paints.
+fn turned(tf: &Tf, b: Bounds<Pixels>) -> Option<[f32; 6]> {
+    tf.matrix(
+        b.origin.x.f(),
+        b.origin.y.f(),
+        b.size.width.f(),
+        b.size.height.f(),
+    )
+}
+
+/// A node painted where its transform moves it and laid out where it was, as CSS's
+/// `translate` does: what's around it doesn't move, and the pointer finds it where it
+/// shows.
+struct Moved {
+    child: AnyElement,
+    tf: Tf,
+    scale: f32,
+}
+
+impl IntoElement for Moved {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Moved {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (x, y) = self
+            .tf
+            .offset(bounds.size.width.f(), bounds.size.height.f(), self.scale);
+        window.with_element_offset(point(px(x), px(y)), |window| {
+            self.child.prepaint(window, cx)
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
     }
 }
 

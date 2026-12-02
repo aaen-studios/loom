@@ -7,6 +7,7 @@ pub mod draw;
 mod paint;
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -27,6 +28,8 @@ pub struct View {
     pub id: String,
     pub width: Width,
     pub tree: Node,
+    /// Its own keyframes, by name, for `anim`.
+    pub keyframes: HashMap<String, Vec<Key>>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
     sum: u64,
 }
@@ -60,6 +63,7 @@ impl View {
                 _ => Width::Fill,
             },
             tree,
+            keyframes: keyframes(v.get("keyframes")),
             sum: h.finish(),
         })
     }
@@ -301,7 +305,550 @@ pub struct Style {
     pub clamp: Option<usize>,
     pub ws: Option<String>,
     pub group: Option<bool>,
-    pub anim: Option<String>,
+    pub tf: Option<Tf>,
+    pub tr: Option<Tr>,
+    pub anim: Option<Anim>,
+    pub enter: Option<Enter>,
+}
+
+/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`.
+pub type Ease = [f32; 4];
+
+pub const LINEAR: Ease = [0.0, 0.0, 1.0, 1.0];
+/// CSS's `ease`, what a transition or an animation without one has.
+pub const EASE: Ease = [0.25, 0.1, 0.25, 1.0];
+pub const EASE_OUT: Ease = [0.0, 0.0, 0.58, 1.0];
+
+/// An easing by its name in the tree (docs/weft-ir.md, "Style"), or `or`.
+fn ease(v: &Value, or: Ease) -> Ease {
+    match v.get("ease").and_then(Value::as_str) {
+        Some("linear") => LINEAR,
+        Some("in") | Some("ease-in") => [0.42, 0.0, 1.0, 1.0],
+        Some("out") | Some("ease-out") => EASE_OUT,
+        Some("in-out") | Some("ease-in-out") => [0.42, 0.0, 0.58, 1.0],
+        Some("spring") => [0.34, 1.56, 0.64, 1.0],
+        Some("ease") => EASE,
+        _ => or,
+    }
+}
+
+/// How far an easing has got at `t`, from 0 to 1 (more or less, for a spring).
+pub fn eased(e: Ease, t: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    if e == LINEAR {
+        return t;
+    }
+    let [x1, y1, x2, y2] = e;
+    let curve = |a: f32, b: f32, s: f32| {
+        let r = 1.0 - s;
+        3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
+    };
+    // The point along the curve whose x is t: Newton's steps, then halving if they stray.
+    let mut s = t;
+    for _ in 0..8 {
+        let x = curve(x1, x2, s) - t;
+        if x.abs() < 1e-5 {
+            return curve(y1, y2, s);
+        }
+        let r = 1.0 - s;
+        let dx = 3.0 * r * r * x1 + 6.0 * r * s * (x2 - x1) + 3.0 * s * s * (1.0 - x2);
+        if dx.abs() < 1e-6 {
+            break;
+        }
+        s -= x / dx;
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    s = t;
+    for _ in 0..30 {
+        let x = curve(x1, x2, s);
+        if (x - t).abs() < 1e-5 {
+            break;
+        }
+        if x < t {
+            lo = s;
+        } else {
+            hi = s;
+        }
+        s = (lo + hi) / 2.0;
+    }
+    curve(y1, y2, s)
+}
+
+pub fn lerp(a: f32, b: f32, k: f32) -> f32 {
+    a + (b - a) * k
+}
+
+fn lerp2(a: [f32; 2], b: [f32; 2], k: f32) -> [f32; 2] {
+    [lerp(a[0], b[0], k), lerp(a[1], b[1], k)]
+}
+
+/// A move along one axis: pixels, and a fraction of the node's own size, as
+/// `translate-y-2` and `-translate-y-1/2` say.
+fn shift(v: &Value) -> Option<[f32; 2]> {
+    match Len::of(v)? {
+        Len::Px(p) => Some([p, 0.0]),
+        Len::Pct(f) => Some([0.0, f]),
+        Len::Full => Some([0.0, 1.0]),
+        Len::Fit | Len::Auto => Some([0.0, 0.0]),
+    }
+}
+
+fn pair_or_one(v: Option<&Value>) -> Option<[f32; 2]> {
+    match v? {
+        Value::Number(n) => {
+            let n = n.as_f64()? as f32;
+            Some([n, n])
+        }
+        a => {
+            let n = nums(Some(a));
+            (n.len() == 2).then(|| [n[0], n[1]])
+        }
+    }
+}
+
+/// A transform: moved by `tx` and `ty`, turned `rotate` degrees, scaled and skewed
+/// (degrees), all about `origin`, fractions of its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tf {
+    pub tx: [f32; 2],
+    pub ty: [f32; 2],
+    pub rotate: f32,
+    pub scale: [f32; 2],
+    pub skew: [f32; 2],
+    pub origin: [f32; 2],
+}
+
+impl Default for Tf {
+    fn default() -> Tf {
+        Tf {
+            tx: [0.0, 0.0],
+            ty: [0.0, 0.0],
+            rotate: 0.0,
+            scale: [1.0, 1.0],
+            skew: [0.0, 0.0],
+            origin: [0.5, 0.5],
+        }
+    }
+}
+
+impl Tf {
+    fn of(v: &Value) -> Option<Tf> {
+        if !v.is_object() {
+            return None;
+        }
+        let mut t = Tf::default();
+        t.read(v);
+        if let Some(o) = pair_or_one(v.get("origin")) {
+            t.origin = o;
+        }
+        Some(t)
+    }
+
+    /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
+    fn read(&mut self, v: &Value) {
+        if let Some(x) = v.get("tx").and_then(shift) {
+            self.tx = x;
+        }
+        if let Some(y) = v.get("ty").and_then(shift) {
+            self.ty = y;
+        }
+        if let Some(r) = num(v, "rotate") {
+            self.rotate = r;
+        }
+        if let Some(s) = pair_or_one(v.get("scale")) {
+            self.scale = s;
+        }
+        if let Some(s) = pair_or_one(v.get("skew")) {
+            self.skew = s;
+        }
+    }
+
+    /// Whether it only moves the node, which any node can do.
+    pub fn moves_only(&self) -> bool {
+        self.rotate == 0.0 && self.scale == [1.0, 1.0] && self.skew == [0.0, 0.0]
+    }
+
+    /// How far it moves a node `w` by `h`, with `scale` for its pixels.
+    pub fn offset(&self, w: f32, h: f32, scale: f32) -> (f32, f32) {
+        (
+            self.tx[0] * scale + self.tx[1] * w,
+            self.ty[0] * scale + self.ty[1] * h,
+        )
+    }
+
+    /// Its turn, scale and skew about its origin in the box at (x, y), `w` by `h`, as
+    /// a matrix as SVG's, or none when it has none.
+    pub fn matrix(&self, x: f32, y: f32, w: f32, h: f32) -> Option<[f32; 6]> {
+        if self.moves_only() {
+            return None;
+        }
+        let (ox, oy) = (x + self.origin[0] * w, y + self.origin[1] * h);
+        let (sin, cos) = self.rotate.to_radians().sin_cos();
+        let [sx, sy] = self.scale;
+        let (kx, ky) = (
+            self.skew[0].to_radians().tan(),
+            self.skew[1].to_radians().tan(),
+        );
+        // rotate · scale · skew, as CSS's transform list says them.
+        let rs = [cos * sx, sin * sx, -sin * sy, cos * sy];
+        let a = rs[0] + rs[2] * ky;
+        let b = rs[1] + rs[3] * ky;
+        let c = rs[0] * kx + rs[2];
+        let d = rs[1] * kx + rs[3];
+        Some([a, b, c, d, ox - (a * ox + c * oy), oy - (b * ox + d * oy)])
+    }
+
+    /// This one `k` of the way to `b`.
+    pub fn mix(&self, b: &Tf, k: f32) -> Tf {
+        Tf {
+            tx: lerp2(self.tx, b.tx, k),
+            ty: lerp2(self.ty, b.ty, k),
+            rotate: lerp(self.rotate, b.rotate, k),
+            scale: lerp2(self.scale, b.scale, k),
+            skew: lerp2(self.skew, b.skew, k),
+            origin: b.origin,
+        }
+    }
+}
+
+/// A transition: what eases between a node's styles, how long it takes and after what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tr {
+    pub colors: bool,
+    pub opacity: bool,
+    pub transform: bool,
+    pub ms: f32,
+    pub ease: Ease,
+    pub delay: f32,
+}
+
+impl Tr {
+    fn of(v: &Value) -> Option<Tr> {
+        if !v.is_object() {
+            return None;
+        }
+        let props: Vec<&str> = match v.get("props") {
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+            _ => vec!["colors"],
+        };
+        Some(Tr {
+            colors: props.contains(&"colors"),
+            opacity: props.contains(&"opacity"),
+            transform: props.contains(&"transform"),
+            ms: num(v, "ms").unwrap_or(150.0).max(0.0),
+            ease: ease(v, EASE),
+            delay: num(v, "delay").unwrap_or(0.0).max(0.0),
+        })
+    }
+}
+
+/// An animation: one of the view's keyframes, or loom's own, played `iter` times (as
+/// often as it likes when infinite), each `ms` long, after `delay`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Anim {
+    pub name: String,
+    pub ms: f32,
+    pub ease: Ease,
+    pub delay: f32,
+    pub iter: f32,
+    pub dir: String,
+}
+
+impl Anim {
+    fn of(v: &Value) -> Option<Anim> {
+        Some(Anim {
+            name: v.get("name")?.as_str()?.to_string(),
+            ms: num(v, "ms").unwrap_or(1000.0).max(0.0),
+            ease: ease(v, EASE),
+            delay: num(v, "delay").unwrap_or(0.0),
+            iter: match v.get("iter") {
+                Some(Value::String(s)) if s == "inf" => f32::INFINITY,
+                Some(n) => n.as_f64().map(|n| n as f32).unwrap_or(1.0).max(0.0),
+                None => 1.0,
+            },
+            dir: text(v, "dir"),
+        })
+    }
+
+    /// Where it is `ms` after it started, as a fraction of its keyframes, or none while
+    /// it waits out its delay and once it's done, when the node is as its style says.
+    pub fn phase(&self, ms: f32) -> Option<f32> {
+        let t = ms - self.delay;
+        if t < 0.0 || self.ms <= 0.0 {
+            return None;
+        }
+        let n = t / self.ms;
+        if n >= self.iter {
+            return None;
+        }
+        let (k, f) = (n.floor(), n - n.floor());
+        let odd = (k as i64) % 2 == 1;
+        Some(match self.dir.as_str() {
+            "reverse" => 1.0 - f,
+            "alternate" if odd => 1.0 - f,
+            "alternate-reverse" if !odd => 1.0 - f,
+            _ => f,
+        })
+    }
+
+    /// Whether it's still to play, or playing, `ms` after it started.
+    pub fn going(&self, ms: f32) -> bool {
+        self.iter.is_infinite() || ms - self.delay < self.ms * self.iter
+    }
+}
+
+/// An entrance, played once when the node first shows: from these to its own style.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Enter {
+    pub fade: f32,
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub ms: f32,
+    pub ease: Ease,
+}
+
+impl Enter {
+    fn of(v: &Value) -> Option<Enter> {
+        if !v.is_object() {
+            return None;
+        }
+        Some(Enter {
+            fade: num(v, "fade").unwrap_or(1.0).clamp(0.0, 1.0),
+            x: num(v, "x").unwrap_or(0.0),
+            y: num(v, "y").unwrap_or(0.0),
+            scale: num(v, "scale").unwrap_or(1.0),
+            ms: num(v, "ms").unwrap_or(200.0).max(0.0),
+            ease: ease(v, EASE_OUT),
+        })
+    }
+}
+
+/// A keyframe: at what fraction of the animation, what it says, and how the stretch
+/// after it eases, when not as the animation does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Key {
+    pub at: f32,
+    pub opacity: Option<f32>,
+    pub tx: Option<[f32; 2]>,
+    pub ty: Option<[f32; 2]>,
+    pub rotate: Option<f32>,
+    pub scale: Option<[f32; 2]>,
+    pub skew: Option<[f32; 2]>,
+    pub bg: Option<Color>,
+    pub fg: Option<Color>,
+    pub bc: Option<Color>,
+    pub w: Option<f32>,
+    pub h: Option<f32>,
+    pub ease: Option<Ease>,
+}
+
+const KEY: Key = Key {
+    at: 0.0,
+    opacity: None,
+    tx: None,
+    ty: None,
+    rotate: None,
+    scale: None,
+    skew: None,
+    bg: None,
+    fg: None,
+    bc: None,
+    w: None,
+    h: None,
+    ease: None,
+};
+
+/// loom's own animations, as Weft's web renderer has them (design/weft.js).
+const SPIN: [Key; 1] = [Key {
+    at: 1.0,
+    rotate: Some(360.0),
+    ..KEY
+}];
+const PULSE: [Key; 1] = [Key {
+    at: 0.5,
+    opacity: Some(0.5),
+    ..KEY
+}];
+const BOUNCE: [Key; 3] = [
+    Key {
+        at: 0.0,
+        ty: Some([0.0, -0.25]),
+        ease: Some([0.8, 0.0, 1.0, 1.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        ty: Some([0.0, 0.0]),
+        ease: Some([0.0, 0.0, 0.2, 1.0]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        ty: Some([0.0, -0.25]),
+        ease: Some([0.8, 0.0, 1.0, 1.0]),
+        ..KEY
+    },
+];
+const PING: [Key; 2] = [
+    Key {
+        at: 0.75,
+        scale: Some([2.0, 2.0]),
+        opacity: Some(0.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        scale: Some([2.0, 2.0]),
+        opacity: Some(0.0),
+        ..KEY
+    },
+];
+const SHIMMER: [Key; 3] = [
+    Key {
+        at: 0.0,
+        opacity: Some(1.0),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        opacity: Some(0.55),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        opacity: Some(1.0),
+        ..KEY
+    },
+];
+
+/// loom's own keyframes by name.
+pub fn own_keys(name: &str) -> Option<&'static [Key]> {
+    Some(match name {
+        "spin" => &SPIN,
+        "pulse" => &PULSE,
+        "bounce" => &BOUNCE,
+        "ping" => &PING,
+        "shimmer" => &SHIMMER,
+        _ => return None,
+    })
+}
+
+impl Key {
+    fn of(v: &Value) -> Option<Key> {
+        let at = v.get(0)?.as_f64()? as f32;
+        let s = v.get(1)?;
+        // A transform's parts, at the top or in a `tf`.
+        let inner = s.get("tf");
+        let mut tf = Tf::default();
+        tf.read(s);
+        if let Some(i) = inner {
+            tf.read(i);
+        }
+        let has = |k: &str| s.get(k).is_some() || inner.is_some_and(|i| i.get(k).is_some());
+        let color = |k: &str| s.get(k).and_then(Color::of);
+        let px = |k: &str| match s.get(k).and_then(Len::of) {
+            Some(Len::Px(p)) => Some(p),
+            _ => None,
+        };
+        Some(Key {
+            at: at.clamp(0.0, 1.0),
+            opacity: num(s, "opacity"),
+            tx: has("tx").then_some(tf.tx),
+            ty: has("ty").then_some(tf.ty),
+            rotate: has("rotate").then_some(tf.rotate),
+            scale: has("scale").then_some(tf.scale),
+            skew: has("skew").then_some(tf.skew),
+            bg: color("bg"),
+            fg: color("fg"),
+            bc: color("bc"),
+            w: px("w"),
+            h: px("h"),
+            ease: None,
+        })
+    }
+}
+
+/// The view's own keyframes, by name, each in order.
+fn keyframes(v: Option<&Value>) -> HashMap<String, Vec<Key>> {
+    let mut out = HashMap::new();
+    if let Some(Value::Object(o)) = v {
+        for (name, frames) in o {
+            let Value::Array(a) = frames else {
+                continue;
+            };
+            let mut keys: Vec<Key> = a.iter().filter_map(Key::of).collect();
+            keys.sort_by(|a, b| a.at.total_cmp(&b.at));
+            out.insert(name.clone(), keys);
+        }
+    }
+    out
+}
+
+/// A property through an animation's keyframes at `p`, from 0 to 1: from frame to frame,
+/// each stretch eased as its first frame says or as the animation does, with the node's
+/// own value (`own`) at the start and end where no frame says it. None when no frame
+/// says it.
+pub fn track<T: Copy>(
+    keys: &[Key],
+    get: impl Fn(&Key) -> Option<T>,
+    own: Option<T>,
+    p: f32,
+    ease: Ease,
+    mix: impl Fn(T, T, f32) -> T,
+) -> Option<T> {
+    let mut pts: Vec<(f32, T, Ease)> = keys
+        .iter()
+        .filter_map(|k| Some((k.at, get(k)?, k.ease.unwrap_or(ease))))
+        .collect();
+    let (first, last) = (pts.first()?.0, pts.last()?.0);
+    if let Some(o) = own {
+        if first > 0.0 {
+            pts.insert(0, (0.0, o, ease));
+        }
+        if last < 1.0 {
+            pts.push((1.0, o, ease));
+        }
+    }
+    if p <= pts[0].0 {
+        return Some(pts[0].1);
+    }
+    for w in pts.windows(2) {
+        let ((a_at, a, e), (b_at, b, _)) = (w[0], w[1]);
+        if p <= b_at {
+            let span = b_at - a_at;
+            let t = if span > 0.0 { (p - a_at) / span } else { 1.0 };
+            return Some(mix(a, b, eased(e, t)));
+        }
+    }
+    pts.last().map(|x| x.1)
+}
+
+/// `track` for a number.
+pub fn track_num(
+    keys: &[Key],
+    get: impl Fn(&Key) -> Option<f32>,
+    own: Option<f32>,
+    p: f32,
+    ease: Ease,
+) -> Option<f32> {
+    track(keys, get, own, p, ease, lerp)
+}
+
+/// `track` for a pair.
+pub fn track_pair(
+    keys: &[Key],
+    get: impl Fn(&Key) -> Option<[f32; 2]>,
+    own: [f32; 2],
+    p: f32,
+    ease: Ease,
+) -> Option<[f32; 2]> {
+    track(keys, get, Some(own), p, ease, lerp2)
 }
 
 macro_rules! over {
@@ -405,11 +952,10 @@ impl Style {
             clamp: v.get("clamp").and_then(Value::as_u64).map(|n| n as usize),
             ws: s("ws"),
             group: v.get("group").and_then(Value::as_bool),
-            anim: v
-                .get("anim")
-                .and_then(|a| a.get("name"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            tf: v.get("tf").and_then(Tf::of),
+            tr: v.get("tr").and_then(Tr::of),
+            anim: v.get("anim").and_then(Anim::of),
+            enter: v.get("enter").and_then(Enter::of),
         }
     }
 
@@ -419,7 +965,7 @@ impl Style {
         over!(a, b; display, dir, wrap, gap, align, justify, self_align, content, grow, shrink,
             basis, cols, rows, col, row, abs, inset, w, h, minw, minh, maxw, maxh, aspect, p, m,
             overflow, bg, fg, bw, bc, bs, r, ring, shadow, opacity, size, weight, mono, italic,
-            lh, lhpx, talign, case, deco, clamp, ws, group, anim);
+            lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter);
         a
     }
 }
@@ -1093,6 +1639,109 @@ mod tests {
             reply_lines(&[("From".into(), json!("Oslo")), ("Bike".into(), json!(true))]),
             "From: Oslo\nBike: yes"
         );
+    }
+
+    #[test]
+    fn reads_motion() {
+        let v = View::of(&json!({"keyframes": {"breathe": [
+                [1, {"scale": [1, 1]}], [0, {"scale": [1, 1], "opacity": 0.5}], [0.5, {"scale": [1.2, 1.2], "bg": "@accent"}]]},
+            "tree": {"t": "box", "id": "n0", "s": {
+                "tf": {"rotate": 45, "scale": [1.1, 1.1], "tx": 8, "ty": "-50%", "origin": [0, 1]},
+                "tr": {"props": ["colors", "opacity"], "ms": 200, "ease": "spring", "delay": 50},
+                "anim": {"name": "breathe", "ms": 3000, "ease": "in-out", "iter": "inf", "dir": "alternate"},
+                "enter": {"fade": 0, "y": 8, "ms": 300}}}}))
+        .unwrap();
+        let s = &v.tree.s;
+        let tf = s.tf.unwrap();
+        assert_eq!(tf.rotate, 45.0);
+        assert_eq!(tf.scale, [1.1, 1.1]);
+        assert_eq!(tf.tx, [8.0, 0.0]);
+        assert_eq!(tf.ty, [0.0, -0.5]);
+        assert_eq!(tf.origin, [0.0, 1.0]);
+        assert_eq!(tf.offset(100.0, 40.0, 1.0), (8.0, -20.0));
+        let tr = s.tr.as_ref().unwrap();
+        assert!(tr.colors && tr.opacity && !tr.transform);
+        assert_eq!((tr.ms, tr.delay), (200.0, 50.0));
+        let a = s.anim.as_ref().unwrap();
+        assert_eq!(a.name, "breathe");
+        assert!(a.iter.is_infinite());
+        assert_eq!(a.dir, "alternate");
+        let e = s.enter.as_ref().unwrap();
+        assert_eq!(
+            (e.fade, e.y, e.x, e.scale, e.ms),
+            (0.0, 8.0, 0.0, 1.0, 300.0)
+        );
+        // Keyframes in order, with only what each says.
+        let k = &v.keyframes["breathe"];
+        assert_eq!(k.iter().map(|k| k.at).collect::<Vec<_>>(), [0.0, 0.5, 1.0]);
+        assert_eq!(k[0].opacity, Some(0.5));
+        assert_eq!(k[1].opacity, None);
+        assert_eq!(k[1].scale, Some([1.2, 1.2]));
+        assert_eq!(k[1].rotate, None);
+        assert_eq!(k[1].bg, Some(Color::Token("accent".into(), 1.0)));
+        // A style without them has none.
+        let plain = Style::of(&json!({"opacity": 0.5}));
+        assert!(plain.tf.is_none() && plain.tr.is_none() && plain.anim.is_none());
+        assert!(plain.enter.is_none());
+    }
+
+    #[test]
+    fn plays_an_animation() {
+        let a = Anim::of(&json!({"name": "spin", "ms": 1000, "iter": 2, "delay": 100})).unwrap();
+        assert_eq!(a.phase(50.0), None);
+        assert_eq!(a.phase(600.0), Some(0.5));
+        assert_eq!(a.phase(2200.0), None);
+        assert!(a.going(2000.0) && !a.going(2200.0));
+        let back =
+            Anim::of(&json!({"name": "x", "ms": 100, "iter": "inf", "dir": "alternate"})).unwrap();
+        assert!((back.phase(125.0).unwrap() - 0.75).abs() < 1e-4);
+        assert!((back.phase(25.0).unwrap() - 0.25).abs() < 1e-4);
+        // Spin turns a whole turn, from where it was.
+        let spin = own_keys("spin").unwrap();
+        assert_eq!(
+            track_num(spin, |k| k.rotate, Some(0.0), 0.25, LINEAR),
+            Some(90.0)
+        );
+        // Pulse fades to half and back.
+        let pulse = own_keys("pulse").unwrap();
+        assert_eq!(
+            track_num(pulse, |k| k.opacity, Some(1.0), 0.5, LINEAR),
+            Some(0.5)
+        );
+        assert_eq!(
+            track_num(pulse, |k| k.opacity, Some(1.0), 1.0, LINEAR),
+            Some(1.0)
+        );
+        // What no keyframe says isn't animated.
+        assert_eq!(track_num(pulse, |k| k.rotate, Some(0.0), 0.5, LINEAR), None);
+    }
+
+    #[test]
+    fn eases_as_css_does() {
+        assert_eq!(eased(LINEAR, 0.3), 0.3);
+        assert_eq!(eased(EASE, 0.0), 0.0);
+        assert_eq!(eased(EASE, 1.0), 1.0);
+        // CSS's ease is about 0.8 halfway.
+        assert!((eased(EASE, 0.5) - 0.8024).abs() < 0.01);
+        // A spring overshoots.
+        let spring = [0.34, 1.56, 0.64, 1.0];
+        assert!(eased(spring, 0.6) > 1.0);
+    }
+
+    #[test]
+    fn a_transform_turns_about_its_origin() {
+        let tf = Tf {
+            rotate: 90.0,
+            ..Tf::default()
+        };
+        let m = tf.matrix(0.0, 0.0, 10.0, 10.0).unwrap();
+        // The middle stays; the top left corner goes to the top right.
+        let at = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let (mx, my) = at(5.0, 5.0);
+        assert!((mx - 5.0).abs() < 1e-4 && (my - 5.0).abs() < 1e-4);
+        let (cx, cy) = at(0.0, 0.0);
+        assert!((cx - 10.0).abs() < 1e-4 && cy.abs() < 1e-4);
+        assert!(Tf::default().matrix(0.0, 0.0, 10.0, 10.0).is_none());
     }
 
     #[test]
