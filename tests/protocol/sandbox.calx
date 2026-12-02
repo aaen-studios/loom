@@ -9,6 +9,12 @@ module tests.protocol.sandbox
 // sandbox, in the instance's Deno, under the sandbox's limits, and call her MCP
 // server there. Removing the member removes the sandbox and the folder.
 //
+// Her sandbox reaches the internet and loom's tools, but none of the server's own
+// addresses, its loopback, the networks it's on or a cloud's metadata, and its
+// root can't take that fence down (server/fence.calx). In CI it also has a
+// tailnet's address, a home's, a cloud's and a public one to keep away from, on a
+// dummy interface (tests/kit.calx, `fenced`).
+//
 // It needs Linux, and Podman with pasta (the passt package) or Docker, and
 // says which it skipped.
 //
@@ -20,7 +26,7 @@ import std.process.{Command, exit}
 import std.thread.{sleep}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, calx, check, loom}
+import tests.kit.{Fenced, Instance, calx, check, fenced, loom}
 
 const IMAGE: str = "localhost/loom-sandbox-test"
 
@@ -56,7 +62,7 @@ fn build_image(runtime: String, mark: str) ! Error {
     try sh(calx(), [String("build"), String("tests/fake_mcp/main.calx"), String("-o"), "{ctx}/fake-mcp"])
     let lines: List<String> = [
         String("FROM docker.io/library/ubuntu:24.04"),
-        String("RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 && rm -rf /var/lib/apt/lists/*"),
+        String("RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 iproute2 && rm -rf /var/lib/apt/lists/*"),
         String("COPY loom fake-agent fake-mcp /usr/local/bin/"),
         String("RUN ldd /usr/local/bin/loom && loom version"),
         "RUN echo {mark} > /loom-image",
@@ -159,6 +165,32 @@ fn code_mode(runtime: String, ann: mut Session, owner: mut Session, ann_id: Stri
     try check(where == "same", "while it waits, Deno runs the script in her sandbox, under its limits")
     try ann.send(Obj.new().s("t", String("approve")).s("call", str_at(asked, "call") ?? String()).b("allow", true).done())
     try check(reply_text(try reply_in(mut ann, LONG)) == "run_code: Returned:\n5", "and her yes lets it go on")
+}
+
+// Her sandbox's fence (PLAN.md, "Sandboxes"; server/fence.calx): her agent, from
+// her sandbox, reaches the internet, by address and by name, but none of what `f`
+// keeps it from: the server's loopback and own addresses, the networks it's on
+// and a cloud's metadata. Its root can't take the fence down.
+fn fenced_off(runtime: String, ann: mut Session, chat: String, ann_id: String, f: Fenced) ! Error {
+    var steps = List<String>()
+    for t in f.closed.copy() { steps.push("/net {t}") }
+    for t in f.open.copy() { steps.push("/net {t}") }
+    try ann.send(Obj.new().s("t", String("send")).s("cid", String("m_net")).s("conversation", chat.copy()).s("text", steps.join("\n")).done())
+    let said = reply_text(try ann.reply())
+    println("      from her sandbox: {said.replace("\n", " ")}")
+    for t in f.closed.copy() {
+        if not said.contains("net {t}: direct closed") { fail "failed: her sandbox reached {t}, which its fence keeps it from: {said}" }
+    }
+    try check(true, "her sandbox reaches none of the server's own addresses, its loopback, the networks it's on, nor a cloud's metadata")
+    for t in f.open.copy() {
+        if not said.contains("net {t}: direct open") { fail "failed: her sandbox didn't reach {t}: {said}" }
+    }
+    try check(true, "but reaches the internet, by address and by name")
+    _ = try ann.until("event", "run.finished")
+    let undone = try Command.new(runtime.copy()).args([String("exec"), String("--user"), String("0"), "loom-{ann_id}", String("ip"), String("rule"), String("del"), String("priority"), String("1001")]).output()
+    let rules = try Command.new(runtime).args([String("exec"), "loom-{ann_id}", String("ip"), String("rule"), String("show")]).output()
+    println("      its root, taking a rule away: {undone.error_text().trim()}")
+    try check(not undone.status.success() and rules.text().contains("1001:"), "and its root can't take the fence down")
 }
 
 // The folders `box` sees, by where they're mounted in it, each with a space after.
@@ -282,7 +314,7 @@ fn moving_files(runtime: String, ann: mut Session, data: String, ann_id: String)
     _ = try ann.cmd("q_44", "agent.delete", Obj.new().s("agent", id).done())
 }
 
-fn run(runtime: String) ! Error {
+fn run(runtime: String, f: Fenced) ! Error {
     println("\n{runtime}:")
     try build_image(runtime.copy(), "1")
     try check(true, "the sandbox image builds")
@@ -323,6 +355,8 @@ fn run(runtime: String) ! Error {
     let instructions = try fs.read_text("{home}/agents/{agent}/CLAUDE.md") ?? String()
     let skill = try fs.read_text("{home}/agents/{agent}/.claude/skills/tidy/SKILL.md") ?? String()
     try check(instructions == "Ann's agent." and skill.contains("name: tidy") and skill.contains("Put things back.") and fs.exists("{home}/agents/{agent}/.claude/skills/tidy/.loom"), "its instructions and her skills go in, written through the sandbox together")
+    _ = try ann.until("event", "run.finished")
+    try fenced_off(runtime.copy(), mut ann, chat.copy(), ann_id.copy(), f)
 
     // Budgets: the owner shares the program's settings, 100 tokens a day each.
     let shared = try owner.cmd("q_4", "acp.share", Obj.new().s("name", String("boxed")).i("tokens", 100).s("per", String("day")).done())
@@ -450,22 +484,33 @@ fn run(runtime: String) ! Error {
 }
 
 fn main() {
-    var ran = 0
+    var runtimes = List<String>()
     for runtime in ["podman", "docker"] {
         let usable = env.os() == "linux" and has(runtime) and (runtime != "podman" or has("pasta"))
-        if not usable {
+        if usable {
+            runtimes.push(String(runtime))
+        } else {
             println("sandbox: skipped {runtime}: it needs Linux, and Podman with pasta, or Docker")
-            continue
-        }
-        match run(String(runtime)) {
-            ok => ran += 1,
-            err(e) => {
-                eprintln("\nsandbox, with {runtime}: {e}")
-                exit(1)
-            },
         }
     }
-    if ran > 0 { println("\nsandbox: all good") }
+    if runtimes.len() == 0 { return }
+    // What the fence keeps a sandbox from, set up before the first is made.
+    let f = match fenced() {
+        ok(made) => made,
+        err(e) => {
+            eprintln("\nsandbox: setting up the fence's test: {e}")
+            exit(1)
+        },
+    }
+    for runtime in runtimes {
+        if let err(e) = run(runtime.copy(), f) {
+            eprintln("\nsandbox, with {runtime}: {e}")
+            f.end()
+            exit(1)
+        }
+    }
+    f.end()
+    println("\nsandbox: all good")
 }
 
 // The command lines of the processes in the sandbox `box` that carry an agent

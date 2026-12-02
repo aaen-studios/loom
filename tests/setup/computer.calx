@@ -5,8 +5,10 @@ module tests.setup.computer
 // image (built here the first time, a few minutes), and drives it as an agent
 // would: a picture of the screen, a command, LibreOffice Writer started, words
 // typed into it and the document saved with its keys into the agent's folder,
-// which is checked from outside. Then it's paused, woken, stopped, woken again,
-// and removed with its disk.
+// which is checked from outside. Its network reaches the internet but none of
+// the server's own addresses or networks, made and started again (server/
+// fence.calx). Then it's paused, woken, stopped, woken again, and removed with
+// its disk.
 //
 //     calx tests/setup/computer.calx [OUT]
 //
@@ -23,7 +25,7 @@ import server.computer
 import server.systems
 import server.store.{now}
 import server.computer.{Back, BackTo, In, Op, Spec}
-import tests.kit.{check}
+import tests.kit.{Fenced, check, fenced}
 
 // How long a call may take: the first builds the image.
 const FIRST_MS: i64 = 1500000
@@ -122,6 +124,8 @@ fn main() ! Error {
         return
     }
     println("ok    runtime: {rt.kind}{if rt.oci.len() > 0 { " with " } else { "" }}{rt.oci}{if rt.host.len() > 0 { ", {rt.host}" } else { "" }}")
+    // What its fence keeps it from, set up before it's made.
+    let f = try fenced()
     var kept = if rt.host == "wsl" { computer.keep_distro(computer.distro()) } else { none }
     let folder = "{data}/agents/a_test"
     try fs.make_dir_all(folder.copy())
@@ -137,6 +141,7 @@ fn main() ! Error {
     let ran = try rig.call("run", Obj.new().s("command", String("echo hello from $(whoami) in $PWD; ls -d ~/loom")).done(), CALL_MS)
     println("      {text_in(ran.copy())}")
     try check(text_in(ran.copy()).contains("hello from agent in /home/agent") and text_in(ran.copy()).contains("exit code 0"), "a command runs as agent in its home")
+    try fence_holds(mut rig, f, "made")
     let started = try rig.call("run", Obj.new().s("command", String("libreoffice --writer --norestore")).b("background", true).done(), CALL_MS)
     try check(not failed(started.copy()), "LibreOffice starts in the background")
     // Writer's window, once it's up.
@@ -194,6 +199,7 @@ fn main() ! Error {
     var rig2 = Rig { to: to2, back: back2, out: rig.out.copy(), shots: rig.shots, next: 100 }
     let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)
     try check(text_in(again.copy()).contains("had stopped") and text_in(again.copy()).contains("hi") and text_in(again.copy()).contains("agent-note.odt"), "a stopped computer starts again with its disk as it was")
+    try fence_holds(mut rig2, f, "started again")
     rig2.to.send(In.Remove)
     try rig2.until_state("removed")
     thread2.join()
@@ -205,5 +211,29 @@ fn main() ! Error {
         _ = child.wait()
     }
     try fs.remove_dir_all(data)
+    f.end()
     println("all passed")
+}
+
+// Its fence (server/fence.calx), once it's `when`: from its own shell, the
+// internet answers, by address and by name, but none of what `f` keeps it from
+// (the server's loopback and own addresses, the networks it's on, a cloud's
+// metadata) does, and its root, with sudo, can't take the fence down.
+fn fence_holds(rig: mut Rig, f: Fenced, when: str) ! Error {
+    var all = f.closed.copy()
+    all.extend(f.open.copy())
+    let targets = all.join(" ")
+    let probe = #"for t in #{targets}; do h=${t%:*}; p=${t##*:}; if timeout 4 bash -c "exec 3<>/dev/tcp/$h/$p" 2>/dev/null; then echo "$t open"; else echo "$t closed"; fi; done"#
+    let reached = text_in(try rig.call("run", Obj.new().s("command", probe).done(), CALL_MS))
+    for t in f.closed.copy() {
+        if not reached.contains("{t} closed\n") { fail "failed: once {when}, its computer reached {t}, which its fence keeps it from:\n{reached}" }
+    }
+    println("ok    once {when}, it reaches none of the server's own addresses, its loopback, the networks it's on, nor a cloud's metadata")
+    for t in f.open.copy() {
+        if not reached.contains("{t} open\n") { fail "failed: once {when}, its computer didn't reach {t}:\n{reached}" }
+    }
+    try check(true, "but reaches the internet, by address and by name")
+    let undone = text_in(try rig.call("run", Obj.new().s("command", String("sudo -n ip rule del priority 1001; ip rule show | grep -c '^1001:'")).done(), CALL_MS))
+    println("      its root, taking a rule away: {undone.replace("\n", " ")}")
+    try check(not undone.starts_with("0\n") and not undone.contains("\n0\n"), "and its root can't take the fence down")
 }
