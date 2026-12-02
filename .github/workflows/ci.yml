@@ -351,6 +351,10 @@ jobs:
           grep -q '"user":"node"' status.json
           # The agents' browser, with fonts, and nothing it lacks.
           grep -q '"browser":{"path":"/usr/bin/chromium","missing":\[\]}' status.json
+          # The agents' Calx, which builds and runs a script as the image's user.
+          grep -q '"calx":{"path":"/opt/calx/bin/calx","fetch":"","missing":\[\]}' status.json
+          docker exec loom sh -c 'cd /tmp && printf "fn main() {\n    println(\"calx runs here\")\n}\n" > hi.calx && calx hi.calx' | tee calx.txt
+          grep -q 'calx runs here' calx.txt
 
       - name: Logs
         if: failure()

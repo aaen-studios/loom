@@ -1,0 +1,343 @@
+module server.calx_kit
+
+// The Calx loom gives its agents and their routines' gates (PLAN.md, "Calx for
+// agents"): `calx` in their shell, wherever loom runs, with nothing to install.
+//
+// loom's Docker image carries the Calx loom is built with (.calx-version), with
+// the toolchain it builds programs with, on its PATH, so a server in Docker and
+// every sandbox, which runs that image, has it. Anywhere else, a `calx` that
+// loom puts first on its agents' and gates' PATH (`shim`) runs `loom calx`,
+// which fetches that same Calx into the instance's acp/ folder the first time
+// it's needed, checked against the SHA-256s pinned here, and runs it. Calx
+// builds a script before it runs it, so it needs its toolchain too: about
+// 100 MB to fetch, and 400 MB unpacked. A computer with a calx of its own on
+// loom's PATH keeps that one.
+import std.bytes
+import std.crypto.{random_bytes}
+import std.env
+import std.fs
+import std.hash.{sha256}
+import std.http.{Header, get}
+import std.process
+import std.process.{Command}
+import std.tar.{Tar}
+import std.path.{parent_dir}
+import std.thread
+import std.thread.{Task}
+import std.time.{Timestamp}
+import std.zip.{Zip}
+
+// The Calx loom is pinned to, and the SHA-256 of its release for each system,
+// as .calx-version has them. scripts/calx_pin.calx bump writes these with the
+// pin, and a test checks they're the pin's.
+// pin: start
+pub const VERSION: str = "0.1.0-nightly.202611291328"
+
+fn pinned() -> List<(str, str)> {
+    return [
+        ("calx-0.1.0-nightly.202611291328-linux-x64.tar.gz", "30b3b5a6d6fdefb6a3e5500555cbf9f1e4b4b4b9f8425e51cc6889406e7c40c0"),
+        ("calx-0.1.0-nightly.202611291328-linux-arm64.tar.gz", "2c2d8cb6db3146f7fe55c3c8d59dcc533b1bcfe08a3d53e08c29a80eda779636"),
+        ("calx-0.1.0-nightly.202611291328-macos-arm64.tar.gz", "8099fed6948365198cb234ca001e3d5b0a6b73332cf285b89a11762c6d5b7fc5"),
+        ("calx-0.1.0-nightly.202611291328-windows-x64.zip", "050a35091af64b345eb3964540ffd0e383b2780395ed0a2c79c9defea8c1b870"),
+        ("calx-0.1.0-nightly.202611291328-windows-arm64.zip", "a9756abe9b0cd2d6b96558bdbadbcafe09518b1bd60d0edd073dbea5aad41c79"),
+    ]
+}
+// pin: end
+
+// Where Calx's releases are, and how much of one is fetched at most.
+const RELEASES: str = "https://github.com/ellipog/calx/releases/download"
+const ARCHIVE_MOST: usize = 600000000
+const WAIT_MS: u32 = 900000
+// How long a fetch another program started is waited for, and how old its
+// mark may be before it's taken for one that died.
+const WAIT_FOR_OTHER_MS: i64 = 900000
+
+// Calx's name for this system, from installer.platform's ("linux-x86_64",
+// "darwin-aarch64"), or none where Calx has no release.
+pub fn system_of(platform: String) -> String? {
+    let known: List<(str, str)> = [("linux-x86_64", "linux-x64"), ("linux-aarch64", "linux-arm64"), ("darwin-aarch64", "macos-arm64"), ("windows-x86_64", "windows-x64"), ("windows-aarch64", "windows-arm64")]
+    for (p, s) in known {
+        if platform == p { return some(String(s)) }
+    }
+    return none
+}
+
+// The pinned release's archive for `system`, and its SHA-256.
+pub fn archive_of(system: String) -> (String, String)? {
+    let wanted = if system.starts_with("windows-") { "calx-{VERSION}-{system}.zip" } else { "calx-{VERSION}-{system}.tar.gz" }
+    for (file, digest) in pinned() {
+        if file == wanted { return some((String(file), String(digest))) }
+    }
+    return none
+}
+
+// Where a release's file is: Calx's release of the version, which it keeps for
+// every build, or else its rolling nightly, which had the nightlies from
+// before those, as .github/actions/calx/install.sh looks.
+pub fn addresses(file: String) -> List<String> {
+    var out: List<String> = ["{RELEASES}/v{VERSION}/{file}"]
+    if VERSION.contains("-nightly.") { out.push("{RELEASES}/nightly/{file}") }
+    return out
+}
+
+// The folder loom's Calx goes in, in the instance's acp/ folder `acp`: a
+// sandbox sees acp/, and a new pin goes beside the old one.
+pub fn folder(acp: String) -> String {
+    return "{acp}/calx/{VERSION}"
+}
+
+// The calx program in `root`, a Calx folder.
+pub fn program(root: String, windows: bool) -> String {
+    if windows { return "{root}/bin/calx.exe" }
+    return "{root}/bin/calx"
+}
+
+// Whether `root` holds Calx and the toolchain it builds with.
+pub fn fetched(root: String, windows: bool) -> bool {
+    let clang = if windows { "{root}/toolchain/bin/clang.exe" } else { "{root}/toolchain/bin/clang" }
+    return fs.exists(program(root.copy(), windows)) and fs.exists(clang)
+}
+
+// The `calx` loom puts first on its agents' and gates' PATH, which runs `exe`
+// (this program, or the desktop app's loom-mcp) as `loom calx`, with Calx's
+// folder `root`.
+pub fn shim(exe: String, root: String, windows: bool) -> String {
+    if windows { return "@echo off\r\nset \"LOOM_CALX_HOME={root}\"\r\n\"{exe}\" calx %*\r\n" }
+    return "#!/bin/sh\nLOOM_CALX_HOME='{root}' exec \"{exe}\" calx \"$@\"\n"
+}
+
+// The shim's name in its folder.
+pub fn shim_name(windows: bool) -> String {
+    if windows { return String("calx.cmd") }
+    return String("calx")
+}
+
+// The calx on this program's PATH, or none.
+pub fn on_path() -> String? {
+    return process.which(String("calx"))
+}
+
+// What this Linux computer lacks for Calx to build a script: the C library's
+// files a program links with (libc6-dev on Debian and Ubuntu). Nothing
+// elsewhere: Windows' toolchain carries its own, and macOS has the system's.
+pub fn missing() -> List<String> {
+    var out = List<String>()
+    if env.os() != "linux" { return out }
+    let arch = env.native_arch()
+    for dir in ["/usr/lib/{arch}-linux-gnu", String("/usr/lib64"), String("/usr/lib")] {
+        if fs.exists("{dir}/crt1.o") { return out }
+    }
+    out.push(String("libc6-dev"))
+    return out
+}
+
+fn fetch(file: String, digest: String) -> List<u8> ! Error {
+    var why = List<String>()
+    for address in addresses(file.copy()) {
+        var req = get(address.copy(), [Header { name: String("User-Agent"), value: String("loom") }], WAIT_MS, ARCHIVE_MOST)
+        let r = match req.wait() {
+            ok(r) => r,
+            err(e) => {
+                why.push("{address}: {e}")
+                continue
+            },
+        }
+        if r.status != 200 {
+            why.push("{address} answered {r.status}")
+            continue
+        }
+        let got = bytes.hex(sha256(r.body.copy()))
+        if got != digest.to_lower_root() {
+            why.push("{address} has SHA-256 {got}, not {digest}")
+            continue
+        }
+        return r.body.copy()
+    }
+    fail "Calx's {file} didn't download: {why.join("; ")}"
+}
+
+fn unpack(name: String, data: own List<u8>, into: String) ! Error {
+    if name.ends_with(".zip") {
+        let z = match Zip.open(data) {
+            ok(z) => z,
+            err(e) => fail "{name} can't be read: {e}",
+        }
+        if let err(e) = z.extract(into.copy()) { fail "{name} can't be unpacked: {e}" }
+        return
+    }
+    let t = match Tar.open(data) {
+        ok(t) => t,
+        err(e) => fail "{name} can't be read: {e}",
+    }
+    if let err(e) = t.extract(into.copy()) { fail "{name} can't be unpacked: {e}" }
+}
+
+// The toolchain a Calx archive names in its toolchain.txt: its file, then its
+// SHA-256, as Calx's own installer reads it.
+pub fn toolchain_of(note: String) -> (String, String)? {
+    var lines = List<String>()
+    for line in note.lines() {
+        if line.trim().len() > 0 { lines.push(line.trim().copy()) }
+    }
+    if lines.len() < 2 or lines[1].len() != 64 { return none }
+    return some((lines[0].copy(), lines[1].to_lower_root()))
+}
+
+// The mark a fetch leaves beside `root` while it runs, so another waits for it
+// instead of fetching it twice.
+fn mark_of(root: String) -> String {
+    return "{root}.fetching"
+}
+
+fn fresh_mark(mark: String) -> bool {
+    let m = match fs.metadata(mark) {
+        ok(m) => m,
+        err(_) => return false,
+    }
+    return now_ms() - m.modified.unix_ms < WAIT_FOR_OTHER_MS
+}
+
+// Fetches the pinned Calx for `system` into `root`, with its toolchain, unless
+// it's there: each file checked against its SHA-256, unpacked beside `root`,
+// and moved into place whole, so a fetch that stops halfway leaves nothing a
+// later one takes for Calx. One already under way, in this program or
+// another, is waited for.
+pub fn fetch_into(root: String, system: String) ! Error {
+    let windows = system.starts_with("windows-")
+    if fetched(root.copy(), windows) { return }
+    let (file, digest) = archive_of(system.copy()) else { fail "Calx has no release for {system}" }
+    let mark = mark_of(root.copy())
+    let base = parent_dir(root.copy()) ?? String(".")
+    try fs.make_dir_all(base.copy())
+    let started = now_ms()
+    while fresh_mark(mark.copy()) and not fetched(root.copy(), windows) {
+        if now_ms() - started > WAIT_FOR_OTHER_MS { break }
+        unsafe { thread.sleep(1000000000) }
+    }
+    if fetched(root.copy(), windows) { return }
+    try fs.write_text(mark.copy(), String(VERSION))
+    let part = "{root}.part-{bytes.hex(random_bytes(6))}"
+    let why: String? = match fetch_parts(file, digest, part.copy(), root.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    if fs.exists(part.copy()) {
+        if let err(e) = fs.remove_dir_all(part) { eprintln("loom: {e}") }
+    }
+    if let err(e) = fs.remove_file(mark) { eprintln("loom: {e}") }
+    if let w = why { fail "{w}" }
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+fn fetch_parts(file: String, digest: String, part: String, root: String) ! Error {
+    try fs.make_dir_all(part.copy())
+    try unpack(file.copy(), try fetch(file.copy(), digest), part.copy())
+    let unpacked = "{part}/calx"
+    if not fs.exists("{unpacked}/bin") { fail "Calx's {file} has no calx/bin" }
+    let note = try fs.read_text("{unpacked}/toolchain.txt") ?? String()
+    let (tool_file, tool_digest) = toolchain_of(note) else { fail "Calx's {file} doesn't name its toolchain" }
+    try unpack(tool_file.copy(), try fetch(tool_file.copy(), tool_digest), unpacked.copy())
+    if fs.exists(root.copy()) { try fs.remove_dir_all(root.copy()) }
+    try fs.rename(unpacked, root)
+}
+
+struct Fetcher {
+    root: String
+    system: String
+}
+
+impl Task for Fetcher {
+    fn run(own self) {
+        if let err(e) = fetch_into(self.root.copy(), self.system.copy()) { eprintln("loom: Calx: {e}") }
+    }
+}
+
+// Starts fetching the pinned Calx into `root` on a thread of its own, unless
+// it's there or on its way: so a routine's gate in Calx, kept now, finds it
+// at its first run.
+pub fn fetch_soon(root: String, system: String) {
+    if fetched(root.copy(), system.starts_with("windows-")) or fresh_mark(mark_of(root.copy())) { return }
+    _ = unsafe { Thread.spawn(Fetcher { root: root.copy(), system: system.copy() }) }
+}
+
+// `loom calx ARGS`: runs the pinned Calx in LOOM_CALX_HOME, as the shim
+// gives it, fetching it there first if it isn't yet, and exits as it does.
+pub fn calx_command(words: List<String>) -> u8 {
+    let root = env.variable(String("LOOM_CALX_HOME")) ?? String()
+    if root.len() == 0 {
+        eprintln("loom calx: this runs as the calx loom gives its agents, which sets LOOM_CALX_HOME.")
+        return 2
+    }
+    let platform = "{if env.os() == "macos" { String("darwin") } else { env.os() }}-{env.native_arch()}"
+    let system = system_of(platform.copy()) else {
+        eprintln("loom calx: Calx has no release for {platform}.")
+        return 1
+    }
+    let windows = system.starts_with("windows-")
+    if not fetched(root.copy(), windows) {
+        eprintln("loom: fetching Calx {VERSION} for this computer, once: about 100 MB, with the toolchain it builds with.")
+        if let err(e) = fetch_into(root.copy(), system) {
+            eprintln("loom calx: {e}")
+            return 1
+        }
+    }
+    let rest = if words.len() > 1 { words[1..].copy() } else { List<String>() }
+    let status = match Command.new(program(root, windows)).args(rest).env(String("CALX_NO_UPDATE_CHECK"), String("1")).status() {
+        ok(s) => s,
+        err(e) => {
+            eprintln("loom calx: {e}")
+            return 1
+        },
+    }
+    let code = status.code ?? 1
+    if code < 0 or code > 255 { return 1 }
+    return u8.wrap(code)
+}
+
+@test
+fn knows_the_release_for_each_system() {
+    assert(system_of(String("linux-x86_64")) == some(String("linux-x64")) and system_of(String("darwin-aarch64")) == some(String("macos-arm64")))
+    assert(system_of(String("darwin-x86_64")) == none and system_of(String("freebsd-x86_64")) == none)
+    let (file, digest) = archive_of(String("windows-x64"))!
+    assert(file == "calx-{VERSION}-windows-x64.zip" and digest.len() == 64)
+    assert(archive_of(String("linux-arm64"))!.0.ends_with("-linux-arm64.tar.gz"))
+    assert(addresses(String("a.tar.gz"))[0] == "https://github.com/ellipog/calx/releases/download/v{VERSION}/a.tar.gz")
+}
+
+@test
+fn the_pin_here_is_loom_s_pin() {
+    // scripts/calx_pin.calx bump writes both: they're the same Calx.
+    let pin = (fs.read_text(String(".calx-version"))!) ?? String()
+    var lines = List<String>()
+    for line in pin.lines() {
+        if line.trim().len() > 0 { lines.push(line.trim().copy()) }
+    }
+    assert(lines[0] == VERSION, "server/calx_kit.calx pins {VERSION}, and .calx-version {lines[0]}: run calx scripts/calx_pin.calx bump")
+    var listed = List<String>()
+    for line in lines[1..] {
+        let (digest, file) = line.split_once("  ") ?? (String(), String())
+        listed.push("{file} {digest}")
+    }
+    var here = List<String>()
+    for (file, digest) in pinned() { here.push("{file} {digest}") }
+    assert(listed == here, "server/calx_kit.calx's SHA-256s aren't .calx-version's: run calx scripts/calx_pin.calx bump")
+}
+
+@test
+fn reads_the_toolchain_an_archive_names() {
+    let note = String("calx-toolchain-llvm-23.1.5-linux-x64.tar.xz\nFC3B075B55732DC4CB46641CE5FC53302E564F3AD2BEE205EB7C4E91AA938202\nLLVM 23.1.5\n")
+    assert(toolchain_of(note) == some((String("calx-toolchain-llvm-23.1.5-linux-x64.tar.xz"), String("fc3b075b55732dc4cb46641ce5fc53302e564f3ad2bee205eb7c4e91aa938202"))))
+    assert(toolchain_of(String("only-a-name.tar.xz\n")) == none)
+}
+
+@test
+fn the_shim_runs_loom_calx() {
+    assert(shim(String("/usr/local/bin/loom"), String("/var/lib/loom/acp/calx/1"), false) == "#!/bin/sh\nLOOM_CALX_HOME='/var/lib/loom/acp/calx/1' exec \"/usr/local/bin/loom\" calx \"$@\"\n")
+    assert(shim(String("C:/loom/loom-mcp.exe"), String("C:/data/acp/calx/1"), true).contains("set \"LOOM_CALX_HOME=C:/data/acp/calx/1\"\r\n\"C:/loom/loom-mcp.exe\" calx %*"))
+    assert(shim_name(true) == "calx.cmd" and shim_name(false) == "calx")
+    assert(folder(String("/data/acp")) == "/data/acp/calx/{VERSION}" and program(String("/r"), true) == "/r/bin/calx.exe")
+    assert(not fetched(String("no-such-folder-anywhere"), false))
+}

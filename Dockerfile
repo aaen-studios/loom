@@ -9,14 +9,14 @@
 # Commands go to the same program: docker exec loom loom user list --data /data
 
 # The build: the Calx loom is pinned to (.calx-version), with the toolchain it
-# brings, and loom's server.
+# brings, in /opt/calx, and loom's server.
 FROM debian:bookworm-slim AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl xz-utils libc6-dev libcurl4 \
     && rm -rf /var/lib/apt/lists/*
 COPY .calx-version .github/actions/calx/install.sh /calx-pin/
-RUN sh /calx-pin/install.sh /calx-pin/.calx-version
-ENV PATH=/root/.calx/bin:$PATH \
+RUN CALX_INSTALL=/opt/calx sh /calx-pin/install.sh /calx-pin/.calx-version
+ENV PATH=/opt/calx/bin:$PATH \
     CALX_NO_UPDATE_CHECK=1 \
     NO_COLOR=1
 WORKDIR /src
@@ -28,18 +28,24 @@ RUN sed -i "s/^const VERSION: str = \".*\"/const VERSION: str = \"$VERSION\"/" s
     && calx build --release server/main.calx -o /out/loom
 
 # What runs: Node, for the ACP agents most people use (they start with npx),
-# libcurl, which std.http uses on Linux, git for agents that work in repos, and
-# Chromium with fonts for every script and emoji, for the agents' browsers.
+# libcurl, which std.http uses on Linux, git for agents that work in repos,
+# Chromium with fonts for every script and emoji, for the agents' browsers, and
+# the same Calx, with the C library's files its programs link with (libc6-dev),
+# so `calx` works in the agents' shell and in their routines' gates, here and in
+# every sandbox, which runs this image (PLAN.md, "Calx for agents").
 FROM node:22-bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libcurl4 git \
+    && apt-get install -y --no-install-recommends ca-certificates libcurl4 libc6-dev git \
         chromium fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fontconfig \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir /data \
     && chown node:node /data
+COPY --from=build /opt/calx /opt/calx
 COPY --from=build /out/loom /usr/local/bin/loom
-# The image is updated by pulling it, so the instance doesn't update itself here.
-ENV LOOM_SERVICE=docker
+# The image is updated by pulling it, so neither the instance nor Calx updates itself here.
+ENV LOOM_SERVICE=docker \
+    PATH=/opt/calx/bin:$PATH \
+    CALX_NO_UPDATE_CHECK=1
 # The image's own unprivileged user, whose rights its agents get.
 USER node
 VOLUME /data

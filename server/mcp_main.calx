@@ -6,10 +6,12 @@ module server.mcp_main
 // carries it, built by desktop/build.rs, and writes it into the instance's
 // folder (PLAN.md, "Loom's own tools"). It's also the `loom` a routine's
 // script calls there, for `loom tool`, `loom state` and `loom post` (PLAN.md,
-// "Routines"), and `loom fetch`, the call fetch_with_secrets makes (PLAN.md,
-// "Secrets").
+// "Routines"), `loom fetch`, the call fetch_with_secrets makes (PLAN.md,
+// "Secrets"), and `loom calx`, the calx loom gives its agents and gates
+// (PLAN.md, "Calx for agents").
 import std.env
 import std.process.{exit}
+import server.calx_kit
 import server.fetch
 import server.mcp
 
@@ -17,5 +19,6 @@ fn main() ! Error {
     let given = env.args()
     if given.len() > 0 and mcp.is_gate_command(given[0].copy()) { exit(mcp.gate_command(given)) }
     if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
+    if given.len() > 0 and given[0] == "calx" { exit(calx_kit.calx_command(given)) }
     try mcp.serve()
 }

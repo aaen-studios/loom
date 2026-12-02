@@ -15,6 +15,7 @@ import std.json.{Json, parse}
 import std.time.{TimeZone, Timestamp}
 import shared.obj.{Obj, at, int_at, merge, str_at}
 import server.gates
+import server.vault
 
 // The shortest and longest gap between runs, in minutes.
 pub const EVERY_LEAST: i64 = 5
@@ -490,17 +491,56 @@ pub struct Gate {
     pub calx: String    // the Calx script it runs instead, or ""
     pub ready: Json    // a ready-made gate (server/gates.calx), with its kind, or null
     pub seconds: i64
+    pub secrets: List<(String, String)>    // each variable it gets one of the person's secrets in, and that secret's name
+}
+
+// No gate, where one is needed to say so.
+pub fn no_gate() -> Gate {
+    return Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0, secrets: List<(String, String)>() }
 }
 
 // Routine `r`'s gate, when it has one.
 pub fn gate_of(r: Json) -> Gate? {
     let g = at(r, "gate")
     let seconds = int_at(g.copy(), "timeout") ?? GATE_SECONDS
-    if str_at(g.copy(), "kind") != none { return some(Gate { command: String(), calx: String(), ready: g, seconds: seconds }) }
+    if str_at(g.copy(), "kind") != none { return some(Gate { command: String(), calx: String(), ready: g, seconds: seconds, secrets: List<(String, String)>() }) }
     let command = (str_at(g.copy(), "command") ?? String()).trim().copy()
     let calx = str_at(g.copy(), "calx") ?? String()
     if command.len() == 0 and calx.trim().len() == 0 { return none }
-    return some(Gate { command: command, calx: calx, ready: Json.Null, seconds: seconds })
+    return some(Gate { command: command, calx: calx, ready: Json.Null, seconds: seconds, secrets: secrets_of(at(g, "secrets")) })
+}
+
+// The secrets a kept gate gets: each variable, and the name of the secret in it.
+pub fn secrets_of(j: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    if let Json.Object(m) = j {
+        for (k, v) in m {
+            if let s = v.as_str() { out.push((k.copy(), s)) }
+        }
+    }
+    return out
+}
+
+fn secrets_json(secrets: List<(String, String)>) -> Json {
+    var o = Obj.new()
+    for (k, v) in secrets { o.m.insert(k.copy(), Json.Str(v.copy())) }
+    return o.done()
+}
+
+// Whether `gate`, as routine.put was given it, says nothing of its secrets, so
+// a change keeps the ones the routine's gate has: an app that edits a gate's
+// command sends no `secrets`.
+pub fn says_no_secrets(gate: Json) -> bool {
+    let Json.Object(o) = gate else return false
+    return not o.contains("secrets")
+}
+
+// `kept`, a gate as read_gate keeps it, with `secrets` (a kept gate's) added,
+// when it's a command or a Calx script that has none of its own.
+pub fn with_secrets(kept: Json, secrets: Json) -> Json {
+    if kept == Json.Null or secrets == Json.Null or at(kept.copy(), "kind") != Json.Null or at(kept.copy(), "secrets") != Json.Null { return kept.copy() }
+    if secrets_of(secrets.copy()).len() == 0 { return kept.copy() }
+    return merge(kept, Obj.new().j("secrets", secrets).done())
 }
 
 // What a gate is, in a few words: its command, that it's a Calx script, or
@@ -513,11 +553,14 @@ pub fn gate_words(g: Gate) -> String {
 
 // A gate as routine.put takes it, as the routine keeps it (null for none, as
 // null or an empty command gives), or why it isn't one: a shell `command`, or a
-// Calx script as `calx`, with the seconds it may take.
+// Calx script as `calx`, with the seconds it may take, and the person's secrets
+// it gets in its environment, `{"VARIABLE": "SECRET"}`, as run_with_secrets
+// takes them.
 pub fn read_gate(j: Json) -> (Json, String) {
     if j == Json.Null { return (Json.Null, String()) }
     if at(j.copy(), "kind") != Json.Null {
         if at(j.copy(), "command") != Json.Null or at(j.copy(), "calx") != Json.Null { return (Json.Null, String("A gate is a ready-made kind, a command or a Calx script, only one.")) }
+        if at(j.copy(), "secrets") != Json.Null { return (Json.Null, String("A ready-made gate takes no secrets: a command or a Calx script does.")) }
         let t = at(j.copy(), "timeout")
         let n = if t == Json.Null { GATE_SECONDS } else { t.as_i64() ?? 0 }
         if n < 1 or n > GATE_SECONDS_MOST { return (Json.Null, "A gate's timeout is in seconds, 1 to {GATE_SECONDS_MOST}.") }
@@ -535,14 +578,28 @@ pub fn read_gate(j: Json) -> (Json, String) {
     if command.len() > GATE_COMMAND_MOST { return (Json.Null, "A gate's command is up to {GATE_COMMAND_MOST} bytes.") }
     if script.len() > GATE_CALX_MOST { return (Json.Null, "A gate's Calx script is up to {GATE_CALX_MOST} bytes.") }
     var seconds = GATE_SECONDS
-    let t = at(j, "timeout")
+    let t = at(j.copy(), "timeout")
     if t != Json.Null {
         let n = t.as_i64() ?? 0
         if n < 1 or n > GATE_SECONDS_MOST { return (Json.Null, "A gate's timeout is in seconds, 1 to {GATE_SECONDS_MOST}.") }
         seconds = n
     }
-    if has_script { return (Obj.new().s("calx", script).i("timeout", seconds).done(), String()) }
-    return (Obj.new().s("command", command).i("timeout", seconds).done(), String())
+    // The person's secrets, each in a variable of its own: none for null or {}.
+    let given_secrets = at(j, "secrets")
+    var secrets = List<(String, String)>()
+    let none_given = match given_secrets.copy() {
+        Json.Null => true,
+        Json.Object(m) => m.len() == 0,
+        _ => false,
+    }
+    if not none_given {
+        let (env, why) = vault.env_of(given_secrets)
+        if why.len() > 0 { return (Json.Null, "A gate's secrets: {why}") }
+        secrets = env
+    }
+    var kept = if has_script { Obj.new().s("calx", script).i("timeout", seconds) } else { Obj.new().s("command", command).i("timeout", seconds) }
+    if secrets.len() > 0 { kept = kept.j("secrets", secrets_json(secrets)) }
+    return (kept.done(), String())
 }
 
 // --- What a gate's output asks for (PLAN.md, "Routines") ---
@@ -754,13 +811,27 @@ pub fn steered_note(what: String, s: Steer) -> String {
     return "{parts.join("\n\n")}]"
 }
 
-// The shell a gate's command runs in: `sh -c` in a sandbox and off Windows,
-// and `cmd /C` on Windows.
-// How a gate in Calx runs: the person's calx, on the script's file.
-pub fn calx_run(file: String) -> (String, List<String>) {
-    return (String("calx"), [file.copy()])
+// How a gate in Calx runs: `program`, the Calx loom has where it runs, on the
+// script's file. loom's Docker image carries the Calx loom is built with, so a
+// server in Docker and every sandbox (which runs that image) has it; elsewhere
+// it's a calx on loom's PATH, or in ~/.calx/bin, where Calx's own installer
+// puts it, which a service's PATH leaves out.
+pub fn calx_run(program: String, file: String) -> (String, List<String>) {
+    return (program.copy(), [file.copy()])
 }
 
+// Where Calx's own installer puts calx in the home folder `home`.
+pub fn home_calx(home: String, windows: bool) -> String {
+    if windows { return "{home}/.calx/bin/calx.exe" }
+    return "{home}/.calx/bin/calx"
+}
+
+// Why a gate in Calx can't run, where loom has no Calx: what schedule,
+// routine.put and routine.test refuse it with, and a run fails with.
+pub const NO_CALX: str = "This instance has no Calx to run a gate written in Calx with: loom's Docker image and its sandboxes carry one, and elsewhere loom uses a calx on its PATH. Write the gate as a command instead, which reaches loom the same way (loom tool, loom state and loom post), or use a ready-made one."
+
+// The shell a gate's command runs in: `sh -c` in a sandbox and off Windows,
+// and `cmd /C` on Windows.
 pub fn gate_shell(command: String, windows: bool) -> (String, List<String>) {
     if windows { return (String("cmd"), [String("/C"), command.copy()]) }
     return (String("sh"), [String("-c"), command.copy()])
@@ -1123,7 +1194,7 @@ fn a_gate_is_read_and_kept() {
     let (_, too_long) = read_gate(parse(#"{"command":"x","timeout":601}"#)!)
     let (_, not_text) = read_gate(parse(#"{"command":3}"#)!)
     assert(too_long.contains("1 to 600") and not_text.len() > 0)
-    let g = gate_of(Obj.new().j("gate", timed).done()) ?? Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0 }
+    let g = gate_of(Obj.new().j("gate", timed).done()) ?? no_gate()
     assert(g.command == "x" and g.seconds == 5 and gate_of(Obj.new().done()) == none)
 }
 
@@ -1145,12 +1216,44 @@ fn a_gate_wakes_its_agent_only_when_it_prints_something() {
 fn a_gate_can_be_a_calx_script() {
     let (kept, why) = read_gate(parse(#"{"calx":"fn main() {}","timeout":30}"#)!)
     assert(why == "" and "{kept}" == #"{"calx":"fn main() {}","timeout":30}"#)
-    let g = gate_of(Obj.new().j("gate", kept).done()) ?? Gate { command: String(), calx: String(), ready: Json.Null, seconds: 0 }
+    let g = gate_of(Obj.new().j("gate", kept).done()) ?? no_gate()
     assert(g.command == "" and g.calx == #"fn main() {}"# and g.seconds == 30 and gate_words(g) == "its Calx script")
     let (_, both) = read_gate(parse(#"{"command":"x","calx":"y"}"#)!)
     assert(both.contains("not both"))
     let (_, not_text) = read_gate(parse(#"{"calx":5}"#)!)
     assert(not_text.len() > 0)
+    assert(calx_run(String("/opt/calx/bin/calx"), String(".loom/routine-rt_1.calx")) == (String("/opt/calx/bin/calx"), [String(".loom/routine-rt_1.calx")]))
+    assert(home_calx(String("/home/loom"), false) == "/home/loom/.calx/bin/calx" and home_calx(String("C:/Users/a"), true) == "C:/Users/a/.calx/bin/calx.exe")
+    assert(not NO_CALX.contains("install") and NO_CALX.contains("command"))
+}
+
+@test
+fn a_gate_gets_the_secrets_it_names() {
+    let (kept, why) = read_gate(parse(#"{"command":"bash gate.sh","secrets":{"CONVEX_DEPLOY_KEY":"LOFT_CONVEX_DEPLOY_KEY"}}"#)!)
+    assert(why == "" and "{kept}" == #"{"command":"bash gate.sh","timeout":60,"secrets":{"CONVEX_DEPLOY_KEY":"LOFT_CONVEX_DEPLOY_KEY"}}"#, "{kept} {why}")
+    let g = gate_of(Obj.new().j("gate", kept.copy()).done()) ?? no_gate()
+    assert(g.secrets == [(String("CONVEX_DEPLOY_KEY"), String("LOFT_CONVEX_DEPLOY_KEY"))])
+    // A list names each secret in a variable of its own name, as run_with_secrets takes it.
+    let (listed, _) = read_gate(parse(#"{"calx":"fn main() {}","secrets":["FIKEN_TOKEN"]}"#)!)
+    assert((gate_of(Obj.new().j("gate", listed).done()) ?? no_gate()).secrets == [(String("FIKEN_TOKEN"), String("FIKEN_TOKEN"))])
+    // null or {} gives none.
+    let (bare, _) = read_gate(parse(#"{"command":"x","secrets":{}}"#)!)
+    assert("{bare}" == #"{"command":"x","timeout":60}"#)
+    let (nulled, _) = read_gate(parse(#"{"command":"x","secrets":null}"#)!)
+    assert("{nulled}" == #"{"command":"x","timeout":60}"#)
+    // What's wrong is said, as run_with_secrets says it.
+    let (_, system) = read_gate(parse(#"{"command":"x","secrets":{"PATH":"KEY"}}"#)!)
+    assert(system.starts_with("A gate's secrets: PATH can't be"), system)
+    let (_, unnamed) = read_gate(parse(#"{"command":"x","secrets":{"KEY":""}}"#)!)
+    assert(unnamed.contains("names no secret"))
+    let (_, ready) = read_gate(parse(#"{"kind":"github","repo":"a/b","secrets":{"T":"GITHUB"}}"#)!)
+    assert(ready == "A ready-made gate takes no secrets: a command or a Calx script does.")
+    // A change that says nothing of them keeps the gate's own; one that says null takes them off.
+    assert(says_no_secrets(parse(#"{"command":"y"}"#)!) and not says_no_secrets(parse(#"{"command":"y","secrets":null}"#)!) and not says_no_secrets(Json.Null))
+    let (changed, _) = read_gate(parse(#"{"command":"y"}"#)!)
+    assert("{with_secrets(changed, at(kept.copy(), "secrets"))}" == #"{"command":"y","timeout":60,"secrets":{"CONVEX_DEPLOY_KEY":"LOFT_CONVEX_DEPLOY_KEY"}}"#)
+    let (mail, _) = read_gate(parse(#"{"kind":"url","url":"https://example.com"}"#)!)
+    assert(at(with_secrets(mail, at(kept, "secrets")), "secrets") == Json.Null)
 }
 
 @test
