@@ -93,6 +93,9 @@ struct SettingsView: View {
                         Text("Routines").font(Fonts.body).foregroundStyle(P.ink)
                     }
                 }
+                Section("App icon") {
+                    AppIconPicker()
+                }
                 Section("Chat") {
                     Picker(selection: $replies) {
                         Text("Bubbles").tag(Prefs.bubbles)
@@ -320,6 +323,38 @@ private struct SetPassword: View {
                 Text("Set a password").font(Fonts.body).foregroundStyle(P.ink)
             }
         }
+    }
+}
+
+/// Settings › App icon: each icon as a picture with its name under it, the one in use
+/// ringed in ink (AppIcon).
+private struct AppIconPicker: View {
+    @State private var now = AppIcon.current
+
+    var body: some View {
+        HStack {
+            ForEach(AppIcon.allCases) { icon in
+                Button {
+                    now = icon
+                    icon.use()
+                } label: {
+                    VStack(spacing: 6) {
+                        Image("app-icon-\(icon.rawValue)")
+                            .resizable()
+                            .frame(width: 52, height: 52)
+                            .padding(3)
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(now == icon ? P.ink : .clear, lineWidth: 2))
+                        Text(icon.title)
+                            .font(now == icon ? Fonts.ui(Tokens.PhoneSize.caption, .medium) : Fonts.caption)
+                            .foregroundStyle(now == icon ? P.ink : P.ink2)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(now == icon ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 8)
     }
 }
 

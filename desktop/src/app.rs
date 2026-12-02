@@ -28,7 +28,7 @@ use crate::core::Core;
 use crate::meter;
 use crate::model::{self, Approval, Conn, ImportSource, Message, Model, Mood, Offer, ServerUpdate};
 use crate::motion::{self, SoftHover};
-use crate::prefs::{Prefs, Text, Theme, Thoughts, Tools, Width};
+use crate::prefs::{AppIcon, Prefs, Text, Theme, Thoughts, Tools, Width};
 use crate::shell;
 use crate::thread::{self, thread, Spool};
 use crate::tokens::*;
@@ -1887,8 +1887,9 @@ ACTA_KEY=secret:ACTA_KEY",
             .detach();
         })
         .detach();
-        // The window, taskbar and shortcuts show the icon in loom's theme.
-        shell::follow_theme(hwnd, dark);
+        // The window, taskbar and shortcuts, or the Dock, show the icon in loom's theme,
+        // or the one the person picked.
+        shell::follow_theme(hwnd, prefs.dark_icon(dark), prefs.icon_by_system());
         // Closing the window keeps loom in the tray, so routines and replies go on.
         // Unless the person turned that off, in Settings: then it quits.
         shell::keep_in_tray(prefs.tray);

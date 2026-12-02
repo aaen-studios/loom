@@ -485,12 +485,30 @@ fn app_id() -> &'static str {
     }
 }
 
-/// The app icon in loom's theme: loom.exe carries the light one first and the dark
-/// one second (build.rs). The window's and the taskbar's icon change at once; loom's
-/// Start menu and desktop shortcuts are pointed at the matching one, which Explorer
-/// shows from then on, on a thread of their own.
+/// The app icon, dark or light (`Prefs::dark_icon`), only when it changes. `by_system`
+/// leaves it to the system where the system can follow its own appearance, as macOS 26
+/// does from the app's Assets.car (scripts/mac.calx).
+pub fn follow_theme(hwnd: isize, dark: bool, by_system: bool) {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static SHOWN: AtomicU8 = AtomicU8::new(0);
+    let now = 1 + u8::from(dark) + 2 * u8::from(by_system);
+    if SHOWN.swap(now, Ordering::Relaxed) == now {
+        return;
+    }
+    #[cfg(windows)]
+    windows_icon(hwnd, dark);
+    #[cfg(target_os = "macos")]
+    crate::mac::set_dock_icon(dark, by_system);
+    #[cfg(not(windows))]
+    let _ = hwnd;
+}
+
+/// The app icon on Windows: loom.exe carries the light one first and the dark one
+/// second (build.rs). The window's and the taskbar's icon change at once; loom's Start
+/// menu and desktop shortcuts are pointed at the matching one, which Explorer shows
+/// from then on, on a thread of their own.
 #[cfg(windows)]
-pub fn follow_theme(hwnd: isize, dark: bool) {
+fn windows_icon(hwnd: isize, dark: bool) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let id: usize = if dark { 2 } else { 1 };
@@ -531,9 +549,6 @@ pub fn follow_theme(hwnd: isize, dark: bool) {
         }
     });
 }
-
-#[cfg(not(windows))]
-pub fn follow_theme(_hwnd: isize, _dark: bool) {}
 
 /// Points the shortcut at `lnk`, if it opens `exe`, at `exe`'s icon number `index`,
 /// keeping everything else it has, such as its AppUserModelID.

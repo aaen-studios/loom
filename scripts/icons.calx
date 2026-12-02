@@ -1,16 +1,24 @@
 module scripts.icons
 
-// The Apple app icons, made from the PNGs in design/logo/png (design/logo/README.md):
+// The app icons made from the PNGs in design/logo/png (design/logo/README.md):
 //
-// - design/logo/ios/AppIcon.appiconset: the iPhone's icon at 1024 px, in three
-//   appearances. The light one is the app icon with its corners filled, since iOS
-//   rounds them itself and takes no transparency. The dark one is the mark alone,
-//   light on clear, where the app icon has it; iOS puts it on its own dark. The
-//   tinted one is the same mark in gray, which iOS colours.
-// - design/logo/app.icns: the Mac's, the app icon inset on Apple's grid (824 of
-//   1024 px, leaving room for the shadow macOS adds), from 16 to 1024 px.
 // - design/logo/png/app-light-<size>.png and design/logo/app-light.ico: the light app
-//   icon, a white tile with the mark in ink, which Windows shows unless loom is dark.
+//   icon, a white tile with the mark in ink.
+// - design/logo/ios/AppIcon.appiconset: the iPhone's icon at 1024 px, in three
+//   appearances. The light one is the light app icon as an opaque square, since iOS
+//   rounds the corners itself and takes no transparency. The dark one is the mark
+//   alone, light on clear, where the app icon has it; iOS puts it on its own dark. The
+//   tinted one is the same mark in gray, which iOS colours.
+// - design/logo/ios/AppIcon-Light.appiconset and AppIcon-Dark.appiconset: the light
+//   and the dark app icon as opaque squares, the iPhone's alternate icons, for the App
+//   icon setting's Light and Dark.
+// - design/logo/loom.icon: the Mac's icon for macOS 26 and later, as Icon Composer
+//   keeps it: white with the mark in ink, and in dark mode near black with the mark
+//   in light. scripts/mac.calx compiles it with actool.
+// - design/logo/app-light.icns and design/logo/app.icns: the light and the dark Mac
+//   icon, the app icon inset on Apple's grid (824 of 1024 px, leaving room for the
+//   shadow macOS adds), from 16 to 1024 px. The light one is the icon older macOS
+//   shows; loom sets the Dock's to either while it runs.
 //
 //     calx scripts/icons.calx
 import std.fs
@@ -110,6 +118,48 @@ fn light_app(app: Image, ink_mark: Image) -> Image {
     return out
 }
 
+// The light app icon as an opaque square for iOS: the same white, grayer toward the
+// bottom, to the edges, with no hairline, since iOS draws its own, and the mark in ink
+// where the app icon has it.
+fn light_square(app: Image, ink_mark: Image) -> Image {
+    let n = app.width()
+    var out = Image.new(n, n, Kind.Rgba, Color.rgba(0u8, 0u8, 0u8, 255u8))
+    for y in 0..n {
+        let v = u8.wrap(255 - y * 10 / n)
+        for x in 0..n {
+            out.set(x, y, Color.rgba(v, v, v, 255u8))
+        }
+    }
+    out.overlay(mark_where_app_has_it(app.copy(), ink_mark), 0, 0)
+    return out.to(Kind.Rgb)
+}
+
+// Automatic's picture in the App icon setting: the light app icon above the diagonal
+// from the bottom left to the top right, and the dark one below it.
+fn automatic(light: Image, dark: Image) -> Image {
+    let n = light.width()
+    var out = light.copy()
+    for y in 0..n {
+        for x in 0..n {
+            if x + y + 1 < n { continue }
+            let l = light.get(x, y)
+            let d = dark.get(x, y)
+            // On the diagonal, half of each.
+            let a: u32 = if x + y + 1 == n { 128 } else { 255 }
+            out.set(x, y, Color.rgba(mix(d.r, l.r, a), mix(d.g, l.g, a), mix(d.b, l.b, a), mix(d.a, l.a, a)))
+        }
+    }
+    return out
+}
+
+// An icon on Apple's grid for a Mac icon: the rounded square 824 px of 1024, in the
+// middle.
+fn on_mac_grid(icon: Image) -> Image {
+    var mac = Image.new(1024, 1024, Kind.Rgba, Color.rgba(0u8, 0u8, 0u8, 0u8))
+    mac.overlay(icon.resize(824, 824, Filter.Lanczos), 100, 100)
+    return mac
+}
+
 fn be32(out: mut List<u8>, n: usize) {
     out.push(u8.wrap(n >> 24))
     out.push(u8.wrap(n >> 16))
@@ -174,25 +224,91 @@ const CONTENTS: str = #"
 }
 "#
 
+// An alternate icon's set: the one picture, in every appearance.
+const ALTERNATE: str = #"
+{
+  "images" : [
+    {
+      "filename" : "icon-1024.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
+"#
+
+// The Mac's icon as Icon Composer keeps it: the fill white, or the dark app icon's near
+// black in dark mode, and the mark, in ink or in light, flat on it. macOS tints it.
+const ICON_JSON: str = #"
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "solid" : "srgb:1.00000,1.00000,1.00000,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "srgb:0.07059,0.07059,0.07843,1.00000"
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name-specializations" : [
+            {
+              "value" : "mark-ink.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "mark-light.png"
+            }
+          ],
+          "name" : "mark"
+        }
+      ],
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}
+"#
+
+// An alternate icon's set at `dir`, of `icon`.
+fn alternate(dir: String, icon: Image) ! Error {
+    try fs.make_dir_all(dir.copy())
+    try icon.save("{dir}/icon-1024.png")
+    try fs.write_text("{dir}/Contents.json", String(ALTERNATE))
+    println("made {dir}")
+}
+
 fn main() ! Error {
     let app = try Image.open("{PNG}/app-1024.png")
     let dark = try Image.open("{PNG}/dark-1024.png")
-    try fs.make_dir_all(String(IOS))
-    try full_bleed(app.copy()).save("{IOS}/icon-1024.png")
-    let mark = mark_where_app_has_it(app.copy(), dark)
-    try mark.save("{IOS}/icon-1024-dark.png")
-    try gray(mark).save("{IOS}/icon-1024-tinted.png")
-    try fs.write_text("{IOS}/Contents.json", String(CONTENTS))
-    println("made {IOS}")
+    let ink = try Image.open("{PNG}/light-1024.png")
 
-    // Apple's grid for a Mac icon: the rounded square 824 px of 1024, in the middle.
-    var mac = Image.new(1024, 1024, Kind.Rgba, Color.rgba(0u8, 0u8, 0u8, 0u8))
-    mac.overlay(app.resize(824, 824, Filter.Lanczos), 100, 100)
-    try fs.write(String("design/logo/app.icns"), icns(mac))
-    println("made design/logo/app.icns")
-
-    // The light app icon, which Windows shows unless loom is dark.
-    let light = light_app(app.copy(), try Image.open("{PNG}/light-1024.png"))
+    // The light app icon.
+    let light = light_app(app.copy(), ink.copy())
     var ico = List<Image>()
     for size in [16usize, 24, 32, 48, 64, 128, 256, 512, 1024] {
         let sized = if size == 1024 { light.copy() } else { light.resize(size, size, Filter.Lanczos) }
@@ -201,4 +317,35 @@ fn main() ! Error {
     }
     try fs.write(String("design/logo/app-light.ico"), encode_ico(ico))
     println("made {PNG}/app-light-*.png and design/logo/app-light.ico")
+
+    // Automatic's picture, for the App icon setting.
+    for size in [64usize, 128, 256] {
+        let l = light.resize(size, size, Filter.Lanczos)
+        let d = app.resize(size, size, Filter.Lanczos)
+        try automatic(l, d).save("{PNG}/app-auto-{size}.png")
+    }
+    println("made {PNG}/app-auto-*.png")
+
+    // The iPhone's: light, the mark for dark mode, and gray for tinted, then the two
+    // alternates.
+    try fs.make_dir_all(String(IOS))
+    try light_square(app.copy(), ink.copy()).save("{IOS}/icon-1024.png")
+    let mark = mark_where_app_has_it(app.copy(), dark.copy())
+    try mark.save("{IOS}/icon-1024-dark.png")
+    try gray(mark.copy()).save("{IOS}/icon-1024-tinted.png")
+    try fs.write_text("{IOS}/Contents.json", String(CONTENTS))
+    println("made {IOS}")
+    try alternate(String("design/logo/ios/AppIcon-Light.appiconset"), light_square(app.copy(), ink.copy()))
+    try alternate(String("design/logo/ios/AppIcon-Dark.appiconset"), full_bleed(app.copy()))
+
+    // The Mac's: loom.icon for macOS 26 and later, and the two .icns.
+    let icon = "design/logo/loom.icon"
+    try fs.make_dir_all("{icon}/Assets")
+    try mark_where_app_has_it(app.copy(), ink).save("{icon}/Assets/mark-ink.png")
+    try mark.save("{icon}/Assets/mark-light.png")
+    try fs.write_text("{icon}/icon.json", String(ICON_JSON))
+    println("made {icon}")
+    try fs.write(String("design/logo/app-light.icns"), icns(on_mac_grid(light)))
+    try fs.write(String("design/logo/app.icns"), icns(on_mac_grid(app)))
+    println("made design/logo/app-light.icns and design/logo/app.icns")
 }
