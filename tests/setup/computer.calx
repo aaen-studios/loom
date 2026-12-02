@@ -477,6 +477,24 @@ fn window_shows(rig: mut Rig, class: str, wants: List<String>, secs: i64) -> (bo
     return (said.contains("found: "), said)
 }
 
+// Opens a new tab in Firefox, as an agent does: a click below the page's top, for
+// its window to have the keys, then ctrl+t. On its first start Mozilla's own
+// Firefox, as Ubuntu's is, puts its terms in front, which take no keys; an agent
+// clicks Continue, at the screen's middle, as here. Gives whether it opened, and
+// the window's titles.
+fn new_tab(rig: mut Rig) -> (bool, String) ! Error {
+    var said = String()
+    for _ in 0..3 {
+        _ = try rig.call("click", Obj.new().i("x", 640).i("y", 700).i("wait", 300).b("look", false).done(), CALL_MS)
+        _ = try rig.call("key", Obj.new().s("key", String("ctrl+t")).i("wait", 800).b("look", false).done(), CALL_MS)
+        let (opened, titles) = try window_shows(mut rig, "firefox", [String("New Tab")], 8)
+        if opened { return (true, titles) }
+        said = titles
+        _ = try rig.call("click", Obj.new().i("x", 640).i("y", 376).i("wait", 1500).done(), CALL_MS)
+    }
+    return (false, said)
+}
+
 // Firefox, as an agent starts it from its shell, on a heavy page, a video, a PDF
 // in its own viewer and a login form, each in a tab of its own: each page shows,
 // and no process of Firefox's crashes (LOO-577).
@@ -499,7 +517,11 @@ fn browser_holds(rig: mut Rig) ! Error {
     _ = try rig.call("screenshot", Obj.new().done(), CALL_MS)
     let pages: List<(str, List<String>)> = [("video.html", [String("Video playing")]), ("doc.pdf", [String("Loom test PDF")]), ("login.html", [String("Sign in")])]
     for (page, wants) in pages {
-        _ = try rig.call("key", Obj.new().s("key", String("ctrl+t")).i("wait", 800).b("look", false).done(), CALL_MS)
+        let (opened, titles) = try new_tab(mut rig)
+        if not opened {
+            problems.push("Firefox never opened a tab for {page}: {titles}")
+            continue
+        }
         _ = try rig.call("type", Obj.new().s("text", "file://{PAGES}/{page}").b("look", false).done(), CALL_MS)
         _ = try rig.call("key", Obj.new().s("key", String("Return")).i("wait", 2500).done(), CALL_MS)
         let (shown, said) = try window_shows(mut rig, "firefox", wants.copy(), 60)
