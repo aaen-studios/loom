@@ -22,10 +22,10 @@ const SOURCE_MOST: usize = 200000
 // The most problems the agent is told at once.
 const TOLD_MOST: usize = 12
 
-// Whether Weft is on: show_view and update_view are offered only then, until
-// it's on by default (PLAN.md, "Weft", W8).
+// Whether Weft is on: it is unless the instance's environment has LOOM_WEFT=0
+// (PLAN.md, "Weft"), and show_view and the rest are offered only then.
 pub fn on() -> bool {
-    return variable(String("LOOM_WEFT")) == some(String("1"))
+    return variable(String("LOOM_WEFT")) != some(String("0"))
 }
 
 // A view made from its source: the view as its block keeps it, or what's
