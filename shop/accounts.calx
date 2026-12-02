@@ -1,0 +1,278 @@
+module shop.accounts
+
+// Signing in to the shop on loom.rip, and linking a loom to an author
+// (docs/weft-spec.md, "Accounts"). A person signs in with GitHub or with a
+// link sent to their email, and the shop keeps them signed in with a cookie on
+// loom.rip/shop. A loom links by showing a code: it asks the shop for one with
+// the public key it publishes with, opens loom.rip/shop/link?code=…, and once
+// the person signed in there says the code is the one their loom shows, that
+// key publishes as them.
+//
+// GitHub's OAuth app and the mail service are the shop's secrets, each a file
+// in its folder that isn't in git: `github.json` ({client_id, client_secret})
+// and `mail.json` ({url, key, from}, a service that takes
+// `{from, to, subject, text}` as JSON with the key as a bearer token, as
+// Resend's does). Without a file, that way to sign in is off.
+import std.bytes
+import std.bytes.{from_base64}
+import std.crypto.{Ed25519PublicKey, random_bytes}
+import std.fs
+import std.hash.{sha256}
+import std.http
+import std.http.{Header}
+import std.http.server
+import std.json.{Json, parse}
+import std.url
+import shared.obj.{Obj, str_at}
+import shared.weft.package.{author_ok}
+import shop.store
+import shop.store.{Author, Store}
+import std.sqlite.{SqliteError}
+
+pub const COOKIE: str = "loom_shop"
+// The cookie that ties GitHub's answer to the browser that asked.
+pub const STATE_COOKIE: str = "loom_shop_state"
+pub const SESSION_MS: i64 = 2592000000    // 30 days
+// How long an email's link signs in, and how many times.
+pub const LOGIN_MS: i64 = 900000
+pub const LOGIN_USES: i64 = 5
+// How long a loom's link code waits for its yes.
+pub const LINK_MS: i64 = 900000
+// Letters a code is made of: none that look like another.
+const CODE_LETTERS: str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+const CALL_MS: u32 = 15000
+// Handles that would be a page's address on loom.rip/shop.
+const RESERVED: str = "admin api auth account link sign-in sign-out shop loom new search about help"
+
+// A random token, in hex, for a session or an email's link.
+pub fn new_token() -> String {
+    return bytes.hex(random_bytes(32))
+}
+
+// What the shop keeps of a token: its hash, so its database can't sign anyone in.
+pub fn kept(token: String) -> String {
+    return bytes.hex(sha256(token.to_bytes()))
+}
+
+// A loom's link code: 8 letters, shown as two fours.
+pub fn link_code() -> String {
+    let letters = CODE_LETTERS.to_bytes()
+    var out = List<u8>()
+    for b in random_bytes(8) { out.push(letters[usize(b) % letters.len()]) }
+    return String.from_utf8(out) ?? String()
+}
+
+pub fn shown_code(code: String) -> String {
+    if code.len() != 8 { return code.copy() }
+    return "{code[0..4]}-{code[4..8]}"
+}
+
+// A code as a person typed it: upper case, without its hyphen or spaces.
+pub fn code_of(text: String) -> String {
+    return text.replace("-", "").replace(" ", "").to_upper_root()
+}
+
+// Whether `text` is an Ed25519 public key, in base64.
+pub fn key_ok(text: String) -> bool {
+    let b = from_base64(text.trim()) else return false
+    return b.len() == 32 and Ed25519PublicKey.from_bytes(b) != none
+}
+
+// What a loom signs to unlink itself: its key and when, which the shop takes
+// within ten minutes.
+pub fn unlink_text(key: String, at: i64) -> String {
+    return "loom-shop-unlink/1\n{key}\n{at}\n"
+}
+
+pub fn unlink_signed(key: String, at: i64, signature: String, now: i64) -> bool {
+    if at < now - 600000 or at > now + 600000 { return false }
+    let k = from_base64(key.trim()) else return false
+    let pk = Ed25519PublicKey.from_bytes(k) else return false
+    let sig = from_base64(signature.trim()) else return false
+    return pk.verify(unlink_text(key, at).to_bytes(), sig)
+}
+
+// --- Cookies ---
+
+// The value of the cookie `name` a request came with.
+pub fn cookie(req: server.Request, name: str) -> String {
+    let all = req.header(String("Cookie")) ?? String()
+    for part in all.split(";") {
+        let (k, v) = part.trim().split_once("=") else continue
+        if k == name { return v.trim().copy() }
+    }
+    return String()
+}
+
+pub fn set_cookie(name: str, value: String, path: str, max_age_s: i64) -> String {
+    return "{name}={value}; Path={path}; Max-Age={max_age_s}; HttpOnly; Secure; SameSite=Lax"
+}
+
+// Where a sign-in goes after: a page of the shop's, or the account page.
+pub fn next_of(text: String) -> String {
+    if text.starts_with("/shop") and not text.starts_with("//") and not text.contains("\\") and not text.contains("\n") { return text.copy() }
+    return String("/shop/account")
+}
+
+// --- Authors ---
+
+// A handle made from `text`, a GitHub login or the start of an email address,
+// that no one has, and that isn't a page's address.
+pub fn free_handle(s: Store, text: String) -> String ! SqliteError {
+    var out = List<u8>()
+    for b in text.to_lower_root().to_bytes() {
+        let keep = (b >= b'a' and b <= b'z') or (b >= b'0' and b <= b'9')
+        if keep {
+            out.push(b)
+        } else if out.len() > 0 and out[out.len() - 1] != b'-' {
+            out.push(b'-')
+        }
+    }
+    var base = hyphens_off(String.from_utf8(out) ?? String())
+    if base.len() > 34 { base = hyphens_off(base[0..34].copy()) }
+    if base.len() < 2 { base = String("author") }
+    var n = 1
+    loop {
+        let h = if n == 1 { base.copy() } else { "{base}-{n}" }
+        if author_ok(h.copy()) and not reserved(h.copy()) and try s.author(h.copy()) == none { return h }
+        n += 1
+    }
+}
+
+fn hyphens_off(text: String) -> String {
+    var s = text.copy()
+    while s.starts_with("-") { s = s.trim_prefix("-").copy() }
+    while s.ends_with("-") { s = s.trim_suffix("-").copy() }
+    return s
+}
+
+pub fn reserved(handle: String) -> bool {
+    for r in RESERVED.split(" ") {
+        if r == handle { return true }
+    }
+    return false
+}
+
+// The author a GitHub account signs in as: the one it signed in as before, or
+// the one a `loom-shop author --github` named that hasn't signed in yet, or a new one.
+pub fn github_author(s: Store, id: i64, login: String, name: String, picture: String, now: i64) -> Author ! SqliteError {
+    let lower = login.to_lower_root()
+    var a = (try s.author_by_github_id(id)) ?? (try s.unclaimed_github(lower.copy())) ?? Author { handle: try free_handle(s, lower.copy()), name: String(), picture: String(), github: String(), github_id: 0, email: String(), verified: false, banned: false, admin: false, created: now }
+    a.github = lower
+    a.github_id = id
+    a.name = if name.trim().len() > 0 { name.trim().copy() } else if a.name.len() > 0 { a.name.copy() } else { login.copy() }
+    a.picture = picture.copy()
+    try s.put_author(a.copy())
+    return a
+}
+
+pub fn email_author(s: Store, email: String, now: i64) -> Author ! SqliteError {
+    let lower = email.to_lower_root()
+    if let a = try s.author_by("email", lower.copy()) { return a }
+    let (local, _) = lower.split_once("@") ?? (lower.copy(), String())
+    let handle = try free_handle(s, local.copy())
+    let a = Author { handle: handle.copy(), name: handle, picture: String(), github: String(), github_id: 0, email: lower, verified: false, banned: false, admin: false, created: now }
+    try s.put_author(a.copy())
+    return a
+}
+
+// Whether `text` looks like an email address the shop can send to.
+pub fn email_ok(text: String) -> bool {
+    if text.len() < 3 or text.len() > 254 or text.contains(" ") or text.contains(",") or text.contains("<") or text.contains("\n") { return false }
+    let (local, domain) = text.split_once("@") else return false
+    return local.len() > 0 and domain.contains(".") and not domain.contains("@") and not domain.starts_with(".") and not domain.ends_with(".")
+}
+
+// --- GitHub ---
+
+pub struct GitHub {
+    pub client_id: String
+    pub client_secret: String
+    // Where GitHub is: its own unless a test says otherwise.
+    pub site: String
+    pub api: String
+}
+
+fn read_json(path: String) -> Json? {
+    if not fs.exists(path.copy()) { return none }
+    let text = match fs.read_text(path) {
+        ok(t) => t ?? String(),
+        err(_) => return none,
+    }
+    return match parse(text) {
+        ok(j) => some(j),
+        err(_) => none,
+    }
+}
+
+// The OAuth app in `DIR/github.json`, if there is one.
+pub fn github_of(data: String) -> GitHub? {
+    let j = read_json("{data}/github.json") else return none
+    let id = str_at(j.copy(), "client_id") ?? String()
+    let secret = str_at(j.copy(), "client_secret") ?? String()
+    if id.len() == 0 or secret.len() == 0 { return none }
+    return some(GitHub { client_id: id, client_secret: secret, site: (str_at(j.copy(), "site") ?? String("https://github.com")).trim_suffix("/").copy(), api: (str_at(j, "api") ?? String("https://api.github.com")).trim_suffix("/").copy() })
+}
+
+pub fn authorize_url(g: GitHub, state: String, redirect: String) -> String {
+    return "{g.site}/login/oauth/authorize?client_id={url.encode(g.client_id.copy(), safe: "")}&redirect_uri={url.encode(redirect, safe: "")}&state={state}&allow_signup=true"
+}
+
+// Trades the code GitHub sent the browser back with for a token.
+pub fn token_call(g: GitHub, code: String, redirect: String) -> http.Request {
+    let body = "client_id={url.encode(g.client_id.copy(), safe: "")}&client_secret={url.encode(g.client_secret.copy(), safe: "")}&code={url.encode(code, safe: "")}&redirect_uri={url.encode(redirect, safe: "")}"
+    let headers: List<Header> = [Header { name: String("Accept"), value: String("application/json") }, Header { name: String("Content-Type"), value: String("application/x-www-form-urlencoded") }, Header { name: String("User-Agent"), value: String("loom-shop") }]
+    return http.post("{g.site}/login/oauth/access_token", headers, body.to_bytes(), CALL_MS, 65536)
+}
+
+// Who the token is: GitHub's /user.
+pub fn user_call(g: GitHub, access: String) -> http.Request {
+    let headers: List<Header> = [Header { name: String("Accept"), value: String("application/vnd.github+json") }, Header { name: String("Authorization"), value: "Bearer {access}" }, Header { name: String("User-Agent"), value: String("loom-shop") }, Header { name: String("X-GitHub-Api-Version"), value: String("2022-11-28") }]
+    return http.get("{g.api}/user", headers, CALL_MS, 262144)
+}
+
+// --- Email ---
+
+pub struct Mail {
+    pub url: String
+    pub key: String
+    pub from: String
+}
+
+// The mail service in `DIR/mail.json`, if there is one.
+pub fn mail_of(data: String) -> Mail? {
+    let j = read_json("{data}/mail.json") else return none
+    let address = str_at(j.copy(), "url") ?? String()
+    let key = str_at(j.copy(), "key") ?? String()
+    let from = str_at(j, "from") ?? String()
+    if address.len() == 0 or key.len() == 0 or from.len() == 0 { return none }
+    return some(Mail { url: address, key: key, from: from })
+}
+
+// The email with a link that signs `to` in.
+pub fn sign_in_mail(m: Mail, to: String, link: String) -> http.Request {
+    let text = "Here's your link to sign in to loom's shop:\n\n{link}\n\nIt works for 15 minutes. If you didn't ask for it, nothing happens until someone opens it, so you can delete this email.\n"
+    let body = Obj.new().s("from", m.from.copy()).j("to", Json.Array([Json.Str(to.copy())])).s("subject", String("Sign in to loom's shop")).s("text", text).done()
+    let headers: List<Header> = [Header { name: String("Authorization"), value: "Bearer {m.key}" }, Header { name: String("Content-Type"), value: String("application/json") }, Header { name: String("User-Agent"), value: String("loom-shop") }]
+    return http.post(m.url.copy(), headers, "{body}".to_bytes(), CALL_MS, 65536)
+}
+
+@test
+fn codes_handles_and_addresses() {
+    let c = link_code()
+    assert(c.len() == 8 and shown_code(c.copy()).len() == 9 and code_of(shown_code(c.copy()).to_lower_root()) == c)
+    assert(new_token().len() == 64 and kept(String("a")) != String("a"))
+    assert(next_of(String("/shop/link?code=AB")) == "/shop/link?code=AB" and next_of(String("https://evil.example")) == "/shop/account" and next_of(String("//evil.example")) == "/shop/account")
+    assert(email_ok(String("me@example.com")) and not email_ok(String("me@localhost")) and not email_ok(String("a b@c.de")))
+    assert(reserved(String("admin")) and not reserved(String("acme")))
+    let s = store.open(String(":memory:"))!
+    assert(free_handle(s, String("Ada.Lovelace"))! == "ada-lovelace" and free_handle(s, String("admin"))! == "admin-2" and free_handle(s, String("x"))! == "author")
+    let a = github_author(s, 7, String("Acme"), String(""), String("p"), 1)!
+    assert(a.handle == "acme" and a.github_id == 7 and a.name == "Acme")
+    let again = github_author(s, 7, String("acme-renamed"), String("Acme Inc"), String("p"), 2)!
+    assert(again.handle == "acme" and again.name == "Acme Inc")
+    let other = github_author(s, 8, String("acme"), String(""), String(""), 3)!
+    assert(other.handle == "acme-2")
+    let e = email_author(s, String("Ada@Example.com"), 4)!
+    assert(e.handle == "ada" and email_author(s, String("ada@example.com"), 5)!.handle == "ada")
+}

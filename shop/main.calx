@@ -14,23 +14,32 @@ module shop.main
 // Its folder holds `shop.db`, `archives/`, and `shop.key`, the Ed25519 seed
 // it countersigns with, which `key` makes and whose public key loom is built
 // with (shared/weft/package.calx, SHOP_KEYS). Keep that file: versions it
-// signed can't be installed once it's gone.
+// signed can't be installed once it's gone. `github.json` and `mail.json`
+// beside it turn on signing in with GitHub and by email (shop/accounts.calx).
+//
+// On loom.rip the shop is under /shop: /shop/api is the same API, and
+// /shop/auth is where signing in goes, so its cookie is loom.rip's.
 //
 // Run from source: calx shop/main.calx serve
 import std.bytes.{from_base64}
 import std.crypto.{Ed25519Key}
 import std.env
 import std.fs
+import std.http
 import std.http.server.{Response, Server}
 import std.http.server
 import std.io
 import std.json.{Json}
 import std.json
+import std.net.{Waker}
 import std.process.{exit}
 import std.signal
 import std.time.{Timestamp}
-import shared.obj.{Obj, str_at}
+import std.url
+import shared.obj.{Obj, int_at, str_at}
 import shared.weft.package
+import shop.accounts
+import shop.accounts.{COOKIE, GitHub, LINK_MS, Mail, STATE_COOKIE}
 import shop.registry.{Shop, UPLOADS_AN_HOUR}
 import shop.store
 import shop.store.{Author, LIVE, REVIEW}
@@ -41,6 +50,11 @@ const HOUR_MS: i64 = 3600000
 const PAGE: usize = 24
 // The most reports one address sends in an hour.
 const REPORTS_AN_HOUR: i64 = 10
+// The most link codes one address asks for in an hour, and sign-in emails it
+// sends, and that go to one address.
+const LINKS_AN_HOUR: i64 = 20
+const MAILS_AN_HOUR: i64 = 5
+const MAILS_TO_ONE: i64 = 3
 
 fn now() -> i64 {
     return unsafe { Timestamp.now() }.unix_ms
@@ -132,14 +146,69 @@ struct Count {
     n: i64
 }
 
+// What a request that waits on GitHub or the mail service is at.
+enum Step {
+    Token
+    User
+    Mail
+}
+
+// A browser's request the shop answers once a call of its own has.
+struct Waiting {
+    req: server.Request
+    call: http.Request
+    step: Step
+    next: String
+}
+
 pub struct Serving {
     pub shop: Shop
     pub server: Server
     pub site: String
+    waker: Waker
+    github: GitHub?
+    mail: Mail?
+    waiting: List<Waiting>
     counts: Map<String, Count>
     // Which addresses installed which package today, so one install counts once.
     installed: Map<String, i64>
     next_prune: i64
+}
+
+// A request's path without loom.rip's /shop, which the shop's pages, its API
+// and signing in are under there.
+pub fn local_path(path: String) -> String {
+    if path == "/shop" { return String("/") }
+    if path.starts_with("/shop/") { return path[5..].copy() }
+    return path.copy()
+}
+
+// What a link code is at: waiting, linked, refused or expired.
+fn link_state(link: Json) -> String {
+    let answer = str_at(link.copy(), "answer") ?? String()
+    if answer == "link" { return String("linked") }
+    if answer == "refuse" { return String("refused") }
+    if (int_at(link, "created") ?? 0) < now() - LINK_MS { return String("expired") }
+    return String("waiting")
+}
+
+// The first `most` letters of `text`.
+fn clipped(text: String, most: usize) -> String {
+    var out = String()
+    var n: usize = 0
+    for r in text.runes() {
+        if n == most { break }
+        out.push(r)
+        n += 1
+    }
+    return out
+}
+
+fn json_body(req: server.Request) -> Json {
+    return match json.parse(req.text() ?? String()) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
 }
 
 // Where a request came from: the address the proxy in front says, when it
@@ -208,6 +277,7 @@ impl Serving {
                 },
                 _ => {},
             }
+            self.answer_waiting()
             let t = now()
             if t >= self.next_prune {
                 self.next_prune = t + HOUR_MS
@@ -223,28 +293,263 @@ impl Serving {
     }
 
     fn handle(mut self, req: own server.Request) {
-        let res = match self.answer(req.copy()) {
-            ok(r) => r,
+        match self.answer(req.copy()) {
+            ok(some(res)) => self.server.respond(req, res),
+            ok(none) => {},    // answered once what it waits on has
             err(e) => {
                 eprintln("loom-shop: {req.method} {req.path}: {e}")
-                refuse(500, "failed", String("Something went wrong in the shop."))
+                self.server.respond(req, refuse(500, "failed", String("Something went wrong in the shop.")))
             },
         }
-        self.server.respond(req, res)
     }
 
-    fn answer(mut self, req: server.Request) -> Response ! Error {
-        let path = req.path.copy()
-        if path.starts_with("/api/") { return try self.api(req) }
-        if path == "/healthz" { return Response.text(String("ok")) }
+    fn answer(mut self, req: server.Request) -> Response? ! Error {
+        let path = local_path(req.path.copy())
+        if path.starts_with("/auth/") { return try self.auth(req, path) }
+        if path == "/api/sign-in/email" and req.method == "POST" { return try self.email_sign_in(req) }
+        if path.starts_with("/api/") { return some(try self.api(req, path)) }
+        if path == "/healthz" { return some(Response.text(String("ok"))) }
+        return some(refuse(404, "not_found", String("Nothing is here.")))
+    }
+
+    // --- Signing in ---
+
+    // A page of loom.rip's shop.
+    fn page(self, path: String) -> String {
+        return "{self.site}{path}"
+    }
+
+    fn sign_in_failed(self, why: str) -> Response {
+        return Response.redirect(self.page("/shop/sign-in?error={why}")).with_header(String("Cache-Control"), String("no-store"))
+    }
+
+    // The author signed in with the request's cookie.
+    fn signed_in(self, req: server.Request) -> Author? ! Error {
+        let token = accounts.cookie(req, COOKIE)
+        if token.len() == 0 { return none }
+        let handle = try self.shop.store.session(accounts.kept(token), now()) else return none
+        return try self.shop.store.author(handle)
+    }
+
+    // Whether a request that changes something came from loom.rip's own pages.
+    fn from_site(self, req: server.Request) -> bool {
+        return (req.header(String("Origin")) ?? String()) == self.site
+    }
+
+    // Signs `a` in and sends the browser on to `next`.
+    fn session_for(self, a: Author, next: String) -> Response ! Error {
+        if a.banned { return self.sign_in_failed("banned") }
+        let token = accounts.new_token()
+        let t = now()
+        try self.shop.store.put_session(accounts.kept(token.copy()), a.handle.copy(), t, t + accounts.SESSION_MS)
+        return Response.redirect(self.page(accounts.next_of(next))).with_header(String("Set-Cookie"), accounts.set_cookie(COOKIE, token, "/shop", accounts.SESSION_MS / 1000)).with_header(String("Set-Cookie"), accounts.set_cookie(STATE_COOKIE, String(), "/shop/auth", 0)).with_header(String("Cache-Control"), String("no-store"))
+    }
+
+    fn wait_on(mut self, req: server.Request, call: own http.Request, step: Step, next: String) {
+        call.wake_on(self.waker)
+        self.waiting.push(Waiting { req: req.copy(), call: call, step: step, next: next.copy() })
+    }
+
+    // /shop/auth/…: GitHub's sign-in there and back, and an email's link.
+    fn auth(mut self, req: server.Request, path: String) -> Response? ! Error {
+        if path == "/auth/github" {
+            let g = self.github.copy() else return some(self.sign_in_failed("github"))
+            let state = accounts.new_token()
+            let next = accounts.next_of(query_value(req.query.copy(), "next"))
+            let cookie = accounts.set_cookie(STATE_COOKIE, "{state}.{url.encode(next, safe: "")}", "/shop/auth", 600)
+            return some(Response.redirect(accounts.authorize_url(g, state, self.page("/shop/auth/github/done"))).with_header(String("Set-Cookie"), cookie).with_header(String("Cache-Control"), String("no-store")))
+        }
+        if path == "/auth/github/done" {
+            let g = self.github.copy() else return some(self.sign_in_failed("github"))
+            let kept = accounts.cookie(req.copy(), STATE_COOKIE)
+            let (state, next) = kept.split_once(".") ?? (String(), String())
+            let code = query_value(req.query.copy(), "code")
+            if state.len() == 0 or code.len() == 0 or query_value(req.query.copy(), "state") != state { return some(self.sign_in_failed("github")) }
+            let call = accounts.token_call(g, code, self.page("/shop/auth/github/done"))
+            self.wait_on(req, call, Step.Token, url_decode(next))
+            return none
+        }
+        if path == "/auth/email" {
+            let token = query_value(req.query.copy(), "token")
+            let (email, next) = try self.shop.store.use_login(accounts.kept(token), now(), accounts.LOGIN_MS, accounts.LOGIN_USES) else return some(self.sign_in_failed("expired"))
+            let a = try accounts.email_author(self.shop.store, email, now())
+            return some(try self.session_for(a, next))
+        }
+        return some(refuse(404, "not_found", String("Nothing is here.")))
+    }
+
+    // POST /shop/api/sign-in/email {email, next}: sends a link that signs in.
+    fn email_sign_in(mut self, req: server.Request) -> Response? ! Error {
+        let m = self.mail.copy() else return some(refuse(503, "no_mail", String("Signing in by email isn't set up yet. Sign in with GitHub.")))
+        if not self.from_site(req.copy()) { return some(refuse(403, "elsewhere", String("Sign in on loom.rip."))) }
+        let body = json_body(req.copy())
+        let email = (str_at(body.copy(), "email") ?? String()).trim().to_lower_root()
+        if not accounts.email_ok(email.copy()) { return some(refuse(400, "bad_email", String("That isn't an email address."))) }
+        if not self.allow("mail {client_of(req.copy())}", MAILS_AN_HOUR) or try self.shop.store.logins_sent(email.copy(), now() - HOUR_MS) >= MAILS_TO_ONE { return some(refuse(429, "too_many", String("That's enough emails for an hour. Try again later."))) }
+        let token = accounts.new_token()
+        try self.shop.store.put_login(accounts.kept(token.copy()), email.copy(), accounts.next_of(str_at(body, "next") ?? String()), now())
+        let call = accounts.sign_in_mail(m, email, self.page("/shop/auth/email?token={token}"))
+        self.wait_on(req, call, Step.Mail, String())
+        return none
+    }
+
+    // Answers the requests whose calls have come back.
+    fn answer_waiting(mut self) {
+        var i: usize = 0
+        while i < self.waiting.len() {
+            if not self.waiting[i].call.done() {
+                i += 1
+                continue
+            }
+            let w = self.waiting.remove(i)
+            let mail = w.step == Step.Mail
+            match self.went_on(w.copy()) {
+                ok(some(res)) => self.server.respond(w.req, res),
+                ok(none) => {},
+                err(e) => {
+                    eprintln("loom-shop: {w.req.path}: {e}")
+                    let res = if mail { refuse(502, "mail", String("The email couldn't be sent. Try again in a minute.")) } else { self.sign_in_failed("github") }
+                    self.server.respond(w.req, res)
+                },
+            }
+        }
+    }
+
+    fn went_on(mut self, w: Waiting) -> Response? ! Error {
+        var call = w.call
+        let r = try call.wait()
+        let body = match json.parse(String.from_utf8(r.body.copy()) ?? String()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        match w.step {
+            Step.Mail => {
+                if r.status < 200 or r.status >= 300 { fail "the mail service said {r.status}: {String.from_utf8(r.body.copy()) ?? String()}" }
+                return some(ok_json(Obj.new().b("sent", true).done()))
+            },
+            Step.Token => {
+                let g = self.github.copy() else fail "GitHub isn't set up"
+                let access = str_at(body.copy(), "access_token") else fail "GitHub gave no token: {body}"
+                self.wait_on(w.req.copy(), accounts.user_call(g, access), Step.User, w.next.copy())
+                return none
+            },
+            Step.User => {
+                if r.status != 200 { fail "GitHub's /user said {r.status}" }
+                let id = int_at(body.copy(), "id") ?? 0
+                let login = str_at(body.copy(), "login") ?? String()
+                if id == 0 or login.len() == 0 { fail "GitHub's /user gave no id or login" }
+                let a = try accounts.github_author(self.shop.store, id, login, str_at(body.copy(), "name") ?? String(), str_at(body, "avatar_url") ?? String(), now())
+                return some(try self.session_for(a, w.next.copy()))
+            },
+        }
+    }
+
+    // --- Linking a loom ---
+
+    // POST /api/link {key, label}: a code for the person to say yes to on loom.rip.
+    fn start_link(mut self, req: server.Request) -> Response ! Error {
+        if not self.allow("link {client_of(req.copy())}", LINKS_AN_HOUR) { return refuse(429, "too_many", String("That's enough link codes for an hour.")) }
+        let body = json_body(req)
+        let key = (str_at(body.copy(), "key") ?? String()).trim().copy()
+        if not accounts.key_ok(key.copy()) { return refuse(400, "bad_key", String("key is an Ed25519 public key, in base64.")) }
+        let label = clipped((str_at(body, "label") ?? String()).trim().copy(), 60)
+        if let author = try self.shop.store.key_author(key.copy()) {
+            return ok_json(Obj.new().s("state", String("linked")).s("author", author).done())
+        }
+        let code = accounts.link_code()
+        try self.shop.store.put_link(code.copy(), key, label, now())
+        return ok_json(Obj.new().s("state", String("waiting")).s("code", code.copy()).s("shown", accounts.shown_code(code.copy())).s("url", self.page("/shop/link?code={code}")).i("expires", now() + LINK_MS).done())
+    }
+
+    // GET /api/link/CODE?key=KEY: whether the person said yes, for the loom that asked.
+    fn link_answer(self, req: server.Request, code: String) -> Response ! Error {
+        let link = try self.shop.store.link(accounts.code_of(code)) else return refuse(404, "not_found", String("No loom asked for that code."))
+        if str_at(link.copy(), "key") != some(query_value(req.query.copy(), "key")) { return refuse(404, "not_found", String("No loom asked for that code.")) }
+        let state = link_state(link.copy())
+        var o = Obj.new().s("state", state.copy())
+        if state == "linked" { o = o.s("author", str_at(link, "author") ?? String()) }
+        return ok_json(o.done())
+    }
+
+    // POST /api/unlink, signed with the key: it stops publishing as anyone.
+    fn unlink(self, req: server.Request) -> Response ! Error {
+        let key = (req.header(String("X-Loom-Key")) ?? String()).trim().copy()
+        let sig = (req.header(String("X-Loom-Signature")) ?? String()).trim().copy()
+        let at = i64.parse(req.header(String("X-Loom-At")) ?? String()) ?? 0
+        if not accounts.unlink_signed(key.copy(), at, sig, now()) { return refuse(401, "unsigned", String("An unlink is signed with the key, over loom-shop-unlink/1, the key and X-Loom-At.")) }
+        let author = try self.shop.store.key_author(key.copy())
+        let done = try self.shop.store.revoke_key(key)
+        if let a = author { try self.shop.store.log(a.copy(), "unlink", a.copy(), String(), now()) }
+        return ok_json(Obj.new().b("unlinked", done).done())
+    }
+
+    // --- The signed-in person's: /api/me ---
+
+    fn me(self, req: server.Request, parts: List<String>) -> Response ! Error {
+        let get = req.method == "GET" or req.method == "HEAD"
+        let a = try self.signed_in(req.copy()) else {
+            if parts.len() == 1 and get { return ok_json(Obj.new().b("signed_in", false).b("github", self.github != none).b("email", self.mail != none).done()) }
+            return refuse(401, "signed_out", String("Sign in first."))
+        }
+        if not get and not self.from_site(req.copy()) { return refuse(403, "elsewhere", String("That's done on loom.rip.")) }
+        if parts.len() == 1 and get {
+            var pkgs = List<Json>()
+            for p in try self.shop.store.packages_of(a.handle.copy()) {
+                var versions = List<Json>()
+                for v in try self.shop.store.versions(p.name.copy()) {
+                    versions.push(Obj.new().s("version", v.version.copy()).s("state", v.state.copy()).s("reason", v.reason.copy()).j("why", v.why.copy()).i("created", v.created).done())
+                }
+                pkgs.push(Obj.new().s("name", p.name.copy()).s("latest", p.latest.copy()).b("listed", p.listed).b("removed", p.removed).i("installs", p.installs).i("updated", p.updated).j("versions", Json.Array(versions)).done())
+            }
+            return ok_json(Obj.new().b("signed_in", true).s("handle", a.handle.copy()).s("name", a.name.copy()).s("picture", a.picture.copy()).s("github", a.github.copy()).s("email", a.email.copy()).b("verified", a.verified).b("admin", a.admin).b("banned", a.banned).j("looms", Json.Array(try self.shop.store.keys_of(a.handle.copy()))).j("packages", Json.Array(pkgs)).done())
+        }
+        if parts.len() == 2 and parts[1] == "sign-out" and req.method == "POST" {
+            try self.shop.store.end_session(accounts.kept(accounts.cookie(req, COOKIE)))
+            return ok_json(Obj.new().b("signed_in", false).done()).with_header(String("Set-Cookie"), accounts.set_cookie(COOKIE, String(), "/shop", 0))
+        }
+        if parts.len() == 3 and parts[1] == "link" {
+            let code = accounts.code_of(parts[2].copy())
+            let link = try self.shop.store.link(code.copy()) else return refuse(404, "not_found", String("No loom is waiting with that code."))
+            let state = link_state(link.copy())
+            if state == "expired" { return refuse(410, "expired", String("That code has run out. Ask your loom for a new one.")) }
+            if req.method == "POST" {
+                if a.banned { return refuse(403, "banned", String("This account can't publish.")) }
+                if state != "waiting" { return refuse(409, "answered", String("That code has been answered.")) }
+                let answer = str_at(json_body(req), "answer") ?? String()
+                if answer == "link" {
+                    if try self.shop.store.answer_link(code.copy(), a.handle.copy(), "link") {
+                        let label = str_at(link.copy(), "label") ?? String()
+                        try self.shop.store.add_key(str_at(link, "key") ?? String(), a.handle.copy(), label.copy(), now())
+                        try self.shop.store.log(a.handle.copy(), "link", a.handle.copy(), label, now())
+                    }
+                    return ok_json(Obj.new().s("state", String("linked")).done())
+                }
+                if answer == "refuse" {
+                    _ = try self.shop.store.answer_link(code, a.handle.copy(), "refuse")
+                    return ok_json(Obj.new().s("state", String("refused")).done())
+                }
+                return refuse(400, "bad_answer", String("answer is link or refuse."))
+            }
+            return ok_json(Obj.new().s("code", code.copy()).s("shown", accounts.shown_code(code)).s("label", str_at(link, "label") ?? String()).s("state", state).s("author", a.handle.copy()).done())
+        }
+        if parts.len() == 3 and parts[1] == "looms" and parts[2] == "remove" and req.method == "POST" {
+            let key = str_at(json_body(req), "key") ?? String()
+            let done = try self.shop.store.revoke_key_of(key, a.handle.copy())
+            if done { try self.shop.store.log(a.handle.copy(), "unlink", a.handle.copy(), String(), now()) }
+            return ok_json(Obj.new().b("removed", done).done())
+        }
         return refuse(404, "not_found", String("Nothing is here."))
     }
 
     // --- The API ---
 
-    fn api(mut self, req: server.Request) -> Response ! Error {
-        let parts = req.path[5..].trim_suffix("/").split("/")
+    fn api(mut self, req: server.Request, path: String) -> Response ! Error {
+        let parts = path[5..].trim_suffix("/").split("/")
         let get = req.method == "GET" or req.method == "HEAD"
+        if parts[0] == "me" { return try self.me(req, parts) }
+        if parts.len() == 1 and parts[0] == "link" and req.method == "POST" { return try self.start_link(req) }
+        if parts.len() == 2 and parts[0] == "link" and get { return try self.link_answer(req, parts[1].copy()) }
+        if parts.len() == 1 and parts[0] == "unlink" and req.method == "POST" { return try self.unlink(req) }
         if parts.len() == 1 and parts[0] == "key" and get {
             return ok_json(Obj.new().s("key", package.key_text(self.shop.key.public_key())).done())
         }
@@ -344,7 +649,8 @@ fn serve(a: Args) ! Error {
     try s.wake_on_signal()
     println("loom-shop: serving on http://{a.host}:{s.port}/, key {package.key_text(shop.key.public_key())}")
     io.flush()
-    var r = Serving { shop: shop, server: s, site: a.site.copy(), counts: Map<String, Count>(), installed: Map<String, i64>(), next_prune: 0 }
+    let waker = try s.waker()
+    var r = Serving { shop: shop, server: s, site: a.site.copy(), waker: waker, github: accounts.github_of(a.data.copy()), mail: accounts.mail_of(a.data.copy()), waiting: List<Waiting>(), counts: Map<String, Count>(), installed: Map<String, i64>(), next_prune: 0 }
     r.run()
 }
 
@@ -368,8 +674,9 @@ fn run(a: Args, cmd: String) ! Error {
         try need(a.copy(), 2, "author HANDLE [--name NAME] [--github LOGIN] [--email ADDRESS] [--admin] [--verified]")
         let handle = a.words[1].copy()
         if not package.author_ok(handle.copy()) { fail "{handle} isn't a handle: lowercase letters, digits and hyphens" }
+        if accounts.reserved(handle.copy()) { fail "{handle} is the address of one of the shop's pages: pick another" }
         let had = try shop.store.author(handle.copy())
-        var x = had ?? Author { handle: handle.copy(), name: handle.copy(), picture: String(), github: String(), email: String(), verified: false, banned: false, admin: false, created: t }
+        var x = had ?? Author { handle: handle.copy(), name: handle.copy(), picture: String(), github: String(), github_id: 0, email: String(), verified: false, banned: false, admin: false, created: t }
         if a.name.len() > 0 { x.name = a.name.copy() }
         if a.github.len() > 0 { x.github = a.github.to_lower_root() }
         if a.email.len() > 0 { x.email = a.email.to_lower_root() }

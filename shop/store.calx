@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS authors (
   name TEXT NOT NULL DEFAULT '',
   picture TEXT NOT NULL DEFAULT '',
   github TEXT UNIQUE,
+  github_id INTEGER UNIQUE,
   email TEXT UNIQUE,
   verified INTEGER NOT NULL DEFAULT 0,
   banned INTEGER NOT NULL DEFAULT 0,
@@ -94,8 +95,9 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE TABLE IF NOT EXISTS logins (
   token TEXT PRIMARY KEY,
   email TEXT NOT NULL,
+  next TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL,
-  used INTEGER NOT NULL DEFAULT 0
+  uses INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS versions_state ON versions (state);
 CREATE INDEX IF NOT EXISTS packages_author ON packages (author);
@@ -135,6 +137,8 @@ pub struct Author {
     pub name: String
     pub picture: String
     pub github: String
+    // GitHub's id for the account, which stays when its login changes; 0 until it signs in.
+    pub github_id: i64
     pub email: String
     pub verified: bool
     pub banned: bool
@@ -173,12 +177,12 @@ pub struct Pkg {
     pub updated: i64
 }
 
-const AUTHOR_COLS: str = "handle, name, picture, coalesce(github, ''), coalesce(email, ''), verified, banned, admin, created"
+const AUTHOR_COLS: str = "handle, name, picture, coalesce(github, ''), coalesce(github_id, 0), coalesce(email, ''), verified, banned, admin, created"
 const VERSION_COLS: str = "name, version, state, manifest, readme, sources, examples, sha, size, author_key, author_sig, shop_sig, why, findings, reason, created, decided"
 const PKG_COLS: str = "name, author, latest, installs, listed, removed, created, updated"
 
 fn author_of(r: List<Value>) -> Author {
-    return Author { handle: text(r[0].copy()), name: text(r[1].copy()), picture: text(r[2].copy()), github: text(r[3].copy()), email: text(r[4].copy()), verified: int(r[5].copy()) != 0, banned: int(r[6].copy()) != 0, admin: int(r[7].copy()) != 0, created: int(r[8].copy()) }
+    return Author { handle: text(r[0].copy()), name: text(r[1].copy()), picture: text(r[2].copy()), github: text(r[3].copy()), github_id: int(r[4].copy()), email: text(r[5].copy()), verified: int(r[6].copy()) != 0, banned: int(r[7].copy()) != 0, admin: int(r[8].copy()) != 0, created: int(r[9].copy()) }
 }
 
 fn version_of(r: List<Value>) -> Version {
@@ -215,11 +219,25 @@ impl Store {
         return out
     }
 
-    // Makes an author, or changes the one with that handle.
+    pub fn author_by_github_id(self, id: i64) -> Author? ! SqliteError {
+        let r = try self.db.query_one("SELECT {AUTHOR_COLS} FROM authors WHERE github_id = ?", [Value.Int(id)]) else return none
+        return some(author_of(r))
+    }
+
+    // The author `loom-shop author --github LOGIN` made, before that account signed in.
+    pub fn unclaimed_github(self, login: String) -> Author? ! SqliteError {
+        let r = try self.db.query_one("SELECT {AUTHOR_COLS} FROM authors WHERE github = ? AND github_id IS NULL", [t(login)]) else return none
+        return some(author_of(r))
+    }
+
+    // Makes an author, or changes the one with that handle. A GitHub login
+    // another author had, from before that account was renamed, moves to this one.
     pub fn put_author(self, a: Author) ! SqliteError {
         let github = if a.github.len() > 0 { t(a.github.copy()) } else { Value.Null }
+        let github_id = if a.github_id != 0 { Value.Int(a.github_id) } else { Value.Null }
         let email = if a.email.len() > 0 { t(a.email.copy()) } else { Value.Null }
-        _ = try self.db.execute(String("INSERT INTO authors (handle, name, picture, github, email, verified, banned, admin, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(handle) DO UPDATE SET name = excluded.name, picture = excluded.picture, github = excluded.github, email = excluded.email, verified = excluded.verified, banned = excluded.banned, admin = excluded.admin"), [t(a.handle.copy()), t(a.name.copy()), t(a.picture.copy()), github, email, Value.Int(if a.verified { 1 } else { 0 }), Value.Int(if a.banned { 1 } else { 0 }), Value.Int(if a.admin { 1 } else { 0 }), Value.Int(a.created)])
+        if a.github.len() > 0 { _ = try self.db.execute(String("UPDATE authors SET github = NULL WHERE github = ? AND handle != ?"), [t(a.github.copy()), t(a.handle.copy())]) }
+        _ = try self.db.execute(String("INSERT INTO authors (handle, name, picture, github, github_id, email, verified, banned, admin, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(handle) DO UPDATE SET name = excluded.name, picture = excluded.picture, github = excluded.github, github_id = excluded.github_id, email = excluded.email, verified = excluded.verified, banned = excluded.banned, admin = excluded.admin"), [t(a.handle.copy()), t(a.name.copy()), t(a.picture.copy()), github, github_id, email, Value.Int(if a.verified { 1 } else { 0 }), Value.Int(if a.banned { 1 } else { 0 }), Value.Int(if a.admin { 1 } else { 0 }), Value.Int(a.created)])
     }
 
     // --- Keys ---
@@ -236,6 +254,11 @@ impl Store {
 
     pub fn revoke_key(self, key: String) -> bool ! SqliteError {
         return (try self.db.execute(String("UPDATE keys SET revoked = 1 WHERE key = ? AND revoked = 0"), [t(key)])) > 0
+    }
+
+    // Takes a key away from the author it publishes as; whether it did.
+    pub fn revoke_key_of(self, key: String, author: String) -> bool ! SqliteError {
+        return (try self.db.execute(String("UPDATE keys SET revoked = 1 WHERE key = ? AND author = ? AND revoked = 0"), [t(key), t(author)])) > 0
     }
 
     // An author's keys that publish: each {key, label, created}.
@@ -397,15 +420,23 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM sessions WHERE token = ?"), [t(token)])
     }
 
-    pub fn put_login(self, token: String, email: String, at: i64) ! SqliteError {
-        _ = try self.db.execute(String("INSERT INTO logins (token, email, created) VALUES (?, ?, ?)"), [t(token), t(email), Value.Int(at)])
+    pub fn put_login(self, token: String, email: String, next: String, at: i64) ! SqliteError {
+        _ = try self.db.execute(String("INSERT INTO logins (token, email, next, created) VALUES (?, ?, ?, ?)"), [t(token), t(email), t(next), Value.Int(at)])
     }
 
-    // The email a sign-in link was sent to, once, within `within` ms of `now`.
-    pub fn use_login(self, token: String, now: i64, within: i64) -> String? ! SqliteError {
-        let r = try self.db.query_one(String("SELECT email FROM logins WHERE token = ? AND used = 0 AND created > ?"), [t(token.copy()), Value.Int(now - within)]) else return none
-        _ = try self.db.execute(String("UPDATE logins SET used = ? WHERE token = ?"), [Value.Int(now), t(token)])
-        return some(text(r[0].copy()))
+    // The email a sign-in link was sent to, and where it goes after, while
+    // it's younger than `within` ms and has been used fewer than `most` times.
+    // It works more than once since a mail service's link checker may open it first.
+    pub fn use_login(self, token: String, now: i64, within: i64, most: i64) -> (String, String)? ! SqliteError {
+        let r = try self.db.query_one(String("SELECT email, next FROM logins WHERE token = ? AND uses < ? AND created > ?"), [t(token.copy()), Value.Int(most), Value.Int(now - within)]) else return none
+        _ = try self.db.execute(String("UPDATE logins SET uses = uses + 1 WHERE token = ?"), [t(token)])
+        return some((text(r[0].copy()), text(r[1].copy())))
+    }
+
+    // How many sign-in links went to `email` since `since`.
+    pub fn logins_sent(self, email: String, since: i64) -> i64 ! SqliteError {
+        let r = try self.db.query_one(String("SELECT count(*) FROM logins WHERE email = ? AND created > ?"), [t(email), Value.Int(since)]) else return 0
+        return int(r[0].copy())
     }
 
     pub fn put_link(self, code: String, key: String, label: String, at: i64) ! SqliteError {
@@ -418,8 +449,9 @@ impl Store {
         return some(Obj.new().s("code", text(r[0].copy())).s("key", text(r[1].copy())).s("label", text(r[2].copy())).i("created", int(r[3].copy())).s("author", text(r[4].copy())).s("answer", text(r[5].copy())).done())
     }
 
-    pub fn answer_link(self, code: String, author: String, answer: str) ! SqliteError {
-        _ = try self.db.execute(String("UPDATE links SET author = ?, answer = ? WHERE code = ? AND answer = ''"), [t(author), Value.Text(String(answer)), t(code)])
+    // Answers a code that hasn't been answered; whether it was waiting.
+    pub fn answer_link(self, code: String, author: String, answer: str) -> bool ! SqliteError {
+        return (try self.db.execute(String("UPDATE links SET author = ?, answer = ? WHERE code = ? AND answer = ''"), [t(author), Value.Text(String(answer)), t(code)])) > 0
     }
 
     // Takes away what has run out: sessions, sign-in links and link codes.
@@ -433,9 +465,12 @@ impl Store {
 @test
 fn it_keeps_authors_packages_and_versions() {
     let s = open(String(":memory:"))!
-    s.put_author(Author { handle: String("acme"), name: String("Acme"), picture: String(), github: String("acme"), email: String(), verified: false, banned: false, admin: false, created: 1 })!
+    s.put_author(Author { handle: String("acme"), name: String("Acme"), picture: String(), github: String("acme"), github_id: 0, email: String(), verified: false, banned: false, admin: false, created: 1 })!
     assert(s.author(String("acme"))!.map(|a| a.name.copy()) == some(String("Acme")))
     assert(s.author_by("github", String("acme"))! != none)
+    s.put_login(String("T"), String("a@b.cd"), String("/shop/account"), 2)!
+    assert(s.use_login(String("T"), 3, 10, 2)! == some((String("a@b.cd"), String("/shop/account"))))
+    assert(s.use_login(String("T"), 3, 10, 2)! != none and s.use_login(String("T"), 3, 10, 2)! == none and s.use_login(String("U"), 3, 10, 2)! == none)
     s.add_key(String("K1"), String("acme"), String("Laptop"), 2)!
     assert(s.key_author(String("K1"))! == some(String("acme")))
     assert(s.revoke_key(String("K1"))! and s.key_author(String("K1"))! == none)
