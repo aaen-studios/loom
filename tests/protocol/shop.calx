@@ -26,7 +26,7 @@ import std.http.{Response}
 import std.process.{Command, Stdio, exit}
 import std.time.{Timestamp}
 import std.url.{encode}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, bool_at, str_at}
 import shared.weft.package
 import shop.accounts
 import tests.kit.{calx, check, end, remove_scratch}
@@ -193,14 +193,41 @@ fn accounts_steps(base: String, site: String, fake: mut Server) ! Error {
     let sent = try ask(mut fake, mut seen, post("{base}/shop/api/sign-in/email", [json_header(), origin.copy()], "{Obj.new().s("email", String("Ada@Example.com")).s("next", "/shop/link?code={code}").done()}".to_bytes(), 20000, 65536))
     let mail = last(seen, "mail")
     try check(sent.status == 200 and mail.starts_with("mail true") and mail.contains("ada@example.com") and mail.contains("{site}/shop/auth/email?token="), "a sign-in email goes to the address with its link")
-    let bad = try ask(mut fake, mut seen, post("{base}/shop/api/sign-in/email", [json_header(), origin], "{Obj.new().s("email", String("not an address")).done()}".to_bytes(), 20000, 65536))
+    let bad = try ask(mut fake, mut seen, post("{base}/shop/api/sign-in/email", [json_header(), origin.copy()], "{Obj.new().s("email", String("not an address")).done()}".to_bytes(), 20000, 65536))
     try check(bad.status == 400, "an address that isn't one is refused")
+    // The email's link signs in with a cookie for /shop, and goes on to the page it was asked from.
+    let opened = try ask(mut fake, mut seen, get("{base}/shop/auth/email?token={after(mail, "token=", 64)}", List<Header>(), 20000, 65536, redirects: 0))
+    let session = cookie_of(opened.copy(), "loom_shop")
+    try check(moved(opened.copy()) and header_of(opened, "location").ends_with("/shop/link?code={code}") and session.len() > 0, "the email's link signs in and goes back to the link page")
+    let cookie = Header { name: String("Cookie"), value: "loom_shop={session}" }
+    let me_in = json_of(try ask(mut fake, mut seen, get("{base}/shop/api/me", [cookie.copy()], 20000, 65536)))
+    try check(bool_at(me_in.copy(), "signed_in") == some(true) and str_at(me_in, "handle") == some(String("ada")), "signed in, /shop/api/me says who, ada, from the address")
+    let shown = json_of(try ask(mut fake, mut seen, get("{base}/shop/api/me/link/{code}", [cookie.copy()], 20000, 65536)))
+    try check(str_at(shown.copy(), "state") == some(String("waiting")) and str_at(shown, "label") == some(String("Laptop")), "the link page has the loom's code and name")
+    let link_body = "{Obj.new().s("answer", String("link")).done()}"
+    let not_from_site = try ask(mut fake, mut seen, post("{base}/shop/api/me/link/{code}", [json_header(), cookie.copy()], link_body.to_bytes(), 20000, 65536))
+    try check(not_from_site.status == 403, "saying Link is taken from loom.rip's pages only")
+    let said = json_of(try ask(mut fake, mut seen, post("{base}/shop/api/me/link/{code}", [json_header(), origin.copy(), cookie.copy()], link_body.to_bytes(), 20000, 65536)))
+    let heard = json_of(try ask(mut fake, mut seen, get("{base}/api/link/{code}?key={http_encode(key.copy())}", List<Header>(), 20000, 65536)))
+    try check(str_at(said, "state") == some(String("linked")) and str_at(heard.copy(), "state") == some(String("linked")) and str_at(heard, "author") == some(String("ada")), "saying Link links the loom, which hears whose it is")
+    let out = try ask(mut fake, mut seen, post("{base}/shop/api/me/sign-out", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().done()}".to_bytes(), 20000, 65536))
+    let gone = json_of(try ask(mut fake, mut seen, get("{base}/shop/api/me", [cookie], 20000, 65536)))
+    try check(out.status == 200 and bool_at(gone, "signed_in") == some(false), "signing out ends the session")
     // GitHub: the shop sends the browser there with a state and where to come back.
     _ = try ask(mut fake, mut seen, get("{base}/shop/auth/github?next=/shop/account", List<Header>(), 20000, 65536))
     let asked = last(seen, "page")
     try check(asked.starts_with("page /login/oauth/authorize?") and asked.contains("client_id=shop-id") and asked.contains("state=") and asked.contains(http_encode("{site}/shop/auth/github/done")), "signing in with GitHub goes to GitHub with a state and the way back")
     let unstated = try ask(mut fake, mut seen, get("{base}/shop/auth/github/done?code=good&state=forged", List<Header>(), 20000, 65536))
     try check(unstated.status == 200 and last(seen, "page").starts_with("page /shop/sign-in?error=github") and last(seen, "token").len() == 0, "GitHub's answer without the browser's state signs no one in")
+    // With the browser's state, GitHub's way back asks GitHub who it is and signs them in.
+    let off = try ask(mut fake, mut seen, get("{base}/shop/auth/github?next=/shop/account", List<Header>(), 20000, 65536, redirects: 0))
+    let state_cookie = Header { name: String("Cookie"), value: "loom_shop_state={cookie_of(off.copy(), "loom_shop_state")}" }
+    let state = after(header_of(off, "location"), "state=", 0)
+    let back = try ask(mut fake, mut seen, get("{base}/shop/auth/github/done?code=good&state={state}", [state_cookie], 20000, 65536, redirects: 0))
+    let github_session = cookie_of(back.copy(), "loom_shop")
+    try check(moved(back.copy()) and header_of(back, "location").ends_with("/shop/account") and github_session.len() > 0 and last(seen, "token").contains("code=good") and last(seen, "user") == "user true", "GitHub's way back with the browser's state signs in")
+    let github_me = json_of(try ask(mut fake, mut seen, get("{base}/shop/api/me", [Header { name: String("Cookie"), value: "loom_shop={github_session}" }], 20000, 65536)))
+    try check(str_at(github_me.copy(), "handle") == some(String("acme-dev")) and str_at(github_me, "github") == some(String("acme-dev")), "a new author's handle is their GitHub login")
     // A loom unlinks itself with a signature; a stale one is refused.
     let when = now()
     let sig = base64(loom_key.sign(accounts.unlink_text(key.copy(), when).to_bytes()))
@@ -210,6 +237,44 @@ fn accounts_steps(base: String, site: String, fake: mut Server) ! Error {
     let stale = base64(loom_key.sign(accounts.unlink_text(key.copy(), when - 3600000).to_bytes()))
     let old: List<Header> = [Header { name: String("X-Loom-Key"), value: key }, Header { name: String("X-Loom-Signature"), value: stale }, Header { name: String("X-Loom-At"), value: "{when - 3600000}" }]
     try check((try ask(mut fake, mut seen, post("{base}/api/unlink", old, List<u8>(), 20000, 65536))).status == 401, "an hour-old unlink is refused")
+}
+
+// Whether a response sends the browser on.
+fn moved(r: Response) -> bool {
+    return r.status >= 300 and r.status < 400
+}
+
+// A response's header, by its name in any case.
+fn header_of(r: Response, name: str) -> String {
+    for h in r.headers {
+        if h.name.to_lower_root() == name { return h.value.copy() }
+    }
+    return String()
+}
+
+// The value of a cookie a response sets.
+fn cookie_of(r: Response, name: str) -> String {
+    for h in r.headers {
+        if h.name.to_lower_root() == "set-cookie" and h.value.starts_with("{name}=") {
+            let rest = h.value[name.len() + 1..].copy()
+            return rest[..rest.find(";") ?? rest.len()].copy()
+        }
+    }
+    return String()
+}
+
+// What follows `mark` in `text`: `n` bytes, or with 0, up to the next `&`, space or quote.
+fn after(text: String, mark: str, n: usize) -> String {
+    let found = text.find(mark) else return String()
+    let rest = text[found + mark.len()..].copy()
+    if n > 0 { return rest[..(if n < rest.len() { n } else { rest.len() })].copy() }
+    var stop_at = rest.len()
+    for stop in ["&", " ", "\"", "\\"] {
+        if let k = rest.find(stop) {
+            if k < stop_at { stop_at = k }
+        }
+    }
+    return rest[..stop_at].copy()
 }
 
 fn http_encode(text: String) -> String {
