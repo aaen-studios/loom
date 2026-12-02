@@ -65,6 +65,8 @@ pub fn theme(cx: &mut App, dark: bool) {
         None,
         cx,
     );
+    // From the theme as it is here, as GPUI Kit's own Markdown style was made.
+    tables_scroll(cx);
     let p = Palette::new(dark);
     let t = Theme::global_mut(cx);
     t.font_family = prefs::ui_font().into();
@@ -98,6 +100,48 @@ pub fn theme(cx: &mut App, dark: bool) {
     let mut sel = p.ink;
     sel.a = 0.18;
     c.selection = sel;
+}
+
+/// Markdown in loom's colours, as GPUI Kit's theme would make it, but with each table
+/// keeping its columns wide enough to wrap only between words and scrolling sideways in
+/// its bubble once they don't fit, rather than squeezing them till words break letter by
+/// letter (LOO-534). In place of the one `Theme::change` installs, made the same way.
+fn tables_scroll(cx: &mut App) {
+    use gpui_kit::base::{TextViewDefaults, TextViewStyle};
+    let t = Theme::global(cx).clone();
+    let radius = t.semantic_tokens().radius.md;
+    let mut table = StyleRefinement::default();
+    table.corner_radii.top_left = Some(radius.into());
+    table.corner_radii.top_right = Some(radius.into());
+    table.corner_radii.bottom_left = Some(radius.into());
+    table.corner_radii.bottom_right = Some(radius.into());
+    let code_block = StyleRefinement {
+        corner_radii: table.corner_radii.clone(),
+        ..Default::default()
+    };
+    table.overflow.x = Some(Overflow::Scroll);
+    let c = &t.colors;
+    let style = TextViewStyle::default()
+        .with_foreground(c.foreground)
+        .with_muted_foreground(c.muted_foreground)
+        .with_link(c.link)
+        .with_selection(c.selection)
+        .with_code_background(c.muted)
+        .with_border(c.border)
+        .with_code_block(code_block)
+        .with_table(table)
+        .with_table_head(
+            StyleRefinement::default()
+                .bg(c.table_head)
+                .text_color(c.table_head_foreground),
+        )
+        .with_table_row_hover(c.table_hover)
+        .with_inline_code(HighlightStyle {
+            background_color: Some(c.accent),
+            ..Default::default()
+        })
+        .with_dark(t.is_dark());
+    TextViewDefaults::global(cx).with_style(style).install(cx);
 }
 
 /// This build's version: the release's, when CI builds one, and Cargo's otherwise.

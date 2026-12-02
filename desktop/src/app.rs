@@ -21983,6 +21983,9 @@ fn person(
         )
         .into_any_element()
     };
+    // A table or a code block takes the column's width, as a reply's does, rather than
+    // squeezing into the bubble's narrowest (LOO-534).
+    let wide = model::wide_words(&text);
     out.when(!text.trim().is_empty(), |d| {
         d.child(
             div()
@@ -21990,6 +21993,8 @@ fn person(
                 .map(|d| {
                     if pin.is_some() {
                         d.max_w_full()
+                    } else if wide {
+                        d.w(relative(0.94)).max_w(relative(0.94))
                     } else {
                         d.max_w(px(520.0))
                     }
@@ -26949,10 +26954,9 @@ impl ReplyDraw<'_> {
             let key = self.key(i);
             let mut said_in = div().flex().flex_col().gap(px(space::XS));
             let pieces = model::pieces(&said);
-            // A table takes the column's width, rather than squeezing into its narrowest.
-            let wide = pieces
-                .iter()
-                .any(|piece| matches!(piece, model::Piece::Table { .. }));
+            // A table or a code block takes the column's width, rather than squeezing
+            // into its narrowest.
+            let wide = model::wide_words(&said);
             // The find box's matches in it, each piece counting on from those before it.
             let mut before = 0;
             for (n, piece) in pieces.into_iter().enumerate() {
