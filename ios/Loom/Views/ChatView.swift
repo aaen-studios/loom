@@ -21,6 +21,9 @@ struct ChatView: View {
     /// The conversation this chat told the core is in front.
     @State private var front = ""
     @State private var atBottom = true
+    /// Whether the chat was drawn with its messages come and none: what comes next is
+    /// scrolled to its end.
+    @State private var waited = false
     @State private var openThoughts: Set<String> = []
     /// A message's text open to select from.
     @State private var reading: Reading?
@@ -174,14 +177,26 @@ struct ChatView: View {
             .onChange(of: messages.count) { _, _ in
                 if let to = model.jumpTo, !model.reaching { jump(to, proxy) }
             }
-            .onChange(of: Follow(messages: messages, approvals: approvals.count)) { before, _ in
+            .onChange(of: Follow(messages: messages, approvals: approvals.count)) { before, now in
                 // Follow a reply as it's written, unless the person scrolled up to read.
                 // A chat's first page opens at its end by itself (defaultScrollAnchor), so
                 // it isn't scrolled to as well: that laid out its rows a second time while
                 // the chat was sliding in.
                 if atBottom && !before.messages.isEmpty {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) }
+                } else if waited && !now.messages.isEmpty {
+                    // A chat the core hadn't fetched (LOO-551): its messages come once it's
+                    // been drawn empty, and the anchor alone left it blank until a scroll.
+                    // They're laid out first, then shown from their end.
+                    waited = false
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
                 }
+            }
+            .onChange(of: here && model.messagesCame && messages.isEmpty, initial: true) { _, empty in
+                if empty { waited = true }
             }
             .overlay {
                 // Only once its messages have come, not while it opens.
