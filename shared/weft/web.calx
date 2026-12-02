@@ -468,17 +468,57 @@ pub const SCRIPT: str = ###"
     const el = div();
     el.style.display = "block";
     el.style.overflow = "hidden";
-    const src = typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? fileSrc(n.file, cx) : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
-    const placeholder = () => {
+    const src = !n.missing && typeof n.file === "string" && /^[0-9a-f]{16,}$/i.test(n.file) ? fileSrc(n.file, cx) : typeof n.url === "string" && /^https?:\/\//i.test(n.url) ? n.url : null;
+    // A picture that didn't load says which source and why (`missing`, from the
+    // instance's page), which the lint tells the agent.
+    const given = typeof n.file === "string" && n.file ? "loom:file/" + n.file : typeof n.url === "string" ? n.url : "";
+    const missed = (why) => {
+      el.setAttribute("data-weft-missing", (n.missing && typeof n.missing.why === "string" && n.missing.why) || why);
+      el.setAttribute("data-weft-src", (n.missing && typeof n.missing.src === "string" && n.missing.src) || given);
+    };
+    // Not here, or it couldn't be had: a quiet picture on the grey, two fifths of the
+    // box's shorter side (12 to 24 px; none in a box under 20), with its alt under
+    // it where there's room, as the desktop and the iPhone draw it.
+    const placeholder = (why) => {
+      missed(typeof why === "string" ? why : "the browser couldn't draw it");
       el.replaceChildren();
       el.style.display = "flex";
+      el.style.flexDirection = "column";
+      el.style.gap = "6px";
       el.style.alignItems = "center";
       el.style.justifyContent = "center";
       el.style.background = "var(--raised-2)";
-      el.style.color = "var(--ink-2)";
+      el.style.color = "var(--ink-3)";
       el.style.fontSize = "12px";
       if (!s.h && !(n.iw && n.ih)) el.style.height = "120px";
-      if (n.alt) el.textContent = n.alt;
+      const w = typeof s.w === "number" ? s.w : null;
+      const h = typeof s.h === "number" ? s.h : s.h === undefined ? 120 : null;
+      const side = w !== null && h !== null ? Math.min(w, h) : w !== null ? w : h !== null ? h : 120;
+      if (side >= 20) {
+        const size = Math.min(24, Math.max(12, side * 0.4));
+        const svg = document.createElementNS(SVG, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", String(size));
+        svg.setAttribute("height", String(size));
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.style.flex = "none";
+        // Lucide's image.
+        for (const [tag, attrs] of [["rect", { x: 3, y: 3, width: 18, height: 18, rx: 2 }], ["circle", { cx: 9, cy: 9, r: 2 }], ["path", { d: "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" }]]) {
+          const part = document.createElementNS(SVG, tag);
+          for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, String(v));
+          svg.appendChild(part);
+        }
+        el.appendChild(svg);
+      }
+      if (n.alt && (h === null || h >= 64) && (w === null || w >= 64)) {
+        const words = document.createElement("span");
+        words.textContent = n.alt;
+        el.appendChild(words);
+      }
     };
     if (s.w === undefined && s.h === undefined) {
       if (n.iw > 0 && n.ih > 0) {
@@ -492,7 +532,7 @@ pub const SCRIPT: str = ###"
     }
     apply(el, decls(s, cx));
     if (!src) {
-      placeholder();
+      placeholder(given ? "it hasn't come in" : "it has no source");
       return el;
     }
     const i = document.createElement("img");
@@ -1644,6 +1684,12 @@ pub const SCRIPT: str = ###"
       return rgba(getComputedStyle(probe).color);
     };
     try {
+      // Pictures that didn't load: which source, and why.
+      for (const el of view.querySelectorAll("[data-weft-missing]")) {
+        const src = el.getAttribute("data-weft-src") || "";
+        const shown = src.length > 120 ? src.slice(0, 117) + "…" : src;
+        add("picture", el.getAttribute("data-weft"), `img src="${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. The person sees a grey box with a picture icon there.`);
+      }
       // The view wider than what holds it.
       const room = contentWidth(root);
       const wide = Math.max(view.getBoundingClientRect().width, view.scrollWidth);

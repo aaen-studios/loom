@@ -11,7 +11,7 @@ import std.env.{variable}
 import std.hash.{sha256}
 import std.json.{Json, parse}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
-import shared.weft.tree.{build, build_drawn, build_seen, BOUND_MOST, bindings as weft_bindings}
+import shared.weft.tree.{build, build_drawn, build_seen, scheme_of, BOUND_MOST, bindings as weft_bindings}
 import shared.weft.templates
 import shared.weft.web
 import shared.weft.draw
@@ -274,12 +274,26 @@ pub fn seen(view: Json, filters: Json, sorts: Json, saved: Json) -> Made {
 // The most pictures by address a view has fetched for it.
 pub const PICTURES_MOST: usize = 24
 
+// What kind of source a picture's `url` is (docs/weft-ir.md): `web`, an http or
+// https address, which is fetched; `data`, a data: address; or `path`, a path in
+// the agent's folder or the shared folder, or a file a reply mentions
+// (`loom:file/AGENT/PATH`), which is read from there.
+pub fn source_kind(url: String) -> str {
+    if url.starts_with("data:") { return "data" }
+    if url.starts_with("loom:file/") { return "path" }
+    let scheme = scheme_of(url)
+    if scheme == "https" or scheme == "http" { return "web" }
+    if scheme.len() == 0 { return "path" }
+    return "other"
+}
+
 // The addresses of the pictures in `view` the instance hasn't fetched yet: each
-// `img` with an https `url` and no `file` (docs/weft-ir.md), once each, at most
-// PICTURES_MOST. A `data:` one isn't fetched (`data_urls`).
+// `img` with an http or https `url` and no `file` (docs/weft-ir.md), once each,
+// at most PICTURES_MOST. A `data:` one or a path isn't fetched (`data_urls`,
+// `path_urls`).
 pub fn picture_urls(view: Json) -> List<String> {
     var out = List<String>()
-    gather_urls(at(view, "tree"), false, mut out)
+    gather_urls(at(view, "tree"), "web", mut out)
     return out
 }
 
@@ -288,29 +302,44 @@ pub fn picture_urls(view: Json) -> List<String> {
 // fetched, so every app draws it.
 pub fn data_urls(view: Json) -> List<String> {
     var out = List<String>()
-    gather_urls(at(view, "tree"), true, mut out)
+    gather_urls(at(view, "tree"), "data", mut out)
     return out
 }
 
-fn gather_urls(j: Json, data: bool, out: mut List<String>) {
+// The pictures in `view` given as paths in its agent's folder or the shared
+// folder, once each: the instance reads each and keeps it as the person's file,
+// as a `data:` one.
+pub fn path_urls(view: Json) -> List<String> {
+    var out = List<String>()
+    gather_urls(at(view, "tree"), "path", mut out)
+    return out
+}
+
+fn gather_urls(j: Json, kind: str, out: mut List<String>) {
     match j {
         Json.Object(m) => {
             if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
                 if let u = str_at(j.copy(), "url") {
-                    if u.starts_with("data:") == data and not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
+                    if source_kind(u.copy()) == kind and not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
                 }
             }
             for (_, v) in m {
-                gather_urls(v.copy(), data, mut out)
+                gather_urls(v.copy(), kind, mut out)
             }
         },
         Json.Array(list) => {
             for v in list {
-                gather_urls(v.copy(), data, mut out)
+                gather_urls(v.copy(), kind, mut out)
             }
         },
         _ => {},
     }
+}
+
+// A picture's source as the agent is told it: a data: address cut short.
+pub fn told_src(url: String) -> String {
+    if url.starts_with("data:") and url.len() > 40 { return "{url[..url.find(",") ?? 30]},…" }
+    return url.copy()
 }
 
 // `view` with the pictures `kept` has (each address's `{file, iw, ih}`, as the
@@ -455,25 +484,42 @@ pub fn unbuilt(problems: List<String>) -> String {
 }
 
 // `view` as the instance's browser draws it, which fetches nothing: an `img`
-// still by its address loses it, and is drawn as a picture that didn't load.
-pub fn offline(view: Json) -> Json {
-    return merge(view.copy(), Obj.new().j("tree", without_urls(at(view, "tree"))).done())
+// still by its address loses it, and one of the person's files not in `given`
+// (the page's own copies, by SHA) can't be drawn either. Each such `img` is
+// drawn as a picture that didn't load, and carries `missing`, its source and
+// why (`whys`, by picture_key, or `file:SHA` for a file), which preview_view's
+// lint tells the agent.
+pub fn marked(view: Json, given: Map<String, String>, whys: Map<String, String>) -> Json {
+    return merge(view.copy(), Obj.new().j("tree", mark_missing(at(view, "tree"), given, whys)).done())
 }
 
-fn without_urls(j: Json) -> Json {
+fn mark_missing(j: Json, given: Map<String, String>, whys: Map<String, String>) -> Json {
     match j {
         Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "url") != none { return without(j.copy(), "url") }
+            if str_at(j.copy(), "t") == some(String("img")) {
+                if let file = str_at(j.copy(), "file") {
+                    if given.contains(file.copy()) { return j.copy() }
+                    let why = if let w = whys.find("file:{file}") { w.copy() } else { String("it couldn't be read") }
+                    return merge(j.copy(), Obj.new().j("missing", Obj.new().s("src", "loom:file/{file}").s("why", why).done()).done())
+                }
+                if let u = str_at(j.copy(), "url") {
+                    let kind = source_kind(u.copy())
+                    let fallback = if kind == "web" { "it hadn't been fetched yet when the view was drawn" } else if kind == "other" { "loom doesn't take this kind of source" } else { "it couldn't be read" }
+                    let why = if let w = whys.find(picture_key(u.copy())) { w.copy() } else { String(fallback) }
+                    return merge(without(j.copy(), "url"), Obj.new().j("missing", Obj.new().s("src", told_src(u)).s("why", why).done()).done())
+                }
+                return j.copy()
+            }
             var o = Obj.new()
             for (key, v) in m {
-                o.m.insert(key.copy(), without_urls(v.copy()))
+                o.m.insert(key.copy(), mark_missing(v.copy(), given, whys))
             }
             return o.done()
         },
         Json.Array(list) => {
             var out = List<Json>()
             for v in list {
-                out.push(without_urls(v.copy()))
+                out.push(mark_missing(v.copy(), given, whys))
             }
             return Json.Array(out)
         },
@@ -933,13 +979,40 @@ fn a_views_page_has_the_pictures_it_draws() {
     assert(m.problems.len() == 0, "{m.problems}")
     let found = picture_files(m.view.copy())
     assert(found.len() == 2 and found[0] == sha and found[1] == String("cd").repeat(32), "{found}")
-    // The browser fetches nothing: an address not fetched yet is dropped.
-    let off = offline(m.view.copy())
-    assert(not "{at(off.copy(), "tree")}".contains("example.org") and "{at(off.copy(), "tree")}".contains(sha.copy()))
+    // The browser fetches nothing: an address not fetched yet is dropped, and
+    // the picture is marked as one that didn't load, saying why.
     var given = Map<String, String>()
     given.insert(sha.copy(), String("data:image/png;base64,AAAA"))
+    var whys = Map<String, String>()
+    whys.insert(String("https://example.org/a.jpg"), String("it answered 404"))
+    let off = marked(m.view.copy(), given.copy(), whys)
+    let tree = "{at(off.copy(), "tree")}"
+    assert(not tree.contains("\"url\"") and tree.contains(#""missing":{"src":"https://example.org/a.jpg","why":"it answered 404"}"#) and tree.contains(sha.copy()), tree)
     let html = page(off, given)
     assert(html.contains("\{ files: \{\"{sha}\":\"data:image/png;base64,AAAA\"\} \}"))
+}
+
+@test
+fn each_kind_of_picture_source_is_taken_in_its_own_way() {
+    assert(source_kind(String("https://pbs.twimg.com/a.jpg")) == "web" and source_kind(String("http://x.no/a.jpg")) == "web")
+    assert(source_kind(String("data:image/gif;base64,R0lGOD")) == "data")
+    assert(source_kind(String("pictures/avatar.jpg")) == "path" and source_kind(String("C:\\a\\b.png")) == "path" and source_kind(String("loom:file/a_1/b.png")) == "path")
+    assert(source_kind(String("ftp://x.no/a.png")) == "other")
+    let sha = String("ef").repeat(32)
+    let src = "<view><img src=\"https://x.no/a.jpg\" /><img src=\"pictures/avatar.jpg\" alt=\"Me\" /><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" /><img src=\"loom:file/{sha}\" /></view>"
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(picture_urls(m.view.copy()) == [String("https://x.no/a.jpg")] and path_urls(m.view.copy()) == [String("pictures/avatar.jpg")] and data_urls(m.view.copy()).len() == 1)
+    // A path kept as the person's file takes its place, as an address's does.
+    var kept = Map<String, Json>()
+    kept.insert(String("pictures/avatar.jpg"), Obj.new().s("file", String("cd").repeat(32)).i("iw", 80).i("ih", 80).done())
+    let v = with_pictures(m.view.copy(), kept)
+    assert(path_urls(v.copy()).len() == 0 and "{v}".contains("\"alt\":\"Me\""))
+    // Each one that can't be had says so in the page, with its source and why.
+    var whys = Map<String, String>()
+    whys.insert("file:{sha}", String("it isn't one of your person's files"))
+    let page_tree = "{at(marked(m.view, Map<String, String>(), whys), "tree")}"
+    assert(page_tree.contains(#""src":"https://x.no/a.jpg","why":"it hadn't been fetched yet"#) and page_tree.contains(#""src":"data:image/gif;base64,…","why":"it couldn't be read""#) and page_tree.contains("\"src\":\"loom:file/{sha}\",\"why\":\"it isn't one of your person's files\""), page_tree)
 }
 
 @test

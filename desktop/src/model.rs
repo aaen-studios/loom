@@ -12095,6 +12095,19 @@ impl Model {
                 whole.push((p.file.clone(), format!("{}.jpg", f.title())));
             }
         }
+        // The pictures each view shows, whole, as the iPhone fetches them: the instance
+        // keeps each it fetched, read or was given as the person's file, at a size
+        // for a view (PLAN.md, "Weft"). Those of the tree picked here too.
+        for b in &blocks {
+            let picked = b.picked.as_ref().and_then(|p| p.tree.as_ref());
+            for v in b.view.iter().chain(picked) {
+                for sha in v.pictures() {
+                    if !whole.iter().any(|(s, _)| *s == sha) {
+                        whole.push((sha, "picture".to_string()));
+                    }
+                }
+            }
+        }
         let mut wanted: Vec<String> = blocks
             .iter()
             .filter_map(|b| b.file.as_ref())
@@ -17924,6 +17937,42 @@ mod tests {
         assert!(Block::of(&json!({"kind": "view", "view": {"id": "v"}}))
             .view
             .is_none());
+    }
+
+    #[test]
+    fn a_view_s_pictures_are_fetched_whole() {
+        let mut m = Model::new();
+        let avatar = |id: &str| {
+            json!({"t": "img", "id": id, "file": "ab12", "fit": "cover",
+                "s": {"w": 40, "h": 40, "r": [9999, 9999, 9999, 9999]}})
+        };
+        let block = json!({"kind": "view", "view": {"id": "x_post", "v": 1, "rev": 1,
+            "tree": {"t": "box", "id": "n0", "c": [avatar("n1"),
+                {"t": "img", "id": "n2", "url": "https://pbs.twimg.com/a.jpg"}, avatar("n3")]}}});
+        let msg =
+            m.message_of(&json!({"id": "msg_1", "role": "agent", "at": 1, "blocks": [block]}));
+        m.messages.push(msg);
+        assert_eq!(
+            m.messages[0].blocks[0].view.as_ref().unwrap().pictures(),
+            vec!["ab12"]
+        );
+        let asked = m.file_fetches();
+        let files: Vec<&str> = asked.iter().filter_map(|f| f["file"].as_str()).collect();
+        // The person's file, once and whole, which the view draws from; one still by
+        // its address isn't theirs yet.
+        assert_eq!(files, vec!["ab12"]);
+        assert!(asked.iter().all(|f| f["thumb"].is_null()));
+        assert!(m.file_fetches().is_empty());
+        // Until it's here, or when it can't be had, a quiet picture icon sized to its box.
+        use crate::weft::draw::placeholder_icon;
+        assert_eq!(
+            (
+                placeholder_icon(40.0),
+                placeholder_icon(120.0),
+                placeholder_icon(20.0)
+            ),
+            (16.0, 24.0, 12.0)
+        );
     }
 
     #[test]

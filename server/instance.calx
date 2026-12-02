@@ -834,6 +834,7 @@ pub struct Instance {
     link_waiting: Map<String, List<(String, String)>>    // a page being looked up -> each (user, message) to give it to
     link_pictures: Map<String, List<u8>>    // each page's preview picture, made small, or empty when it has none: only for a page pasted in the composer
     view_pictures: Map<String, Json>    // the pictures views showed by address, as each person's files, by "user url": {file, iw, ih}
+    view_picture_whys: Map<String, String>    // why a picture a view shows couldn't be had, for preview_view, by "user key": a picture_key, "path:AGENT:PATH" or "file:SHA"
     view_fetches: Map<String, List<ViewWait>>    // the views waiting on a picture being fetched, by its address
     preview_fetches: Map<String, List<String>>    // the preview_views waiting on a picture being fetched, by its address: their calls
     preview_waits: Map<String, PreviewWait>    // by call
@@ -1108,6 +1109,8 @@ struct ViewShot {
 
 // The most pictures fetched for views the instance remembers, for all its people.
 const VIEW_PICTURES_KEPT: usize = 2000
+// The most bytes a picture a view shows from its agent's folder may be.
+const FOLDER_PICTURE_MOST: u64 = 10000000
 
 // A preview_view waiting on the pictures its view shows by address: drawn once
 // they're in, or at `until` with what's in then.
@@ -3469,7 +3472,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -14644,8 +14647,9 @@ impl Instance {
         // with them, and the pictures already fetched for it, in place.
         var m = given.copy()
         if m.problems.len() == 0 {
-            _ = try i.keep_data_pictures(g.user.copy(), m.view.copy())
-            m.view = views.with_pictures(m.view.copy(), i.view_pictures_of(g.user.copy()))
+            let (_, told) = try i.keep_view_pictures(g.user.copy(), g.agent.copy(), m.view.copy(), true)
+            for t in told { m.warnings.push(t.copy()) }
+            m.view = views.with_pictures(m.view.copy(), i.view_pictures_of(g.user.copy(), g.agent.copy()))
         }
         var frame = Json.Null
         var user = String()
@@ -14683,7 +14687,7 @@ impl Instance {
         i.publish(user.copy(), frame)
         try i.note_binds(user.copy(), message, shown_view.copy())
         let w = ViewWait { g: g.copy(), run: run_id.copy(), id: shown.copy() }
-        try i.fetch_view_pictures(w.copy(), shown_view.copy())
+        try i.fetch_view_pictures(w.copy(), shown_view.copy(), false)
         try i.shoot_view(w, shown_view)
         let where = if wanted == "start" { "goes at the top of your reply once you've finished" } else if wanted == "end" { "goes after all you say once you've finished" } else { "is in the chat after what you've said so far" }
         return tool_text("It {where}, as {shown}. To change it, now or in a later turn, call update_view with id {shown}. {placing.marker_told(shown.copy())}{views.advice(warnings)}")
@@ -14719,8 +14723,12 @@ impl Instance {
         let m = try i.change_view(w.copy(), ViewChange.Args(given)) else return some(tool_error("There's no view {id} of yours in this chat: show_view shows a new one."))
         if m.problems.len() > 0 { return some(tool_error(views.refused(m.problems))) }
         try i.view_reset(g.user.copy(), id.copy())
-        try i.fetch_view_pictures(w, m.view.copy())
-        return some(tool_text("Changed {id} in {chat}.{views.advice(m.warnings)}"))
+        // Its pictures from data: and its folder are read again, as they may have changed.
+        let (_, told) = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), m.view.copy(), true)
+        try i.fetch_view_pictures(w, m.view.copy(), false)
+        var warnings = m.warnings.copy()
+        for t in told { warnings.push(t.copy()) }
+        return some(tool_text("Changed {id} in {chat}.{views.advice(warnings)}"))
     }
 
     // The chat the view `id` is in for an update_view from `g`'s run `run`:
@@ -14916,8 +14924,8 @@ impl Instance {
     // links thread, each once however many views wait on it; one the person has
     // already goes in at once. Each is kept as the person's file, and the view
     // `w` says changes to show it, where it is then.
-    fn fetch_view_pictures(i: mut Instance, w: ViewWait, view: Json) ! Error {
-        var have = try i.keep_data_pictures(w.g.user.copy(), view.copy())
+    fn fetch_view_pictures(i: mut Instance, w: ViewWait, view: Json, fresh: bool) ! Error {
+        var (have, _) = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), view.copy(), fresh)
         for u in views.picture_urls(view) {
             if i.view_pictures.contains("{w.g.user} {u}") {
                 have = true
@@ -14929,38 +14937,96 @@ impl Instance {
             i.view_fetches.insert(u.copy(), waits)
         }
         if have {
-            let kept = i.view_pictures_of(w.g.user.copy())
+            let kept = i.view_pictures_of(w.g.user.copy(), w.g.agent.copy())
             _ = try i.change_view(w.copy(), ViewChange.Pictures(kept))
         }
     }
 
-    // Keeps each picture `view` gives as a `data:` address as `user`'s file, as
-    // a picture fetched by its address is kept, so every app draws it by its file,
-    // and so do its pictures. Whether it gives any that are kept. One that isn't a
-    // picture loom reads stays as it is, which the apps draw as a picture that
-    // didn't load, and the log says why.
-    fn keep_data_pictures(i: mut Instance, user: String, view: Json) -> bool ! Error {
+    // Keeps each picture `view` gives as a `data:` address, or as a path in
+    // `agent`'s folder or the shared folder, as `user`'s file, as a picture
+    // fetched by its address is kept, so every app draws it by its file, and so
+    // do its pictures. `fresh` reads a path kept before again, for a view shown
+    // or changed now, whose file may have changed since. Each loom file it draws
+    // that isn't the person's is noted too. Whether any are kept, and what can't
+    // be shown, for the agent: such a picture stays as it is, which the apps draw
+    // as a picture that didn't load, and preview_view says why.
+    fn keep_view_pictures(i: mut Instance, user: String, agent: String, view: Json, fresh: bool) -> (bool, List<String>) ! Error {
         var any = false
-        for u in views.data_urls(view) {
+        var told = List<String>()
+        for u in views.data_urls(view.copy()) {
             let key = "{user} {views.picture_key(u.copy())}"
             if i.view_pictures.contains(key.copy()) {
                 any = true
                 continue
             }
-            let (data, mime) = match files.data_picture(u) {
-                ok(p) => p,
-                err(e) => {
-                    eprintln("loom: a view's data: picture can't be kept, so it's drawn as one that didn't load: {e}")
-                    continue
+            match files.data_picture(u.copy()) {
+                ok((data, mime)) => {
+                    try i.keep_view_picture(user.copy(), key, "picture.{mime.trim_prefix("image/")}", mime, data)
+                    any = true
                 },
+                err(e) => i.picture_missed(key, u, "{e}", mut told),
             }
-            let (iw, ih) = files.picture_size(data.copy()) ?? (0u32, 0u32)
-            let kept = try i.agent_file(user.copy(), "picture.{mime.trim_prefix("image/")}", mime.copy(), data)
-            if i.view_pictures.len() > VIEW_PICTURES_KEPT { i.view_pictures = Map<String, Json>() }
-            i.view_pictures.insert(key, Obj.new().s("file", str_at(kept, "file") ?? String()).i("iw", i64(iw)).i("ih", i64(ih)).done())
-            any = true
         }
-        return any
+        for p in views.path_urls(view.copy()) {
+            let key = "{user} path:{agent}:{p}"
+            if not fresh and i.view_pictures.contains(key.copy()) {
+                any = true
+                continue
+            }
+            match i.folder_picture(user.copy(), agent.copy(), p.copy()) {
+                ok((name, data, mime)) => {
+                    try i.keep_view_picture(user.copy(), key, name, mime, data)
+                    any = true
+                },
+                err(e) => i.picture_missed(key, p, "{e}", mut told),
+            }
+        }
+        for sha in views.picture_files(view) {
+            if try i.store.file(user.copy(), sha.copy()) != none { continue }
+            i.picture_missed("{user} file:{sha}", "loom:file/{sha}", String("it isn't one of your person's files: loom:file/ takes a file of theirs by its SHA-256. To show a file from your folder, give its path, as src=\"pictures/avatar.jpg\""), mut told)
+        }
+        return (any, told)
+    }
+
+    // A picture a view shows, kept as `user`'s file under `key` ("user key").
+    fn keep_view_picture(i: mut Instance, user: String, key: String, name: String, mime: String, data: List<u8>) ! Error {
+        let (iw, ih) = files.picture_size(data.copy()) ?? (0u32, 0u32)
+        let kept = try i.agent_file(user, name, mime, data)
+        if i.view_pictures.len() > VIEW_PICTURES_KEPT { i.view_pictures = Map<String, Json>() }
+        _ = i.view_picture_whys.remove(key.copy())
+        i.view_pictures.insert(key.copy(), Obj.new().s("file", str_at(kept, "file") ?? String()).i("iw", i64(iw)).i("ih", i64(ih)).done())
+    }
+
+    // A picture a view shows by `src` that can't be had, and `why`: kept under
+    // `key` ("user key") for preview_view, and said to the agent in `told`.
+    fn picture_missed(i: mut Instance, key: String, src: String, why: String, told: mut List<String>) {
+        if i.view_picture_whys.len() > VIEW_PICTURES_KEPT { i.view_picture_whys = Map<String, String>() }
+        i.view_picture_whys.insert(key.copy(), why.copy())
+        told.push("img src=\"{views.told_src(src)}\" can't be shown: {why}.")
+    }
+
+    // The picture a view of `agent`'s shows by `path`, a path in its folder or
+    // the shared folder, or a file a reply mentions (`loom:file/AGENT/PATH`), as
+    // attach_files reads one: its name, its bytes and its type, or why not.
+    fn folder_picture(i: Instance, user: String, agent: String, path: String) -> (String, List<u8>, String) ! Error {
+        var given = path.copy()
+        if path.starts_with("loom:file/") {
+            let rest = path[10..].copy()
+            let cut = rest.find("/") ?? 0
+            if rest[..cut] != agent { fail "it's a file in another agent's folder: give a path in your own folder or the shared folder" }
+            given = url.decode(rest[cut + 1..].copy())
+        }
+        let found = handoff_path(given, i.folder_of(user.copy(), agent.copy()), i.shared_of(user, agent)) else { fail "there's no such file in your folder or the shared folder" }
+        let size = match fs.metadata(found.copy()) {
+            ok(m) => m.size,
+            err(_) => 0,
+        }
+        if size > FOLDER_PICTURE_MOST { fail "it's {size / 1000000} MB, and a picture in a view is {FOLDER_PICTURE_MOST / 1000000} MB at most" }
+        let data = try fs.read(found.copy())
+        let mime = files.sniff(data[..if data.len() < 12 { data.len() } else { 12 }]) ?? String()
+        if not files.agent_image(mime.copy()) { fail "it isn't a PNG, a JPEG, a GIF or a WebP" }
+        let name = if let cut = found.replace("\\", "/").find_last("/") { found[cut + 1..].copy() } else { found.copy() }
+        return (name, data, mime)
     }
 
     // A picture a view shows by address, fetched: kept as each waiting view's
@@ -14972,7 +15038,14 @@ impl Instance {
         let waits = i.view_fetches.remove(d.url.copy()) ?? List<ViewWait>()
         let previews = i.preview_fetches.remove(d.url.copy()) ?? List<String>()
         if d.picture.len() == 0 {
-            eprintln("loom: a view's picture couldn't be had: {d.url}")
+            let why = if d.why.len() > 0 { d.why.copy() } else { String("it couldn't be fetched") }
+            eprintln("loom: a view's picture couldn't be had: {d.url}: {why}")
+            if i.view_picture_whys.len() > VIEW_PICTURES_KEPT { i.view_picture_whys = Map<String, String>() }
+            for w in waits.copy() { i.view_picture_whys.insert("{w.g.user} {d.url}", why.copy()) }
+            for call in previews.copy() {
+                let whose = if let p = i.preview_waits.find(call) { p.g.user.copy() } else { String() }
+                if whose.len() > 0 { i.view_picture_whys.insert("{whose} {d.url}", why.copy()) }
+            }
             for w in waits {
                 if let v = try i.find_view(w.copy()) { try i.shoot_view(w.copy(), v) }
             }
@@ -14992,13 +15065,14 @@ impl Instance {
         }
         for user in users {
             let key = "{user} {d.url}"
+            _ = i.view_picture_whys.remove(key.copy())
             if not i.view_pictures.contains(key.copy()) {
                 let kept = try i.agent_file(user.copy(), String(if png { "picture.png" } else { "picture.jpg" }), mime.copy(), d.picture.copy())
                 i.view_pictures.insert(key, Obj.new().s("file", str_at(kept, "file") ?? String()).i("iw", i64(iw)).i("ih", i64(ih)).done())
             }
         }
         for w in waits {
-            let kept_now = i.view_pictures_of(w.g.user.copy())
+            let kept_now = i.view_pictures_of(w.g.user.copy(), w.g.agent.copy())
             _ = try i.change_view(w.copy(), ViewChange.Pictures(kept_now))
         }
         for call in previews {
@@ -15023,7 +15097,7 @@ impl Instance {
         let agent = i.agent_or_id(s.w.g.user.copy(), s.w.g.agent.copy())
         if let why = try i.start_browser(s.w.g.copy(), agent.copy(), hosts_of(agent) != none) { return some(why) }
         // The person's files it draws are made small on the picture thread first.
-        let page = try i.view_page(s.w.g.user.copy(), s.view.copy(), PAGE_WIDTH * 2) else {
+        let page = try i.view_page(s.w.g.user.copy(), s.w.g.agent.copy(), s.view.copy(), PAGE_WIDTH * 2) else {
             i.page_waits.push(PageWait.Shot(s, scheme.copy()))
             return none
         }
@@ -15075,8 +15149,8 @@ impl Instance {
     // pictures it shows by address are fetched first, as show_view's are, and
     // it's drawn once they're in, or after PREVIEW_PICTURES_MS with what's in.
     fn preview_drawn(i: mut Instance, req: Request, g: Grant, args: Json, view: Json) -> Json? ! Error {
-        _ = try i.keep_data_pictures(g.user.copy(), view.copy())
-        let left = views.picture_urls(views.pictured(view.copy(), i.view_pictures_of(g.user.copy())).view)
+        _ = try i.keep_view_pictures(g.user.copy(), g.agent.copy(), view.copy(), true)
+        let left = views.picture_urls(views.pictured(view.copy(), i.view_pictures_of(g.user.copy(), g.agent.copy())).view)
         if left.len() == 0 { return try i.preview_now(req, g, args, view) }
         let call = try i.store.new_id("vp")
         for u in left {
@@ -15096,7 +15170,7 @@ impl Instance {
         let scheme = if str_at(args.copy(), "scheme") == some(String("dark")) { String("dark") } else { String("light") }
         // The person's files it draws are made small on the picture thread first,
         // and the call is answered once they are.
-        let page = try i.view_page(g.user.copy(), view.copy(), width) else {
+        let page = try i.view_page(g.user.copy(), g.agent.copy(), view.copy(), width) else {
             let call = try i.store.new_id("vp")
             i.hold_call(call.copy(), req)
             i.page_waits.push(PageWait.Preview(call, g.copy(), args.copy(), view.copy()))
@@ -15145,12 +15219,14 @@ impl Instance {
     // thread, since decoding a photo holds the loop up: none until they're made,
     // and the page waiting for them is drawn again then (`inline_done`). One
     // that isn't the person's, can't be read or doesn't fit in the page is drawn
-    // as a picture that didn't load, and the log says so.
-    fn view_page(i: mut Instance, user: String, view: Json, wide: i64) -> String? ! Error {
-        let shown = views.offline(views.pictured(view, i.view_pictures_of(user.copy())).view)
+    // as a picture that didn't load, saying why (views.marked), which
+    // preview_view's lint tells its agent, `agent`.
+    fn view_page(i: mut Instance, user: String, agent: String, view: Json, wide: i64) -> String? ! Error {
+        let shown = views.pictured(view, i.view_pictures_of(user.copy(), agent.copy())).view
+        var whys = i.view_whys_of(user.copy(), agent)
         let wanted = views.picture_files(shown.copy())
         var given = Map<String, String>()
-        if wanted.len() == 0 { return some(views.page(shown, given)) }
+        if wanted.len() == 0 { return some(views.page(views.marked(shown, given.copy(), whys), given)) }
         let n = wanted.len()
         let side = usize.wrap((if n <= 3 { wide } else if n <= 12 { wide / 2 } else { wide / 4 }).max(160))
         var mine = List<String>()
@@ -15159,6 +15235,7 @@ impl Instance {
             if mine.len() >= VIEW_INLINED_KEPT { break }
             let f = try i.store.file(user.copy(), sha.copy()) else {
                 eprintln("loom: a view draws a file its person doesn't have, so its picture goes without it: {sha}")
+                if not whys.contains("file:{sha}") { whys.insert("file:{sha}", String("it isn't one of your person's files")) }
                 continue
             }
             mine.push(sha.copy())
@@ -15186,16 +15263,20 @@ impl Instance {
         var room = i64.wrap(u64(browser.HTML_MOST)) - i64.wrap(u64(views.page(shown.copy(), given.copy()).len())) - 4096
         for sha in mine {
             let address = i.view_inlined.find("{sha} {side}") else continue
-            if address.len() == 0 { continue }
+            if address.len() == 0 {
+                whys.insert("file:{sha}", String("it isn't a picture loom can read, or it's over 25 MB"))
+                continue
+            }
             let size = i64.wrap(u64(address.len() + sha.len())) + 8
             if size > room {
                 eprintln("loom: a picture in a view is too big to go in the view's picture, so it goes without it: {sha}")
+                whys.insert("file:{sha}", String("with the view's other pictures, it's too big for the instance's browser to draw"))
                 continue
             }
             room -= size
             given.insert(sha.copy(), address.copy())
         }
-        return some(views.page(shown, given))
+        return some(views.page(views.marked(shown, given.copy(), whys), given))
     }
 
     // A person's file made small on the picture thread for a view's page (or
@@ -15507,8 +15588,8 @@ impl Instance {
             return
         }
         // Its data: pictures, and the pictures fetched for it, go in by their files.
-        _ = try i.keep_data_pictures(l.user.copy(), made.view.copy())
-        let drawn = views.with_pictures(made.view.copy(), i.view_pictures_of(l.user.copy()))
+        _ = try i.keep_view_pictures(l.user.copy(), l.agent.copy(), made.view.copy(), false)
+        let drawn = views.with_pictures(made.view.copy(), i.view_pictures_of(l.user.copy(), l.agent.copy()))
         if at(drawn.copy(), "tree") == at(had.copy(), "tree") and at(drawn.copy(), "state") == at(had.copy(), "state") { return }
         let t = now()
         var send = false
@@ -16030,8 +16111,8 @@ impl Instance {
             return
         }
         // Drawn again from its source, it keeps the pictures already fetched for it.
-        _ = try i.keep_data_pictures(user.copy(), m.view.copy())
-        let pictured = views.pictured(m.view.copy(), i.view_pictures_of(user.copy())).view
+        _ = try i.keep_view_pictures(user.copy(), agent.copy(), m.view.copy(), false)
+        let pictured = views.pictured(m.view.copy(), i.view_pictures_of(user.copy(), agent.copy())).view
         let now_view = merge(pictured, Obj.new().j("rev", at(m.view, "rev")).done())
         try i.view_data_changed(user, message, id, agent, conversation, run_id, key, now_view)
     }
@@ -16155,13 +16236,16 @@ impl Instance {
         let message = str_at(args.copy(), "message") ?? String()
         let id = str_at(args.copy(), "view") ?? String()
         var view = Json.Null
+        var agent = String()
         if let run_id = i.run_of_message(user.copy(), message.copy()) {
             if let r = i.runs.find(run_id) {
+                agent = r.agent.copy()
                 for b in r.blocks {
                     if b.kind == "view" and str_at(b.card.copy(), "id") == some(id.copy()) { view = b.card.copy() }
                 }
             }
         } else if let m = try i.store.message(user.copy(), message.copy()) {
+            agent = str_at(m.copy(), "agent") ?? String()
             view = views.find(m, id.copy()) ?? Json.Null
         }
         if view == Json.Null { return Answer.Refused(String("not_found"), "There's no view {id} in that message.") }
@@ -16178,15 +16262,42 @@ impl Instance {
         let m = views.seen(view, filters, sorts, try i.weft_saved(user.copy()))
         if m.problems.len() > 0 { return Answer.Refused(String("bad_request"), "It doesn't build so: {m.problems[0]}") }
         // With the pictures kept for it in place, as everyone's tree has them.
-        return Answer.Value(Obj.new().j("tree", at(views.with_pictures(m.view, i.view_pictures_of(user)), "tree")).done())
+        return Answer.Value(Obj.new().j("tree", at(views.with_pictures(m.view, i.view_pictures_of(user, agent)), "tree")).done())
     }
 
-    // The pictures fetched for `user`'s views, by address.
-    fn view_pictures_of(i: Instance, user: String) -> Map<String, Json> {
+    // The pictures kept for `user`'s views of `agent`'s, by what a view gives
+    // (views.picture_key): its address, a data: one's SHA-256, or a path in the
+    // agent's folder, which is its own.
+    fn view_pictures_of(i: Instance, user: String, agent: String) -> Map<String, Json> {
         var out = Map<String, Json>()
         let start = "{user} "
+        let mine = "path:{agent}:"
         for (k, v) in i.view_pictures {
-            if k.starts_with(start.copy()) { out.insert(k[start.len()..].copy(), v.copy()) }
+            if not k.starts_with(start.copy()) { continue }
+            let key = k[start.len()..].copy()
+            if key.starts_with("path:") {
+                if key.starts_with(mine.copy()) { out.insert(key[mine.len()..].copy(), v.copy()) }
+                continue
+            }
+            out.insert(key, v.copy())
+        }
+        return out
+    }
+
+    // Why each picture `user`'s view of `agent`'s shows couldn't be had, by what
+    // the view gives, as view_pictures_of has them, or "file:SHA" for a file.
+    fn view_whys_of(i: Instance, user: String, agent: String) -> Map<String, String> {
+        var out = Map<String, String>()
+        let start = "{user} "
+        let mine = "path:{agent}:"
+        for (k, v) in i.view_picture_whys {
+            if not k.starts_with(start.copy()) { continue }
+            let key = k[start.len()..].copy()
+            if key.starts_with("path:") {
+                if key.starts_with(mine.copy()) { out.insert(key[mine.len()..].copy(), v.copy()) }
+                continue
+            }
+            out.insert(key, v.copy())
         }
         return out
     }

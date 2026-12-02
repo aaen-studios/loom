@@ -10,9 +10,11 @@ module tests.protocol.views
 //     calx tests/protocol/views.calx
 import std.bytes
 import std.fs
+import std.http.server.{Response, Server}
 import std.image.{Color, Image, Kind}
 import std.json.{Json}
 import std.process.{exit}
+import std.thread.{Task}
 import shared.obj.{Obj, at, int_at, merge, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check, fetch, loom, upload}
@@ -91,7 +93,101 @@ const CHANGED: str = #"<view id="sales"><col class="gap-1 p-4 rounded-card bg-ra
 // Words too small and too faint to read, in a row too narrow for them.
 const BAD: str = #"<view><row class="w-[120px] overflow-hidden"><text class="text-[8px] text-[#d8d8d8] whitespace-nowrap">Thirty-one deploys this week, two rolled back</text></row></view>"#
 
-fn run(i: Instance) ! Error {
+// An X post's avatar, 80 by 80, as Herald drew one (LOO-588).
+fn avatar() -> List<u8> {
+    return Image.new(80, 80, Kind.Rgb, Color.rgb(29, 155, 240)).encode_jpeg(85)
+}
+
+// The pictures a view shows from somewhere else: GET /avatar.jpg, the avatar;
+// /gone.jpg, which answers 404; and /page.jpg, a web page.
+struct Pictures {
+    server: Server
+}
+
+impl Task for Pictures {
+    fn run(own self) {
+        var p = self
+        loop {
+            let req = p.server.next() else { continue }
+            let path = req.path.copy()
+            var res = Response.error(404)
+            if path == "/avatar.jpg" {
+                res = Response.new(200, String("image/jpeg"), avatar())
+            } else if path == "/page.jpg" {
+                res = Response.new(200, String("text/html; charset=utf-8"), String("<!doctype html><title>Sign in</title>").to_bytes())
+            }
+            p.server.respond(req, res)
+        }
+    }
+}
+
+// XPost's avatar in a view, from `src`.
+fn x_post(id: String, src: String) -> String {
+    return "<view id=\"{id}\"><row class=\"gap-3 items-center\"><img src=\"{src}\" class=\"w-10 h-10 rounded-full\" /><col><text class=\"font-semibold\">Herald</text><text class=\"text-sm text-ink-3\">@herald</text></col></row></view>"
+}
+
+// The view `id` in the chat once its picture is the person's file: from the
+// reply, or from the update that puts it in after it's fetched.
+fn pictured_view(app: mut Session, conversation: String, first: Json, id: String) -> Json ! Error {
+    for v in views_in(first) {
+        if str_at(v.copy(), "id") == some(id.copy()) and str_at(img_in(at(v.copy(), "tree")), "file") != none { return v.copy() }
+    }
+    loop {
+        let e = try app.until("event", "", 30000)
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind != "message.created" and kind != "message.updated" { continue }
+        if str_at(at(e.copy(), "message"), "conversation") != some(conversation.copy()) { continue }
+        for v in views_in(at(e, "message")) {
+            if str_at(v.copy(), "id") == some(id.copy()) and str_at(img_in(at(v.copy(), "tree")), "file") != none { return v.copy() }
+        }
+    }
+}
+
+// A picture comes into a view from each kind of source, and goes out as the
+// person's file, which every app draws: an https address (here a test's host,
+// over loopback), a data: picture, a path in the agent's folder, a reply's link
+// to that file, and a loom file. One that can't be had is told to the agent,
+// and preview_view's lint says which and why.
+fn pictures_from_each_source(i: Instance, app: mut Session, chat: String, agent: String, pictures: String, browser: bool) ! Error {
+    let jpeg = avatar()
+    try fs.make_dir_all("{i.data}/agents/{agent}/pictures")
+    try fs.write("{i.data}/agents/{agent}/pictures/avatar.jpg", jpeg.copy())
+    let (up, kept) = try upload(i.base.copy(), i.token.copy(), "avatar.jpg", "image/jpeg", jpeg.copy())
+    let sha = str_at(kept, "file") ?? String()
+    try check(up == 200 and sha.len() == 64, "the avatar goes up as the person's file")
+    let sources = [("web", "p_1", "the avatar from an https address goes out as the person's file", "{pictures}/avatar.jpg"), ("data", "p_2", "the avatar from a data: picture goes out as the person's file", "data:image/jpeg;base64,{bytes.base64(jpeg.copy())}"), ("path", "p_3", "the avatar from a path in the agent's folder goes out as the person's file", String("pictures/avatar.jpg")), ("mention", "p_4", "the avatar from a reply's link to the agent's file goes out as the person's file", "loom:file/{agent}/pictures%2Favatar.jpg"), ("file", "p_5", "the avatar from a loom file goes out as the person's file", "loom:file/{sha}")]
+    for (kind, cid, what, src) in sources {
+        let id = "x-{kind}"
+        let first = try say(mut app, chat.copy(), cid, "/mcp show_view {Obj.new().s("source", x_post(id.copy(), src.copy())).done()}")
+        let said = reply_text(first.copy())
+        let v = try pictured_view(mut app, chat.copy(), first, id.copy())
+        let img = img_in(at(v, "tree"))
+        let file = str_at(img.copy(), "file") ?? String()
+        let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
+        let picture = try Image.decode(body.copy())
+        // Fetched by its address, it's made the size views keep; the rest are kept as given.
+        let same = kind == "web" or body == jpeg
+        try see(not said.contains("can't be shown") and got == 200 and picture.width() == 80 and picture.height() == 80 and same and str_at(img.copy(), "url") == none and (kind == "file" or int_at(img.copy(), "iw") == some(80)), what, "{said}\n{img}")
+    }
+
+    // One that can't be had: the agent is told at once of what the instance reads
+    // itself, and preview_view's lint says which picture and why for each.
+    let broken = "<view id=\"broken\"><row class=\"gap-3\"><img src=\"{pictures}/gone.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"{pictures}/page.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"pictures/nope.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"loom:file/{String("0").repeat(64)}\" class=\"w-10 h-10 rounded-full\" /><img src=\"http://example.org/a.jpg\" class=\"w-10 h-10 rounded-full\" /></row></view>"
+    let shown = reply_text(try say(mut app, chat.copy(), "p_9", "/mcp show_view {Obj.new().s("source", broken.copy()).done()}"))
+    try see(shown.contains("img src=\"pictures/nope.jpg\" can't be shown: there's no such file in your folder or the shared folder") and shown.contains("isn't one of your person's files"), "show_view tells the agent of pictures in its folder or its person's files that can't be shown", shown)
+    if not browser { return }
+    let seen = reply_text(try say(mut app, chat.copy(), "p_10", "/mcp preview_view {Obj.new().s("source", broken).done()}"))
+    try see(seen.contains("picture: img src=\"{pictures}/gone.jpg\" didn't load: it answered 404"), "preview_view says a picture whose address answered 404 didn't load", seen)
+    try see(seen.contains("picture: img src=\"{pictures}/page.jpg\" didn't load: what it gave isn't a PNG, a JPEG, a GIF or a WebP, but text/html"), "and one whose address gave a web page", seen)
+    try see(seen.contains("picture: img src=\"pictures/nope.jpg\" didn't load: there's no such file"), "and one not in the agent's folder", seen)
+    try see(seen.contains("didn't load: it isn't one of your person's files"), "and a loom file that isn't the person's", seen)
+    try see(seen.contains("picture: img src=\"http://example.org/a.jpg\" didn't load: loom fetches over https only"), "and one over plain http", seen)
+    // One that loads says nothing of its picture.
+    let fine = reply_text(try say(mut app, chat.copy(), "p_11", "/mcp preview_view {Obj.new().s("source", x_post(String("fine"), String("pictures/avatar.jpg"))).done()}"))
+    try see(fine.contains("The view, at ") and not fine.contains("picture:"), "preview_view draws the avatar from the agent's folder, with nothing wrong with its picture", fine)
+}
+
+fn run(i: Instance, pictures: String) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
     let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
@@ -190,6 +286,8 @@ fn run(i: Instance) ! Error {
     let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
     try see(file.len() == 64 and str_at(img.copy(), "url") == none and int_at(img.copy(), "iw") == some(40) and got == 200 and body == blue, "a data: picture goes out as the person's file", "{img}")
 
+    try pictures_from_each_source(i.copy(), mut app, chat.copy(), agent.copy(), pictures.copy(), browser)
+
     // An answer stays in its view (PLAN.md, "An answer stays on its card"): a
     // button that replies goes as the person's message, which the apps don't
     // draw, and the view keeps it, locked: the button with a check, the rest quiet.
@@ -256,9 +354,15 @@ fn main() ! Error {
     let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
     let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
     if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
-    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    // The host views' pictures come from, which the instance fetches from over
+    // loopback only because LOOM_TEST_PICTURES names it.
+    var server = try Server.listen(0)
+    server.log = false
+    let pictures = server.url().trim_suffix("/").copy()
+    _ = unsafe { Thread.spawn(Pictures { server: server }) }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1")).env(String("LOOM_TEST_PICTURES"), pictures.trim_prefix("http://").copy())
     let inst = try Instance.launch(data, cmd)
-    let failure: String? = match run(inst.copy()) {
+    let failure: String? = match run(inst.copy(), pictures) {
         ok => none,
         err(e) => some("{e}"),
     }

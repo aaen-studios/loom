@@ -10,6 +10,7 @@ module shared.weft.tree
 // or script left in it.
 import std.json.{Json}
 import shared.obj.{Obj}
+import shared.files.{is_sha}
 import shared.weft.parse.{parse}
 import shared.weft.classes.{Styles, Flat, apply, finish, num}
 import shared.weft.css
@@ -1447,11 +1448,39 @@ fn refused(name: String) -> String {
     return "<{name}> isn't used in Weft"
 }
 
+// The scheme `src` starts with ("https", "data", "loom"), lower case, or ""
+// for a path: a drive's letter (`C:\…`) isn't one.
+pub fn scheme_of(src: String) -> String {
+    let colon = src.find(":") else return String()
+    if colon < 2 { return String() }
+    for r in src[..colon].runes() {
+        let fits = (r >= 'a' and r <= 'z') or (r >= 'A' and r <= 'Z') or (r >= '0' and r <= '9') or r == '+' or r == '-' or r == '.'
+        if not fits { return String() }
+    }
+    return src[..colon].to_lower_root().copy()
+}
+
 fn image(b: mut B, el: Json, sty: Sty) -> Json {
     let src = (a_str(el.copy(), "src") ?? String()).trim().copy()
     var n = node("img", sty)
-    if src.starts_with("loom:file/") {
-        n = n.s("file", src[10..])
+    let scheme = scheme_of(src.copy())
+    // A file a reply mentions, `loom:file/AGENT/PATH`, is a path in that agent's folder.
+    let mentioned = src.starts_with("loom:file/") and src[10..].contains("/")
+    if src.starts_with("loom:file/") and not mentioned {
+        let sha = src[10..].to_lower_root().copy()
+        if not is_sha(sha.copy()) {
+            b.problem(el.copy(), "img src=\"{src}\" isn't a loom file: loom:file/ takes a file of your person's by its SHA-256. For a file in your folder, give its path, as src=\"pictures/avatar.jpg\"")
+        }
+        n = n.s("file", sha)
+    } else if mentioned or (src.len() > 0 and scheme.len() == 0) {
+        // A path in the agent's folder, or the shared folder: kept as the person's
+        // file when the view is shown, as a data: picture is.
+        if b.images.len() >= MOST_IMAGES and not b.images.contains(src.copy()) {
+            b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
+        } else if not b.images.contains(src.copy()) {
+            b.images.push(src.copy())
+        }
+        n = n.s("url", src)
     } else if src.starts_with("https://") or src.starts_with("http://") {
         if b.images.len() >= MOST_IMAGES {
             b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
@@ -1465,7 +1494,7 @@ fn image(b: mut B, el: Json, sty: Sty) -> Json {
         if not head.ends_with(";base64") or not " image/png image/jpeg image/gif image/webp ".contains(" {kind} ") {
             b.problem(el.copy(), "img src=\"{head},…\" isn't a picture loom draws: a data: picture is a PNG, a JPEG, a GIF or a WebP in base64 (data:image/png;base64,…)")
         } else if src.len() > DATA_PICTURE_MOST {
-            b.problem(el.copy(), "img src=\"{head},…\" is {src.len() / 1000} KB, and a data: picture is {DATA_PICTURE_MOST / 1000} KB at most: give an https address, or a loom file (loom:file/<sha256>)")
+            b.problem(el.copy(), "img src=\"{head},…\" is {src.len() / 1000} KB, and a data: picture is {DATA_PICTURE_MOST / 1000} KB at most: write it to a file in your folder and give its path (src=\"pictures/photo.jpg\"), or give an https address")
         } else if b.images.len() >= MOST_IMAGES and not b.images.contains(src.copy()) {
             b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
         } else {
@@ -1473,7 +1502,7 @@ fn image(b: mut B, el: Json, sty: Sty) -> Json {
         }
         n = n.s("url", src)
     } else {
-        b.problem(el.copy(), "img src=\"{src}\" isn't a picture loom can fetch: give an https address or a loom file")
+        b.problem(el.copy(), "img src=\"{src}\" isn't a picture loom can show: give an https address, a data: picture, a path in your folder (src=\"pictures/avatar.jpg\") or a loom file (loom:file/<sha256>)")
     }
     if let alt = a_str(el.copy(), "alt") { n = n.s("alt", alt) }
     var fit = a_str(el.copy(), "fit") ?? String("cover")
@@ -2819,6 +2848,25 @@ fn a_data_picture_is_held_to_its_kind_and_size() {
     assert(raw.problems.len() == 1, "{raw.problems}")
     let big = build("<view><img src=\"data:image/png;base64,{"A".repeat(DATA_PICTURE_MOST)}\" /></view>", Json.Null, Json.Null)
     assert(big.problems.len() == 1 and big.problems[0].contains("150 KB at most"), "{big.problems}")
+}
+
+@test
+fn a_picture_comes_from_each_kind_of_source() {
+    let sha = String("ab").repeat(32)
+    // An https address and a path in the agent's folder wait in `url`, to be taken
+    // in; a loom file is in `file` already.
+    let src = "<view><img src=\"https://pbs.twimg.com/a_200x200.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"pictures/avatar.jpg\" /><img src=\"/home/me/shared/a.png\" /><img src=\"loom:file/a_1/pictures%2Fb.png\" /><img src=\"loom:file/{sha.to_upper_root()}\" /></view>"
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"url\":\"https://pbs.twimg.com/a_200x200.jpg\"") and t.contains("\"url\":\"pictures/avatar.jpg\"") and t.contains("\"url\":\"/home/me/shared/a.png\"") and t.contains("\"url\":\"loom:file/a_1/pictures%2Fb.png\"") and t.contains("\"file\":\"{sha}\""), t)
+    // A Windows path is one too, not a scheme.
+    assert(scheme_of(String("C:\\pics\\a.png")) == "" and scheme_of(String("HTTPS://x.no/a.png")) == "https" and scheme_of(String("avatar.jpg")) == "")
+    // A loom file is by its SHA-256, and a scheme loom doesn't take is refused.
+    let short = build(String("<view><img src=\"loom:file/abc\" /></view>"), Json.Null, Json.Null)
+    assert(short.problems.len() == 1 and short.problems[0].contains("give its path"), "{short.problems}")
+    let js = build(String("<view><img src=\"javascript:alert(1)\" /></view>"), Json.Null, Json.Null)
+    assert(js.problems.len() == 1 and js.problems[0].contains("a path in your folder"), "{js.problems}")
 }
 
 @test
