@@ -1861,6 +1861,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     var answered: Answer?
     /// For a secret's first use in a place, what it asks (Vault.swift).
     var secret: FirstUse?
+    /// For a worker's call, its job and its lead's chat, where the question shows.
+    var worker: WorkerOf?
     var id: String { call }
 
     struct Answer: Equatable, Sendable {
@@ -2173,6 +2175,8 @@ final class Model {
     var t3 = T3State()
     /// Each agent's computer, and the one the computer sheet watches (Model/Computer.swift).
     var computers = ComputerState()
+    /// Each agent's workers in Background mode, and the one peeked at (Model/Workers.swift).
+    var workers = WorkersState()
     var spools = SpoolsState()
     /// The person's MCP servers, as `mcp.list` last gave them, for Spools' Installed.
     var mcpServers: [McpServer] = []
@@ -2545,7 +2549,9 @@ final class Model {
     var shownApprovals: [Approval] {
         let conversation = self.conversation
         return approvals.filter { a in
-            runs.contains { $0.id == a.run && $0.conversation == conversation }
+            // A worker's question shows in its lead's chat.
+            if let w = a.worker { return w.lead == conversation }
+            return             runs.contains { $0.id == a.run && $0.conversation == conversation }
         }.map { a in
             var a = a
             a.answered = answering[a.call]
@@ -2632,6 +2638,8 @@ final class Model {
         }
         selected = agent
         room = nil
+        workers.peek = nil
+        workersStale()
         thread = nil
         messages = []
         messagesCame = false
@@ -2697,6 +2705,7 @@ final class Model {
             watchesStale()
             computersSynced()
             programsWanted = true
+            workersStale()
             // The core tells what catching up brought here, not an event at a time
             // (core/README.md): the text of replies that ended meanwhile goes, and an
             // agent whose last run failed shows it.
@@ -2810,6 +2819,7 @@ final class Model {
 
     private func event(_ f: JSON) {
         let kind = f["kind"].text
+        workerEvent(kind, f)
         let family = kind.split(separator: ".").first.map(String.init) ?? kind
         if kind == "message.updated" {
             for b in f["message"]["blocks"].array { spoolSeen(b["card"]) }
@@ -2937,7 +2947,7 @@ final class Model {
     private func result(_ f: JSON) {
         if weftResult(f) { return }
         if whatsNewResult(f) { return }
-        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) { return }
+        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
         if f["id"].text == "app.acp" {
@@ -3113,7 +3123,7 @@ final class Model {
             if conversation != before { dirty.insert(.messages) }
         case .runs:
             runs = items.map {
-                Run(id: $0["run"].text, conversation: $0["conversation"].text, agent: $0["agent"].text, message: $0["message"].text, quiet: !$0["routine"].text.isEmpty || ($0["quiet"].bool ?? false))
+                Run(id: $0["run"].text, conversation: $0["conversation"].text, agent: $0["agent"].text, message: $0["message"].text, quiet: !$0["routine"].text.isEmpty || !$0["worker"].text.isEmpty || ($0["quiet"].bool ?? false))
             }
             routedLive = Dictionary(items.compactMap { r in Routed.of(r).map { (r["message"].text, $0) } }, uniquingKeysWith: { a, _ in a })
         case .tools:
@@ -3122,7 +3132,7 @@ final class Model {
             }
         case .approvals:
             approvals = items.map { a in
-                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a))
+                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) })
             }
             // An answer given here is for a question that's still open.
             let open = Set(approvals.map(\.call))
@@ -3280,6 +3290,7 @@ final class Model {
             out.append(["t": "cmd", "id": "app.acp", "name": "acp.list"])
         }
         computerFetches(&out)
+        workersFetches(&out)
         for l in CoreList.allCases where lists.contains(l) {
             if l == .messages {
                 guard let conversation else {
