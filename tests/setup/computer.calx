@@ -130,7 +130,9 @@ fn main() ! Error {
     let folder = "{data}/agents/a_test"
     try fs.make_dir_all(folder.copy())
     let user = "t{computer_now() % 100000}"
-    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: String("1000"), data: data.copy() }
+    // Docker's `agent` takes the instance's own user id, so it can write the folder.
+    let uid = if let id = env.user_id() { "{id}" } else { String("1000") }
+    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: uid.copy(), data: data.copy() }
     let net = try Net.new()
     let back = Receiver<Back>()
     let (to, thread) = computer.start(1, "{user}/a_test", rt.copy(), spec, List<Thread>(), BackTo { to: back.sender(), waker: try net.waker() })
@@ -194,7 +196,7 @@ fn main() ! Error {
     try rig.until_state("stopped")
     thread.join()
     let back2 = Receiver<Back>()
-    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: String("1000"), data: data.copy() }
+    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), String("debian")), system: systems.system(none), uid: uid.copy(), data: data.copy() }
     let (to2, thread2) = computer.start(2, "{user}/a_test", rt.copy(), spec2, List<Thread>(), BackTo { to: back2.sender(), waker: try net.waker() })
     var rig2 = Rig { to: to2, back: back2, out: rig.out.copy(), shots: rig.shots, next: 100 }
     let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)

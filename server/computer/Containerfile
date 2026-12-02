@@ -14,10 +14,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Etc/UTC
 
 # The desktop and its apps; Xvfb for the screen; ffmpeg to stream it and take
-# pictures of it; xdotool for the mouse and keys; xclip for the clipboard.
+# pictures of it; xdotool for the mouse and keys; xclip for the clipboard;
+# iproute2, whose `ip` fences its network on Docker (server/fence.calx).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        xvfb x11-utils x11-xserver-utils xdotool xclip ffmpeg dbus-x11 at-spi2-core \
+        xvfb x11-utils x11-xserver-utils xdotool xclip ffmpeg dbus-x11 at-spi2-core iproute2 \
         xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar \
         mousepad ristretto xarchiver tumbler adwaita-icon-theme-full elementary-xfce-icon-theme \
         firefox-esr libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \

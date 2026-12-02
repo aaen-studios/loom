@@ -14,6 +14,12 @@ module server.computer
 // through a small shell (HELPER) that runs xdotool with each line it's given,
 // which the instance makes from what it checked, and a command runs with bash.
 //
+// Its network is the internet, fenced off the server's own addresses and the
+// networks the server is on, a tailnet among them (server/fence.calx), before
+// anything runs in it: with Podman here or in WSL, between `init` and `start`;
+// with Docker and an engine in a VM of its own, once it runs, while its start
+// waits to be told it's done.
+//
 // How a computer looks and is driven are two things (System): its image, and its
 // driver, X11 for now (xdotool, x11grab, xclip).
 import std.bytes
@@ -26,6 +32,7 @@ import std.process.{Child, Command, Stdio, which}
 import std.text.utf8
 import std.thread.{Task, sleep}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import server.fence
 import server.store.{now}
 import server.systems.{System}
 
@@ -36,9 +43,9 @@ pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
 // What the instance builds each system's image from where it can't be fetched: a
 // build from source, a release before the image was pushed, or a registry that's
 // down.
-const DEBIAN_FILE: [u8; 3322] = embed("computer/Containerfile")
-const UBUNTU_FILE: [u8; 3774] = embed("computer/ubuntu.Containerfile")
-const FEDORA_FILE: [u8; 2466] = embed("computer/fedora.Containerfile")
+const DEBIAN_FILE: [u8; 3404] = embed("computer/Containerfile")
+const UBUNTU_FILE: [u8; 3783] = embed("computer/ubuntu.Containerfile")
+const FEDORA_FILE: [u8; 2474] = embed("computer/fedora.Containerfile")
 
 // The screen, in its own pixels, which every tool's coordinates are in.
 pub const WIDTH: i64 = 1280
@@ -116,7 +123,10 @@ pub struct Runtime {
     pub program: String
     pub before: List<String>
     pub kind: String    // podman or docker: how their options differ
-    pub oci: String     // a stronger OCI runtime to run computers with, kata or runsc, or ""
+    // A stronger OCI runtime to run computers with, kata or runsc, or "". None is
+    // taken for now: a Kata VM's or gVisor's traffic doesn't go through the
+    // namespace's own routing, so the fence wouldn't hold there (LOO-566).
+    pub oci: String
     pub tmp: String     // where rootless Podman keeps its temporary files, as sandboxes have it (LOO-468), or ""
     pub host: String    // where it runs: "" on this Linux, "desktop" for an engine in a VM of its own (Docker Desktop, Podman Desktop, OrbStack), or "wsl" for loom's own WSL distro
 }
@@ -202,7 +212,7 @@ pub fn find(sandboxes: String, tmp: String) -> Found {
         if which(kind.copy()) == none { continue }
         let rt = Runtime { program: kind.copy(), before: List<String>(), kind: kind.copy(), oci: String(), tmp: if kind == "podman" { tmp.copy() } else { String() }, host: String() }
         if not answers(rt.copy()) { continue }
-        return Found { runtime: some(Runtime { program: rt.program.copy(), before: rt.before.copy(), kind: rt.kind.copy(), oci: stronger(rt.copy()), tmp: rt.tmp.copy(), host: String() }), why: String(), setup: String() }
+        return Found { runtime: some(rt), why: String(), setup: String() }
     }
     return none_here("Computers need Podman or Docker on this server: sudo loom install sets up Podman.", "")
 }
@@ -314,22 +324,6 @@ fn distro_mount(box: String) -> String {
     return "/mnt/loom/{box}"
 }
 
-// The strongest OCI runtime `rt` has for computers past a plain container: Kata,
-// a small VM for each, or gVisor, a kernel of its own in user space.
-fn stronger(rt: Runtime) -> String {
-    if rt.kind == "docker" {
-        let (ok_said, said, _) = rt.output([String("info"), String("--format"), String(#"{{json .Runtimes}}"#)])
-        if ok_said {
-            if said.contains("\"kata\"") { return String("kata") }
-            if said.contains("\"runsc\"") { return String("runsc") }
-        }
-        return String()
-    }
-    if which(String("kata-runtime")) != none { return String("kata") }
-    if which(String("runsc")) != none { return String("runsc") }
-    return String()
-}
-
 // --- What a computer is ---
 
 // What `id`'s image is built from.
@@ -378,11 +372,20 @@ pub fn box_name(user: String, agent: String) -> String {
     return "loom-computer-{user}-{agent}"
 }
 
-// What starts a computer, as the container's root: the agent's user made the
+// What starts a computer, as the container's root: where its network is fenced
+// once it runs (LOOM_NET=wait), nothing until the instance says it is, by making
+// NET_DONE in a tmpfs that's empty at each start; then the agent's user made the
 // instance's own where the runtime says (Docker's, LOOM_UID), sudo taken away
 // where it should be, the screen started, and the desktop handed to `agent`.
 pub const START: str = #"
 set -u
+if [ "${LOOM_NET:-}" = wait ]; then
+  n=0
+  until [ -e /run/loom/net ]; do
+    n=$((n+1)); [ "$n" -gt 600 ] && { echo "loom never said its network was fenced"; exit 1; }
+    sleep 0.1
+  done
+fi
 uid="${LOOM_UID:-1000}"
 case "$uid" in ''|0|*[!0-9]*) uid=1000 ;; esac
 if [ "$(id -u agent)" != "$uid" ]; then
@@ -427,14 +430,22 @@ while read -r op a b c d e; do
 done
 "#
 
-// What `run` takes to make `name`'s container: from `image`, as `kind` (podman or
-// docker) runs one, with `oci` as its OCI runtime unless that's "", its home on its
-// own volume and the agent's `folder` at ~/loom unless that's "". `uid` is the
-// instance's own user's, which Docker's `agent` takes. `user` and `agent` label it.
-// `host` is where the runtime runs (Runtime's): an engine in a VM of its own takes
-// the folder as this computer names it, and no SELinux label.
+// Where START waits for the instance to say its network is fenced.
+const NET_DONE: str = "/run/loom/net"
+
+// What makes `name`'s container: from `image`, as `kind` (podman or docker) runs
+// one, with `oci` as its OCI runtime unless that's "", its home on its own volume
+// and the agent's `folder` at ~/loom unless that's "". `uid` is the instance's own
+// user's, which Docker's `agent` takes. `user` and `agent` label it. `host` is
+// where the runtime runs (Runtime's): an engine in a VM of its own takes the
+// folder as this computer names it, and no SELinux label. Podman here or in WSL
+// only makes it (`create`), so its network is fenced before it starts; the rest
+// start it (`run -d`), and its start waits for the fence.
 pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String) -> List<String> {
-    var out: List<String> = [String("run"), String("-d"), String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}", String("--init")]
+    let before = fence.before_start(kind.copy(), host.copy())
+    var out: List<String> = if before { [String("create")] } else { [String("run"), String("-d")] }
+    out.extend([String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}", String("--init")])
+    if not before { out.extend([String("-e"), String("LOOM_NET=wait"), String("--tmpfs"), String("/run/loom:mode=755")]) }
     if oci.len() > 0 {
         out.push(String("--runtime"))
         out.push(oci.copy())
@@ -453,7 +464,8 @@ pub fn run_args(kind: String, oci: String, name: String, user: String, agent: St
     } else {
         // In rootless Podman, `agent` is the instance's own user outside, so what it
         // saves in ~/loom is the instance's, and its root is a subordinate id. Pasta
-        // gives it the internet, and nothing of the server's loopback. keep-id
+        // gives it the internet, and nothing of the server's loopback; the fence
+        // keeps it from the server's other addresses and networks. keep-id
         // starts it as `agent`, so the start, which needs root to bring up the
         // screen, says root: the user namespace's, a subordinate id outside.
         out.extend([String("--userns"), String("keep-id:uid=1000,gid=1000"), String("--user"), String("0:0"), String("--network"), String("pasta")])
@@ -477,7 +489,8 @@ pub fn run_args(kind: String, oci: String, name: String, user: String, agent: St
 fn a_computer_is_kept_to_its_own() {
     let podman = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"), String())
     let line = podman.join(" ")
-    assert(line.starts_with("run -d --name loom-computer-u_1-a_2 "))
+    // Made, not started: its network is fenced first.
+    assert(line.starts_with("create --name loom-computer-u_1-a_2 ") and not line.contains("LOOM_NET=wait") and not line.contains("--tmpfs"))
     assert(line.contains("--memory 3g --cpus 2 --pids-limit 1024 --shm-size 512m"))
     assert(line.contains("--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE "))
     assert(line.contains("--userns keep-id:uid=1000,gid=1000 --user 0:0 --network pasta"))
@@ -489,12 +502,18 @@ fn a_computer_is_kept_to_its_own() {
     let docker = run_args(String("docker"), String("runsc"), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("img"), String(), String("993"), String()).join(" ")
     assert(docker.contains("--runtime runsc") and docker.contains("no-new-privileges") and docker.contains("LOOM_UID=993") and docker.contains("LOOM_SUDO=0"))
     assert(not docker.contains("--userns") and not docker.contains(":/home/agent/loom"))
+    // Started at once, its start waiting for the fence.
+    assert(docker.starts_with("run -d --name ") and docker.contains("-e LOOM_NET=wait --tmpfs /run/loom:mode=755"))
     // Docker Desktop on Windows, with its drive letter's colon.
     let desktop = run_args(String("docker"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String("C:\\Users\\Ann\\loom\\agents\\a_2"), String("1000"), String("desktop")).join(" ")
     assert(desktop.contains("--mount type=bind,source=C:\\Users\\Ann\\loom\\agents\\a_2,target=/home/agent/loom") and not desktop.contains(":z"))
-    // Loom's WSL distro, with the folder it mounted on its own.
+    // Podman Desktop's engine, in a VM of its own, is fenced once it runs.
+    let podman_desktop = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String(), String("1000"), String("desktop")).join(" ")
+    assert(podman_desktop.starts_with("run -d ") and podman_desktop.contains("LOOM_NET=wait"))
+    // Loom's WSL distro, with the folder it mounted on its own, fenced before it starts.
     let wsl = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), distro_mount(String("b")), String("1000"), String("wsl")).join(" ")
-    assert(wsl.contains("-v /mnt/loom/b:/home/agent/loom ") and wsl.contains("--network pasta"))
+    assert(wsl.starts_with("create ") and wsl.contains("-v /mnt/loom/b:/home/agent/loom ") and wsl.contains("--network pasta"))
+    assert(START.contains("until [ -e {NET_DONE} ]") and (START.find("LOOM_NET") ?? 999) < (START.find("Xvfb") ?? 0))
 }
 
 // --- Checking what an agent asks for ---
@@ -715,6 +734,7 @@ struct Worker {
     last_frame: List<u8>
     next_cast: i64    // when to start the cast again after it ended
     said_running: bool    // whether this thread has said it's running since it last said otherwise
+    fenced: bool    // whether this thread has fenced its network since it last started (server/fence.calx)
     before: List<Thread>    // this agent's computer threads still ending, waited for before anything
 }
 
@@ -761,7 +781,7 @@ pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, before: own List<Thre
     let inbox = Receiver<In>()
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false, before: before }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false, fenced: false, before: before }) }
     return (to, t)
 }
 
@@ -794,10 +814,27 @@ impl Worker {
         return if found { said.trim().copy() } else { String() }
     }
 
-    // Makes sure it's running, made the first time, and its helper with it. Gives
-    // what the agent's told of it, or "" when it was running already.
+    // Makes sure it's running, made the first time, and its helper with it, with its
+    // network fenced. Gives what the agent's told of it, or "" when it was running
+    // already.
     fn awake(self: mut Worker) -> String ! Error {
         var was = self.state()
+        if was == "paused" {
+            let (ok_un, _, why) = self.rt.output([String("unpause"), self.box.copy()])
+            if not ok_un { fail "your computer didn't wake: {why}" }
+        }
+        // Running since before this thread, as after the instance started again, or
+        // made by a loom before the fence: fenced now, or started again where that
+        // can't be done while it runs.
+        if (was == "running" or was == "paused") and not self.fenced {
+            if let err(e) = self.close_network(false, String()) {
+                eprintln("loom: {self.box}'s network couldn't be fenced while it ran, so it starts again: {e}")
+                self.close_cast()
+                self.close_helper()
+                _ = self.rt.output([String("stop"), String("-t"), String("5"), self.box.copy()])
+                was = String("stopped")
+            }
+        }
         // Stopped, and made from another system's image or an older release's: made
         // again from its own, its disk kept, as Reset computer does.
         if was == "stopped" and not self.spec.images.contains(self.made_from()) {
@@ -815,21 +852,37 @@ impl Worker {
             return String()
         }
         var told = String()
-        if was == "paused" {
-            let (ok_un, _, why) = self.rt.output([String("unpause"), self.box.copy()])
-            if not ok_un { fail "your computer didn't wake: {why}" }
-        } else if was == "stopped" {
+        // Podman here or in WSL gives it its namespaces (`init`) and starts it once
+        // it's fenced; the rest start it, and its start waits for the fence.
+        let first = if fence.before_start(self.rt.kind.copy(), self.rt.host.copy()) { String("init") } else { String("start") }
+        if was == "stopped" {
             self.close_helper()
             _ = try self.mount_folder()
-            let (ok_start, _, why) = self.rt.output([String("start"), self.box.copy()])
+            let (ok_start, _, why) = self.rt.output([first, self.box.copy()])
             if not ok_start { fail "your computer didn't start: {why}" }
+            let from = self.made_from()
+            if let err(e) = self.close_network(true, from) {
+                _ = self.rt.output([String("stop"), String("-t"), String("0"), self.box.copy()])
+                fail "your computer didn't start: {e}"
+            }
             try self.wait_ready()
             told = String("[loom: Your computer had stopped since you last used it, so it started again: its files and apps are as they were, but the windows it had open are gone.]")
-        } else {
+        } else if was == "missing" {
             let image = try self.image()
             let folder = try self.mount_folder()
             let args = run_args(self.rt.kind.copy(), self.rt.oci.copy(), self.box.copy(), self.spec.user.copy(), self.spec.agent.copy(), image.copy(), folder, self.spec.uid.copy(), self.rt.host.copy())
-            let (made, _, why) = self.rt.output(args)
+            var (made, _, why) = self.rt.output(args)
+            if made and first == "init" {
+                let (initialized, _, init_why) = self.rt.output([String("init"), self.box.copy()])
+                made = initialized
+                why = init_why
+            }
+            if made {
+                if let err(e) = self.close_network(true, image.copy()) {
+                    made = false
+                    why = "{e}"
+                }
+            }
             if not made {
                 _ = self.rt.output([String("rm"), String("-f"), self.box.copy()])
                 fail "your computer couldn't be made: {why}"
@@ -844,6 +897,36 @@ impl Worker {
         // Watched while it slept, or followed: its screen goes out again.
         self.next_cast = 0
         return told
+    }
+
+    // Fences its network (server/fence.calx). With `starting`, it was just made or
+    // started: with Podman here or in WSL only initialized, and started once the
+    // fence holds; with the rest running, its start waiting until it's told the
+    // fence holds. Without, it runs already. `image` is what it's made from, which
+    // the fence runs in where it's fenced from a container of its own ("" for its
+    // label's). Why it couldn't be, if it couldn't.
+    fn close_network(self: mut Worker, starting: bool, image: String) ! Error {
+        let keep = fence.blocked(fence.own_addresses())
+        let before = fence.before_start(self.rt.kind.copy(), self.rt.host.copy())
+        if before {
+            let (_, said, looked_why) = self.rt.output([String("inspect"), String("--format"), String(fence.INSPECT), self.box.copy()])
+            let (ns, conf) = fence.namespace(said) else { fail "it has no network namespace yet: {looked_why}" }
+            let (closed, out, why) = self.rt.output(fence.nsenter_args(ns, conf, String(), 0, keep))
+            if not closed { fail "its network couldn't be kept off the server's own addresses and networks: {why}{out}" }
+        } else {
+            let from = if image.len() > 0 { image.copy() } else { self.made_from() }
+            let (closed, out, why) = self.rt.output(fence.helper_args(self.box.copy(), from, String(), 0, keep))
+            if not closed { fail "its network couldn't be kept off the server's own addresses and networks: {why}{out}" }
+        }
+        self.fenced = true
+        if not starting { return }
+        if before {
+            let (started, _, why) = self.rt.output([String("start"), self.box.copy()])
+            if not started { fail "it didn't start: {why}" }
+        } else {
+            let (told, _, why) = self.rt.output([String("exec"), String("--user"), String("0"), self.box.copy(), String("touch"), String(NET_DONE)])
+            if not told { fail "its start couldn't be told its network is fenced: {why}" }
+        }
     }
 
     // The agent's folder as the runtime names it, for ~/loom, or "" for none. In

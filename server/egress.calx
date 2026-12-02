@@ -29,6 +29,7 @@ import std.io.{Stdin, Stdout}
 import std.net.{Conn, Event, Ip, Net, Waker}
 import std.process.{Child, Command, Stdio}
 import std.thread.{Task, sleep}
+import server.fence
 import server.store.{now}
 
 // Where the egress listens in the sandbox: loom's tools and the proxy, both.
@@ -117,34 +118,31 @@ fn a_list_allows_its_hosts_and_whats_under_a_star() {
     assert(not allows(List<String>(), String("github.com")))
 }
 
-// Whether a connection that opened to `ip` is refused anyway: the server
-// itself, link-local and multicast, always, and the private networks (the
-// home's, a VPN's such as Tailscale's 100.64/10, and IPv6's fc00::/7) unless
-// the request named that address itself.
+// Whether a connection that opened to `ip` is refused anyway: loopback,
+// link-local, multicast and what's reserved, always, and the rest of what a
+// sandbox's fence keeps it from (server/fence.calx), the private networks (the
+// home's, a VPN's such as Tailscale's 100.64/10, IPv6's fc00::/7) and the
+// server's own addresses, unless the request named that address itself.
 pub fn forbidden(ip: Ip, named: bool) -> bool {
-    if ip.is_loopback() or ip.is_link_local() or ip.is_multicast() { return true }
-    return match ip {
-        Ip.V4(b) => v4_forbidden(b[0], b[1], named),
-        Ip.V6(b, _) => {
-            var zero = true
-            for k in 0usize..10 {
-                if b[k] != 0 { zero = false }
-            }
-            if zero and b[10] == 255 and b[11] == 255 {
-                // An IPv4 address written as IPv6.
-                if b[12] == 127 or (b[12] == 169 and b[13] == 254) { return true }
-                return v4_forbidden(b[12], b[13], named)
-            }
-            if zero and b[10] == 0 and b[11] == 0 and b[12] == 0 and b[13] == 0 and b[14] == 0 and b[15] == 0 { return true }
-            (b[0] & 254) == 252 and not named
-        },
-    }
+    return forbidden_among(ip, named, fence.own_addresses())
 }
 
-fn v4_forbidden(a: u8, b: u8, named: bool) -> bool {
-    if a == 0 or a >= 224 { return true }
-    let private = a == 10 or (a == 172 and b >= 16 and b < 32) or (a == 192 and b == 168) or (a == 100 and b >= 64 and b < 128)
-    return private and not named
+// The same, with `ours` as the server's own addresses.
+fn forbidden_among(ip: Ip, named: bool, ours: List<Ip>) -> bool {
+    let p = fence.plain(ip)
+    if p.is_loopback() or p.is_link_local() or p.is_multicast() { return true }
+    let always = match p {
+        Ip.V4(b) => b[0] == 0 or b[0] >= 224,
+        Ip.V6(b, _) => {
+            var zero = true
+            for x in b {
+                if x != 0 { zero = false }
+            }
+            zero
+        },
+    }
+    if always { return true }
+    return fence.fenced(p, ours) and not named
 }
 
 @test
@@ -157,6 +155,13 @@ fn the_server_and_its_networks_are_never_reached() {
     assert(not forbidden(Ip.parse(String("192.168.1.5")) ?? Ip.V4([1, 1, 1, 1]), true))
     assert(forbidden(Ip.parse(String("fd00::1")) ?? Ip.V4([1, 1, 1, 1]), false))
     assert(not forbidden(Ip.parse(String("140.82.121.4")) ?? Ip.V4([127, 0, 0, 1]), false))
+    // A tailnet's addresses, and the server's own public one, reached through a
+    // name on the list, are refused; named as addresses, they go.
+    let ours: List<Ip> = [Ip.parse(String("82.22.146.64")) ?? Ip.V4([1, 1, 1, 1])]
+    assert(forbidden_among(Ip.parse(String("100.106.70.96")) ?? Ip.V4([1, 1, 1, 1]), false, ours.copy()) and forbidden_among(Ip.parse(String("fd7a:115c:a1e0::53")) ?? Ip.V4([1, 1, 1, 1]), false, ours.copy()))
+    assert(forbidden_among(Ip.parse(String("82.22.146.64")) ?? Ip.V4([1, 1, 1, 1]), false, ours.copy()) and not forbidden_among(Ip.parse(String("82.22.146.64")) ?? Ip.V4([1, 1, 1, 1]), true, ours.copy()))
+    assert(forbidden_among(Ip.parse(String("::ffff:82.22.146.64")) ?? Ip.V4([1, 1, 1, 1]), false, ours.copy()) and forbidden_among(Ip.parse(String("::")) ?? Ip.V4([1, 1, 1, 1]), true, ours.copy()))
+    assert(not forbidden_among(Ip.parse(String("82.22.146.65")) ?? Ip.V4([1, 1, 1, 1]), false, ours))
 }
 
 // --- In the sandbox: `loom egress` ---

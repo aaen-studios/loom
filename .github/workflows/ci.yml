@@ -75,6 +75,7 @@ jobs:
             computer:
               - 'server/computer.calx'
               - 'server/computer/**'
+              - 'server/fence.calx'
               - 'tests/setup/computer.calx'
 
       - id: pick
@@ -183,9 +184,11 @@ jobs:
         with:
           version: 0.0.0-dry
 
-  # An agent's computer, for real, in rootless Podman: its image built from
-  # server/computer/Containerfile, a document made in LibreOffice and saved, then
-  # paused, woken, stopped and removed. Its pictures are kept as an artifact.
+  # An agent's computer, for real, in rootless Podman and then in Docker: its image
+  # built from server/computer/Containerfile, its network fenced off the runner's
+  # own addresses and networks (server/fence.calx), a document made in LibreOffice
+  # and saved, then paused, woken, stopped and removed. Its pictures are kept as an
+  # artifact.
   computer:
     name: computer (ubuntu-latest)
     needs: changes
@@ -205,6 +208,15 @@ jobs:
 
       - name: A computer, for real
         run: calx tests/setup/computer.calx "$RUNNER_TEMP/computer"
+
+      # Docker has no step between a container's namespace and its start, so its
+      # computer is fenced from a container of its own once it runs, while its start
+      # waits.
+      - name: A computer on Docker, for real
+        env:
+          LOOM_COMPUTER_RUNTIME: docker
+          LOOM_COMPUTER_KIND: docker
+        run: calx tests/setup/computer.calx "$RUNNER_TEMP/computer/docker"
 
       - uses: actions/upload-artifact@v7
         if: always()

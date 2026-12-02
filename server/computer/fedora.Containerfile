@@ -14,7 +14,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         firefox libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \
         liberation-fonts google-noto-sans-fonts google-noto-sans-cjk-fonts google-noto-color-emoji-fonts dejavu-sans-fonts fontconfig \
         sudo shadow-utils ca-certificates curl wget git nano less procps-ng file unzip zip python3 glibc-langpack-en tzdata \
-        util-linux \
+        util-linux iproute \
     && dnf remove -y xfce4-screensaver light-locker xscreensaver 2>/dev/null; \
     dnf clean all \
     && rm -f /etc/xdg/autostart/xfce-polkit.desktop
