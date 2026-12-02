@@ -1,0 +1,15 @@
+<view title="Until the tag">
+<script>
+  export const state = { until: Date.parse("2026-12-05T12:00:00+01:00"), now: Date.now() }
+  setInterval(() => (state.now = Date.now()), 1000)
+  export default function View() {
+    const s = Math.max(0, Math.floor((state.until - state.now) / 1000))
+    const parts = [[Math.floor(s / 86400), "days"], [Math.floor(s / 3600) % 24, "hours"], [Math.floor(s / 60) % 60, "min"], [s % 60, "s"]]
+    return (
+      <row class="gap-3">
+        {parts.map(([n, w]) => <col class="items-center p-3 rounded-lg bg-raised min-w-16"><text class="text-2xl font-semibold tabular-nums">{n}</text><text class="text-xs text-ink-3">{w}</text></col>)}
+      </row>
+    )
+  }
+</script>
+</view>

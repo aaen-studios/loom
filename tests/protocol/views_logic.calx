@@ -1,0 +1,331 @@
+module tests.protocol.views_logic
+
+// Views with logic (PLAN.md, "Weft"; docs/weft-spec.md, "Logic"): with Weft
+// on, a view whose content is a <script> is drawn by a Worker of its own in
+// the instance's Deno, which it fetches the first time. The calculator and
+// the game from the gallery change with view.event; the countdown ticks with
+// view.changed while a session watches it (view.watch), and stops ticking once
+// none does; a handler stuck in a loop is stopped, and the view says why,
+// while the others go on; a script has no network; an act() the view didn't
+// declare is refused; and a script that doesn't run is refused with its line.
+//
+// Without Deno for this computer, or a network to fetch it, it's skipped, and
+// it says so.
+//
+//     calx tests/protocol/views_logic.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import std.time.{Instant}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+// The first view waits while the instance fetches Deno.
+const LONG: u32 = 600000
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", LONG)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn show(app: mut Session, conversation: String, cid: String, source: String) -> Json ! Error {
+    let text = "/mcp show_view {Obj.new().s("source", source).done()}"
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn reply_in_after(app: mut Session, conversation: String, cid: String, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn view_in(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+// The first handler in `tree` found under `field` ("on", or "press"'s handler).
+fn handler_in(tree: Json, field: str) -> String {
+    match tree {
+        Json.Object(m) => {
+            if field == "on" {
+                if let h = str_at(tree.copy(), "on") { return h }
+            } else if let h = str_at(at(tree.copy(), "press"), "handler") {
+                return h
+            }
+            for (_, v) in m {
+                let h = handler_in(v.copy(), field)
+                if h.len() > 0 { return h }
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                let h = handler_in(v.copy(), field)
+                if h.len() > 0 { return h }
+            }
+        },
+        _ => {},
+    }
+    return String()
+}
+
+// The press handlers in `tree`, in order.
+fn presses(tree: Json, out: mut List<String>) {
+    match tree {
+        Json.Object(m) => {
+            if let h = str_at(at(tree.copy(), "press"), "handler") { out.push(h) }
+            for (_, v) in m {
+                presses(v.copy(), mut out)
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                presses(v.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn event(app: mut Session, n: mut i64, message: String, view: String, handler: String, value: Json) -> Json ! Error {
+    n += 1
+    try app.send(Obj.new().s("t", String("cmd")).s("id", "v_{n}").s("name", String("view.event")).j("args", Obj.new().s("message", message).s("view", view).s("handler", handler).j("value", value).done()).done())
+    loop {
+        let r = try app.until("result", "")
+        if str_at(r.copy(), "id") == some("v_{n}") { return r }
+    }
+}
+
+// The next view.changed for `view`, within `ms`.
+fn changed(app: mut Session, view: String, ms: u32) -> Json ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let spent = u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(u64(ms)))
+        if spent >= ms { fail "no view.changed for {view} came in {ms} ms" }
+        let e = try app.until("event", "view.changed", ms - spent)
+        if str_at(e.copy(), "view") == some(view.copy()) { return e }
+    }
+}
+
+// How many view.changed for `view` come in `ms`.
+fn changes_in(app: mut Session, view: String, ms: u32) -> i64 {
+    let began = unsafe { Instant.now() }
+    var count: i64 = 0
+    loop {
+        let spent = u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(u64(ms)))
+        if spent >= ms { return count }
+        match app.until("event", "view.changed", ms - spent) {
+            ok(e) => if str_at(e, "view") == some(view.copy()) { count += 1 },
+            err(_) => return count,
+        }
+    }
+}
+
+const STUCK: str = #"
+<view id="stuck"><script>
+export const state = { n: 0 }
+export default function View() {
+  return <button onClick={() => { while (true) { state.n++ } }}>Spin</button>
+}
+</script></view>
+"#
+
+const SEALED: str = #"
+<view id="sealed"><script>
+export const state = { fetch: typeof fetch, deno: typeof Deno, socket: typeof WebSocket, reach: "" }
+export default function View() {
+  return <col>
+    <text>{state.fetch} {state.deno} {state.socket} {state.reach}</text>
+    <button onClick={async () => { try { await import("https://example.com/x.js"); state.reach = "reached" } catch { state.reach = "refused" } }}>Reach</button>
+  </col>
+}
+</script></view>
+"#
+
+const UNDECLARED: str = #"
+<view id="asks" actions="agent"><script>
+export const state = { said: "" }
+export default function View() {
+  return <col>
+    <text>{state.said}</text>
+    <button onClick={async () => { try { await act("reply", "hi"); state.said = "sent" } catch (e) { state.said = String((e as Error).message) } }}>Reply</button>
+  </col>
+}
+</script></view>
+"#
+
+const BROKEN: str = "<view><script>\nexport const state = \{\}\nexport default function View() \{\n  return <text>\{</text>\n\}\n</script></view>"
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    var n = 0i64
+
+    // --- The calculator: its first drawing, and a change ---
+    let calc_src = try fs.read_text(String("design/weft/gallery/calculator.weft")) ?? String()
+    let calc_msg = try show(mut app, chat.copy(), String("m_1"), calc_src)
+    let said = reply_text(calc_msg.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("skip  views with logic: {said}")
+        app.close()
+        return
+    }
+    let calc = view_in(calc_msg.copy())
+    try see(at(calc.copy(), "logic") == Json.Bool(true) and "{at(calc.copy(), "tree")}".contains("25 years") and int_at(at(calc.copy(), "state"), "amount") == some(3000000), "show_view draws a view with logic by its Worker, with its state", said)
+    let calc_id = str_at(calc.copy(), "id") ?? String()
+    let calc_message = str_at(calc_msg, "id") ?? String()
+    let years = handler_in(at(calc.copy(), "tree"), "on")
+    try see(years.len() > 0, "its fields have handlers", "{at(calc.copy(), "tree")}")
+    // The years' segmented control is the last field: its handler is the last `on`.
+    var fields = List<String>()
+    gather_on(at(calc.copy(), "tree"), mut fields)
+    let r = try event(mut app, mut n, calc_message.copy(), calc_id.copy(), fields[fields.len() - 1].copy(), Json.Int(15))
+    try see(at(r.copy(), "error") == Json.Null, "view.event is taken", "{r}")
+    let ch = try changed(mut app, calc_id.copy(), 10000)
+    try see(int_at(at(ch.copy(), "state"), "years") == some(15) and int_at(ch.copy(), "rev") == some(1) and "{at(ch.copy(), "tree")}" != "{at(calc.copy(), "tree")}", "a handler changes its state, and view.changed carries the new tree, one rev on", "{ch}")
+
+    // --- The game: presses ---
+    let game_src = try fs.read_text(String("design/weft/gallery/game.weft")) ?? String()
+    let game_msg = try show(mut app, chat.copy(), String("m_2"), game_src)
+    let game = view_in(game_msg.copy())
+    try see("{at(game.copy(), "tree")}".contains("X to play"), "the game draws its board", reply_text(game_msg.copy()))
+    let game_id = str_at(game.copy(), "id") ?? String()
+    let game_message = str_at(game_msg, "id") ?? String()
+    var cells = List<String>()
+    presses(at(game.copy(), "tree"), mut cells)
+    try see(cells.len() == 9, "with nine cells to press", "{cells}")
+    _ = try event(mut app, mut n, game_message.copy(), game_id.copy(), cells[4].copy(), Json.Null)
+    let played = try changed(mut app, game_id.copy(), 10000)
+    let board = "{at(played.copy(), "tree")}"
+    try see(board.contains("\"X\"") and board.contains("O to play"), "a press plays", board)
+
+    // --- The countdown: timers while watched ---
+    let count_src = try fs.read_text(String("design/weft/gallery/countdown.weft")) ?? String()
+    let count_msg = try show(mut app, chat.copy(), String("m_3"), count_src)
+    let count = view_in(count_msg.copy())
+    let count_id = str_at(count.copy(), "id") ?? String()
+    let count_message = str_at(count_msg, "id") ?? String()
+    let watching = try app.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", count_message.copy()).s("view", count_id.copy()).done()])).done())
+    try see(int_at(at(watching, "value"), "watching") == some(1), "view.watch takes the views on screen", String())
+    let ticks = changes_in(mut app, count_id.copy(), 3500)
+    try see(ticks >= 2, "a watched countdown ticks, with view.changed", "{ticks} ticks")
+    _ = try app.cmd("w_2", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
+    // One already under way may still come.
+    _ = changes_in(mut app, count_id.copy(), 600)
+    let after = changes_in(mut app, count_id.copy(), 2500)
+    try see(after == 0, "and stops ticking once no one watches it", "{after} ticks")
+
+    // --- A handler stuck in a loop ---
+    let stuck_msg = try show(mut app, chat.copy(), String("m_4"), String(STUCK))
+    let stuck = view_in(stuck_msg.copy())
+    let stuck_message = str_at(stuck_msg.copy(), "id") ?? String()
+    try see(at(stuck.copy(), "tree") != Json.Null, "a view with a loop in a handler shows", reply_text(stuck_msg))
+    var spin = List<String>()
+    presses(at(stuck, "tree"), mut spin)
+    let began = unsafe { Instant.now() }
+    _ = try event(mut app, mut n, stuck_message.copy(), String("stuck"), spin[0].copy(), Json.Null)
+    let stopped = try changed(mut app, String("stuck"), 5000)
+    let took = unsafe { Instant.now() }.nanos_since(began) / 1000000
+    try see((str_at(stopped.copy(), "stopped") ?? String()).contains("took too long") and took < 2000, "is stopped within its time, and the view says why", "{stopped} after {took} ms")
+    let again = try event(mut app, mut n, stuck_message, String("stuck"), spin[0].copy(), Json.Null)
+    try see(str_at(at(again.copy(), "error"), "code") == some(String("stopped")), "a stopped view takes no more events", "{again}")
+    // The others go on.
+    _ = try event(mut app, mut n, calc_message.copy(), calc_id.copy(), fields[fields.len() - 1].copy(), Json.Int(30))
+    let still = try changed(mut app, calc_id.copy(), 10000)
+    try see(int_at(at(still, "state"), "years") == some(30), "and the other views go on, from their kept state", String())
+
+    // --- No network ---
+    let sealed_msg = try show(mut app, chat.copy(), String("m_5"), String(SEALED))
+    let sealed = view_in(sealed_msg.copy())
+    let sealed_message = str_at(sealed_msg.copy(), "id") ?? String()
+    try see("{at(sealed.copy(), "tree")}".contains("undefined undefined undefined"), "a script has no fetch, Deno or WebSocket", reply_text(sealed_msg))
+    var reach = List<String>()
+    presses(at(sealed, "tree"), mut reach)
+    _ = try event(mut app, mut n, sealed_message, String("sealed"), reach[0].copy(), Json.Null)
+    let reached = try changed(mut app, String("sealed"), 10000)
+    try see(str_at(at(reached.copy(), "state"), "reach") == some(String("refused")), "and can't import from the network", "{reached}")
+
+    // --- act() of an action the view didn't declare ---
+    let asks_msg = try show(mut app, chat.copy(), String("m_6"), String(UNDECLARED))
+    let asks = view_in(asks_msg.copy())
+    let asks_message = str_at(asks_msg, "id") ?? String()
+    var reply = List<String>()
+    presses(at(asks, "tree"), mut reply)
+    _ = try event(mut app, mut n, asks_message, String("asks"), reply[0].copy(), Json.Null)
+    let refused = try changed(mut app, String("asks"), 10000)
+    try see((str_at(at(refused.copy(), "state"), "said") ?? String()).contains("didn't declare"), "an act() the view didn't declare is refused", "{refused}")
+
+    // --- update_view and preview_view of a view with logic ---
+    // Every gallery view is view_1 in its own reply: update_view changes the newest, the countdown.
+    let state = Obj.new().i("until", 0).i("now", 0).done()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_8")).s("conversation", chat.copy()).s("text", "/mcp update_view {Obj.new().s("id", count_id.copy()).j("state", state).done()}").done())
+    var updated = Json.Null
+    var told = String()
+    while updated == Json.Null or told.len() == 0 {
+        let e = try app.until("event", "", 30000)
+        let kind = str_at(e.copy(), "kind") ?? String()
+        let m = at(e, "message")
+        if kind == "message.created" and str_at(m.copy(), "role") == some(String("agent")) { told = reply_text(m.copy()) }
+        if kind == "message.updated" and str_at(m.copy(), "id") == some(count_message.copy()) and int_at(at(view_in(m.copy()), "state"), "until") == some(0) { updated = view_in(m) }
+    }
+    try see(told.starts_with("update_view: Changed") and int_at(at(updated.copy(), "state"), "until") == some(0) and not "{at(updated, "tree")}".contains("\"2\""), "update_view gives a view with logic a new state, drawn by its Worker", told)
+    let previewed = reply_text(try reply_in_after(mut app, chat.copy(), String("m_9"), "/mcp preview_view {Obj.new().s("source", count_src.copy()).done()}"))
+    try see(previewed.starts_with("preview_view:") and not previewed.contains("doesn't build"), "preview_view draws a view with logic", previewed)
+
+    // --- A script that doesn't run ---
+    let broken = reply_text(try show(mut app, chat.copy(), String("m_7"), String(BROKEN)))
+    try see(broken.starts_with("show_view failed: The view wasn't shown. Its script failed.") and broken.contains("line 4"), "a script that doesn't run is refused with its line", broken)
+    app.close()
+}
+
+fn gather_on(tree: Json, out: mut List<String>) {
+    match tree {
+        Json.Object(m) => {
+            if let h = str_at(tree.copy(), "on") { out.push(h) }
+            for (_, v) in m {
+                gather_on(v.copy(), mut out)
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                gather_on(v.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nviews with logic: all good")
+}

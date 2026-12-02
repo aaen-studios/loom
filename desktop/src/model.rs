@@ -3,7 +3,7 @@
 //! when an event says they changed. Only the text of a reply still being written
 //! lives here alone, from its deltas, until the finished message replaces it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -7014,6 +7014,9 @@ pub struct Model {
     pub find: Option<Find>,
     /// Replies being written, by message id: their blocks so far.
     live: HashMap<String, Vec<Block>>,
+    /// The views with logic the instance was told are on screen (`view.watch`), or
+    /// none since it connected.
+    watched: Option<BTreeSet<crate::weft::logic::Shown>>,
     last_delta: HashMap<String, Instant>,
     failed: HashMap<String, Instant>,
     finished: HashMap<String, Instant>,
@@ -8413,6 +8416,8 @@ impl Model {
                 });
                 if state != "live" {
                     self.synced = false;
+                    // The instance hears which views are on screen again once it's back.
+                    self.watched = None;
                     // What was sent on the connection that went is never answered.
                     self.room_create_lost(None);
                 }
@@ -8745,6 +8750,7 @@ impl Model {
                 }
             }
             "whatsnew" => self.whatsnew_hidden(f),
+            "view" if kind == "view.changed" => self.view_changed(f),
             "account" => {
                 if let Some(has) = f.get("has_password").and_then(Value::as_bool) {
                     self.has_password = Some(has);
@@ -12914,13 +12920,15 @@ impl Model {
     }
 
     /// A press in a view that the instance does (protocol.md, "Views"): one of its
-    /// actions that wakes the agent or runs a routine, or a handler of its logic.
+    /// actions that wakes the agent or runs a routine, or what a handler of its logic
+    /// heard, from which node, with what value.
     pub fn view_action(&mut self, message: &str, view: &str, action: &str, value: Value) -> Value {
         let cmd = self.id("app.view_action");
         let (name, args) = if action == "event" {
+            let part = |k: &str| value.get(k).cloned().unwrap_or(Value::Null);
             (
                 "view.event",
-                json!({"message": message, "view": view, "handler": value["handler"], "value": value.get("value").cloned().unwrap_or(Value::Null)}),
+                json!({"message": message, "view": view, "node": part("node"), "handler": part("handler"), "value": part("value")}),
             )
         } else {
             (
@@ -12929,6 +12937,64 @@ impl Model {
             )
         };
         json!({"t": "cmd", "id": cmd, "name": name, "args": args})
+    }
+
+    /// Which views with logic are on screen (protocol.md, "Views"), for the instance's
+    /// timers and live data: `view.watch`, when that's not what it was told last. Only
+    /// while connected; it's told again after each reconnect.
+    pub fn watch_views(&mut self, views: &BTreeSet<crate::weft::logic::Shown>) -> Option<Value> {
+        if self.conn != Some(Conn::Live) {
+            return None;
+        }
+        let same = match &self.watched {
+            Some(w) => w == views,
+            None => views.is_empty(),
+        };
+        if same {
+            return None;
+        }
+        self.watched = Some(views.clone());
+        let list: Vec<Value> = views
+            .iter()
+            .map(|(message, view)| json!({"message": message, "view": view}))
+            .collect();
+        let cmd = self.id("app.view_watch");
+        Some(json!({"t": "cmd", "id": cmd, "name": "view.watch", "args": {"views": list}}))
+    }
+
+    /// What the instance was told last of the views on screen, if anything.
+    pub fn watched(&self) -> Option<&BTreeSet<crate::weft::logic::Shown>> {
+        self.watched.as_ref()
+    }
+
+    /// This server's chat isn't on screen any more: none of its views are.
+    pub fn unwatch(&mut self) -> Option<Value> {
+        self.watch_views(&BTreeSet::new())
+    }
+
+    /// A view changed by its logic or its data (`view.changed`): its new tree, state or
+    /// data in the message it's in, kept as it is, open or still being written.
+    fn view_changed(&mut self, f: &Value) {
+        let (message, view) = (s(f, "message"), s(f, "view"));
+        let change = |blocks: &mut [Block]| {
+            for b in blocks.iter_mut() {
+                let Some(v) = b.view.as_ref().filter(|v| v.id == view) else {
+                    continue;
+                };
+                if let Some(new) = v.changed(f) {
+                    b.view = Some(std::sync::Arc::new(new));
+                }
+            }
+        };
+        for m in self.messages.iter_mut().filter(|m| m.id == message) {
+            change(&mut m.blocks);
+        }
+        for p in self.pins.iter_mut().filter(|p| p.message.id == message) {
+            change(&mut p.message.blocks);
+        }
+        if let Some(blocks) = self.live.get_mut(&message) {
+            change(blocks);
+        }
     }
 
     pub fn run_routine(&mut self, id: &str) -> Value {
@@ -16848,6 +16914,113 @@ mod tests {
         assert!(Block::of(&json!({"kind": "view", "view": {"id": "v"}}))
             .view
             .is_none());
+    }
+
+    #[test]
+    fn a_view_changes_by_its_logic() {
+        let mut m = Model::new();
+        let tree = |words: &str| {
+            json!({"t": "box", "id": "n0", "c": [
+                {"t": "input", "id": "n1", "kind": "number", "value": 640, "on": "h1"},
+                {"t": "text", "id": "n2", "runs": [{"text": words}]}]})
+        };
+        let block = json!({"kind": "view", "view": {"id": "view_1", "v": 1, "title": "Tip",
+            "width": "fill", "rev": 3, "logic": true, "tree": tree("368 kr each")}});
+        let msg =
+            m.message_of(&json!({"id": "msg_1", "role": "agent", "at": 1, "blocks": [block]}));
+        m.messages.push(msg);
+        let words = |m: &Model| {
+            let v = m.messages[0].blocks[0].view.clone().unwrap();
+            let crate::weft::Kind::Text { runs } = &v.tree.c[1].kind else {
+                panic!("not text")
+            };
+            (runs[0].text.clone(), v.rev)
+        };
+        let first = m.messages[0].blocks[0].view.clone().unwrap();
+        assert!(first.logic);
+        assert_eq!(first.tree.c[0].on.as_deref(), Some("h1"));
+        let changed = |rev: i64, w: &str| {
+            json!({"t": "event", "kind": "view.changed", "message": "msg_1", "view": "view_1",
+                "rev": rev, "tree": tree(w), "state": {"bill": 640}})
+        };
+        assert!(m.take(&changed(4, "400 kr each")));
+        assert_eq!(words(&m), ("400 kr each".to_string(), 4));
+        // The row draws again: the message is not what it was.
+        assert!(**m.messages[0].blocks[0].view.as_ref().unwrap() != *first);
+        // An older change, come late, doesn't undo a newer one.
+        m.take(&changed(2, "1 kr each"));
+        assert_eq!(words(&m), ("400 kr each".to_string(), 4));
+        // State alone keeps the tree; a stop keeps it too, and says why.
+        m.take(
+            &json!({"t": "event", "kind": "view.changed", "message": "msg_1", "view": "view_1",
+            "rev": 5, "state": {"bill": 1}, "stopped": "it took too long"}),
+        );
+        let v = m.messages[0].blocks[0].view.clone().unwrap();
+        assert_eq!(words(&m), ("400 kr each".to_string(), 5));
+        assert_eq!(v.stopped.as_deref(), Some("it took too long"));
+        assert_eq!(
+            crate::weft::draw::stopped_words("it took too long"),
+            "This view stopped: it took too long"
+        );
+        // Another view's change leaves it be.
+        m.take(
+            &json!({"t": "event", "kind": "view.changed", "message": "msg_1", "view": "view_2",
+            "rev": 9, "tree": tree("no")}),
+        );
+        assert_eq!(words(&m), ("400 kr each".to_string(), 5));
+        // One still being written changes where it's written.
+        m.view_frame(&json!({"t": "view", "message": "msg_2", "block": 0, "view":
+            {"id": "view_3", "rev": 0, "logic": true, "tree": tree("a")}}));
+        m.take(
+            &json!({"t": "event", "kind": "view.changed", "message": "msg_2", "view": "view_3",
+            "rev": 1, "tree": tree("b")}),
+        );
+        let live = m.live["msg_2"][0].view.clone().unwrap();
+        assert!(
+            matches!(&live.tree.c[1].kind, crate::weft::Kind::Text { runs } if runs[0].text == "b")
+        );
+    }
+
+    #[test]
+    fn a_views_events_and_watch_go_as_commands() {
+        let mut m = Model::new();
+        let press = crate::weft::draw::Act::event("n4", "h2", Value::Null);
+        let f = m.view_action("msg_1", "view_1", &press.action, press.value);
+        assert_eq!(f["name"], "view.event");
+        assert_eq!(
+            f["args"],
+            json!({"message": "msg_1", "view": "view_1", "node": "n4", "handler": "h2", "value": null})
+        );
+        let typed = crate::weft::draw::Act::event("n1", "h1", json!(64));
+        let f = m.view_action("msg_1", "view_1", &typed.action, typed.value);
+        assert_eq!(
+            (&f["args"]["node"], &f["args"]["value"]),
+            (&json!("n1"), &json!(64))
+        );
+        let f = m.view_action("msg_1", "view_1", "agent", json!({"approve": "pr-418"}));
+        assert_eq!(f["name"], "view.action");
+
+        let one: BTreeSet<_> = [("msg_1".to_string(), "view_1".to_string())].into();
+        // Not while offline.
+        assert!(m.watch_views(&one).is_none());
+        m.take(&json!({"t": "core.conn", "state": "live"}));
+        // Nothing on screen, and nothing told: nothing to say.
+        assert!(m.watch_views(&BTreeSet::new()).is_none());
+        let f = m.watch_views(&one).unwrap();
+        assert_eq!(f["name"], "view.watch");
+        assert_eq!(
+            f["args"],
+            json!({"views": [{"message": "msg_1", "view": "view_1"}]})
+        );
+        // The same again isn't sent again.
+        assert!(m.watch_views(&one).is_none());
+        // After a reconnect, it's told again.
+        m.take(&json!({"t": "core.conn", "state": "offline", "retry_ms": 1000}));
+        m.take(&json!({"t": "core.conn", "state": "live"}));
+        assert!(m.watch_views(&one).is_some());
+        // Its chat off screen: none.
+        assert_eq!(m.unwatch().unwrap()["args"], json!({"views": []}));
+        assert!(m.unwatch().is_none());
     }
 
     #[test]
