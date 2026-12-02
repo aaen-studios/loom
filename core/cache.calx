@@ -45,8 +45,30 @@ const AGENTS: str = "SELECT json FROM agents ORDER BY rowid"
 // Each conversation with `last`, when its newest message is from, which orders them, so
 // the app keeps the order as messages come without reading the list again, and
 // `replied`, when its newest agent's message is from, which is unread while it's
-// newer than the conversation's `read` (protocol.md, "Unread").
-const CONVERSATIONS: str = "SELECT json_set(json, '$.last', last, '$.replied', replied) FROM conversations ORDER BY last DESC, rowid DESC"
+// newer than the conversation's `read` (protocol.md, "Unread"), and `newest`, what the
+// phone's agent list shows of its newest message the cache has, the person's or an
+// agent's, not one deleted: its role, when, who sent it (`from`, another agent's
+// message_agent; `agent`, a group chat's member), and its words, a reply's answer or
+// else its last words outside a subagent, or the first file's name, cut to 300 bytes.
+// None while the cache has none of its messages.
+const CONVERSATIONS: str = #"
+SELECT json_set(c.json, '$.last', c.last, '$.replied', c.replied, '$.newest', json((
+    SELECT json_object('role', json_extract(m.json, '$.role'), 'at', m.at,
+        'from', json_extract(m.json, '$.from'), 'agent', json_extract(m.json, '$.routed.agent'),
+        'text', coalesce(
+            (SELECT substr(json_extract(b.value, '$.text'), 1, 300) FROM json_each(m.json, '$.blocks') b
+                WHERE json_extract(b.value, '$.kind') = 'text' AND json_extract(b.value, '$.parent') IS NULL
+                    AND trim(json_extract(b.value, '$.text')) != ''
+                ORDER BY coalesce(json_extract(b.value, '$.answer'), 0) DESC, b.key DESC LIMIT 1),
+            (SELECT json_extract(b.value, '$.name') FROM json_each(m.json, '$.blocks') b
+                WHERE json_extract(b.value, '$.kind') = 'file' LIMIT 1),
+            ''))
+    FROM messages m
+    WHERE m.conversation = c.id AND json_extract(m.json, '$.deleted') IS NULL
+        AND json_extract(m.json, '$.role') IN ('agent', 'person')
+    ORDER BY m.at DESC, m.rowid DESC LIMIT 1)))
+FROM conversations c ORDER BY c.last DESC, c.rowid DESC
+"#
 const DEVICES: str = "SELECT json FROM devices ORDER BY rowid"
 const RUNS: str = "SELECT json FROM runs ORDER BY rowid"
 // What a tool block shows of each call: its call, run, title and status, its block in
@@ -975,6 +997,35 @@ fn applies_events_with_the_cursor() ! Error {
 }
 
 @test
+fn a_conversation_says_what_its_newest_message_says() ! Error {
+    let c = try Cache.open(String(":memory:"))
+    let conv = Obj.new().s("id", String("c_1")).s("agent", String("a_1")).i("at", 10).done()
+    _ = try c.apply(ev(1, "conversation.created", Obj.new().j("conversation", conv).done()))
+    // None while the cache has none of its messages.
+    assert(try newest_of(c) == Json.Null)
+    // A reply: its answer, not its words on the way or a subagent's.
+    let sub = Obj.new().s("kind", String("text")).s("text", String("inside")).s("parent", String("call_1")).done()
+    let answer = Obj.new().s("kind", String("text")).s("text", String("Done, it builds.")).b("answer", true).done()
+    let reply = Obj.new().s("id", String("msg_1")).s("conversation", String("c_1")).s("role", String("agent")).i("at", 20).j("blocks", Json.Array([words("Looking"), answer, sub])).done()
+    _ = try c.apply(ev(2, "message.created", Obj.new().s("conversation", String("c_1")).j("message", reply).done()))
+    let n = try newest_of(c)
+    assert(str_at(n.copy(), "text") == some(String("Done, it builds.")) and str_at(n.copy(), "role") == some(String("agent")) and int_at(n.copy(), "at") == some(20))
+    // The person's, with only a file: its name.
+    let file = Obj.new().s("kind", String("file")).s("name", String("plan.pdf")).done()
+    let mine = Obj.new().s("id", String("msg_2")).s("conversation", String("c_1")).s("role", String("person")).i("at", 30).j("blocks", Json.Array([file])).done()
+    _ = try c.apply(ev(3, "message.created", Obj.new().s("conversation", String("c_1")).j("message", mine).done()))
+    let f = try newest_of(c)
+    assert(str_at(f.copy(), "text") == some(String("plan.pdf")) and str_at(f, "role") == some(String("person")))
+    // Loom's own messages and deleted ones aren't it.
+    let card = Obj.new().s("id", String("msg_3")).s("conversation", String("c_1")).s("role", String("loom")).i("at", 40).j("blocks", Json.Array([words("A routine")])).done()
+    _ = try c.apply(ev(4, "message.created", Obj.new().s("conversation", String("c_1")).j("message", card).done()))
+    let gone = Obj.new().s("id", String("msg_4")).s("conversation", String("c_1")).s("role", String("agent")).i("at", 50).i("deleted", 50).done()
+    _ = try c.apply(ev(5, "message.created", Obj.new().s("conversation", String("c_1")).j("message", gone).done()))
+    let still = try newest_of(c)
+    assert(str_at(still, "text") == some(String("plan.pdf")))
+}
+
+@test
 fn a_routines_thread_isnt_the_agents_chat() ! Error {
     let c = try Cache.open(String(":memory:"))
     let chat = Obj.new().s("id", String("c_chat")).s("agent", String("a_1")).s("title", String("Chat")).i("at", 10).done()
@@ -1403,4 +1454,13 @@ fn a_held_burst_waits_for_another_connection_rather_than_failing() ! Error {
         ok => {},
         err(_) => {},
     }
+}
+
+fn words(s: str) -> Json {
+    return Obj.new().s("kind", String("text")).s("text", String(s)).done()
+}
+
+fn newest_of(c: Cache) -> Json ! Error {
+    let cs = try c.conversations()
+    return at(cs[0].copy(), "newest")
 }

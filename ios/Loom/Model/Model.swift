@@ -98,6 +98,8 @@ struct Conversation: Equatable, Sendable {
     /// When its newest agent's message is from, as the core keeps it: unread while it's
     /// newer than `read`.
     var replied = 0
+    /// Its newest message the core has, for the agents list (ListLine.swift).
+    var newest: Newest?
 
     /// Whether it's a thread beside its agent's chat: another agent's, or one an agent made.
     var besideChat: Bool { !main && (askedBy != nil || madeBy != nil) }
@@ -126,6 +128,7 @@ struct Conversation: Equatable, Sendable {
         last = c["last"].int ?? 0
         read = c["read"].int
         replied = c["replied"].int ?? 0
+        newest = Newest(c["newest"])
     }
 }
 
@@ -2432,19 +2435,10 @@ final class Model {
         programTitles[program] ?? program.prefix(1).uppercased() + program.dropFirst()
     }
 
-    /// What the agents list says under an agent's name.
+    /// What the agents list says under an agent's name, in words (`listLine`).
     func preview(_ agent: Agent) -> String {
-        // A question from any of its runs, a routine's quiet one too.
-        if let a = approvals.first(where: { a in runs.contains { $0.agent == agent.id && $0.id == a.run } }) {
-            return "Wants to \(a.title.prefix(1).lowercased())\(a.title.dropFirst())"
-        }
-        guard let r = runs.first(where: { $0.agent == agent.id && !$0.quiet }) else {
-            return mood(agent.id) == .failed ? "Couldn't finish" : programTitle(agent.program)
-        }
-        if let t = tools.last(where: { $0.run == r.id && $0.status == nil }) {
-            return t.doing.isEmpty ? t.title : t.doing
-        }
-        return "Thinking"
+        let line = listLine(agent)
+        return line.by.map { "\($0): \(line.text)" } ?? line.text
     }
 
     /// Whether the selected chat's agent is answering, so the button stops it. A

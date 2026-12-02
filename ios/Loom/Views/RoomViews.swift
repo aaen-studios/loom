@@ -1,9 +1,9 @@
 import SwiftUI
 
 // Group chats on the phone (PLAN.md, "Group chats"), as the desktop draws them
-// (desktop/src/room_view.rs): their rows in the agent list, each with its members'
-// threads woven together, the line over each reply that says how it came to its agent,
-// and the sheets that make one or change it.
+// (desktop/src/room_view.rs): their mark, with its members' threads woven together,
+// which their rows in the agent list show (AgentRows.swift), the line over each reply
+// that says how it came to its agent, and the sheets that make one or change it.
 
 /// A group chat's mark: its members' threads (the chat's own colour first, when it has
 /// one), four at most, woven across one another.
@@ -37,28 +37,6 @@ extension Model {
         var out: [Color] = r.color.isEmpty ? [] : [P.thread(r.color)]
         out += r.members.compactMap { agent($0) }.map { P.thread($0.color) }
         return Array(out.prefix(4))
-    }
-}
-
-struct RoomRow: View {
-    @Environment(Session.self) private var session
-    var room: Room
-
-    var body: some View {
-        HStack(spacing: Tokens.Space.m + 2) {
-            RoomMark(colors: session.model.roomColors(room))
-                .frame(width: 26, height: 14)
-                .frame(width: 26, height: 22)
-            let unread = session.model.unread(room: room.id)
-            Text(room.name)
-                .font(Fonts.ui(Tokens.PhoneSize.body, unread ? .semibold : .medium))
-                .foregroundStyle(P.ink)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if unread { UnreadDot() }
-        }
-        .padding(.vertical, Tokens.Space.m + 2)
-        .accessibilityElement(children: .combine)
     }
 }
 
