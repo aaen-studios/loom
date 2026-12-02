@@ -253,7 +253,7 @@ The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `po
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, and `palette` with `cells`, a character a cell from `0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`, `.` for none; or `rgba`, the cells as RGBA bytes in base64): a grid of cells over the box, sharp unless `"smooth": true`. 256 × 256 cells a command, 262,144 a view.
 - `group` (`ops`, the commands inside): drawn as one layer with its own effects.
 
-Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space. At most 20,000 commands.
+Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space. At most 20,000 commands.
 
 With logic, `draw` can also be a function that draws by calls, which the Worker turns into the same commands:
 
@@ -266,7 +266,7 @@ With logic, `draw` can also be a function that draws by calls, which the Worker 
 
 `g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
 
-The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, and the rest with GPUI's paths.
+The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, with its words over the picture, without effects; it draws the rest with GPUI's paths.
 
 ## Charts
 

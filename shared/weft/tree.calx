@@ -3071,4 +3071,12 @@ fn a_view_that_draws_batches_is_weft_2() {
     assert(text.contains(##""radial":[0.5,0]"##), text)
     // The last kind given wins, at its own place.
     assert(text.contains(##""conic":[0.1,0.2,30]"##), text)
+    // A bracketed colour is still a colour, and an svg part glows.
+    let more = build(String(##"
+<view><box class="bg-[rgb(255,0,0)] p-2" /><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="3" class="glow-pink/60" /></svg></view>
+"##), Json.Null, Json.Null)
+    assert(more.problems.len() == 0, "{more.problems}")
+    let said = "{more.view}"
+    assert(said.contains(##""bg":"#ff0000""##), said)
+    assert(said.contains(##""shadow":{"x":0,"y":0,"blur":16,"color":"@pink/0.6"}"##), said)
 }

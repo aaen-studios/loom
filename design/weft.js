@@ -742,7 +742,8 @@
     const [x, y, from] = at.map((v) => (typeof v === "number" && isFinite(v) ? v : 0));
     const far = Math.hypot(Math.max(Math.abs(vb[0] - x), Math.abs(vb[0] + vb[2] - x)), Math.max(Math.abs(vb[1] - y), Math.abs(vb[1] + vb[3] - y)));
     const R = 2 * far + 1;
-    const p = svgEl("pattern", { id, patternUnits: "userSpaceOnUse", x: x - R, y: y - R, width: 2 * R, height: 2 * R });
+    // Its viewBox puts what's in it in the drawing's space, not from the tile's corner.
+    const p = svgEl("pattern", { id, patternUnits: "userSpaceOnUse", x: x - R, y: y - R, width: 2 * R, height: 2 * R, viewBox: `${x - R} ${y - R} ${2 * R} ${2 * R}` });
     const sorted = stops.slice().sort((a, b) => a[0] - b[0]);
     const at01 = (t) => {
       if (!sorted.length) return "transparent";

@@ -531,8 +531,13 @@ fn fx_of(el: Json, s: Svg, classes: fn(String) -> Json) -> Obj {
         if let b = (st.get(String("blur")) ?? Json.Null).as_f64() {
             if b > 0.0 { o = o.j("blur", p(b)) }
         }
-        if let sh = (st.get(String("shadow")) ?? Json.Null).at(0) {
-            if let x = shadow_of(sh) { o = o.j("shadow", x) }
+        // A part casts one shadow: its glow-…, else the last its shadow-… gives.
+        if let g = st.get(String("glow")) {
+            if let x = shadow_of(g) { o = o.j("shadow", x) }
+        } else if let Json.Array(list) = st.get(String("shadow")) ?? Json.Null {
+            if list.len() > 0 {
+                if let x = shadow_of(list[list.len() - 1].copy()) { o = o.j("shadow", x) }
+            }
         }
     }
     if let b = blend {
@@ -840,7 +845,8 @@ fn n_at(c: Json, k: str) -> f64 {
 // A shadow as an op has it, `{x, y, blur, color}`, from a command's or a class's.
 fn shadow_of(v: Json) -> Json? {
     let given = v.get(String("color")) ?? Json.Str(String("#000000"))
-    let c = canvas_paint(given) else return none
+    // A class's is resolved already: `@pink/0.6`.
+    let c = if (given.as_str() ?? String()).starts_with("@") { given } else { canvas_paint(given) ?? Json.Null }
     if c.as_str() == none { return none }
     return some(Obj.new().j("x", p(n_at(v.copy(), "x"))).j("y", p(n_at(v.copy(), "y"))).j("blur", p(n_at(v.copy(), "blur").max(0.0))).j("color", c).done())
 }
@@ -957,8 +963,10 @@ pub fn canvas(commands: Json) -> Drawn {
 }
 
 fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, number: mut usize, depth: usize) {
-    // How many groups each `save` has opened since, which its `restore` closes.
+    // How many groups each `save` has opened since, which its `restore` closes, and how
+    // many opened outside any, which close where the list ends.
     var saves = List<usize>()
+    var loose = 0usize
     var i = 0usize
     while let c = commands.at(i) {
         i += 1
@@ -1001,8 +1009,9 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
             continue
         } else if op == "image" {
             let file = (str_at(c.copy(), "file") ?? String()).trim_prefix("loom:file/")
+            // A picture has no effects of its own; a group around it can.
             let img = Obj.new().s("op", String("image")).s("file", file).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(n_at(c.copy(), "w"))).j("h", p(n_at(c.copy(), "h")))
-            ops.push(effects(c, img, n, mut problems).done())
+            ops.push(img.done())
             continue
         } else if op == "dots" or op == "rects" {
             let key = if op == "dots" { "xyr" } else { "xywh" }
@@ -1075,10 +1084,12 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
             if op == "alpha" { push = push.j("alpha", num(n_at(c.copy(), "value"))) }
             if op == "clip" { push = push.j("clip", Json.Array(path(str_at(c.copy(), "d") ?? String()) ?? List<Json>())) }
             ops.push(push.done())
-            // What a save opened, its restore closes; one outside any save stays.
+            // What a save opened, its restore closes.
             if saves.len() > 0 {
                 let last = saves.len() - 1
                 saves[last] += 1
+            } else {
+                loose += 1
             }
             continue
         } else {
@@ -1098,11 +1109,15 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
         if c.get(String("fill")) == none and c.get(String("stroke")) == none { out = out.s("fill", String("current")) }
         ops.push(effects(c, out, n, mut problems).done())
     }
-    // Groups a save opened and nothing restored close where the list ends.
+    // Groups a save opened and nothing restored close where the list ends, as do the
+    // rest, so a group's own transforms end with it.
     for open in saves {
         for _ in 0usize..open {
             ops.push(Obj.new().s("op", String("pop")).done())
         }
+    }
+    for _ in 0usize..loose {
+        ops.push(Obj.new().s("op", String("pop")).done())
     }
 }
 
@@ -1194,6 +1209,16 @@ fn draws_batches_pixels_and_effects() {
 "##))!)
     assert(bad.problems.len() == 4, "{bad.problems}")
     assert(bad.problems[0].contains("xyr") and bad.problems[1].contains("\"!\"") and bad.problems[2].contains("256") and bad.problems[3].contains("burn"), "{bad.problems}")
+    // A group's own transforms end with it, so what comes after is outside both.
+    let moved = canvas(parse_json(String(##"
+[{"op": "group", "blur": 2, "ops": [{"op": "translate", "x": 5, "y": 5}, {"op": "rect", "w": 1, "h": 1}]},
+ {"op": "rect", "w": 2, "h": 2}]
+"##))!)
+    var shape = List<String>()
+    for o in moved.ops.copy() {
+        shape.push(str_at(o, "op") ?? String())
+    }
+    assert(shape.join(" ") == "push push path pop pop path", "{shape.join(" ")}")
 }
 
 @test

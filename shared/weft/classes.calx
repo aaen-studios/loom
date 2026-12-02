@@ -679,7 +679,8 @@ pub fn utility(class: String, f: mut Flat) -> bool {
             return true
         }
         // A gradient as CSS writes it: `bg-[radial-gradient(circle_at_top,_var(--sky),_transparent)]`.
-        if u.starts_with("bg-[") and u.ends_with(")]") {
+        // `bg-[rgb(…)]` and `bg-[var(--mint)]` are colours, below.
+        if u.starts_with("bg-[") and u.ends_with(")]") and u.contains("gradient(") {
             let g = css_gradient(u[4..u.len() - 1]) else return false
             set(mut f, "bg", g)
             return true

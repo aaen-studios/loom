@@ -1095,11 +1095,12 @@ impl Draw {
                 }
             }
         }
-        let mut kids = self.children(&n.c, &l.inner, window, cx);
+        let kids = self.children(&n.c, &l.inner, window, cx);
+        let mut d = self.start(&l);
+        // First, so it's under them, and outside the rows and cells a grid lays out.
         if let Some(bg) = l.base.bg.clone().filter(Paint::rich) {
-            kids.insert(0, self.backdrop(n, bg, &l.base, l.outer.fg, cx));
+            d = d.child(self.backdrop(n, bg, &l.base, l.outer.fg, cx));
         }
-        let d = self.start(&l);
         let d = self.lay_out(d, kids, &l.base);
         self.done(d, n, l)
     }

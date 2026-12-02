@@ -657,7 +657,9 @@ pub fn picture(
                     Some(Ink::Color(c)) => color(c),
                     _ => color(&Color::Current),
                 };
-                c[3] *= galpha * alpha;
+                // Words go over the picture, so through every layer they're in.
+                let layers: f32 = targets.iter().map(|t| t.alpha).product();
+                c[3] *= galpha * alpha * layers;
                 let mut p = sk::Point::from_xy(*x, *y);
                 ts.map_point(&mut p);
                 words.push(Word {
@@ -739,7 +741,8 @@ pub fn picture(
         }
     }
     while stack.len() > 1 {
-        close(&mut stack, &mut targets, &m, color);
+        let gm = stack.last().map(|g| g.m).unwrap_or(m);
+        close(&mut stack, &mut targets, &gm, color);
     }
     let pixmap = targets.swap_remove(0).pix;
     Some(Picture { pixmap, words })

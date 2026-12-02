@@ -114,11 +114,13 @@ function view() {
     const draw = (into, from) => {
       let look = { ...(from || {}) };
       const kept = [];
-      const put = (o, opts) => {
+      // A command as it is, counted.
+      const step = (o) => {
         if (++count > MOST_COMMANDS) throw new Stop("its canvas drew more than " + MOST_COMMANDS + " commands");
-        into.push(Object.assign(o, look, opts && typeof opts === "object" ? opts : {}));
+        into.push(o);
         return g;
       };
+      const put = (o, opts) => step(Object.assign(o, look, opts && typeof opts === "object" ? opts : {}));
       const set = (k, v) => { if (v === null || v === undefined) delete look[k]; else look[k] = v; return g; };
       const bytes = (cells) => {
         let s = "";
@@ -140,26 +142,24 @@ function view() {
         dots: (xyr, fills, o) => put(Array.isArray(fills) ? { op: "dots", xyr: Array.from(xyr), fills } : { op: "dots", xyr: Array.from(xyr) }, Array.isArray(fills) ? o : fills),
         rects: (xywh, fills, o) => put(Array.isArray(fills) ? { op: "rects", xywh: Array.from(xywh), fills } : { op: "rects", xywh: Array.from(xywh) }, Array.isArray(fills) ? o : fills),
         pixels: (x, y, w, h, cols, rows, palette, cells, o) => {
+          // Its own colours: of the look, only its effects.
           const cmd = { op: "pixels", x, y, w, h, cols, rows };
+          for (const k of ["alpha", "blur", "shadow", "blend"]) if (k in look) cmd[k] = look[k];
           if (cells instanceof Uint8Array || cells instanceof Uint8ClampedArray) cmd.rgba = bytes(cells);
           else { cmd.palette = palette; cmd.cells = String(cells); }
-          if (++count > MOST_COMMANDS) throw new Stop("its canvas drew more than " + MOST_COMMANDS + " commands");
-          into.push(Object.assign(cmd, o && typeof o === "object" ? o : {}));
-          return g;
+          return step(Object.assign(cmd, o && typeof o === "object" ? o : {}));
         },
-        save: () => { kept.push({ ...look }); into.push({ op: "save" }); return g; },
-        restore: () => { if (kept.length) look = kept.pop(); into.push({ op: "restore" }); return g; },
-        translate: (x, y) => { into.push({ op: "translate", x, y }); return g; },
-        rotate: (deg) => { into.push({ op: "rotate", deg }); return g; },
-        scale: (x, y) => { into.push({ op: "scale", x, y: y === undefined ? x : y }); return g; },
-        clip: (d) => { into.push({ op: "clip", d: String(d) }); return g; },
+        save: () => { kept.push({ ...look }); return step({ op: "save" }); },
+        restore: () => { if (kept.length) look = kept.pop(); return step({ op: "restore" }); },
+        translate: (x, y) => step({ op: "translate", x, y }),
+        rotate: (deg) => step({ op: "rotate", deg }),
+        scale: (x, y) => step({ op: "scale", x, y: y === undefined ? x : y }),
+        clip: (d) => step({ op: "clip", d: String(d) }),
         group: (opts, inner) => {
           if (typeof opts === "function") { inner = opts; opts = {}; }
           const ops = [];
           draw(ops, look)(inner);
-          if (++count > MOST_COMMANDS) throw new Stop("its canvas drew more than " + MOST_COMMANDS + " commands");
-          into.push({ ...(opts || {}), op: "group", ops });
-          return g;
+          return step({ ...(opts || {}), op: "group", ops });
         },
       };
       return (f) => { if (typeof f === "function") f(g); };
