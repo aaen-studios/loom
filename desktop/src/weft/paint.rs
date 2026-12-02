@@ -81,23 +81,14 @@ fn kept_picture(
     k.as_ref().map(|p| (p.image.clone(), p.words.clone()))
 }
 
-/// A matrix in the box's own pixels as GPUI's, which works in the screen's.
-fn gpui_matrix(m: &[f32; 6], s: f32) -> TransformationMatrix {
-    TransformationMatrix {
-        rotation_scale: [[m[0], m[2]], [m[1], m[3]]],
-        translation: [m[4] * s, m[5] * s],
-    }
-}
-
 /// A drawing GPUI's paths can't draw (`Op::rich`), drawn on the CPU into a picture at
-/// the screen's scale and painted in `b`, its corners rounded by `radii`, turned by `tf`
-/// when it is; its words over it.
+/// the screen's scale and painted in `b`, its corners rounded by `radii`; its words
+/// over it. The node's transform turns it with the node (`Moved`).
 #[allow(clippy::too_many_arguments)]
 pub fn picture(
     ops: &Arc<Vec<Op>>,
     vb: [f32; 4],
     fill: bool,
-    tf: Option<[f32; 6]>,
     b: Bounds<Pixels>,
     radii: Corners<Pixels>,
     t: Theme,
@@ -147,16 +138,9 @@ pub fn picture(
     }) else {
         return;
     };
-    let shown = match tf {
-        Some(m) => window.paint_image_transformed(b, b, radii, image, 0, false, gpui_matrix(&m, s)),
-        None => window.paint_image(b, b, radii, image, 0, false),
-    };
-    let _ = shown;
+    let _ = window.paint_image(b, b, radii, image, 0, false);
     for wd in said {
-        let (mut x, mut y) = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
-        if let Some(m) = tf {
-            (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
-        }
+        let (x, y) = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
         let anchor = match wd.anchor.as_str() {
             "middle" => 0.5,
             "end" => 1.0,

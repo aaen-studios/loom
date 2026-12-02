@@ -1344,7 +1344,7 @@ impl Draw {
             |_, _, _| (),
             move |b, _, window, cx| match &kept {
                 Some(kept) => {
-                    paint::picture(&ops, vb, fill, None, b, radii, t, fg, &paths, kept, window, cx)
+                    paint::picture(&ops, vb, fill, b, radii, t, fg, &paths, kept, window, cx)
                 }
                 None => paint::drawing(&ops, vb, fill, None, b, t, fg, &paths, window, cx),
             },
