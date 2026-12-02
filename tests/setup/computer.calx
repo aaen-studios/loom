@@ -482,6 +482,12 @@ fn window_shows(rig: mut Rig, class: str, wants: List<String>, secs: i64) -> (bo
     var cases = List<String>()
     for w in wants { cases.push("*'{w}'*") }
     let pattern = if cases.len() > 0 { cases.join("|") } else { String("?*") }
+    return try window_titled(mut rig, class, pattern, secs)
+}
+
+// Waits up to `secs` for a window of `class` whose titles, a line each, match
+// `pattern`, a shell case pattern. Gives whether it came, and the titles.
+fn window_titled(rig: mut Rig, class: str, pattern: String, secs: i64) -> (bool, String) ! Error {
     let command = #"n=; for i in $(seq 1 #{secs}); do n=$(xdotool search --onlyvisible --class '#{class}' 2>/dev/null | while read -r w; do xdotool getwindowname "$w" 2>/dev/null; done); case "$n" in #{pattern}) echo "found: $n"; exit 0 ;; esac; sleep 1; done; echo "missing: $n""#
     let said = try rig.sh(command, secs + 30)
     return (said.contains("found: "), said)
@@ -490,14 +496,16 @@ fn window_shows(rig: mut Rig, class: str, wants: List<String>, secs: i64) -> (bo
 // Opens a new tab in Firefox, as an agent does: a click below the page's top, for
 // its window to have the keys, then ctrl+t. On its first start Mozilla's own
 // Firefox, as Ubuntu's is, puts its terms in front, which take no keys; an agent
-// clicks Continue, at the screen's middle, as here. Gives whether it opened, and
-// the window's titles.
+// clicks Continue, at the screen's middle, as here, only while no new tab opened,
+// since on a new tab's page the middle is a shortcut to a site. A new tab has no
+// title of its own, so its window is titled Firefox's name alone (older ones say
+// New Tab). Gives whether it opened, and the window's titles.
 fn new_tab(rig: mut Rig) -> (bool, String) ! Error {
     var said = String()
     for _ in 0..3 {
         _ = try rig.call("click", Obj.new().i("x", 640).i("y", 700).i("wait", 300).b("look", false).done(), CALL_MS)
         _ = try rig.call("key", Obj.new().s("key", String("ctrl+t")).i("wait", 800).b("look", false).done(), CALL_MS)
-        let (opened, titles) = try window_shows(mut rig, "firefox", [String("New Tab")], 8)
+        let (opened, titles) = try window_titled(mut rig, "firefox", String("'Mozilla Firefox'|*'New Tab'*"), 8)
         if opened { return (true, titles) }
         said = titles
         _ = try rig.call("click", Obj.new().i("x", 640).i("y", 376).i("wait", 1500).done(), CALL_MS)
