@@ -23,6 +23,8 @@ pub struct Sizes {
     pub pins: f32,
     /// The browser chip: with its word, and its globe alone.
     pub browser: (f32, f32),
+    /// The computer's button, its monitor alone, where the agent has one.
+    pub computer: f32,
     /// The brain chip: with its model and its effort, with its model alone, and its
     /// program's icon alone.
     pub brain: (f32, f32, f32),
@@ -144,6 +146,7 @@ impl Fit {
             } else {
                 s.browser.1
             },
+            s.computer,
             match self.brain {
                 Brain::Whole => s.brain.0,
                 Brain::Model => s.brain.1,
@@ -238,6 +241,7 @@ mod tests {
             members: 0.0,
             pins: 0.0,
             browser: (0.0, 0.0),
+            computer: 0.0,
             brain: (190.0, 110.0, 28.0),
             context: 26.0,
             permission: 90.0,
@@ -417,6 +421,7 @@ mod tests {
             members: 70.0,
             pins: 40.0,
             browser: (0.0, 0.0),
+            computer: 0.0,
             brain: (0.0, 0.0, 0.0),
             context: 26.0,
             permission: 0.0,
@@ -493,6 +498,28 @@ mod tests {
         assert_eq!((f.brain, f.browser_word), (Brain::Icon, false));
         assert_eq!((f.name, f.permission), (Some(64.0), Some(0.0)));
         assert!(!f.permission_shown());
+        assert_eq!(f.width(&s), s.room);
+    }
+
+    #[test]
+    fn the_computers_button_takes_a_chips_room_and_the_name_gives_it() {
+        // Whole, it's one more chip and the gap before it.
+        let s = Sizes {
+            computer: 30.0,
+            ..agent()
+        };
+        assert_eq!(
+            Fit::WHOLE.width(&s),
+            Fit::WHOLE.width(&agent()) + 30.0 + 16.0
+        );
+        // At the narrowest window with every other chip too, it stays: the name gives
+        // its room and the gap before it, 38, from the 64 it kept without it.
+        let s = Sizes {
+            computer: 30.0,
+            ..every_chip()
+        };
+        let f = fit(&s);
+        assert_eq!((f.name, f.permission_shown()), (Some(26.0), false));
         assert_eq!(f.width(&s), s.room);
     }
 

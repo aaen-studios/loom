@@ -9077,10 +9077,16 @@ ACTA_KEY=secret:ACTA_KEY",
             return bar;
         }
         let permission = model::mode_name(agent.mode());
-        // The agent's browser, while it's open: a globe that shows it beside the chat.
+        // The agent's browser and computer, each a button that opens it beside the chat,
+        // in an agent's own chat. The browser's says "Browser" while it's open or shown.
         let browsing = self.model.browser(&agent.id).open;
         let watching =
             self.browser_docked && self.model.watching.as_deref() == Some(agent.id.as_str());
+        let own_chat = self.model.room_open().is_none();
+        let has_computer = own_chat && agent.computer && self.model.computers.here;
+        let computer_awake = self.model.computer(&agent.id).running();
+        let computer_shown =
+            self.cv.docked && self.model.computers.watching.as_deref() == Some(agent.id.as_str());
         let tint = thread::color(&agent.color, p.dark);
         // The chat's pins, while it has some, or they're open in the popover under it:
         // how many the instance says, or of the messages here until it has.
@@ -9095,7 +9101,7 @@ ACTA_KEY=secret:ACTA_KEY",
             &agent,
             group.as_ref(),
             (pinned > 0 || pins_open).then_some(pinned),
-            browsing || watching,
+            (browsing || watching, has_computer),
             window,
         );
         let fit = model::header::fit(&sizes);
@@ -9127,15 +9133,68 @@ ACTA_KEY=secret:ACTA_KEY",
                 None,
             )
             .child(Icon::new(Ico::Globe).small())
-            .when(fit.browser_word, |d| d.child("Browser"))
-            .when(cut.browser, |d| d.tooltip(tip("Browser")))
+            .when(fit.browser_word && (browsing || watching), |d| {
+                d.child("Browser")
+            })
+            .when(cut.browser || !(browsing || watching), |d| {
+                d.tooltip(tip_text(format!("{}'s browser", agent.name)))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = this.model.selected.clone();
                 if this.model.watching == id && this.browser_docked {
                     this.browser_docked = false;
                     cx.notify();
                 } else {
+                    // Opened from here, it starts if it isn't open.
+                    this.model.watch_open = true;
                     this.watch(id, cx);
+                }
+            }));
+        // The computer's button: its monitor, with a dot while it's awake.
+        let monitor = div()
+            .id("computer-toggle")
+            .role(Role::Button)
+            .aria_label(format!("{}'s computer", agent.name))
+            .occlude()
+            .relative()
+            .flex()
+            .items_center()
+            .px(px(space::S))
+            .py(px(space::XS))
+            .rounded(px(radius::ROW))
+            .text_color(if computer_shown { tint } else { p.ink_2 })
+            .when(computer_shown, |d| d.bg(p.hover))
+            .cursor_pointer()
+            .soft_hover(
+                if computer_shown {
+                    p.hover
+                } else {
+                    transparent_black()
+                },
+                p.hover,
+                None,
+            )
+            .child(Icon::new(Ico::Monitor).small())
+            .when(computer_awake, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(3.0))
+                        .right(px(4.0))
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(p.ok),
+                )
+            })
+            .tooltip(tip_text(format!("{}'s computer", agent.name)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(id) = this.model.selected.clone() else {
+                    return;
+                };
+                if this.cv.docked && this.model.computers.watching.as_ref() == Some(&id) {
+                    this.close_computer(cx);
+                } else {
+                    this.open_computer(id, cx);
                 }
             }));
         let pop = self
@@ -9279,7 +9338,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 .items_center()
                 .gap(px(fit.gap))
                 .when(pinned > 0 || pins_open, |d| d.child(pins))
-                .when(browsing || watching, |d| d.child(globe))
+                .when(own_chat, |d| d.child(globe))
+                .when(has_computer, |d| d.child(monitor))
                 .children(self.brain_chip(&agent, fit.brain, cut.brain, cx))
                 .children(context)
                 // Its words cut to nothing, the chip goes rather than stay empty.
@@ -9330,7 +9390,8 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// How wide what the header holds is, in each of its forms, for `model::header::fit`:
     /// the agent's menu or the group chat's head, its pins (`pins`, how many, while
-    /// they show), the browser chip, the brain chip, the context ring and the permission
+    /// they show), the browser chip (`browser`, with its word while it's in use), the
+    /// computer's button (`computer`, while it has one), the brain chip, the context ring and the permission
     /// chip, as `header` lays them out. Words are measured in the app's font.
     fn header_sizes(
         &self,
@@ -9338,7 +9399,7 @@ ACTA_KEY=secret:ACTA_KEY",
         agent: &model::Agent,
         group: Option<&model::Room>,
         pins: Option<usize>,
-        browser: bool,
+        (browser, computer): (bool, bool),
         window: &Window,
     ) -> model::header::Sizes {
         let words = |text: &str| ui_text_width(text, size::CAPTION, FontWeight::NORMAL, window);
@@ -9372,13 +9433,15 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         let name = ui_text_width(&agent.name, size::BODY, FontWeight::MEDIUM, window);
         let head_chevron = space::S + CHEVRON;
+        // The browser's globe is always there in an agent's own chat, with its word
+        // while the browser is open or shown.
         let browser = if browser {
             (
                 chip + ICON_GLYPH + space::XS + words("Browser"),
                 chip + ICON_GLYPH,
             )
         } else {
-            (0.0, 0.0)
+            (chip + ICON_GLYPH, chip + ICON_GLYPH)
         };
         let (whole, model_only) = self.model.brain_words(agent);
         let brain = whole.map_or((0.0, 0.0, 0.0), |picked| {
@@ -9395,6 +9458,7 @@ ACTA_KEY=secret:ACTA_KEY",
             members: 0.0,
             pins,
             browser,
+            computer: if computer { chip + ICON_GLYPH } else { 0.0 },
             brain,
             context,
             permission: chip + permission_words + chevron,

@@ -6909,6 +6909,9 @@ pub struct Model {
     /// Whether it only follows the agent's browsing, in the small window, which
     /// leaves the browser to close when the agent's turn ends.
     pub watch_follows: bool,
+    /// The next watch is the person opening the browser from the chat's header, which
+    /// starts it if it isn't open (`open`); said once.
+    pub watch_open: bool,
     /// The size the window shows the page at, in the screen's pixels, as the
     /// instance was last told: its frames come no bigger.
     pub watch_size: Option<(u32, u32)>,
@@ -9041,6 +9044,7 @@ impl Model {
     /// past the agent's turn, as the person watching it does.
     pub fn watch(&mut self, agent: Option<String>, follow: bool) -> Option<Value> {
         if self.watching == agent && (agent.is_none() || self.watch_follows == follow) {
+            self.watch_open = false;
             return None;
         }
         // The same browser, from following to watching or back, keeps its frame.
@@ -9064,6 +9068,9 @@ impl Model {
     fn watch_frame(&mut self, agent: &str) -> Value {
         let id = self.id("browser.watch");
         let mut args = json!({"agent": agent, "on": true, "follow": self.watch_follows});
+        if std::mem::take(&mut self.watch_open) && !self.watch_follows {
+            args["open"] = json!(true);
+        }
         if let Some((w, h)) = self.watch_size {
             args["width"] = json!(w);
             args["height"] = json!(h);

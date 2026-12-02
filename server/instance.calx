@@ -6285,8 +6285,21 @@ impl Instance {
                     if let k = had { _ = i.followers.remove(k) }
                 }
                 // The size the app shows the page at: frames come no bigger.
-                if let session = mut i.sessions.find(s.id()) { session.shown = (int_at(args.copy(), "width") ?? 0, int_at(args, "height") ?? 0) }
+                if let session = mut i.sessions.find(s.id()) { session.shown = (int_at(args.copy(), "width") ?? 0, int_at(args.copy(), "height") ?? 0) }
                 i.watchers.insert(s.id(), key.copy())
+                // Opened by the person, from the chat's header: started if it isn't
+                // running, on the page it last had, and kept while they watch it.
+                if not follow and bool_at(args, "open") == some(true) {
+                    let a = i.agent_or_id(user.copy(), agent.copy())
+                    let g = Grant { user: user.copy(), agent: agent.copy(), conversation: String(), gate: String() }
+                    if let why = try i.start_browser(g, a.copy(), hosts_of(a) != none) {
+                        i.unwatch(s.id())
+                        return Answer.Refused(String("not_open"), why)
+                    }
+                    if let b = mut i.browsers.find(key.copy()) {
+                        if not b.open { b.to.send(browser.In.Wake) }
+                    }
+                }
                 i.watch_changed(key.copy())
             } else if i.watched_by(s.id()) == key {
                 i.unwatch(s.id())
