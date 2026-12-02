@@ -187,6 +187,8 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
     let chat = str_at(value_of(try app.cmd("q_5", "conversation.create", Obj.new().s("agent", agent).done())), "conversation") ?? String()
     let saved = reply_text(try say(mut app, chat.copy(), String("m_1"), "/mcp save_component {Obj.new().s("source", String(BUDGET)).done()}"))
     try check(not saved.contains("failed") and not saved.contains("refused"), "an agent saves a component")
+    let listed = "{at(value_of(try app.cmd("q_5b", "shop.components", Obj.new().done())), "components")}"
+    try check(listed.contains("\"name\":\"Budget\""), "shop.components lists it, for Publish… to pick")
     let fields = Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("budget-cards")).s("description", String("A budget card")).j("categories", Json.Array([Json.Str(String("finance"))])).done()
     let prepared = value_of(try app.cmd("q_6", "shop.prepare", fields.copy()))
     try check(str_at(prepared.copy(), "name") == some(String("ada/budget-cards")) and "{at(prepared.copy(), "problems")}" == "[]" and "{at(prepared, "examples")}".contains("\"view\":\{"), "shop.prepare shows the package as it will be, its example drawn")
@@ -223,8 +225,9 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
         if not live { unsafe { sleep(1000000000) } }
         n += 1
     }
-    let shown = at(card_of(try newest(mut app, chat.copy(), "q_13"), "shop_publish"), "package")
-    try check(at(value_of(edited), "ok") == Json.Bool(true) and live and str_at(shown, "version") == some(String("1.2.1")), "Edit… publishes the person's changes, and the card shows them")
+    try check(at(value_of(edited), "ok") == Json.Bool(true) and live, "Edit… publishes the person's changes")
+    let shown = card_of(try newest(mut app, chat.copy(), "q_13"), "shop_publish")
+    try check(str_at(at(shown.copy(), "package"), "version") == some(String("1.2.1")) and str_at(at(shown, "package"), "description") == some(String("A month's budget, at a glance")), "the card shows the package as edited")
 
     // --- loom shop publish ---
     let tok = str_at(value_of(try app.cmd("q_9", "scripts.on", Obj.new().done())), "token") ?? String()

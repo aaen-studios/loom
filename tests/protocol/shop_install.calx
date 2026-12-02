@@ -162,6 +162,7 @@ fn steps(i: Instance, shop_data: String) ! Error {
         }
     }
     try check(drawn, "each with its first example drawn as a view by the instance, and whether the person has it")
+    try check("{at(found, "categories")}".contains("\"finance\""), "and the shop's categories, for the app's pills")
     let page = value_of(try app.cmd("q_2", "shop.package", Obj.new().s("name", String("acme/poll")).done()))
     try check("{at(page.copy(), "can_do")}".contains("answer as you") and "{at(page, "examples")}".contains("\"view\":\{"), "shop.package gives what it can do and its examples drawn")
     let got = value_of(try app.cmd("q_3", "shop.install", Obj.new().s("name", String("acme/cards")).done()))

@@ -19010,6 +19010,15 @@ impl Instance {
             i.answer_cmd(w, Answer.Value(Obj.new().j("packages", Json.Array(out)).done()))
             return
         }
+        // The person's saved components, for Publish… to pick from.
+        if name == "shop.components" {
+            var out = List<Json>()
+            for (n, kept) in try i.store.weft_components(user) {
+                out.push(Obj.new().s("name", n).s("agent", str_at(kept.copy(), "agent") ?? String()).i("at", int_at(kept, "at") ?? 0).done())
+            }
+            i.answer_cmd(w, Answer.Value(Obj.new().j("components", Json.Array(out)).done()))
+            return
+        }
         if name == "shop.report" {
             let reason = (str_at(args.copy(), "reason") ?? String()).trim().copy()
             if reason.len() == 0 {
@@ -19143,7 +19152,9 @@ impl Instance {
                 found.push(shop.listed(p, installed.copy()))
             }
             let more = int_at(d.json(), "next")
-            var o = Obj.new().j("packages", Json.Array(found))
+            var cats = List<Json>()
+            for c in wpkg.CATEGORIES.split(" ") { cats.push(Json.Str(c.copy())) }
+            var o = Obj.new().j("packages", Json.Array(found)).j("categories", Json.Array(cats))
             if let n = more { o = o.i("next", n) }
             let text = if told.len() == 0 { String("The shop has no components that match.") } else { "{told.join("\n")}\n\nread_component gives one's docs, components and examples; install_component installs one for your person." }
             i.shop_reply(ask, Answer.Value(o.done()), text)
@@ -19485,9 +19496,10 @@ impl Instance {
             try i.shop_install(a, str_at(card.copy(), "name") ?? String(), str_at(card, "version") ?? String())
         } else {
             let author = try i.store.shop_author(user.copy()) ?? String()
+            // The card's package, or the person's edits, read as shop.prepare reads
+            // its fields: what's left out is as there.
             let pkg = if edited { at(a.args.copy(), "package") } else { at(card, "package") }
-            let fields = Obj.new().s("name", str_at(pkg.copy(), "name") ?? String()).s("version", str_at(pkg.copy(), "version") ?? String()).s("license", str_at(pkg.copy(), "license") ?? String()).s("description", str_at(pkg.copy(), "description") ?? String()).j("categories", at(pkg.copy(), "categories")).j("examples", at(pkg.copy(), "examples")).done()
-            let p = match shop.made(author, try i.store.weft_components(user.copy()), shop.words(at(pkg, "components")), shop.fields_of(fields.copy())) {
+            let p = match shop.made(author, try i.store.weft_components(user.copy()), shop.words(at(pkg.copy(), "components")), shop.fields_of(pkg)) {
                 ok(p) => p,
                 err(e) => {
                     // An edit that can't be published leaves the card asking.
