@@ -19,6 +19,9 @@ module server.defaults
 //   picks, and the model is `haiku` until the person picks another.
 // - `computer_system`: the system a computer of an agent with none of its own is
 //   made on (server/computer.calx, `systems`), "" for loom's, Debian.
+// - `new_topic`: what a message that starts something new in a long chat does
+//   (PLAN.md, "One endless chat"): `fresh`, it goes on in a fresh session; `ask`,
+//   the person is asked first; or `keep`, it stays in the session it's in.
 //
 // The instance does the rest, with the store. What's here only reads and
 // checks JSON.
@@ -29,11 +32,11 @@ import server.systems
 // How long the instructions every agent follows may be: they go into every session.
 pub const INSTRUCTIONS_MOST: usize = 8000
 
-const FIELDS: str = "brain backup config permission instructions busy router_brain router_model computer_system"
+const FIELDS: str = "brain backup config permission instructions busy router_brain router_model computer_system new_topic"
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -144,6 +147,12 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
         if id.len() > 0 and not systems.known_system(id.copy()) { fail "There's no system {id} for computers: {system_ids()}." }
         o.m.insert(String("computer_system"), Json.Str(id))
     }
+    if has(args.copy(), "new_topic") {
+        let v = at(args.copy(), "new_topic")
+        let topic = text_or(v, "fresh") ?? String()
+        if topic != "fresh" and topic != "ask" and topic != "keep" { fail "new_topic is fresh, ask or keep." }
+        o.m.insert(String("new_topic"), Json.Str(topic))
+    }
     if has(args.copy(), "config") {
         let changes = at(args.copy(), "config")
         var config = LinkedMap<String, Json>()
@@ -188,6 +197,12 @@ pub fn mode_of(agent: Json, defaults: Json) -> String {
     }
     let d = str_at(defaults, "permission") ?? String()
     return if d.len() > 0 { d } else { String("auto") }
+}
+
+// What a message that starts something new in a long chat does: fresh, ask or keep.
+pub fn topic_of(defaults: Json) -> String {
+    let t = str_at(defaults, "new_topic") ?? String()
+    return if t == "ask" or t == "keep" { t } else { String("fresh") }
 }
 
 // What a message to the agent does while it's answering: its own `busy`, or the default's.
@@ -246,6 +261,19 @@ fn blank_defaults_ask_when_risky_and_steer() {
     assert(str_at(f.copy(), "busy") == some(String("queue")))
     assert(str_at(f.copy(), "permission") == some(String("auto")))
     assert(str_at(f, "instructions") == some(String()))
+}
+
+@test
+fn a_new_topic_goes_to_a_fresh_session_unless_set() {
+    assert(topic_of(blank()) == "fresh")
+    let asking = apply(blank(), Obj.new().s("new_topic", String("ask")).done())!
+    assert(topic_of(asking.copy()) == "ask")
+    assert(topic_of(apply(asking, Obj.new().j("new_topic", Json.Null).done())!) == "fresh")
+    let wrong = match apply(blank(), Obj.new().s("new_topic", String("never")).done()) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(wrong == "new_topic is fresh, ask or keep.")
 }
 
 @test

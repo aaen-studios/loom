@@ -1,0 +1,101 @@
+module tests.protocol.compact
+
+// Compacting sooner (PLAN.md, "Compacting sooner", #429): Claude Code's program
+// starts with a window of 200,000 tokens, at which its sessions compact, and
+// compacts an idle one from 100,000, unless the agent has its own window
+// (`compact_at`, 0 for Claude Code's own) or the program's settings say one. A new
+// window holds from the agent's next message. Programs that aren't Claude Code
+// get neither. The fake agent, added as a program named claude, says its
+// environment with /env.
+//
+//     calx tests/protocol/compact.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+// The agent's next reply in `conversation`, as text.
+fn reply_in(app: mut Session, conversation: String) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+// Says `text` in `conversation`, and gives the reply.
+fn say(app: mut Session, conversation: String, cid: str, text: str) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", String(text)).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn chat_with(app: mut Session, id: str, agent: String) -> String ! Error {
+    let c = try app.cmd(id, "conversation.create", Obj.new().s("agent", agent).done())
+    return str_at(at(c, "value"), "conversation") ?? String()
+}
+
+fn run(i: Instance) ! Error {
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(i.data.copy(), [String("acp"), String("add"), String("claude"), calx(), agent]).output()
+    if not added.status.success() { fail "adding the program: {added.error_text()}" }
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Busy")).s("acp_agent", String("claude")).s("instructions", String("A test.")).done())
+    let busy = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let chat = try chat_with(mut app, "q_2", busy.copy())
+    let window = try say(mut app, chat.copy(), "m_1", "/env CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+    let idle = try say(mut app, chat.copy(), "m_2", "/env CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS")
+    try check(window == "CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000" and idle == "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000", "Claude Code compacts a session at 200,000 tokens, and an idle one from 100,000")
+
+    let wider = try app.cmd("q_3", "agent.update", Obj.new().s("agent", busy.copy()).i("compact_at", 400000).done())
+    try check(int_at(at(at(wider, "value"), "agent"), "compact_at") == some(400000), "an agent has a window of its own")
+    let now = try say(mut app, chat.copy(), "m_3", "/env CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+    try check(now == "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000", "which holds from its next message")
+    _ = try app.cmd("q_4", "agent.update", Obj.new().s("agent", busy.copy()).i("compact_at", 0).done())
+    let left_alone = try say(mut app, chat.copy(), "m_4", "/env CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+    try check(left_alone == "CLAUDE_CODE_AUTO_COMPACT_WINDOW=", "and 0 leaves it to Claude Code")
+    let back = try app.cmd("q_5", "agent.update", Obj.new().s("agent", busy.copy()).j("compact_at", Json.Null).done())
+    try check(int_at(at(at(back, "value"), "agent"), "compact_at") == none, "null goes back to 200,000")
+    let small = try app.cmd("q_6", "agent.update", Obj.new().s("agent", busy.copy()).i("compact_at", 50000).done())
+    let huge = try app.cmd("q_7", "agent.create", Obj.new().s("name", String("Huge")).s("acp_agent", String("claude")).s("instructions", String("A test.")).i("compact_at", 5000000).done())
+    try check(str_at(at(small, "error"), "code") == some(String("bad_request")) and str_at(at(huge, "error"), "code") == some(String("bad_request")), "a window under 100,000 or over 1,000,000 tokens is refused")
+
+    // The program's own settings win.
+    _ = try app.cmd("q_8", "acp.settings", Obj.new().s("name", String("claude")).j("env", Obj.new().s("CLAUDE_CODE_AUTO_COMPACT_WINDOW", String("600000")).done()).done())
+    let made_later = try app.cmd("q_9", "agent.create", Obj.new().s("name", String("Later")).s("acp_agent", String("claude")).s("instructions", String("A test.")).done())
+    let later = try chat_with(mut app, "q_10", str_at(at(at(made_later, "value"), "agent"), "id") ?? String())
+    let theirs = try say(mut app, later, "m_5", "/env CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+    try check(theirs == "CLAUDE_CODE_AUTO_COMPACT_WINDOW=600000", "the program's settings say their own window")
+
+    // Another program gets neither.
+    let made_other = try app.cmd("q_11", "agent.create", Obj.new().s("name", String("Other")).s("acp_agent", String("fake")).s("instructions", String("A test.")).done())
+    let other = try chat_with(mut app, "q_12", str_at(at(at(made_other, "value"), "agent"), "id") ?? String())
+    let none_set = try say(mut app, other, "m_6", "/env CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS")
+    try check(none_set == "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=", "a program that isn't Claude Code gets neither")
+    app.close()
+}
+
+fn main() ! Error {
+    // Started without the variables for compacting, which a shell it runs from may
+    // have and its programs would have as they are.
+    let data = try fs.temp_dir()
+    let fake = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), fake]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    var cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")])
+    let names: List<str> = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS"]
+    for n in names { cmd = cmd.env_remove(String(n)) }
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\ncompact: all good")
+}

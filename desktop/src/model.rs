@@ -355,6 +355,9 @@ pub struct Defaults {
     pub router_model: String,
     /// The system new agents' computers are made on, "" for loom's (Debian).
     pub computer_system: String,
+    /// What a message that starts something new in a long chat does: "fresh", "ask"
+    /// or "keep" (PLAN.md, "One endless chat").
+    pub new_topic: String,
     pub revision: i64,
 }
 
@@ -388,6 +391,7 @@ impl Defaults {
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
             computer_system: s(d, "computer_system"),
+            new_topic: or(s(d, "new_topic"), "fresh"),
             revision: d.get("revision").and_then(Value::as_i64).unwrap_or(0),
         }
     }
@@ -2384,10 +2388,18 @@ impl Block {
 /// In a group chat either is a member's session, `member`, named by the line.
 fn mark_text(b: &Value, member: Option<&str>) -> String {
     match s(b, "mark").as_str() {
-        "fresh" => match member {
-            Some(name) => format!("{name}'s fresh session starts here"),
-            None => "A fresh session starts here".into(),
-        },
+        "fresh" => {
+            let line = match member {
+                Some(name) => format!("{name}'s fresh session starts here"),
+                None => "A fresh session starts here".into(),
+            };
+            // One a new topic started (PLAN.md, "One endless chat").
+            if s(b, "why") == "topic" {
+                format!("{line}, for a new topic")
+            } else {
+                line
+            }
+        }
         "compacted" => {
             let what = match member {
                 Some(name) => format!("{name}'s context compacted"),
@@ -2441,6 +2453,53 @@ pub struct ContextFill {
     /// there in the last 24 hours. 0 for not known.
     pub turn: i64,
     pub day: i64,
+    /// What fills it, as loom counted each turn (PLAN.md, "One endless chat"): None
+    /// before a turn of its session was counted.
+    pub parts: Option<Parts>,
+}
+
+/// What fills a session, in tokens: its tools' output, and its biggest turns, biggest
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub tools: i64,
+    pub turns: Vec<TurnFill>,
+}
+
+/// A turn in a session: the person's message it answered, by its id and first words,
+/// what its tools gave back and the rest it put in, in tokens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnFill {
+    pub message: String,
+    pub text: String,
+    pub tools: i64,
+    pub words: i64,
+}
+
+impl Parts {
+    fn of(x: &Value) -> Option<Parts> {
+        let turns: Vec<TurnFill> = x
+            .get("turns")?
+            .as_array()?
+            .iter()
+            .map(|t| TurnFill {
+                message: s(t, "message"),
+                text: s(t, "text"),
+                tools: t.get("tools").and_then(Value::as_i64).unwrap_or(0),
+                words: t.get("words").and_then(Value::as_i64).unwrap_or(0),
+            })
+            .collect();
+        Some(Parts {
+            tools: x.get("tools").and_then(Value::as_i64).unwrap_or(0),
+            turns,
+        })
+    }
+}
+
+impl TurnFill {
+    pub fn total(&self) -> i64 {
+        self.tools + self.words
+    }
 }
 
 impl ContextFill {
@@ -2464,8 +2523,50 @@ impl ContextFill {
                 .and_then(Value::as_str)
                 .filter(|a| !a.is_empty())
                 .map(String::from),
+            parts: x.get("fill").and_then(Parts::of),
         };
         (fill.size > 0).then_some(fill)
+    }
+
+    /// The card's split of what fills the session: its tools' output, and the rest, in
+    /// tokens. None before loom counted a turn of it.
+    pub fn split(&self) -> Option<(i64, i64)> {
+        let parts = self.parts.as_ref()?;
+        let tools = parts.tools.clamp(0, self.used.max(0));
+        Some((tools, self.used.max(0) - tools))
+    }
+
+    /// How much of the bar each of the split's parts fills, from 0 to 1.
+    pub fn split_fractions(&self) -> Option<(f32, f32)> {
+        let (tools, rest) = self.split()?;
+        if self.size <= 0 {
+            return None;
+        }
+        let of = |n: i64| (n as f32 / self.size as f32).clamp(0.0, 1.0);
+        Some((of(tools), of(rest).min(1.0 - of(tools))))
+    }
+
+    /// The card's turns, biggest first, each with how much of its row's bar its tools'
+    /// output and the rest fill, the biggest filling the row.
+    pub fn turn_rows(&self) -> Vec<(TurnFill, f32, f32)> {
+        let Some(parts) = &self.parts else {
+            return Vec::new();
+        };
+        let most = parts.turns.iter().map(TurnFill::total).max().unwrap_or(0);
+        if most <= 0 {
+            return Vec::new();
+        }
+        parts
+            .turns
+            .iter()
+            .map(|t| {
+                (
+                    t.clone(),
+                    t.tools.max(0) as f32 / most as f32,
+                    t.words.max(0) as f32 / most as f32,
+                )
+            })
+            .collect()
     }
 
     pub fn percent(&self) -> i64 {
@@ -6681,6 +6782,10 @@ pub struct Approval {
     /// A secret's first use in a place, which the chat asks with the call it would
     /// make (`model/vault.rs`).
     pub secret: Option<vault::FirstUse>,
+    /// What its buttons say in place of Allow and Deny, where the instance names
+    /// them, as a new topic's Fresh session and Keep here.
+    pub yes: Option<String>,
+    pub no: Option<String>,
 }
 
 /// What an approval's card shows of the call: what kind of call it is, its arguments as
@@ -7796,6 +7901,16 @@ impl Model {
     /// group chat, the session of the member that answered last.
     pub fn context(&self) -> Option<ContextFill> {
         self.contexts.get(&self.conversation()?).cloned()
+    }
+
+    /// The card's row for what fills the session but its tools' output: the program's own
+    /// prompt and tools, the chat's words and loom's instructions, as "Claude Agent,
+    /// words and instructions".
+    pub fn context_rest_label(&self) -> String {
+        match self.chat_program() {
+            Some(program) => format!("{}, words and instructions", self.program_title(&program)),
+            None => "Words and instructions".into(),
+        }
     }
 
     /// The context card's title: "Context", or in a group chat, whose it is.
@@ -10826,6 +10941,8 @@ impl Model {
                         risky: a.get("risky") == Some(&Value::Bool(true)),
                         answered: None,
                         secret: vault::FirstUse::of(a),
+                        yes: a.get("yes").and_then(Value::as_str).map(String::from),
+                        no: a.get("no").and_then(Value::as_str).map(String::from),
                     })
                     .collect();
                 // An answer given here is for a question that's still open.
@@ -15105,6 +15222,25 @@ mod tests {
     }
 
     #[test]
+    fn a_new_topic_asks_with_its_own_buttons_as_the_default_says() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.data", "what": "approvals", "items": [
+            {"call": "tc_1", "run": "run_1", "tool": "other", "title": "Start this in a fresh session",
+             "detail": {"reason": "This session holds 142k tokens. A fresh one starts from the chat's summary."},
+             "yes": "Fresh session", "no": "Keep here"},
+            {"call": "tc_2", "run": "run_1", "tool": "execute", "title": "Run ls", "detail": {"command": "ls"}}]}));
+        assert_eq!(m.approvals[0].yes.as_deref(), Some("Fresh session"));
+        assert_eq!(m.approvals[0].no.as_deref(), Some("Keep here"));
+        assert_eq!(
+            (m.approvals[1].yes.clone(), m.approvals[1].no.clone()),
+            (None, None),
+            "Allow and Deny"
+        );
+        assert_eq!(Defaults::of(&json!({})).new_topic, "fresh");
+        assert_eq!(Defaults::of(&json!({"new_topic": "ask"})).new_topic, "ask");
+    }
+
+    #[test]
     fn a_question_shows_what_the_core_put_in_words() {
         let mut m = Model::new();
         m.take(&json!({"t": "core.data", "what": "approvals", "items": [
@@ -16599,6 +16735,7 @@ mod tests {
             agent: None,
             turn: 0,
             day: 0,
+            parts: None,
         };
         assert_eq!(at(750_000).percent(), 75);
         assert_eq!(at(-5).fraction(), 0.0);
@@ -16607,6 +16744,33 @@ mod tests {
         assert_eq!(tokens_short(15_600), "16k");
         assert_eq!(tokens_short(1_000_000), "1M");
         assert_eq!(tokens_short(1_480_000), "1.5M");
+    }
+
+    #[test]
+    fn the_context_card_splits_what_fills_it_by_turn() {
+        let mut m = Model::new();
+        m.take(&conversations(json!([
+            {"id": "c_1", "agent": "a_1", "at": 1, "context": {"used": 142_000, "size": 200_000, "fill": {"tools": 82_000, "turns": [
+                {"message": "m_1", "text": "Set up the inbox bot", "tools": 37_000, "words": 11_000},
+                {"message": "m_2", "text": "Connect Vercel and PostHog", "tools": 24_000, "words": 9_000},
+            ]}}},
+            {"id": "c_2", "agent": "a_2", "at": 1, "context": {"used": 5_000, "size": 200_000}},
+        ])));
+        m.select(Some("a_1".into()));
+        let fill = m.context().expect("its program said");
+        assert_eq!(fill.split(), Some((82_000, 60_000)));
+        let (tools, rest) = fill.split_fractions().unwrap();
+        assert!((tools - 0.41).abs() < 0.001 && (rest - 0.30).abs() < 0.001);
+        let rows = fill.turn_rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0.message, "m_1");
+        assert_eq!((rows[0].1, rows[0].2), (37.0 / 48.0, 11.0 / 48.0));
+        assert_eq!(rows[1].0.total(), 33_000);
+        // A chat with no turn counted yet has no split.
+        m.select(Some("a_2".into()));
+        let plain = m.context().expect("its program said");
+        assert_eq!(plain.split(), None);
+        assert!(plain.turn_rows().is_empty());
     }
 
     #[test]
@@ -16663,6 +16827,10 @@ mod tests {
         assert_eq!(
             line(json!({"kind": "mark", "mark": "fresh"})),
             "A fresh session starts here"
+        );
+        assert_eq!(
+            line(json!({"kind": "mark", "mark": "fresh", "why": "topic"})),
+            "A fresh session starts here, for a new topic"
         );
         // It's no one's reply: the agent's name goes over the reply after it.
         let mark = Message {

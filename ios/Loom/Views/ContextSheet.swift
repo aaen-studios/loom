@@ -33,17 +33,31 @@ struct ContextRing: View {
     }
 }
 
-/// The ring's card, as a sheet: how many tokens the session holds of its window, as a bar,
-/// what the chat costs (its last turn's tokens and the last 24 hours'), when it was last
-/// compacted, with Compact now (where its program compacts when asked) and Start a fresh
-/// session.
+/// The ring's card, as a sheet: how many tokens the session holds of its window, as a bar
+/// split into its tools' output and the rest once loom counted a turn, the person's
+/// messages that filled it most, each going to its message, what the chat costs (its last
+/// turn's tokens and the last 24 hours'), when it was last compacted, with Compact now
+/// (where its program compacts when asked) and Start a fresh session.
 struct ContextSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
 
-    /// The sheet's height: the card's, with a row more for each of what the chat costs.
+    /// The sheet's height: the card's, with a row more for each of what fills it, each of
+    /// its messages and each of what the chat costs.
     static func height(_ fill: ContextFill?) -> CGFloat {
-        220 + CGFloat((fill?.costs.count ?? 0) * 30)
+        let split: CGFloat = fill?.split == nil ? 0 : 2 * 30
+        let turns = fill?.turnRows.count ?? 0
+        let messages: CGFloat = turns == 0 ? 0 : 36 + CGFloat(turns) * 44
+        return 220 + split + messages + CGFloat((fill?.costs.count ?? 0) * 30)
+    }
+
+    /// The split's two inks: its tools' output darker than the rest, both in the ring's
+    /// warning colour once it's past 70%.
+    static func inks(_ fill: ContextFill) -> (tools: Color, rest: Color) {
+        switch fill.level {
+        case .quiet: (P.ink, P.ink3)
+        case .warn, .bad: (ContextRing.ink(fill), ContextRing.ink(fill).opacity(0.45))
+        }
     }
 
     var body: some View {
@@ -60,13 +74,46 @@ struct ContextSheet: View {
                         .font(Fonts.mono(Tokens.PhoneSize.small, relativeTo: .subheadline))
                         .foregroundStyle(P.ink2)
                 }
+                let inks = ContextSheet.inks(fill)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(P.lineStrong)
-                        Capsule().fill(ContextRing.ink(fill)).frame(width: g.size.width * fill.fraction)
+                        if let f = fill.splitFractions {
+                            // Split: its tools' output, darker, then the rest.
+                            HStack(spacing: 0) {
+                                Rectangle().fill(inks.tools).frame(width: g.size.width * f.tools)
+                                Rectangle().fill(inks.rest).frame(width: g.size.width * f.rest)
+                            }
+                            .clipShape(Capsule())
+                        } else {
+                            Capsule().fill(ContextRing.ink(fill)).frame(width: g.size.width * fill.fraction)
+                        }
                     }
                 }
                 .frame(height: 6)
+                // What fills it (PLAN.md, "One endless chat"): its tools' output and the
+                // rest, then the person's messages that filled it most.
+                if let s = fill.split {
+                    keyRow(inks.tools, "Tool output", s.tools)
+                    keyRow(inks.rest, model.contextRestLabel(fill), s.rest)
+                }
+                let turns = fill.turnRows
+                if !turns.isEmpty {
+                    Text("Your messages")
+                        .font(Fonts.caption)
+                        .foregroundStyle(P.ink3)
+                    ForEach(turns) { row in
+                        Button {
+                            dismiss()
+                            model.jumpTo = row.turn.message
+                        } label: {
+                            turnRow(row, inks)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(row.turn.text), \(ContextFill.short(row.turn.total))")
+                    }
+                    Rectangle().fill(P.line).frame(height: 1).padding(.horizontal, -Tokens.PhoneSpace.gutter)
+                }
                 ForEach(fill.costs, id: \.0) { name, tokens in
                     HStack(alignment: .firstTextBaseline) {
                         Text(name)
@@ -116,5 +163,49 @@ struct ContextSheet: View {
         .onChange(of: model.context == nil) { _, gone in
             if gone { dismiss() }
         }
+    }
+
+    /// A row of the bar's key: its ink, its name and its tokens.
+    private func keyRow(_ key: Color, _ name: String, _ tokens: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            RoundedRectangle(cornerRadius: 2).fill(key).frame(width: 8, height: 8)
+            Text(name)
+                .font(Fonts.ui(Tokens.PhoneSize.small))
+                .foregroundStyle(P.ink2)
+                .lineLimit(1)
+            Spacer(minLength: Tokens.Space.s)
+            Text(ContextFill.short(tokens))
+                .font(Fonts.mono(Tokens.PhoneSize.small, relativeTo: .subheadline))
+                .foregroundStyle(P.ink)
+        }
+    }
+
+    /// A message's row: its first words and its turn's tokens, over a bar whose darker
+    /// part is its tools' output.
+    private func turnRow(_ row: ContextFill.TurnRow, _ inks: (tools: Color, rest: Color)) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                Text(row.turn.text)
+                    .font(Fonts.ui(Tokens.PhoneSize.small))
+                    .foregroundStyle(P.ink2)
+                    .lineLimit(1)
+                Spacer(minLength: Tokens.Space.s)
+                Text(ContextFill.short(row.turn.total))
+                    .font(Fonts.mono(Tokens.PhoneSize.small, relativeTo: .subheadline))
+                    .foregroundStyle(P.ink)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(P.lineStrong)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(inks.tools).frame(width: g.size.width * row.tools)
+                        Rectangle().fill(inks.rest).frame(width: g.size.width * row.words)
+                    }
+                    .clipShape(Capsule())
+                }
+            }
+            .frame(height: 4)
+        }
+        .contentShape(Rectangle())
     }
 }

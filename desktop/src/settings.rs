@@ -233,6 +233,26 @@ impl Loom {
         self.segments(items).into_any_element()
     }
 
+    /// What a message that starts something new in a long chat does (PLAN.md, "One
+    /// endless chat"): the person's default on the instance, for every device.
+    fn new_topic_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.model.defaults.new_topic.clone();
+        let mut items = Vec::new();
+        for (value, label) in [("ask", "Ask"), ("fresh", "Fresh session"), ("keep", "Keep")] {
+            items.push(
+                self.segment(format!("new-topic-{value}"), label, now == value)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let f = this
+                            .model
+                            .put_defaults(serde_json::json!({"new_topic": value}));
+                        this.send(f);
+                        cx.notify();
+                    })),
+            );
+        }
+        self.segments(items).into_any_element()
+    }
+
     /// A row with a switch for one of the prefs.
     pub(super) fn pref_switch(
         &self,
@@ -391,6 +411,13 @@ impl Loom {
                 |p, v| p.show_context = v,
                 cx,
             ),
+            self.row(
+                None,
+                "New topic in a long chat",
+                None,
+                Some(self.new_topic_choice(cx)),
+            )
+            .into_any_element(),
         ];
         let composer = vec![self.pref_switch(
             "pref-ctrl-enter",

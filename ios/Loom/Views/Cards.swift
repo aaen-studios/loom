@@ -1660,7 +1660,7 @@ struct ApprovalCard: View {
                         if approval.risky {
                             HoldButton { answer(true) }
                         } else {
-                            Button("Allow") { answer(true) }
+                            Button(approval.yes ?? "Allow") { answer(true) }
                                 .buttonStyle(CardButtonStyle(primary: true, half: approval.canAlways ? .leading : .whole))
                         }
                         if approval.canAlways && !approval.risky {
@@ -1675,7 +1675,7 @@ struct ApprovalCard: View {
                             .accessibilityLabel("More ways to allow")
                         }
                     }
-                    Button("Deny") { answer(false) }
+                    Button(approval.no ?? "Deny") { answer(false) }
                         .buttonStyle(CardButtonStyle())
                     Spacer(minLength: 0)
                     if !shown.raw.isEmpty {

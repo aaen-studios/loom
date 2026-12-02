@@ -148,8 +148,29 @@ struct ContextFill: Equatable, Sendable {
     /// the last 24 hours. 0 for not known.
     var turn = 0
     var day = 0
+    /// What fills it, as loom counted each turn (PLAN.md, "One endless chat"): nil before
+    /// a turn of its session was counted.
+    var parts: Parts?
 
-    init(used: Int, size: Int, compacted: Int? = nil, compacts: Bool = false, agent: String? = nil, turn: Int = 0, day: Int = 0) {
+    /// What fills a session, in tokens: its tools' output, and its biggest turns, biggest
+    /// first.
+    struct Parts: Equatable, Sendable {
+        var tools: Int
+        var turns: [TurnFill]
+    }
+
+    /// A turn: the person's message it answered, by its id and first words, what its tools
+    /// gave back and the rest it put in, in tokens.
+    struct TurnFill: Equatable, Sendable, Identifiable {
+        var message: String
+        var text: String
+        var tools: Int
+        var words: Int
+        var id: String { message }
+        var total: Int { tools + words }
+    }
+
+    init(used: Int, size: Int, compacted: Int? = nil, compacts: Bool = false, agent: String? = nil, turn: Int = 0, day: Int = 0, parts: Parts? = nil) {
         self.used = used
         self.size = size
         self.compacted = compacted
@@ -157,11 +178,45 @@ struct ContextFill: Equatable, Sendable {
         self.agent = agent
         self.turn = turn
         self.day = day
+        self.parts = parts
     }
 
     init?(_ x: JSON) {
         guard let size = x["size"].int, size > 0 else { return nil }
-        self.init(used: x["used"].int ?? 0, size: size, compacted: x["compacted"].int, compacts: x["compacts"].bool ?? false, agent: x["agent"].string.flatMap { $0.isEmpty ? nil : $0 }, turn: x["tokens"]["turn"].int ?? 0, day: x["tokens"]["day"].int ?? 0)
+        let f = x["fill"]
+        let parts = f.isNull ? nil : Parts(tools: f["tools"].int ?? 0, turns: f["turns"].array.map { t in
+            TurnFill(message: t["message"].text, text: t["text"].text, tools: t["tools"].int ?? 0, words: t["words"].int ?? 0)
+        })
+        self.init(used: x["used"].int ?? 0, size: size, compacted: x["compacted"].int, compacts: x["compacts"].bool ?? false, agent: x["agent"].string.flatMap { $0.isEmpty ? nil : $0 }, turn: x["tokens"]["turn"].int ?? 0, day: x["tokens"]["day"].int ?? 0, parts: parts)
+    }
+
+    /// The card's split of what fills the session: its tools' output, and the rest, in
+    /// tokens. nil before loom counted a turn of it.
+    var split: (tools: Int, rest: Int)? {
+        guard let parts else { return nil }
+        let tools = min(max(parts.tools, 0), max(used, 0))
+        return (tools, max(used, 0) - tools)
+    }
+
+    /// How much of the bar each of the split's parts fills, from 0 to 1.
+    var splitFractions: (tools: Double, rest: Double)? {
+        guard let s = split, size > 0 else { return nil }
+        let t = min(Double(s.tools) / Double(size), 1)
+        return (t, min(Double(s.rest) / Double(size), 1 - t))
+    }
+
+    /// A row of the card's turns: how much of its bar its tools' output and the rest fill.
+    struct TurnRow: Equatable, Identifiable {
+        var turn: TurnFill
+        var tools: Double
+        var words: Double
+        var id: String { turn.message }
+    }
+
+    /// The card's turns, biggest first, the biggest filling its row.
+    var turnRows: [TurnRow] {
+        guard let parts, let most = parts.turns.map(\.total).max(), most > 0 else { return [] }
+        return parts.turns.map { TurnRow(turn: $0, tools: Double(max($0.tools, 0)) / Double(most), words: Double(max($0.words, 0)) / Double(most)) }
     }
 
     var percent: Int { size > 0 ? min(max(used, 0) * 100 / size, 100) : 0 }
@@ -1795,6 +1850,9 @@ struct Approval: Identifiable, Equatable, Sendable {
     var canAlways: Bool
     /// Loom counts it risky: Allow is held, not tapped (`holdTime`).
     var risky = false
+    /// Its buttons' words where they aren't Allow and Deny, as `approval.needed` says them.
+    var yes: String?
+    var no: String?
     /// How the person answered it here, while the instance hasn't said yet.
     var answered: Answer?
     /// For a secret's first use in a place, what it asks (Vault.swift).
@@ -2073,6 +2131,9 @@ final class Model {
     /// The person's default picks for each program's options (`defaults.get`'s `config`),
     /// for a routine's model and effort.
     var defaultPicks: JSON = .null
+    /// What a new topic in a long chat does (PLAN.md, "One endless chat"): `ask`, `fresh`
+    /// or `keep`, as the person's defaults say.
+    var newTopic = "fresh"
     /// The open routine's runs, newest first, and which routine they're for; and when the
     /// schedule on its page would run next (`routine.next`), for which schedule, and the
     /// command that asked.
@@ -2827,7 +2888,7 @@ final class Model {
             // The person's voice settings, changed here or on another device.
             if kind == "voice.updated" { voice.take(f["voice"]) }
         case "defaults":
-            if !f["defaults"].isNull { defaultPicks = f["defaults"]["config"] }
+            if !f["defaults"].isNull { takeDefaults(f["defaults"]) }
         default:
             break
         }
@@ -3052,7 +3113,7 @@ final class Model {
             }
         case .approvals:
             approvals = items.map { a in
-                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, secret: FirstUse(a))
+                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a))
             }
             // An answer given here is for a question that's still open.
             let open = Set(approvals.map(\.call))
@@ -4023,6 +4084,15 @@ final class Model {
     func contextTitle(_ fill: ContextFill) -> String {
         guard room != nil, let name = fill.agent.flatMap({ agent($0) })?.name else { return "Context" }
         return "\(name)'s context"
+    }
+
+    /// The card's name for what fills the session besides its tools' output: "Claude,
+    /// words and instructions", by the program of the agent whose session it is.
+    func contextRestLabel(_ fill: ContextFill) -> String {
+        guard let program = (fill.agent ?? selected).flatMap({ agent($0) })?.program, !program.isEmpty else {
+            return "Words and instructions"
+        }
+        return "\(programTitle(program)), words and instructions"
     }
 
     /// Compacts the open chat's session now, in a turn the person doesn't see: the chat

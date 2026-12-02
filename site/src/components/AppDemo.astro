@@ -326,7 +326,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						>
 						<div class="context-card" data-context-card role="dialog" aria-label="Context" hidden>
 							<div class="cc-head"><span class="cc-title">Context</span><span class="cc-amount" data-context-amount>82k of 200k</span></div>
-							<div class="cc-bar"><span data-context-bar style="--fill: 41%"></span></div>
+							<!-- What fills it, as loom counts each turn (app.rs, context_card_view): the bar
+							     split into its tools' output, darker, and the rest, a row for each, then the
+							     person's messages that filled it most, each with a bar whose darker part is
+							     its tools' output, going to its message. -->
+							<div class="cc-bar"><span class="t" data-context-bar-tools style="--fill: 24%"></span><span class="r" data-context-bar style="--fill: 17%"></span></div>
+							<div class="cc-row" data-context-split><span class="cc-key"><i class="t"></i>Tool output</span><span class="cc-tokens" data-context-tools>47k</span></div>
+							<div class="cc-row" data-context-split><span class="cc-key"><i class="r"></i>Claude Agent, words and instructions</span><span class="cc-tokens" data-context-rest>35k</span></div>
+							<div class="cc-turns" data-context-turns>
+								<div class="cc-sub">Your messages</div>
+							</div>
 							<div class="cc-row"><span>Last turn</span><span class="cc-tokens" data-context-turn>410k</span></div>
 							<div class="cc-row"><span>Last 24 hours</span><span class="cc-tokens" data-context-day>6.2M</span></div>
 							<div class="cc-line" data-context-line>Compacted 2 h ago</div>
@@ -4153,13 +4162,27 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.context-at.warn .fill {
 		stroke: var(--warn);
 	}
-	.context-at.warn .cc-bar span {
-		background: var(--warn);
-	}
 	.context-at.bad .fill {
 		stroke: var(--bad);
 	}
-	.context-at.bad .cc-bar span {
+	/* The split's two inks: its tools' output darker than the rest, both in the ring's warning
+	   colour once it's past 70%; whole, before loom counted a turn, the bar is the ring's ink. */
+	.context-card {
+		--tools-ink: var(--ink);
+		--rest-ink: var(--ink-3);
+	}
+	.context-at.warn .context-card {
+		--tools-ink: var(--warn);
+		--rest-ink: color-mix(in srgb, var(--warn) 45%, transparent);
+	}
+	.context-at.bad .context-card {
+		--tools-ink: var(--bad);
+		--rest-ink: color-mix(in srgb, var(--bad) 45%, transparent);
+	}
+	.context-at.warn .cc-bar.whole .r {
+		background: var(--warn);
+	}
+	.context-at.bad .cc-bar.whole .r {
 		background: var(--bad);
 	}
 	/* Its card, hung under it, centred on it and kept 8px inside the window (demo.ts,
@@ -4211,19 +4234,84 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		font-size: var(--size-caption);
 		color: var(--ink-2);
 	}
-	.cc-bar {
+	.cc-bar,
+	.cc-mini {
+		display: flex;
 		height: 6px;
 		border-radius: 999px;
 		background: var(--line-strong);
 		overflow: hidden;
 	}
-	.cc-bar span {
+	.cc-bar span,
+	.cc-mini span {
 		display: block;
 		height: 100%;
 		width: var(--fill);
+		transition: width 0.6s ease;
+	}
+	.cc-bar .t,
+	.cc-mini .t {
+		background: var(--tools-ink);
+	}
+	.cc-bar .r,
+	.cc-mini .r {
+		background: var(--rest-ink);
+	}
+	.cc-bar.whole .r {
 		border-radius: 999px;
 		background: var(--ink-3);
-		transition: width 0.6s ease;
+	}
+	.cc-mini {
+		height: 4px;
+	}
+	.cc-key {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.cc-key i {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 2px;
+		background: var(--tools-ink);
+	}
+	.cc-key i.r {
+		background: var(--rest-ink);
+	}
+	.cc-row[hidden],
+	.cc-turns[hidden] {
+		display: none;
+	}
+	/* The person's messages that filled it most, then a hairline across the card. */
+	.cc-turns {
+		display: grid;
+		gap: 10px;
+		margin: 2px -12px 0;
+		padding: 0 12px 10px;
+		border-bottom: 1px solid var(--line);
+	}
+	.cc-sub {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
+	.cc-turn {
+		display: grid;
+		gap: 4px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.cc-turn .cc-row > span:first-child {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.cc-row {
 		display: flex;

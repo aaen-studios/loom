@@ -43,10 +43,22 @@ declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?
 type Chat = 'juniper' | 'flat' | 'moss';
 /** How full each chat's session is, in thousands of tokens of 200k, what its card's title
  * says, what the chat costs (its last turn's tokens and the last 24 hours') and its line, when
- * it was compacted: in the Flat group chat, the member that answered last's. */
-type Fill = { used: number; title: string; line: string; turn: string; day: string; who?: string };
+ * it was compacted: in the Flat group chat, the member that answered last's. What fills it, as
+ * loom counts each turn: its tools' output in thousands of tokens, and the person's messages
+ * that filled it most, each by its words with its tools' output and the rest; none once it's
+ * compacted or fresh, until loom counts a turn again. */
+type Fill = { used: number; title: string; line: string; turn: string; day: string; who?: string; tools?: number; turns?: [string, number, number][] };
 /** The Flat group chat's context once Pip has answered there. */
-const PIP_FILL: Fill = { used: 18, title: "Pip's context", line: '', turn: '31k', day: '240k', who: 'Pip' };
+const PIP_FILL: Fill = {
+	used: 18,
+	title: "Pip's context",
+	line: '',
+	turn: '31k',
+	day: '240k',
+	who: 'Pip',
+	tools: 9,
+	turns: [['Whose turn is it to buy coffee?', 5, 3]],
+};
 /** The steps of Moss's T3 thread, a minute apart as its card counts them, before it's done:
  * what it does in plain words, and its call. */
 const T3_STEPS: [string, string][] = [
@@ -324,18 +336,97 @@ export function play(app: HTMLElement) {
 	let cardLeft = 0;
 	// Each chat's session: Juniper's, the Flat group chat's member that answered last, Biscuit
 	// until Pip answers ("Biscuit's context"), and Moss's (model.rs, context_title,
-	// ContextFill::costs, ContextFill::line).
+	// ContextFill::costs, ContextFill::line, ContextFill::split, ContextFill::turn_rows).
 	const fills: Record<Chat, Fill> = {
-		juniper: { used: 82, title: 'Context', line: 'Compacted 2 h ago', turn: '410k', day: '6.2M' },
-		flat: { used: 61, title: "Biscuit's context", line: '', turn: '58k', day: '1.2M', who: 'Biscuit' },
-		moss: { used: 24, title: 'Context', line: 'Compacted 15 h ago', turn: '64k', day: '380k' },
+		juniper: {
+			used: 82,
+			title: 'Context',
+			line: 'Compacted 2 h ago',
+			turn: '410k',
+			day: '6.2M',
+			tools: 47,
+			turns: [
+				['How has my 5 km time come along since spring?', 30, 8],
+				["What's on my plate today?", 9, 4],
+			],
+		},
+		flat: {
+			used: 61,
+			title: "Biscuit's context",
+			line: '',
+			turn: '58k',
+			day: '1.2M',
+			who: 'Biscuit',
+			tools: 38,
+			turns: [['Has the landlord written back about the boiler?', 26, 7]],
+		},
+		moss: {
+			used: 24,
+			title: 'Context',
+			line: 'Compacted 15 h ago',
+			turn: '64k',
+			day: '380k',
+			tools: 15,
+			turns: [['The flashcards app breaks on the train. Can you make it work offline?', 12, 4]],
+		},
 	};
+	const turnsAt = card.querySelector<HTMLElement>('[data-context-turns]')!;
+	/** A message's row in the open chat, by its words. */
+	const rowSaying = (words: string) =>
+		[...lists[chat].querySelectorAll<HTMLElement>('.row.you')].find((r) => r.querySelector('.bubble')?.textContent?.trim() === words);
 	const drawContext = () => {
-		const { used, title, line, turn, day } = fills[chat];
+		const { used, title, line, turn, day, tools, turns } = fills[chat];
 		const size = 200;
 		const percent = Math.floor((used * 100) / size);
 		ring.querySelector<SVGElement>('.fill')!.style.setProperty('--fill', String(percent));
-		card.querySelector<HTMLElement>('[data-context-bar]')!.style.setProperty('--fill', `${percent}%`);
+		// Split once loom counted a turn of it: its tools' output, darker, then the rest.
+		const split = tools !== undefined;
+		const out = Math.min(tools ?? 0, used);
+		card.querySelector<HTMLElement>('.cc-bar')!.classList.toggle('whole', !split);
+		card.querySelector<HTMLElement>('[data-context-bar-tools]')!.style.setProperty('--fill', `${(out * 100) / size}%`);
+		card.querySelector<HTMLElement>('[data-context-bar]')!.style.setProperty('--fill', split ? `${((used - out) * 100) / size}%` : `${percent}%`);
+		for (const row of card.querySelectorAll<HTMLElement>('[data-context-split]')) row.hidden = !split;
+		card.querySelector<HTMLElement>('[data-context-tools]')!.textContent = `${out}k`;
+		card.querySelector<HTMLElement>('[data-context-rest]')!.textContent = `${used - out}k`;
+		// The person's messages that filled it most, biggest first, the biggest filling its
+		// row; each goes to its message, lit.
+		for (const old of turnsAt.querySelectorAll('.cc-turn')) old.remove();
+		const most = Math.max(0, ...(turns ?? []).map(([, t, w]) => t + w));
+		turnsAt.hidden = !turns?.length || most === 0;
+		for (const [words, t, w] of [...(turns ?? [])].sort((a, b) => b[1] + b[2] - (a[1] + a[2]))) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.className = 'cc-turn';
+			b.setAttribute('aria-label', `${words}, ${t + w}k`);
+			const head = document.createElement('span');
+			head.className = 'cc-row';
+			const said = document.createElement('span');
+			said.textContent = words;
+			const n = document.createElement('span');
+			n.className = 'cc-tokens';
+			n.textContent = `${t + w}k`;
+			head.append(said, n);
+			const mini = document.createElement('span');
+			mini.className = 'cc-mini';
+			for (const [kind, part] of [
+				['t', t],
+				['r', w],
+			] as const) {
+				const s = document.createElement('span');
+				s.className = kind;
+				s.style.setProperty('--fill', `${(part * 100) / most}%`);
+				mini.append(s);
+			}
+			b.append(head, mini);
+			b.addEventListener('click', () => {
+				showCard(false);
+				const row = rowSaying(words);
+				if (!row || row.classList.contains('unsent')) return;
+				row.scrollIntoView({ block: 'center' });
+				flash(row);
+			});
+			turnsAt.append(b);
+		}
 		card.querySelector<HTMLElement>('[data-context-amount]')!.textContent = `${used}k of ${size}k`;
 		card.querySelector<HTMLElement>('.cc-title')!.textContent = title;
 		card.setAttribute('aria-label', title);
@@ -392,7 +483,8 @@ export function play(app: HTMLElement) {
 			const before = fills[chat].used;
 			const after = compact ? Math.max(1, Math.round(before / 10)) : 0;
 			const who = fills[chat].who;
-			fills[chat] = { ...fills[chat], used: after, line: compact ? 'Compacted just now' : '' };
+			// What loom counted of it goes with what it held, until its next turn.
+			fills[chat] = { ...fills[chat], used: after, line: compact ? 'Compacted just now' : '', tools: undefined, turns: undefined };
 			drawContext();
 			const line = tpl('demo-loom-line');
 			line.querySelector('span')!.textContent = compact

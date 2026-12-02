@@ -1,0 +1,144 @@
+module tests.bench.context
+
+// What loom's own tools put in an agent's context over a long, busy chat (#429):
+// a replay of the day the issue tells of, where one chat set up three bots from
+// an export, connected a server with 285 tools and looked commands up again and
+// again. The fake agent calls each of loom's tools as a real agent does, and the
+// length of each result is what stays in the agent's context for the rest of the
+// session. It prints each call's tool and length, then the totals, and what the
+// session would send again over the rest of a day of DAY_CALLS model calls, at 4
+// characters a token. Run it on two commits to compare them.
+//
+//     calx tests/bench/context.calx [--show]
+import std.env
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx}
+
+// The model calls in the issue's day, which each send the whole context again.
+const DAY_CALLS: usize = 150
+const CHARS_A_TOKEN: usize = 4
+
+// The agent's next reply in `conversation`, as text.
+fn reply_in(app: mut Session, conversation: String) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created", 120000)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+// Has the agent call `tool` of loom's with `args`, and gives what it answered. A call
+// that asks the person is answered yes.
+fn call(app: mut Session, chat: String, n: usize, tool: str, args: Json, asks: bool) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", "/mcp {tool} {args}").done())
+    if asks {
+        let asked = try app.until("event", "approval.needed", 120000)
+        try app.send(Obj.new().s("t", String("approve")).s("call", str_at(asked, "call") ?? String()).b("allow", true).done())
+    }
+    let said = try reply_in(mut app, chat)
+    // The fake agent says "TOOL: RESULT": the result is what the agent's context keeps.
+    let head = "{tool}: "
+    if not said.starts_with(head.copy()) { fail "{tool} didn't answer: {said}" }
+    // --show prints what each call answered.
+    if env.args().contains(String("--show")) { println("--- {tool}\n{said}\n") }
+    return said[head.len()..].copy()
+}
+
+// Instructions of about `most` characters, as a bot made from an export has.
+fn instructions(name: str, most: usize) -> String {
+    var s = "# {name}\n\nYou sort your person's mail and answer what you can.\n\n"
+    var k: i64 = 1
+    while s.len() < most {
+        s.push_str("- Rule {k}: a message from a sender on the list is labelled and archived; you never answer for your person, and you say what you did in a line.\n")
+        k += 1
+    }
+    return s
+}
+
+fn run_command(name: str, args: Json) -> Json {
+    return Obj.new().s("name", String(name)).j("args", args).done()
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let server = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    _ = try app.cmd("q_1", "mcp.put", Obj.new().s("name", String("vercel")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).j("env", Obj.new().s("FAKE_MANY", String("285")).done()).done())
+    let made = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Assistant")).s("acp_agent", String("fake")).s("instructions", instructions("Assistant", 2000)).s("permission", String("allow")).b("code_mode", false).j("mcp", Json.Array(List<Json>())).done())
+    let assistant = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_3", "conversation.create", Obj.new().s("agent", assistant.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    var calls = List<(String, usize)>()
+    var inbox = String()
+    var n: usize = 0
+    // A command looked up, as the agent did six times for one command's arguments.
+    for _ in 0..3 {
+        n += 1
+        calls.push((String("list_commands"), (try call(mut app, chat.copy(), n, "list_commands", Obj.new().done(), false)).len()))
+    }
+    // Three bots from an export, each with its instructions and asking first.
+    let bots: List<str> = ["Inbox", "Lunsjkviss", "Quiz host"]
+    for b in bots {
+        n += 1
+        let said = try call(mut app, chat.copy(), n, "create_agent", Obj.new().s("name", String(b)).s("acp_agent", String("fake")).s("instructions", instructions(b, 6000)).done(), false)
+        calls.push((String("create_agent"), said.len()))
+        // The bot's id, as every device heard it made.
+        if inbox.len() == 0 { inbox = str_at(at(try app.event("agent.created"), "agent"), "id") ?? String() }
+        n += 1
+        calls.push((String("set_permission"), (try call(mut app, chat.copy(), n, "set_permission", Obj.new().s("agent", String(b)).s("permission", String("auto")).done(), true)).len()))
+    }
+    for b in bots {
+        n += 1
+        calls.push((String("update_agent"), (try call(mut app, chat.copy(), n, "update_agent", Obj.new().s("agent", String(b)).s("instructions", instructions(b, 6500)).done(), false)).len()))
+    }
+    for _ in 0..3 {
+        n += 1
+        calls.push((String("list_commands"), (try call(mut app, chat.copy(), n, "list_commands", Obj.new().done(), false)).len()))
+    }
+    for _ in 0..2 {
+        n += 1
+        calls.push((String("list_agents"), (try call(mut app, chat.copy(), n, "list_agents", Obj.new().done(), false)).len()))
+    }
+    // The server with 285 tools, tested.
+    n += 1
+    calls.push((String("run_command mcp.test"), (try call(mut app, chat.copy(), n, "run_command", run_command("mcp.test", Obj.new().s("name", String("vercel")).done()), false)).len()))
+    n += 1
+    calls.push((String("run_command agent.update"), (try call(mut app, chat.copy(), n, "run_command", run_command("agent.update", Obj.new().s("agent", inbox.copy()).s("name", String("Inbox bot")).done()), false)).len()))
+    n += 1
+    let routine = Obj.new().s("agent", assistant).s("name", String("Label new mail")).s("prompt", String("Label the new mail.")).j("schedule", Obj.new().i("every", 30).done()).done()
+    calls.push((String("run_command routine.put"), (try call(mut app, chat.copy(), n, "run_command", run_command("routine.put", routine), false)).len()))
+
+    var total: usize = 0
+    var carried: usize = 0
+    var k: usize = 0
+    for (tool, chars) in calls {
+        println("{tool}\t{chars}")
+        total += chars
+        // Each result rides along with every model call after it.
+        if k < DAY_CALLS { carried += chars * (DAY_CALLS - k) }
+        k += 1
+    }
+    println("")
+    println("calls\t{calls.len()}")
+    println("chars\t{total}")
+    println("tokens\t{total / CHARS_A_TOKEN}")
+    println("sent again over {DAY_CALLS} calls (tokens)\t{carried / CHARS_A_TOKEN}")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+}

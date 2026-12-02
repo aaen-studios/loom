@@ -1,0 +1,127 @@
+module tests.protocol.topic
+
+// What fills a session, and a new topic in a long chat (PLAN.md, "One endless
+// chat", #429). Loom counts what each turn put into its session, its tools'
+// output and the rest, and tells it with the chat's context as `fill`. In a
+// session of 100,000 tokens or more, the agent is told it may say the person's
+// message starts something new with new_topic, first; then, as the person's
+// defaults say (`new_topic`), the message goes again in a fresh session with a
+// line in the chat (fresh), or after the person's yes on a card (ask), or the
+// agent is never told (keep). The fake agent reports its context with /usage,
+// says what loom told it with /context, and calls new_topic with /mcp.
+//
+//     calx tests/protocol/topic.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+// What came of `text`, sent in `chat`: the person's message's id, the agent's reply,
+// and the loom lines in between.
+fn say(app: mut Session, chat: String, cid: str, text: String) -> (String, String, List<Json>) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", chat.copy()).s("text", text).done())
+    var mine = String()
+    var lines = List<Json>()
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "conversation") != some(chat.copy()) { continue }
+        let role = str_at(m.copy(), "role") ?? String()
+        if role == "person" and mine.len() == 0 { mine = str_at(m.copy(), "id") ?? String() }
+        if role == "loom" { lines.push(m.copy()) }
+        if role == "agent" { return (mine, reply_text(m), lines) }
+    }
+}
+
+// The context the next conversation.updated tells of `chat` with a fill.
+fn filled(app: mut Session, chat: String) -> Json ! Error {
+    loop {
+        let u = try app.until("event", "conversation.updated")
+        let c = at(u, "conversation")
+        if str_at(c.copy(), "id") != some(chat.copy()) { continue }
+        let context = at(c, "context")
+        if at(context.copy(), "fill") != Json.Null { return context }
+    }
+}
+
+fn first_turn(context: Json) -> Json {
+    return match at(at(context, "fill"), "turns") {
+        Json.Array(list) => if list.len() > 0 { list[0].copy() } else { Json.Null },
+        _ => Json.Null,
+    }
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Juniper")).s("acp_agent", String("fake")).s("instructions", String("A test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // What fills it: a turn's tool output, and the rest.
+    var out = String()
+    for _ in 0..4000 { out.push_str("x") }
+    let (asked, _, _) = try say(mut app, chat.copy(), "m_1", "Set up the inbox bot\n/toolout Read the export|{out}\n/usage 150000 200000")
+    let context = try filled(mut app, chat.copy())
+    let turn = first_turn(context.copy())
+    try check(int_at(at(context.copy(), "fill"), "tools") == some(1000) and str_at(turn.copy(), "message") == some(asked) and (str_at(turn.copy(), "text") ?? String()).starts_with("Set up the inbox bot /toolout Read the export|x") and (str_at(turn.copy(), "text") ?? String()).ends_with("…"), "a turn's tool output is counted, in tokens, with the message it answered")
+    try check((int_at(turn, "words") ?? 0) > 0, "and what else it put into the session")
+
+    // A long session: the agent is told it may say a message starts something new.
+    let (_, told, _) = try say(mut app, chat.copy(), "m_2", String("/context"))
+    try check(told.contains("This session holds 150k tokens.") and told.contains("call new_topic first, before anything else"), "in a long session, the agent is told it may call new_topic")
+
+    // Fresh: the message goes again in a fresh session, with a line, and no reply of the first.
+    let (_, answered, lines) = try say(mut app, chat.copy(), "m_3", String(#"/mcp new_topic {}"#))
+    let blocks = if lines.len() > 0 { at(lines[0].copy(), "blocks") } else { Json.Null }
+    let marked = match blocks {
+        Json.Array(bs) => if bs.len() > 0 { bs[0].copy() } else { Json.Null },
+        _ => Json.Null,
+    }
+    try check(str_at(marked.copy(), "mark") == some(String("fresh")) and str_at(marked, "why") == some(String("topic")), "a new topic goes on in a fresh session, with its line in the chat")
+    try check(answered == "new_topic: Carry on here: this message stays in this session.", "where the message is answered once, fresh")
+
+    // Ask: the person says first, on a card with its own words.
+    _ = try app.cmd("q_3", "defaults.put", Obj.new().s("new_topic", String("ask")).done())
+    _ = try say(mut app, chat.copy(), "m_4", String("/usage 150000 200000"))
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_5")).s("conversation", chat.copy()).s("text", String(#"/mcp new_topic {}"#)).done())
+    let card = try app.until("event", "approval.needed")
+    try check(str_at(card.copy(), "title") == some(String("Start this in a fresh session")) and str_at(card.copy(), "yes") == some(String("Fresh session")) and str_at(card.copy(), "no") == some(String("Keep here")) and str_at(at(card.copy(), "detail"), "reason") == some(String("This session holds 150k tokens. A fresh one starts from the chat's summary.")), "asked first, the person gets a card")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(card, "call") ?? String()).b("allow", false).done())
+    let (_, kept, no_lines) = try say_after(mut app, chat.copy())
+    try check(kept == "new_topic: Your person keeps their message in this session: go on with it here." and no_lines.len() == 0, "Keep here keeps it in the session")
+
+    // Keep: the agent isn't told.
+    _ = try app.cmd("q_6", "defaults.put", Obj.new().s("new_topic", String("keep")).done())
+    let (_, quiet, _) = try say(mut app, chat.copy(), "m_6", String("/context"))
+    try check(not quiet.contains("new_topic"), "set to keep, the agent is never told")
+    app.close()
+}
+
+// The reply the turn going now gives, and the loom lines before it.
+fn say_after(app: mut Session, chat: String) -> (String, String, List<Json>) ! Error {
+    var lines = List<Json>()
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "conversation") != some(chat.copy()) { continue }
+        let role = str_at(m.copy(), "role") ?? String()
+        if role == "loom" { lines.push(m.copy()) }
+        if role == "agent" { return (String(), reply_text(m), lines) }
+    }
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\ntopic: all good")
+}

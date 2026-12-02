@@ -1,0 +1,96 @@
+module tests.protocol.kept
+
+// A long result from an MCP server that isn't loom's is cut when it comes
+// (PLAN.md, "Brief answers", #429): each of Claude Code's sessions is given
+// `loom hook` as its PostToolUse hook for every MCP server's tools but loom's,
+// in its settings, and the hook answers a long result with its first part,
+// what it holds and where the whole of it is kept, in `.loom/kept` in the
+// agent's folder. The fake agent says its session's _meta with /meta, and the
+// test runs the hook as Claude Code would.
+//
+//     calx tests/protocol/kept.calx
+import std.fs
+import std.json.{Json, parse}
+import std.process.{Command, exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+fn reply_in(app: mut Session, conversation: String) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+// The program in a hook's command: `"C:/x/loom.exe" hook`, or `loom hook`.
+fn program_of(command: String) -> String {
+    if command.starts_with("\"") {
+        let rest = command[1..].copy()
+        let end = rest.find("\"") ?? rest.len()
+        return rest[..end].copy()
+    }
+    return command.split(" ")[0].copy()
+}
+
+fn run(i: Instance) ! Error {
+    let fake = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(i.data.copy(), [String("acp"), String("add"), String("claude"), calx(), fake]).output()
+    if not added.status.success() { fail "adding the program: {added.error_text()}" }
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Mail")).s("acp_agent", String("claude")).s("instructions", String("A test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", chat.copy()).s("text", String("/meta")).done())
+    let said = try reply_in(mut app, chat)
+    app.close()
+    let meta = try parse(said[5..].copy())
+    let given = match at(at(at(at(at(meta, "claudeCode"), "options"), "settings"), "hooks"), "PostToolUse") {
+        Json.Array(list) => if list.len() > 0 { list[0].copy() } else { Json.Null },
+        _ => Json.Null,
+    }
+    let command = match at(given.copy(), "hooks") {
+        Json.Array(list) => if list.len() > 0 { str_at(list[0].copy(), "command") ?? String() } else { String() },
+        _ => String(),
+    }
+    try check(str_at(given, "matcher") == some(String("^mcp__(?!loom__)")) and command.ends_with(" hook"), "a session is given loom's hook for every MCP server's tools but loom's")
+
+    // A long listing, as a mail server gives it.
+    var mails = List<String>()
+    for k in 0..300 { mails.push(#"{"messageId":"m#{k}","subject":"Invoice #{k}"}"#) }
+    let listing = "\{\"data\":\{\"messages\":[{mails.join(",")}]\}\}"
+    let folder = try fs.temp_dir()
+    let block = Obj.new().s("type", String("text")).s("text", listing.copy()).done()
+    let call = Obj.new().s("hook_event_name", String("PostToolUse")).s("tool_name", String("mcp__gmail__GMAIL_FETCH_EMAILS")).s("cwd", folder.copy()).s("tool_use_id", String("toolu_01abcdef")).j("tool_response", Json.Array([block])).done()
+    let out = try Command.new(program_of(command.copy())).arg("hook").input_text("{call}").output()
+    let answer = try parse(out.text())
+    let shown = str_at(at(answer, "hookSpecificOutput"), "updatedMCPToolOutput") ?? String()
+    try check(shown.contains("It holds data.messages: 300 items, each with messageId and subject.") and shown.contains("Grep or Read it for the rest."), "a long result is cut to its start and what it holds")
+    let kept = try fs.list("{folder}/.loom/kept")
+    let whole = if kept.len() == 1 { try fs.read_text("{folder}/.loom/kept/{kept[0]}") ?? String() } else { String() }
+    try check(whole.contains(#""messageId": "m299""#), "and the whole of it is kept in the agent's folder, a member a line")
+
+    // A short result, and one of loom's own tools, are left as they are.
+    let short = Obj.new().s("tool_name", String("mcp__gmail__GMAIL_FETCH_EMAILS")).s("cwd", folder.copy()).s("tool_response", String("one mail")).done()
+    let own_tool = Obj.new().s("tool_name", String("mcp__loom__run_code")).s("cwd", folder.copy()).s("tool_response", listing).done()
+    let left = try Command.new(program_of(command.copy())).arg("hook").input_text("{short}").output()
+    let left_too = try Command.new(program_of(command)).arg("hook").input_text("{own_tool}").output()
+    try check(left.text().trim().len() == 0 and left_too.text().trim().len() == 0 and left.status.success(), "a short result and loom's own are left as they are")
+    try fs.remove_dir_all(folder)
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nkept: all good")
+}

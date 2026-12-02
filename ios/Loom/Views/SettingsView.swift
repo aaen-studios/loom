@@ -112,6 +112,14 @@ struct SettingsView: View {
                         Toggle(isOn: $showContext) {
                             Text("Show context").font(Fonts.body).foregroundStyle(P.ink)
                         }
+                        Picker(selection: Binding(get: { model.newTopic }, set: { session.send(model.putNewTopic($0)) })) {
+                            Text("Ask").tag("ask")
+                            Text("Fresh session").tag("fresh")
+                            Text("Keep").tag("keep")
+                        } label: {
+                            Text("New topic in a long chat").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        .tint(P.ink3)
                         NavigationLink {
                             EmojiSettingsView()
                         } label: {
@@ -212,6 +220,7 @@ struct SettingsView: View {
         .task { notifications = await Notifications.status() }
         .onAppear {
             model.loadDevices()
+            model.loadDefaults()
             session.flush()
         }
     }
