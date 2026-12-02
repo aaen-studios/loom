@@ -987,6 +987,11 @@ pub struct Loom {
     page_tried: u64,
     /// What the composer says while it's empty, as last set.
     composer_placeholder: String,
+    /// Where the composer's words start and how tall a line is, from its words' box,
+    /// for the suggested next message over it (`suggestion_ghost`).
+    ghost_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The suggested next message shows in the empty composer, so typing sets it aside.
+    ghost_shown: bool,
     /// Counts the search box's changes, so only the last one, once typing pauses, asks.
     search_gen: u64,
     /// A redraw is on its way for the agents' threads, which tick at 30 frames a second.
@@ -1238,6 +1243,10 @@ impl Loom {
                     // The agent's thread thinks along while there's something typed, and
                     // the @ picker follows what's typed after an @.
                     InputEvent::Change => {
+                        // Typing sets the suggested next message aside.
+                        if this.ghost_shown && !state.read(cx).value().is_empty() {
+                            this.model.set_suggestion_aside();
+                        }
                         this.track_mention(cx);
                         this.track_emoji(window, cx);
                         this.track_cards(window, cx);
@@ -2139,6 +2148,8 @@ ACTA_KEY=secret:ACTA_KEY",
             page_decoding: false,
             page_tried: 0,
             composer_placeholder: String::new(),
+            ghost_at: Rc::default(),
+            ghost_shown: false,
             search_gen: 0,
             thread_tick: false,
             place_gen: 0,
@@ -9934,6 +9945,82 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
+    /// Fills the empty composer with the next message the chat's program suggests,
+    /// without sending it, if one shows there.
+    fn take_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.ghost_shown {
+            return false;
+        }
+        let Some(words) = self.model.suggestion() else {
+            return false;
+        };
+        self.composer
+            .update(cx, |c, cx| c.replace(words, window, cx));
+        cx.notify();
+        true
+    }
+
+    /// The next message the chat's program suggests, in grey where the composer's words
+    /// start, with Tab's key after it (PLAN.md, "A suggested next message"). It's over
+    /// the empty textarea, on one line, so nothing moves.
+    fn suggestion_ghost(&self, words: String) -> impl IntoElement {
+        let p = self.p;
+        let at = self.ghost_at.clone();
+        let composer = self.composer.clone();
+        // Where the words start, from the box's corner, as the last frame laid it out.
+        let probe = canvas(
+            move |bounds, window, cx| {
+                let Some(caret) = composer.read(cx).range_to_bounds(&(0..0)) else {
+                    return;
+                };
+                let spot = Bounds::new(
+                    point(caret.left() - bounds.left(), caret.top() - bounds.top()),
+                    caret.size,
+                );
+                if at.replace(Some(spot)) != Some(spot) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(probe)
+            .when_some(self.ghost_at.get(), |d, spot| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(spot.top())
+                        .left(spot.left())
+                        .right(px(space::S))
+                        .h(spot.size.height)
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS + 2.0))
+                        .child(div().min_w_0().truncate().text_color(p.ink_3).child(words))
+                        .child(
+                            div()
+                                .flex_none()
+                                .px(px(5.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(p.line_strong)
+                                .text_size(px(size::CAPTION - 1.0))
+                                .line_height(px(16.0))
+                                .text_color(p.ink_3)
+                                .child("Tab"),
+                        ),
+                )
+            })
+    }
+
     /// The composer's words, with its pieces drawn as the sent message draws them: a
     /// mention as its agent or its file, an attached file as its tiny picture or icon and
     /// its name cut in the middle, and a link pasted as a preview as its site's icon and
@@ -12591,7 +12678,18 @@ ACTA_KEY=secret:ACTA_KEY",
             .as_ref()
             .map(|a| a.name.as_str())
             .unwrap_or("the agent");
-        let placeholder = if let Some(r) = self.model.room_open() {
+        // The next message the chat's program suggests, in the empty composer in place
+        // of what it says (PLAN.md, "A suggested next message").
+        let ghost =
+            if self.composer.read(cx).value().is_empty() && self.model.attachments.is_empty() {
+                self.model.suggestion()
+            } else {
+                None
+            };
+        self.ghost_shown = ghost.is_some();
+        let placeholder = if ghost.is_some() {
+            String::new()
+        } else if let Some(r) = self.model.room_open() {
             format!("Message {}", r.name)
         } else if empty {
             format!("Ask {who} anything")
@@ -12729,6 +12827,8 @@ ACTA_KEY=secret:ACTA_KEY",
                         .child(
                             div()
                                 .flex_1()
+                                // For the suggested next message over the textarea.
+                                .relative()
                                 // The textarea pads its words itself: back over the
                                 // gap, the plus sits as far from them as from the edge.
                                 .ml(px(-space::S))
@@ -12815,6 +12915,11 @@ ACTA_KEY=secret:ACTA_KEY",
                                 }))
                                 .capture_action(cx.listener(
                                     |this, _: &IndentInline, window, cx| {
+                                        // Tab fills in the suggested next message.
+                                        if this.take_suggestion(window, cx) {
+                                            cx.stop_propagation();
+                                            return;
+                                        }
                                         if !this.emoji_row_key(RowKey::Take, window, cx) {
                                             this.mention_key(MentionKey::Take, window, cx)
                                         }
@@ -12842,6 +12947,13 @@ ACTA_KEY=secret:ACTA_KEY",
                                     if this.emoji_row_key(RowKey::Shut, window, cx) {
                                         return;
                                     }
+                                    // Esc sets the suggested next message aside.
+                                    if this.ghost_shown {
+                                        this.model.set_suggestion_aside();
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                        return;
+                                    }
                                     let open = this.mention.is_some();
                                     this.mention_key(MentionKey::Shut, window, cx);
                                     if !open {
@@ -12849,7 +12961,8 @@ ACTA_KEY=secret:ACTA_KEY",
                                     }
                                 }))
                                 .child(self.composer_textarea(cx))
-                                .child(self.heard_overlay(cx)),
+                                .child(self.heard_overlay(cx))
+                                .when_some(ghost, |d, words| d.child(self.suggestion_ghost(words))),
                         )
                         .when_some(emoji_button, |d, b| d.child(b))
                         // Dictation: loom's own, into the composer at the caret; then the
@@ -14925,6 +15038,29 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx,
             );
             picks.push(self.field("A message while it answers", busy));
+            // Whether its program suggests the person's next message.
+            let on_off = |on: bool| if on { "on" } else { "off" };
+            let default_suggest = on_off(self.model.defaults.suggest);
+            let agent_id = a.id.clone();
+            let suggest = self.choices(
+                "edit-suggest",
+                vec![("on".into(), "On".into()), ("off".into(), "Off".into())],
+                a.suggest.map(|on| on_off(on).to_string()),
+                (
+                    default_suggest.to_string(),
+                    if self.model.defaults.suggest {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                    .to_string(),
+                ),
+                Rc::new(move |this: &mut Loom, v: Option<&str>| {
+                    this.model.set_suggest(&agent_id, v)
+                }),
+                cx,
+            );
+            picks.push(self.field("Suggests your next message", suggest));
             // Its backup program, which takes a turn over when its own runs out of usage
             // or doesn't start: none, or one of the other programs.
             let default_backup = if self.model.defaults.backup.is_empty() {

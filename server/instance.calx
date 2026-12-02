@@ -737,6 +737,7 @@ struct Proc {
     lowered: Map<String, String>    // ACP session -> the effort it had before a turn of plain talk in live mode lowered it, set again on its next turn that isn't one
     meant: Map<String, String>    // ACP session -> the model loom set it to, or found it on, so one its program moved it to is seen (PLAN.md, "A model fallback")
     fell: Map<String, String>    // ACP session -> what its program said of a fallback, until the model it moved to is known
+    quiet: List<String>    // ACP sessions whose last turn was one the person doesn't see, whose suggested next message isn't theirs
 }
 
 impl Proc {
@@ -747,7 +748,18 @@ impl Proc {
         _ = self.lowered.remove(session.copy())
         _ = self.meant.remove(session.copy())
         _ = self.fell.remove(session.copy())
+        self.mark_quiet(session.copy(), false)
         _ = self.configs.remove(session)
+    }
+
+    // Keeps whether `session`'s turn now is one the person doesn't see.
+    fn mark_quiet(self: mut Proc, session: String, quiet: bool) {
+        var kept = List<String>()
+        for s in self.quiet {
+            if s != session { kept.push(s.copy()) }
+        }
+        if quiet { kept.push(session.copy()) }
+        self.quiet = kept
     }
 
     // Whether `session` is being picked up again, while what session/load plays
@@ -4021,7 +4033,9 @@ impl Instance {
         // Another system: the computer is made again from its image on its next use,
         // with its home as it was.
         let kept_defaults = try i.store.defaults(user.copy())
-        try i.system_changed(user.copy(), id.copy(), defaults.system_of(old.copy(), kept_defaults.copy()), defaults.system_of(agent.copy(), kept_defaults), device.copy())
+        try i.system_changed(user.copy(), id.copy(), defaults.system_of(old.copy(), kept_defaults.copy()), defaults.system_of(agent.copy(), kept_defaults.copy()), device.copy())
+        // Suggesting turned on or off: its sessions start again saying so.
+        if defaults.suggests_of(old.copy(), kept_defaults.copy()) != defaults.suggests_of(agent.copy(), kept_defaults) { i.suggesting_changed(user.copy(), id.copy()) }
         if old_place != new_place {
             i.moved_agent(user.copy(), id.copy(), old_place)
         } else if new_place != none and at(agent.copy(), "network") != at(old.copy(), "network") {
@@ -4356,7 +4370,8 @@ impl Instance {
         return some((tokens - used, per))
     }
 
-    // A finished turn's tokens, as its program reported them (ACP's `usage`),
+    // A finished turn's tokens, as its program reported them (`acp.spent`: what its
+    // session spent since its last turn where the program says, else ACP's `usage`),
     // kept for the person and on the run.
     fn used(i: mut Instance, p: Proc, run: String, usage: Json) {
         if usage == Json.Null { return }
@@ -18948,6 +18963,8 @@ impl Instance {
             _ = i.server.send_text(s, error_frame("unknown_conversation", "There's no conversation {conversation_id}.", some(cid)))
             return
         }
+        // The next message its program suggested is spent, whatever was sent.
+        try i.suggest(user.copy(), conversation_id.copy(), String())
         // The files, uploaded first with POST /files.
         var sent_files = List<Json>()
         if let Json.Array(ids) = at(f, "files") {
@@ -19487,7 +19504,7 @@ impl Instance {
         p.warming.push(String(ROUTE_SEAT))
         p.next_id += 1
         p.pending.insert(p.next_id, Pending.RouteWarm)
-        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", Json.Array(List<Json>())).j("_meta", acp.session_meta(i.hook_for(p.boxed))).done())))
+        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", Json.Array(List<Json>())).j("_meta", acp.session_meta(i.hook_for(p.boxed), false)).done())))
     }
 
     // A router session readied ahead is there, or `sid` is "" when it couldn't
@@ -19594,7 +19611,7 @@ impl Instance {
         }
         p.next_id += 1
         p.pending.insert(p.next_id, Pending.RouteSession(run.copy()))
-        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", Json.Array(List<Json>())).j("_meta", acp.session_meta(i.hook_for(p.boxed))).done())))
+        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", Json.Array(List<Json>())).j("_meta", acp.session_meta(i.hook_for(p.boxed), false)).done())))
     }
 
     // A fresh router session is set to the router's model, where its program offers it.
@@ -20570,7 +20587,7 @@ impl Instance {
         try i.put_files(place.copy(), [folder.copy()], writes)
         if let names = skill_names { i.drop_old_skills(place.copy(), folder.copy(), names.copy()) }
         let to = try acp.start(key.copy(), command, args, settings, folder, jail, ender, i.lines_to.copy(), i.waker, i.stopped_to.copy())
-        var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>() }
+        var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>(), quiet: List<String>() }
         p.pending.insert(1, Pending.Init)
         p.to.send(Out.Send(acp.request(1, "initialize", acp.initialize_params())))
         i.procs.insert(key, p)
@@ -20871,7 +20888,7 @@ impl Instance {
                 let method = if p.resume { "session/resume" } else { "session/load" }
                 p.pending.insert(id, Pending.Resume(run_id.copy(), session.copy()))
                 let routine = i.quiet_turns.contains(run_id.copy())
-                p.to.send(Out.Send(acp.request(id, method, Obj.new().s("sessionId", session).s("cwd", folder).j("mcpServers", i.mcp_servers(user.copy(), agent.copy(), real.copy(), p.mcp_http, p.boxed, routine)).j("_meta", acp.session_meta(i.hook_for(p.boxed))).done())))
+                p.to.send(Out.Send(acp.request(id, method, Obj.new().s("sessionId", session).s("cwd", folder).j("mcpServers", i.mcp_servers(user.copy(), agent.copy(), real.copy(), p.mcp_http, p.boxed, routine)).j("_meta", acp.session_meta(i.hook_for(p.boxed), i.run_suggests(run_id.copy()))).done())))
                 return
             }
         }
@@ -20915,7 +20932,7 @@ impl Instance {
         p.next_id += 1
         p.pending.insert(p.next_id, Pending.NewSession(run_id.copy()))
         let routine = i.quiet_turns.contains(run_id.copy())
-        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", i.mcp_servers(user, agent, conversation, p.mcp_http, p.boxed, routine)).j("_meta", acp.session_meta(i.hook_for(p.boxed))).done())))
+        p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", i.mcp_servers(user, agent, conversation, p.mcp_http, p.boxed, routine)).j("_meta", acp.session_meta(i.hook_for(p.boxed), i.run_suggests(run_id.copy()))).done())))
     }
 
     // --- Ready before the first message (LOO-223) ---
@@ -20984,14 +21001,15 @@ impl Instance {
             err(_) => String("."),
         }
         let servers = i.mcp_servers(p.user.copy(), p.agent.copy(), conversation.copy(), p.mcp_http, p.boxed, false)
+        let suggest = i.suggests(p.user.copy(), p.agent.copy(), conversation.copy(), false)
         p.next_id += 1
         p.pending.insert(p.next_id, Pending.Warm(conversation.copy(), picked.copy()))
         p.warming.push(conversation.copy())
         if picked.len() > 0 {
             let method = if p.resume { "session/resume" } else { "session/load" }
-            p.to.send(Out.Send(acp.request(p.next_id, method, Obj.new().s("sessionId", picked).s("cwd", folder).j("mcpServers", servers).j("_meta", acp.session_meta(i.hook_for(p.boxed))).done())))
+            p.to.send(Out.Send(acp.request(p.next_id, method, Obj.new().s("sessionId", picked).s("cwd", folder).j("mcpServers", servers).j("_meta", acp.session_meta(i.hook_for(p.boxed), suggest)).done())))
         } else {
-            p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", servers).j("_meta", acp.session_meta(i.hook_for(p.boxed))).done())))
+            p.to.send(Out.Send(acp.request(p.next_id, "session/new", Obj.new().s("cwd", folder).j("mcpServers", servers).j("_meta", acp.session_meta(i.hook_for(p.boxed), suggest)).done())))
         }
     }
 
@@ -21105,6 +21123,9 @@ impl Instance {
         } else {
             return
         }
+        // A turn the person doesn't see, a routine's or a look back over the chat,
+        // has the next message its program suggests after it left out: it isn't theirs.
+        p.mark_quiet(session.copy(), i.quiet_turns.contains(run_id.copy()) or i.looking_back.contains(run_id.copy()))
         p.next_id += 1
         let id = p.next_id
         var prompt = List<Json>()
@@ -21635,7 +21656,7 @@ impl Instance {
                     try i.finish(run, String("failed"), some(said))
                     return
                 }
-                i.used(p, run.copy(), at(result.copy(), "usage"))
+                i.used(p, run.copy(), acp.spent(result.copy()))
                 let stop = str_at(result, "stopReason") ?? String()
                 let status = acp.status_of(stop.copy())
                 // A turn that stopped short says how, for its card.
@@ -21911,6 +21932,93 @@ impl Instance {
             }
         } else if kind == "config_option_update" {
             if let err(e) = i.options_now(mut p, session, at(u, "configOptions")) { eprintln("loom: keeping a session's options: {e}") }
+        } else if kind == "prompt_suggestions_update" {
+            if let err(e) = i.suggested(p, session, u) { eprintln("loom: passing on a suggested next message: {e}") }
+        }
+    }
+
+    // --- A suggested next message (PLAN.md, "A suggested next message") ---
+    //
+    // Claude's adapter predicts the person's next message after each turn, for a
+    // client that takes them (acp.initialize_params), as a request of its own on
+    // the turn's prompt cache. The composer offers it; Tab takes it. Only a chat
+    // the person writes in, with suggesting on for its agent, makes them: other
+    // sessions are told not to (acp.session_meta), and the router's never do.
+
+    // Whether a session kept under `seat` in `user`'s agent's program suggests:
+    // a chat the person writes in, an agent's own or its seat in a group chat or
+    // a thread beside it, not a task's, a routine's or a run's own, nor a turn
+    // the person doesn't see; and its agent's `suggest`, or the default's.
+    fn suggests(i: Instance, user: String, agent: String, seat: String, quiet: bool) -> bool {
+        if quiet or seat.len() == 0 or seat == ROUTE_SEAT or own_seat_of(seat.copy()) { return false }
+        let (conversation, _) = seat_parts(seat)
+        return match i.chat_suggests(user, agent, conversation) {
+            ok(on) => on,
+            err(e) => {
+                eprintln("loom: looking up whether a chat suggests: {e}")
+                false
+            },
+        }
+    }
+
+    fn chat_suggests(i: Instance, user: String, agent: String, conversation: String) -> bool ! Error {
+        let c = try i.store.conversation(user.copy(), conversation) else return false
+        if str_at(c.copy(), "task") != none or str_at(c.copy(), "routine") != none or bool_at(c, "side") == some(true) { return false }
+        let a = try i.store.agent(user.copy(), agent) else return false
+        return defaults.suggests_of(a, try i.store.defaults(user))
+    }
+
+    // The same, for the session a run starts or picks up.
+    fn run_suggests(i: Instance, run_id: String) -> bool {
+        let r = i.runs.find(run_id.copy()) else return false
+        let quiet = i.quiet_turns.contains(run_id.copy()) or i.looking_back.contains(run_id)
+        return i.suggests(r.user.copy(), r.agent.copy(), r.seat.copy(), quiet)
+    }
+
+    // What a session's program suggests the person sends next, or its withdrawal
+    // of the one it suggested, goes to their apps on its chat. One after a turn
+    // the person didn't see isn't theirs, nor is its withdrawal, and one from an
+    // agent whose person turned suggesting off is withdrawn instead, as from a
+    // session that started before they did.
+    fn suggested(i: Instance, p: Proc, session: String, u: Json) ! Error {
+        if p.quiet.contains(session.copy()) { return }
+        let seat = i.session_chat(p, session) else return
+        if own_seat_of(seat.copy()) { return }
+        var text = acp.suggestion_text(u)
+        if text.len() > 0 and not i.suggests(p.user.copy(), p.agent.copy(), seat.copy(), false) { text = String() }
+        let (conversation, _) = seat_parts(seat)
+        try i.suggest(p.user.copy(), conversation, text)
+    }
+
+    // Makes `text` the next message `conversation`'s composer suggests, or ""
+    // for none, and tells the person's apps when that changes. In a group chat
+    // it's the member's that came last. It's kept, so a restart still clears it.
+    fn suggest(i: Instance, user: String, conversation: String, text: String) ! Error {
+        let key = "suggestion/{user}/{conversation}"
+        let shown = try i.store.meta(key.copy()) ?? String()
+        if shown == text { return }
+        if text.len() == 0 { try i.store.delete_meta(key) } else { try i.store.set_meta(key, text.copy()) }
+        try i.event(user, "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", conversation).s("suggestion", text).done()).done())
+    }
+
+    // Stops the idle programs of `user`'s agent `agent`, or of every agent of
+    // theirs for "", so the next message picks their sessions up as suggesting
+    // now says; one that's answering keeps what it had until it next starts, and
+    // what it suggests meanwhile is withdrawn (suggested).
+    fn suggesting_changed(i: mut Instance, user: String, agent: String) {
+        var idle = List<String>()
+        for (key, p) in i.procs {
+            if p.user != user or (agent.len() > 0 and p.agent != agent) { continue }
+            var busy = false
+            for (_, r) in i.runs {
+                if r.proc == key { busy = true }
+            }
+            if not busy { idle.push(key.copy()) }
+        }
+        for key in idle {
+            if let p = i.procs.remove(key) {
+                i.stop_proc(p.to)
+            }
         }
     }
 
@@ -26042,6 +26150,13 @@ impl Instance {
                 if busy != "queue" and busy != "steer" { return Answer.Refused(String("bad_request"), String("busy is queue or steer.")) }
                 o.m.insert(String("busy"), Json.Str(busy))
             }
+            // Whether its program suggests the person's next message; null follows the default.
+            if defaults.follows(args.copy(), "suggest") {
+                _ = o.m.remove(String("suggest"))
+            } else if defaults.has(args.copy(), "suggest") {
+                let on = bool_at(args.copy(), "suggest") else return Answer.Refused(String("bad_request"), String("suggest is true, false, or null to follow the default."))
+                o.m.insert(String("suggest"), Json.Bool(on))
+            }
             // Its backup program, "none" for none whatever the default is; null
             // (or "") goes back to the default's.
             if defaults.follows(args.copy(), "backup") {
@@ -26559,6 +26674,8 @@ impl Instance {
                 let id = str_at(a.copy(), "id") ?? String()
                 try i.system_changed(user.copy(), id, defaults.system_of(a.copy(), old.copy()), defaults.system_of(a, kept.copy()), device.copy())
             }
+            // Suggesting turned on or off: the sessions of the agents that follow it start again saying so.
+            if bool_at(kept.copy(), "suggest") != bool_at(defaults.filled(old.copy()), "suggest") { i.suggesting_changed(user.copy(), String()) }
             i.log(user.copy(), String(), "agent", "Changed the agent defaults: revision {int_at(kept.copy(), "revision") ?? 0}", device.copy())
             try i.event(user.copy(), "defaults.updated", Obj.new().j("defaults", kept.copy()).s("by", device).done())
             // The router on its new program or model, ready for the next pick.

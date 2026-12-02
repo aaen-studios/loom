@@ -85,7 +85,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
             "theme dark light mode system colours colors text size font fonts geist code monospace bigger smaller emoji emojis custom upload skin tone animated gif emoticons smiley twemoji"
         }
         Screen::ChatPrefs => {
-            "tool calls tools hidden folded thoughts thinking context ring compacted compaction fresh session send enter ctrl composer replies messages bubbles plain style vibrant colour color search sidebar find width wide narrow comfortable full column"
+            "tool calls tools hidden folded thoughts thinking context ring compacted compaction fresh session send enter ctrl composer replies messages bubbles plain style vibrant colour color search sidebar find width wide narrow comfortable full column suggest suggestion next message tab"
         }
         Screen::AppPrefs => {
             "start login startup tray close background awake sleep notifications sound sounds volume cues quiet hours dictation preview updates version restart whats new release notes changelog"
@@ -419,14 +419,33 @@ impl Loom {
             )
             .into_any_element(),
         ];
-        let composer = vec![self.pref_switch(
-            "pref-ctrl-enter",
-            "Send with Ctrl+Enter",
-            "",
-            self.prefs.ctrl_enter,
-            |p, v| p.ctrl_enter = v,
-            cx,
-        )];
+        // Kept for the person on the instance, as their agents' defaults are, not on
+        // this device (PLAN.md, "A suggested next message").
+        let suggest_on = self.model.defaults.suggest;
+        let suggest = self
+            .switch("pref-suggest", suggest_on)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let f = this.model.set_suggest_default(!suggest_on);
+                this.send(f);
+                cx.notify();
+            }));
+        let composer = vec![
+            self.pref_switch(
+                "pref-ctrl-enter",
+                "Send with Ctrl+Enter",
+                "",
+                self.prefs.ctrl_enter,
+                |p, v| p.ctrl_enter = v,
+                cx,
+            ),
+            self.row(
+                None,
+                "Suggest my next message",
+                None,
+                Some(suggest.into_any_element()),
+            )
+            .into_any_element(),
+        ];
         let sidebar = vec![self.pref_switch(
             "pref-search",
             "Search in the sidebar",

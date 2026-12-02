@@ -120,6 +120,11 @@ struct SettingsView: View {
                             Text("New topic in a long chat").font(Fonts.body).foregroundStyle(P.ink)
                         }
                         .tint(P.ink3)
+                        // Kept for the person on the instance (PLAN.md, "A suggested next
+                        // message").
+                        Toggle(isOn: Binding(get: { model.suggestDefault }, set: { session.send(model.setSuggestDefault($0)) })) {
+                            Text("Suggest my next message").font(Fonts.body).foregroundStyle(P.ink)
+                        }
                         NavigationLink {
                             EmojiSettingsView()
                         } label: {

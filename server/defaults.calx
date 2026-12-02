@@ -22,21 +22,26 @@ module server.defaults
 // - `new_topic`: what a message that starts something new in a long chat does
 //   (PLAN.md, "One endless chat"): `fresh`, it goes on in a fresh session; `ask`,
 //   the person is asked first; or `keep`, it stays in the session it's in.
+// - `suggest`: whether an agent's program suggests the person's next message
+//   after each turn, which the composer offers (PLAN.md, "A suggested next
+//   message"), for an agent with no `suggest` of its own; off at first, since a
+//   suggestion is a model call over the whole context (it more than doubles a short
+//   turn's tokens).
 //
 // The instance does the rest, with the store. What's here only reads and
 // checks JSON.
 import std.json.{Json}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, bool_at, str_at}
 import server.systems
 
 // How long the instructions every agent follows may be: they go into every session.
 pub const INSTRUCTIONS_MOST: usize = 8000
 
-const FIELDS: str = "brain backup config permission instructions busy router_brain router_model computer_system new_topic"
+const FIELDS: str = "brain backup config permission instructions busy router_brain router_model computer_system new_topic suggest"
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).b("suggest", false).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -153,6 +158,11 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
         if topic != "fresh" and topic != "ask" and topic != "keep" { fail "new_topic is fresh, ask or keep." }
         o.m.insert(String("new_topic"), Json.Str(topic))
     }
+    if has(args.copy(), "suggest") {
+        let v = at(args.copy(), "suggest")
+        let on = if v == Json.Null { false } else if let b = v.as_bool() { b } else { fail "suggest is true or false." }
+        o.m.insert(String("suggest"), Json.Bool(on))
+    }
     if has(args.copy(), "config") {
         let changes = at(args.copy(), "config")
         var config = LinkedMap<String, Json>()
@@ -211,6 +221,13 @@ pub fn busy_of(agent: Json, defaults: Json) -> String {
         if busy.len() > 0 { return busy }
     }
     return if str_at(defaults, "busy") == some(String("queue")) { String("queue") } else { String("steer") }
+}
+
+// Whether the agent's program suggests the person's next message: its own
+// `suggest`, or the default's, which is off until the person turns it on.
+pub fn suggests_of(agent: Json, defaults: Json) -> bool {
+    if let on = bool_at(agent, "suggest") { return on }
+    return bool_at(defaults, "suggest") ?? false
 }
 
 // The system an agent's computer is made on: its own `computer_system`, or the
@@ -322,6 +339,22 @@ fn an_agent_follows_what_it_hasnt_set() {
     assert("{config_of(codex.copy(), d.copy())}" == "\{\}")
     assert(busy_of(Obj.new().done(), blank()) == "steer")
     assert(mode_of(codex, blank()) == "auto")
+}
+
+@test
+fn suggesting_is_off_until_turned_on() {
+    assert(bool_at(blank(), "suggest") == some(false))
+    assert(not suggests_of(Obj.new().done(), blank()))
+    let on = apply(blank(), Obj.new().b("suggest", true).done())!
+    assert(suggests_of(Obj.new().done(), on.copy()))
+    assert(not suggests_of(Obj.new().b("suggest", false).done(), on.copy()))
+    assert(suggests_of(Obj.new().b("suggest", true).done(), blank()))
+    assert(bool_at(apply(on.copy(), Obj.new().j("suggest", Json.Null).done())!, "suggest") == some(false))
+    assert(bool_at(apply(on, Obj.new().s("busy", String("queue")).done())!, "suggest") == some(true))
+    assert(refused(Obj.new().s("suggest", String("yes")).done()))
+    // Kept from before there was a `suggest`, it's off.
+    assert(bool_at(filled(Obj.new().s("busy", String("queue")).done()), "suggest") == some(false))
+    assert(not suggests_of(Obj.new().done(), Obj.new().done()))
 }
 
 @test
