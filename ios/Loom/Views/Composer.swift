@@ -1186,6 +1186,8 @@ struct PieceArt {
         if p.id.hasPrefix(PieceKind.card) { return drawCard(a, font: font, most: most) }
         let ink = UIColor(P.ink)
         var icon: UIImage?
+        // A picture's tiny copy, which fills its square; a symbol keeps its own shape.
+        var picture = false
         var words = ""
         var color = ink
         var underline = true
@@ -1217,6 +1219,7 @@ struct PieceArt {
                 let f = files[p.id]
                 if let f, f.picture, let small = Pictures.kept(f.path, side: AttachedRow.picture) {
                     icon = small
+                    picture = true
                 } else {
                     icon = UIImage(systemName: f?.picture == true ? "photo" : "doc")?.withTintColor(UIColor(P.ink3), renderingMode: .alwaysOriginal)
                 }
@@ -1254,9 +1257,13 @@ struct PieceArt {
             var x: CGFloat = 2
             if let icon {
                 let box = CGRect(x: x, y: (height - side) / 2, width: side, height: side)
-                UIBezierPath(roundedRect: box, cornerRadius: 3).addClip()
-                icon.draw(in: box)
-                UIGraphicsGetCurrentContext()?.resetClip()
+                if picture {
+                    Pictures.drawFilling(icon, in: box)
+                } else {
+                    UIBezierPath(roundedRect: box, cornerRadius: 3).addClip()
+                    icon.draw(in: box)
+                    UIGraphicsGetCurrentContext()?.resetClip()
+                }
                 x += side + gap
             }
             // One line, cut with an ellipsis where it doesn't fit.

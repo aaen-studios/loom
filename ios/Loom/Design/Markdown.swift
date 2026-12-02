@@ -275,16 +275,16 @@ struct MarkdownView: View {
             .foregroundStyle(P.ink3)
     }
 
-    /// A site's icon at 14 points, with loom's small radius, kept once it's made.
+    /// A site's icon, or a picture's tiny copy, at 14 points with loom's small radius,
+    /// kept once it's made. It fills its square, its middle kept, so a tall or a wide
+    /// picture never reaches past its line (LOO-585).
     static func siteIcon(_ path: String) -> UIImage? {
         let key = path as NSString
         if let kept = siteIcons.object(forKey: key) { return kept }
         guard let image = UIImage(contentsOfFile: path) else { return nil }
         let side: CGFloat = 14
         let made = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            let box = CGRect(x: 0, y: 0, width: side, height: side)
-            UIBezierPath(roundedRect: box, cornerRadius: 3).addClip()
-            image.draw(in: box)
+            Pictures.drawFilling(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         }
         siteIcons.setObject(made, forKey: key)
         return made

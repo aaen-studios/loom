@@ -4427,9 +4427,12 @@ pub struct Inline<'a> {
     pub agent: &'a dyn Fn(&str) -> Option<(String, String)>,
     /// Where the icon for a file of this name is.
     pub file_icon: &'a dyn Fn(&str) -> String,
-    /// For a picture it mentions, by its `loom:file/` link, where its fetched thumbnail
-    /// is, drawn in place of the icon.
+    /// For a picture it mentions, by its `loom:file/` link, where its tiny copy is, drawn
+    /// in place of the icon.
     pub file_thumb: &'a dyn Fn(&str) -> Option<String>,
+    /// For a picture sent with it, by its file, where its tiny copy is: a square of its
+    /// middle, so a tall or a wide picture fills its box as an icon does.
+    pub picture: &'a dyn Fn(&str) -> Option<String>,
 }
 
 /// A message's words with its links and mentions as the chat shows them (PLAN.md,
@@ -4530,7 +4533,7 @@ fn line_links(line: &str, inline: &Inline) -> String {
                     out.push_str(&img(&src, 14, 14));
                     out.push_str(&format!("[{}]({url})", middle_cut(words, PILL_NAME)));
                 } else if let Some(sha) = url.strip_prefix("loom-file:") {
-                    let src = (inline.icon_src)(sha)
+                    let src = (inline.picture)(sha)
                         .filter(|_| is_picture(words))
                         .unwrap_or_else(|| (inline.file_icon)(words));
                     out.push_str(&img(&src, 14, 14));
@@ -5197,6 +5200,7 @@ mod card_tests {
             agent: &|_| None,
             file_icon: &file,
             file_thumb: &none,
+            picture: &none,
         };
         let shown = |t: &str| with_link_icons(t, &inline);
         assert_eq!(
@@ -13993,6 +13997,7 @@ mod tests {
             agent: &none,
             file_icon: &file,
             file_thumb: &no_thumb,
+            picture: &no_thumb,
         };
         assert_eq!(
             with_link_icons("See https://a.example/x.", &inline),
@@ -14034,7 +14039,10 @@ mod tests {
     #[test]
     fn a_mention_shows_its_agent_in_its_colour_and_a_file_with_its_icon() {
         let links = HashMap::new();
-        let src = |sha: &str| (sha == "pic").then(|| "/thumbs/pic".to_string());
+        // A site's icon by its file, which a picture sent with a message doesn't use: it
+        // shows its square copy (LOO-585).
+        let src = |sha: &str| (sha == "pic").then(|| "/site-icons/pic".to_string());
+        let square = |sha: &str| (sha == "pic").then(|| "/thumbs/pic".to_string());
         let agent =
             |id: &str| (id == "a1").then(|| ("#9c8636".to_string(), "/thread/a1".to_string()));
         let file = |name: &str| format!("/icons/{name}");
@@ -14047,6 +14055,7 @@ mod tests {
             agent: &agent,
             file_icon: &file,
             file_thumb: &thumb,
+            picture: &square,
         };
         // A link to its chat, its thread and its name in it (LOO-301).
         assert_eq!(

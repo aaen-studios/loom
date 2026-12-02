@@ -22163,8 +22163,8 @@ fn quote_view(
             Some(path) => img(std::path::PathBuf::from(path))
                 .when_some(chat_images(), |i, c| i.image_cache(&c))
                 .flex_none()
-                .size(px(16.0))
-                .rounded(px(3.0))
+                .size(px(INLINE_THUMB))
+                .rounded(px(INLINE_THUMB_RADIUS))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => Icon::new(if f.image() { Ico::Image } else { Ico::FileText })
@@ -27251,13 +27251,21 @@ fn linked_words(p: Palette, text: &str, m: &Message) -> String {
             .map(|path| format!("{SITE_ICON}{path}"))
             .unwrap_or_default()
     };
-    // A picture a reply names, by its tiny thumbnail.
+    // A picture's tiny copy, a square of its middle, by its thumbnail's file.
+    let picture = |sha: &str| {
+        let path = badge_icon(sha)?;
+        Some(format!(
+            "{SITE_ICON}{}",
+            inline_thumb(&path).unwrap_or(path)
+        ))
+    };
+    // A picture a reply names, by its tiny copy.
     let file_thumb = |url: &str| {
         let x = m
             .mentions
             .iter()
             .find(|x| model::file_mention(&x.agent, &x.path, &x.name).0 == url)?;
-        icon_src(x.thumb.as_deref()?)
+        picture(x.thumb.as_deref()?)
     };
     LINK_TIPS.with(|t| {
         let mut t = t.borrow_mut();
@@ -27284,6 +27292,7 @@ fn linked_words(p: Palette, text: &str, m: &Message) -> String {
             agent: &agent,
             file_icon: &file_icon,
             file_thumb: &file_thumb,
+            picture: &picture,
         },
     )
 }
@@ -27567,9 +27576,9 @@ fn composer_piece_of(
         };
         let picture = match small {
             Some(small) if a.image() => img(ImageSource::Render(small.clone()))
-                .size(px(16.0))
+                .size(px(INLINE_THUMB))
                 .flex_none()
-                .rounded(px(3.0))
+                .rounded(px(INLINE_THUMB_RADIUS))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             _ => match mention_file_icon(&a.name, &hex_of(p.ink_3)) {
@@ -27727,6 +27736,81 @@ fn mention_svg(name: &str, svg: impl FnOnce() -> String) -> Option<String> {
         std::fs::write(&path, svg()).ok()?;
     }
     Some(path)
+}
+
+/// How big a picture's tiny copy is where a file is named: in a message's words, a
+/// composer's piece and a quote, as the icons beside it are; and its corners' radius.
+const INLINE_THUMB: f32 = 14.0;
+const INLINE_THUMB_RADIUS: f32 = 3.0;
+/// How many pixels a side the file of a picture's tiny copy has, for the sharpest screen.
+const INLINE_THUMB_PX: u32 = 48;
+
+thread_local! {
+    /// The square copies `inline_thumb` made, by the thumbnail they're of: None where it
+    /// couldn't be read.
+    static INLINE_THUMBS: RefCell<HashMap<String, Option<String>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// A picture's tiny copy for a line of words (`linked_words`), from its thumbnail at
+/// `path`: its middle square with round corners, as a PNG in the cache, made the first
+/// time it's asked for. A line draws a picture fitted into its 14 px box, so a tall or a
+/// wide one would be a sliver; a square fills it (LOO-585).
+fn inline_thumb(path: &str) -> Option<String> {
+    if let Some(made) = INLINE_THUMBS.with(|t| t.borrow().get(path).cloned()) {
+        return made;
+    }
+    let made = (|| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        path.hash(&mut h);
+        let out = format!("{}/square-{:x}.png", mention_dir()?, h.finish());
+        if !std::path::Path::new(&out).exists() {
+            square_file(path, &out)?;
+        }
+        Some(out)
+    })();
+    INLINE_THUMBS.with(|t| t.borrow_mut().insert(path.to_string(), made.clone()));
+    made
+}
+
+/// Writes the tiny copy of the picture at `from` to `to`, as a PNG (`inline_thumb`).
+fn square_file(from: &str, to: &str) -> Option<()> {
+    let mut rgba = picture_pixels(&std::fs::read(from).ok()?)?;
+    // `picture_pixels` gives BGRA.
+    for px in rgba.pixels_mut() {
+        px.0.swap(0, 2);
+    }
+    let radius = INLINE_THUMB_PX as f32 * INLINE_THUMB_RADIUS / INLINE_THUMB;
+    square_thumb(&rgba, INLINE_THUMB_PX, radius)
+        .save_with_format(to, image::ImageFormat::Png)
+        .ok()
+}
+
+/// `picture` cropped to its middle square, `side` pixels a side, with corners rounded at
+/// `radius`, clear outside them.
+fn square_thumb(picture: &image::RgbaImage, side: u32, radius: f32) -> image::RgbaImage {
+    let (w, h) = picture.dimensions();
+    if w == 0 || h == 0 {
+        return image::RgbaImage::new(side, side);
+    }
+    let edge = w.min(h);
+    let middle =
+        image::imageops::crop_imm(picture, (w - edge) / 2, (h - edge) / 2, edge, edge).to_image();
+    let mut out =
+        image::imageops::resize(&middle, side, side, image::imageops::FilterType::Triangle);
+    let s = side as f32;
+    for (x, y, px) in out.enumerate_pixels_mut() {
+        // How far the pixel's middle is outside its corner's circle, if it's in a corner.
+        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+        let dx = (radius - cx).max(cx - (s - radius)).max(0.0);
+        let dy = (radius - cy).max(cy - (s - radius)).max(0.0);
+        if dx > 0.0 && dy > 0.0 {
+            let cover = (radius - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+            px.0[3] = (px.0[3] as f32 * cover).round() as u8;
+        }
+    }
+    out
 }
 
 /// An agent's thread in its shape and `color`, 14 by 14, still, as an SVG file: a long
@@ -30464,7 +30548,80 @@ mod fan_tests {
 
 #[cfg(test)]
 mod picture_tests {
-    use super::{card_crop, fit, picture_size, viewer_size, PICTURE_H, PICTURE_W};
+    use super::{
+        card_crop, fit, picture_size, square_file, square_thumb, viewer_size, PICTURE_H, PICTURE_W,
+    };
+
+    /// A picture in bands of red, green and blue, across a tall one and down a wide one,
+    /// the middle green and as long as its short side.
+    fn banded(w: u32, h: u32) -> image::RgbaImage {
+        let edge = w.min(h);
+        image::RgbaImage::from_fn(w, h, |x, y| {
+            let (at, long) = if h > w { (y, h) } else { (x, w) };
+            let start = (long - edge) / 2;
+            if at < start {
+                image::Rgba([255, 0, 0, 255])
+            } else if at < start + edge {
+                image::Rgba([0, 255, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            }
+        })
+    }
+
+    /// A picture's tiny copy in a line is a square of its middle, its corners clear, so a
+    /// tall or a wide picture fills its box as an icon does (LOO-585).
+    #[test]
+    fn a_pictures_tiny_copy_is_the_square_of_its_middle() {
+        for (w, h) in [(1320, 2868), (3000, 400), (64, 64)] {
+            let out = square_thumb(&banded(w, h), 48, 10.0);
+            assert_eq!(out.dimensions(), (48, 48), "{w}x{h}");
+            // Only the middle shows: all of it green, none of the bands either side.
+            for (x, y, px) in out.enumerate_pixels() {
+                if px.0[3] == 0 {
+                    continue;
+                }
+                assert!(
+                    px.0[0] < 40 && px.0[2] < 40,
+                    "{w}x{h} at {x},{y}: {:?}",
+                    px.0
+                );
+            }
+            // Its corners are round: clear at the very corner, whole along the edges' middles.
+            for (x, y) in [(0, 0), (47, 0), (0, 47), (47, 47)] {
+                assert_eq!(out.get_pixel(x, y).0[3], 0, "{w}x{h} corner {x},{y}");
+            }
+            for (x, y) in [(24, 0), (0, 24), (47, 24), (24, 47), (24, 24)] {
+                assert_eq!(out.get_pixel(x, y).0[3], 255, "{w}x{h} edge {x},{y}");
+            }
+        }
+        // A picture with no pixels is a clear square.
+        let none = square_thumb(&image::RgbaImage::new(0, 0), 48, 10.0);
+        assert_eq!(none.dimensions(), (48, 48));
+    }
+
+    /// The square is a file made from the thumbnail's, a JPEG as a thumbnail often is.
+    #[test]
+    fn a_pictures_tiny_copy_is_a_square_file() {
+        let dir = std::env::temp_dir().join(format!("loom-inline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("tall.thumb");
+        image::DynamicImage::ImageRgba8(banded(236, 512))
+            .to_rgb8()
+            .save_with_format(&from, image::ImageFormat::Jpeg)
+            .unwrap();
+        let to = dir.join("square.png").to_string_lossy().into_owned();
+        assert!(square_file(&from.to_string_lossy(), &to).is_some());
+        assert_eq!(picture_size(&to), Some((48, 48)));
+        let made = image::open(&to).unwrap().to_rgba8();
+        let middle = made.get_pixel(24, 24).0;
+        assert!(
+            middle[1] > 200 && middle[0] < 60 && middle[2] < 60,
+            "{middle:?}"
+        );
+        assert!(square_file(&dir.join("gone").to_string_lossy(), &to).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_stacks_card_is_the_middle_of_its_picture() {

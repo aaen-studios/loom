@@ -359,6 +359,12 @@ impl InlineFlow {
         img(source.clone())
             .id(ix)
             .object_fit(ObjectFit::Contain)
+            // loom: the box its line laid out, whatever the picture's own shape, which
+            // `img` would otherwise take as its aspect ratio and draw past the line's
+            // height: a tall picture given 14 by 14 drew 14 by 30.
+            .when(size.width > Pixels::ZERO && size.height > Pixels::ZERO, |this| {
+                this.aspect_ratio(size.width / size.height)
+            })
             .max_w(relative(1.))
             .w(size.width)
             .h(size.height)
