@@ -9,7 +9,7 @@ module server.commands
 // own push token.
 import std.fs
 import std.json.{Json}
-import shared.obj.{Obj}
+import shared.obj.{Obj, str_at}
 
 // Whether an agent runs a command at once, asks its person first, or can't.
 pub enum Access {
@@ -42,8 +42,8 @@ const COMMANDS: [Command; 112] = [
     Command { name: "room.update", args: "conversation, name?, members?, color?, default?, at_once?", does: "Changes a group chat's name, members, colour, default agent or how many answer at once." },
     Command { name: "messages.pinned", args: "conversation, before? (a pinned message id), limit? (up to 100)", does: "The pinned messages in a conversation, the newest pin first, how many there are, and whether there are more." },
     Command { name: "message.delete", args: "message", does: "Deletes a message from its chat, leaving a mark where it was, for every device; its agent is told it's gone." },
-    Command { name: "agent.create", args: "name, acp_agent? (left out: the default brain), backup? (the program that takes over when its own runs out; left out: the default's), instructions, mcp? (names of MCP servers; left out: every one your person has, but those they kept to some agents), color?, shape? (its shape in the sidebar: loop, coil, bow, heart, star, knot, snail or yarn; left out: the plain thread), isolated? (true runs it in a sandbox), network? (hosts it may reach, [] for none; null for everything), private? (true makes it secluded, cut off from everything the person's other agents share), group? (a sidebar folder's id to put it in)", does: "Makes an agent. It starts out asking first; an isolated agent's are isolated, with no more network than its own, and a secluded agent's are secluded." },
-    Command { name: "agent.update", args: #"agent, and what changes: name, instructions, mcp, color, shape (loop, coil, bow, heart, star, knot, snail, yarn, drawn for its drawing, or "" for the plain thread), folder, permission (ask, auto or allow), busy (queue or steer), backup (a program, or none), config ({option: value}), code_mode (false for plain tools), isolated (true runs it in a sandbox), network (hosts it may reach, [] for none, null for everything), private (true makes it secluded, cut off from everything shared; an agent in a group chat is taken out first); null follows the default"#, does: "Changes an agent. A looser permission mode, where it runs, or whether it's secluded, asks the person." },
+    Command { name: "agent.create", args: "name, acp_agent? (left out: the default brain), backup? (the program that takes over when its own runs out; left out: the default's), instructions, mcp? (names of MCP servers; left out: every one your person has, but those they kept to some agents), color?, shape? (its shape in the sidebar: loop, coil, bow, heart, star, knot, snail or yarn; left out: the plain thread), isolated? (true runs it in a sandbox), network? (hosts it may reach, [] for none; null for everything), private? (true makes it secluded, cut off from everything the person's other agents share), compact_at? (the context in tokens at which its Claude Code sessions compact; 200000 if left out), group? (a sidebar folder's id to put it in)", does: "Makes an agent. It starts out asking first; an isolated agent's are isolated, with no more network than its own, and a secluded agent's are secluded." },
+    Command { name: "agent.update", args: #"agent, and what changes: name, instructions, mcp, color, shape (loop, coil, bow, heart, star, knot, snail, yarn, drawn for its drawing, or "" for the plain thread), folder, permission (ask, auto or allow), busy (queue or steer), backup (a program, or none), config ({option: value}), code_mode (false for plain tools), isolated (true runs it in a sandbox), network (hosts it may reach, [] for none, null for everything), private (true makes it secluded, cut off from everything shared; an agent in a group chat is taken out first), compact_at (the context in tokens at which its Claude Code sessions compact, 100000 to 1000000, 0 for Claude Code's own; 200000 if never set); null follows the default"#, does: "Changes an agent. A looser permission mode, where it runs, or whether it's secluded, asks the person." },
     Command { name: "agent.revisions", args: "agent", does: "Every revision of an agent's instructions." },
     Command { name: "agent.rollback", args: "agent, revision", does: "Puts an agent back as it was at a revision." },
     Command { name: "agent.delete", args: "agent", does: "Deletes an agent." },
@@ -61,8 +61,8 @@ const COMMANDS: [Command; 112] = [
     Command { name: "profile.get", args: "", does: "The person's profile, which every agent starts with." },
     Command { name: "profile.put", args: "text", does: "Writes the person's whole profile anew." },
     Command { name: "voice.get", args: "", does: "The person's voice settings: the dictation and speech engines, their settings, and which services they have a key for, never a key." },
-    Command { name: "defaults.get", args: "", does: "The agent defaults every agent follows unless it sets its own: brain, backup, config (per program), permission, instructions and busy." },
-    Command { name: "defaults.put", args: #"what changes: brain, backup, config ({program: {option: value or null}}), permission (ask, auto or allow), instructions, busy (queue or steer)"#, does: "Changes the agent defaults, for every agent that follows them." },
+    Command { name: "defaults.get", args: "", does: "The agent defaults every agent follows unless it sets its own: brain, backup, config (per program), permission, instructions, busy and new_topic." },
+    Command { name: "defaults.put", args: #"what changes: brain, backup, config ({program: {option: value or null}}), permission (ask, auto or allow), instructions, busy (queue or steer), new_topic (ask, fresh or keep)"#, does: "Changes the agent defaults, for every agent that follows them." },
     Command { name: "rule.list", args: "agent? (its own and every agent's; all of them without)", does: "The rules on what's touched, each with what it says in words." },
     Command { name: "rule.put", args: "then (allow, ask or deny), and site, path, command, tool (server.tool), effect (read or write) or started_by (person, owner, admin, member, agent, routine, webhook, script or plugin), agent? (left out: every agent), note?; or id and what changes", does: "Adds or changes a rule on what agents touch." },
     Command { name: "rule.delete", args: "id", does: "Removes a rule." },
@@ -188,10 +188,65 @@ pub fn catalog() -> List<Json> {
     return out
 }
 
+// How many commands a filter gives at most.
+const FOUND_MOST: usize = 12
+
+// What list_commands answers (PLAN.md, "Brief answers", #429), kept brief, since it
+// stays in the agent's context. With `name`, that command whole: its args, what it
+// does and how it runs. With `filter`, the commands whose name, args or what they do
+// has each of its words, whole, at most FOUND_MOST. With neither, every command's name,
+// by what it's about, in a line each. Gives the text and whether it's an answer
+// rather than a refusal.
+pub fn listed(name: String, filter: String) -> (String, bool) {
+    let all = catalog()
+    let wanted = name.trim().copy()
+    if wanted.len() > 0 {
+        for c in all {
+            if (str_at(c.copy(), "name") ?? String()) == wanted { return ("{c}", true) }
+        }
+        return ("There's no command {wanted}. list_commands with filter finds commands by a word, such as filter: \"routine\".", false)
+    }
+    let words = filter.to_lower_root().split_whitespace()
+    if words.len() > 0 {
+        var found = List<Json>()
+        var more: usize = 0
+        for c in all {
+            let said = "{str_at(c.copy(), "name") ?? String()} {str_at(c.copy(), "does") ?? String()} {str_at(c.copy(), "args") ?? String()}".to_lower_root()
+            var each = true
+            for w in words {
+                if not said.contains(w.copy()) { each = false }
+            }
+            if not each { continue }
+            if found.len() < FOUND_MOST { found.push(c.copy()) } else { more += 1 }
+        }
+        if found.is_empty() { return ("No command has {filter.trim()}. list_commands with no filter lists every command's name.", true) }
+        let rest = if more > 0 { "\n{more} more have it: give more words to find fewer." } else { String() }
+        return ("{Json.Array(found)}{rest}", true)
+    }
+    // Every name, by the thing before its dot, in the order they're listed.
+    var groups = LinkedMap<String, List<String>>()
+    for c in COMMANDS {
+        let whole = String(c.name)
+        let dot = whole.find(".") ?? whole.len()
+        let thing = whole[..dot].copy()
+        let verb = if dot < whole.len() { whole[dot + 1..].copy() } else { String() }
+        if let verbs = mut groups.find(thing.copy()) {
+            verbs.push(verb)
+        } else {
+            groups.insert(thing, [verb].to_list())
+        }
+    }
+    var lines = List<String>()
+    for (thing, verbs) in groups {
+        lines.push("{thing}: {verbs.join(", ")}")
+    }
+    return ("Every command, as thing.verb, such as agent.create:\n{lines.join("\n")}\n\nlist_commands with name gives a command's args, what it does and whether it asks your person first. filter finds commands by words.", true)
+}
+
 // The commands the instance has that list_commands doesn't list: the app's own, which
 // an agent reaches only by asking its person. The test below reads the instance's
 // commands, so a new one is here or in COMMANDS from its first day.
-const UNLISTED: [str; 36] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "view.action"]
+const UNLISTED: [str; 37] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "topic.fresh", "view.action"]
 
 // Whether the instance has the command `name`, listed or not.
 pub fn known(name: String) -> bool {
@@ -288,4 +343,16 @@ fn every_command_the_instance_has_is_known() {
         if not known(name.copy()) { panic("{name} is a command the instance has, but neither COMMANDS nor UNLISTED has it") }
     }
     assert(seen > 150)
+}
+
+@test
+fn list_commands_says_names_and_finds_one() {
+    let (names, answered) = listed(String(), String())
+    assert(answered and names.contains("agent: create, update") and names.contains("routine: ") and names.len() < 4000 and not names.contains("Makes a conversation"))
+    let (one, found) = listed(String("routine.put"), String())
+    assert(found and one.starts_with("\{\"name\":\"routine.put\"") and one.contains("\"args\""))
+    let (none_such, refused) = listed(String("routine.nothing"), String())
+    assert(not refused and none_such.contains("filter"))
+    let (some_of, searched) = listed(String(), String("Agent CREATE"))
+    assert(searched and some_of.contains("\"agent.create\"") and not some_of.contains("\"table.write\""))
 }

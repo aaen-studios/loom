@@ -164,7 +164,7 @@ fn run(i: Instance, fake: String) ! Error {
     let ready = try card_in(mut app, mark, "fake", "ready")
     try check(str_at(ready, "said") == some(String("echo, add, key_length")), "the card goes on to ready, with the tools it found")
     let added = reply_text(try reply_in(mut app, chat.copy()))
-    try check(added.contains("add_mcp_server: Your person added fake, with the tools echo, add, key_length."), "the agent hears it was added, with its tools")
+    try check(added.contains("add_mcp_server: Your person added fake, with 3 tools: echo, add, key_length."), "the agent hears it was added, with its tools")
     try check(added.contains("mcp.fake.echo("), "and its session finds them at once, without a new one")
     let listed = "{try app.cmd("q_9", "mcp.list", Obj.new().done())}"
     try check(listed.contains(#""name":"fake""#) and listed.contains(#""FAKE_KEY":{"secret":"FAKE_KEY"}"#), "the server is the person's, with its key as their secret")
@@ -190,7 +190,7 @@ fn run(i: Instance, fake: String) ! Error {
     let signed = try card_in(mut app, mark, "acta", "ready")
     try check(str_at(signed, "said") == some(String("whoami")), "the card is ready once they have, with the server's tools")
     let after_sign_in = reply_text(try reply_in(mut app, chat.copy()))
-    try check(after_sign_in.contains("add_mcp_server: Your person added acta, with the tools whoami."), "and the agent, which waited, hears it's ready")
+    try check(after_sign_in.contains("add_mcp_server: Your person added acta, with 1 tool: whoami."), "and the agent, which waited, hears it's ready")
     let found = try say(mut app, chat.copy(), String("m_6"), String(#"/mcpkeep search_tools {"query":"whoami"}"#))
     try check(found.contains("mcp.acta.whoami("), "its session has the server's tools, with the sign-in")
 

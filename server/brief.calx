@@ -1,0 +1,105 @@
+module server.brief
+
+// What an agent hears back from loom's own tools, kept brief (PLAN.md, "Brief
+// answers", #429). A tool's result stays in the agent's context for the rest of
+// its session and goes again with every model call after it, so a command that
+// writes answers with what it made or changed, never the whole thing back (an
+// agent that just wrote an agent's instructions doesn't need them again), and a
+// long list of names says how many there are and a few of them.
+import std.json.{Json}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+
+// How many of a long list of names are said.
+pub const NAMES_SAID: usize = 8
+
+/// `names`, as `what` (such as "tool"): each of them up to NAMES_SAID, or else how many
+/// there are and the first NAMES_SAID: "285 tools, among them a, b, …".
+pub fn few(names: List<String>, what: str) -> String {
+    let counted = if names.len() == 1 { "1 {what}" } else { "{names.len()} {what}s" }
+    if names.len() <= NAMES_SAID { return "{counted}: {names.join(", ")}" }
+    var shown = List<String>()
+    for n in names {
+        if shown.len() >= NAMES_SAID { break }
+        shown.push(n.copy())
+    }
+    return "{counted}, among them {shown.join(", ")}"
+}
+
+/// An agent as a command that made or changed it tells the agent that ran it: its id,
+/// name and revision, its program and what it's for, and how it runs where that's its
+/// own, never its instructions, its options or its servers.
+pub fn agent(a: Json) -> Json {
+    var o = Obj.new().s("id", str_at(a.copy(), "id") ?? String()).s("name", str_at(a.copy(), "name") ?? String()).i("revision", int_at(a.copy(), "revision") ?? 0)
+    o = o.maybe("acp_agent", str_at(a.copy(), "acp_agent")).maybe("for", str_at(a.copy(), "for")).maybe("permission", str_at(a.copy(), "permission")).maybe("group", str_at(a.copy(), "group"))
+    if bool_at(a.copy(), "private") == some(true) { o = o.b("private", true) }
+    if bool_at(a.copy(), "isolated") == some(true) { o = o.b("isolated", true) }
+    if bool_at(a, "code_mode") == some(false) { o = o.b("code_mode", false) }
+    return o.done()
+}
+
+/// The arguments a command was given, but the one naming what it changes: what it
+/// changed.
+fn changed(args: Json, but: str) -> Json {
+    var out = List<Json>()
+    if let Json.Object(m) = args {
+        for (k, _) in m {
+            if k != but { out.push(Json.Str(k.copy())) }
+        }
+    }
+    return Json.Array(out)
+}
+
+/// What an agent hears of command `name`, run with `args`, that answered `v`, kept
+/// brief; none where all of it is what it asked for. A string is said as it is.
+pub fn answer(name: String, args: Json, v: Json) -> Json? {
+    if name == "agent.create" {
+        let a = at(v, "agent")
+        if a == Json.Null { return none }
+        return some(Obj.new().j("agent", agent(a)).done())
+    }
+    if name == "agent.update" or name == "agent.rollback" {
+        let a = at(v, "agent")
+        if a == Json.Null { return none }
+        return some(Obj.new().j("agent", agent(a)).j("changed", changed(args, "agent")).done())
+    }
+    if name == "mcp.test" {
+        let Json.Array(tools) = at(v.copy(), "tools") else return none
+        var names = List<String>()
+        for t in tools { names.push(t.as_str() ?? String()) }
+        if names.len() <= NAMES_SAID { return none }
+        var o = Obj.new().i("tools", i64.wrap(names.len())).s("said", "It works, with {few(names, "tool")}.")
+        if let s = bool_at(v, "signed_in") { o = o.b("signed_in", s) }
+        return some(o.done())
+    }
+    return none
+}
+
+@test
+fn says_a_few_of_many() {
+    assert(few([String("a"), String("b")], "tool") == "2 tools: a, b" and few([String("a")], "tool") == "1 tool: a")
+    var many = List<String>()
+    for k in 0..285 { many.push("t{k}") }
+    assert(few(many, "tool") == "285 tools, among them t0, t1, t2, t3, t4, t5, t6, t7")
+}
+
+@test
+fn an_agent_comes_back_without_its_instructions() {
+    let whole = Obj.new().s("id", String("a_1")).s("name", String("Inbox")).i("revision", 2).s("acp_agent", String("claude")).s("instructions", String("A long text.")).s("permission", String("ask")).j("options", Json.Array(List<Json>())).b("private", false).b("code_mode", true).done()
+    let short = agent(whole.copy())
+    assert(str_at(short.copy(), "id") == some(String("a_1")) and int_at(short.copy(), "revision") == some(2) and str_at(short.copy(), "permission") == some(String("ask")))
+    assert(at(short.copy(), "instructions") == Json.Null and at(short.copy(), "options") == Json.Null and at(short.copy(), "private") == Json.Null and at(short, "code_mode") == Json.Null)
+    let updated = answer(String("agent.update"), Obj.new().s("agent", String("a_1")).s("instructions", String("A long text.")).s("name", String("Inbox")).done(), Obj.new().j("agent", whole.copy()).done()) ?? Json.Null
+    assert("{at(updated, "changed")}" == #"["instructions","name"]"#)
+    let made = answer(String("agent.create"), Json.Null, Obj.new().j("agent", whole).done()) ?? Json.Null
+    assert(str_at(at(made, "agent"), "name") == some(String("Inbox")))
+}
+
+@test
+fn a_test_with_many_tools_says_a_few() {
+    var many = List<Json>()
+    for k in 0..285 { many.push(Json.Str("vercel_{k}")) }
+    let said = answer(String("mcp.test"), Json.Null, Obj.new().j("tools", Json.Array(many)).done()) ?? Json.Null
+    assert(int_at(said.copy(), "tools") == some(285) and (str_at(said, "said") ?? String()).contains("among them vercel_0"))
+    assert(answer(String("mcp.test"), Json.Null, Obj.new().j("tools", Json.Array([Json.Str(String("echo"))])).done()) == none)
+    assert(answer(String("table.list"), Json.Null, Obj.new().done()) == none)
+}

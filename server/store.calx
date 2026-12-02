@@ -27,6 +27,7 @@ import server.defaults.{blank, filled}
 import server.routines.{RESTARTED_WAITING}
 import shared.checkpoint
 import server.vault
+import server.fill
 
 // A search snippet as words, without the Markdown it was written in: a link
 // as its text, no code ticks, bold or strike marks, list and heading marks,
@@ -209,11 +210,13 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
 -- in it of its window (PLAN.md, "One endless chat"); when its program last compacted
 -- it (0 for not since it began); whether its program compacts one on request; in a
 -- group chat, the member whose it is; and whether the person asked for its next turn
--- to start a fresh session.
+-- to start a fresh session; and what fills it, its turns as loom counted them
+-- (server/fill.calx).
 CREATE TABLE IF NOT EXISTS contexts (
     user TEXT NOT NULL REFERENCES users(id), conversation TEXT NOT NULL, used INTEGER NOT NULL,
     size INTEGER NOT NULL, compacted INTEGER NOT NULL DEFAULT 0, compacts INTEGER NOT NULL DEFAULT 0,
-    agent TEXT NOT NULL DEFAULT '', fresh INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user, conversation));
+    agent TEXT NOT NULL DEFAULT '', fresh INTEGER NOT NULL DEFAULT 0, fill TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (user, conversation));
 -- The limits of a person's plan with an agent program, as the program last reported them
 -- (PLAN.md, "Usage limits"): its plan's name, and how much of the session and the week
 -- is used, with when each resets.
@@ -470,7 +473,7 @@ fn conversation_of(r: List<Value>) -> Json {
     }
     // How full its session's context is, once its program has said.
     let size = int(r[13].copy())
-    if size > 0 { o = o.j("context", context_of(int(r[12].copy()), size, int(r[14].copy()), int(r[15].copy()) != 0, text(r[16].copy()), int(r[17].copy()), int(r[18].copy()))) }
+    if size > 0 { o = o.j("context", context_of(int(r[12].copy()), size, int(r[14].copy()), int(r[15].copy()) != 0, text(r[16].copy()), int(r[17].copy()), int(r[18].copy()), text(r[23].copy()))) }
     // Its agent's chat with the person, or a thread an agent made beside it: who made it.
     if int(r[19].copy()) != 0 { o = o.b("main", true) }
     let made_by = text(r[20].copy())
@@ -508,8 +511,11 @@ const COSTS: str = "LEFT JOIN meta mt ON mt.key = 'turn_tokens/' || c.user || '/
 // window, when its program last compacted it, whether its program compacts one
 // on request, in a group chat the member whose it is, and what the chat costs,
 // its person's last turn's tokens and the last 24 hours' of every turn there.
-fn context_of(used: i64, size: i64, compacted: i64, compacts: bool, agent: String, turn: i64, day: i64) -> Json {
+fn context_of(used: i64, size: i64, compacted: i64, compacts: bool, agent: String, turn: i64, day: i64, kept_fill: String) -> Json {
     var o = Obj.new().i("used", used).i("size", size)
+    // What fills it, by turn (server/fill.calx), once a turn was counted.
+    let filled_by = fill.shown(kept_fill, used)
+    if filled_by != Json.Null { o = o.j("fill", filled_by) }
     if compacted > 0 { o = o.i("compacted", compacted) }
     if compacts { o = o.b("compacts", true) }
     if agent.len() > 0 { o = o.s("agent", agent) }
@@ -703,6 +709,12 @@ impl Store {
             if text(r[1].copy()) == "compacted" { compacted = true }
         }
         if not compacted { try s.db.execute_script(String("ALTER TABLE contexts ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0; ALTER TABLE contexts ADD COLUMN compacts INTEGER NOT NULL DEFAULT 0; ALTER TABLE contexts ADD COLUMN agent TEXT NOT NULL DEFAULT ''; ALTER TABLE contexts ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0;")) }
+        // And what fills it (#429), empty for not counted.
+        var filled_in = false
+        for r in try s.db.query(String("PRAGMA table_info(contexts)")) {
+            if text(r[1].copy()) == "fill" { filled_in = true }
+        }
+        if not filled_in { try s.db.execute_script(String("ALTER TABLE contexts ADD COLUMN fill TEXT NOT NULL DEFAULT '';")) }
         // Usage from before it kept the model a turn ended on gets the column, empty
         // for not known (PLAN.md, "A model fallback").
         var modelled = false
@@ -1526,7 +1538,7 @@ impl Store {
     }
 
     pub fn conversation(self, user: String, id: String) -> Json? ! Error {
-        let row = try self.db.query_one("SELECT c.id, c.agent, c.title, c.at, k.id, s.agent, b.from_conversation, b.from_message, rt.routine, cp.program, ak.by, rm.json, cx.used, cx.size, cx.compacted, cx.compacts, cx.agent, CAST(COALESCE(mt.value, '0') AS INTEGER), COALESCE(d.day, 0), {MAIN_COLUMNS}, c.read, (SELECT now FROM model_fallbacks WHERE conversation = c.id) FROM conversations c LEFT JOIN tasks k ON k.conversation = c.id LEFT JOIN sides s ON s.conversation = c.id LEFT JOIN branches b ON b.conversation = c.id LEFT JOIN routine_threads rt ON rt.conversation = c.id LEFT JOIN conversation_programs cp ON cp.conversation = c.id LEFT JOIN asks ak ON ak.conversation = c.id LEFT JOIN rooms rm ON rm.conversation = c.id LEFT JOIN contexts cx ON cx.user = c.user AND cx.conversation = c.id {COSTS} {MAIN_JOINS} WHERE c.id = ? AND c.user = ? AND c.deleted = 0", [t(user.copy()), Value.Int(now() - DAY_MS), t(id), t(user)])
+        let row = try self.db.query_one("SELECT c.id, c.agent, c.title, c.at, k.id, s.agent, b.from_conversation, b.from_message, rt.routine, cp.program, ak.by, rm.json, cx.used, cx.size, cx.compacted, cx.compacts, cx.agent, CAST(COALESCE(mt.value, '0') AS INTEGER), COALESCE(d.day, 0), {MAIN_COLUMNS}, c.read, (SELECT now FROM model_fallbacks WHERE conversation = c.id), cx.fill FROM conversations c LEFT JOIN tasks k ON k.conversation = c.id LEFT JOIN sides s ON s.conversation = c.id LEFT JOIN branches b ON b.conversation = c.id LEFT JOIN routine_threads rt ON rt.conversation = c.id LEFT JOIN conversation_programs cp ON cp.conversation = c.id LEFT JOIN asks ak ON ak.conversation = c.id LEFT JOIN rooms rm ON rm.conversation = c.id LEFT JOIN contexts cx ON cx.user = c.user AND cx.conversation = c.id {COSTS} {MAIN_JOINS} WHERE c.id = ? AND c.user = ? AND c.deleted = 0", [t(user.copy()), Value.Int(now() - DAY_MS), t(id), t(user)])
         let r = row else return none
         return some(conversation_of(r))
     }
@@ -1534,7 +1546,7 @@ impl Store {
     // `agent`'s chat with the person, as every app shows it (`main_chats`): never
     // merely its newest conversation. None until it has one.
     pub fn main_chat(self, user: String, agent: String) -> Json? ! Error {
-        let r = try self.db.query_one(String("SELECT c.id, c.agent, c.title, c.at, NULL, NULL, NULL, NULL, NULL, (SELECT program FROM conversation_programs WHERE conversation = c.id), NULL, NULL, (SELECT used FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT size FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT compacted FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT compacts FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT agent FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'turn_tokens/' || c.user || '/' || c.id), (SELECT COALESCE(SUM(u.total), 0) FROM usage u JOIN runs r ON r.id = u.run WHERE u.user = c.user AND r.conversation = c.id AND u.at >= ?), 1, NULL, c.read, (SELECT now FROM model_fallbacks WHERE conversation = c.id) FROM main_chats mc JOIN conversations c ON c.id = mc.conversation AND c.user = mc.user WHERE mc.user = ? AND mc.agent = ? AND c.deleted = 0"), [Value.Int(now() - DAY_MS), t(user), t(agent)]) else return none
+        let r = try self.db.query_one(String("SELECT c.id, c.agent, c.title, c.at, NULL, NULL, NULL, NULL, NULL, (SELECT program FROM conversation_programs WHERE conversation = c.id), NULL, NULL, (SELECT used FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT size FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT compacted FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT compacts FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT agent FROM contexts WHERE user = c.user AND conversation = c.id), (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'turn_tokens/' || c.user || '/' || c.id), (SELECT COALESCE(SUM(u.total), 0) FROM usage u JOIN runs r ON r.id = u.run WHERE u.user = c.user AND r.conversation = c.id AND u.at >= ?), 1, NULL, c.read, (SELECT now FROM model_fallbacks WHERE conversation = c.id), (SELECT fill FROM contexts WHERE user = c.user AND conversation = c.id) FROM main_chats mc JOIN conversations c ON c.id = mc.conversation AND c.user = mc.user WHERE mc.user = ? AND mc.agent = ? AND c.deleted = 0"), [Value.Int(now() - DAY_MS), t(user), t(agent)]) else return none
         return some(conversation_of(r))
     }
 
@@ -1607,7 +1619,7 @@ impl Store {
 
     pub fn conversations(self, user: String) -> List<Json> ! Error {
         var out = List<Json>()
-        for r in try self.db.query("SELECT c.id, c.agent, c.title, c.at, k.id, s.agent, b.from_conversation, b.from_message, rt.routine, cp.program, ak.by, rm.json, cx.used, cx.size, cx.compacted, cx.compacts, cx.agent, CAST(COALESCE(mt.value, '0') AS INTEGER), COALESCE(d.day, 0), {MAIN_COLUMNS}, c.read, (SELECT now FROM model_fallbacks WHERE conversation = c.id) FROM conversations c LEFT JOIN tasks k ON k.conversation = c.id LEFT JOIN sides s ON s.conversation = c.id LEFT JOIN branches b ON b.conversation = c.id LEFT JOIN routine_threads rt ON rt.conversation = c.id LEFT JOIN conversation_programs cp ON cp.conversation = c.id LEFT JOIN asks ak ON ak.conversation = c.id LEFT JOIN rooms rm ON rm.conversation = c.id LEFT JOIN contexts cx ON cx.user = c.user AND cx.conversation = c.id {COSTS} {MAIN_JOINS} WHERE c.user = ? AND c.deleted = 0 ORDER BY c.at", [t(user.copy()), Value.Int(now() - DAY_MS), t(user)]) {
+        for r in try self.db.query("SELECT c.id, c.agent, c.title, c.at, k.id, s.agent, b.from_conversation, b.from_message, rt.routine, cp.program, ak.by, rm.json, cx.used, cx.size, cx.compacted, cx.compacts, cx.agent, CAST(COALESCE(mt.value, '0') AS INTEGER), COALESCE(d.day, 0), {MAIN_COLUMNS}, c.read, (SELECT now FROM model_fallbacks WHERE conversation = c.id), cx.fill FROM conversations c LEFT JOIN tasks k ON k.conversation = c.id LEFT JOIN sides s ON s.conversation = c.id LEFT JOIN branches b ON b.conversation = c.id LEFT JOIN routine_threads rt ON rt.conversation = c.id LEFT JOIN conversation_programs cp ON cp.conversation = c.id LEFT JOIN asks ak ON ak.conversation = c.id LEFT JOIN rooms rm ON rm.conversation = c.id LEFT JOIN contexts cx ON cx.user = c.user AND cx.conversation = c.id {COSTS} {MAIN_JOINS} WHERE c.user = ? AND c.deleted = 0 ORDER BY c.at", [t(user.copy()), Value.Int(now() - DAY_MS), t(user)]) {
             out.push(conversation_of(r))
         }
         return out
@@ -3421,13 +3433,13 @@ impl Store {
     // `conversation`'s context as the apps are told it (context_of), or none
     // before its program has said how full it is.
     pub fn context_shown(self, user: String, conversation: String) -> Json? ! Error {
-        let r = try self.db.query_one(String("SELECT used, size, compacted, compacts, agent FROM contexts WHERE user = ? AND conversation = ?"), [t(user), t(conversation)]) else return none
+        let r = try self.db.query_one(String("SELECT used, size, compacted, compacts, agent, fill FROM contexts WHERE user = ? AND conversation = ?"), [t(user), t(conversation)]) else return none
         let size = int(r[1].copy())
         if size <= 0 { return none }
         let turn = i64.parse(try self.meta("turn_tokens/{user}/{conversation}") ?? String()) ?? 0
         let day_row = try self.db.query_one(String("SELECT COALESCE(SUM(u.total), 0) FROM usage u JOIN runs r ON r.id = u.run WHERE u.user = ? AND r.conversation = ? AND u.at >= ?"), [t(user), t(conversation), Value.Int(now() - DAY_MS)])
         let day = if let d = day_row { int(d[0].copy()) } else { 0 }
-        return some(context_of(int(r[0].copy()), size, int(r[2].copy()), int(r[3].copy()) != 0, text(r[4].copy()), turn, day))
+        return some(context_of(int(r[0].copy()), size, int(r[2].copy()), int(r[3].copy()) != 0, text(r[4].copy()), turn, day, text(r[5].copy())))
     }
 
     // Whether `conversation`'s program compacts its session on request, as it last said.
@@ -3449,13 +3461,24 @@ impl Store {
     // A group chat shows the context of its member `agent`, whose seat is `seat`,
     // as it is now.
     pub fn show_seat_context(self, user: String, conversation: String, seat: String, agent: String) ! Error {
-        _ = try self.db.execute(String("INSERT INTO contexts (user, conversation, used, size, compacted, compacts, agent) SELECT user, ?, used, size, compacted, compacts, ? FROM contexts WHERE user = ? AND conversation = ? ON CONFLICT (user, conversation) DO UPDATE SET used = excluded.used, size = excluded.size, compacted = excluded.compacted, compacts = excluded.compacts, agent = excluded.agent"), [t(conversation), t(agent), t(user), t(seat)])
+        _ = try self.db.execute(String("INSERT INTO contexts (user, conversation, used, size, compacted, compacts, agent, fill) SELECT user, ?, used, size, compacted, compacts, ?, fill FROM contexts WHERE user = ? AND conversation = ? ON CONFLICT (user, conversation) DO UPDATE SET used = excluded.used, size = excluded.size, compacted = excluded.compacted, compacts = excluded.compacts, agent = excluded.agent, fill = excluded.fill"), [t(conversation), t(agent), t(user), t(seat)])
     }
 
     // The member whose context a group chat shows, or "" before one has.
     pub fn context_agent(self, user: String, conversation: String) -> String ! Error {
         let r = try self.db.query_one(String("SELECT agent FROM contexts WHERE user = ? AND conversation = ?"), [t(user), t(conversation)]) else return String()
         return text(r[0].copy())
+    }
+
+    // What fills `conversation`'s session, its turns as JSON text (server/fill.calx),
+    // or "" for none counted since it began or was compacted.
+    pub fn fill(self, user: String, conversation: String) -> String ! Error {
+        let r = try self.db.query_one(String("SELECT fill FROM contexts WHERE user = ? AND conversation = ?"), [t(user), t(conversation)]) else return String()
+        return text(r[0].copy())
+    }
+
+    pub fn put_fill(self, user: String, conversation: String, kept: String) ! Error {
+        _ = try self.db.execute(String("INSERT INTO contexts (user, conversation, used, size, fill) VALUES (?, ?, 0, 0, ?) ON CONFLICT (user, conversation) DO UPDATE SET fill = excluded.fill"), [t(user), t(conversation), t(kept)])
     }
 
     // Whether the person asked for `conversation`'s next turn to start a fresh session.

@@ -13,6 +13,7 @@ import std.env
 import std.process.{exit}
 import server.calx_kit
 import server.fetch
+import server.hook
 import server.mcp
 
 fn main() ! Error {
@@ -20,5 +21,7 @@ fn main() ! Error {
     if given.len() > 0 and mcp.is_gate_command(given[0].copy()) { exit(mcp.gate_command(given)) }
     if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
     if given.len() > 0 and given[0] == "calx" { exit(calx_kit.calx_command(given)) }
+    // Claude Code's PostToolUse hook, which cuts a long MCP result (PLAN.md, "Brief answers").
+    if given.len() > 0 and given[0] == "hook" { exit(hook.hook_command()) }
     try mcp.serve()
 }

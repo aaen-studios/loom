@@ -42,6 +42,7 @@ import shared.release.{newer}
 import server.instance.{Config, EventLife, Instance, SCRIPT_GRANT_MS, account_link_code, owner_link_code}
 import server.calx_kit
 import server.fetch
+import server.hook
 import server.mcp
 import server.egress
 import server.backup
@@ -505,6 +506,8 @@ fn main() ! Error {
     if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
     // The calx loom gives its agents and gates, fetched the first time (PLAN.md, "Calx for agents").
     if given.len() > 0 and given[0] == "calx" { exit(calx_kit.calx_command(given)) }
+    // Claude Code's PostToolUse hook, which cuts a long MCP result (PLAN.md, "Brief answers").
+    if given.len() > 0 and given[0] == "hook" { exit(hook.hook_command()) }
     let a = try read_args(env.args())
     if a.words.len() == 0 {
         if a.json { println("{failure("usage", String("Give a command, such as status."))}") } else { eprint(usage()) }

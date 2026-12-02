@@ -1,0 +1,243 @@
+module server.hook
+
+// `loom hook`: the PostToolUse hook loom gives each of Claude Code's sessions
+// (PLAN.md, "Brief answers", #429). A tool's result stays in a session's context
+// for the rest of it and goes again with every model call after, and a loom
+// can't shorten it later: ACP edits no history, and an edit would break the
+// prompt cache and the thinking kept with it. So a long result from an MCP
+// server that isn't loom's is cut when it comes: the agent is shown its first
+// SHOWN_MOST characters, what it holds where it's JSON, and where the whole of
+// it is kept, in `.loom/kept` in the agent's folder, which Read and Grep reach
+// as they do any file there. Loom's own tools answer briefly already, and Code
+// Mode's scripts are cut at 20,000 characters and kept as run-N.
+//
+// Claude Code gives the hook the call as JSON on standard input, and the hook
+// answers on standard output with `updatedMCPToolOutput`, or with nothing to
+// leave the result as it is. It never fails a call: anything that goes wrong
+// leaves the result whole.
+import std.fs
+import std.io.{read}
+import std.json.{Json, parse, pretty}
+import std.time.{Timestamp}
+import shared.obj.{Obj, at, str_at}
+
+// The most of a long result an agent is shown, in characters.
+pub const SHOWN_MOST: usize = 10000
+// How long a kept result stays, in seconds.
+const KEPT_FOR: i64 = 604800
+
+// Runs `loom hook`: reads the call, and prints the result to give the agent in its
+// place, if any. Always 0, so a hook that can't trim a result leaves it.
+pub fn hook_command() -> u8 {
+    match run() {
+        ok(some(out)) => println(out),
+        ok(none) => {},
+        err(e) => eprintln("loom hook: {e}"),
+    }
+    return 0
+}
+
+fn run() -> String? ! Error {
+    var buf = List<u8>()
+    loop {
+        if read(mut buf, 65536) == 0 { break }
+    }
+    let call = try parse(String.from_utf8(buf) ?? String())
+    let now = unsafe { Timestamp.now() }.unix_ms / 1000
+    return try answer(call, now)
+}
+
+// What the hook answers for `call`, as Claude Code gives it, at `now` (Unix
+// seconds): a cut result in place of a long one, or none.
+pub fn answer(call: Json, now: i64) -> String? ! Error {
+    let tool = str_at(call.copy(), "tool_name") ?? String()
+    let (server, name) = parts(tool) else return none
+    let text = text_of(at(call.copy(), "tool_response")) else return none
+    if count(text.copy()) <= SHOWN_MOST { return none }
+    let cwd = str_at(call.copy(), "cwd") ?? String()
+    if cwd.len() == 0 { return none }
+    let sep = if cwd.contains("\\") and not cwd.contains("/") { "\\" } else { "/" }
+    let dir = "{cwd}{sep}.loom{sep}kept"
+    try fs.make_dir_all(dir.copy())
+    forget_old(dir.copy(), sep, now)
+    let id = str_at(call, "tool_use_id") ?? String()
+    let file = "{dir}{sep}{kept_name(server, name, id, now)}"
+    let (whole, json) = kept_text(text.copy())
+    try fs.write_text(file.copy(), whole)
+    let out = Obj.new().s("hookEventName", String("PostToolUse")).s("updatedMCPToolOutput", cut(text, file, json)).done()
+    return some("{Obj.new().j("hookSpecificOutput", out).done()}")
+}
+
+// An MCP tool's server and name, from Claude Code's `mcp__server__tool`; none
+// for a tool that isn't an MCP server's, or is loom's own.
+pub fn parts(tool: String) -> (String, String)? {
+    if not tool.starts_with("mcp__") { return none }
+    let rest = tool[5..].copy()
+    let at_name = rest.find("__") else return none
+    let server = rest[..at_name].copy()
+    if server == "loom" { return none }
+    return some((server, rest[at_name + 2..].copy()))
+}
+
+// The words of an MCP result: its text blocks', one after another. None for one
+// with an image or anything else but text, which is left whole.
+pub fn text_of(response: Json) -> String? {
+    if let Json.Str(s) = response { return some(s.copy()) }
+    let Json.Array(blocks) = response else return none
+    var said = List<String>()
+    for b in blocks {
+        if str_at(b.copy(), "type") != some(String("text")) { return none }
+        said.push(str_at(b, "text") ?? String())
+    }
+    return some(said.join("\n"))
+}
+
+// The file a result is kept in: when, then whose, so the oldest go first.
+pub fn kept_name(server: String, tool: String, id: String, now: i64) -> String {
+    let tail = if id.len() > 6 { id[id.len() - 6..].copy() } else { id.copy() }
+    return "{now}-{safe(server)}-{safe(tool)}-{safe(tail)}.txt"
+}
+
+fn safe(s: String) -> String {
+    var out = String()
+    for ch in s.runes() {
+        let plain = (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or (ch >= '0' and ch <= '9') or ch == '_' or ch == '-'
+        out.push(if plain { ch } else { '_' })
+    }
+    return out
+}
+
+// How many characters `s` has.
+fn count(s: String) -> usize {
+    var n: usize = 0
+    for _ in s.runes() { n += 1 }
+    return n
+}
+
+// What's kept of `text`: JSON a member a line, which Grep finds lines of and Read
+// reads in parts, or the text as it is. With what the JSON holds, or "".
+fn kept_text(text: String) -> (String, String) {
+    let v = match parse(text.copy()) {
+        ok(v) => v,
+        err(_) => return (text.copy(), String()),
+    }
+    if let Json.Str(_) = v { return (text.copy(), String()) }
+    return (pretty(v.copy(), 1), shape(v))
+}
+
+// What a JSON result holds, by its longest list: "data.messages: 300 items,
+// each with messageId, sender and subject". "" where it has no list.
+pub fn shape(v: Json) -> String {
+    let (path, items) = longest(v, String(), 0) else return String()
+    let Json.Array(list) = items else return String()
+    let place = if path.len() > 0 { "{path}: " } else { String() }
+    let counted = if list.len() == 1 { String("1 item") } else { "{list.len()} items" }
+    if list.len() == 0 { return "{place}{counted}" }
+    var keys = List<String>()
+    for k in list[0].keys() {
+        if keys.len() < 8 { keys.push(k.copy()) }
+    }
+    if keys.len() == 0 { return "{place}{counted}" }
+    return "{place}{counted}, each with {said_list(keys)}"
+}
+
+// The longest list in `v`, four levels down at most, with where it is.
+fn longest(v: Json, path: String, depth: i64) -> (String, Json)? {
+    var best: (String, Json)? = none
+    var best_n: usize = 0
+    if let Json.Array(list) = v.copy() {
+        best = some((path.copy(), v.copy()))
+        best_n = list.len()
+    }
+    if depth >= 4 { return best }
+    if let Json.Object(members) = v {
+        for (k, m) in members {
+            let inner = if path.len() > 0 { "{path}.{k}" } else { k.copy() }
+            if let found = longest(m.copy(), inner, depth + 1) {
+                let n = if let Json.Array(l) = found.1.copy() { l.len() } else { 0 }
+                if n > best_n {
+                    best_n = n
+                    best = some(found)
+                }
+            }
+        }
+    }
+    return best
+}
+
+fn said_list(words: List<String>) -> String {
+    if words.len() == 1 { return words[0].copy() }
+    return "{words[..words.len() - 1].join(", ")} and {words[words.len() - 1]}"
+}
+
+// The agent's view of a long result: the first SHOWN_MOST characters, then how
+// much that is, what it holds, and where the whole of it is.
+pub fn cut(text: String, file: String, json: String) -> String {
+    var n: usize = 0
+    var shown_bytes: usize = 0
+    for ch in text.runes() {
+        if n < SHOWN_MOST { shown_bytes += "{ch}".len() }
+        n += 1
+    }
+    let holds = if json.len() > 0 { " It holds {json}." } else { String() }
+    let kept_as = if json.len() > 0 { String("as JSON, a member a line") } else { String("as it came") }
+    return "{text[..shown_bytes]}\n\n[Cut: {SHOWN_MOST} of {n} characters shown.{holds} The whole of it is kept in {file}, {kept_as}: Grep or Read it for the rest.]"
+}
+
+// Removes what was kept more than KEPT_FOR ago. What can't be listed or removed
+// stays.
+fn forget_old(dir: String, sep: str, now: i64) {
+    let names = match fs.list(dir.copy()) {
+        ok(n) => n,
+        err(_) => return,
+    }
+    for name in names {
+        let dash = name.find("-") else continue
+        let at_time = i64.parse(name[..dash].copy()) else continue
+        if now - at_time > KEPT_FOR {
+            if let err(_) = fs.remove_file("{dir}{sep}{name}") { continue }
+        }
+    }
+}
+
+@test
+fn only_another_servers_tools_are_cut() {
+    assert(parts(String("mcp__vercel__list_projects")) == some((String("vercel"), String("list_projects"))))
+    assert(parts(String("mcp__loom__run_code")) == none)
+    assert(parts(String("Read")) == none)
+}
+
+@test
+fn a_result_with_more_than_text_is_left_whole() {
+    let blocks = parse(String(#"[{"type":"text","text":"a"},{"type":"text","text":"b"}]"#))!
+    assert(text_of(blocks) == some(String("a\nb")))
+    let picture = parse(String(#"[{"type":"text","text":"a"},{"type":"image","data":"xx"}]"#))!
+    assert(text_of(picture) == none)
+}
+
+@test
+fn json_says_its_longest_list() {
+    let v = parse(String(#"{"successful":true,"data":{"labels":[1],"messages":[{"messageId":"m0","subject":"Hi"},{"messageId":"m1","subject":"Ho"}]}}"#))!
+    assert(shape(v) == "data.messages: 2 items, each with messageId and subject")
+    assert(shape(parse(String(#"{"a":1}"#))!) == "")
+}
+
+@test
+fn a_long_result_is_cut_and_kept() {
+    let dir = fs.temp_dir()!
+    var big = String()
+    for _ in 0..SHOWN_MOST + 50 { big.push_str("x") }
+    let call = Obj.new().s("tool_name", String("mcp__gmail__fetch")).s("cwd", dir.copy()).s("tool_use_id", String("toolu_abcdef123456")).j("tool_response", Json.Array([Obj.new().s("type", String("text")).s("text", big.copy()).done()])).done()
+    let out = parse(answer(call, 1000000)! ?? String())!
+    let shown = str_at(at(out, "hookSpecificOutput"), "updatedMCPToolOutput") ?? String()
+    assert(shown.contains("[Cut: {SHOWN_MOST} of {SHOWN_MOST + 50} characters shown. The whole of it is kept in "))
+    assert(shown.contains("1000000-gmail-fetch-123456.txt, as it came: Grep or Read it for the rest.]"))
+    assert(fs.read_text("{dir}/.loom/kept/1000000-gmail-fetch-123456.txt")! == some(big.copy()))
+    // A short one is left as it is, and one kept a week ago goes.
+    let short = Obj.new().s("tool_name", String("mcp__gmail__fetch")).s("cwd", dir.copy()).s("tool_response", String("short")).done()
+    assert(answer(short, 1000000 + KEPT_FOR + 1)! == none)
+    let late = Obj.new().s("tool_name", String("mcp__gmail__fetch")).s("cwd", dir.copy()).s("tool_use_id", String("toolu_2")).s("tool_response", big).done()
+    _ = answer(late, 1000000 + KEPT_FOR + 1)!
+    assert(fs.list("{dir}/.loom/kept")!.len() == 1)
+    fs.remove_dir_all(dir)!
+}

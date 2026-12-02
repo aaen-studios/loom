@@ -20214,6 +20214,13 @@ ACTA_KEY=secret:ACTA_KEY",
         let p = self.p;
         let title = self.model.context_title(fill);
         let now = chrono::Utc::now().timestamp_millis();
+        // The split's two inks: its tools' output darker than the rest, both in the
+        // ring's warning colour once it's past 70%.
+        let (tools_ink, rest_ink) = match meter::Level::of_context(fill.percent()) {
+            meter::Level::Quiet => (p.ink, p.ink_3),
+            _ => (ink, ink.opacity(0.45)),
+        };
+        let turns = fill.turn_rows();
         let button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -20287,14 +20294,117 @@ ACTA_KEY=secret:ACTA_KEY",
                     .rounded_full()
                     .bg(p.line_strong)
                     .overflow_hidden()
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(fill.fraction()))
-                            .rounded_full()
-                            .bg(ink),
-                    ),
+                    .flex()
+                    .map(|bar| match fill.split_fractions() {
+                        // Split: its tools' output, darker, then the rest.
+                        Some((tools, rest)) => bar
+                            .child(div().h_full().w(relative(tools)).bg(tools_ink))
+                            .child(div().h_full().w(relative(rest)).bg(rest_ink)),
+                        None => bar.child(
+                            div()
+                                .h_full()
+                                .w(relative(fill.fraction()))
+                                .rounded_full()
+                                .bg(ink),
+                        ),
+                    }),
             )
+            // What fills it (PLAN.md, "One endless chat"): its tools' output and the
+            // rest, then the person's messages that filled it most, each going to its
+            // message.
+            .when_some(fill.split(), |d, (tools, rest)| {
+                let key_row = |key: Hsla, name: String, tokens: i64| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(space::S))
+                        .text_size(px(size::SMALL))
+                        .text_color(p.ink_2)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(space::S))
+                                .child(div().flex_none().size(px(8.0)).rounded(px(2.0)).bg(key))
+                                .child(div().min_w_0().truncate().child(name)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(crate::prefs::mono_font())
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink)
+                                .child(model::tokens_short(tokens)),
+                        )
+                };
+                d.child(key_row(tools_ink, "Tool output".into(), tools))
+                    .child(key_row(rest_ink, self.model.context_rest_label(), rest))
+            })
+            .when(!turns.is_empty(), |d| {
+                d.child(
+                    div()
+                        .mt(px(2.0))
+                        .text_size(px(size::CAPTION))
+                        .text_color(p.ink_3)
+                        .child("Your messages"),
+                )
+                .children(
+                    turns
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, (turn, tools, words))| {
+                            let message = turn.message.clone();
+                            div()
+                                .id(("context-turn", k))
+                                .role(Role::Button)
+                                .aria_label(format!(
+                                    "{}, {}",
+                                    turn.text,
+                                    model::tokens_short(turn.total())
+                                ))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_context(cx);
+                                    this.jump_to(&message, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(space::S))
+                                        .text_size(px(size::SMALL))
+                                        .text_color(p.ink_2)
+                                        .child(div().min_w_0().truncate().child(turn.text.clone()))
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .font_family(crate::prefs::mono_font())
+                                                .text_size(px(size::CAPTION))
+                                                .text_color(p.ink)
+                                                .child(model::tokens_short(turn.total())),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(4.0))
+                                        .w_full()
+                                        .rounded_full()
+                                        .bg(p.line_strong)
+                                        .overflow_hidden()
+                                        .flex()
+                                        .child(div().h_full().w(relative(tools)).bg(tools_ink))
+                                        .child(div().h_full().w(relative(words)).bg(rest_ink)),
+                                )
+                        }),
+                )
+                .child(div().mx(px(-space::M)).h(px(1.0)).bg(p.line))
+            })
             .children(fill.costs().into_iter().map(|(name, tokens)| {
                 div()
                     .flex()
@@ -29370,9 +29480,14 @@ fn approval(
             },
         )
     } else {
-        card_button(p, format!("allow-{}", a.call), "Allow", true)
-            .when(a.can_always, |d| d.rounded_r(px(0.0)))
-            .on_click(answer(true, false))
+        card_button(
+            p,
+            format!("allow-{}", a.call),
+            a.yes.as_deref().unwrap_or("Allow"),
+            true,
+        )
+        .when(a.can_always, |d| d.rounded_r(px(0.0)))
+        .on_click(answer(true, false))
     };
     let split = div()
         .flex()
@@ -29457,7 +29572,13 @@ fn approval(
             )
         });
     card = card.action(split).action(
-        card_button(p, format!("deny-{}", a.call), "Deny", false).on_click(answer(false, false)),
+        card_button(
+            p,
+            format!("deny-{}", a.call),
+            a.no.as_deref().unwrap_or("Deny"),
+            false,
+        )
+        .on_click(answer(false, false)),
     );
     if !s.raw.is_empty() {
         card = card.foot(details_toggle(p, &details, details_open, this.clone()));

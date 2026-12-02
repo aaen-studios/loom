@@ -351,6 +351,11 @@ impl Fake {
         for name in self.extra {
             list.push(object([("name", Json.Str(name.copy())), ("description", text("Added by a test.")), ("inputSchema", schema(List<(str, Json)>(), List<str>())), ("annotations", object([("readOnlyHint", Json.Bool(true))]))]))
         }
+        // FAKE_MANY tools more, as a big server such as Vercel's offers (#429).
+        let many = i64.parse(env.variable(String("FAKE_MANY")) ?? String()) ?? 0
+        for k in 0..many {
+            list.push(object([("name", Json.Str("vercel_project_tool_{k + 1}")), ("description", text("Does one thing with a Vercel project.")), ("inputSchema", schema(List<(str, Json)>(), List<str>())), ("annotations", object([("readOnlyHint", Json.Bool(true))]))]))
+        }
         return object([("tools", Json.Array(list))])
     }
 

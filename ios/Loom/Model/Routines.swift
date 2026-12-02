@@ -998,7 +998,8 @@ extension Model {
             return true
         }
         if id.hasPrefix("app.defaults") {
-            if error == nil { defaultPicks = f["value"]["defaults"]["config"] }
+            if let error, id.hasPrefix("app.defaults_put") { notice = error }
+            if error == nil { takeDefaults(f["value"]["defaults"]) }
             return true
         }
         if id.hasPrefix("app.routine_put") || id.hasPrefix("app.routine_delete") {
@@ -1012,5 +1013,23 @@ extension Model {
     /// The person's default picks for `program`, by option.
     func defaults(for program: String) -> [String: String] {
         stringsOf(defaultPicks[program])
+    }
+
+    /// The person's defaults came, from `defaults.get`, `defaults.put` or another device.
+    func takeDefaults(_ d: JSON) {
+        defaultPicks = d["config"]
+        let topic = d["new_topic"].text
+        newTopic = ["ask", "fresh", "keep"].contains(topic) ? topic : "fresh"
+    }
+
+    /// Asks for the person's defaults, for Settings → Chat.
+    func loadDefaults() {
+        pending.append(["t": "cmd", "id": JSON(id("app.defaults")), "name": "defaults.get", "args": [:]])
+    }
+
+    /// Settings → Chat → New topic in a long chat: `ask`, `fresh` or `keep`.
+    func putNewTopic(_ value: String) -> JSON {
+        newTopic = value
+        return ["t": "cmd", "id": JSON(id("app.defaults_put")), "name": "defaults.put", "args": ["new_topic": JSON(value)]]
     }
 }

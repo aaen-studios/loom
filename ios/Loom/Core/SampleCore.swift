@@ -1140,8 +1140,9 @@ enum Sample {
         // Builder's thread with Gardener (`message_agent`), newer than the person's chat
         // with Gardener and never in its place.
         ["id": "c_5", "agent": "a_4", "title": "From Builder", "asked_by": "a_1", "at": 1795187300000, "last": 1795187300000, "replied": 1795187300000],
-        // How full its session is, compacted two hours before its last message.
-        ["id": "c_1", "agent": "a_1", "title": "", "at": 1795187131000, "last": 1795187131000, "replied": 1795187131000, "read": 1795187131000, "context": ["used": 82_000, "size": 200_000, "compacted": 1795179931000, "compacts": true]],
+        // How full its session is, compacted two hours before its last message, and
+        // what fills it, as loom counted its turns.
+        ["id": "c_1", "agent": "a_1", "title": "", "at": 1795187131000, "last": 1795187131000, "replied": 1795187131000, "read": 1795187131000, "context": ["used": 82_000, "size": 200_000, "compacted": 1795179931000, "compacts": true, "fill": ["tools": 47_000, "turns": [["message": "msg_1", "text": "Can you make the release notes for 0.3 from the merged PRs?", "tools": 21_000, "words": 6_000], ["message": "msg_3", "text": "That's good. Did the build on main pass?", "tools": 9_000, "words": 2_000], ["message": "msg_5", "text": "🎉🎉", "tools": 0, "words": 1_000]]]]],
         ["id": "c_2", "agent": "a_2", "title": "", "at": 1795187131000, "last": 1795187131000, "replied": 1795187131000, "read": 1795187131000],
         ["id": "c_3", "agent": "a_3", "title": "", "at": 1795187131000, "last": 1795187131000, "replied": 1795187131000, "read": 1795180000000],
         ["id": "c_4", "agent": "a_4", "title": "", "at": 1795187131000, "last": 1795187131000, "replied": 1795187131000, "read": 1795187131000],

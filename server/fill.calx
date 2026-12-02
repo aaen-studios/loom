@@ -1,0 +1,159 @@
+module server.fill
+
+// What fills a session's context (PLAN.md, "One endless chat", #429). A program
+// says only how many tokens its session holds, so loom counts what went into it
+// itself, turn by turn, from what it saw of each: what the agent's tools gave
+// back, and the rest, the person's message, what loom told it, its words, its
+// thinking and what it gave its tools. Kept in characters with the chat's
+// context, and told to the apps in tokens, at four characters a token, made to
+// fit what the program says the session holds. A compaction or a fresh session
+// starts it again.
+import std.json.{Json, parse}
+import shared.obj.{Obj, at, int_at, str_at}
+
+// The newest turns of a session that are kept.
+pub const TURNS_KEPT: usize = 60
+// The biggest of them the apps are told of.
+pub const TURNS_SHOWN: usize = 3
+// The characters of a message its turn is named by.
+const WORDS_SHOWN: usize = 60
+const CHARS_A_TOKEN: i64 = 4
+
+// A turn, by the person's message it answered: `message`'s id, its first words,
+// and its sizes in characters.
+pub fn turn(message: String, text: String, tools: i64, words: i64) -> Json {
+    return Obj.new().s("message", message).s("text", first_words(text)).i("tools", tools).i("words", words).done()
+}
+
+// `kept`, a session's turns as JSON text ("" for none), with `t` after them, the
+// newest TURNS_KEPT.
+pub fn added(kept: String, t: Json) -> String {
+    var turns = turns_of(kept)
+    turns.push(t.copy())
+    while turns.len() > TURNS_KEPT { _ = turns.remove(0) }
+    return "{Json.Array(turns)}"
+}
+
+fn turns_of(kept: String) -> List<Json> {
+    if kept.len() == 0 { return List<Json>() }
+    return match parse(kept) {
+        ok(Json.Array(list)) => list,
+        _ => List<Json>(),
+    }
+}
+
+// What fills a session that holds `used` tokens, as the apps are told it: `tools`,
+// the tokens of what its tools gave back, and `turns`, the TURNS_SHOWN biggest,
+// biggest first, each with its `message`, `text`, `tools` and `words` in tokens.
+// Null for a session with no turn counted yet.
+pub fn shown(kept: String, used: i64) -> Json {
+    let turns = turns_of(kept)
+    if turns.len() == 0 or used <= 0 { return Json.Null }
+    var chars: i64 = 0
+    for t in turns {
+        chars += (int_at(t.copy(), "tools") ?? 0) + (int_at(t, "words") ?? 0)
+    }
+    // What was counted, made to fit what the session holds where it's more: the
+    // program's own prompt and tools are in it too, so it rarely is.
+    let counted = chars / CHARS_A_TOKEN
+    var tools: i64 = 0
+    var sized = List<(i64, Json)>()
+    for t in turns {
+        let out = tokens(int_at(t.copy(), "tools") ?? 0, counted, used)
+        let rest = tokens(int_at(t.copy(), "words") ?? 0, counted, used)
+        tools += out
+        sized.push((out + rest, Obj.new().s("message", str_at(t.copy(), "message") ?? String()).s("text", str_at(t, "text") ?? String()).i("tools", out).i("words", rest).done()))
+    }
+    sized.sort_by(|a, b| b.0.cmp(a.0))
+    var biggest = List<Json>()
+    for (_, t) in sized {
+        if biggest.len() < TURNS_SHOWN { biggest.push(t.copy()) }
+    }
+    return Obj.new().i("tools", tools).j("turns", Json.Array(biggest)).done()
+}
+
+// `chars` in tokens, scaled down where all that was `counted` is more than `used`.
+fn tokens(chars: i64, counted: i64, used: i64) -> i64 {
+    if counted > used { return chars * used / (counted * CHARS_A_TOKEN) }
+    return chars / CHARS_A_TOKEN
+}
+
+// A message's first words, on one line, at most WORDS_SHOWN characters, with "…"
+// where it goes on.
+pub fn first_words(text: String) -> String {
+    var out = String()
+    var n: usize = 0
+    var space = false
+    for ch in text.trim().runes() {
+        let blank = ch == ' ' or ch == '\n' or ch == '\r' or ch == '\t'
+        if blank {
+            space = out.len() > 0
+            continue
+        }
+        if n >= WORDS_SHOWN {
+            out.push_str("…")
+            return out
+        }
+        if space {
+            out.push(' ')
+            n += 1
+            space = false
+        }
+        out.push(ch)
+        n += 1
+    }
+    return out
+}
+
+@test
+fn a_message_is_named_by_its_first_words() {
+    assert(first_words(String("  Set up the\n\ninbox bot  ")) == "Set up the inbox bot")
+    var long = String()
+    for _ in 0..70 { long.push_str("a") }
+    let named = first_words(long)
+    assert(named.ends_with("…") and named.len() == WORDS_SHOWN + "…".len())
+}
+
+@test
+fn the_biggest_turns_are_shown_in_tokens() {
+    var kept = String()
+    kept = added(kept, turn(String("m_1"), String("Set up the inbox bot"), 160000, 40000))
+    kept = added(kept, turn(String("m_2"), String("Hi"), 0, 400))
+    kept = added(kept, turn(String("m_3"), String("Connect Vercel"), 80000, 20000))
+    let s = shown(kept.copy(), 142000)
+    assert(int_at(s.copy(), "tools") == some(60000))
+    assert("{at_turn(s.copy(), 0)}" == #"{"message":"m_1","text":"Set up the inbox bot","tools":40000,"words":10000}"#)
+    assert(str_at(at_turn(s, 1), "message") == some(String("m_3")))
+    // Counted past what the session holds, it's scaled to fit.
+    let tight = shown(kept, 50000)
+    assert((int_at(tight.copy(), "tools") ?? 0) <= 50000 and int_at(at_turn(tight, 0), "tools") == some(26631))
+    assert(shown(String(), 1000) == Json.Null)
+}
+
+@test
+fn only_the_three_biggest_are_shown() {
+    var kept = String()
+    for k in 0..5 { kept = added(kept, turn("m_{k}", String("x"), 400 * (i64(k) + 1), 0)) }
+    let s = shown(kept, 100000)
+    assert(int_at(s.copy(), "tools") == some(1500))
+    let shown_turns = match at(s.copy(), "turns") {
+        Json.Array(list) => list.len(),
+        _ => 0,
+    }
+    assert(shown_turns == TURNS_SHOWN and str_at(at_turn(s, 0), "message") == some(String("m_4")))
+}
+
+@test
+fn only_the_newest_turns_are_kept() {
+    var kept = String()
+    for k in 0..TURNS_KEPT + 3 { kept = added(kept, turn("m_{k}", String("x"), 1, 1)) }
+    let turns = turns_of(kept)
+    assert(turns.len() == TURNS_KEPT and str_at(turns[0].copy(), "message") == some(String("m_3")))
+}
+
+fn at_turn(s: Json, k: usize) -> Json {
+    return match at(s, "turns") {
+        Json.Array(list) => list[k].copy(),
+        _ => Json.Null,
+    }
+}

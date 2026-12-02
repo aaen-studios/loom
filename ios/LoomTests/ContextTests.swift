@@ -72,4 +72,69 @@ import Testing
         #expect(m.contextTitle(theirs) == "Scribe's context")
         #expect(m.freshSession()?["args"] == ["conversation": "c_9", "agent": "a_2"])
     }
+
+    @Test func whatFillsItSplitsIntoToolOutputAndTheRest() throws {
+        let given: JSON = ["used": 100_000, "size": 200_000, "fill": ["tools": 60_000, "turns": [
+            ["message": "m_2", "text": "Check the logs", "tools": 30_000, "words": 10_000],
+            ["message": "m_1", "text": "Hi", "tools": 0, "words": 20_000],
+        ]]]
+        let fill = try #require(ContextFill(given))
+        #expect(fill.split?.tools == 60_000)
+        #expect(fill.split?.rest == 40_000)
+        #expect(fill.splitFractions?.tools == 0.3)
+        #expect(fill.splitFractions?.rest == 0.2)
+        #expect(fill.turnRows.map(\.turn.message) == ["m_2", "m_1"])
+        #expect(fill.turnRows[0].tools == 0.75)
+        #expect(fill.turnRows[0].words == 0.25)
+        #expect(fill.turnRows[1].words == 0.5)
+        #expect(ContextSheet.height(fill) > ContextSheet.height(ContextFill(used: 100_000, size: 200_000)))
+    }
+
+    @Test func beforeATurnWasCountedThereIsNoSplit() throws {
+        let fill = try #require(ContextFill(["used": 82_000, "size": 200_000]))
+        #expect(fill.split == nil)
+        #expect(fill.splitFractions == nil)
+        #expect(fill.turnRows.isEmpty)
+        // More tools than it holds, as when the program's count came after loom's.
+        let over = ContextFill(used: 50_000, size: 200_000, parts: .init(tools: 80_000, turns: []))
+        #expect(over.split?.tools == 50_000)
+        #expect(over.split?.rest == 0)
+    }
+
+    @Test func theRestIsNamedForItsProgram() throws {
+        let m = caughtUp()
+        m.take(data("conversations", [
+            ["id": "c_1", "agent": "a_1", "title": "", "context": ["used": 82_000, "size": 200_000]],
+        ]))
+        m.select("a_1")
+        let fill = try #require(m.context)
+        #expect(m.contextRestLabel(fill) == "Claude, words and instructions")
+    }
+
+    @Test func aNewTopicAsksWithItsOwnButtons() {
+        let m = caughtUp()
+        m.take(data("approvals", [
+            ["call": "t_1", "run": "r_1", "tool": "other", "title": "Start a fresh session for this?", "yes": "Fresh session", "no": "Keep here"],
+            ["call": "t_2", "run": "r_1", "tool": "execute", "title": "Run a command"],
+        ]))
+        #expect(m.approvals[0].yes == "Fresh session")
+        #expect(m.approvals[0].no == "Keep here")
+        #expect(m.approvals[1].yes == nil)
+        #expect(m.approvals[1].no == nil)
+    }
+
+    @Test func aNewTopicDoesWhatTheDefaultsSay() {
+        let m = caughtUp()
+        #expect(m.newTopic == "fresh")
+        m.take(["t": "event", "kind": "defaults.updated", "seq": 3, "defaults": ["new_topic": "ask", "config": [:]], "by": "d_1"])
+        #expect(m.newTopic == "ask")
+        let put = m.putNewTopic("keep")
+        #expect(put["name"] == "defaults.put")
+        #expect(put["args"] == ["new_topic": "keep"])
+        #expect(m.newTopic == "keep")
+        m.take(["t": "result", "id": put["id"], "ok": true, "value": ["defaults": ["new_topic": "keep"]]])
+        #expect(m.newTopic == "keep")
+        m.take(["t": "event", "kind": "defaults.updated", "seq": 4, "defaults": ["new_topic": "sometimes"], "by": "d_1"])
+        #expect(m.newTopic == "fresh")
+    }
 }
