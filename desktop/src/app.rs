@@ -2343,6 +2343,11 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Esc steps back: closes a menu, the server form, a page, or a step of making an
     /// agent, whichever is on top.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A video over the whole window is on top of everything.
+        if crate::weft::draw::leave_full_screen() {
+            cx.notify();
+            return;
+        }
         if self.switcher.is_some() {
             self.close_switcher(window, cx);
         } else if self.keys_open {

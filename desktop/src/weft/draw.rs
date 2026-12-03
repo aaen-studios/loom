@@ -42,6 +42,8 @@ mod sheet;
 
 pub use menus::{in_submenu, take_context, Context, Done as MenuDone};
 pub use sheet::{asked as loom_asked, asks as loom_asks};
+mod players;
+pub use players::leave_full_screen;
 
 /// The kinds of field drawn as a date or a time, with a picker.
 const DATED: [&str; 4] = ["date", "time", "datetime", "month"];
@@ -875,6 +877,10 @@ struct Draw {
     /// The groups a node inside follows the hover of, noted as the nodes inside are
     /// built, before the group's own box is finished.
     groups: RefCell<HashSet<SharedString>>,
+    /// What its players go by: its sounds' key, or one of its own outside a message.
+    media: String,
+    /// The players drawn in it this frame, by node.
+    drawn_media: RefCell<Vec<String>>,
     /// The fields of a refused form that aren't right yet, with their words.
     errors: HashMap<String, String>,
     /// What's open of its menus as it's drawn.
@@ -970,6 +976,14 @@ impl RenderOnce for WeftView {
             u.menus.clone()
         });
         let origin: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
+        // Its players: outside a message they go by the view's own key, and it's on
+        // screen while it's drawn.
+        let media = sound
+            .clone()
+            .unwrap_or_else(|| super::audio::key(&self.key, &self.view.id));
+        if sound.is_none() && players::any(&self.view.tree) {
+            super::audio::seen(&media);
+        }
         let d = Draw {
             view: self.view.clone(),
             picked: self.picked.clone(),
@@ -986,6 +1000,8 @@ impl RenderOnce for WeftView {
             origin: origin.clone(),
             turn,
             groups: RefCell::default(),
+            media,
+            drawn_media: RefCell::default(),
             errors,
             menus,
         };
@@ -1003,6 +1019,7 @@ impl RenderOnce for WeftView {
         ui.update(cx, |u, _| u.pics_drawn.clear());
         let root = d.node(&self.view.tree, &ctx, window, cx);
         let ghosts = d.ghosts(&ctx, window, cx);
+        players::keep(&d.media, &d.drawn_media.borrow(), window);
         if d.moving.get() {
             window.request_animation_frame();
         }
@@ -1692,6 +1709,10 @@ impl Draw {
             }
             // A group outside it follows the hover its nodes noted.
             self.groups.borrow_mut().extend(turned.groups.take());
+            // The players it drew are the view's, kept while they're drawn.
+            self.drawn_media
+                .borrow_mut()
+                .append(&mut turned.drawn_media.borrow_mut());
             return out;
         }
         self.kind_of(n, l, window, cx)
@@ -1718,6 +1739,8 @@ impl Draw {
             origin: self.origin.clone(),
             turn: self.turn,
             groups: RefCell::default(),
+            media: self.media.clone(),
+            drawn_media: RefCell::default(),
             errors: self.errors.clone(),
             menus: self.menus.clone(),
         }
@@ -1743,6 +1766,7 @@ impl Draw {
             Kind::Code { .. } => self.code(n, l),
             Kind::Particles { .. } => self.particles(n, l, cx),
             Kind::Sheet { .. } => self.sheet(n, l, window, cx),
+            Kind::Media { .. } => self.media(n, l, window, cx),
             Kind::Other => {
                 let d = self.start(&l);
                 self.done(d, n, l)

@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo noughts-agents orbit packing-list pipeline pixel-art receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -737,6 +737,16 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "music-box" {
+        return some(#"
+<view title="Music box">
+  <card class="gap-3">
+    <text class="font-semibold">Music box</text>
+    <audio src="loom:file/03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469" />
+  </card>
+</view>
+"#)
+    }
     if name == "noughts-agents" {
         return some(#"
 <view title="Moss vs Juniper" agents="Juniper" actions="agent" width="fit">
@@ -1304,6 +1314,19 @@ pub fn source(name: String) -> str? {
     )
   }
 </script>
+</view>
+"#)
+    }
+    if name == "video-clip" {
+        return some(#"
+<view title="Voss, Saturday">
+  <card class="gap-3">
+    <row class="justify-between items-baseline">
+      <text class="font-semibold">Voss, Saturday</text>
+      <text class="text-xs text-ink-3">14 Feb, 22:40</text>
+    </row>
+    <video src="loom:file/5306de9f31c5d8b0aef15b78aebfb7c3dd3162c900567d890eec9fbf3b387f53" poster="loom:file/b350ef357bc30d328d2725308fda16ff9306567f1a3e69ed4b5a27b3c8b4d5f5" loop />
+  </card>
 </view>
 "#)
     }

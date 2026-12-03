@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            83.463,
-            106.798
+            83.875,
+            105.989
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            81.55,
-            68.872
+            95.685,
+            59.954
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            141.927,
-            116.519
+            145.588,
+            121
            ],
            [
             "L",
-            70.364,
-            197.406
+            52.058,
+            175
            ]
           ],
           "stroke": "@accent",
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "6"
+            "text": "4"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "23"
+            "text": "18"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796331216728
+    "now": 1796331341333
    }
   }
  },
@@ -54331,6 +54331,85 @@
   }
  },
  {
+  "name": "music-box",
+  "view": {
+   "v": 2,
+   "title": "Music box",
+   "width": "fill",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "weight": 600
+        },
+        "runs": [
+         {
+          "text": "Music box"
+         }
+        ]
+       },
+       {
+        "t": "media",
+        "id": "n3",
+        "s": {
+         "w": "full"
+        },
+        "kind": "audio",
+        "file": "03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469",
+        "loop": false
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Music box\">\n  <card class=\"gap-3\">\n    <text class=\"font-semibold\">Music box</text>\n    <audio src=\"loom:file/03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469\" />\n  </card>\n</view>\n"
+  }
+ },
+ {
   "name": "noughts-agents",
   "view": {
    "v": 1,
@@ -77965,6 +78044,121 @@
     },
     "arrive": "15:00"
    }
+  }
+ },
+ {
+  "name": "video-clip",
+  "view": {
+   "v": 2,
+   "title": "Voss, Saturday",
+   "width": "fill",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "baseline",
+         "justify": "between"
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "weight": 600
+          },
+          "runs": [
+           {
+            "text": "Voss, Saturday"
+           }
+          ]
+         },
+         {
+          "t": "text",
+          "id": "n4",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "lh": 1.4
+          },
+          "runs": [
+           {
+            "text": "14 Feb, 22:40"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "media",
+        "id": "n5",
+        "s": {
+         "w": "full",
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ]
+        },
+        "kind": "video",
+        "file": "5306de9f31c5d8b0aef15b78aebfb7c3dd3162c900567d890eec9fbf3b387f53",
+        "poster": "b350ef357bc30d328d2725308fda16ff9306567f1a3e69ed4b5a27b3c8b4d5f5",
+        "loop": true,
+        "controls": true,
+        "fit": "contain",
+        "aspect": 1.7777777777777777
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Voss, Saturday\">\n  <card class=\"gap-3\">\n    <row class=\"justify-between items-baseline\">\n      <text class=\"font-semibold\">Voss, Saturday</text>\n      <text class=\"text-xs text-ink-3\">14 Feb, 22:40</text>\n    </row>\n    <video src=\"loom:file/5306de9f31c5d8b0aef15b78aebfb7c3dd3162c900567d890eec9fbf3b387f53\" poster=\"loom:file/b350ef357bc30d328d2725308fda16ff9306567f1a3e69ed4b5a27b3c8b4d5f5\" loop />\n  </card>\n</view>\n"
   }
  },
  {

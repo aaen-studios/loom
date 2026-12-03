@@ -1,0 +1,6 @@
+<view title="Music box">
+  <card class="gap-3">
+    <text class="font-semibold">Music box</text>
+    <audio src="loom:file/03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469" />
+  </card>
+</view>

@@ -157,9 +157,30 @@ struct WeftView: Equatable, Sendable {
             if case .input(let i) = n.kind {
                 for f in i.files where f["mime"].text.hasPrefix("image/") { out.append(f["file"].text) }
             }
+            // A sound's or a video's file, and a video's poster.
+            if case .media(let m) = n.kind {
+                out += [m.file, m.poster].filter { !$0.isEmpty }
+            }
         }
         for s in sounds.values { if case .file(let sha) = s.src { out.append(sha) } }
         return out
+    }
+
+    /// The names of the files its sounds and videos play, by SHA-256: the app keeps
+    /// each by its name, so the player knows its kind.
+    var mediaNames: [String: String] {
+        var out: [String: String] = [:]
+        tree.walk { n in
+            if case .media(let m) = n.kind, !m.file.isEmpty, !m.name.isEmpty { out[m.file] = m.name }
+        }
+        return out
+    }
+
+    /// Whether it has a sound's or a video's player in it.
+    var hasMedia: Bool {
+        var any = false
+        tree.walk { n in if case .media = n.kind { any = true } }
+        return any
     }
 }
 
@@ -1602,6 +1623,38 @@ struct WImg: Equatable, Sendable {
     var fit: String
 }
 
+/// A sound or a video, the person's file, played with loom's own player (docs/weft-ir.md,
+/// "Audio and video"): `file` and a video's `poster` by SHA-256, empty where the instance
+/// couldn't keep it, and the file's own name, which the app keeps it by.
+struct WMedia: Equatable, Sendable {
+    var video: Bool
+    var file: String
+    var name: String
+    var poster: String
+    var looped: Bool
+    /// A video's bar under its picture.
+    var controls: Bool
+    /// A video that plays muted by itself while it's on screen.
+    var autoplay: Bool
+    /// How the picture fills its box: `contain`, `cover` or `fill`.
+    var fit: String
+    /// A video's picture's width over its height.
+    var aspect: Double
+
+    init(_ v: JSON) {
+        video = v["kind"].string == "video"
+        file = v["file"].text
+        name = v["name"].text
+        poster = v["poster"].text
+        looped = v["loop"].bool == true
+        controls = v["controls"].bool != false
+        autoplay = v["autoplay"].bool == true
+        fit = ["cover", "fill"].contains(v["fit"].text) ? v["fit"].text : "contain"
+        let a = v["aspect"].double ?? 16.0 / 9.0
+        aspect = a.isFinite && a > 0.05 && a < 20 ? a : 16.0 / 9.0
+    }
+}
+
 struct WInput: Equatable, Sendable {
     var kind: String
     var name: String
@@ -1744,6 +1797,8 @@ enum WKind: Equatable, Sendable {
     /// A box of particles the app moves itself: its `burst` as words, a burst coming
     /// when it changes, and how far past its box they may fly.
     case particles(WEmit, burst: String?, spill: Double)
+    /// An `<audio>` or a `<video>`, with its player.
+    case media(WMedia)
     /// A web page in a view, which isn't on yet: drawn as its box.
     case web
     /// Part of the view in the system's sheet while it's open: by a press naming it, or
@@ -1885,6 +1940,8 @@ struct WNode: Equatable, Sendable, Identifiable {
             kind = .code(v["text"].text, lang: v["lang"].text)
         case "particles":
             kind = .particles(WEmit(v["emit"]), burst: v["burst"].isNull ? nil : plain(v["burst"]), spill: min(max(v["spill"].double ?? 0, 0), WEmit.spillMost))
+        case "media":
+            kind = .media(WMedia(v))
         case "web":
             kind = .web
         case "sheet":

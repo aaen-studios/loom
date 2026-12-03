@@ -50,8 +50,8 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio menu item sheet toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer "
-const REFUSED: str = "iframe video audio object embed style link meta template dialog frame frameset noscript"
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio menu item sheet toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
+const REFUSED: str = "iframe object embed style link meta template dialog frame frameset noscript"
 
 struct B {
     problems: List<String>
@@ -100,12 +100,14 @@ struct B {
     sheet_presses: List<Json>
     in_sheet: bool
     menus: bool
+    // How many <audio> and <video> it has.
+    media: i64
     // The view's keyframes as the tree has them, for the drawings they morph.
     keyframes: Json
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, keyframes: Json.Null }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, keyframes: Json.Null }
 }
 
 impl B {
@@ -1001,6 +1003,8 @@ fn defaults(name: String, el: Json, ctx: Ctx) -> String {
     if name == "ul" or name == "ol" or name == "dl" { return String("flex flex-col gap-1") }
     if name == "label" { return String("flex flex-col gap-1.5 text-sm text-ink-2") }
     if name == "skeleton" { return String("h-4 w-full rounded bg-raised-2 animate-shimmer") }
+    if name == "video" { return String("w-full rounded-md") }
+    if name == "audio" { return String("w-full") }
     if name == "scroll" { return String(if a_str(el, "dir") == some(String("x")) { "flex flex-row overflow-x-auto" } else { "flex flex-col overflow-y-auto" }) }
     if name == "divider" or name == "hr" { return String(if ctx.dir == "row" { "w-px self-stretch bg-line shrink-0" } else { "h-px w-full bg-line shrink-0" }) }
     if name == "summary" { return String("font-medium") }
@@ -1731,6 +1735,9 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if built == Json.Null { return List<Json>() }
     } else if name == "particles" {
         built = particles_node(mut b, el.copy(), sty)
+    } else if name == "audio" or name == "video" {
+        built = media_node(mut b, el.copy(), sty, name.copy())
+        if built == Json.Null { return List<Json>() }
     } else if name == "li" {
         b.problem(el, String("<li> goes in a <ul> or an <ol>"))
         return List<Json>()
@@ -1854,7 +1861,6 @@ impl Sty {
 fn refused(name: String) -> String {
     if name == "style" { return String("<style> isn't used in Weft: put classes on the elements, or style=\"…\"") }
     if name == "iframe" or name == "frame" { return String("<iframe> isn't used in Weft: show the page with html_render") }
-    if name == "video" or name == "audio" { return "<{name}> isn't drawn in a view: show a picture, or put the file in your reply with attach_files" }
     if name == "dialog" { return String("<dialog> isn't used in Weft: a <sheet> holds part of the view over the chat") }
     return "<{name}> isn't used in Weft"
 }
@@ -2239,6 +2245,88 @@ fn drop_of(b: mut B, el: Json) -> Json? {
 }
 
 // --- Particles (docs/weft-spec.md, "Particles") ---
+
+// The most <audio> and <video> a view has.
+pub const MEDIA_MOST: i64 = 8
+
+// <audio> or <video>: one of the person's sound or video files, played in the
+// view with loom's own player (docs/weft-spec.md, "Audio and video"). `src` is a
+// loom file (`file`, by SHA-256) or a path in the agent's folder or the shared
+// folder (`url`), which the instance keeps as the person's file when the view is
+// shown, as a picture's. A video's `poster` is a picture given the same ways.
+fn media_node(b: mut B, el: Json, sty: Sty, name: String) -> Json {
+    b.media += 1
+    if b.media == MEDIA_MOST + 1 { b.problem(el.copy(), "a view has {MEDIA_MOST} <audio> and <video> at most") }
+    let video = name == "video"
+    let src = (a_str(el.copy(), "src") ?? String()).trim().copy()
+    var n = node("media", sty.copy_sty()).s("kind", name.copy())
+    match media_src(src.copy()) {
+        some((key, v)) => n = n.s(key, v),
+        none => {
+            let given = if src.len() == 0 { "<{name}> needs src" } else { "<{name} src=\"{src}\">" }
+            b.problem(el.copy(), "{given}: it plays one of your person's files, src=\"loom:file/<sha256>\", or a file in your folder or the shared folder by its path, src=\"clips/voss.mp4\"")
+            return Json.Null
+        },
+    }
+    if let p = a_str(el.copy(), "poster") {
+        let poster = p.trim().copy()
+        if not video {
+            b.problem(el.copy(), String("poster is a video's picture: <audio> has none"))
+        } else {
+            match media_src(poster.copy()) {
+                some((key, v)) => {
+                    if key == "url" {
+                        if b.images.len() >= MOST_IMAGES and not b.images.contains(v.copy()) {
+                            b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
+                        } else if not b.images.contains(v.copy()) {
+                            b.images.push(v.copy())
+                        }
+                    }
+                    n = n.s(if key == "url" { "poster_url" } else { "poster" }, v)
+                },
+                none => b.problem(el.copy(), "poster=\"{poster}\": a video's poster is a picture of your person's, poster=\"loom:file/<sha256>\", or one in your folder, poster=\"pictures/voss.jpg\""),
+            }
+        }
+    }
+    n = n.b("loop", flag(el.copy(), "loop"))
+    if video {
+        // Loom's bar is under the picture unless controls={false}: a video is there
+        // to be played. Without it, a press on the picture plays and pauses it.
+        n = n.b("controls", if has(el.copy(), "controls") { flag(el.copy(), "controls") } else { true })
+        if flag(el.copy(), "autoplay") { n = n.b("autoplay", true) }
+        let fit = a_str(el.copy(), "fit") ?? String("contain")
+        if fit != "contain" and fit != "cover" and fit != "fill" { b.problem(el.copy(), "fit=\"{fit}\" is contain, cover or fill") }
+        n = n.s("fit", fit)
+    } else if flag(el.copy(), "autoplay") {
+        b.warnings.push(String("<audio autoplay>: a sound plays once your person presses its play, so autoplay does nothing"))
+    }
+    var out = n.done()
+    // A video's picture keeps its shape: 16:9 unless its classes give another
+    // (aspect-square, aspect-[4/3]), under which the bar goes.
+    if video {
+        var s = out.get(String("s")) ?? Obj.new().done()
+        let aspect = s.get(String("aspect")) ?? Json.Float(16.0 / 9.0)
+        s = without_key(s, "aspect")
+        out = set_field(out, "aspect", aspect)
+        out = set_field(out, "s", s)
+    }
+    return out
+}
+
+// A media's `src` or `poster`: ("file", its SHA-256) for a loom file, ("url",
+// the path) for a path in the agent's folder or the shared folder, or a file a
+// reply mentions (`loom:file/AGENT/PATH`); none for what it can't be.
+fn media_src(src: String) -> (str, String)? {
+    if src.len() == 0 { return none }
+    let mentioned = src.starts_with("loom:file/") and src[10..].contains("/")
+    if src.starts_with("loom:file/") and not mentioned {
+        let sha = src[10..].to_lower_root().copy()
+        if not is_sha(sha.copy()) { return none }
+        return some(("file", sha))
+    }
+    if mentioned or scheme_of(src.copy()).len() == 0 { return some(("url", src.copy())) }
+    return none
+}
 
 // The most particles a burst throws, or a second of a stream, and alive in a
 // view; how far past its box they may fly.
@@ -4035,9 +4123,9 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
         if b.problems.len() < 30 { b.problems.push(p.copy()) }
     }
     // A view with what an older app can't draw (Weft 2's drawings, particles,
-    // a file field or a drop box, menus or sheets) is Weft 2's, which such an app
+    // a file field or a drop box, audio or video, menus or sheets) is Weft 2's, which such an app
     // shows as its picture.
-    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.menus { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
     if b.keyframes != Json.Null { view = view.j("keyframes", b.keyframes.copy()) }
@@ -4933,6 +5021,45 @@ fn a_sound_a_view_doesnt_have_is_a_mistake() {
     assert(lonely.problems.len() == 1 and lonely.problems[0].contains("give it step="), "{lonely.problems}")
     let range = build(String("<view><input type=\"range\" step=\"0.01\" /></view>"), Json.Null, Json.Null)
     assert(range.problems.len() == 0, "{range.problems}")
+}
+
+@test
+fn audio_and_video_play_a_persons_files_in_weft_2() {
+    let sha = String("ab").repeat(32)
+    let poster = String("cd").repeat(32)
+    let source = "<view><video src=\"loom:file/{sha.to_upper_root()}\" poster=\"loom:file/{poster}\" loop autoplay class=\"aspect-square\" fit=\"cover\" /><audio src=\"loom:file/{sha}\" /><audio src=\"clips/song.mp3\" /><video src=\"loom:file/a_1/clips%2Fvoss.mp4\" poster=\"pictures/voss.jpg\" controls=\{false\} /></view>"
+    let b = build(source, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let text = "{b.view}"
+    assert(text.contains("\"t\":\"media\",\"id\":\"n1\",\"s\":\{\"w\":\"full\",\"r\":[8,8,8,8]\},\"kind\":\"video\""), text)
+    assert(text.contains("\"kind\":\"video\",\"file\":\"{sha}\",\"poster\":\"{poster}\",\"loop\":true,\"controls\":true,\"autoplay\":true,\"fit\":\"cover\",\"aspect\":1\}"), text)
+    assert(text.contains("\"kind\":\"audio\",\"file\":\"{sha}\",\"loop\":false"), text)
+    assert(text.contains("\"kind\":\"audio\",\"url\":\"clips/song.mp3\""), text)
+    assert(text.contains("\"kind\":\"video\",\"url\":\"loom:file/a_1/clips%2Fvoss.mp4\",\"poster_url\":\"pictures/voss.jpg\",\"loop\":false,\"controls\":false,\"fit\":\"contain\",\"aspect\":1.7"), text)
+    // A poster from a path is a picture the instance reads.
+    assert(b.images.contains(String("pictures/voss.jpg")), "{b.images}")
+    // A view with neither is Weft 1.
+    assert(build("<view><img src=\"loom:file/{sha}\" /></view>", Json.Null, Json.Null).view.get(String("v")) == some(Json.Int(1)))
+}
+
+@test
+fn media_from_anywhere_else_is_a_mistake() {
+    let web = build(String("<view><video src=\"https://example.com/a.mp4\" /></view>"), Json.Null, Json.Null)
+    assert(web.problems.len() == 1 and web.problems[0].contains("src=\"loom:file/<sha256>\"") and web.problems[0].contains("clips/voss.mp4"), "{web.problems}")
+    let short = build(String("<view><audio src=\"loom:file/abc\" /></view>"), Json.Null, Json.Null)
+    assert(short.problems.len() == 1, "{short.problems}")
+    let none_given = build(String("<view><audio /></view>"), Json.Null, Json.Null)
+    assert(none_given.problems.len() == 1 and none_given.problems[0].contains("<audio> needs src"), "{none_given.problems}")
+    let sha = String("ab").repeat(32)
+    let posted = build("<view><audio src=\"loom:file/{sha}\" poster=\"loom:file/{sha}\" /></view>", Json.Null, Json.Null)
+    assert(posted.problems.len() == 1 and posted.problems[0].contains("<audio> has none"), "{posted.problems}")
+    let auto = build("<view><audio src=\"loom:file/{sha}\" autoplay /></view>", Json.Null, Json.Null)
+    assert(auto.problems.len() == 0 and auto.warnings.any(|w| w.contains("autoplay does nothing")), "{auto.warnings}")
+    var many = String("<view>")
+    for _ in 0..9 { many = "{many}<audio src=\"loom:file/{sha}\" />" }
+    let lots = build("{many}</view>", Json.Null, Json.Null)
+    assert(lots.problems.len() == 1 and lots.problems[0].contains("8 <audio> and <video> at most"), "{lots.problems}")
 }
 
 @test

@@ -43,19 +43,19 @@ fn views_in(m: Json) -> List<Json> {
     return out
 }
 
-// The first img node in a tree, or null.
-fn img_in(j: Json) -> Json {
+// The first node of type `t` in a tree, or null.
+fn node_in(j: Json, t: str) -> Json {
     match j {
         Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) { return j.copy() }
+            if str_at(j.copy(), "t") == some(String(t)) { return j.copy() }
             for (_, v) in m {
-                let found = img_in(v.copy())
+                let found = node_in(v.copy(), t)
                 if found != Json.Null { return found }
             }
         },
         Json.Array(xs) => {
             for x in xs {
-                let found = img_in(x.copy())
+                let found = node_in(x.copy(), t)
                 if found != Json.Null { return found }
             }
         },
@@ -130,7 +130,7 @@ fn x_post(id: String, src: String) -> String {
 // reply, or from the update that puts it in after it's fetched.
 fn pictured_view(app: mut Session, conversation: String, first: Json, id: String) -> Json ! Error {
     for v in views_in(first) {
-        if str_at(v.copy(), "id") == some(id.copy()) and str_at(img_in(at(v.copy(), "tree")), "file") != none { return v.copy() }
+        if str_at(v.copy(), "id") == some(id.copy()) and str_at(node_in(at(v.copy(), "tree"), "img"), "file") != none { return v.copy() }
     }
     loop {
         let e = try app.until("event", "", 30000)
@@ -138,7 +138,7 @@ fn pictured_view(app: mut Session, conversation: String, first: Json, id: String
         if kind != "message.created" and kind != "message.updated" { continue }
         if str_at(at(e.copy(), "message"), "conversation") != some(conversation.copy()) { continue }
         for v in views_in(at(e, "message")) {
-            if str_at(v.copy(), "id") == some(id.copy()) and str_at(img_in(at(v.copy(), "tree")), "file") != none { return v.copy() }
+            if str_at(v.copy(), "id") == some(id.copy()) and str_at(node_in(at(v.copy(), "tree"), "img"), "file") != none { return v.copy() }
         }
     }
 }
@@ -161,7 +161,7 @@ fn pictures_from_each_source(i: Instance, app: mut Session, chat: String, agent:
         let first = try say(mut app, chat.copy(), cid, "/mcp show_view {Obj.new().s("source", x_post(id.copy(), src.copy())).done()}")
         let said = reply_text(first.copy())
         let v = try pictured_view(mut app, chat.copy(), first, id.copy())
-        let img = img_in(at(v, "tree"))
+        let img = node_in(at(v, "tree"), "img")
         let file = str_at(img.copy(), "file") ?? String()
         let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
         let picture = try Image.decode(body.copy())
@@ -186,7 +186,7 @@ fn pictures_from_each_source(i: Instance, app: mut Session, chat: String, agent:
     // most VIEW_PICTURE a side, as one fetched by its address is (LOO-632).
     try fs.write("{i.data}/agents/{agent}/pictures/wide.png", Image.new(3200, 800, Kind.Rgb, Color.rgb(200, 40, 40)).encode_png())
     let wide_first = try say(mut app, chat.copy(), "p_13", "/mcp show_view {Obj.new().s("source", x_post(String("x-wide"), String("pictures/wide.png"))).done()}")
-    let wide = img_in(at(try pictured_view(mut app, chat.copy(), wide_first, String("x-wide")), "tree"))
+    let wide = node_in(at(try pictured_view(mut app, chat.copy(), wide_first, String("x-wide")), "tree"), "img")
     let (wide_got, _, wide_body) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(wide.copy(), "file") ?? String()}")
     let shrunk = try Image.decode(wide_body)
     try see(wide_got == 200 and shrunk.width() == 1600 and shrunk.height() == 400 and int_at(wide.copy(), "iw") == some(1600) and int_at(wide.copy(), "ih") == some(400), "a big picture from the agent's folder is kept 1600 pixels wide", "{wide}")
@@ -210,6 +210,50 @@ fn pictures_from_each_source(i: Instance, app: mut Session, chat: String, agent:
     // One that loads says nothing of its picture.
     let fine = reply_text(try say(mut app, chat.copy(), "p_11", "/mcp preview_view {Obj.new().s("source", x_post(String("fine"), String("pictures/avatar.jpg"))).done()}"))
     try see(fine.contains("The view, at ") and not fine.contains("picture:"), "preview_view draws the avatar from the agent's folder, with nothing wrong with its picture", fine)
+}
+
+// The view `id` in the chat once none of `paths` is left in its tree: from the
+// reply, or from the updates that put in what's read after it.
+fn settled_view(app: mut Session, conversation: String, first: Json, id: String, paths: List<str>) -> Json ! Error {
+    var last = Json.Null
+    for v in views_in(first) {
+        if str_at(v.copy(), "id") == some(id.copy()) { last = v.copy() }
+    }
+    loop {
+        let tree = "{at(last.copy(), "tree")}"
+        if last != Json.Null and not paths.any(|p| tree.contains(p)) { return last }
+        let e = try app.until("event", "", 30000)
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind != "message.created" and kind != "message.updated" { continue }
+        if str_at(at(e.copy(), "message"), "conversation") != some(conversation.copy()) { continue }
+        for v in views_in(at(e, "message")) {
+            if str_at(v.copy(), "id") == some(id.copy()) { last = v.copy() }
+        }
+    }
+}
+
+// A view's video, its poster and its sound come from the agent's folder and go out
+// as the person's files, each with its name, which the apps fetch it by, in Weft 2;
+// one that isn't a sound loom plays is told to the agent.
+fn sounds_and_videos_from_the_agents_folder(i: Instance, app: mut Session, chat: String, agent: String) ! Error {
+    try fs.make_dir_all("{i.data}/agents/{agent}/clips")
+    for name in ["voss.mp4", "voss.jpg", "tune.m4a"] {
+        let clip = try fs.read("design/weft/media/{name}")
+        try fs.write("{i.data}/agents/{agent}/clips/{name}", clip)
+    }
+    try fs.write("{i.data}/agents/{agent}/clips/notes.txt", String("not a sound").to_bytes())
+    let source = #"<view id="trip"><video src="clips/voss.mp4" poster="clips/voss.jpg" loop /><audio src="clips/tune.m4a" /><audio src="clips/notes.txt" /></view>"#
+    let first = try say(mut app, chat.copy(), "a_1", "/mcp show_view {Obj.new().s("source", String(source)).done()}")
+    let said = reply_text(first.copy())
+    try see(said.contains("<audio src=\"clips/notes.txt\"> can't be played: "), "show_view tells the agent of a file in its folder that isn't a sound loom plays", said)
+    let trip = try settled_view(mut app, chat.copy(), first, String("trip"), ["clips/voss", "clips/tune"])
+    let text = "{at(trip.copy(), "tree")}"
+    let kept = text.contains("\"name\":\"voss.mp4\"") and text.contains("\"name\":\"tune.m4a\"") and not text.contains("clips/voss") and not text.contains("clips/tune")
+    try see(int_at(trip.copy(), "v") == some(2) and text.contains("\"t\":\"media\"") and kept, "a view's video, its poster and its sound go out as the person's files, by their names, in Weft 2", text)
+    let video = node_in(at(trip.copy(), "tree"), "media")
+    let file = str_at(video.copy(), "file") ?? String()
+    let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
+    try see(got == 200 and body == (try fs.read("design/weft/media/voss.mp4")), "the video is the person's file, as it was", "{got} {file}")
 }
 
 fn run(i: Instance, pictures: String) ! Error {
@@ -306,12 +350,13 @@ fn run(i: Instance, pictures: String) ! Error {
     let blue = Image.new(40, 20, Kind.Rgb, Color.rgb(30, 60, 230)).encode_png()
     let inline = "<view id=\"inline\" title=\"Inline\"><img src=\"data:image/png;base64,{bytes.base64(blue.copy())}\" alt=\"Blue\" /></view>"
     let with_data = views_in(try say(mut app, chat.copy(), "m_10", "/mcp show_view {Obj.new().s("source", inline).done()}"))
-    let img = if with_data.len() == 1 { img_in(at(with_data[0].copy(), "tree")) } else { Json.Null }
+    let img = if with_data.len() == 1 { node_in(at(with_data[0].copy(), "tree"), "img") } else { Json.Null }
     let file = str_at(img.copy(), "file") ?? String()
     let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{file}")
     try see(file.len() == 64 and str_at(img.copy(), "url") == none and int_at(img.copy(), "iw") == some(40) and got == 200 and body == blue, "a data: picture goes out as the person's file", "{img}")
 
     try pictures_from_each_source(i.copy(), mut app, chat.copy(), agent.copy(), pictures.copy(), browser)
+    try sounds_and_videos_from_the_agents_folder(i.copy(), mut app, chat.copy(), agent.copy())
 
     // An answer stays in its view (PLAN.md, "An answer stays on its card"): a
     // button that replies goes as the person's message, which the apps don't
