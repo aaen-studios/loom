@@ -20,6 +20,11 @@
 //       {kick: url, …}. Without it a view's drums are silent.
 //     opts.sound  false: the view plays no sound.
 //     opts.message  the message the view is in, which its `view.sound` frames name.
+//     opts.live  for a page where someone can act on a live view (PLAN.md, "Live views"):
+//       its line under the view, from `view.live`, as the apps draw it, its controls
+//       calling opts.live.act(command, live) with "live.run", "live.renew", "live.pause",
+//       "live.resume" or "live.stop". `view.live.updating` true says "updating…" (the
+//       `live` frame). Without it, as in pictures and exports, a live view has no line.
 //   weft.frame(root, frame)  draws a view.frame over the view drawn in `root`: its whole
 //     tree, or its changes (`ops`) to the tree at `base`. False when it was left, as one
 //     older than what's drawn or changes to a tree it doesn't have.
@@ -89,6 +94,13 @@
 @keyframes weft-bounce{0%,100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}
 @keyframes weft-ping{75%,100%{transform:scale(2);opacity:0}}
 @keyframes weft-shimmer{0%,100%{opacity:1}50%{opacity:.55}}
+.weft-live{display:flex;align-items:center;gap:var(--space-m,12px);min-height:22px;padding-top:var(--space-s,8px);font-size:var(--size-caption,12px);line-height:16px;color:var(--ink-3)}
+.weft-live-words{position:relative;display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow:hidden;white-space:nowrap}
+.weft-live-words svg{flex:none;overflow:visible}
+.weft-live-dot{padding:0 5px}
+.weft-live-acts{display:flex;align-items:center;gap:2px;flex:none}
+.weft-live-b{padding:2px var(--space-s,8px);border-radius:var(--radius-row,6px);font-size:var(--size-caption,12px);font-weight:500;color:var(--ink-2)}
+.weft-live-b:hover{background:var(--hover);color:var(--ink)}
 `;
     const s = document.createElement("style");
     s.id = "weft-css";
@@ -2553,6 +2565,167 @@
     voice(d, f.sound, ctx.currentTime + (typeof f.at === "number" ? f.at / 1000 : 0), typeof f.volume === "number" ? f.volume : 1, f.pitch || 0);
   }
 
+  // ---- A live view's line (PLAN.md, "Live views"), as desktop/src/model/live_views.rs
+  // words it: its thread, how it stands, until when, and its controls.
+
+  const LIVE_ACTS = { now: ["Update now", "live.run"], renew: ["Renew", "live.renew"], pause: ["Pause", "live.pause"], resume: ["Resume", "live.resume"], stop: ["Stop", "live.stop"] };
+  const ALERT = '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>';
+
+  // How long ago, in a few words: "just now", "5 min ago", "2 h ago".
+  function ago(ms) {
+    const m = Math.floor(Math.max(0, ms) / 60000);
+    if (m === 0) return "just now";
+    if (m < 60) return `${m} min ago`;
+    if (m < 24 * 60) return `${Math.floor(m / 60)} h ago`;
+    if (m < 48 * 60) return "yesterday";
+    return `${Math.floor(m / (24 * 60))} days ago`;
+  }
+
+  // A time as the clock has it: "14:05", "yesterday 14:05", "21 Nov 14:05".
+  function liveClock(ms, now) {
+    const t = new Date(ms), n = new Date(now);
+    const hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const days = Math.round((day(n) - day(t)) / 86400000);
+    if (days === 0) return hm;
+    if (days === 1) return `yesterday ${hm}`;
+    const mon = t.toLocaleString("en", { month: "short" });
+    return `${t.getDate()} ${mon}${t.getFullYear() === n.getFullYear() ? "" : " " + t.getFullYear()} ${hm}`;
+  }
+
+  // Why it paused or ended, as part of the line: "you stopped it", or nothing for a pause
+  // the person asked for or a time that was up.
+  function whyWords(why) {
+    const first = String(why || "").split(". ")[0].trim().replace(/\.$/, "");
+    if (!first || first === "Paused" || first === "Its time was up") return "";
+    if (first.startsWith("Your person ")) return "you " + first.slice(12);
+    return first[0].toLowerCase() + first.slice(1);
+  }
+
+  // What the line says: its mark ("wave", "fast", "warn" or "flat"), its words, each with
+  // whether it warns, its controls and why its last update failed.
+  function liveLine(l, now) {
+    const num = (k) => (typeof l[k] === "number" ? l[k] : 0);
+    const [updated, failed, failures, ended, until] = ["updated", "failed", "failures", "ended", "until"].map(num);
+    const parts = [];
+    const add = (w, warn) => w && parts.push([w, !!warn]);
+    const showing = updated > 0 ? `showing ${liveClock(updated, now)}` : "";
+    const error = String(l.error || "").split("\n").map((s) => s.trim()).find(Boolean) || "";
+    const tip = failures > 0 ? error : "";
+    const state = l.state === "paused" || l.state === "ended" ? l.state : "live";
+    let mark, acts;
+    if (state === "live") {
+      add("Live");
+      if (l.updating) {
+        add("updating…");
+        mark = "fast";
+      } else if (failures > 0) {
+        add(failed > 0 ? `couldn't update at ${liveClock(failed, now)}` : "couldn't update", true);
+        add(showing);
+        mark = "warn";
+      } else {
+        if (updated > 0) add(`updated ${ago(now - updated)}`);
+        mark = "wave";
+      }
+      acts = failures > 0 ? ["now", "pause", "stop"] : ["renew", "pause", "stop"];
+    } else if (state === "paused") {
+      add("Paused");
+      const why = whyWords(l.why);
+      if (!why) {
+        if (updated > 0) add(`updated ${liveClock(updated, now)}`);
+      } else {
+        add(why);
+        if (failures > 0) add(showing);
+      }
+      mark = "flat";
+      acts = until > 0 && now >= until ? ["renew", "stop"] : ["resume", "stop"];
+    } else {
+      add(ended > 0 ? `Ended at ${liveClock(ended, now)}` : "Ended");
+      add(whyWords(l.why));
+      const count = num("count");
+      if (count > 0) add(count === 1 ? "1 update" : `${count} updates`);
+      mark = "flat";
+      acts = ["renew"];
+    }
+    if (state !== "ended" && l.ends && l.ends !== "ended") add(String(l.ends));
+    return { mark, parts, acts, tip };
+  }
+
+  // The thread at the line's start: a short wave in the agent's colour, held at both ends,
+  // moving while it updates; flat and quiet when paused or ended; a warning when it failed.
+  function liveMark(mark) {
+    if (mark === "warn") {
+      const s = svgEl("svg", { width: 16, height: 12, viewBox: "-4 0 32 24", fill: "none", stroke: "var(--warn)", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" });
+      s.innerHTML = ALERT;
+      return s;
+    }
+    const W = 16, H = 10, STROKE = 1.6, SWING = mark === "flat" ? 0 : 2.6;
+    const s = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+    const path = svgEl("path", { fill: "none", stroke: mark === "flat" ? "var(--ink-3)" : "var(--weft-accent)", "stroke-width": STROKE, "stroke-linecap": "round" });
+    const at = (phase) => {
+      let d = "";
+      for (let i = 0; i <= 32; i++) {
+        const u = i / 32;
+        const hold = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.6);
+        const y = Math.sin(Math.PI * 2 * u - phase) * SWING * hold;
+        d += `${i ? "L" : "M"}${(STROKE / 2 + u * (W - STROKE)).toFixed(2)} ${(H / 2 - y).toFixed(2)}`;
+      }
+      path.setAttribute("d", d);
+    };
+    at(0);
+    s.appendChild(path);
+    const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (mark === "fast" && !still && typeof requestAnimationFrame === "function") {
+      let seen = false, frames = 0;
+      const step = (t) => {
+        if (path.isConnected) seen = true;
+        else if (seen || ++frames > 600) return;
+        at((t / 1000) * 1.4 * Math.PI * 2);
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+    return s;
+  }
+
+  function liveRow(view, cx) {
+    const l = view.live, on = cx.opts.live;
+    const line = liveLine(l, typeof on.now === "number" ? on.now : Date.now());
+    const row = div("weft-live");
+    row.setAttribute("data-weft-live", l.state || "live");
+    const words = div("weft-live-words");
+    words.appendChild(liveMark(line.mark));
+    const said = div();
+    said.style.display = "flex";
+    said.style.minWidth = "0";
+    line.parts.forEach(([w, warn], i) => {
+      if (i) {
+        const dot = document.createElement("span");
+        dot.className = "weft-live-dot";
+        dot.textContent = "·";
+        said.appendChild(dot);
+      }
+      const span = document.createElement("span");
+      span.textContent = w;
+      if (warn) span.style.color = "var(--warn)";
+      said.appendChild(span);
+    });
+    words.appendChild(said);
+    if (line.tip) tipOn(words, line.tip, cx);
+    const acts = div("weft-live-acts");
+    for (const a of line.acts) {
+      const [title, command] = LIVE_ACTS[a];
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "weft-b weft-live-b";
+      b.textContent = title;
+      b.addEventListener("click", () => typeof on.act === "function" && on.act(command, l));
+      acts.appendChild(b);
+    }
+    row.append(words, acts);
+    return row;
+  }
+
   // ---- Drawing a view.
 
   function contentWidth(el) {
@@ -2812,6 +2985,7 @@
       container.appendChild(style);
     }
     container.appendChild(tree);
+    if (opts.live && view.live && typeof view.live === "object") container.appendChild(liveRow(view, cx));
     if (Object.keys(state.keyed).length) {
       container.tabIndex = -1;
       container.style.outline = "none";

@@ -138,6 +138,8 @@ An agent can set these up for you: its card in the reply has the same tile and r
 
 A routine sends an agent a prompt on a schedule, when something posts to its webhook, or when something happens on an Acta board or a T3 thread. The page shows the week over your routines: days across, hours down, each routine a small block in its agent's colour at its times, and one that runs every few hours as thin ticks. Today stands out, and the arrows go to other weeks. Click a block, or a routine, to open it.
 
+Your [live views](chat.md#live-views) are listed over the routines, under **Live views**, each with whose it is and until when, or why it paused or when it ended. Open one for **Show in chat**, **Renew**, **Pause** or **Resume** and **Stop**, how often it updates, when it ends, how many updates it has made and when the next is, and the script or prompt it runs. On the iPhone, swipe one for **Renew** and **Stop**.
+
 On a routine's page, **Repeat** sets when it runs:
 
 - **Every few hours**: "Every 2 hours, from 08:00 to 20:00", on the days you pick. A routine an agent set every 30 minutes shows minutes here.
