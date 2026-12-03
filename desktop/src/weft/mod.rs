@@ -3622,11 +3622,20 @@ mod tests {
 
     #[test]
     fn draws_nothing_past_its_limits() {
-        let mut deep = json!({"t": "box", "id": "n"});
-        for _ in 0..70 {
-            deep = json!({"t": "box", "id": "n", "c": [deep]});
-        }
-        assert!(View::of(&json!({"tree": deep})).is_none());
+        // On as much stack as the app's main thread has (build.rs): a test's own 2 MB is
+        // short for an unoptimised build's frames, 64 nodes deep.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                let mut deep = json!({"t": "box", "id": "n"});
+                for _ in 0..70 {
+                    deep = json!({"t": "box", "id": "n", "c": [deep]});
+                }
+                assert!(View::of(&json!({"tree": deep})).is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
