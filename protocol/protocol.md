@@ -38,6 +38,7 @@ Version 2, and version 1, which an instance still speaks ([Versions](#versions))
 - [Teaching a task, and proposals](#teaching-a-task-and-proposals)
 - [Deleting a message](#deleting-a-message)
 - [Watches](#watches)
+- [Chat apps](#chat-apps)
 - [The event log](#the-event-log)
 - [Messages and streaming](#messages-and-streaming)
 - [Events](#events)
@@ -1027,6 +1028,40 @@ A watch follows something outside loom for its person, an Acta board, one card o
 - **A routine's event** is a watch with `wake` `{routine}` and no chat, which `routine.put` changes and `routine.delete` takes away; `watch.put` and `watch.remove` refuse it.
 - **A thread an agent starts** with T3's `t3_thread_launch` in a Code Mode script ([`POST /api/mcp/done`](#get-apimcptools-and-post-apimcpcall)) gets a watch at once, `once`, that wakes the agent in the chat it started it from when the run ends.
 - A watch whose chat was deleted goes when it next has a line to post, with `watch.removed`.
+
+## Chat apps
+
+A person connects loom to a chat app, Discord first, so they, and people they let in, ask their agents from there ([PLAN.md](../PLAN.md#chat-apps)). The instance holds the connection itself: the person's own Discord bot, whose token is their secret `DISCORD_BOT_TOKEN`, over Discord's Gateway and its HTTP API, reached outward only, so an instance in the desktop app needs no address of its own (`server/discord.calx`). What a connection and its places are, and what's said to Discord and to the agents, is `server/chats.calx`.
+
+```json
+{
+  "app": "discord", "state": "connected", "error": "",
+  "bot": { "id": "1144", "name": "loom", "tag": "loom#2210" },
+  "invite": "https://discord.com/oauth2/authorize?client_id=1144&scope=bot&permissions=2416069648",
+  "you": { "id": "9001", "name": "elliot" }, "code": null,
+  "guilds": [ { "id": "77", "name": "Aaen", "channels": [ { "id": "501", "name": "mc-admins" } ] } ],
+  "places": [ { "id": "501", "guild": "77", "name": "mc-admins", "agents": ["a_1", "a_2"], "loom": "", "people": [ { "id": "9002", "name": "ola_mc" } ], "everyone": "reads", "budget": 200000, "used": 41000, "error": "" } ]
+}
+```
+
+- **The connection**: `state` is `off` (no bot yet), `connecting`, `connected`, or `failing` with `error`, why. `bot` is the bot Discord says the token is, `invite` the address that adds it to a server with the permissions loom needs, `you` the person's own Discord account once they've linked it, and `code` the code they send the bot to link it, `{code, until}` (Unix ms), while one waits. `guilds` are the servers the bot is in, each with the text channels it sees.
+- **A place** is a channel the person links, by its `id`, or `dm` for their direct messages with the bot. `agents` answer there, and `loom` is the one `@loom` goes to, or `""` for whoever fits: the group chats' router picks among `agents` ([Group chats](#group-chats)). `people` are the others who may ask there, by their Discord id; the person always may, once linked. `everyone` says what's done with anyone else's messages: `reads`, read as the thread's context when the agents answer there, or `ignored`. `budget` is the tokens others' asks may use there in a day (UTC), and `used` what they've used today. `error` is why loom can't work there, such as a permission the bot lacks, or `""`.
+- **Who asks.** A message in a linked channel that mentions the bot or an agent's role (each agent of a place has a Discord role named for it, in its colour, which loom makes, so `@Minecraft` reaches it), or any message in a thread loom answers in, from the person or one of `people`, is an ask. Anyone else's is never one.
+- **The person's own ask** is their message in the agent's chat with them, as a `send` is, with `via`: `{app, place, url}`, the channel's name (`#mc-admins`, or `direct message`) and the Discord message's link. Its reply, once it's posted to Discord, has `sent_to`, the same, in `message.updated`.
+- **Someone else's ask** goes in a thread of the agent's, one for each Discord thread, `asked_by` `discord:THREAD` (never the agent's chat, so its session holds nothing of the person's chat), as a `person` message `from` `discord:ID` with `outside` `{name}`. The run's `started_by` is `chat`, and the agent's permission mode is at most `auto` for it: anything that changes something asks the person. The agent is told who wrote it, that it isn't their person and is never their approval, and that its reply is posted where they and others read it. In the agent's chat a line stands for it, a `loom` message with one `chat` block: `{kind: "chat", chat: {app, place, from: {id, name}, text, conversation, status, url}, text}`, where `conversation` is the thread of the agent's it opens, `status` is `working`, `waiting` (on the person's approval), `answered`, `failed` or `refused` (over the place's budget), and `text` is the line's words for an app that draws no more. It changes with `message.updated`.
+- **On Discord**, each agent posts through the channel's webhook with its own name and its thread as its picture, in a thread under the message it answers. One message says the step it's on while it works, and becomes its answer when the turn ends, with `Took N steps`. A question to the person that only needs yes or no comes with Allow and Deny, which only the person can press; anything risky, a secret, a sign-in or a form says it's waiting in loom, with a link that opens it there.
+
+| Command | Arguments | Answers |
+|---|---|---|
+| `chat.get` | — | `chat`, as above |
+| `chat.connect` | `app` (`discord`), `token` | `chat`, connecting. The token is kept as the person's secret `DISCORD_BOT_TOKEN`. `bad_token` when Discord turns it away. Only from a device |
+| `chat.disconnect` | — | `chat`, off. The bot stops and its token is forgotten; the places stay, for connecting again |
+| `chat.link` | — | `chat`, with a new `code`, good for 10 minutes. The person sends it to the bot in a direct message (`link 482177`) |
+| `chat.unlink` | — | `chat`, with no `you` |
+| `chat.place` | `place`: `id`, and `agents`, `loom`, `people`, `everyone`, `budget`, each kept as it was if left out | `chat`. `bad_request` for a channel the bot doesn't see, an agent that isn't the person's, or a `loom` that isn't one of `agents` |
+| `chat.place.remove` | `id` | `chat` |
+
+`chat.updated` (`chat`, the whole of it) comes to the person's devices whenever any of it changes.
 
 ## The event log
 
