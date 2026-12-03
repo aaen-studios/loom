@@ -223,6 +223,11 @@ impl Model {
                 {
                     list.push(app);
                 }
+                // Settings › Skills drew the apps small: asked again, so the new one is too.
+                if !self.apps.views.is_empty() {
+                    let again = self.load_app_views();
+                    self.to_send.push(again);
+                }
             }
             return true;
         }
@@ -517,6 +522,11 @@ mod tests {
         m.take(&json!({"t": "result", "id": save["id"], "value": {"app":
             {"id": "app_2", "name": "Packing", "icon": "app-window", "agent": "a_1", "at": 6}}}));
         assert_eq!(m.apps.list.as_ref().unwrap()[1].name, "Packing");
+        // Drawn small in Settings already, the list is asked for again, so it is too.
+        assert!(m
+            .to_send
+            .iter()
+            .any(|f| f["name"] == "app.list" && f["args"]["views"] == true));
         // A name that's taken is said.
         let again = m.save_app("msg_1", "view_3", "Packing");
         m.take(

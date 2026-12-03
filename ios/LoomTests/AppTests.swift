@@ -160,7 +160,8 @@ struct AppTests {
         // Closed and open again, its picks are still here on this phone.
         _ = m.closeApp()
         open()
-        #expect(m.appShown(try #require(m.apps.view)).picked?.filter("kit.kind") == "Snare")
+        let reopened = try #require(m.apps.view)
+        #expect(m.appShown(reopened).picked?.filter("kit.kind") == "Snare")
         // Removed, they go with it.
         m.take(["t": "event", "kind": "app.removed", "seq": 3, "app": "app_1"])
         #expect(m.weft.kept.isEmpty)

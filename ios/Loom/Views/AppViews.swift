@@ -226,6 +226,9 @@ struct AppsSettingsView: View {
             AppSheet()
         }
         .onAppear { session.send(model.loadApps()) }
+        // Settings closed or this page left with an app's sheet up: the app closes too,
+        // as its sheet went with it.
+        .onDisappear { if model.apps.fromSettings { session.closeApp() } }
         #if DEBUG
         // `-removeApp <id>` at launch asks to remove that app, as its swipe does, for its
         // screenshots (ios/README.md).

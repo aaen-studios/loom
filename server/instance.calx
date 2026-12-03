@@ -15958,11 +15958,13 @@ impl Instance {
                 return none
             }
             if let a = app {
-                // Its pictures go in for the app, wherever it's open (app_pictures).
-                let (_, told) = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), next.view.copy(), true)
-                let pictured = views.with_pictures(next.view.copy(), i.view_pictures_of(w.g.user.copy(), w.g.agent.copy()))
+                // Its pictures go in for the app, wherever it's open (app_pictures),
+                // from its own agent's folder, as its later drawings take them.
+                let owner = str_at(a.copy(), "agent") ?? String()
+                let (_, told) = try i.keep_view_pictures(w.g.user.copy(), owner.copy(), next.view.copy(), true)
+                let pictured = views.with_pictures(next.view.copy(), i.view_pictures_of(w.g.user.copy(), owner))
                 try i.app_updated(g.user.copy(), a.copy(), pictured)
-                try i.app_pictures(w.g.user.copy(), w.g.agent.copy(), app_id.copy())
+                try i.app_pictures(w.g.user.copy(), app_id.copy())
                 var warnings = next.warnings.copy()
                 for t in told { warnings.push(t.copy()) }
                 return some(tool_text("Changed {id}, your person's app {str_at(a, "name") ?? String()}, wherever it's open.{views.advice(warnings)}"))
@@ -16159,6 +16161,7 @@ impl Instance {
     // app's chip after it. Its icon is the first of its name's words that's a
     // Lucide icon, else loom's. Answered with the app as app.list gives it.
     fn app_save(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
+        if not views.on() { return Answer.Refused(String("bad_request"), String("Views aren't on.")) }
         let message = (str_at(args.copy(), "message") ?? String()).trim().copy()
         let id = (str_at(args.copy(), "view") ?? String()).trim().copy()
         let given = str_at(args, "name") ?? String()
@@ -16497,27 +16500,27 @@ impl Instance {
         for f in frames { i.publish(user.copy(), f) }
     }
 
-    // The pictures the app `id` shows: those `agent`'s views have already put
-    // in at once, and each by address `user` doesn't have yet fetched for the
-    // app, each once however many wait on it, and put in wherever it's open
-    // once it comes (LOO-642).
-    fn app_pictures(i: mut Instance, user: String, agent: String, id: String) ! Error {
+    // The pictures the app `id` shows: those kept already put in at once, and
+    // each by address `user` doesn't have yet fetched for the app, each once
+    // however many wait on it, and put in wherever it's open once it comes
+    // (LOO-642). One that couldn't be had isn't asked for again.
+    fn app_pictures(i: mut Instance, user: String, id: String) ! Error {
         let app = try i.store.weft_app(user.copy(), id.copy()) else return
         for u in views.picture_urls(i.app_view_now(user.copy(), app)) {
-            if i.view_pictures.contains("{user} {u}") { continue }
+            if i.view_pictures.contains("{user} {u}") or i.view_picture_whys.contains("{user} {u}") { continue }
             var waits = i.app_fetches.remove(u.copy()) ?? List<(String, String)>()
             if waits.len() == 0 and not i.view_fetches.contains(u.copy()) and not i.preview_fetches.contains(u.copy()) and not i.live_fetches.contains(u.copy()) { i.link_to.send(links.Job { url: u.copy(), icon: false, picture: false, direct: true }) }
             if not waits.any(|w| w.0 == user and w.1 == id) { waits.push((user.copy(), id.copy())) }
             i.app_fetches.insert(u.copy(), waits)
         }
-        try i.app_pictures_in(user, agent, id)
+        try i.app_pictures_in(user, id)
     }
 
-    // The pictures kept for `user`'s views of `agent`'s, put in the app `id`
-    // wherever it's open: its Worker's drawing, while it runs, as its next
-    // drawing would put them in; else its view, kept in each reply it's open
-    // in, and sent as app.changed, one rev on.
-    fn app_pictures_in(i: mut Instance, user: String, agent: String, id: String) ! Error {
+    // The pictures kept for `user`'s views of the app's own agent's, put in the
+    // app `id` wherever it's open: its Worker's drawing, while it runs, as its
+    // next drawing would put them in; else its view, kept in each reply it's
+    // open in, and sent as app.changed, one rev on.
+    fn app_pictures_in(i: mut Instance, user: String, id: String) ! Error {
         let key = saved_apps.key(user.copy(), id.copy())
         if i.views_live.contains(key.copy()) {
             try i.live_picture_in(key)
@@ -16525,7 +16528,7 @@ impl Instance {
         }
         let app = try i.store.weft_app(user.copy(), id.copy()) else return
         let had = at(app.copy(), "view")
-        let m = views.pictured(had.copy(), i.view_pictures_of(user.copy(), agent))
+        let m = views.pictured(had.copy(), i.view_pictures_of(user.copy(), str_at(app.copy(), "agent") ?? String()))
         if m.view == had { return }
         try i.app_keep(user.copy(), merge(app, Obj.new().j("view", m.view.copy()).done()), false)
         i.app_in_runs(user.copy(), id.copy(), m.view.copy())
@@ -16913,8 +16916,9 @@ impl Instance {
         // A view open from an app gets them for the app, wherever it's open.
         let app_id = saved_apps.of_view(view.copy())
         if app_id.len() > 0 {
-            _ = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), view, fresh)
-            try i.app_pictures(w.g.user.copy(), w.g.agent.copy(), app_id)
+            let app = try i.store.weft_app(w.g.user.copy(), app_id.copy()) else return
+            _ = try i.keep_view_pictures(w.g.user.copy(), str_at(app, "agent") ?? String(), view, fresh)
+            try i.app_pictures(w.g.user.copy(), app_id)
             return
         }
         var (have, _) = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), view.copy(), fresh)
@@ -17184,8 +17188,7 @@ impl Instance {
             try i.live_picture_in(key.copy())
         }
         for (user, id) in apps {
-            let agent = if let a = try i.store.weft_app(user.copy(), id.copy()) { str_at(a, "agent") ?? String() } else { String() }
-            try i.app_pictures_in(user, agent, id)
+            try i.app_pictures_in(user, id)
         }
     }
 
@@ -17855,11 +17858,12 @@ impl Instance {
                 return
             }
             let app_id = str_at(app.copy(), "id") ?? String()
-            let (_, told) = try i.keep_view_pictures(s.g.user.copy(), s.g.agent.copy(), made.view.copy(), true)
+            let owner = str_at(app.copy(), "agent") ?? String()
+            let (_, told) = try i.keep_view_pictures(s.g.user.copy(), owner.copy(), made.view.copy(), true)
             for t in told { made.warnings.push(t.copy()) }
-            let pictured = views.with_pictures(made.view.copy(), i.view_pictures_of(s.g.user.copy(), s.g.agent.copy()))
+            let pictured = views.with_pictures(made.view.copy(), i.view_pictures_of(s.g.user.copy(), owner))
             try i.app_updated(s.g.user.copy(), app.copy(), pictured)
-            try i.app_pictures(s.g.user.copy(), s.g.agent.copy(), app_id)
+            try i.app_pictures(s.g.user.copy(), app_id)
             i.answer_call(s.call.copy(), tool_text("Changed {str_at(made.view, "id") ?? String()}, your person's app {str_at(app, "name") ?? String()}, wherever it's open.{views.advice(made.warnings)}"))
         } else if s.kind == "update" {
             let id = str_at(made.view.copy(), "id") ?? String()
