@@ -266,10 +266,10 @@ function view() {
   const FRAME_MS = 1000 / 60;
 
   // JSX as Weft's elements, {el, a, k}, with each function a handler {"$h": id}.
-  // What the person presses (a click, a pointer going down or up, a key) may
+  // What the person presses (a click, a pointer going down or up, a key, a drag let go) may
   // act as theirs; a move, a hover or a wheel may not.
   const Fragment = Symbol("fragment");
-  const PRESSES = new Set(["onClick", "onPress", "onSubmit", "onPointerDown", "onPointerUp", "onKeyDown"]);
+  const PRESSES = new Set(["onClick", "onPress", "onSubmit", "onPointerDown", "onPointerUp", "onKeyDown", "onSort", "onDrop"]);
   function kidsOf(list, out) {
     for (const k of list) {
       if (k === null || k === undefined || typeof k === "boolean" || k === "") continue;

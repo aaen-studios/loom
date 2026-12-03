@@ -19447,6 +19447,11 @@ impl Instance {
                     return Answer.Refused(String("invalid"), String(views.INVALID))
                 }
             }
+            // A sortable's onSort hears {from, to, key}, a drop's onDrop what was
+            // dropped (docs/weft-spec.md, "Dragging").
+            let (dragged, drag_why) = views.drag_heard(tree.copy(), node.copy(), handler.copy(), value.copy())
+            if drag_why.len() > 0 { return Answer.Refused(String("bad_request"), drag_why) }
+            if let v = dragged { value = v }
             if let heard = views.edit_heard(tree, node, value.copy()) { value = heard }
         }
         var held = List<Json>()
@@ -19969,6 +19974,71 @@ impl Instance {
             }
         }
         return try i.view_rows(user, agent, view, at(args, "value"))
+    }
+
+    // What dragging did in a view without a script (docs/weft-spec.md,
+    // "Dragging"): a sortable box's children moved (`args`' node, and its value
+    // `{from, to}`), whose rows' order field is written; or something dropped
+    // on a box of its group (`{drag}`, the dragged node's id), which does the
+    // box's action with what was dropped put in. None for a press of anything
+    // else. `view_id` and `conversation` are where an agent woken hears it from.
+    fn view_dragged(i: mut Instance, user: String, agent: String, view: Json, args: Json, view_id: String, conversation: String) -> Answer? ! Error {
+        let node = str_at(args.copy(), "node") ?? String()
+        if node.len() == 0 { return none }
+        let tree = at(view.copy(), "tree")
+        let n = views.node_in(tree.copy(), node.copy()) else return none
+        let action = str_at(args.copy(), "action") ?? String()
+        if at(n.copy(), "sort") != Json.Null {
+            let (sort, from, to, why) = views.sort_asked(tree, node, at(args, "value"))
+            if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
+            let write = at(sort.copy(), "write")
+            let table = str_at(write.copy(), "table") else return some(Answer.Refused(String("bad_request"), String("That sortable's script hears its order: send view.event.")))
+            let field = str_at(write, "field") ?? String()
+            if action != "rows" { return some(Answer.Refused(String("bad_request"), String("A sortable writes its table's rows: send action rows."))) }
+            let rows = if let Json.Array(rs) = at(sort, "rows") { rs } else { List<Json>() }
+            return some(try i.view_sorted(user, agent, view, table, field, views.reordered(rows, from, to)))
+        }
+        let box_drop = at(n, "drop")
+        if str_at(box_drop.copy(), "group") == none { return none }
+        let (drop, dragged, why) = views.drop_asked(tree, node.copy(), at(args, "value"))
+        if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
+        let press = at(drop, "press")
+        let does = str_at(press.copy(), "action") else return some(Answer.Refused(String("bad_request"), String("That drop's script hears it: send view.event.")))
+        if does != action { return some(Answer.Refused(String("bad_request"), "That drop does {does}, not {action}.")) }
+        let value = views.drag_filled(at(press, "value"), dragged)
+        if does == "rows" { return some(try i.view_rows(user, agent, view, value)) }
+        if does != "agent" { return some(Answer.Refused(String("bad_request"), "A drop's {does} isn't sent to the instance.")) }
+        if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return some(Answer.Refused(String("not_found"), String("The agent that showed it is gone."))) }
+        i.watch.wakes.push(Wake { user: user.copy(), agent: agent.copy(), conversation: conversation.copy(), came: views.pressed(view_id, value), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false, files: List<Json>() })
+        try i.wakes_waited()
+        return some(Answer.Value(Obj.new().b("ok", true).done()))
+    }
+
+    // A sortable's rows in their new order, `order` (their ids): each one's
+    // `field` set to its place, from 0, where it isn't already, as the view's
+    // agent, in a table the view binds with write.
+    fn view_sorted(i: mut Instance, user: String, agent: String, view: Json, table: String, field: String, order: List<Json>) -> Answer ! Error {
+        if not views.writes(view, table.copy()) { return Answer.Refused(String("forbidden"), "The view doesn't bind {table} with write, so it can't change it.") }
+        if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
+        if try i.store.shared_table(user.copy(), table.copy()) == none { return Answer.Refused(String("not_found"), "There's no table {table}.") }
+        var rows = List<Json>()
+        for (place, id) in order.enumerate() {
+            let n = id.as_i64() ?? (if let s = id.as_str() { i64.parse(s.trim()) } else { none }) ?? -1
+            if n < 0 { continue }
+            let r = try i.store.shared_row(user.copy(), table.copy(), n) else continue
+            let data = at(r.copy(), "data")
+            let at_place = Json.Int(i64.wrap(u64(place)))
+            if (data.get(field.copy()) ?? Json.Null) == at_place { continue }
+            var set = LinkedMap<String, Json>()
+            set.insert(field.copy(), at_place)
+            rows.push(merge(merge(data, Json.Object(set)), Obj.new().j("id", at(r, "id")).done()))
+        }
+        let changed = rows.len()
+        if changed == 0 { return Answer.Value(Obj.new().i("changed", 0).done()) }
+        return match try i.command(user, agent, String("table.write"), Obj.new().s("table", table).j("rows", Json.Array(rows)).done()) {
+            Answer.Value(_) => Answer.Value(Obj.new().i("changed", i64.wrap(u64(changed))).done()),
+            other => other,
+        }
     }
 
     // The fields of the form a person sent (`args`: its view, by `message` and
@@ -33693,6 +33763,7 @@ impl Instance {
                 let action = str_at(args.copy(), "action") ?? String()
                 let agent = str_at(app.copy(), "agent") ?? String()
                 if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That app has no {action} action.") }
+                if let done = try i.view_dragged(user.copy(), agent.copy(), view.copy(), args.copy(), str_at(view.copy(), "id") ?? String(), str_at(app.copy(), "conversation") ?? String()) { return done }
                 if action == "rows" { return try i.view_rows_pressed(user, agent, view, args) }
                 // A reply is the person's message in the chat it was saved in, as
                 // its logic's act("reply") is, which the app opens (LOO-640).
@@ -33740,6 +33811,8 @@ impl Instance {
             let m = try i.store.message(user.copy(), message_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {message_id}.")
             let view = views.find(m.copy(), view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
             if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
+            // A sortable's new order, or what was dropped on a box.
+            if let done = try i.view_dragged(user.copy(), str_at(m.copy(), "agent") ?? String(), view.copy(), args.copy(), view_id.copy(), str_at(m.copy(), "conversation") ?? String()) { return done }
             // rows changes a table it binds with write, as its agent.
             if action == "rows" { return try i.view_rows_pressed(user, str_at(m, "agent") ?? String(), view, args) }
             if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }

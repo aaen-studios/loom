@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline todo-sort trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -1288,6 +1288,43 @@ pub fn source(name: String) -> str? {
     {"time": "now", "title": "Waiting for Elliot to tag", "state": "going"},
     {"time": "later", "title": "Site and changelog", "state": "waiting"}
   ]} />
+</view>
+"#)
+    }
+    if name == "todo-sort" {
+        return some(#"
+<view title="Before we go">
+<script>
+  export const state = {
+    todos: [
+      { id: "cabin", text: "Book the cabin", done: true },
+      { id: "food", text: "Buy groceries", done: false },
+      { id: "car", text: "Pack the car", done: false },
+      { id: "weather", text: "Check the weather", done: false },
+      { id: "tank", text: "Fill up the tank", done: false },
+    ],
+  }
+
+  const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1))
+
+  export default function View() {
+    return (
+      <col class="gap-3 p-4 rounded-card bg-raised">
+        <h3>Before we go</h3>
+        <col sortable onSort={(s) => move(state.todos, s.from, s.to)} class="gap-1">
+          {state.todos.map((t, i) => (
+            <row key={t.id} class="layout h-10 gap-2.5 px-2.5 items-center rounded-lg bg-bg border border-line">
+              <text class="w-3.5 text-xs text-ink-3 tabular-nums">{i + 1}</text>
+              <input type="checkbox" value={t.done} onChange={(v) => (t.done = v)} aria-label={t.text} />
+              <text class={`flex-1 min-w-0 truncate ${t.done ? "text-ink-3 line-through" : ""}`}>{t.text}</text>
+              <icon name="grip-vertical" size="14" class="text-ink-3" />
+            </row>
+          ))}
+        </col>
+      </col>
+    )
+  }
+</script>
 </view>
 "#)
     }
