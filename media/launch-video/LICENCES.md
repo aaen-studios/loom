@@ -36,4 +36,4 @@ None.
 
 ## loom's own
 
-The knot, the wordmark, the thread shapes and the colours are loom's (`design/`). The name and logo aren't covered by the repository's MIT licence (PLAN.md).
+The knot, the wordmark, the thread shapes and the colours are loom's (`design/`). The video, its source in this folder and its renders on the `media` branch are loom's marketing material: they, the name and the logo aren't covered by the repository's MIT licence ([media/LICENSE.md](../LICENSE.md), [TRADEMARKS.md](../../TRADEMARKS.md)).

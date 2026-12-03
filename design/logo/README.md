@@ -2,6 +2,8 @@
 
 The mark is **the knot**: one thread with a loop that crosses itself, the same knot an agent's thread ties when it's waiting for you. The loop also reads as a cursive l.
 
+These files aren't under the repository's MIT license. They're Aaen Studios', all rights reserved ([LICENSE.md](LICENSE.md)), and [TRADEMARKS.md](../../TRADEMARKS.md) says how they can be used.
+
 | File | What it is |
 |---|---|
 | [`knot.svg`](knot.svg) | The mark, in `currentColor`, on a 32 × 32 grid. Use this everywhere you can. |

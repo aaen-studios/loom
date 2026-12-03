@@ -1,6 +1,6 @@
 # Contributing to loom
 
-Pull requests are welcome from anyone, including ones written with AI agents. There's no CLA or DCO to sign. What you send is yours to stand behind, so build it, run it and test it before you open the pull request.
+Pull requests are welcome from anyone, including ones written with AI agents. There's no CLA or DCO to sign: code you send is under the [MIT license](LICENSE), as the rest is. What you send is yours to stand behind, so build it, run it and test it before you open the pull request.
 
 Bugs and ideas go in [Issues](https://github.com/aaen-studios/loom/issues/new/choose), and questions in [Discussions](https://github.com/aaen-studios/loom/discussions). A security problem goes to a private report instead, as [SECURITY.md](SECURITY.md) says. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
@@ -47,7 +47,7 @@ For the desktop app, CI also runs `cargo fmt --check`, `cargo clippy --locked --
 
 ## How work is tracked
 
-Work is tracked on loom's [Acta board](https://acta.aaenz.no/aaen-studios/loom), as tasks numbered like `LOO-123`. From outside, start with an issue. A pull request for a task names it in its title, such as `Show live views in the iPhone app (LOO-627)`.
+Work is tracked in [GitHub issues](https://github.com/aaen-studios/loom/issues). Open one for what you want to change, or pick one that's there, and link it in your pull request's description with `Fixes #123`.
 
 ## Pull requests
 
@@ -69,3 +69,4 @@ The next release's notes credit you for each change your pull request, commit, i
 - **Designs before code.** A change to what a person sees, in the desktop app, the iPhone app or on loom.rip, starts with pictures of the screen as it would look, in an issue or a draft pull request. It gets built once one is agreed on.
 - **loom.rip shows the app as it is.** A change to how the desktop app looks or what it says changes the site's copy in the same pull request: the live app on the home page (`site/src/components/AppDemo.astro`, `site/src/scripts/demo.ts`) and the threads (`site/src/scripts/thread.ts`).
 - **Plain words.** Text in the apps, on the site and in the docs says what a thing is and what it does, and stops. A title doesn't get a line under it that says it again.
+- **The name and the logo aren't MIT.** loom's name, logo, app icons and marketing material are Aaen Studios', all rights reserved ([TRADEMARKS.md](TRADEMARKS.md)). That covers `design/logo/`, loom.rip's pictures and the text of its home and download pages, and `media/`. If your pull request changes any of them, you give Aaen Studios the right to use, change, relicense and register what you contributed to them, for good and without payment, and you don't use it as a mark of your own.

@@ -7,7 +7,6 @@ This is a rewrite. Loom v0.1 (a Rust engine with its own model loop, a React UI,
 - **A passion project, not a business.** MIT license, no CLA, open for anyone to use and contribute to. The name and logo aren't covered by the MIT license, so forks use their own.
 - **A real test project for Calx.** The server and the app core are Calx. When Calx is missing something, it gets added to Calx.
 - **Repo:** `aaen-studios/loom`. On the VPS as a T3 project.
-- **Board:** Acta, [`aaen-studios/loom`](https://acta.aaenz.no/aaen-studios/loom).
 - **Protocol:** [protocol/protocol.md](protocol/protocol.md).
 - **Site:** [loom.rip](https://loom.rip), from [`site/`](site/README.md).
 

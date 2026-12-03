@@ -2,6 +2,7 @@
 name = "loom-setup"
 version = "0.2.0"
 edition = "2021"
+# The code. The name, and the icons and logo it builds in from design/logo, aren't MIT (TRADEMARKS.md).
 license = "MIT"
 publish = false
 description = "loom's installer, updater and uninstaller for Windows"

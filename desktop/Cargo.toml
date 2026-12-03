@@ -2,6 +2,7 @@
 name = "loom-desktop"
 version = "0.2.0-dev"
 edition = "2021"
+# The code. The name and the icons it builds in from design/logo aren't MIT (TRADEMARKS.md).
 license = "MIT"
 publish = false
 
