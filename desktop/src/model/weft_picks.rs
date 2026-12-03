@@ -2,7 +2,8 @@
 //! on this device only. Each pick asks the instance for the view's tree with them
 //! (`view.filter`), which is drawn in place of the view's own; when the view itself
 //! changes, it's asked again with the same picks. The instance filters and sorts; this
-//! keeps the picks and which answer shows.
+//! keeps the picks and which answer shows. An app open on its own keeps its picks by
+//! its id, its key's message empty, and asks with `app` (LOO-640).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -120,7 +121,11 @@ impl Model {
         let own = self.own_view(&key.0, &key.1)?;
         let cmd = self.id(FILTER);
         let kept = self.picks.by.get_mut(key)?;
-        let args = kept.picked.args(&key.0, &key.1);
+        let args = if key.0.is_empty() {
+            kept.picked.app_args(&key.1)
+        } else {
+            kept.picked.args(&key.0, &key.1)
+        };
         kept.asked = Some((own.clone(), now));
         self.picks.seq += 1;
         self.picks.asks.insert(
@@ -135,8 +140,16 @@ impl Model {
     }
 
     /// The view as it is now, where the chat has it: being written, in a message, or
-    /// in a pin.
+    /// in a pin; or, without a message, the app `view` open on its own.
     fn own_view(&self, message: &str, view: &str) -> Option<Arc<View>> {
+        if message.is_empty() {
+            return self
+                .apps
+                .open
+                .as_ref()
+                .filter(|o| o.app.id == view)
+                .and_then(|o| o.view.clone());
+        }
         let find = |blocks: &[Block]| {
             blocks
                 .iter()
@@ -240,6 +253,16 @@ impl Model {
         }
         for (id, blocks) in self.live.iter_mut() {
             changed |= place(by, id, blocks, now);
+        }
+        // The app open on its own, by its id.
+        let shown = self.apps.open.as_ref().and_then(|o| {
+            let v = o.view.as_ref()?;
+            by.get(&(String::new(), o.app.id.clone()))
+                .map(|k| Arc::new(k.shown(v, now)))
+        });
+        if self.apps.picked != shown {
+            self.apps.picked = shown;
+            changed = true;
         }
         self.picks.placed = !self.picks.by.is_empty();
         changed

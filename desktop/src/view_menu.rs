@@ -16,6 +16,9 @@ pub enum Item {
     CopyPicture,
     /// A picture of it saved where the person picks (`view.export`).
     SavePicture,
+    /// It kept as one of the person's apps, by the name they give it where the menu was
+    /// (`app.save`; docs/weft-spec.md, "Apps"). Not for a view that's an app already.
+    SaveApp,
     /// For a view with sounds: it sounds no more here, or sounds again
     /// (docs/weft-spec.md, "Sound"), as the chat header's chip does for every view
     /// playing in the chat.
@@ -29,6 +32,7 @@ impl Item {
             Item::Live(act) => act.title(),
             Item::CopyPicture => "Copy as picture",
             Item::SavePicture => "Save as picture…",
+            Item::SaveApp => "Save as app…",
             Item::Mute => "Mute",
             Item::Unmute => "Unmute",
         }
@@ -43,6 +47,7 @@ impl Item {
             Item::Live(Act::Stop) => Ico::Square,
             Item::CopyPicture => Ico::Image,
             Item::SavePicture => Ico::ImageDown,
+            Item::SaveApp => Ico::AppWindow,
             Item::Mute => Ico::VolumeX,
             Item::Unmute => Ico::Volume2,
         }
@@ -58,6 +63,7 @@ impl Item {
             Item::Live(Act::Stop) => "ctx-view-live-stop",
             Item::CopyPicture => "ctx-view-copy",
             Item::SavePicture => "ctx-view-save",
+            Item::SaveApp => "ctx-view-app",
             Item::Mute => "ctx-view-mute",
             Item::Unmute => "ctx-view-unmute",
         }
@@ -65,8 +71,9 @@ impl Item {
 }
 
 /// What the menu of `view` has, in order, `None` being a line between two groups: a
-/// live view's controls first, at `now` (Unix ms), then its pictures, and with sounds,
-/// Mute after a line, or Unmute where the person `muted` it here.
+/// live view's controls first, at `now` (Unix ms), then its pictures, Save as app… for
+/// a view that isn't one, and with sounds, Mute after a line, or Unmute where the
+/// person `muted` it here.
 pub fn items(view: &crate::weft::View, muted: bool, now: i64) -> Vec<Option<Item>> {
     let mut out: Vec<Option<Item>> = Vec::new();
     if let Some(live) = &view.live {
@@ -74,6 +81,9 @@ pub fn items(view: &crate::weft::View, muted: bool, now: i64) -> Vec<Option<Item
         out.push(None);
     }
     out.extend([Some(Item::CopyPicture), Some(Item::SavePicture)]);
+    if view.app.is_none() {
+        out.push(Some(Item::SaveApp));
+    }
     if !view.sounds.is_empty() || !view.seqs.is_empty() {
         out.push(None);
         out.push(Some(if muted { Item::Unmute } else { Item::Mute }));
@@ -96,18 +106,46 @@ pub fn picture_name(title: &str) -> String {
     format!("{}.png", if name.is_empty() { "View" } else { name })
 }
 
+/// The name Save as app… offers: the view's title on one line, at most 60 bytes as
+/// the instance takes, or "App" for a view without one.
+pub fn app_name(title: &str) -> String {
+    let mut name = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    while name.len() > 60 {
+        name.pop();
+    }
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        "App".to_string()
+    } else {
+        name
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_views_menu_offers_its_picture() {
+    fn a_views_menu_offers_its_picture_and_saving_it_as_an_app() {
         let v = crate::weft::View::of(&serde_json::json!({"id": "v1", "title": "Pixel art", "tree": {"t": "box", "id": "n0"}})).unwrap();
         assert_eq!(
             items(&v, false, 0),
-            vec![Some(Item::CopyPicture), Some(Item::SavePicture)]
+            vec![
+                Some(Item::CopyPicture),
+                Some(Item::SavePicture),
+                Some(Item::SaveApp)
+            ]
         );
         assert_eq!(Item::SavePicture.title(), "Save as picture…");
+        assert_eq!(Item::SaveApp.title(), "Save as app…");
+        // A view that's one of the person's apps already isn't saved again.
+        let app = crate::weft::View::of(&serde_json::json!({"id": "v1", "title": "Drums", "tree": {"t": "box", "id": "n0"},
+            "app": {"id": "app_1", "name": "drum machine", "icon": "drum"}}))
+        .unwrap();
+        assert_eq!(
+            items(&app, false, 0),
+            vec![Some(Item::CopyPicture), Some(Item::SavePicture)]
+        );
     }
 
     #[test]
@@ -117,14 +155,18 @@ mod tests {
             "sounds": {"kick": {"src": "drum:kick"}}}),
         )
         .unwrap();
-        let pictures = [Some(Item::CopyPicture), Some(Item::SavePicture)];
+        let first = [
+            Some(Item::CopyPicture),
+            Some(Item::SavePicture),
+            Some(Item::SaveApp),
+        ];
         assert_eq!(
             items(&v, false, 0),
-            [&pictures[..], &[None, Some(Item::Mute)]].concat()
+            [&first[..], &[None, Some(Item::Mute)]].concat()
         );
         assert_eq!(
             items(&v, true, 0),
-            [&pictures[..], &[None, Some(Item::Unmute)]].concat()
+            [&first[..], &[None, Some(Item::Unmute)]].concat()
         );
     }
 
@@ -144,7 +186,8 @@ mod tests {
                 Some(Item::Live(Act::Stop)),
                 None,
                 Some(Item::CopyPicture),
-                Some(Item::SavePicture)
+                Some(Item::SavePicture),
+                Some(Item::SaveApp)
             ]
         );
         assert_eq!(Item::Live(Act::Renew).title(), "Renew");
@@ -155,5 +198,12 @@ mod tests {
         assert_eq!(picture_name("Pixel art"), "Pixel art.png");
         assert_eq!(picture_name("Sales: Q3 / Q4"), "Sales Q3 Q4.png");
         assert_eq!(picture_name("  ...  "), "View.png");
+    }
+
+    #[test]
+    fn an_app_is_offered_its_views_title() {
+        assert_eq!(app_name("  This   week "), "This week");
+        assert_eq!(app_name(""), "App");
+        assert_eq!(app_name(&"a".repeat(80)).len(), 60);
     }
 }

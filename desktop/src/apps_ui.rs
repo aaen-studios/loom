@@ -1,11 +1,19 @@
 //! The person's saved apps on screen (docs/weft-spec.md, "Apps"): the chip in the reply
 //! that saved one, which opens it; the app open on its own, in the panel beside the chat,
-//! in a small window at the chat's corner, or big over the window; and an app's icon on
-//! a tile in its agent's colour, as Ctrl+K's Apps show it. What's open, and its view as
-//! the instance sends it, are the model's (`model::weft_apps`).
+//! in a small window at the chat's corner, or big over the window; an app's icon on a
+//! tile in its agent's colour, as Ctrl+K's Apps show it; and Settings › Skills' Apps tab,
+//! a card each, drawn small, to open or remove. What's open, and its view as the
+//! instance sends it, are the model's (`model::weft_apps`).
 
 use super::*;
 use crate::weft::draw::icon_mark;
+
+/// How tall a card's drawing is on Skills' Apps tab: what doesn't fit is cut.
+const SHOT: f32 = 88.0;
+/// How far in from its edges a card's drawing starts.
+const SHOT_PAD: f32 = 14.0;
+/// The text scale a card draws its app at.
+const SHOT_SCALE: f32 = 0.7;
 
 /// Where the app open on its own shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -123,6 +131,315 @@ impl Loom {
         cx.notify();
     }
 
+    /// A reply in the app open on its own went to the chat it was saved in: that chat
+    /// opens, with the app still beside it.
+    pub(super) fn open_app_chat(&mut self, cx: &mut Context<Self>) {
+        let Some((agent, conversation)) = self.model.apps.chat_to_open.take() else {
+            return;
+        };
+        self.popup = None;
+        self.menu = None;
+        self.screen = Screen::Chat;
+        self.model.open_about(&agent, &conversation);
+        self.fetch();
+        self.refresh_rows(cx);
+        cx.notify();
+    }
+
+    /// Whether the person has apps, so Skills has its Apps tab.
+    pub(super) fn has_apps(&self) -> bool {
+        self.model.apps.list.as_ref().is_some_and(|l| !l.is_empty())
+    }
+
+    /// Skills' title with its tabs beside it, as Spools has: Skills, and Apps with how
+    /// many.
+    pub(super) fn skills_head(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let on_apps = self.skills_apps;
+        let count = self.model.apps.list.as_ref().map_or(0, Vec::len);
+        let tab = |id: &'static str, label: String, on: bool| {
+            div()
+                .id(id)
+                .role(Role::Tab)
+                .aria_label(label.clone())
+                .h(px(control::SEGMENT))
+                .px(px(space::M))
+                .flex()
+                .items_center()
+                .rounded(px(radius::ROW))
+                .text_size(px(size::SMALL))
+                .cursor_pointer()
+                .when(on, |d| {
+                    d.bg(p.active)
+                        .text_color(p.ink)
+                        .font_weight(FontWeight::MEDIUM)
+                })
+                .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
+                .child(label)
+        };
+        div()
+            .min_h(px(control::BUTTON))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .child(
+                div()
+                    .text_size(px(size::HEADING - 2.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("Skills"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .child(
+                        tab("skills-tab", "Skills".into(), !on_apps)
+                            .on_click(cx.listener(|this, _, _, cx| this.skills_tab(false, cx))),
+                    )
+                    .child(
+                        tab("apps-tab", format!("Apps · {count}"), on_apps)
+                            .on_click(cx.listener(|this, _, _, cx| this.skills_tab(true, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn skills_tab(&mut self, apps: bool, cx: &mut Context<Self>) {
+        self.skills_apps = apps;
+        self.app_removing = None;
+        cx.notify();
+    }
+
+    /// Skills' Skills tab with no skills, under its tabs, laid out as the Apps tab is, so
+    /// the title stays where it is from one tab to the other.
+    pub(super) fn skills_tab_page(&mut self, body: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
+        let head = self.skills_head(cx);
+        div().flex_1().min_h_0().child(
+            div()
+                .id("skills-page")
+                .size_full()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(space::M))
+                .pt(px(space::XL))
+                .px(px(space::XL))
+                .pb(px(space::XXL))
+                .child(head)
+                .children(body),
+        )
+    }
+
+    /// Skills' Apps tab: its head, and the person's apps as cards, two to a row.
+    pub(super) fn skills_apps_page(&mut self, cx: &mut Context<Self>) -> Div {
+        let head = self.skills_head(cx);
+        let room = self.app_card_room();
+        let mut grid = div().grid().grid_cols(2).gap(px(space::M));
+        for a in self.model.apps.list.clone().unwrap_or_default() {
+            grid = grid.child(self.app_card(&a, room, cx));
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .pt(px(space::XL))
+                    .px(px(space::XL))
+                    .pb(px(space::M))
+                    .child(head),
+            )
+            .child(
+                div()
+                    .id("apps-grid")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(div().px(px(space::XL)).pb(px(space::XXL)).child(grid)),
+            )
+    }
+
+    /// How wide a card's drawing is: half the page, less the gap, the card's edge and
+    /// the drawing's padding.
+    fn app_card_room(&self) -> f32 {
+        let page = match self.list_ui.shape {
+            Some(s) => match s.list {
+                Some(l) => s.pane + 2.0 + l + 1.0 + 2.0 * space::XL,
+                None => s.pane + 2.0 + 2.0 * space::XL,
+            },
+            None => 640.0,
+        };
+        ((page - space::M) / 2.0 - 2.0 - 2.0 * SHOT_PAD).max(120.0)
+    }
+
+    /// One of the person's apps: its view drawn small, cut to the card, over its icon,
+    /// its name and who made it; under the pointer, Open and Remove. Remove asks in the
+    /// card first.
+    fn app_card(&self, a: &crate::model::weft_apps::App, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let hovered = self.app_hover.as_deref() == Some(a.id.as_str());
+        let asking = self.app_removing.as_deref() == Some(a.id.as_str());
+        let tint = self
+            .model
+            .agent(&a.agent)
+            .map_or(p.ink_3, |ag| thread::color(&ag.color, p.dark));
+        let drawing = match self.model.apps.views.get(&a.id) {
+            Some(v) => crate::weft::draw::WeftView::new(
+                v.clone(),
+                None,
+                format!("app-card-{}", a.id),
+                p,
+                tint,
+                room,
+                SHOT_SCALE,
+                &self.model.files,
+                Rc::new(|_, _| {}),
+            )
+            .into_any_element(),
+            None => div().into_any_element(),
+        };
+        let shot = div()
+            .h(px(SHOT))
+            .p(px(SHOT_PAD))
+            .overflow_hidden()
+            .bg(p.side)
+            .border_b_1()
+            .border_color(p.line)
+            .child(drawing);
+        let icon = |id: String, ico: Ico, label: &'static str| {
+            div()
+                .id(SharedString::from(id))
+                .role(Role::Button)
+                .aria_label(label)
+                .size(px(control::ICON_SMALL))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::ROW))
+                .text_color(p.ink_2)
+                .cursor_pointer()
+                .tooltip(tip(label))
+                .hover(move |s| s.bg(p.active).text_color(p.ink))
+                .child(Icon::new(ico).small())
+        };
+        let foot = if asking {
+            let (keep, gone) = (a.id.clone(), a.id.clone());
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .px(px(space::M))
+                .py(px(10.0))
+                .min_h(px(50.0))
+                .text_size(px(size::SMALL))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.ink)
+                        .child(format!("Remove {}?", a.name)),
+                )
+                .child(
+                    self.small_button(format!("app-keep-{keep}"), "Cancel", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.app_removing = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    self.small_button(format!("app-gone-{gone}"), "Remove", false)
+                        .text_color(p.bad)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let f = this.model.remove_app(&gone);
+                            this.send(f);
+                            this.app_removing = None;
+                            cx.notify();
+                        })),
+                )
+        } else {
+            let (open, remove) = (a.id.clone(), a.id.clone());
+            let acts = hovered.then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .child(
+                        icon(format!("app-open-{}", a.id), Ico::ArrowUpRight, "Open").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.popup = None;
+                                this.show_app(&open, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        icon(format!("app-remove-{}", a.id), Ico::Trash, "Remove").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.app_removing = Some(remove.clone());
+                                cx.notify();
+                            }),
+                        ),
+                    )
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(space::M))
+                .py(px(10.0))
+                .min_h(px(50.0))
+                .child(app_tile(a.icon_ops.clone(), tint, p, 26.0, 7.0, 14.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(size::SMALL + 1.0))
+                                .text_color(p.ink)
+                                .truncate()
+                                .child(a.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .truncate()
+                                .child(format!("Made by {}", self.who(&a.agent))),
+                        ),
+                )
+                .children(acts)
+        };
+        let id = a.id.clone();
+        div()
+            .id(SharedString::from(format!("app-card-{}", a.id)))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(p.line)
+            .overflow_hidden()
+            .bg(if hovered || asking { p.hover } else { p.bg })
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.app_hover = Some(id.clone());
+                } else if this.app_hover.as_deref() == Some(id.as_str()) {
+                    this.app_hover = None;
+                }
+                cx.notify();
+            }))
+            .child(shot)
+            .child(foot)
+            .into_any_element()
+    }
+
     /// Closes the app open on its own, wherever it shows.
     fn close_app_here(&mut self, cx: &mut Context<Self>) {
         if let Some(f) = self.model.close_app() {
@@ -160,8 +477,10 @@ impl Loom {
         })
     }
 
-    /// A press in the app open on its own: `open` and `copy` happen here, the rest go to
-    /// the instance by the app.
+    /// A press in the app open on its own: `open` and `copy` happen here; a filter or a
+    /// sort is kept here by the app's id and asks for its tree (`view.filter` with
+    /// `app`); the rest go to the instance by the app. A reply there is the person's
+    /// message in the chat it was saved in, which opens beside it (`open_app_chat`).
     fn app_act(&mut self, act: crate::weft::draw::Act, cx: &mut Context<Self>) {
         let words = match &act.value {
             Value::String(s) => s.clone(),
@@ -175,9 +494,12 @@ impl Loom {
                 }
             }
             "copy" => cx.write_to_clipboard(ClipboardItem::new_string(words)),
-            // Kept for a view in a chat (`weft_act`); on its own there's no chat to
-            // answer in, nor a filter kept by the app yet.
-            "reply" | "filter" | "sort" => {}
+            "filter" | "sort" => {
+                if let Some(f) = self.model.app_pick(&act.action, &act.value) {
+                    self.send(f);
+                }
+                cx.notify();
+            }
             _ => {
                 if let Some(f) = self.model.app_action(&act.action, act.value, &act.node) {
                     self.send(f);
@@ -344,7 +666,7 @@ impl Loom {
         });
         crate::weft::draw::WeftView::new(
             view,
-            None,
+            self.model.apps.picked.clone(),
             format!("app-{}", app.id),
             p,
             tint,

@@ -464,6 +464,9 @@ enum Ctx {
     Table(Vec<Vec<String>>),
     /// The composer's smiley.
     EmojiButton,
+    /// Save as app… from a view's menu: the menu turned into a small form where it was,
+    /// naming the view in the message as one of the person's apps.
+    SaveApp(String, String),
 }
 
 /// Words selected in a message, and where the selection was painted: a small bar over it
@@ -812,6 +815,8 @@ pub struct Loom {
     /// The name of the sidebar folder being renamed, and which one it is.
     folder_in: Entity<InputState>,
     renaming_folder: Option<String>,
+    /// The name a view is saved as an app by, from its menu (`Ctx::SaveApp`).
+    app_name_in: Entity<InputState>,
     /// Whether the sidebar's hidden agents are shown.
     hidden_open: bool,
     /// While an agent or a group chat is dragged in the sidebar: which one, and the row
@@ -838,6 +843,11 @@ pub struct Loom {
     /// On the skills page: none for the list, `Some(None)` for a new skill, `Some(Some(name))`
     /// for one being changed.
     skill_open: Option<Option<String>>,
+    /// Whether Skills shows its Apps tab, the app under the pointer there, and the one
+    /// whose Remove is asking (`apps_ui`).
+    skills_apps: bool,
+    app_hover: Option<String>,
+    app_removing: Option<String>,
     /// On the proposals page: the one open, as the person is changing it before keeping it.
     proposal_open: Option<model::Proposal>,
     /// The table the tables page is asking whether to drop.
@@ -1451,6 +1461,18 @@ impl Loom {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     let typed = state.read(cx).value().to_string();
                     this.finish_renaming(&typed, cx);
+                }
+            },
+        )
+        .detach();
+        // A view's name as one of the person's apps, from its menu: Enter saves it.
+        let app_name_in = input(window, cx, "Name", false);
+        cx.subscribe_in(
+            &app_name_in,
+            window,
+            |this: &mut Loom, _, event: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.save_app_named(cx);
                 }
             },
         )
@@ -2137,6 +2159,7 @@ ACTA_KEY=secret:ACTA_KEY",
             server_name_for: None,
             folder_in,
             renaming_folder: None,
+            app_name_in,
             hidden_open: false,
             side_dragging: None,
             side_drop: None,
@@ -2152,6 +2175,9 @@ ACTA_KEY=secret:ACTA_KEY",
             skill_desc_in,
             skill_body_in,
             skill_open: None,
+            skills_apps: false,
+            app_hover: None,
+            app_removing: None,
             proposal_open: None,
             table_dropping: None,
             panel: None,
@@ -2728,8 +2754,13 @@ ACTA_KEY=secret:ACTA_KEY",
                 // What agents propose, at the top of the list.
                 let f = self.model.load_proposals();
                 self.send(f);
+                // The person's apps, each drawn small, for its Apps tab.
+                let f = self.model.load_app_views();
+                self.send(f);
                 self.skill_open = None;
                 self.proposal_open = None;
+                self.skills_apps = false;
+                self.app_removing = None;
             }
             Screen::Plugins => {
                 let f = self.model.load_plugins();
@@ -3473,6 +3504,8 @@ ACTA_KEY=secret:ACTA_KEY",
         for path in std::mem::take(&mut self.model.to_open) {
             cx.open_with_system(std::path::Path::new(&path));
         }
+        // A reply in the app open on its own: its chat opens beside it.
+        self.open_app_chat(cx);
         // What a view's script copied, from a press here (an address it opened goes
         // with the sign-in pages, `to_browse`), and pictures copied from a view's menu.
         for copied in std::mem::take(&mut self.model.to_copy) {
@@ -3509,17 +3542,28 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// What one of a view's own items in its menu does (`view_menu`): a picture of it,
     /// in the app's theme, made by the instance (`view.export`), onto the clipboard or
-    /// into a file the person picks; or the view muted here, or sounding again.
+    /// into a file the person picks; the menu turned into the form that names it as one
+    /// of their apps, `at` where the menu was; or the view muted here, or sounding again.
     fn view_item(
         &mut self,
         item: crate::view_menu::Item,
-        message: &str,
-        view: &str,
-        title: &str,
+        (message, view, title): (&str, &str, &str),
+        at: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let scheme = if self.p.dark { "dark" } else { "light" };
         match item {
+            crate::view_menu::Item::SaveApp => {
+                let name = crate::view_menu::app_name(title);
+                self.app_name_in.update(cx, |s, cx| {
+                    s.set_value(name, window, cx);
+                    s.focus(window, cx);
+                    s.select_all(window, cx);
+                });
+                self.ctx = Some((at, Ctx::SaveApp(message.to_string(), view.to_string())));
+                cx.notify();
+            }
             crate::view_menu::Item::CopyPicture => {
                 let f = self
                     .model
@@ -3551,6 +3595,22 @@ ACTA_KEY=secret:ACTA_KEY",
             // Done where the menu is built, with the live view's id.
             crate::view_menu::Item::Live(_) => {}
         }
+    }
+
+    /// Save as app…'s form sent: the view kept as one of the person's apps by the name
+    /// typed (`app.save`), its chip coming under it once it's saved.
+    fn save_app_named(&mut self, cx: &mut Context<Self>) {
+        let Some((_, Ctx::SaveApp(message, view))) = self.ctx.clone() else {
+            return;
+        };
+        let name = self.app_name_in.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let f = self.model.save_app(&message, &view, &name);
+        self.send(f);
+        self.ctx = None;
+        cx.notify();
     }
 
     /// Opens a file a reply named, from its agent's folder, in its own program.
@@ -11905,13 +11965,19 @@ ACTA_KEY=secret:ACTA_KEY",
                         let live = v.live.as_ref().map(|l| l.id.clone()).unwrap_or_default();
                         panel = panel.child(
                             self.menu_item(item.key(), item.icon(), item.title(), false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     close(this, cx);
                                     match item {
                                         crate::view_menu::Item::Live(act) => {
                                             this.live_act(&live, act, cx)
                                         }
-                                        _ => this.view_item(item, &message, &view, &title, cx),
+                                        _ => this.view_item(
+                                            item,
+                                            (&message, &view, &title),
+                                            at,
+                                            window,
+                                            cx,
+                                        ),
                                     }
                                 })),
                         );
@@ -12113,6 +12179,41 @@ ACTA_KEY=secret:ACTA_KEY",
                             this.close_emoji_picker(cx);
                             this.set_prefs(|p| p.emoji_button = false, window, cx);
                         })),
+                );
+            }
+            Ctx::SaveApp(_, _) => {
+                let save = self
+                    .small_button("save-app", "Save", true)
+                    .on_click(cx.listener(|this, _, _, cx| this.save_app_named(cx)));
+                let cancel = self
+                    .small_button("cancel-app", "Cancel", false)
+                    .on_click(cx.listener(move |this, _, _, cx| close(this, cx)));
+                panel = panel.child(
+                    div()
+                        .p(px(space::S))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .text_size(px(size::SMALL))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.ink)
+                                .child("Save as app"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(size::SMALL))
+                                .child(Input::new(&self.app_name_in).small()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(space::S))
+                                .child(cancel)
+                                .child(save),
+                        ),
                 );
             }
             Ctx::Agents => panel = self.new_menu(panel, None, cx),
@@ -16413,6 +16514,10 @@ ACTA_KEY=secret:ACTA_KEY",
     /// drop, a skill to change, or a new one. Under the list, the agent on screen can be
     /// asked to look over its chats for more.
     fn skills_page(&mut self, cx: &mut Context<Self>) -> Div {
+        // Once the person has apps, Skills has an Apps tab beside its title (`apps_ui`).
+        if self.skills_apps && self.has_apps() {
+            return self.skills_apps_page(cx);
+        }
         let skills = self.model.skills.clone();
         let proposed = self.model.proposed_skills();
         // Asking the agent on screen to look over its chats for more.
@@ -16443,6 +16548,9 @@ ACTA_KEY=secret:ACTA_KEY",
                 .children(ask(self, cx))
                 .into_any_element();
             let groups = vec![self.empty(Ico::BookOpen, "No skills yet", None, Some(actions))];
+            if self.has_apps() {
+                return self.skills_tab_page(groups, cx);
+            }
             return self.settings_page("skills-page", "Skills", None, groups);
         }
         let keys = skill_keys(&proposed, &skills);
@@ -16480,21 +16588,23 @@ ACTA_KEY=secret:ACTA_KEY",
         };
         let action = Some(self.new_skill_button(cx));
         let foot = ask(self, cx).map(|b| div().flex().child(b).into_any_element());
-        self.list_detail(
-            ListPage {
-                id: "skills-page",
-                title: "Skills",
-                action,
-                shows,
-                found,
-                row: Loom::skill_row,
-                head: None,
-                foot,
-                pane_key,
-                pane,
-            },
-            cx,
-        )
+        let page = ListPage {
+            id: "skills-page",
+            title: "Skills",
+            action,
+            shows,
+            found,
+            row: Loom::skill_row,
+            head: None,
+            foot,
+            pane_key,
+            pane,
+        };
+        if self.has_apps() {
+            let head = self.skills_head(cx);
+            return self.list_layout(head, page, cx);
+        }
+        self.list_detail(page, cx)
     }
 
     /// The skill picked, beside the list, in its form to change; or a new one's form.
