@@ -1856,6 +1856,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     }
                     let mut changed = false;
                     for v in got {
+                        // A map's tile, which the next frame draws.
+                        if crate::weft::map::is_tile(&v) {
+                            crate::weft::map::came(&v);
+                            changed = true;
+                            continue;
+                        }
                         if v.get("t").and_then(Value::as_str) == Some("core.device_ask") {
                             loom.device_ask(&v, cx);
                             continue;
@@ -2994,6 +3000,11 @@ ACTA_KEY=secret:ACTA_KEY",
         for a in &mut self.away {
             let got: Vec<Value> = std::iter::from_fn(|| a.events.try_recv().ok()).collect();
             for v in got {
+                if crate::weft::map::is_tile(&v) {
+                    crate::weft::map::came(&v);
+                    changed = true;
+                    continue;
+                }
                 match v.get("t").and_then(Value::as_str) {
                     // This PC's tools answer the server on screen alone.
                     Some("core.device_ask") => {
@@ -23112,6 +23123,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     _ => Vec::new(),
                 };
                 self.view_files(message, view, act.value, paths, cx)
+            }
+            // A map's tiles, asked of the core, which keeps them.
+            "tiles" => {
+                for frame in crate::weft::map::frames(&act.value) {
+                    self.send(frame);
+                }
             }
             // A filter or a sort, kept here; the instance sends the tree for it.
             "filter" | "sort" => {
