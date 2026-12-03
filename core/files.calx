@@ -88,6 +88,13 @@ impl Transfer {
         return Transfer { id: id, up: false, dest: dest, req: req }
     }
 
+    /// A tile of the maps' basemap, as the instance keeps it (`GET /tiles/<z>/<x>/<y>`).
+    pub fn tile(server: String, token: String, id: own String?, z: i64, x: i64, y: i64, dest: own String) -> Transfer {
+        let headers: List<Header> = [Header { name: String("Authorization"), value: "Bearer {token}" }]
+        let req = get("{server}/tiles/{z}/{x}/{y}", headers, TIMEOUT_MS, 4194304)
+        return Transfer { id: id, up: false, dest: dest, req: req }
+    }
+
     pub fn done(self) -> bool {
         return self.req.done()
     }

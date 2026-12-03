@@ -55,6 +55,8 @@ const TICK_NS: u64 = 10000000
 // With one, it waits for the socket, a request, a command, the app or its next timer,
 // and looks anyway after this long.
 const MOST_WAIT_MS: i64 = 60000
+// How long a map's tile is kept here before it's fetched again, as the instance keeps it.
+const TILE_KEPT_MS: i64 = 2592000000
 const FOLLOW_AGAIN_NS: u64 = 2000000000    // how long before asking a new place that didn't answer again
 
 // The id the core gives its own conversation.create commands, before the send's cid.
@@ -430,6 +432,50 @@ impl Conn {
             return
         }
         self.carry(Transfer.emoji(server, token, id.copy(), emoji_id, dest))
+    }
+
+    /// Fetches a tile of the maps' basemap (`GET /tiles/<z>/<x>/<y>`) into
+    /// `{files}/tiles/`, where it's kept 30 days, and says where with `core.file`.
+    fn tile_file(mut self, m: Json) {
+        let id = str_at(m.copy(), "id")
+        let z = int_at(m.copy(), "z") ?? -1
+        let x = int_at(m.copy(), "x") ?? -1
+        let y = int_at(m, "y") ?? -1
+        if z < 0 or z > 15 or x < 0 or y < 0 or x >= (1i64 << z) or y >= (1i64 << z) {
+            self.tell(refused(id, "not_found", String("There's no such tile.")))
+            return
+        }
+        let known = self.server.copy() ?? String()
+        let server = self.reach(known)
+        let token = self.token.copy() ?? String()
+        if server.len() == 0 or token.len() == 0 {
+            self.tell(refused(id, "signed_out", String("Sign in to an instance first.")))
+            return
+        }
+        var dir = self.files.copy() ?? String()
+        if dir.len() == 0 {
+            dir = match fs.temp_dir() {
+                ok(d) => d,
+                err(e) => {
+                    self.tell(refused(id, "cache", "{e}"))
+                    return
+                },
+            }
+            self.files = some(dir.copy())
+        }
+        let folder = "{dir}/tiles/{z}/{x}"
+        if let err(e) = fs.make_dir_all(folder.copy()) {
+            self.tell(refused(id, "cache", "can't make {folder}: {e}"))
+            return
+        }
+        let dest = "{folder}/{y}.mvt"
+        if let ok(meta) = fs.metadata(dest.copy()) {
+            if now() - meta.modified.unix_ms < TILE_KEPT_MS {
+                self.tell(at_path(id, dest))
+                return
+            }
+        }
+        self.carry(Transfer.tile(server, token, id.copy(), z, x, y, dest))
     }
 
     /// Where to reach `server`: itself, or for a place over Noise, the relay to it,
@@ -1557,6 +1603,10 @@ impl Conn {
         }
         if t == "emoji.typed" or t == "emoji.find" or t == "emoji.picker" or t == "emoji.used" or t == "emoji.file" {
             self.emoji_frame(t.copy(), m)
+            return true
+        }
+        if t == "tile.get" {
+            self.tile_file(m)
             return true
         }
         if t == "send" {
