@@ -957,16 +957,19 @@ struct WContent: View {
             WWords(runs: runs, s: s, t: ctx.text, theme: ctx.theme)
                 .accessibilityAddTraits(heading > 0 ? .isHeader : [])
         case .img(let i) where node.zoom != nil:
-            // Zoomed, drawn bigger and moved in its box, the part on show in it.
+            // Zoomed, drawn bigger and moved in its box, the part on show in it. The box
+            // is the size the picture takes unzoomed.
             let z = ctx.ui.zoom(node.id, node.zoom!)
-            WeftLeafLayout(least: 0, flexible: true) {
-                GeometryReader { g in
-                    WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
-                        .frame(width: g.size.width * z.s, height: g.size.height * z.s)
-                        .offset(x: -z.x * z.s * g.size.width, y: -z.y * z.s * g.size.height)
+            WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
+                .hidden()
+                .overlay {
+                    GeometryReader { g in
+                        WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
+                            .frame(width: g.size.width * z.s, height: g.size.height * z.s)
+                            .offset(x: -z.x * z.s * g.size.width, y: -z.y * z.s * g.size.height)
+                    }
+                    .modifier(WZoomable(node: node, zooms: node.zoom!, vb: nil, fill: true, ui: ctx.ui))
                 }
-                .modifier(WZoomable(node: node, zooms: node.zoom!, vb: nil, fill: true, ui: ctx.ui))
-            }
         case .img(let i):
             WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
         case .draw(let d) where node.zoom != nil && !d.icon:
@@ -1324,6 +1327,8 @@ struct WChartView: View {
                         )
                 }
             }
+            .accessibilityElement()
+            .accessibilityLabel(ch.tips.map { ([$0.title] + $0.values).joined(separator: ", ") }.joined(separator: "; "))
             // Zoomed to a range: a quiet Reset at its top right lets it go.
             .overlay(alignment: .topTrailing) {
                 if ch.ranged, let reset = WAct.chartReset(id, ch) {
@@ -1338,8 +1343,6 @@ struct WChartView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(ch.tips.map { ([$0.title] + $0.values).joined(separator: ", ") }.joined(separator: "; "))
     }
 
     private func legend(vertical: Bool) -> some View {

@@ -1098,6 +1098,10 @@ impl RenderOnce for WeftView {
         for p in ui.update(cx, |u, _| u.undrawn_pics()) {
             paint::let_go(p, window);
         }
+        // A zoom goes with its node, so another that takes its id starts whole.
+        let zoomed = d.zooms.borrow();
+        ui.update(cx, |u, _| u.zooms.retain(|id, _| zoomed.contains_key(id)));
+        drop(zoomed);
         let root = Origin {
             child: root,
             at: origin,
@@ -5447,7 +5451,7 @@ impl Draw {
         Place::of(n, self.scale, z)
     }
 
-    /// Node `n`'s zoom, kept while it's on screen and started again when its least or
+    /// Node `n`'s zoom, kept while it's drawn and started again when its least or
     /// most scale changes, or none when it doesn't zoom.
     fn zoom_of(&self, n: &Node, cx: &mut App) -> Option<Rc<Cell<zoom::Zoom>>> {
         let z = n.zoom.as_ref()?;

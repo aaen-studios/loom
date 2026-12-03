@@ -955,6 +955,7 @@
       z = zooms[n.id] = next;
       if (vb) el.__weftVb = zoomShown(z, vb);
       show(z);
+      touch();
       if (typeof n.on_zoom === "string" && n.on_zoom && !due) {
         due = requestAnimationFrame(() => {
           due = 0;
@@ -966,6 +967,8 @@
     if (vb) el.__weftVb = zoomShown(z, vb);
     show(z);
     const drags = !!(n.ptr && (n.ptr.down || n.ptr.move || n.ptr.up));
+    // Zoomed in, a finger's drag pans it, not the page.
+    const touch = () => (el.style.touchAction = drags || z.s > 1.001 ? "none" : "pan-y");
     el.addEventListener("wheel", (e) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -1012,7 +1015,7 @@
     };
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
-    el.style.touchAction = "pan-y";
+    touch();
   }
 
   function icon(n, s, cx) {
@@ -1714,7 +1717,7 @@
       const same = last && last.length === f.ops.length && f.ops.every((o, i) => o.op === last[i].op && apart(o) === apart(last[i]) && (o.op === "path" || o.op === "push" || o.op === "pop" || o === last[i]));
       if (!same) {
         els = [];
-        el.replaceChildren(drawing(f.ops, vb, n.fit === "fill", cx, els));
+        el.replaceChildren(drawing(f.ops, el.__weftVb || vb, n.fit === "fill", cx, els));
       } else {
         f.ops.forEach((o, i) => {
           const e = els[i];

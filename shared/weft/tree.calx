@@ -2247,6 +2247,7 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
     // logic, onBrush hears it.
     var brush = Json.Null
     var range = a_json(el.copy(), "range") ?? Json.Null
+    var narrow = false
     if has(el.copy(), "brush") and a_json(el.copy(), "brush") != some(Json.Bool(false)) {
         let given = a_json(el.copy(), "brush") ?? Json.Null
         let key = if given == Json.Bool(true) { String() } else { (given.as_str() ?? String()).trim().copy() }
@@ -2257,7 +2258,7 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
             if let v = found(b.filters.copy(), cid.copy()) {
                 if is_range(v.copy()) {
                     range = v.copy()
-                    if let Json.Array(list) = rows.copy() { rows = Json.Array(kept_rows(list, x_field.copy(), v, false)) }
+                    narrow = true
                 }
             }
         } else {
@@ -2286,6 +2287,11 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
             if a.get(String("x")) == none { a = set_field(a, "x", Json.Str(String("x"))) }
             if a.get(String("y")) == none { a = set_field(a, "y", Json.Str(String("y"))) }
         }
+    }
+    // Its own brush's range narrows its rows, by x, once a list of numbers has one.
+    if narrow {
+        let along = (a.get(String("x")) ?? Json.Null).as_str() ?? x_field.copy()
+        if let Json.Array(list) = rows.copy() { rows = Json.Array(kept_rows(list, along, range.copy(), false)) }
     }
     // Data with no rows, as a table not yet written or filtered to none, is an
     // empty chart: rows come later.
@@ -5107,6 +5113,11 @@ fn a_brush_narrows_a_chart_to_its_range() {
     // Words along x can't be brushed.
     let words = build(String(#"<view><chart type="bar" data={[{"r": "EU", "n": 1}]} x="r" y="n" brush /></view>"#), Json.Null, Json.Null)
     assert(words.problems.any(|p| p.contains("brush takes numbers or dates")), "{words.problems}")
+    // A list of numbers is brushed by its places along x.
+    let list = String(#"<view><chart type="line" data={[3, 5, 2, 8, 6]} brush /></view>"#)
+    let some_of = build_seen(list, Json.Null, Json.Null, Obj.new().j("c0", Obj.new().i("from", 1).i("to", 3).done()).done(), Json.Null)
+    let numbered = first_of(some_of.view.get(String("tree")) ?? Json.Null, "chart")
+    assert(some_of.problems.len() == 0 and (numbered.get(String("keys")) ?? Json.Null).len() == 3, "{numbered}")
     // Numbers in a range, its ends in it.
     assert(in_range(Json.Int(5), Obj.new().i("from", 5).i("to", 9).done()) and not in_range(Json.Int(10), Obj.new().i("to", 9).done()))
 }
