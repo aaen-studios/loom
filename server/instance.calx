@@ -70,6 +70,7 @@ import server.logins
 import server.pages as agent_pages
 import server.placing
 import server.views
+import server.view_files
 import server.exports
 import server.answers as card_answers
 import server.weft_teach
@@ -922,6 +923,7 @@ pub struct Instance {
     next_view_call: i64
     view_plays: List<String>    // the runs of agents a view woke to play, whose reply is kept only if it has words
     view_played: Map<String, i64>    // "view key\nagent" -> when the view last woke that agent
+    file_reads: Map<String, (String, i64)>    // act("file") reads of a picture's pixels on the picture thread, by their key: the view's key and the act's id
     link_previews: Map<String, List<(String, Waiter)>>    // a page pasted in the composer being looked up -> each (user, link.preview) waiting on it
     acta_at: String    // a test's fake Acta, whose MCP server counts as Acta's, or ""
     call_to: Sender<mcpcall.Job>    // the thread that calls MCP servers' tools as their person (server/mcpcall.calx)
@@ -1819,6 +1821,7 @@ struct Wake {
     from: String    // who it says the prompt is from, or "" for a watch's event (WOKEN_FROM)
     told: String    // the note it's given, or "" for a watch's (WOKEN_NOTE)
     play: bool    // a view woke it to play in it: its reply is kept only if it has words
+    files: List<Json>    // the files it's given, as a person's message gives them: a view's form or drop box sent them
 }
 
 // A status.since under way: who waits, and what for.
@@ -4054,7 +4057,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -15099,7 +15102,7 @@ impl Instance {
         if try i.store.agent(user.copy(), agent.copy()) == none { return }
         var conversation = try i.store.conversation(user.copy(), str_at(w, "conversation") ?? String()) ?? Json.Null
         if str_at(conversation.copy(), "agent") != some(agent.copy()) { conversation = try i.agent_chat(user.copy(), agent.copy(), String()) }
-        i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(conversation, "id") ?? String(), came: came.copy(), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(), told: String(), play: false })
+        i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(conversation, "id") ?? String(), came: came.copy(), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(), told: String(), play: false, files: List<Json>() })
         try i.wakes_waited()
     }
 
@@ -15143,7 +15146,7 @@ impl Instance {
                 if i.view_plays.len() > 500 { _ = i.view_plays.remove(0) }
                 i.view_plays.push(run_id.copy())
             }
-            try i.start_run(user, conversation, run_id, String(), woken.came, List<Json>(), from, note, "webhook")
+            try i.start_run(user, conversation, run_id, String(), woken.came, woken.files, from, note, "webhook")
         }
     }
 
@@ -16064,6 +16067,41 @@ impl Instance {
         }
         try i.store.add_file(user, sha, name, mime, i64.wrap(u64(data.len())), shown)
         return shown
+    }
+
+    // The files an app sent for a view's field, box or form field (`value`), as
+    // `t` takes them, checked (docs/weft-spec.md, "Files"): each the person's own
+    // upload, as many and of the kinds it takes, 25 MB at most, and a picture
+    // without what can say where it was taken, kept as their file. As the store
+    // has them, or why they can't be: (files, code, why).
+    fn view_files_in(i: mut Instance, user: String, value: Json, t: view_files.Taker) -> (List<Json>, String, String) ! Error {
+        let shas = match view_files.file_list(value, t.multiple) {
+            ok(s) => s,
+            err(e) => return (List<Json>(), String("bad_request"), "{e}."),
+        }
+        var out = List<Json>()
+        for sha in shas {
+            let file = try i.store.file(user.copy(), sha.copy()) else return (List<Json>(), String("forbidden"), "The file {sha} isn't one of yours: upload it with POST /files first.")
+            let why = view_files.refused(file.copy(), t.copy())
+            if why.len() > 0 { return (List<Json>(), String("bad_request"), "{why}.") }
+            let name = str_at(file.copy(), "name") ?? String("file")
+            let mime = str_at(file.copy(), "mime") ?? String()
+            if files.place_kept(mime.copy()) { return (List<Json>(), String("bad_request"), "{name} is a {mime} picture, which can say where it was taken: give it as a JPEG, PNG or WebP.") }
+            var kept = file.copy()
+            if mime.starts_with("image/") or mime == "application/octet-stream" or mime.len() == 0 {
+                let data = match fs.read("{i.data}/files/{sha}") {
+                    ok(d) => d,
+                    err(_) => return (List<Json>(), String("not_found"), "{name} can't be read here."),
+                }
+                if let clean = files.without_place(data) {
+                    let clean_sha = bytes.hex(sha256(clean.copy()))
+                    _ = try i.keep_file(user.copy(), clean_sha.copy(), name, mime, clean)
+                    kept = try i.store.file(user.copy(), clean_sha) ?? file
+                }
+            }
+            out.push(kept)
+        }
+        return (out, String(), String())
     }
 
     // --- The person's own emoji (PLAN.md, "Emoji"; protocol.md, "Emoji") ---
@@ -17476,7 +17514,7 @@ impl Instance {
                         continue
                     }
                     _ = i.view_pictures.remove(key.copy())
-                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true })
+                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false })
                     i.folder_reads.insert(key, FolderRead { agent: agent.copy(), src: p.copy(), stamp: stamp, views: List<ViewWait>(), previews: List<String>(), lives: List<String>(), apps: List<String>() })
                 },
                 err(e) => i.picture_missed(key, p, "{e}", mut told),
@@ -18061,7 +18099,7 @@ impl Instance {
                 eprintln("loom: a picture in a view is {size} bytes, too big to go in the view's picture, so it goes without it: {sha}")
                 i.keep_inlined(key, String())
             } else {
-                i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha.copy(), path: "{i.data}/files/{sha}", key: key.copy(), side: side, view: false })
+                i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha.copy(), path: "{i.data}/files/{sha}", key: key.copy(), side: side, view: false, rgba: false })
                 i.view_inlining.push(key)
                 waiting = true
             }
@@ -18872,6 +18910,11 @@ impl Instance {
         let message = l.message.copy()
         let acted = l.acted
         var refused = String()
+        if action == "file" {
+            // A file its person gave it, whatever it declared.
+            try i.view_file_read(key, id, view, user, value)
+            return
+        }
         if action == "agent" and named.len() > 0 {
             // Each agent it names, once a second at most each, whatever it declared.
             let why = try i.view_wakes(key.copy(), named, value.copy())
@@ -18945,7 +18988,7 @@ impl Instance {
             }
         }
         if action == "agent" {
-            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: conversation, came: views.pressed(view_id, value), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false })
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: conversation, came: views.pressed(view_id, value), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false, files: List<Json>() })
             try i.wakes_waited()
         } else if action == "reply" {
             let text = match value {
@@ -19130,10 +19173,20 @@ impl Instance {
             if let v = i.app_views.find(view_host.key_of(user.copy(), message.copy(), id.copy())) { place = (message.copy(), id.copy(), v.1.copy(), v.2.copy()) }
         }
         let t = now()
-        let value = at(args.copy(), "value")
+        var value = at(args.copy(), "value")
+        // A handler that hears files hears them checked, and its script may
+        // read them from then on (docs/weft-spec.md, "Files").
+        let tree = if let l = i.views_live.find(key.copy()) { at(l.view.copy(), "tree") } else { Json.Null }
+        let (checked, picked, files_code, files_why) = try i.view_event_files(user.copy(), tree, handler.copy(), value.copy())
+        if files_why.len() > 0 { return Answer.Refused(files_code, files_why) }
+        value = checked
         var held = List<Json>()
         if let l = mut i.views_live.find(key.copy()) {
             if let why = str_at(l.view.copy(), "stopped") { return Answer.Refused(String("stopped"), "That view stopped: {why}.") }
+            if picked.len() > 0 {
+                l.view = view_files.with_picked(l.view.copy(), picked.copy())
+                l.dirty = true
+            }
             // A pointer move, hover or wheel while the one before it isn't
             // answered, or past 60 a second, waits, the newest of each pointer
             // taking the place of its own waiting already (docs/weft-spec.md,
@@ -19196,6 +19249,83 @@ impl Instance {
             }
         }
         for h in go { _ = try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h.copy(), "value"), view_host.held_session(h)) }
+    }
+
+    // What a view with logic's `handler` hears of files, checked (view_files_in):
+    // a file field's onPick and a box's onDrop the whole list, a form's onSubmit
+    // its file fields' by name. The value as its script gets it, the files
+    // picked, and why it can't be heard, if it can't: (value, picked, code, why).
+    fn view_event_files(i: mut Instance, user: String, tree: Json, handler: String, value: Json) -> (Json, List<Json>, String, String) ! Error {
+        let takers = view_files.takers(tree, handler)
+        if takers.len() == 0 { return (value.copy(), List<Json>(), String(), String()) }
+        if takers.len() == 1 and takers[0].name.len() == 0 {
+            let (got, code, why) = try i.view_files_in(user, value, takers[0].copy())
+            if why.len() > 0 { return (Json.Null, List<Json>(), code, why) }
+            let given = view_files.given_list(got)
+            return (Json.Array(given.copy()), given, String(), String())
+        }
+        var picked = List<Json>()
+        var fields = List<(String, Json)>()
+        for t in takers {
+            let v = value.get(t.name.copy()) ?? Json.Null
+            if v == Json.Null { continue }
+            let (got, code, why) = try i.view_files_in(user.copy(), v, t.copy())
+            if why.len() > 0 { return (Json.Null, List<Json>(), code, "{t.name}: {why}") }
+            let given = view_files.given_list(got)
+            picked.extend(given.copy())
+            fields.push((t.name.copy(), Json.Array(given)))
+        }
+        return (view_files.with_values(value, fields), picked, String(), String())
+    }
+
+    // act("file", {file, as}) (docs/weft-spec.md, "Files"): a file the view's
+    // person picked, dropped or pasted, read as text, JSON or rows, or as a
+    // picture's pixels, which the picture thread makes (view_file_pixels).
+    fn view_file_read(i: mut Instance, key: String, id: i64, view: Json, user: String, asked: Json) ! Error {
+        let sha = match asked.copy() {
+            Json.Str(s) => s.copy(),
+            Json.Object(_) => str_at(asked.copy(), "file") ?? String(),
+            _ => String(),
+        }
+        let file = view_files.picked(view, sha.copy()) else {
+            try i.view_host_line(view_host.acted_line(key, id, Json.Null, String("act(\"file\") reads a file your person picked, dropped or pasted in the view: act(\"file\", \{file: f.file, as: \"text\"\})")))
+            return
+        }
+        let how = view_files.as_of(str_at(asked, "as") ?? String(), file.copy())
+        let why = view_files.read_refused(how.copy(), file.copy())
+        if why.len() > 0 {
+            try i.view_host_line(view_host.acted_line(key, id, Json.Null, why))
+            return
+        }
+        let path = "{i.data}/files/{sha}"
+        if how == "rgba" {
+            let read_key = "rgba {key} {id}"
+            i.file_reads.insert(read_key.copy(), (key.copy(), id))
+            i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha, path: path, key: read_key, side: files.RGBA_SIDE, view: false, rgba: true })
+            return
+        }
+        let data = match fs.read(path) {
+            ok(d) => d,
+            err(_) => {
+                try i.view_host_line(view_host.acted_line(key, id, Json.Null, "{str_at(file, "name") ?? String("The file")} can't be read here."))
+                return
+            },
+        }
+        match view_files.read(how, file, data) {
+            ok(v) => try i.view_host_line(view_host.acted_line(key, id, v, String())),
+            err(e) => try i.view_host_line(view_host.acted_line(key, id, Json.Null, "{e}")),
+        }
+    }
+
+    // A picture's pixels, made on the picture thread for act("file", {as: "rgba"}),
+    // given to the script that asked.
+    fn view_file_pixels(i: mut Instance, d: files.Pictured) ! Error {
+        let (key, id) = i.file_reads.remove(d.key.copy()) else return
+        if d.thumb.len() == 0 {
+            try i.view_host_line(view_host.acted_line(key, id, Json.Null, "That picture's pixels can't be read: {d.error}"))
+            return
+        }
+        try i.view_host_line(view_host.acted_line(key, id, view_files.rgba_value(d.named.copy(), d.w, d.h, bytes.base64(d.thumb.copy())), String()))
     }
 
     // Sends a view's Worker what its handler heard, from `session`, and gives
@@ -19947,7 +20077,9 @@ impl Instance {
             if let app = try i.store.weft_app(user.copy(), app_id) { return try i.app_keep_field(user, app, name, at(args, "value")) }
         }
         if not views.keeps(view.copy(), name.copy()) { return Answer.Refused(String("bad_request"), "That view doesn't keep a field named {name}.") }
-        let now_view = match views.with_field(view.copy(), name, at(args, "value")) {
+        let (value, code, why) = try i.kept_files(user.copy(), view.copy(), name.copy(), at(args, "value"))
+        if why.len() > 0 { return Answer.Refused(code, why) }
+        let now_view = match views.with_field(view.copy(), name, value) {
             ok(v) => v,
             err(e) => return Answer.Refused(String("bad_request"), "{e}."),
         }
@@ -19987,12 +20119,24 @@ impl Instance {
     fn app_keep_field(i: mut Instance, user: String, app: Json, name: String, value: Json) -> Answer ! Error {
         let view = at(app.copy(), "view")
         if not views.keeps(view.copy(), name.copy()) { return Answer.Refused(String("bad_request"), "That app doesn't keep a field named {name}.") }
-        let now_view = match views.with_field(view, name, value) {
+        let (checked, code, why) = try i.kept_files(user.copy(), view.copy(), name.copy(), value)
+        if why.len() > 0 { return Answer.Refused(code, why) }
+        let now_view = match views.with_field(view, name, checked) {
             ok(v) => v,
             err(e) => return Answer.Refused(String("bad_request"), "{e}."),
         }
         try i.app_keep(user, merge(app, Obj.new().j("view", now_view).done()), true)
         return Answer.Value(Obj.new().b("ok", true).done())
+    }
+
+    // What a view's kept field `name` keeps of `value`: a file field's files
+    // checked (view_files_in), as the view gets them; anything else as it is.
+    // (value, code, why).
+    fn kept_files(i: mut Instance, user: String, view: Json, name: String, value: Json) -> (Json, String, String) ! Error {
+        let t = view_files.kept_field(at(view, "tree"), name) else return (value.copy(), String(), String())
+        let (got, code, why) = try i.view_files_in(user, value, t)
+        if why.len() > 0 { return (Json.Null, code, why) }
+        return (Json.Array(view_files.given_list(got)), String(), String())
     }
 
     // --- Agents read and play in views (docs/weft-spec.md, "Agents that play") ---
@@ -20153,7 +20297,7 @@ impl Instance {
         let c = try i.store.conversation(l.user.copy(), chat.copy()) ?? Json.Null
         if str_at(c, "agent") != some(agent.copy()) { chat = str_at(try i.agent_chat(l.user.copy(), agent.copy(), String()), "id") ?? String() }
         let note = views.play_note(l.id.copy(), l.message.copy(), str_at(view.copy(), "title") ?? String("View"), owner_name, at(view, "state"))
-        i.watch.wakes.push(Wake { user: l.user.copy(), agent: agent, conversation: chat, came: views.play_text(value), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(PLAY_FROM), told: note, play: true })
+        i.watch.wakes.push(Wake { user: l.user.copy(), agent: agent, conversation: chat, came: views.play_text(value), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(PLAY_FROM), told: note, play: true, files: List<Json>() })
         try i.wakes_waited()
         return String()
     }
@@ -20633,7 +20777,7 @@ impl Instance {
     fn wake_for_draft(i: mut Instance, user: String, m: Json, card: Json) ! Error {
         let agent = str_at(m.copy(), "agent") ?? String()
         if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return }
-        i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: drafts.outcome(card), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(DRAFT_FROM), told: String(DRAFT_NOTE), play: false })
+        i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: drafts.outcome(card), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(DRAFT_FROM), told: String(DRAFT_NOTE), play: false, files: List<Json>() })
         try i.wakes_waited()
     }
 
@@ -21133,7 +21277,7 @@ impl Instance {
         let agent = str_at(card, "agent") ?? String()
         if agent.len() > 0 and conversation.len() > 0 {
             let came = "Your person added their {name} key on your card, and their {kind} is {name} now."
-            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(VOICE_WOKEN_FROM), told: String(), play: false })
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(VOICE_WOKEN_FROM), told: String(), play: false, files: List<Json>() })
             try i.wakes_waited()
         }
         return Answer.Value(Obj.new().j("voice", listed).done())
@@ -21574,7 +21718,7 @@ impl Instance {
         // fresh one this turn starts without it.
         let now_yours = if step == "done" { try i.tools_now(user.copy(), agent.copy(), server.copy()) } else { String() }
         let came = if step == "done" { "Your person signed in on your card, and {name} is connected as {server}{offered}.{now_yours}{machines}" } else { "Connecting {name} as {server} failed: {why} Your person can try again on your card." }
-        i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String(), play: false })
+        i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String(), play: false, files: List<Json>() })
         try i.wakes_waited()
     }
 
@@ -23082,6 +23226,10 @@ impl Instance {
             try i.folder_read(d)
             return
         }
+        if d.rgba {
+            try i.view_file_pixels(d)
+            return
+        }
         if d.side > 0 {
             try i.inline_done(d)
             return
@@ -24011,12 +24159,20 @@ impl Instance {
             form = kept
             answer = Obj.new().s("message", str_at(form.copy(), "message") ?? String()).s("card", str_at(form.copy(), "card") ?? String()).s("how", String("form")).done()
         } else if at(f.copy(), "answer") != Json.Null {
-            let (kept, why) = try i.answer_card(user.copy(), device.copy(), conversation_id.copy(), at(f.copy(), "answer"), text.copy(), sent_files.len())
+            // A view's form or drop box that replies sends its files in the
+            // answer, which go with the message, checked.
+            let (given, answer_taken, files_why) = try i.view_answer_files(user.copy(), at(f.copy(), "answer"))
+            if files_why.len() > 0 {
+                _ = i.server.send_text(s, error_frame("bad_answer", files_why, some(cid)))
+                return
+            }
+            let (kept, why) = try i.answer_card(user.copy(), device.copy(), conversation_id.copy(), given, text.copy(), sent_files.len())
             if why.len() > 0 {
                 _ = i.server.send_text(s, error_frame("bad_answer", why, some(cid)))
                 return
             }
             answer = kept
+            sent_files.extend(answer_taken)
         }
         if text.len() == 0 and sent_files.len() == 0 {
             _ = i.server.send_text(s, error_frame("bad_frame", String("A send needs text or files."), some(cid)))
@@ -24091,6 +24247,7 @@ impl Instance {
     // locked (views.answered), for every device. What the message keeps of it
     // (`message`, `card` or `view`, and `how`), or why it can't be.
     fn answer_card(i: mut Instance, user: String, device: String, conversation: String, given: Json, text: String, file_count: usize) -> (Json, String) ! Error {
+        if file_count > 0 and str_at(given.copy(), "view") != none { return (Json.Null, String("A view's answer sends its files in its fields' values, or a drop box's in files.")) }
         if file_count > 0 { return (Json.Null, String("An answer has no files.")) }
         if text.trim().len() == 0 { return (Json.Null, String("An answer needs words.")) }
         let message_id = str_at(given.copy(), "message") ?? String()
@@ -24145,6 +24302,50 @@ impl Instance {
             try i.shoot_view(ViewWait { g: g, run: String(), id: view_id }, changed_view)
         }
         return (kept, String())
+    }
+
+    // The files a person's answer to a view sends (send's `answer`), checked
+    // (view_files_in): a form's file fields', in its `values` by name, or a drop
+    // box's, its `files`. The answer with them as the view keeps them, and the
+    // files the message has; or why they can't be. What isn't a view's form or
+    // drop box is left to answer_card.
+    fn view_answer_files(i: mut Instance, user: String, given: own Json) -> (Json, List<Json>, String) ! Error {
+        let view_id = str_at(given.copy(), "view") ?? String()
+        if view_id.len() == 0 { return (given.copy(), List<Json>(), String()) }
+        let m = try i.store.message(user.copy(), str_at(given.copy(), "message") ?? String()) else return (given.copy(), List<Json>(), String())
+        let view = views.find(m, view_id) else return (given.copy(), List<Json>(), String())
+        let tree = at(view, "tree")
+        let node_id = str_at(given.copy(), "node") ?? String()
+        let node = views.node_in(tree.copy(), node_id.copy()) else return (given.copy(), List<Json>(), String())
+        let (fields, taken, _, why) = try i.node_files(user, tree, node, node_id, at(given.copy(), "values"), at(given.copy(), "files"))
+        if why.len() > 0 { return (Json.Null, List<Json>(), why) }
+        if at(node.copy(), "drop") != Json.Null { return (merge(given, Obj.new().j("files", Json.Array(view_files.given_list(taken.copy()))).done()), taken, String()) }
+        if fields.len() == 0 { return (given, taken, String()) }
+        let values = view_files.with_values(at(given.copy(), "values"), fields)
+        return (merge(given, Obj.new().j("values", values).done()), taken, String())
+    }
+
+    // The files sent through a view's `node` without a script, checked: a form's
+    // file fields' (in `values`, by name) or a drop box's (`dropped`). Each field's
+    // as the view keeps it, the files as the store has them, and why they can't
+    // be, if they can't.
+    fn node_files(i: mut Instance, user: String, tree: Json, node: Json, node_id: String, values: Json, dropped: Json) -> (List<(String, Json)>, List<Json>, String, String) ! Error {
+        var fields = List<(String, Json)>()
+        var taken = List<Json>()
+        if at(node.copy(), "drop") != Json.Null {
+            let (t, _) = view_files.drop_box(tree, node_id) else return (fields, taken.copy(), String("bad_request"), String("That box doesn't take a drop without a script."))
+            let (got, code, why) = try i.view_files_in(user, dropped, t)
+            return (fields, got, code, why)
+        }
+        for t in view_files.fields_in(node) {
+            let v = values.get(t.name.copy()) ?? Json.Null
+            if v == Json.Null { continue }
+            let (got, code, why) = try i.view_files_in(user.copy(), v, t.copy())
+            if why.len() > 0 { return (List<(String, Json)>(), List<Json>(), code, "{t.name}: {why}") }
+            taken.extend(got.copy())
+            fields.push((t.name.copy(), Json.Array(view_files.given_list(got))))
+        }
+        return (fields, taken, String(), String())
     }
 
     // A form's answers, sent with a person's message (`form`: the reply's
@@ -29465,7 +29666,7 @@ impl Instance {
             // A watch's wake in a session of its own, which the chat's own session
             // hears of with its next turn.
             if woke_alone { try i.store.post_untold(r.user.copy(), r.conversation.copy(), r.message.copy(), String(), r.prompt.copy()) }
-            for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false }) }
+            for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false, rgba: false }) }
         }
         // Its session went to another model: loom's card goes under the reply (PLAN.md,
         // "A model fallback").
@@ -31117,7 +31318,7 @@ impl Instance {
         var named = List<String>()
         for (t, n) in linked { named.push(if n.len() > 0 { n.copy() } else { t.copy() }) }
         let came_words = "Your person linked {named.join(", ")} through Composio on your card. Its tools are yours now through Composio's: search for them with COMPOSIO_SEARCH_TOOLS and call them with COMPOSIO_MULTI_EXECUTE_TOOL."
-        i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came_words, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String(), play: false })
+        i.watch.wakes.push(Wake { user: user, agent: agent, conversation: conversation, came: came_words, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SPOOL_WOKEN_FROM), told: String(), play: false, files: List<Json>() })
         try i.wakes_waited()
     }
 
@@ -33163,7 +33364,7 @@ impl Instance {
                 }
                 if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
                 if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that made it is gone.")) }
-                i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(app.copy(), "conversation") ?? String(), came: views.pressed(str_at(view, "id") ?? String(), at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false })
+                i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(app.copy(), "conversation") ?? String(), came: views.pressed(str_at(view, "id") ?? String(), at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false, files: List<Json>() })
                 try i.wakes_waited()
                 return Answer.Value(Obj.new().b("ok", true).done())
             }
@@ -33181,14 +33382,27 @@ impl Instance {
             // A form sent to the agent is the view's answer: it shows it, locked
             // (PLAN.md, "An answer stays on its card"). A button stays as it is.
             let node = str_at(args.copy(), "node") ?? String()
+            // A form's file fields, or a drop box's files, go to the agent as
+            // files, checked (docs/weft-spec.md, "Files").
+            var value = at(args.copy(), "value")
+            var taken = List<Json>()
+            var dropped = false
             if node.len() > 0 {
                 if let n = views.node_in(at(view.copy(), "tree"), node.copy()) {
+                    if at(n.copy(), "drop") != Json.Null {
+                        if str_at(at(at(n.copy(), "drop"), "press"), "action") != some(String("agent")) { return Answer.Refused(String("bad_request"), String("That box doesn't send what's dropped to the agent.")) }
+                        dropped = true
+                    }
+                    let (fields, got, code, files_why) = try i.node_files(user.copy(), at(view.copy(), "tree"), n.copy(), node.copy(), value.copy(), at(args.copy(), "files"))
+                    if files_why.len() > 0 { return Answer.Refused(code, files_why) }
+                    taken = got
+                    if fields.len() > 0 { value = view_files.with_values(value, fields) }
                     if at(n, "form") != Json.Null {
                         let why = views.answer_refused(view.copy(), node.copy(), "agent")
                         if why.len() > 0 { return Answer.Refused(String("bad_request"), why) }
                         let t = now()
                         let tz = try i.store.device_tz(device.copy())
-                        let locked = views.answered(view.copy(), node, at(args.copy(), "value"), t, card_answers.clock(t, tz))
+                        let locked = views.answered(view.copy(), node, value.copy(), t, card_answers.clock(t, tz))
                         var blocks = List<Json>()
                         for b in views.blocks_of(m.copy()) {
                             blocks.push(if views.is_view(b.copy(), view_id.copy()) { merge(b.copy(), Obj.new().j("view", locked.copy()).done()) } else { b.copy() })
@@ -33201,7 +33415,8 @@ impl Instance {
                     }
                 }
             }
-            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: views.pressed(view_id, at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false })
+            let came = if dropped { views.dropped(view_id, value, taken.copy()) } else { views.pressed(view_id, value) }
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false, files: taken })
             try i.wakes_waited()
             return Answer.Value(Obj.new().b("ok", true).done())
         }

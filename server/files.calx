@@ -85,6 +85,7 @@ pub struct Picture {
     pub key: String    // what it's kept by: a thumbnail by the picture's path, size and time; a view's by its SHA and side; a view's from a folder as the instance keeps it
     pub side: usize    // 0 for a thumbnail; else at most this many pixels a side, for a view's page
     pub view: bool
+    pub rgba: bool    // a view's script reads it as RGBA, at most `side` a side (rgba_of)
 }
 
 /// Its thumbnail, or a view's picture of it, or why there's none.
@@ -96,9 +97,12 @@ pub struct Pictured {
     pub key: String
     pub side: usize
     pub view: bool
-    pub thumb: List<u8>    // empty when it couldn't be made
+    pub thumb: List<u8>    // empty when it couldn't be made; RGBA bytes for one read as RGBA
     pub mime: String
     pub error: String
+    pub rgba: bool
+    pub w: u32    // the width and height of one read as RGBA
+    pub h: u32
 }
 
 fn picture_thumb(path: String, side: usize, view: bool) -> (List<u8>, String) ! Error {
@@ -111,6 +115,22 @@ fn picture_thumb(path: String, side: usize, view: bool) -> (List<u8>, String) ! 
     return try thumb_of(try fs.read(path))
 }
 
+fn picture_made(job: own Picture) -> Pictured {
+    if job.rgba {
+        return match fs.read(job.path.copy()) {
+            ok(data) => match rgba_of(data, job.side) {
+                ok(r) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: r.2.copy(), mime: String("rgba"), error: String(), rgba: true, w: r.0, h: r.1 },
+                err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}", rgba: true, w: 0, h: 0 },
+            },
+            err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}", rgba: true, w: 0, h: 0 },
+        }
+    }
+    return match picture_thumb(job.path.copy(), job.side, job.view) {
+        ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: t.0.copy(), mime: t.1.copy(), error: String(), rgba: false, w: 0, h: 0 },
+        err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}", rgba: false, w: 0, h: 0 },
+    }
+}
+
 struct PictureWorker {
     jobs: Receiver<Picture>
     done: Sender<Pictured>
@@ -121,11 +141,7 @@ impl Task for PictureWorker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            let out = match picture_thumb(job.path.copy(), job.side, job.view) {
-                ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: t.0.copy(), mime: t.1.copy(), error: String() },
-                err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}" },
-            }
-            w.done.send(out)
+            w.done.send(picture_made(job))
             w.wake.wake()
         }
     }
@@ -294,6 +310,165 @@ fn tiff_u16(b: List<u8>, at: usize, little: bool) -> u16 {
 
 fn tiff_u32(b: List<u8>, at: usize, little: bool) -> u32 {
     return if little { bytes.u32_le(b.copy(), at) } else { bytes.u32_be(b.copy(), at) }
+}
+
+// --- A picture's place taken out, for a view (docs/weft-spec.md, "Files") ---
+
+/// A picture without what could say where it was taken: a JPEG without its EXIF, XMP
+/// and IPTC blocks (its orientation kept, in an EXIF of its own), a PNG without its
+/// `eXIf` chunk and the text chunks that carry EXIF or XMP, a WebP without its `EXIF`
+/// and `XMP ` chunks. None when it has none of them, or isn't one of the three.
+pub fn without_place(data: List<u8>) -> List<u8>? {
+    let n = data.len()
+    let mime = sniff(data[..if n < 12 { n } else { 12 }]) ?? String()
+    if mime == "image/jpeg" { return jpeg_without_place(data) }
+    if mime == "image/png" { return png_without_place(data) }
+    if mime == "image/webp" { return webp_without_place(data) }
+    return none
+}
+
+/// Whether a picture of this type may say where it was taken in a way loom can't take
+/// out, so a view isn't given it: HEIC, HEIF, AVIF and TIFF.
+pub fn place_kept(mime: String) -> bool {
+    let m = mime.to_lower_root()
+    return m == "image/heic" or m == "image/heif" or m == "image/heic-sequence" or m == "image/heif-sequence" or m == "image/avif" or m == "image/tiff"
+}
+
+// A JPEG's APP1 segment that's only its orientation, as EXIF writes it.
+fn orientation_segment(turn: u16) -> List<u8> {
+    return [0xffu8, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, u8.wrap(u32(turn) >> 8), u8.wrap(u32(turn) & 0xff), 0, 0, 0, 0, 0, 0]
+}
+
+// Whether a segment's data (after its length) starts with `mark` and a nul.
+fn starts(data: List<u8>, at: usize, end: usize, mark: str) -> bool {
+    let m = mark.to_bytes()
+    if at + m.len() + 1 > end { return false }
+    for (k, b) in m.enumerate() {
+        if data[at + k] != b { return false }
+    }
+    return data[at + m.len()] == 0
+}
+
+fn jpeg_without_place(data: List<u8>) -> List<u8>? {
+    let n = data.len()
+    let turn = jpeg_orientation(data.copy())
+    var out: List<u8> = [0xffu8, 0xd8]
+    var i: usize = 2
+    var dropped = false
+    var turned = false
+    while i + 4 <= n {
+        if data[i] != 0xff { return none }
+        let marker = data[i + 1]
+        if marker == 0xff {
+            out.push(0xffu8)
+            i += 1
+            continue
+        }
+        // The scan and what's after it are the picture itself.
+        if marker == 0xda { break }
+        if (marker >= 0xd0 and marker <= 0xd7) or marker == 0x01 {
+            out.extend(data[i..i + 2])
+            i += 2
+            continue
+        }
+        let len = usize(bytes.u16_be(data.copy(), i + 2))
+        let end = i + 2 + len
+        if len < 2 or end > n { return none }
+        let body = i + 4
+        let exif = marker == 0xe1 and starts(data.copy(), body, end, "Exif")
+        let xmp = marker == 0xe1 and (starts(data.copy(), body, end, "http://ns.adobe.com/xap/1.0/") or starts(data.copy(), body, end, "http://ns.adobe.com/xmp/extension/"))
+        let iptc = marker == 0xed and starts(data.copy(), body, end, "Photoshop 3.0")
+        if exif or xmp or iptc {
+            dropped = true
+            // The way it's turned stays where its EXIF was.
+            if exif and turn != 1 and not turned {
+                out.extend(orientation_segment(turn))
+                turned = true
+            }
+        } else {
+            out.extend(data[i..end])
+        }
+        i = end
+    }
+    if not dropped or i >= n { return none }
+    out.extend(data[i..])
+    return some(out)
+}
+
+fn png_without_place(data: List<u8>) -> List<u8>? {
+    let n = data.len()
+    if n < 8 { return none }
+    var out = data[..8]
+    var i: usize = 8
+    var dropped = false
+    while i + 12 <= n {
+        let len = usize(bytes.u32_be(data.copy(), i))
+        let end = i + 12 + len
+        if end > n { return none }
+        let kind = String.from_utf8(data[i + 4..i + 8]) ?? String()
+        var drop = kind == "eXIf"
+        if kind == "tEXt" or kind == "zTXt" or kind == "iTXt" {
+            // The keyword, up to its nul.
+            var k = i + 8
+            while k < i + 8 + len and data[k] != 0 { k += 1 }
+            let word = String.from_utf8(data[i + 8..k]) ?? String()
+            drop = word == "XML:com.adobe.xmp" or word.starts_with("Raw profile type")
+        }
+        if drop { dropped = true } else { out.extend(data[i..end]) }
+        i = end
+    }
+    if not dropped { return none }
+    out.extend(data[i..])
+    return some(out)
+}
+
+fn webp_without_place(data: List<u8>) -> List<u8>? {
+    let n = data.len()
+    if n < 20 { return none }
+    var out = data[..12]
+    var i: usize = 12
+    var dropped = false
+    while i + 8 <= n {
+        let kind = String.from_utf8(data[i..i + 4]) ?? String()
+        let len = usize(bytes.u32_le(data.copy(), i + 4))
+        let end = i + 8 + len + (len % 2)
+        if end > n { return none }
+        if kind == "EXIF" or kind == "XMP " {
+            dropped = true
+        } else if kind == "VP8X" and len >= 1 {
+            // Its flags no longer say there's an EXIF or an XMP.
+            var chunk = data[i..end]
+            chunk[8] = chunk[8] & 0xf3
+            out.extend(chunk)
+        } else {
+            out.extend(data[i..end])
+        }
+        i = end
+    }
+    if not dropped { return none }
+    out.extend(data[i..])
+    let size = u32.wrap(u64(out.len() - 8))
+    out[4] = u8.wrap(size & 0xff)
+    out[5] = u8.wrap((size >> 8) & 0xff)
+    out[6] = u8.wrap((size >> 16) & 0xff)
+    out[7] = u8.wrap(size >> 24)
+    return some(out)
+}
+
+/// The most pixels a side of a picture a view reads as RGBA (`act("file")`).
+pub const RGBA_SIDE: usize = 256
+
+/// A picture as a view reads it (`act("file", {as: "rgba"})`): turned the way its EXIF
+/// says it shows, made at most `side` pixels a side, as RGBA bytes, with its width and
+/// height. A PNG or a JPEG.
+pub fn rgba_of(data: List<u8>, side: usize) -> (u32, u32, List<u8>) ! Error {
+    let turn = if sniff(data[..if data.len() < 12 { data.len() } else { 12 }]) == some(String("image/jpeg")) { jpeg_orientation(data.copy()) } else { 1u16 }
+    let im = match Image.decode(data) {
+        ok(i) => i,
+        err(why) => fail "it isn't a PNG or a JPEG loom can read: {why}",
+    }
+    let small = upright(im.thumbnail(side, side), turn).to(Kind.Rgba)
+    return (u32.wrap(u64(small.width())), u32.wrap(u64(small.height())), small.pixels.copy())
 }
 
 /// An MCP server's icon (PLAN.md, "Cards in the chat"), checked and made ready
@@ -668,4 +843,57 @@ fn refused(data: List<u8>) -> bool {
         ok(_) => false,
         err(_) => true,
     }
+}
+
+@test
+fn a_pictures_place_is_taken_out_for_a_view() {
+    let photo = Image.new(64, 48, Kind.Rgb, Color.rgb(9, 9, 9)).encode_jpeg(80)
+    // EXIF turned a quarter (6) with a GPS pointer, then XMP, then the picture.
+    let exif = [0xffu8, 0xe1, 0, 48, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 2, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0]
+    var xmp: List<u8> = [0xffu8, 0xe1, 0, 0]
+    xmp.extend("http://ns.adobe.com/xap/1.0/".to_bytes())
+    xmp.push(0u8)
+    xmp.extend("<x:xmpmeta exif:GPSLatitude=\"60,37.8N\"/>".to_bytes())
+    let xl = xmp.len() - 2
+    xmp[2] = u8.wrap(xl >> 8)
+    xmp[3] = u8.wrap(xl & 0xff)
+    var full: List<u8> = [0xffu8, 0xd8]
+    full.extend(exif)
+    full.extend(xmp)
+    full.extend(photo[2..])
+    let clean = without_place(full.copy()) ?? List<u8>()
+    assert(clean.len() > 0 and clean.len() < full.len())
+    let text = String.from_utf8(clean.copy()) ?? String()
+    assert(not text.contains("GPSLatitude"))
+    // It still shows turned, and is still the same picture.
+    assert(jpeg_orientation(clean.copy()) == 6 and picture_size(clean.copy()) == some((48u32, 64u32)))
+    assert(clean[clean.len() - photo.len() + 2..] == photo[2..])
+    // One with nothing to take out is left as it is.
+    assert(without_place(photo) == none)
+    // A PNG's eXIf chunk goes, and its pixels stay.
+    let png = Image.new(4, 4, Kind.Rgb, Color.rgb(1, 2, 3)).encode_png()
+    var tagged: List<u8> = png[..33]
+    tagged.extend([0u8, 0, 0, 4, 0x65, 0x58, 0x49, 0x66, 1, 2, 3, 4, 0, 0, 0, 0])
+    tagged.extend(png[33..])
+    assert(without_place(tagged) == some(png.copy()))
+    assert(without_place(png) == none)
+    // A WebP's EXIF chunk goes, its flags and size say so.
+    var webp: List<u8> = [0x52u8, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0x08, 0, 0, 0, 3, 0, 0, 3, 0, 0]
+    webp.extend([0x45u8, 0x58, 0x49, 0x46, 3, 0, 0, 0, 7, 7, 7, 0])
+    let wsize = u32.wrap(u64(webp.len() - 8))
+    webp[4] = u8.wrap(wsize & 0xff)
+    let out = without_place(webp) ?? List<u8>()
+    assert(out.len() == 30 and out[20] == 0 and bytes.u32_le(out.copy(), 4) == 22u32, "{out}")
+    assert(place_kept(String("image/heic")) and not place_kept(String("image/jpeg")))
+}
+
+@test
+fn a_view_reads_a_picture_as_rgba() {
+    let photo = Image.new(600, 300, Kind.Rgb, Color.rgb(200, 10, 10)).encode_png()
+    let (w, h, px) = rgba_of(photo, RGBA_SIDE)!
+    assert(w == 256 and h == 128 and px.len() == 256 * 128 * 4 and px[0] == 200 and px[3] == 255)
+    assert(match rgba_of("not a picture".to_bytes(), RGBA_SIDE) {
+        ok(_) => false,
+        err(_) => true,
+    })
 }

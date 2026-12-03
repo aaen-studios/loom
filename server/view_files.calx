@@ -1,0 +1,353 @@
+module server.view_files
+
+// Files in views (docs/weft-spec.md, "Files"): which of a view's handlers, fields
+// and boxes take files, what a field's `accept` lets in, the files a view's person
+// picked (the only ones its script may read), and what act("file") reads of one.
+// The instance checks each file is the person's own and takes a picture's place
+// out (server/files.calx) before a view gets it.
+import std.json.{Json, parse}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+import shared.files.{is_sha}
+import shared.weft.tree.{FILES_MOST, FILE_BYTES_MOST}
+import server.views.{node_in}
+import server.outside
+
+// The most bytes act("file") reads as text, JSON or rows.
+pub const READ_MOST: usize = 1000000
+// The most files a view keeps as picked: the newest stay.
+pub const PICKED_MOST: usize = 200
+
+// What takes files: a field or a box, or a form's field by its `name` ("" when
+// the whole value is the files), with what its `accept` lets in and whether it
+// takes more than one.
+pub struct Taker {
+    pub name: String
+    pub accept: String
+    pub multiple: bool
+}
+
+// Each node in `j`, a tree or a part of one, whether or not it has an id.
+fn nodes_in(j: Json, out: mut List<Json>) {
+    match j.copy() {
+        Json.Object(m) => {
+            if str_at(j.copy(), "t") != none { out.push(j.copy()) }
+            for (k, v) in m {
+                if k != "s" and k != "v" and k != "runs" and k != "ops" and k != "value" { nodes_in(v.copy(), mut out) }
+            }
+        },
+        Json.Array(list) => {
+            for v in list { nodes_in(v.copy(), mut out) }
+        },
+        _ => {},
+    }
+}
+
+fn is_file_field(n: Json) -> bool {
+    return str_at(n.copy(), "t") == some(String("input")) and str_at(n, "kind") == some(String("file"))
+}
+
+fn field_taker(n: Json, named: bool) -> Taker {
+    return Taker { name: if named { str_at(n.copy(), "name") ?? String() } else { String() }, accept: str_at(n.copy(), "accept") ?? String(), multiple: bool_at(n, "multiple") == some(true) }
+}
+
+fn drop_taker(d: Json) -> Taker {
+    return Taker { name: String(), accept: str_at(d.copy(), "accept") ?? String(), multiple: bool_at(d, "multiple") != some(false) }
+}
+
+// The file fields in `node` (a form's box), each by its name.
+pub fn fields_in(node: Json) -> List<Taker> {
+    var all = List<Json>()
+    nodes_in(node, mut all)
+    var out = List<Taker>()
+    for n in all {
+        if is_file_field(n.copy()) and (str_at(n.copy(), "name") ?? String()).len() > 0 { out.push(field_taker(n, true)) }
+    }
+    return out
+}
+
+// What a view with logic's `handler` takes of files, in the tree it drew: a file
+// field's onPick or a box's onDrop takes the whole value; a form's onSubmit its
+// file fields' by name. None when the handler hears no files.
+pub fn takers(tree: Json, handler: String) -> List<Taker> {
+    var all = List<Json>()
+    nodes_in(tree, mut all)
+    for n in all {
+        if is_file_field(n.copy()) and str_at(n.copy(), "on") == some(handler.copy()) { return [field_taker(n, false)] }
+        let d = at(n.copy(), "drop")
+        if d != Json.Null and str_at(d.copy(), "on") == some(handler.copy()) { return [drop_taker(d)] }
+        if str_at(at(n.copy(), "form"), "handler") == some(handler.copy()) { return fields_in(n) }
+    }
+    return List<Taker>()
+}
+
+// The file field a view keeps as `name`, if that's one.
+pub fn kept_field(tree: Json, name: String) -> Taker? {
+    var all = List<Json>()
+    nodes_in(tree, mut all)
+    for n in all {
+        if is_file_field(n.copy()) and str_at(n.copy(), "keep") == some(name.copy()) { return some(field_taker(n, false)) }
+    }
+    return none
+}
+
+// The box `node` in `tree` that takes a drop without a script: what its `drop`
+// lets in, and its press (`{action, value?}`).
+pub fn drop_box(tree: Json, node: String) -> (Taker, Json)? {
+    let n = node_in(tree, node) else return none
+    let d = at(n, "drop")
+    let press = at(d.copy(), "press")
+    if press == Json.Null { return none }
+    return some((drop_taker(d), press))
+}
+
+// The files' SHA-256s in a value an app sent: a list of files, `{file, …}` or
+// the SHA-256 alone, each once; or why it isn't.
+pub fn file_list(value: Json, multiple: bool) -> List<String> ! Error {
+    let Json.Array(items) = value else fail "files go as a list, [\{\"file\": \"<sha256>\"\}]"
+    var out = List<String>()
+    for item in items {
+        let sha = match item.copy() {
+            Json.Str(s) => s.copy(),
+            Json.Object(_) => str_at(item, "file") ?? String(),
+            _ => String(),
+        }
+        if not is_sha(sha.copy()) { fail "each file is \{\"file\": \"<sha256>\"\}, uploaded with POST /files" }
+        if not out.contains(sha.copy()) { out.push(sha) }
+    }
+    if out.len() > usize.wrap(u64.wrap(FILES_MOST)) { fail "{out.len()} files: {FILES_MOST} at most at once" }
+    if not multiple and out.len() > 1 { fail "that takes one file" }
+    return out
+}
+
+// Whether `accept` (`image/*,.csv`, as the tree keeps it) lets in a file called
+// `name` of type `mime`. An empty one lets in any.
+pub fn accepts(accept: String, name: String, mime: String) -> bool {
+    if accept.trim().len() == 0 { return true }
+    let lower_name = name.to_lower_root()
+    let lower_mime = mime.to_lower_root()
+    for p in accept.split(",") {
+        let piece = p.trim().to_lower_root()
+        if piece.len() == 0 { continue }
+        if piece.starts_with(".") {
+            if lower_name.ends_with(piece.copy()) { return true }
+        } else if piece.ends_with("/*") {
+            if lower_mime.starts_with(piece[..piece.len() - 1]) { return true }
+        } else if lower_mime == piece {
+            return true
+        }
+    }
+    return false
+}
+
+// Why a file a view is given can't be, or "": `file` as the store has it.
+pub fn refused(file: Json, t: Taker) -> String {
+    let name = str_at(file.copy(), "name") ?? String("a file")
+    let mime = str_at(file.copy(), "mime") ?? String()
+    let size = int_at(file.copy(), "size") ?? 0
+    if size > FILE_BYTES_MOST { return "{name} is {(size + 999999) / 1000000} MB: a view takes {FILE_BYTES_MOST / 1000000} MB a file at most" }
+    if not accepts(t.accept.copy(), name.copy(), mime.copy()) { return "{name} isn't what it takes ({t.accept})" }
+    return String()
+}
+
+// A file as a view's script gets it: `{file, name, mime, size, w?, h?}`, from
+// the store's `{file, name, mime, size, width?, height?}`.
+pub fn given(file: Json) -> Json {
+    var o = Obj.new().s("file", str_at(file.copy(), "file") ?? String()).s("name", str_at(file.copy(), "name") ?? String()).s("mime", str_at(file.copy(), "mime") ?? String()).i("size", int_at(file.copy(), "size") ?? 0)
+    if let w = int_at(file.copy(), "width") { o = o.i("w", w) }
+    if let h = int_at(file, "height") { o = o.i("h", h) }
+    return o.done()
+}
+
+// Files as the store has them, as a view gets them.
+pub fn given_list(files: List<Json>) -> List<Json> {
+    var out = List<Json>()
+    for f in files { out.push(given(f.copy())) }
+    return out
+}
+
+// `value` (a form's values by name) with each of `fields`, a name and the
+// files it takes now.
+pub fn with_values(value: Json, fields: List<(String, Json)>) -> Json {
+    var o = Obj.new()
+    for (name, files) in fields { o.m.insert(name.copy(), files.copy()) }
+    return merge(value, o.done())
+}
+
+// `view` with `files` picked, the newest last, PICKED_MOST at most.
+pub fn with_picked(view: Json, files: List<Json>) -> Json {
+    var shas = List<String>()
+    for f in files { shas.push(str_at(f.copy(), "file") ?? String()) }
+    var list = List<Json>()
+    if let Json.Array(had) = at(view.copy(), "picked") {
+        for f in had {
+            if not shas.contains(str_at(f.copy(), "file") ?? String()) { list.push(f.copy()) }
+        }
+    }
+    for f in files { list.push(f.copy()) }
+    while list.len() > PICKED_MOST { _ = list.remove(0) }
+    return merge(view, Obj.new().j("picked", Json.Array(list)).done())
+}
+
+// The file `sha` the view's person picked, as its script got it.
+pub fn picked(view: Json, sha: String) -> Json? {
+    if let Json.Array(list) = at(view, "picked") {
+        for f in list {
+            if str_at(f.copy(), "file") == some(sha.copy()) { return some(f.copy()) }
+        }
+    }
+    return none
+}
+
+// What act("file") reads a file as, when it isn't asked: a picture's pixels, a
+// JSON file's value, a CSV's rows, and anything else's words.
+pub fn as_of(asked: String, file: Json) -> String {
+    if asked.len() > 0 { return asked.copy() }
+    let mime = (str_at(file.copy(), "mime") ?? String()).to_lower_root()
+    let name = (str_at(file, "name") ?? String()).to_lower_root()
+    if mime.starts_with("image/") { return String("rgba") }
+    if mime.contains("json") or name.ends_with(".json") { return String("json") }
+    if mime.contains("csv") or name.ends_with(".csv") { return String("rows") }
+    return String("text")
+}
+
+// Why act("file") can't read `file` as `how`, or "".
+pub fn read_refused(how: String, file: Json) -> String {
+    if how != "text" and how != "json" and how != "rows" and how != "rgba" { return "act(\"file\") reads a file as text, json, rows or rgba, not \"{how}\"" }
+    let name = str_at(file.copy(), "name") ?? String("the file")
+    if how == "rgba" {
+        if not (str_at(file, "mime") ?? String()).to_lower_root().starts_with("image/") { return "{name} isn't a picture, so it has no pixels: read it as text, json or rows" }
+        return String()
+    }
+    let size = int_at(file, "size") ?? 0
+    if size > i64.wrap(u64(READ_MOST)) { return "{name} is {size} bytes: act(\"file\") reads {READ_MOST} at most as {how}" }
+    return String()
+}
+
+// `data`, the bytes of `file`, read as text, JSON or rows.
+pub fn read(how: String, file: Json, data: own List<u8>) -> Json ! Error {
+    let name = str_at(file.copy(), "name") ?? String("the file")
+    let words = String.from_utf8(data) else fail "{name} isn't text"
+    if how == "text" { return Json.Str(words) }
+    if how == "json" {
+        return match parse(words) {
+            ok(j) => j,
+            err(_) => fail "{name} isn't JSON",
+        }
+    }
+    let rows = match outside.rows_of(words, str_at(file, "mime") ?? String(), name.copy(), String()) {
+        ok(r) => r,
+        err(e) => fail "{name}: {e}",
+    }
+    return Json.Array(rows)
+}
+
+// What act("file", {as: "rgba"}) gives: the picture's size and its pixels,
+// four bytes each, as base64 (the view's script gets them as a Uint8Array).
+pub fn rgba_value(sha: String, w: u32, h: u32, base64: String) -> Json {
+    return Obj.new().s("file", sha).i("w", i64(w)).i("h", i64(h)).s("rgba", base64).done()
+}
+
+// --- Tests ---
+
+fn json_of(s: String) -> Json {
+    return parse(s)!
+}
+
+fn list_fails(value: Json, multiple: bool) -> bool {
+    return match file_list(value, multiple) {
+        ok(_) => false,
+        err(_) => true,
+    }
+}
+
+fn read_fails(how: str, data: List<u8>) -> bool {
+    let j = json_of(String(#"{"file":"x","name":"a.json","mime":"application/json","size":7}"#))
+    return match read(String(how), j, data.copy()) {
+        ok(_) => false,
+        err(_) => true,
+    }
+}
+
+fn tree_with_files() -> Json {
+    return json_of(String(#"{"t":"box","id":"n0","c":[{"t":"input","id":"n1","kind":"file","name":"photos","accept":"image/*","multiple":true,"on":"h1"},{"t":"box","id":"n2","drop":{"accept":".csv","multiple":false,"on":"h2"},"c":[]},{"t":"box","id":"n3","form":{"handler":"h3"},"c":[{"t":"input","id":"n4","kind":"file","name":"receipt","accept":".pdf,image/*"},{"t":"input","id":"n5","name":"note"}]},{"t":"box","id":"n6","drop":{"multiple":true,"press":{"action":"agent","value":"the export"}},"c":[]}]}"#))
+}
+
+@test
+fn which_handlers_take_files() {
+    let tree = tree_with_files()
+    let pick = takers(tree.copy(), String("h1"))
+    assert(pick.len() == 1 and pick[0].name == "" and pick[0].accept == "image/*" and pick[0].multiple)
+    let drop = takers(tree.copy(), String("h2"))
+    assert(drop.len() == 1 and drop[0].accept == ".csv" and not drop[0].multiple)
+    let form = takers(tree.copy(), String("h3"))
+    assert(form.len() == 1 and form[0].name == "receipt" and not form[0].multiple)
+    assert(takers(tree.copy(), String("h9")).len() == 0)
+    let (t, press) = drop_box(tree.copy(), String("n6")) ?? (Taker { name: String(), accept: String(), multiple: false }, Json.Null)
+    assert(t.multiple and str_at(press, "action") == some(String("agent")))
+    assert(drop_box(tree, String("n2")) == none)
+}
+
+@test
+fn what_accept_lets_in() {
+    assert(accepts(String(""), String("a.bin"), String("application/octet-stream")))
+    assert(accepts(String("image/*,.csv"), String("IMG_1.JPG"), String("image/jpeg")))
+    assert(accepts(String("image/*,.csv"), String("Bank.CSV"), String("text/plain")))
+    assert(not accepts(String("image/*,.csv"), String("notes.txt"), String("text/plain")))
+    assert(accepts(String("application/json"), String("x"), String("application/json")))
+}
+
+@test
+fn a_file_list_is_checked() {
+    let sha = String("a").repeat(64)
+    let other = String("b").repeat(64)
+    let one = json_of("[\{\"file\":\"{sha}\",\"name\":\"a.png\"\}, \"{sha}\"]")
+    assert(file_list(one, false)! == [sha.copy()])
+    let two = json_of("[\"{sha}\", \"{other}\"]")
+    assert(list_fails(two.copy(), false))
+    assert(file_list(two, true)! == [sha.copy(), other.copy()])
+    assert(list_fails(json_of(String("[\"../etc\"]")), true))
+    assert(list_fails(Json.Str(sha.copy()), true))
+    var many = List<Json>()
+    for c in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a"] { many.push(Json.Str(String(c).repeat(64))) }
+    assert(list_fails(Json.Array(many), true))
+}
+
+@test
+fn a_file_too_big_or_of_another_kind_is_refused() {
+    let t = Taker { name: String(), accept: String("image/*"), multiple: true }
+    let big = json_of(String(#"{"file":"x","name":"big.jpg","mime":"image/jpeg","size":26000000}"#))
+    assert(refused(big, Taker { name: String(), accept: String(), multiple: true }).contains("25 MB"))
+    let csv = json_of(String(#"{"file":"x","name":"a.csv","mime":"text/csv","size":10}"#))
+    assert(refused(csv.copy(), t).contains("isn't what it takes"))
+    assert(refused(csv, Taker { name: String(), accept: String(), multiple: true }) == "")
+}
+
+@test
+fn picked_files_are_the_ones_a_script_reads() {
+    let a = given(json_of(String(#"{"file":"aa","name":"a.jpg","mime":"image/jpeg","size":5,"width":4,"height":3}"#)))
+    assert("{a}" == #"{"file":"aa","name":"a.jpg","mime":"image/jpeg","size":5,"w":4,"h":3}"#, "{a}")
+    let b = given(json_of(String(#"{"file":"bb","name":"b.csv","mime":"text/csv","size":9}"#)))
+    let v = with_picked(with_picked(Obj.new().s("id", String("v")).done(), [a.copy()]), [b.copy(), a.copy()])
+    assert("{at(v.copy(), "picked")}" == "[{b},{a}]", "{v}")
+    assert(picked(v.copy(), String("bb")) != none and picked(v, String("cc")) == none)
+}
+
+@test
+fn act_file_reads_text_json_and_rows() {
+    let csv = json_of(String(#"{"file":"x","name":"bank.csv","mime":"text/csv","size":40}"#))
+    assert(as_of(String(), csv.copy()) == "rows")
+    let rows = read(String("rows"), csv.copy(), "date,amount\n2026-12-01,12.5\n2026-12-02,-3\n".to_bytes())!
+    assert("{rows}" == #"[{"date":"2026-12-01","amount":12.5},{"date":"2026-12-02","amount":-3}]"#, "{rows}")
+    assert(read(String("text"), csv.copy(), "hi".to_bytes())! == Json.Str(String("hi")))
+    let j = json_of(String(#"{"file":"x","name":"a.json","mime":"application/json","size":7}"#))
+    assert(as_of(String(), j.copy()) == "json")
+    assert("{read(String("json"), j.copy(), "\{\"a\":1\}".to_bytes())!}" == #"{"a":1}"#)
+    assert(read_fails("json", "nope".to_bytes()))
+    assert(read_fails("text", [0xffu8, 0xfe]))
+    assert(read_refused(String("rgba"), j.copy()).contains("isn't a picture"))
+    assert(read_refused(String("bytes"), j).contains("text, json, rows or rgba"))
+    let big = json_of(String(#"{"file":"x","name":"big.txt","mime":"text/plain","size":2000000}"#))
+    assert(read_refused(String("text"), big).contains("at most"))
+    let photo = json_of(String(#"{"file":"x","name":"a.jpg","mime":"image/jpeg","size":2000000}"#))
+    assert(as_of(String(), photo.copy()) == "rgba" and read_refused(String("rgba"), photo) == "")
+}
