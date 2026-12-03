@@ -120,6 +120,42 @@ struct WeftTreeTests {
         #expect(WPlot.tip(cols, 0.1, 0.8) == 0)
     }
 
+    @Test func aChartPicksAndBrushes() throws {
+        let bars: JSON = ["kind": "bar", "series": [["name": "total", "mark": "bar", "bars": [[.number(0.1), .number(0.4), 0, .number(0.8)], [.number(0.6), .number(0.9), 0, .number(0.4)]]]],
+                          "tips": [["at": .number(0.25), "title": "EU", "values": []], ["at": .number(0.75), "title": "US", "values": []]],
+                          "keys": ["EU", "US"], "pick": ["filter": "s.r"], "picked": 1, "brush": [:], "range": ["from": 1]]
+        let ch = try #require(WChart(bars))
+        #expect(ch.pick == .filter("s.r") && ch.picked == 1 && ch.brush == .own && ch.ranged)
+        // A tap on the first bar picks it, by its own x; on the one picked, lets go.
+        let (k, s) = try #require(WPlot.pickAt(ch, 0.2, 0.5))
+        #expect(k == 0 && s == 0)
+        #expect(WAct.chartPick("c0", ch, k, s) == .filter("s.r", "EU"))
+        #expect(WAct.chartPick("c0", ch, 1, nil) == .filter("s.r", .null))
+        // A pinch holds the tips inside it, its own range by the chart's id.
+        #expect(WPlot.bandTips(ch, 0.9, 0.1).map { [$0.0, $0.1] } == [0, 1])
+        #expect(WPlot.bandTips(ch, 0.4, 0.6) == nil)
+        #expect(WAct.chartBrush("c0", ch, 0, 1) == .filter("c0", ["from": "EU", "to": "US"]))
+        #expect(WAct.chartReset("c0", ch) == .filter("c0", .null))
+        // With logic, its handlers hear them.
+        let logic = try #require(WChart(["kind": "line", "keys": [3], "series": [["name": "api", "mark": "line", "points": [[.number(0.5), .number(0.5)]]]],
+                                         "tips": [["at": .number(0.5), "title": "3", "values": []]], "pick": ["on": "h1"], "brush": ["on": "h2"]]))
+        #expect(WAct.chartPick("c1", logic, 0, 0) == .event("c1", "h1", ["x": 3, "series": "api"]))
+        #expect(WAct.chartReset("c1", logic) == .event("c1", "h2", .null))
+    }
+
+    @Test func aDrawingZoomsAboutTheFingersAndPans() throws {
+        let n = try #require(WNode.read(["t": "draw", "id": "n1", "vb": [0, 0, 20, 10], "ops": [], "zoom": [1, 8], "on_zoom": "h0"]))
+        #expect(n.zoom == WZooms(["zoom": [1, 8], "on_zoom": "h0"]))
+        let z = WZoom(min: 1, max: 8).about((0.25, 0.5), 2)
+        #expect(abs(z.s - 2) < 1e-9 && abs(z.x + 0.25 / z.s - 0.25) < 1e-9)
+        #expect(z.shown([0, 0, 200, 100]) == [z.x * 200, z.y * 100, 100, 50])
+        // A drag pans inside the whole; a double tap goes back to it.
+        let left = WZoom(min: 1, max: 4).about((0, 0), 2).pan((-0.25, 0))
+        #expect(abs(left.x - 0.125) < 1e-9 && abs(left.pan((-10, 0)).x - 0.5) < 1e-9)
+        #expect(!left.double((0.5, 0.5)).zoomed)
+        #expect(WZoom.heard([1.234, 2, 3, 4.5678])["h"] == .number(4.57))
+    }
+
     @Test func aDrawingsGroupsMoveDrawInAndMorph() throws {
         // A group that spins about its origin, a path drawn in by the group it's in, and
         // a shape that morphs (docs/weft-ir.md, "Drawings").

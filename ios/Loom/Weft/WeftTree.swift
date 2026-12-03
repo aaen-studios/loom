@@ -1635,6 +1635,14 @@ struct WChart: Equatable, Sendable {
     var goal: WTick?
     var tips: [WTip]
     var hole: Double
+    /// Each tip's own x, as the data has it, which a tap or a pinch sends.
+    var keys: [JSON] = []
+    /// What a tap on a bar, a slice or a point does, and the tip picked now.
+    var pick: WChartTo?
+    var picked: Int?
+    /// What a pinch across it does, and whether it's zoomed to a range (a Reset).
+    var brush: WChartTo?
+    var ranged = false
 
     private static func ticks(_ v: JSON) -> ([WTick], Bool) {
         guard case .object = v else { return ([], false) }
@@ -1656,9 +1664,48 @@ struct WChart: Equatable, Sendable {
         if let at = v["goal"]["at"].double { goal = WTick(at: at, label: v["goal"]["label"].text) }
         tips = v["tips"].array.map { WTip(at: $0["at"].double, title: $0["title"].text, values: $0["values"].array.map(\.text)) }
         hole = v["hole"].double ?? 0
+        keys = Array(v["keys"].array.prefix(Weft.mostPoints))
+        pick = WChartTo(v["pick"])
+        picked = v["picked"].double.map { Int($0) }
+        brush = WChartTo(v["brush"])
+        if case .object = v["range"] { ranged = true }
     }
 
     var round: Bool { kind == "pie" || kind == "donut" }
+}
+
+/// Where a chart's tap or pinch goes (docs/weft-ir.md, "Charts"): a filter on the view's
+/// data by `name.field`, its own range by its id, or its logic's handler.
+enum WChartTo: Equatable, Sendable {
+    case filter(String)
+    case own
+    case on(String)
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        if let h = v["on"].string, !h.isEmpty {
+            self = .on(h)
+        } else if let f = v["filter"].string, !f.isEmpty {
+            self = .filter(f)
+        } else {
+            self = .own
+        }
+    }
+}
+
+/// A drawing or a picture the person zooms (docs/weft-ir.md, "Zoom"): its least and most
+/// scale, and the handler that hears the part on show, for its logic.
+struct WZooms: Equatable, Sendable {
+    var min: Double
+    var max: Double
+    var on: String?
+
+    init?(_ v: JSON) {
+        let z = v["zoom"].array.compactMap(\.double)
+        guard z.count >= 2 else { return nil }
+        (min, max) = (z[0], z[1])
+        on = v["on_zoom"].string.flatMap { $0.isEmpty ? nil : $0 }
+    }
 }
 
 struct WLegend: Equatable, Sendable {
@@ -1962,6 +2009,8 @@ struct WNode: Equatable, Sendable, Identifiable {
     var edit: WEdit?
     /// Its menu, by its press or a long press on it.
     var menu: WMenu?
+    /// How far a drawing or a picture zooms, and what hears the part on show.
+    var zoom: WZooms?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -2071,7 +2120,7 @@ struct WNode: Equatable, Sendable, Identifiable {
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
                      burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]),
-                     edit: WEdit(v["edit"]), menu: WMenu(v["menu"]))
+                     edit: WEdit(v["edit"]), menu: WMenu(v["menu"]), zoom: WZooms(v))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.

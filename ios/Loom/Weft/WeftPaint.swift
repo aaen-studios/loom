@@ -715,6 +715,8 @@ struct WChartPlot: View {
     var ch: WChart
     var theme: WTheme
     var hover: Int?
+    /// A pinch across it being made: its band, as fractions across the plot.
+    var band: (Double, Double)? = nil
 
     var body: some View {
         Canvas { g, size in
@@ -722,6 +724,11 @@ struct WChartPlot: View {
             let (x0, y0, w, h) = (plot.minX, plot.minY, plot.width, plot.height)
             // Bars across: the instance placed them, value along x and rows along y.
             let across = ch.kind == "hbar"
+            // The tip picked, its words in ink, and the rest faded beside it.
+            let picked = ch.picked.flatMap { $0 >= 0 && $0 < ch.tips.count ? $0 : nil }
+            let pickedAt = picked.flatMap { ch.tips[$0].at }
+            func fade(_ c: Color, _ lit: Bool) -> Color { picked != nil && !lit ? c.opacity(0.28) : c }
+            func lit(_ at: Double) -> Bool { pickedAt.map { abs($0 - at) < 0.0001 } ?? false }
             func fx(_ f: Double) -> Double { x0 + f * w }
             func fy(_ f: Double) -> Double { y0 + h - f * h }
             func words(_ s: String, _ x: Double, _ y: Double, _ size: Double, _ weight: Double, _ color: Color, _ anchor: Double) {
@@ -738,14 +745,15 @@ struct WChartPlot: View {
                     for t in ch.x { g.fill(Path(CGRect(x: fx(t.at), y: y0, width: 1, height: h)), with: .color(P.line.opacity(0.8))) }
                 }
                 if ch.yLabels {
-                    for t in ch.y { words(t.label, x0 - 8, fy(t.at), 11, 400, P.ink3, 1) }
+                    for t in ch.y { let on = across && lit(t.at); words(t.label, x0 - 8, fy(t.at), 11, on ? 600 : 400, on ? P.ink : P.ink3, 1) }
                 }
                 if ch.xLabels {
                     let n = ch.x.count
                     for (i, t) in ch.x.enumerated() {
                         // The first and last keep inside the plot.
                         let anchor = n > 1 && i == 0 && t.at < 0.02 ? 0 : n > 1 && i == n - 1 && t.at > 0.98 ? 1 : 0.5
-                        words(t.label, fx(t.at), y0 + h + 12, 11, 400, P.ink3, anchor)
+                        let on = !across && lit(t.at)
+                        words(t.label, fx(t.at), y0 + h + 12, 11, on ? 600 : 400, on ? P.ink : P.ink3, anchor)
                     }
                 }
             }
@@ -776,19 +784,19 @@ struct WChartPlot: View {
                         let shape = across
                             ? UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: min((bottom - top) / 4, 3), topTrailingRadius: min((bottom - top) / 4, 3))
                             : UnevenRoundedRectangle(topLeadingRadius: min((r - l) / 4, 3), bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: min((r - l) / 4, 3))
-                        g.fill(shape.path(in: rect), with: .color(color))
+                        g.fill(shape.path(in: rect), with: .color(fade(color, picked != nil && WPlot.tipOfBar(ch, q) == picked)))
                     }
                 case "dot":
                     for q in s.points {
                         let r = q[2] > 0 ? q[2] : 3.5
-                        g.fill(Path(ellipseIn: CGRect(x: fx(q[0]) - r, y: fy(q[1]) - r, width: 2 * r, height: 2 * r)), with: .color(color.opacity(0.85)))
+                        g.fill(Path(ellipseIn: CGRect(x: fx(q[0]) - r, y: fy(q[1]) - r, width: 2 * r, height: 2 * r)), with: .color(fade(color.opacity(0.85), lit(q[0]))))
                     }
                 case "slices":
                     let c = CGPoint(x: x0 + w / 2, y: y0 + h / 2)
                     let r = min(w, h) / 2 - 2
                     for (k, sl) in s.slices.enumerated() {
                         let col = k < s.colors.count ? theme.color(s.colors[k], P.ink) : theme.series(ch, k)
-                        let lift: Double = hover == k ? 3 : 0
+                        let lift: Double = hover == k || picked == k ? 3 : 0
                         var p = Path()
                         p.addArc(center: c, radius: r + lift, startAngle: .degrees(sl[0] * 360 - 90), endAngle: .degrees(sl[1] * 360 - 90), clockwise: false)
                         if ch.hole > 0 {
@@ -797,7 +805,7 @@ struct WChartPlot: View {
                             p.addLine(to: c)
                         }
                         p.closeSubpath()
-                        g.fill(p, with: .color(col))
+                        g.fill(p, with: .color(fade(col, picked == k)))
                         // A thin gap between slices, in the chat's own colour.
                         let a = (sl[0] * 360 - 90) * .pi / 180
                         var gap = Path()
@@ -822,6 +830,33 @@ struct WChartPlot: View {
                         g.fill(RoundedRectangle(cornerRadius: 3).path(in: rect), with: .color(Color(mixed)))
                     }
                 default: break
+                }
+            }
+            // The point picked on a line: a line down at its x, and each line's point there.
+            if let at = pickedAt, !ch.round, !across, ch.series.contains(where: { $0.mark == "line" || $0.mark == "area" }) {
+                g.fill(Path(CGRect(x: fx(at), y: y0, width: 1, height: h)), with: .color(P.ink3.opacity(0.6)))
+                for (i, s) in ch.series.enumerated() where s.mark == "line" || s.mark == "area" {
+                    if let q = s.points.first(where: { abs($0[0] - at) < 0.0001 }) {
+                        let dot = CGRect(x: fx(q[0]) - 4, y: fy(q[1]) - 4, width: 8, height: 8)
+                        g.fill(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(P.bg))
+                        g.fill(Path(ellipseIn: dot), with: .color(theme.series(ch, i)))
+                    }
+                }
+            }
+            // A pinch being made: a band across the plot, and the tips it holds, first and
+            // last, in a box at its top.
+            if let (a, z) = band, !ch.round {
+                let (l, r) = (fx(min(max(min(a, z), 0), 1)), fx(min(max(max(a, z), 0), 1)))
+                g.fill(Path(CGRect(x: l, y: y0, width: max(r - l, 1), height: h)), with: .color(P.ink.opacity(0.07)))
+                for x in [l, r] { g.fill(Path(CGRect(x: x, y: y0, width: 1, height: h)), with: .color(P.ink3)) }
+                if let (k0, k1) = WPlot.bandTips(ch, a, z) {
+                    let label = k0 == k1 ? ch.tips[k0].title : "\(ch.tips[k0].title) – \(ch.tips[k1].title)"
+                    let bw = weftWidth(label, 12, 600) + 20
+                    let mid = min(max((l + r) / 2, bw / 2), size.width - bw / 2)
+                    let box = CGRect(x: mid - bw / 2, y: y0 + 4, width: bw, height: 26)
+                    g.fill(RoundedRectangle(cornerRadius: 8, style: .continuous).path(in: box), with: .color(P.raised))
+                    g.stroke(RoundedRectangle(cornerRadius: 8, style: .continuous).path(in: box), with: .color(P.line), lineWidth: 1)
+                    words(label, mid, y0 + 17, 12, 600, P.ink, 0.5)
                 }
             }
             if let goal = ch.goal {
