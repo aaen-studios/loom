@@ -215,7 +215,10 @@ impl Loom {
                 self.proposal_open = None;
             }
             Some(Screen::Programs) => self.program_open = None,
-            Some(Screen::Routines) => self.routine_open = None,
+            Some(Screen::Routines) => {
+                self.routine_open = None;
+                self.model.lives.picked = None;
+            }
             Some(Screen::Installed) => {
                 self.model.spools.picked = None;
                 self.mcp_open = None;

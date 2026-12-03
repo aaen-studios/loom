@@ -38,7 +38,28 @@ import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } f
 // Weft's web renderer, as the instance draws views with it: it sets window.weft.
 import '../../../design/weft.js';
 
-declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string }) => void };
+declare const weft: {
+	render: (view: unknown, root: HTMLElement, opts: { accent?: string; live?: { act: (command: string) => void } }) => void;
+};
+
+/** A live view's badge (protocol.md, "Live views"), as the instance sends it in the view. */
+type Live = { id: string; state: 'live' | 'paused' | 'ended'; ends: string; updated: number; count: number; ended?: number; why?: string; updating?: boolean };
+/** What a live view's menu has before the view's own items (view_menu.rs, Live::menu), with
+ * Lucide's icons as the app draws them. */
+const LIVE_MENU: Record<Live['state'], [string, string, string][]> = {
+	live: [
+		['live.run', 'Update now', '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>'],
+		['live.renew', 'Renew', '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'],
+		['live.pause', 'Pause', '<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>'],
+		['live.stop', 'Stop', '<rect width="18" height="18" x="3" y="3" rx="2"/>'],
+	],
+	paused: [
+		['live.resume', 'Resume', '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>'],
+		['live.renew', 'Renew', '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'],
+		['live.stop', 'Stop', '<rect width="18" height="18" x="3" y="3" rx="2"/>'],
+	],
+	ended: [['live.renew', 'Renew', '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>']],
+};
 
 type Chat = 'juniper' | 'flat' | 'moss';
 /** How full each chat's session is, in thousands of tokens of 200k, what its card's title
@@ -574,8 +595,8 @@ export function play(app: HTMLElement) {
 	// Make a card… and, after a line, Delete, which goes at once and leaves a quiet mark where it
 	// was (PLAN.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view
 	// in it opens the same menu with the view's own items first, Copy as picture and Save as
-	// picture…, then a line (view_menu.rs). Branch from here, Make a card… and the view's items
-	// only close it here.
+	// picture…, then a line (view_menu.rs), and a live view's controls before those, then a line.
+	// Branch from here, Make a card… and the view's picture items only close it here.
 	let menu: HTMLElement | null = null;
 	const unmenu = () => {
 		menu?.remove();
@@ -589,10 +610,25 @@ export function play(app: HTMLElement) {
 		// Deleting a message takes its pin.
 		if (pinned.delete(row)) drawPins();
 	};
-	const msgMenu = (row: HTMLElement, e: MouseEvent, onView: boolean) => {
+	const msgMenu = (row: HTMLElement, e: MouseEvent, view: HTMLElement | null) => {
 		unmenu();
 		menu = tpl('demo-more');
-		if (onView) menu.prepend(...tpl('demo-view-items').children);
+		if (view) menu.prepend(...tpl('demo-view-items').children);
+		const live = view && lives.get(view);
+		if (live) {
+			const items = LIVE_MENU[live.state].map(([act, title, icon]) => {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.setAttribute('role', 'menuitem');
+				b.dataset.act = act;
+				b.innerHTML = `<svg class="i" viewBox="0 0 24 24">${icon}</svg>${title}`;
+				return b;
+			});
+			const line = document.createElement('div');
+			line.className = 'menu-line';
+			line.setAttribute('role', 'separator');
+			menu.prepend(...items, line);
+		}
 		const at = app.getBoundingClientRect();
 		menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
 		menu.style.top = `${e.clientY - at.top + 6}px`;
@@ -608,6 +644,7 @@ export function play(app: HTMLElement) {
 				else if (item.dataset.act === 'copy') navigator.clipboard?.writeText(wordsOf(row)).catch(() => {});
 				else if (item.dataset.act === 'pin') pin(row, !pinned.has(row));
 				else if (item.dataset.act === 'delete') remove(row);
+				else if (view && item.dataset.act?.startsWith('live.')) liveAct(view, item.dataset.act);
 				unmenu();
 			});
 		}
@@ -616,12 +653,12 @@ export function play(app: HTMLElement) {
 		const low = at.height - menu.offsetHeight - 8;
 		if (e.clientY - at.top + 6 > low) menu.style.top = `${Math.max(8, low)}px`;
 	};
-	const moreOf = (b: HTMLElement) => b.addEventListener('click', (e) => msgMenu(b.closest<HTMLElement>('.row')!, e, false));
+	const moreOf = (b: HTMLElement) => b.addEventListener('click', (e) => msgMenu(b.closest<HTMLElement>('.row')!, e, null));
 	app.querySelectorAll<HTMLElement>('.msgs .more-btn').forEach(moreOf);
 	app.querySelectorAll<HTMLElement>('.msgs .placed-view').forEach((v) =>
 		v.addEventListener('contextmenu', (e) => {
 			e.preventDefault();
-			msgMenu(v.closest<HTMLElement>('.row')!, e, true);
+			msgMenu(v.closest<HTMLElement>('.row')!, e, v);
 		}),
 	);
 	document.addEventListener('pointerdown', (e) => {
@@ -1719,11 +1756,42 @@ export function play(app: HTMLElement) {
 	// renderer follows `data-loom-theme`, so it's the site's theme, or none to follow the
 	// system's, and each is drawn again when that changes.
 	const views = [...app.querySelectorAll<HTMLElement>('[data-weft]')];
+	// A view marked `data-live-view` is a live view (PLAN.md, "Live views"): Juniper's 5k view keeps
+	// itself up to date from the runs until 22:00, with its line under it as the apps draw it
+	// (weft.js, `opts.live`). Its controls, and the same in its menu, do what they do in the app:
+	// Update now updates it a moment later, Renew updates it and starts it over, Pause and Resume,
+	// and Stop ends it, keeping what it showed. "Updated 2 min ago" keeps up with the clock.
+	const lives = new Map<HTMLElement, Live>();
+	for (const el of views) {
+		if (el.dataset.liveView !== undefined) lives.set(el, { id: 'r_5k', state: 'live', ends: 'until 22:00', updated: Date.now() - 2 * 60_000, count: 31 });
+	}
+	const drawView = (el: HTMLElement) => {
+		const live = lives.get(el);
+		const view = JSON.parse(el.dataset.weft!);
+		weft.render(live ? { ...view, live } : view, el, { accent: el.dataset.accent, live: live && { act: (command) => liveAct(el, command) } });
+	};
+	const liveAct = (el: HTMLElement, command: string) => {
+		const l = lives.get(el);
+		if (!l) return;
+		const updated = () => Object.assign(l, { updating: false, updated: Date.now(), count: l.count + 1 });
+		if (command === 'live.run') {
+			l.updating = true;
+			setTimeout(() => {
+				updated();
+				drawView(el);
+			}, 1400);
+		} else if (command === 'live.renew') Object.assign(updated(), { state: 'live', why: undefined, ended: undefined });
+		else if (command === 'live.pause') Object.assign(l, { state: 'paused', why: 'Paused.' });
+		else if (command === 'live.resume') l.state = 'live';
+		else if (command === 'live.stop') Object.assign(l, { state: 'ended', why: 'Your person stopped it.', ended: Date.now(), updating: false });
+		drawView(el);
+	};
+	setInterval(() => lives.forEach((l, el) => l.state === 'live' && !l.updating && drawView(el)), 30_000);
 	const drawViews = () => {
 		const set = document.documentElement.dataset.theme;
 		if (set) document.documentElement.dataset.loomTheme = set;
 		else delete document.documentElement.dataset.loomTheme;
-		for (const el of views) weft.render(JSON.parse(el.dataset.weft!), el, { accent: el.dataset.accent });
+		for (const el of views) drawView(el);
 	};
 	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawViews);
 	new MutationObserver(drawViews).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

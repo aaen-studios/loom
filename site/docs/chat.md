@@ -105,6 +105,16 @@ An agent can show a view in its reply, such as a dashboard, a form or a small ap
 
 A view can play sound, such as a drum machine, once you press in it, and only while it's on screen. While one plays, a speaker with moving bars shows in the chat's header: click it to mute every view playing in the chat, and again to hear them, or choose **Mute** in a view's menu for that one. **Views can play sound** in [Settings](settings.md#app--notifications) turns them all off.
 
+## Live views
+
+Ask an agent to keep a view up to date ("keep an eye on the build until 22:00") and it shows a live view: a script, or the agent itself, updates it every few minutes for as long as you asked, two hours unless you say, without the agent staying awake. A line under it says so: a short thread in the agent's colour, then **Live**, when it last updated and until when, with **Renew**, **Pause** and **Stop** on the right. Right-click the view for the same, with **Update now**; on the iPhone, tap ⋯ at the line's end or long-press the view.
+
+- While it updates, its thread waves and the line says "updating…".
+- An update that fails keeps what the view showed last, and the line says when it couldn't update and how old what it shows is. Point at it to see why. Three failures in a row pause it, and its agent is told, to fix it.
+- **Renew** gives it as long again, from now. **Stop** ends it, and the view stays as it last was; you can still renew it for a week.
+
+The agent picks where it shows: in its reply, after the newest message in the chat, moving down as you talk, or in a strip at the top of the chat with its summary, which opens to the view. One that follows the chat or sits at the top leaves a line in its reply that takes you to it. All your live views are listed in Settings › Routines.
+
 ## Apps
 
 When an agent makes you something you want to keep, such as a drum machine or a packing list, ask it to save it ("save it"). It becomes one of your apps, with its name and an icon, and the reply gets a small chip with them. The app keeps where you left it: the pattern you tapped in, the ticks on your list.

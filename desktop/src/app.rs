@@ -67,6 +67,8 @@ mod form_drafts;
 mod list_page;
 #[path = "live_ui.rs"]
 mod live_ui;
+#[path = "live_views_ui.rs"]
+mod live_views_ui;
 #[path = "member_backup_view.rs"]
 mod member_backup_view;
 #[path = "mic_ui.rs"]
@@ -711,6 +713,10 @@ pub struct Loom {
     /// How each row sits among those around it: its bubble joined to the next, a time
     /// line above it, its agent's name (`model::flow`).
     flow: Rc<Vec<model::Flow>>,
+    /// The live view pinned at the chat's top, under its header (`model::live_views`).
+    live_header: Option<model::live_views::Header>,
+    /// Whether the chat is to be drawn again soon, for its live views' times (`live_tick`).
+    live_ticking: bool,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
     /// A chat was just opened: the composer takes the keys on the next draw, whatever had
@@ -2079,6 +2085,8 @@ ACTA_KEY=secret:ACTA_KEY",
             update_left: None,
             rows: Rc::new(Vec::new()),
             flow: Rc::new(Vec::new()),
+            live_header: None,
+            live_ticking: false,
             scroller,
             composer,
             focus_composer: true,
@@ -3540,6 +3548,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 crate::weft::audio::mute(&[key], item == crate::view_menu::Item::Mute);
                 cx.notify();
             }
+            // Done where the menu is built, with the live view's id.
+            crate::view_menu::Item::Live(_) => {}
         }
     }
 
@@ -3860,6 +3870,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Rebuilds the chat's rows, and tells the list what changed.
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
         crate::perf::step("rows", || self.rebuild_rows(cx));
+        self.live_tick(cx);
         if self.rows.len() > 1 {
             crate::perf::once("chat shown");
         }
@@ -3887,12 +3898,18 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let mut rows: Vec<Row> = self
-            .model
-            .shown_with(self.prefs.show_context)
-            .into_iter()
-            .map(Row::Message)
-            .collect();
+        let mut shown = self.model.shown_with(self.prefs.show_context);
+        // A live view that follows the chat is drawn after its newest message, and the
+        // one pinned at its top in the strip under its header (`model::live_views`).
+        let (follow, header) = model::live_views::placed(&mut shown);
+        if header.as_ref().map(|h| (&h.message, &h.view.id))
+            != self.live_header.as_ref().map(|h| (&h.message, &h.view.id))
+        {
+            self.model.lives.header_open = false;
+        }
+        self.live_header = header;
+        let mut rows: Vec<Row> = shown.into_iter().map(Row::Message).collect();
+        rows.extend(follow.into_iter().map(Row::Message));
         rows.extend(self.model.shown_approvals().into_iter().map(Row::Approval));
         // What another chat's frames change leaves this one's rows as they were: the
         // list keeps them, so its cached drawing stays good. Compared from the end,
@@ -11879,17 +11896,23 @@ ACTA_KEY=secret:ACTA_KEY",
                 });
                 if let Some(v) = v {
                     let muted = crate::weft::audio::muted(&crate::weft::audio::key(&m.id, &v.id));
-                    for item in crate::view_menu::items(&v, muted) {
+                    for item in crate::view_menu::items(&v, muted, model::now_ms()) {
                         let Some(item) = item else {
                             panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
                             continue;
                         };
                         let (message, view, title) = (m.id.clone(), v.id.clone(), v.title.clone());
+                        let live = v.live.as_ref().map(|l| l.id.clone()).unwrap_or_default();
                         panel = panel.child(
                             self.menu_item(item.key(), item.icon(), item.title(), false)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     close(this, cx);
-                                    this.view_item(item, &message, &view, &title, cx);
+                                    match item {
+                                        crate::view_menu::Item::Live(act) => {
+                                            this.live_act(&live, act, cx)
+                                        }
+                                        _ => this.view_item(item, &message, &view, &title, cx),
+                                    }
                                 })),
                         );
                     }
@@ -13068,7 +13091,11 @@ ACTA_KEY=secret:ACTA_KEY",
         };
         // The newest message, whose choices still answer.
         let newest = rows.iter().rev().find_map(|r| match r {
-            Row::Message(m) if !m.queued && m.role != "loom" => Some(m.id.clone()),
+            Row::Message(m)
+                if !m.queued && m.role != "loom" && !model::live_views::is_follow(&m.id) =>
+            {
+                Some(m.id.clone())
+            }
             _ => None,
         });
         let tools = self.model.tools.clone();
@@ -13521,6 +13548,11 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             _ => None,
         };
+        // The live view pinned at the chat's top, in its strip (`live_views_ui`).
+        let live_head = self
+            .live_header
+            .clone()
+            .and_then(|h| self.live_header_strip(&h, tint, window, cx));
         let column = div()
             .flex_1()
             .min_w_0()
@@ -13534,6 +13566,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(p.hover))
             })
             .when_some(strip, |d, s| d.child(s))
+            .when_some(live_head, |d, s| d.child(s))
             .child(
                 div()
                     .flex_1()
@@ -22395,7 +22428,11 @@ ACTA_KEY=secret:ACTA_KEY",
     /// still answer.
     fn newest_message(&self) -> Option<&Message> {
         self.rows.iter().rev().find_map(|r| match r {
-            Row::Message(m) if !m.queued && m.role != "loom" => Some(m),
+            Row::Message(m)
+                if !m.queued && m.role != "loom" && !model::live_views::is_follow(&m.id) =>
+            {
+                Some(m)
+            }
             _ => None,
         })
     }
@@ -29945,6 +29982,11 @@ impl ReplyDraw<'_> {
             },
             // Across the reply's column: the chat's less its sides (LOO-600).
             "view" => self.view_of(i, (show.room - 2 * space::L as i32) as f32),
+            // A live view that follows the chat or sits at its top: a line to it.
+            model::live_views::FOLDED => match &b.view {
+                Some(v) => live_views_ui::live_fold(p, v, &key, self.this.clone()),
+                None => div().into_any_element(),
+            },
             "app" => match &b.app {
                 Some(a) => apps_ui::app_chip(p, a, tint, &key, self.this.clone()),
                 None => div().into_any_element(),
@@ -29962,7 +30004,10 @@ impl ReplyDraw<'_> {
             return div().into_any_element();
         };
         let this = self.this.clone();
-        let (message, view) = (self.m.id.clone(), v.id.clone());
+        // A view that follows the chat is in a row of its own, but its presses go to
+        // the message it's in (`model::live_views`).
+        let real = model::live_views::real_message(&self.m.id);
+        let (message, view) = (real.to_string(), v.id.clone());
         let on_act: crate::weft::draw::OnAct = Rc::new(move |act, cx| {
             let _ = this.update(cx, |loom, cx| loom.weft_act(&message, &view, act, cx));
         });
@@ -29980,8 +30025,26 @@ impl ReplyDraw<'_> {
         .when(!self.m.live && !self.m.queued && !self.m.deleted, |w| {
             w.on_right(self.view_right(&v.id))
         })
-        .in_message(&self.m.id)
+        .in_message(real)
         .into_any_element();
+        // A live view's line under it: how it stands, and Renew, Pause and Stop.
+        let drawn = match &v.live {
+            Some(live) if self.show.pin.is_none() => div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .child(drawn)
+                .child(live_views_ui::live_line(
+                    self.p,
+                    self.tint,
+                    live,
+                    &self.key(i),
+                    self.this.clone(),
+                ))
+                .into_any_element(),
+            _ => drawn,
+        };
         // What its data from outside waits on hangs from its bottom edge, one at a time.
         let Some(ask) = v.asks.first() else {
             return drawn;
@@ -29990,14 +30053,15 @@ impl ReplyDraw<'_> {
             .flex()
             .flex_col()
             .child(drawn)
-            .child(ask_tab(self.p, &self.m.id, &v.id, ask, self.this.clone()))
+            .child(ask_tab(self.p, real, &v.id, ask, self.this.clone()))
             .into_any_element()
     }
 
     /// A right click on view `view` of a kept message: the view's menu, then the
     /// message's, as a right click on the message opens it.
     fn view_right(&self, view: &str) -> crate::weft::draw::OnRight {
-        let (this, message, view) = (self.this.clone(), self.m.id.clone(), view.to_string());
+        let real = model::live_views::real_message(&self.m.id).to_string();
+        let (this, message, view) = (self.this.clone(), real, view.to_string());
         Rc::new(move |e, window, cx| {
             let words = TextSelection::selected_text(window, cx);
             let words = Some(words.trim().to_string()).filter(|w| !w.is_empty());
@@ -33734,8 +33798,8 @@ impl ChatList {
     /// with `up` whether it's scrolled up now.
     fn came_since(&mut self, rows: &[Row], up: bool) -> usize {
         let newest = rows.iter().rev().find_map(|r| match r {
-            Row::Message(m) => Some(m.id.as_str()),
-            Row::Approval(_) => None,
+            Row::Message(m) if !model::live_views::is_follow(&m.id) => Some(m.id.as_str()),
+            _ => None,
         });
         let at = self.seen.as_deref().and_then(|s| {
             rows.iter()
@@ -33748,7 +33812,9 @@ impl ChatList {
         }
         rows[at.unwrap_or(0) + 1..]
             .iter()
-            .filter(|r| matches!(r, Row::Message(m) if m.role != "person"))
+            .filter(|r| {
+                matches!(r, Row::Message(m) if m.role != "person" && !model::live_views::is_follow(&m.id))
+            })
             .count()
     }
 }
@@ -34181,18 +34247,24 @@ fn chat_list(
         // A view with logic or data from outside in it is on screen this frame, drawn or
         // from its cache.
         if let Some(m) = m {
-            for v in m.blocks.iter().filter_map(|b| b.view.as_ref()) {
+            // A view that follows the chat is in a row of its own, under its message's
+            // id, and the line it leaves in its message isn't the view.
+            let real = model::live_views::real_message(&m.id);
+            for b in m.blocks.iter().filter(|b| b.kind == "view") {
+                let Some(v) = b.view.as_ref() else {
+                    continue;
+                };
                 if v.logic || v.outside {
-                    watch.borrow_mut().saw(&m.id, &v.id);
+                    watch.borrow_mut().saw(real, &v.id);
                 }
                 // And its sounds may sound while it is.
-                crate::weft::audio::seen(&crate::weft::audio::key(&m.id, &v.id));
+                crate::weft::audio::seen(&crate::weft::audio::key(real, &v.id));
             }
         }
         // Its time, just outside its left edge while the pointer is over it, or where
         // there's room for it in a narrow chat.
         let when = m
-            .filter(|m| !m.live && !m.queued)
+            .filter(|m| !m.live && !m.queued && !model::live_views::is_follow(&m.id))
             .map(|m| when_sent(m.at, now))
             .filter(|w| !w.is_empty());
         let when_at = match (&when, m) {
@@ -34295,7 +34367,8 @@ fn chat_list(
         };
         // A reply still being written, and one with a card waiting for the person, whose
         // thread moves, are drawn at every frame rather than from a cache. So is one with
-        // a page in it, whose web view goes where its place is drawn (crate::inline_page).
+        // a page in it, whose web view goes where its place is drawn (crate::inline_page),
+        // and one with a live view that's on, whose line says how long ago it updated.
         let Some(m) = m.filter(|m| {
             !m.live
                 && !m.card_waits(inputs.show.newest)
@@ -34303,6 +34376,13 @@ fn chat_list(
                     .blocks
                     .iter()
                     .any(|b| b.file.as_ref().is_some_and(|f| f.page()))
+                && !m.blocks.iter().any(|b| {
+                    b.kind == "view"
+                        && b.view
+                            .as_ref()
+                            .and_then(|v| v.live.as_ref())
+                            .is_some_and(|l| l.on())
+                })
         }) else {
             return motion::scoped(list, || chat_row(&inputs, this.clone())).into_any_element();
         };
@@ -34589,7 +34669,12 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
     // A message's pin, just outside its corner: there while it's pinned, and
     // on hover to pin it.
     let pin = match row {
-        Row::Message(m) if !m.live && !m.queued && !m.deleted => Some((m.id.clone(), m.pinned)),
+        // A view following the chat is drawn here, but it's its message's: that has these.
+        Row::Message(m)
+            if !m.live && !m.queued && !m.deleted && !model::live_views::is_follow(&m.id) =>
+        {
+            Some((m.id.clone(), m.pinned))
+        }
         _ => None,
     };
     // Under it, a link to each branch that goes on from it; and beside it, on

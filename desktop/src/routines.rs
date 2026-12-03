@@ -332,6 +332,7 @@ impl Loom {
         let own = model::drafts::Form::Routine(Box::new(own));
         self.fill_form(DraftPage::Routines, None, own, window, cx);
         self.routine_open = Some(None);
+        self.model.lives.picked = None;
         self.routine_schedule_changed(cx);
     }
 
@@ -351,6 +352,7 @@ impl Loom {
         let f = self.model.load_routine_state(&r.id);
         self.send(f);
         self.routine_open = Some(Some(r.id.clone()));
+        self.model.lives.picked = None;
         self.routine_schedule_changed(cx);
     }
 
@@ -359,7 +361,16 @@ impl Loom {
     /// show one at a time, the calendar is over the list.
     pub(super) fn routines_page(&mut self, cx: &mut Context<Self>) -> Div {
         let routines = self.model.routines.clone();
-        if routines.is_empty() && self.routine_open.is_none() {
+        // The person's live views, beside their routines (`live_views_ui`).
+        self.want_lives();
+        let lives = self.model.lives.list.clone().unwrap_or_default();
+        let live_open = self
+            .model
+            .lives
+            .picked
+            .clone()
+            .and_then(|id| self.model.lives.get(&id).cloned());
+        if routines.is_empty() && lives.is_empty() && self.routine_open.is_none() {
             let groups = vec![self.empty(
                 Ico::Clock,
                 "No routines yet",
@@ -378,7 +389,14 @@ impl Loom {
         let split = self.list_split();
         let keys: Vec<&str> = routines.iter().map(|r| r.id.as_str()).collect();
         let open = self.routine_open.clone();
-        let shows = popup::shows(split, open.as_ref().map(|o| o.as_deref()), &keys, true);
+        let mut shows = popup::shows(split, open.as_ref().map(|o| o.as_deref()), &keys, true);
+        // A live view picked shows beside the list, in the calendar's place.
+        if live_open.is_some() && open.is_none() {
+            shows = popup::Shows {
+                list: split,
+                pane: Pane::Overview,
+            };
+        }
         let query = self.list_query(cx);
         let found = (0..routines.len())
             .filter(|&i| {
@@ -389,7 +407,10 @@ impl Loom {
             })
             .collect();
         let (pane_key, pane) = match shows.pane {
-            Pane::Overview => ("week".to_string(), vec![self.routine_week(cx)]),
+            Pane::Overview => match &live_open {
+                Some(l) => (format!("live-{}", l.live.id), self.live_page(l, cx)),
+                None => ("week".to_string(), vec![self.routine_week(cx)]),
+            },
             Pane::Item(i) => (routines[i].id.clone(), self.routine_form(cx)),
             Pane::New => ("new".to_string(), self.routine_form(cx)),
             Pane::Nothing => (String::new(), Vec::new()),
@@ -397,30 +418,42 @@ impl Loom {
         // Side by side, the calendar is the list's first row; one at a time, it's over
         // the list.
         let head = if split {
-            let lit = shows.pane == Pane::Overview;
-            Some(
-                self.list_row(
-                    "routines-week",
-                    self.tile(Ico::CalendarDays),
-                    "Calendar",
-                    String::new(),
-                    None,
-                    lit,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.leave_form(cx);
-                    this.routine_open = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
+            let lit = shows.pane == Pane::Overview && live_open.is_none();
+            self.list_row(
+                "routines-week",
+                self.tile(Ico::CalendarDays),
+                "Calendar",
+                String::new(),
+                None,
+                lit,
             )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_form(cx);
+                this.routine_open = None;
+                this.model.lives.picked = None;
+                cx.notify();
+            }))
+            .into_any_element()
         } else {
-            Some(
+            div()
+                .p(px(space::S))
+                .child(self.routine_week(cx))
+                .into_any_element()
+        };
+        // Then the live views, as a group of their own over the routines.
+        let head = match self.live_view_rows(cx) {
+            Some(live) => Some(
                 div()
-                    .p(px(space::S))
-                    .child(self.routine_week(cx))
+                    .flex()
+                    .flex_col()
+                    .child(head)
+                    .child(live)
+                    .when(!routines.is_empty(), |d| {
+                        d.child(live_views_ui::routines_label(self.p))
+                    })
                     .into_any_element(),
-            )
+            ),
+            None => Some(head),
         };
         let action = Some(self.new_routine_button(cx));
         self.list_detail(

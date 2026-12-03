@@ -413,10 +413,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						<div class="who">Juniper</div>
 						<!-- Juniper placed its view inside its words, between two paragraphs (PLAN.md,
 						     "Where things go in a reply"; app.rs, held), built from src/weft/5k.weft
-						     (scripts/site_views.calx) and drawn by Weft's web renderer (demo.ts). -->
+						     (scripts/site_views.calx) and drawn by Weft's web renderer (demo.ts). It's
+						     live, with its line under it (PLAN.md, "Live views"; demo.ts). -->
 						<div class="said wide">
 							<p>You're down from 29:40 in April to 26:05 last week.</p>
-							<div class="placed-view" data-weft={JSON.stringify(fiveK)} data-accent="sky"></div>
+							<div class="placed-view" data-weft={JSON.stringify(fiveK)} data-accent="sky" data-live-view></div>
 							<p>Most of it came after you added the Tuesday intervals.</p>
 						</div>
 					</div>

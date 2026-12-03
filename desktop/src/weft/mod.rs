@@ -65,6 +65,8 @@ pub struct View {
     pub sounds: Arc<HashMap<String, sound::Sound>>,
     pub seqs: Arc<Vec<(String, sound::Seq)>>,
     pub sound_sum: u64,
+    /// Its live badge, when it keeps itself up to date (protocol.md, "Live views").
+    pub live: Option<Arc<crate::model::live_views::Live>>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
     pub(crate) sum: u64,
 }
@@ -238,6 +240,10 @@ impl View {
                 Some("light") => Some(false),
                 _ => None,
             },
+            live: v
+                .get("live")
+                .and_then(crate::model::live_views::Live::of)
+                .map(Arc::new),
             sum: h.finish(),
         })
     }
@@ -321,6 +327,7 @@ impl View {
             },
             app: self.app.clone(),
             dark: self.dark,
+            live: self.live.clone(),
             sum: h.finish(),
         })
     }
@@ -350,8 +357,46 @@ impl View {
             stopped: self.stopped.clone(),
             app: self.app.clone(),
             dark: self.dark,
+            live: self.live.clone(),
             sum: h.finish(),
         })
+    }
+
+    /// This view with live badge `live` in place of its own (`live.changed`).
+    pub fn with_live(&self, live: Option<Arc<crate::model::live_views::Live>>) -> View {
+        let mut h = DefaultHasher::new();
+        self.sum.hash(&mut h);
+        format!("{live:?}").hash(&mut h);
+        View {
+            raw: self.raw.clone(),
+            sounds: self.sounds.clone(),
+            seqs: self.seqs.clone(),
+            sound_sum: self.sound_sum,
+            id: self.id.clone(),
+            title: self.title.clone(),
+            width: self.width,
+            tree: self.tree.clone(),
+            keyframes: self.keyframes.clone(),
+            rev: self.rev,
+            logic: self.logic,
+            outside: self.outside,
+            asks: self.asks.clone(),
+            stopped: self.stopped.clone(),
+            app: self.app.clone(),
+            dark: self.dark,
+            live,
+            sum: h.finish(),
+        }
+    }
+
+    /// This view with its line saying an update is running now, or not.
+    pub fn with_updating(&self, on: bool) -> View {
+        let live = self.live.as_ref().map(|l| {
+            let mut l = (**l).clone();
+            l.updating = on;
+            Arc::new(l)
+        });
+        self.with_live(live)
     }
 }
 

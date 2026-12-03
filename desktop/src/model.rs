@@ -18,6 +18,7 @@ pub mod drafts;
 pub mod gates;
 pub mod header;
 pub mod live;
+pub mod live_views;
 pub mod logins;
 pub mod member_backup;
 pub mod model_fallback;
@@ -6161,6 +6162,7 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                 "file" => m.blocks[i].file.is_some(),
                 "card" => m.blocks[i].card.is_some(),
                 "view" => m.blocks[i].view.is_some(),
+                live_views::FOLDED => m.blocks[i].view.is_some(),
                 "app" => m.blocks[i].app.is_some(),
                 "notice" => true,
                 _ => false,
@@ -7421,6 +7423,8 @@ pub struct Model {
     picks: weft_picks::Picks,
     /// The person's saved apps, and the one open on its own (`weft_apps`).
     pub apps: weft_apps::Apps,
+    /// The person's live views, and which are updating (`live_views`).
+    pub lives: live_views::Lives,
     last_delta: HashMap<String, Instant>,
     failed: HashMap<String, Instant>,
     finished: HashMap<String, Instant>,
@@ -9018,6 +9022,7 @@ impl Model {
                 // What waits for the person, for the badges in the settings' nav.
                 self.proposals_stale = true;
                 self.routines_stale = true;
+                self.lives_synced();
                 self.defaults_stale = true;
                 self.rules_stale = true;
                 self.rewatch = true;
@@ -9174,6 +9179,8 @@ impl Model {
             }
             "event" => self.event(f),
             "result" => self.result(f),
+            // An update of a live view started: its line says so (`live_views`).
+            "live" => return self.live_frame(f),
             "browser.state" => self.browser_state(f),
             "computer.state" => self.computer_state(f),
             "computer.setup" => self.computers_set_up(f),
@@ -9336,6 +9343,7 @@ impl Model {
             "shop" => self.shop_changed(f),
             "app" if kind == "app.changed" => self.app_changed(f),
             "app" if kind == "app.removed" => self.app_removed(f),
+            "live" if kind == "live.changed" => self.live_changed(f),
             "account" => {
                 if let Some(has) = f.get("has_password").and_then(Value::as_bool) {
                     self.has_password = Some(has);
@@ -9374,6 +9382,7 @@ impl Model {
                 let message = f.get("message").cloned().unwrap_or(Value::Null);
                 let id = s(&message, "id");
                 self.live.remove(&id);
+                self.lives_message_came(&id);
                 let conversation = s(f, "conversation");
                 if Some(conversation.clone()) == self.conversation() {
                     // What comes while it's open is read.
@@ -9863,6 +9872,9 @@ impl Model {
             return;
         }
         if self.take_app_answer(&id, f) {
+            return;
+        }
+        if self.take_live_answer(&id, f) {
             return;
         }
         if self.take_watch_answer(&id, f) {
@@ -11468,6 +11480,8 @@ impl Model {
                 reply: None,
             });
         }
+        // A live view being updated says so (`live_views`).
+        self.place_updating(&mut out);
         // An ask card, in a finished reply or one still being written.
         self.vault_cards(&mut out);
         // A sign-in card says Signed in once the person has, and only waits quietly once
