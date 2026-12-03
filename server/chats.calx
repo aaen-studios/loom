@@ -860,10 +860,114 @@ pub fn files_note(files: List<Json>) -> String {
     return "[loom: Attached to the message on Discord, which you can fetch:\n{lines.join("\n")}]"
 }
 
+// --- Starting a job ---
+
+/// What a "start a job on this" says the job is beyond that, "" for nothing
+/// more, or none when the ask isn't one. "start a task" and "start a job" with
+/// "on this", "on it" or "for this" are one too.
+pub fn job_of(text: String) -> String? {
+    let t = text.trim().copy()
+    let low = t.to_lower_root()
+    var rest_at: usize = 0
+    var found = false
+    for head in ["start a job", "start a task", "start job", "start task"] {
+        if not found and low.starts_with(head) {
+            rest_at = head.len()
+            found = true
+        }
+    }
+    if not found { return none }
+    var rest = t[rest_at..].trim_start().copy()
+    let after = rest.to_lower_root()
+    for tail in ["on this", "on it", "for this"] {
+        if after.starts_with(tail) {
+            rest = rest[tail.len()..].copy()
+            break
+        }
+    }
+    // What follows the words must start apart from them: "start a jobs list" isn't one.
+    if rest.len() > 0 and not (rest.starts_with(" ") or rest.starts_with(":") or rest.starts_with(",") or rest.starts_with("\n") or rest.starts_with(".") or rest.starts_with("-")) { return none }
+    var said = rest.trim().copy()
+    while said.starts_with(":") or said.starts_with(",") or said.starts_with(".") or said.starts_with("-") { said = said[1..].trim_start().copy() }
+    return some(said)
+}
+
+/// What was said in a thread or channel, as Discord's `GET /channels/C/messages`
+/// gives it (newest first), as lines, oldest first: without the message
+/// `skip` (the ask), and with `only` given, only those people's and loom's
+/// agents'. A thread's first message is the one it was started from.
+pub fn thread_lines(messages: Json, skip: String, only: List<String>) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(ms) = messages {
+        var k = ms.len()
+        while k > 0 {
+            k -= 1
+            var m = ms[k].copy()
+            if int_at(m.copy(), "type") == some(21) {
+                let started = at(m.copy(), "referenced_message")
+                if started == Json.Null { continue }
+                m = started
+            }
+            if str_at(m.copy(), "id") == some(skip.copy()) { continue }
+            let author = str_at(at(m.copy(), "author"), "id") ?? String()
+            let agents = str_at(m.copy(), "webhook_id") != none
+            if only.len() > 0 and not agents and not only.contains(author) { continue }
+            let name = str_at(at(m.copy(), "author"), "global_name") ?? str_at(at(m.copy(), "author"), "username") ?? String("someone")
+            let content = (str_at(m.copy(), "content") ?? String()).trim().copy()
+            var line = if content.len() > 0 { "{name}: {cut(content, 1500)}" } else { String() }
+            for f in files_of(m) {
+                if line.len() == 0 { line = "{name}:" }
+                line = "{line} [{str_at(f.copy(), "name") ?? String()}: {str_at(f, "url") ?? String()}]"
+            }
+            if line.len() > 0 { out.push(line) }
+        }
+    }
+    return out
+}
+
+/// The working message a job starts with on Discord, until its first step.
+pub fn job_started(title: String) -> String {
+    return "-# Started a job: {cut(title.replace("\n", " "), 200)}"
+}
+
+/// A job's title: the first line of what the person said it is, or else of
+/// the first thing said in the thread, or where it came from.
+pub fn job_title(rest: String, lines: List<String>, where: String) -> String {
+    let first = rest.split("\n")[0].trim().copy()
+    if first.len() > 0 { return cut(first, 80) }
+    if lines.len() > 0 {
+        let (_, said) = said_of(lines[0].copy())
+        let l = said.split("\n")[0].trim().copy()
+        if l.len() > 0 { return cut(l, 80) }
+    }
+    return "A job from {where}"
+}
+
 /// Who said what in a remembered line, for the router: (who, words).
 pub fn said_of(line: String) -> (String, String) {
     if let k = line.find(": ") { return (line[..k].copy(), line[k + 2..].copy()) }
     return (String("someone"), line.copy())
+}
+
+@test
+fn a_job_reads_its_thread() {
+    assert(job_of(String("start a job on this")) == some(String()))
+    assert(job_of(String("Start a task on it: fix the crash")) == some(String("fix the crash")))
+    assert(job_of(String("start a job, and look at the logs")) == some(String("and look at the logs")))
+    assert(job_of(String("start a jobs list")) == none and job_of(String("can you start a job")) == none)
+    let messages = Json.Array([
+        Obj.new().s("id", String("m9")).s("content", String("<@1144> start a job on this")).j("author", Obj.new().s("id", String("9001")).s("username", String("elliot")).done()).done(),
+        Obj.new().s("id", String("m8")).s("content", String("Looking at it.")).s("webhook_id", String("h3")).j("author", Obj.new().s("id", String("h3")).s("username", String("Minecraft")).done()).done(),
+        Obj.new().s("id", String("m7")).s("content", String("spam")).j("author", Obj.new().s("id", String("5555")).s("username", String("stranger")).done()).done(),
+        Obj.new().s("id", String("m6")).i("type", 21).j("referenced_message", Obj.new().s("id", String("m1")).s("content", String("It crashed at 03:00")).j("author", Obj.new().s("id", String("9002")).s("username", String("ola")).done()).done()).done(),
+    ])
+    let all = thread_lines(messages.copy(), String("m9"), List<String>())
+    assert(all.len() == 3 and all[0] == "ola: It crashed at 03:00" and all[1] == "stranger: spam" and all[2] == "Minecraft: Looking at it.")
+    let only = thread_lines(messages, String("m9"), [String("9001"), String("9002")])
+    assert(only.len() == 2 and only[1] == "Minecraft: Looking at it.")
+    assert(job_title(String("fix the crash\nand more"), only.copy(), String("#mc-admins")) == "fix the crash")
+    assert(job_title(String(), only, String("#mc-admins")) == "It crashed at 03:00")
+    assert(job_title(String(), List<String>(), String("#mc-admins")) == "A job from #mc-admins")
 }
 
 @test
