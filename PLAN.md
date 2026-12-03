@@ -317,7 +317,7 @@ Each is a card under LOO-517, merged to main behind the `weft` flag until the de
 | W8 | Teaching: templates, saved components, the guide, `weft_guide` and the gallery, the eval suite, Weft first in the defaults, the flag on | The eval suite passes and agents use views by themselves |
 | W9 | The component shop: packages, the registry and its admin area on loom.rip, the Shop tab, the agents' tools | A component is published from the app, reviewed, installed by an agent and drawn |
 
-### Weft for real apps (0.6.2)
+### Weft for real apps (0.7.0)
 
 Weft grows from cards into real mini-apps: what loom's launch video shows, an agent can make with `show_view`, on the desktop and the iPhone, and the video's scenes are the tests ([docs/weft-apps.md](docs/weft-apps.md), the plan until each part moves into the spec). Decided on 2 December 2026:
 
@@ -330,7 +330,7 @@ Weft grows from cards into real mini-apps: what loom's launch video shows, an ag
 - **A view's own theme** (landed: `<view theme>` and `update_view`'s `theme`), **saved apps** (`save_view`, one state wherever an app is open, opened from anywhere and by other agents) and **export** to the person's files and the clipboard.
 - **Weft 2** is a view with a new kind of node or op (`v: 2`, view by view); apps that draw it say `weft: 2` in `hello`, and older ones draw its picture. Particles are in it (landed, [docs/weft-spec.md](docs/weft-spec.md#particles)).
 
-### Live views (0.6.2)
+### Live views (0.7.0)
 
 A view can keep itself up to date for a while, without its agent staying awake to call `update_view` (LOO-615). An agent asks for it with `live` on `show_view` or `update_view`, and loom runs the updates. It's for a status dashboard that should move by itself for the next hours: the build's steps, a phase's cards, a queue's numbers.
 

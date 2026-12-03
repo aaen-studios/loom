@@ -8,8 +8,8 @@ module scripts.credits
 //                                              since the newest tag
 //     calx scripts/credits.calx 0.6.1          release 0.6.1: since the tag before it, up
 //                                              to its own
-//     calx scripts/credits.calx --check 0.6.2  fails when someone it finds isn't credited
-//                                              in release-notes/0.6.2.md
+//     calx scripts/credits.calx --check 0.7.0  fails when someone it finds isn't credited
+//                                              in release-notes/0.7.0.md
 //     calx scripts/credits.calx --check        the same for the newest file there, as CI
 //                                              checks a pull request that changes them
 //
