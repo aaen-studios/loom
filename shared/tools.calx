@@ -67,9 +67,9 @@ pub fn without_doing(schema: Json) -> Json {
 // Every tool, for tools/list.
 pub fn all() -> List<Json> {
     return [
-        tool("message_agent", "Sends a message to another of your person's agents and waits for its reply, which comes back as the result. It goes in that agent's own chat with your person, marked as yours, where your person can read it and the answer: write it so it makes sense to them too. It waits there until the agent is free, never cutting in on your person. Use it to hand work to an agent that's better at it: say what the task is, its bounds, and what a good answer looks like. An agent you ask can ask others, at most four deep, and never back to one already in the chain.", object(Obj.new().j("agent", text_arg("The agent's name or id, as list_agents gives them.")).j("text", text_arg("What to say.")).j("task", text_arg("What it's to do.")).j("bounds", text_arg("What it may and may not do, and when to stop.")).j("good_answer", text_arg("What a good answer looks like.")).j("files", Obj.new().s("type", String("array")).j("items", Obj.new().s("type", String("string")).done()).s("description", String("Files to hand over with it, up to 20 of 25 MiB each: paths in your own folder or the shared folder. The other agent gets them as your person's attachments.")).done()), ["agent"])),
+        tool("message_agent", "Sends a message to another of your person's agents in loom, whatever program or model it runs on, and waits for its reply, which comes back as the result. It goes in that agent's own chat with your person, marked as yours, where your person can read it and the answer: write it so it makes sense to them too. It waits there until the agent is free, never cutting in on your person. Use it to hand work to an agent that's better at it: say what the task is, its bounds, and what a good answer looks like. An agent you ask can ask others, at most four deep, and never back to one already in the chain. Your program's own tools for its sessions or subagents don't reach loom's agents: this does.", object(Obj.new().j("agent", text_arg("The agent's name (any case) or id, as list_agents gives them, or a mention of it as your person wrote it, such as @Casper.")).j("text", text_arg("What to say.")).j("task", text_arg("What it's to do.")).j("bounds", text_arg("What it may and may not do, and when to stop.")).j("good_answer", text_arg("What a good answer looks like.")).j("files", Obj.new().s("type", String("array")).j("items", Obj.new().s("type", String("string")).done()).s("description", String("Files to hand over with it, up to 20 of 25 MiB each: paths in your own folder or the shared folder. The other agent gets them as your person's attachments.")).done()), ["agent"])),
         tool("hand_off", "In a group chat, where your person talks with several of their agents and each message goes to one of you: gives the message you're answering to another member, who answers it in the same chat once your turn ends. Use it when the message is clearly theirs, then end your turn with one short line. A message is handed on three times at most, and never back to one that had it. Not for your own chat with your person: there, use message_agent.", object(Obj.new().j("agent", text_arg("The member's name, as you were told who's in the chat.")).j("why", text_arg("A few words on why, such as mail question.")), ["agent"])),
-        tool("list_agents", "Lists your person's agents: each one's id, name, the ACP agent it runs on, and what it's for. With agent, that one's instructions too.", object(Obj.new().j("agent", text_arg("An agent's name or id, for its instructions.")), List<str>())),
+        tool("list_agents", "Lists your person's agents in loom: each one's name, its id, the program it runs on (acp_agent, and program as the app names it), what it's for, and you: true on yourself. message_agent takes the name or the id. With agent, that one's instructions too.", object(Obj.new().j("agent", text_arg("An agent's name or id, for its instructions.")), List<str>())),
         tool("create_agent", "Makes a new agent for your person. It asks before every command and edit until your person changes that in the app. It answers with the agent's id, name and revision, not the instructions you gave.", object(Obj.new().j("name", text_arg("Its name.")).j("acp_agent", text_arg("The ACP agent it runs on, one of list_acp_agents.")).j("instructions", text_arg("Its instructions, in Markdown, as an AGENTS.md has them.")), ["name", "acp_agent", "instructions"])),
         tool("update_agent", "Changes another agent's name or instructions. Each change is kept as a revision your person can roll back. It answers with the revision and what changed, not the instructions again.", object(Obj.new().j("agent", text_arg("The agent's name or id.")).j("name", text_arg("Its new name.")).j("instructions", text_arg("Its new instructions, whole.")), ["agent"])),
         tool("edit_instructions", "Replaces your own instructions, which you start every session with. Give them whole, not just the change. Your person sees it as a revision by you, and can roll it back.", object(Obj.new().j("instructions", text_arg("Your new instructions, in Markdown.")), ["instructions"])),
@@ -306,9 +306,12 @@ pub const SESSION_TOOLS: str = "new_topic"
 // Loom's tools an agent in Code Mode gets directly too, beside search_tools
 // and run_code (PLAN.md, "Code Mode"): the ones that reach the person's app and
 // devices, which setting loom up for them needs at once, search_messages,
-// which a fresh session is told finds the rest of the chat, and what it keeps
-// from a chat. Scripts call them as well.
-pub const DIRECT_TOOLS: str = "add_server install_server add_mcp_server list_devices use_device show_card draft_message search_messages propose_note skill_failed fix_skill say new_topic"
+// which a fresh session is told finds the rest of the chat, what it keeps
+// from a chat, and message_agent and list_agents (LOO-701): without them an agent
+// told to message another reached for its program's own agent tools, which
+// don't reach loom's agents, and its step didn't show who it asked. Scripts
+// call them as well.
+pub const DIRECT_TOOLS: str = "message_agent list_agents add_server install_server add_mcp_server list_devices use_device show_card draft_message search_messages propose_note skill_failed fix_skill say new_topic"
 
 // And in a routine's run, in a session of its own, the tools that say how the
 // run went (LOO-384): each run ends with one, and a script that only called
@@ -406,13 +409,13 @@ fn code_mode_keeps_the_app_tools_direct() {
     for t in code_mode_tools(false) {
         names.push(str_at(t, "name") ?? String())
     }
-    assert(names.join(" ") == "search_tools run_code search_messages propose_note skill_failed fix_skill list_devices use_device new_topic say show_card draft_message add_server install_server add_mcp_server")
+    assert(names.join(" ") == "search_tools run_code message_agent list_agents search_messages propose_note skill_failed fix_skill list_devices use_device new_topic say show_card draft_message add_server install_server add_mcp_server")
     // A routine's run has the tools that say how it went, too.
     var routine = List<String>()
     for t in code_mode_tools(true) {
         routine.push(str_at(t, "name") ?? String())
     }
-    assert(routine.join(" ") == "search_tools run_code search_messages propose_note skill_failed fix_skill list_devices use_device new_topic say routine_post routine_quiet routine_failed pause_routine show_card draft_message add_server install_server add_mcp_server")
+    assert(routine.join(" ") == "search_tools run_code message_agent list_agents search_messages propose_note skill_failed fix_skill list_devices use_device new_topic say routine_post routine_quiet routine_failed pause_routine show_card draft_message add_server install_server add_mcp_server")
 }
 
 @test

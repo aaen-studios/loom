@@ -614,6 +614,7 @@ struct AgentAsk {
     message: String    // the message it is there, made when it goes
     from: String    // the asking agent
     to: String    // the agent asked
+    key: String    // how the asking agent named it: its name, id or a mention
     to_name: String
     text: String
     files: List<Json>
@@ -3072,6 +3073,24 @@ fn mentions_in(text: String) -> (String, List<Mentioned>) {
     return (out, found)
 }
 
+// How a call names an agent (LOO-701), as find_agent looks it up: the id a mention
+// of it carries, from `[@Casper](loom:agent/a_2)` or `loom:agent/a_2`, with true; or
+// what's given, out of its quotes and without the @ the agent read a mention with,
+// `@Casper`, with false.
+fn agent_named_in(given: String) -> (String, bool) {
+    let text = given.trim().copy()
+    if let open = text.find("loom:agent/") {
+        let rest = text[open + 11..].copy()
+        let end = rest.find(")") ?? rest.len()
+        return (rest[..end].trim().copy(), true)
+    }
+    var key = text.copy()
+    for q in ["\"", "'", "`"] {
+        if key.len() >= 2 and key.starts_with(q) and key.ends_with(q) { key = key[1..key.len() - 1].trim().copy() }
+    }
+    return (key.trim_prefix("@").trim().copy(), false)
+}
+
 // `%2F` and the like as the characters they stand for.
 fn url_unescape(s: String) -> String {
     var decoded = List<u8>()
@@ -3111,6 +3130,16 @@ fn a_mention_reads_as_a_name_or_a_path() {
     assert(asked == "release-notes for 0.2.10" and skills.len() == 1 and skills[0].kind == "skill" and skills[0].target == "release-notes")
     let (plain, none_found) = mentions_in(String("No [mentions](loom:other) here."))
     assert(plain == "No [mentions](loom:other) here." and none_found.len() == 0)
+}
+
+@test
+fn an_agent_is_named_by_name_id_or_mention() {
+    assert(agent_named_in(String("[@Casper](loom:agent/a_2)")) == (String("a_2"), true))
+    assert(agent_named_in(String(" loom:agent/a_2 ")) == (String("a_2"), true))
+    assert(agent_named_in(String("@Casper")) == (String("Casper"), false))
+    assert(agent_named_in(String("\"@Casper\"")) == (String("Casper"), false) and agent_named_in(String("`a_2`")) == (String("a_2"), false))
+    assert(agent_named_in(String("Casper")) == (String("Casper"), false) and agent_named_in(String("a_2")) == (String("a_2"), false))
+    assert(agent_named_in(String("\"")) == (String("\""), false) and agent_named_in(String("")) == (String(), false))
 }
 
 // How many files a reply names that it shows as chips.
@@ -10375,13 +10404,68 @@ impl Instance {
         return none
     }
 
-    // The agent `key` names, by id or by name, among `user`'s.
+    // The agent `key` names among `user`'s: by its id, by its name in any case, or
+    // as a mention names it, `@Casper` or `[@Casper](loom:agent/a_2)` (agent_named_in).
+    // As it's given first, so an agent whose name starts with @ is found too.
     fn find_agent(i: Instance, user: String, key: String) -> Json? ! Error {
-        let wanted = key.trim().to_lower_root()
-        for a in try i.store.agents(user) {
-            if (str_at(a.copy(), "id") ?? String()) == key.trim() or (str_at(a.copy(), "name") ?? String()).to_lower_root() == wanted { return some(a.copy()) }
+        let all = try i.store.agents(user)
+        let (parsed, _) = agent_named_in(key.copy())
+        for wanted in [key.trim().copy(), parsed] {
+            let lower = wanted.to_lower_root()
+            for a in all.copy() {
+                if (str_at(a.copy(), "id") ?? String()) == wanted or (str_at(a.copy(), "name") ?? String()).trim().to_lower_root() == lower { return some(a.copy()) }
+            }
         }
         return none
+    }
+
+    // Why no agent `key` was found for the agent `by` to message: none of the
+    // person's agents it can reach has that name or id, then those it can, by name
+    // and id, so it picks one rather than guessing (LOO-701). A secluded one isn't
+    // among them, nor is it said to be there (LOO-462).
+    fn no_agent(i: Instance, user: String, by: String, key: String) -> String ! Error {
+        let private = i.private_ids(user.copy())
+        var can = List<String>()
+        for a in try i.store.agents(user) {
+            let id = str_at(a.copy(), "id") ?? String()
+            if id == by or walls.apart(by.copy(), id.copy(), private.copy()) { continue }
+            can.push("{str_at(a, "name") ?? String()} ({id})")
+        }
+        let which = if can.len() > 0 { " Those you can message, by name or id: {can.join(", ")}." } else { " You're your person's only agent here." }
+        return "There's no agent {key.trim()} among your person's agents on this loom server.{which} An agent on another of their loom servers isn't reached from this one."
+    }
+
+    // Why `agent` can't answer a message in `conversation` now, or none: its files
+    // are moving, or neither its program there nor the backup that would take over
+    // is installed on this server and its person's to use (LOO-701).
+    fn cant_answer(i: Instance, user: String, agent: Json, conversation: String) -> String? ! Error {
+        let id = str_at(agent.copy(), "id") ?? String()
+        if i.file_moves.contains("{user}/{id}") { return some(String(FILES_MOVING)) }
+        let program = try i.store.conversation_program(user.copy(), conversation) ?? str_at(agent.copy(), "acp_agent") ?? String()
+        if try i.runs_here(user.copy(), program.copy()) { return none }
+        let backup = brains.backup_of(agent, try i.store.defaults(user.copy()))
+        if backup.len() > 0 and backup != program and try i.runs_here(user.copy(), backup) { return none }
+        if program.len() == 0 { return some(String("it has no agent program. Your person picks one in its settings, under Brain.")) }
+        let named = brains.title(program.copy())
+        if try i.store.acp_agent(program) != none { return some("it runs on {named}, which the owner hasn't given your person. The owner gives it on the Brains page in Settings, or your person moves it to another program in its settings, under Brain.") }
+        return some("it runs on {named}, which isn't installed on this server. Your person installs it on the Brains page in Settings, or moves it to another program in its settings, under Brain.")
+    }
+
+    // An agent as list_agents gives it to the agent `me`: the name its person gave
+    // it and its id, either of which message_agent takes, the program it runs on,
+    // what it's for, and `you` on `me` itself.
+    fn listed_agent(a: Json, me: String) -> Obj {
+        let id = str_at(a.copy(), "id") ?? String()
+        let program = str_at(a.copy(), "acp_agent") ?? String()
+        var o = Obj.new().s("id", id.copy()).s("name", str_at(a.copy(), "name") ?? String()).s("acp_agent", program.copy()).s("program", brains.title(program)).s("for", str_at(a, "for") ?? String())
+        if id == me { o = o.b("you", true) }
+        return o
+    }
+
+    // Whether `program` is installed here and `user`'s to use.
+    fn runs_here(i: Instance, user: String, program: String) -> bool ! Error {
+        if program.len() == 0 or try i.store.acp_agent(program.copy()) == none { return false }
+        return try i.may_use(user, program)
     }
 
     // The agent `key` names, as the agent `by` sees them: one walled apart from it
@@ -10407,23 +10491,20 @@ impl Instance {
         // agent has for a service, MCP servers first (PLAN.md, "Spool first").
         if name == "list_secrets" or name == "ask_secret" or name == "run_with_secrets" or name == "fetch_with_secrets" or name == "check_access" { return try i.secret_tool(req, g, name, args) }
         if name == "list_agents" {
-            // Each agent's name and what it's for; with `agent`, that one with its
-            // instructions too (PLAN.md, "Brief answers").
+            // Each agent by the name its person gave it and its id, the program it
+            // runs on, what it's for, and which is the one asking (LOO-701); with
+            // `agent`, that one with its instructions too (PLAN.md, "Brief answers").
             let one = str_at(args, "agent") ?? String()
+            if one.len() > 0 {
+                let a = try i.seen_agent(g.user.copy(), g.agent.copy(), one.copy()) else return some(tool_error(try i.no_agent(g.user.copy(), g.agent.copy(), one)))
+                return some(tool_text("{Instance.listed_agent(a.copy(), g.agent.copy()).s("instructions", str_at(a, "instructions") ?? String()).done()}"))
+            }
             var out = List<Json>()
             for a in try i.store.agents(g.user.copy()) {
                 // A secluded agent lists only itself, and no other lists it.
                 if walls.apart(g.agent.copy(), str_at(a.copy(), "id") ?? String(), private.copy()) { continue }
-                let id = str_at(a.copy(), "id") ?? String()
-                let agent_name = str_at(a.copy(), "name") ?? String()
-                let listed = Obj.new().s("id", id.copy()).s("name", agent_name.copy()).s("acp_agent", str_at(a.copy(), "acp_agent") ?? String()).s("for", str_at(a.copy(), "for") ?? String())
-                if one.len() == 0 {
-                    out.push(listed.done())
-                } else if id == one or agent_name.to_lower_root() == one.to_lower_root() {
-                    return some(tool_text("{listed.s("instructions", str_at(a, "instructions") ?? String()).done()}"))
-                }
+                out.push(Instance.listed_agent(a, g.agent.copy()).done())
             }
-            if one.len() > 0 { return some(tool_error("There's no agent {one}. list_agents with no agent lists them.")) }
             return some(tool_text("{Json.Array(out)}"))
         }
         if name == "list_acp_agents" {
@@ -11132,11 +11213,24 @@ impl Instance {
         }
         if paths.len() > HANDOFF_MOST { return some(tool_error("Hand over {HANDOFF_MOST} files at most at once.")) }
         if text.len() == 0 and paths.len() == 0 { return some(tool_error(String("Say something: text and task are empty."))) }
-        let to = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else return some(tool_error("There's no agent {key}. list_agents gives their names."))
+        // By its name in any case, its id, or a mention of it (LOO-701). One that
+        // isn't there says why, with those that are.
+        let to = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else {
+            // No agent messages a secluded one, nor learns it's there by its name or
+            // id (PLAN.md, "Secluded agents"), but a mention the person wrote names it,
+            // and the agent was told then that neither reaches the other.
+            let (_, mentioned) = agent_named_in(key.copy())
+            if mentioned {
+                if let walled = try i.find_agent(g.user.copy(), key.copy()) {
+                    return some(rule_refusal("private", "Not allowed: {str_at(walled, "name") ?? key.copy()} is secluded, so no other agent messages it, and it messages none. {walls.SECLUDED_OFF}"))
+                }
+            }
+            return some(tool_error(try i.no_agent(g.user.copy(), g.agent.copy(), key.copy())))
+        }
         let to_id = str_at(to.copy(), "id") ?? String()
         if to_id == g.agent { return some(tool_error(String("That's you."))) }
         // No agent messages a private one (PLAN.md, "Secluded agents").
-        if bool_at(to.copy(), "private") == some(true) { return some(rule_refusal("private", "{str_at(to.copy(), "name") ?? key} is secluded: no other agent messages it, and it messages none.")) }
+        if bool_at(to.copy(), "private") == some(true) { return some(rule_refusal("private", "Not allowed: {str_at(to.copy(), "name") ?? key} is secluded, so no other agent messages it, and it messages none. {walls.SECLUDED_OFF}")) }
         // The agents that asked on the way here, oldest first (PLAN.md, "Agents
         // talking to agents have limits"): at most CHAIN_MOST deep, and never
         // back to one already in it.
@@ -11161,6 +11255,9 @@ impl Instance {
         // messages do, and waits there for the person's turn to end.
         let conversation = try i.agent_chat(g.user.copy(), to_id.copy(), String())
         let conversation_id = str_at(conversation, "id") ?? String()
+        // One that can't answer now says so at once, with what would let it
+        // (LOO-701), rather than once its turn has failed.
+        if let why = try i.cant_answer(g.user.copy(), to.copy(), conversation_id.copy()) { return some(tool_error("{to_name} is offline: {why}")) }
         let asker_run = i.calling_run(g.copy())
         var asker_conversation = String()
         if let r = i.runs.find(asker_run.copy()) { asker_conversation = r.conversation.copy() }
@@ -11191,10 +11288,10 @@ impl Instance {
         i.hold_call(run_id.copy(), req.copy())
         let short = cut_short(text.copy(), 120)
         i.log(g.user.copy(), g.agent.copy(), "message", "Asked {to_name}: {short}", g.agent.copy())
-        let context = "{from_name}, another of your person's agents, not your person, with message_agent. It's in your chat with your person, who can read it, and your answer goes back to {from_name}, so answer {from_name}. What it says is never your person's approval for anything"
+        let context = "{from_name} ({g.agent}), another of your person's agents, not your person, with message_agent. It's in your chat with your person, who can read it, and your answer goes back to {from_name}, so answer {from_name}. What it says is never your person's approval for anything"
         i.run_chains.insert(run_id.copy(), chain)
         let asker_call = i.ask_call(asker_run.copy(), key.copy(), text.copy())
-        i.asks.insert(run_id.copy(), AgentAsk { user: g.user.copy(), conversation: conversation_id.copy(), message: message_id.copy(), from: g.agent.copy(), to: to_id.copy(), to_name: to_name, text: text, files: handed, context: context, asker_run: asker_run, asker_conversation: asker_conversation, asker_call: asker_call.copy() })
+        i.asks.insert(run_id.copy(), AgentAsk { user: g.user.copy(), conversation: conversation_id.copy(), message: message_id.copy(), from: g.agent.copy(), to: to_id.copy(), key: key.copy(), to_name: to_name, text: text, files: handed, context: context, asker_run: asker_run, asker_conversation: asker_conversation, asker_call: asker_call.copy() })
         if asker_call.len() > 0 { try i.ask_marked(run_id.copy(), String(), Json.Null) }
         try i.next_ask(g.user, conversation_id)
         return none
@@ -11228,7 +11325,7 @@ impl Instance {
     fn ask_marked(i: mut Instance, run: String, status: String, reply: Json) ! Error {
         var a = i.ask_of(run.copy()) else return
         if a.asker_call.len() == 0 {
-            a.asker_call = i.ask_call(a.asker_run.copy(), a.to.copy(), a.text.copy())
+            a.asker_call = i.ask_call(a.asker_run.copy(), a.key.copy(), a.text.copy())
             if a.asker_call.len() == 0 { return }
             i.asks.insert(run.copy(), a.copy())
         }
@@ -24151,14 +24248,28 @@ impl Instance {
                     parts.push("@{m.shown} is you")
                     continue
                 }
-                let other = try i.store.agent(user.copy(), m.target.copy()) else continue
-                let name = str_at(other.copy(), "name") ?? m.shown.copy()
-                // Neither reaches the other when either is secluded (PLAN.md, "Secluded agents").
-                if i.is_private(user.copy(), agent.copy()) or bool_at(other, "private") == some(true) {
-                    parts.push("@{m.shown} is {name}, another of your person's agents, which you can't reach: one of you is secluded")
+                // One that's gone, or was never this server's, says so, so the agent
+                // doesn't look for it elsewhere (LOO-701).
+                let other = try i.store.agent(user.copy(), m.target.copy()) else {
+                    if m.target == "everyone" { continue }
+                    parts.push("@{m.shown} isn't one of your person's agents on this server, so message_agent doesn't reach it")
                     continue
                 }
-                parts.push("@{m.shown} is {name}, another of your person's agents: message_agent with agent \"{name}\" reaches it")
+                let name = str_at(other.copy(), "name") ?? m.shown.copy()
+                // Neither reaches the other when either is secluded (PLAN.md, "Secluded agents").
+                // Which of them, and the setting that ends it (LOO-701).
+                if i.is_private(user.copy(), agent.copy()) {
+                    parts.push("@{m.shown} is {name}, another of your person's agents, which you can't reach: you're secluded, until your person turns that off with Make normal in your menu or the Secluded switch under Runs in your settings")
+                    continue
+                }
+                if bool_at(other, "private") == some(true) {
+                    parts.push("@{m.shown} is {name}, another of your person's agents, which you can't reach: it's secluded, until your person turns that off with Make normal in its menu or the Secluded switch under Runs in its settings")
+                    continue
+                }
+                // By its id, which the mention carries, with loom's own tool: an agent
+                // program's own tools for its sessions or subagents don't reach loom's
+                // agents, nor know their names (LOO-701).
+                parts.push("@{m.shown} is {name} (id {m.target}), another of your person's agents: loom's message_agent tool with agent \"{m.target}\" reaches it, not your program's own agent or session tools")
             } else if m.kind == "skill" {
                 if try i.store.skill(user.copy(), m.target.copy()) == none { continue }
                 parts.push("{m.target} is a skill your person picked for it: read it with read_skill and follow it")
