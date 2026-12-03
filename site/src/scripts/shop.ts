@@ -37,11 +37,25 @@ export function message(a: Answer): string {
 	return e?.message ?? "The shop can't be reached. Try again in a minute.";
 }
 
+// The pages worth finding in a search: browsing, an author's and a package's. The page is built once
+// as /shop/, so each says here which address it is, and the rest ask not to be indexed.
+const LISTED = new Set(['browse', 'author', 'package']);
+
 function show(name: string): HTMLElement {
 	let shown: HTMLElement | null = null;
 	for (const v of document.querySelectorAll<HTMLElement>('[data-view]')) {
 		v.hidden = v.dataset.view !== name;
 		if (!v.hidden) shown = v;
+	}
+	const robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+	const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+	if (LISTED.has(name)) {
+		const here = `${location.origin}${location.pathname.replace(/\/*$/, '/')}`;
+		canonical?.setAttribute('href', here);
+		document.querySelector('meta[property="og:url"]')?.setAttribute('content', here);
+	} else {
+		robots?.setAttribute('content', 'noindex');
+		canonical?.remove();
 	}
 	return shown!;
 }
@@ -69,6 +83,8 @@ function account(me: Me | null) {
 		a.href = '/shop/account';
 		a.classList.remove('out');
 	} else {
+		// Until the shop has a way to sign in, there's nothing to offer.
+		if (!me?.github && !me?.email) return;
 		a.textContent = 'Sign in';
 		a.href = `/shop/sign-in?next=${encodeURIComponent(location.pathname + location.search)}`;
 		a.classList.add('out');

@@ -1,5 +1,5 @@
 ---
-// The bar across the top: the knot and the wordmark home, and the three places to go.
+// The bar across the top: the knot and the wordmark home, and the four places to go.
 import Knot from './Knot.astro';
 import { GITHUB } from '../lib/site.mjs';
 
@@ -9,6 +9,7 @@ const shop = here.startsWith('/shop');
 const links = [
 	{ href: '/download/', label: 'Download' },
 	{ href: '/changelog/', label: 'Changelog' },
+	{ href: '/shop/', label: 'Shop' },
 ];
 ---
 
@@ -120,9 +121,23 @@ const links = [
 			display: none;
 		}
 	}
-	/* The shop's pages have the account at the end too, so the changelog makes room for it. */
+	/* Narrower still, GitHub is left to the footer, and then the wordmark to the knot. */
+	@media (max-width: 380px) {
+		nav a.gh {
+			display: none;
+		}
+	}
+	@media (max-width: 350px) {
+		.word {
+			display: none;
+		}
+		nav a {
+			padding: 0 7px;
+		}
+	}
+	/* On the shop's pages, the account at the end takes the changelog's room. */
 	@media (max-width: 480px) {
-		nav.shop a[data-link='Changelog'] {
+		nav.shop:has(.account:not([hidden])) a[data-link='Changelog'] {
 			display: none;
 		}
 	}
