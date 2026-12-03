@@ -127,7 +127,28 @@ pub fn link_in_args() -> Option<String> {
 /// Whether `text` is a `loom://` link loom takes: one that adds this device, or
 /// `loom://shop/AUTHOR/NAME`, a package to open in Spools' Shop tab.
 pub fn is_link(text: &str) -> bool {
-    text.starts_with("loom://add?") || text.starts_with("loom://link?") || shop_link(text).is_some()
+    text.starts_with("loom://add?")
+        || text.starts_with("loom://link?")
+        || shop_link(text).is_some()
+        || chat_link(text).is_some()
+}
+
+/// The conversation and the instance a `loom://chat/CONVERSATION?i=INSTANCE` link names,
+/// from an agent's post on Discord through loom.rip (shared/open.calx): an id such as
+/// `c_9`, and 16 hex characters.
+pub fn chat_link(text: &str) -> Option<(String, String)> {
+    let rest = text.strip_prefix("loom://chat/")?;
+    let (conversation, query) = rest.split_once("?i=")?;
+    let id_ok = conversation.split_once('_').is_some_and(|(kind, n)| {
+        !kind.is_empty()
+            && kind.chars().all(|c| c.is_ascii_lowercase())
+            && !n.is_empty()
+            && n.chars().all(|c| c.is_ascii_digit())
+    });
+    let instance = query.trim_end_matches('/');
+    let instance_ok =
+        instance.len() == 16 && instance.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+    (id_ok && instance_ok).then(|| (conversation.to_string(), instance.to_string()))
 }
 
 /// The package a `loom://shop/AUTHOR/NAME` link names: AUTHOR/NAME, each lowercase
@@ -410,6 +431,14 @@ mod tests {
         assert!(is_link("loom://shop/acme/cards"));
         assert!(is_link("loom://add?a=1"));
         assert!(!is_link("loom://nothing"));
+        assert_eq!(
+            chat_link("loom://chat/c_9?i=66687aadf862bd77"),
+            Some(("c_9".into(), "66687aadf862bd77".into()))
+        );
+        assert!(is_link("loom://chat/c_9?i=66687aadf862bd77"));
+        assert!(chat_link("loom://chat/c_9").is_none());
+        assert!(chat_link("loom://chat/c_9?i=66687AADF862BD77").is_none());
+        assert!(chat_link("loom://chat/../x?i=66687aadf862bd77").is_none());
     }
 
     #[test]

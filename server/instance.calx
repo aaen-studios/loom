@@ -82,6 +82,7 @@ import server.t3
 import server.t3ws
 import server.t3find
 import server.chats
+import shared.open as opening
 import server.discord
 import server.acta_panels
 import server.links
@@ -1603,6 +1604,7 @@ struct ChatPost {
     status: String    // "" while it runs, then how it ended
     error: String
     usage: i64
+    open: String    // for a job, the address that opens its task in loom, under what it posts
 }
 
 // An approval asked on Discord.
@@ -30204,6 +30206,11 @@ impl Instance {
         return (String(), String())
     }
 
+    // Which instance this is, in the links that open a chat in loom.
+    fn chat_print(i: Instance) -> String ! Error {
+        return opening.instance_print(try i.public_key())
+    }
+
     // An order to `user`'s bot.
     fn chat_order(i: mut Instance, user: String, job: own discord.Job) {
         if let b = mut i.chat.bots.find(user) { b.bot.to.send(job) }
@@ -30550,8 +30557,9 @@ impl Instance {
         let channel = if dm { ask.channel.copy() } else { ask.place.copy() }
         let hook = chats.hook_of(doc.copy(), channel.copy(), agent.copy())
         let refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
-        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: true, from_id: ask.author.copy(), from_name: ask.name.copy(), text: title.copy(), conversation: str_at(task, "conversation") ?? String(), line: String(), chat: String(), where: where, reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0 }
-        var first = chat_post_of(post.copy(), chats.say(chats.job_started(title)), String())
+        let conversation = str_at(task.copy(), "conversation") ?? String()
+        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: true, from_id: ask.author.copy(), from_name: ask.name.copy(), text: title.copy(), conversation: conversation.copy(), line: String(), chat: String(), where: where, reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0, open: opening.open_url(try i.chat_print(), conversation) }
+        var first = chat_post_of(post.copy(), chats.with_open(chats.say(chats.job_started(title)), post.open.copy()), String())
         first.hook = hook
         first.refresh = refresh
         i.chat.posts.insert(run_id.copy(), post)
@@ -30631,7 +30639,7 @@ impl Instance {
         let channel = if dm { ask.channel.copy() } else { ask.place.copy() }
         let hook = chats.hook_of(doc.copy(), channel.copy(), agent.copy())
         let refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
-        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: ask.person, from_id: ask.author.copy(), from_name: ask.name.copy(), text: ask.text.copy(), conversation: conversation_id, line: line, chat: main_chat, where: where.copy(), reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0 }
+        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: ask.person, from_id: ask.author.copy(), from_name: ask.name.copy(), text: ask.text.copy(), conversation: conversation_id, line: line, chat: main_chat, where: where.copy(), reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0, open: String() }
         var first = chat_post_of(post.copy(), chats.say(chats.working(String(), 0)), String())
         first.hook = hook
         first.refresh = refresh
@@ -30713,9 +30721,12 @@ impl Instance {
         let doc = try i.store.chat_app(user.copy())
         let person = str_at(at(doc, "you"), "name") ?? String("your person")
         let body = chats.question(title.copy(), person, plain, chats.button_id(i.chat.key.copy(), call.copy(), true), chats.button_id(i.chat.key.copy(), call.copy(), false))
-        var post: discord.Post? = none
-        if let p = i.chat.posts.find(run.copy()) { post = some(chat_post_of(p.copy(), body, String())) }
-        let job = post else return
+        var found: ChatPost? = none
+        if let p = i.chat.posts.find(run.copy()) { found = some(p.copy()) }
+        let p = found else return
+        // One that waits in loom links to where it waits.
+        let open = if plain { String() } else { opening.open_url(try i.chat_print(), p.conversation.copy()) }
+        let job = chat_post_of(p, chats.with_open(body, open), String())
         i.chat.questions.insert(call.copy(), ChatQuestion { user: user.copy(), run: run.copy(), title: title, message: String() })
         let key = i.chat_key(ChatKey.Question(call))
         i.chat_order(user.copy(), discord.Job.Posting(key, job))
@@ -30799,14 +30810,18 @@ impl Instance {
         let parts = chats.answer_parts(said, p.steps, if p.more { String("More in loom") } else { String() })
         if not p.broken {
             var first = true
+            var n: usize = 0
             for part in parts {
+                n += 1
+                // A job's answer ends with the way to its task in loom.
+                let body = if n == parts.len() { chats.with_open(chats.say(part.copy()), p.open.copy()) } else { chats.say(part.copy()) }
                 if first and p.working.len() > 0 {
                     let sent_to = Obj.new().s("app", String("discord")).s("place", String()).s("url", chats.url_of(p.guild.copy(), if p.thread.len() > 0 { p.thread.copy() } else { p.channel.copy() }, p.working.copy())).done()
                     let k = if p.person and p.reply.len() > 0 { ChatKey.Answer(p.user.copy(), p.reply.copy(), sent_to) } else { ChatKey.Nothing }
                     let key = i.chat_key(k)
-                    i.chat_order(p.user.copy(), discord.Job.Posting(key, chat_post_of(p.copy(), chats.say(part.copy()), p.working.copy())))
+                    i.chat_order(p.user.copy(), discord.Job.Posting(key, chat_post_of(p.copy(), body, p.working.copy())))
                 } else {
-                    i.chat_order(p.user.copy(), discord.Job.Posting(0, chat_post_of(p.copy(), chats.say(part.copy()), String())))
+                    i.chat_order(p.user.copy(), discord.Job.Posting(0, chat_post_of(p.copy(), body, String())))
                 }
                 first = false
             }

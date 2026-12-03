@@ -1,0 +1,124 @@
+---
+// Opens a chat in loom from a link an agent posted on Discord (PLAN.md, "Chat apps"),
+// whose buttons take only https: `/open/#c=CONVERSATION&i=INSTANCE`. The ids stay in
+// the fragment, so they never reach a server. On this computer the page hands the
+// link to loom; for loom on the person's phone, a QR code holds the same link.
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="Open in loom" description="Opens a chat in loom." hidden>
+	<div class="wrap page">
+		<h1 data-title>Open in loom</h1>
+		<div class="ways" data-ways>
+			<div class="way">
+				<b>This computer</b>
+				<a class="btn btn-primary" data-open>Open in loom</a>
+				<span class="quiet">or <a href="/download">download it</a></span>
+			</div>
+			<div class="way">
+				<b>Your phone</b>
+				<div class="qr" data-qr aria-label="A QR code that opens the chat in loom on a phone"></div>
+				<span class="quiet">Scan with the camera</span>
+			</div>
+		</div>
+		<a class="btn btn-quiet" href="/" data-home hidden>loom.rip</a>
+	</div>
+</Base>
+
+<style>
+	.page {
+		display: grid;
+		justify-items: center;
+		gap: 24px;
+		padding-top: 14vh;
+		text-align: center;
+	}
+	h1 {
+		font-size: 28px;
+		letter-spacing: -0.03em;
+	}
+	.ways {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 12px;
+		width: 100%;
+		max-width: 460px;
+	}
+	.ways[hidden] {
+		display: none;
+	}
+	.way {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 12px;
+		padding: 20px 12px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+	}
+	.way b {
+		font-weight: 600;
+	}
+	.quiet {
+		font-size: 13px;
+		color: var(--ink-3);
+	}
+	.quiet a {
+		color: inherit;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+	.page [hidden] {
+		display: none;
+	}
+	/* Dark on white in both themes: cameras read it that way round. */
+	.qr {
+		width: 120px;
+		height: 120px;
+		padding: 4px;
+		border-radius: 8px;
+		background: #fff;
+		color: #000;
+	}
+	.qr :global(svg) {
+		width: 100%;
+		height: 100%;
+		display: block;
+	}
+	@media (max-width: 520px) {
+		.ways {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>
+
+<script>
+	import qrcode from 'qrcode-generator';
+	import { openLink } from '../scripts/open';
+
+	const link = openLink(location.hash);
+	const ways = document.querySelector<HTMLElement>('[data-ways]')!;
+	if (link) {
+		document.querySelector<HTMLAnchorElement>('[data-open]')!.href = link;
+		const qr = qrcode(0, 'M');
+		qr.addData(link);
+		qr.make();
+		// Drawn in the text colour on nothing, so it reads in light and dark.
+		const n = qr.getModuleCount();
+		let cells = '';
+		for (let y = 0; y < n; y++) {
+			for (let x = 0; x < n; x++) {
+				if (qr.isDark(y, x)) cells += `M${x + 2} ${y + 2}h1v1h-1z`;
+			}
+		}
+		const size = n + 4;
+		document.querySelector<HTMLElement>('[data-qr]')!.innerHTML =
+			`<svg viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><path fill="currentColor" d="${cells}"/></svg>`;
+		// Once, as the page loads: the browser hands it to loom, or asks first.
+		location.href = link;
+	} else {
+		document.querySelector<HTMLElement>('[data-title]')!.textContent = "This link doesn't open anything";
+		ways.hidden = true;
+		document.querySelector<HTMLElement>('[data-home]')!.hidden = false;
+	}
+</script>

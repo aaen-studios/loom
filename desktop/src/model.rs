@@ -2128,6 +2128,17 @@ pub struct Conversation {
     pub title: String,
 }
 
+/// Where a `loom://chat/CONVERSATION` link opens (`Model::link_to`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTo {
+    /// The agent's chat with the person.
+    Chat(String),
+    /// A task's conversation, by the task.
+    Task(String),
+    /// Any other thread of an agent's: the agent, and the thread.
+    Thread(String, String),
+}
+
 /// Another agent's thread with an agent, or a thread an agent made beside its chat, as
 /// the sidebar lists it under that agent.
 #[derive(Clone, Debug, PartialEq)]
@@ -7344,6 +7355,9 @@ pub struct Model {
     pub conn: Option<Conn>,
     /// The instance's address, as the core says it.
     pub server: Option<String>,
+    /// Which instance it is, as `loom://chat` links name it, once the core has heard
+    /// its key (core/README.md, `core.conn`).
+    pub instance: Option<String>,
     /// Servers an agent offered and the person said yes to on this device, for the
     /// app to add.
     pub offered: Vec<Offer>,
@@ -8293,6 +8307,19 @@ impl Model {
     }
 
     /// Shows a task's conversation in the chat, or the agent's chat again.
+    /// Where a `loom://chat/CONVERSATION` link opens on this server: the agent's chat, a
+    /// task, or a thread of an agent's; none when this server hasn't that conversation.
+    pub fn link_to(&self, conversation: &str) -> Option<LinkTo> {
+        let c = self.conversations.iter().find(|c| c.id == conversation)?;
+        if let Some(task) = &c.task {
+            return Some(LinkTo::Task(task.clone()));
+        }
+        if c.main {
+            return Some(LinkTo::Chat(c.agent.clone()));
+        }
+        Some(LinkTo::Thread(c.agent.clone(), c.id.clone()))
+    }
+
     pub fn show_task(&mut self, task: Option<String>) {
         if let Some(agent) = task
             .as_ref()
@@ -8967,6 +8994,9 @@ impl Model {
             "core.conn" => {
                 if let Some(server) = f.get("server").and_then(Value::as_str) {
                     self.server = Some(server.to_string());
+                }
+                if let Some(instance) = f.get("instance").and_then(Value::as_str) {
+                    self.instance = Some(instance.to_string());
                 }
                 let state = s(f, "state");
                 self.conn = Some(match state.as_str() {
@@ -15025,6 +15055,41 @@ mod tests {
             m.mcp_stale,
             "the servers are loaded, for whether it's signed in"
         );
+    }
+
+    #[test]
+    fn a_chat_link_opens_the_chat_task_or_thread_it_names() {
+        let mut m = Model::new();
+        let conv = |id: &str, task: Option<&str>, main: bool| Conversation {
+            id: id.into(),
+            agent: "a_1".into(),
+            task: task.map(Into::into),
+            side: false,
+            branch_of: None,
+            branch_at: None,
+            routine: None,
+            program: None,
+            asked_by: None,
+            main,
+            made_by: None,
+            model_now: None,
+            title: String::new(),
+        };
+        m.conversations = vec![
+            conv("c_1", None, true),
+            conv("c_2", Some("t_4"), false),
+            conv("c_3", None, false),
+        ];
+        assert_eq!(m.link_to("c_1"), Some(LinkTo::Chat("a_1".into())));
+        assert_eq!(m.link_to("c_2"), Some(LinkTo::Task("t_4".into())));
+        assert_eq!(
+            m.link_to("c_3"),
+            Some(LinkTo::Thread("a_1".into(), "c_3".into()))
+        );
+        assert_eq!(m.link_to("c_9"), None);
+        // The core says which instance it is.
+        m.take(&json!({"t": "core.conn", "state": "live", "instance": "66687aadf862bd77"}));
+        assert_eq!(m.instance.as_deref(), Some("66687aadf862bd77"));
     }
 
     #[test]

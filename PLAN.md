@@ -1199,7 +1199,11 @@ A person asks their agents from a chat app, Discord first, and the agents answer
 - **In the apps.** Settings → Chat apps connects the bot, links the person and sets up each place; the lines are drawn in the agent's chat. The desktop draws them; the iPhone and loom.rip follow.
 - **Start a job on this.** The person's ask that starts with "start a job" or "start a task" ("on this", "on it" or "for this" after it, or nothing), with anything after it as what the job is, reads what was said before it, the thread's messages or the channel's up to it, the last 50, and hands it to the agent it names, the place's `@loom`, or the one the router picks with what was said, as a task ([Work that waits its turn](#work-that-waits-its-turn)). What was said goes beside the task's prompt as words from Discord, never as the person's, and in a place that ignores everyone else, only the person's, its people's and its agents' are read. "Started a job" goes in the thread, and the task's steps and answer go there as an ask's do.
 - **Reports out.** An agent posts as itself, with its name and picture, in a channel it answers in, with loom's `chat_post` tool: in the channel itself, not a thread, pinging nobody, such as the report a routine asks it for. It names the channel, or leaves it out when it's in one only, and a channel it isn't in is refused with the ones it is. Never while it answers someone else's ask, so no one on Discord gets it to post elsewhere.
-- **Later.** Open in loom links on what's posted, once loom.rip can hand a link to the apps; Slack, then Teams, as more apps of the same places.
+- **Open in loom.** "Started a job", a question that waits in loom and a job's answer have an Open in loom link button. Discord's link buttons take only https, so it goes to `https://loom.rip/open/#c=CONVERSATION&i=INSTANCE`.
+  - The ids are in the fragment, so they never reach a server. Conversation ids count up on each instance, so `INSTANCE` names the instance: 16 hex characters of the SHA-256 of its public key (`shared/open.calx`), which the core gives the app as `core.conn`'s `instance`.
+  - The page tries `loom://chat/CONVERSATION?i=INSTANCE` once as it loads. It shows that link as Open in loom for this computer, and as a QR code for the person's phone.
+  - The app opens the chat, task or thread on the server whose instance it is. A link for a chat this loom hasn't, as anyone in the channel can press, says "That chat isn't in this loom".
+- **Later.** Slack, then Teams, as more apps of the same places.
 
 ## Acta beside the chat
 

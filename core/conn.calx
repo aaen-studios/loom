@@ -39,6 +39,7 @@ import core.update.{Updater}
 import core.updates.{Hub}
 import shared.release.{newer}
 import shared.stop.{Stop}
+import shared.open as opening
 import core.device.{Device}
 import core.voice.{Voice}
 import core.live.{Live}
@@ -465,6 +466,8 @@ impl Conn {
 
     fn tell_state(mut self, retry_ms: u64, why: String) {
         var o = Obj.new().s("t", String("core.conn")).s("state", String(self.state.name())).maybe("server", self.server.copy())
+        // Which instance it is, as links that open a chat name it (shared/open.calx).
+        if let key = self.known("instance_key") { o = o.s("instance", opening.instance_print(key)) }
         if retry_ms > 0 { o = o.i("retry_ms", i64.wrap(retry_ms)) }
         if why.len() > 0 { o = o.s("why", why) }
         self.tell(o.done())

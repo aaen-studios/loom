@@ -16,6 +16,7 @@ The guides are in [`docs/`](docs/): running loom, agents and keys, people, phone
 | `/changelog.xml` | The same as an Atom feed |
 | `/llms.txt` | What loom is, for AI assistants and search |
 | `/404.html` | A page that isn't there |
+| `/open/#c=…&i=…` | Open in loom, from an agent's post on Discord: it tries `loom://chat/…` once, then shows it as Open in loom for this computer and as a QR code for a phone ([`src/scripts/open.ts`](src/scripts/open.ts)). A link that isn't one says it doesn't open anything. Not indexed |
 | `/shop/` | The component shop: search, its categories, Most installed or Newest, and each listed package as a card with its first example drawn |
 | `/shop/sign-in` | Signing in to the component shop, with GitHub or a link by email |
 | `/shop/link?code=…` | Linking a loom to the person signed in: the code the loom shows, with Not mine and Link |

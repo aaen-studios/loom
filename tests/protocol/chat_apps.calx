@@ -244,7 +244,9 @@ fn run(i: Instance, fake: String) ! Error {
     }
     try check(task_chat.len() > 0, "the person's \"start a job on this\" starts a task for the agent")
     let (started, _) = try call_like(fake.copy(), before_job, "POST", "/webhooks/", "Started a job: /context")
-    try check(str_at(started, "query") == some(String("wait=true&with_components=true&thread_id=m1")), "said in its thread on Discord")
+    try check(str_at(started.copy(), "query") == some(String("wait=true&with_components=true&thread_id=m1")), "said in its thread on Discord")
+    let open = "{at(started, "body")}"
+    try check(open.contains(#""label":"Open in loom","url":"https://loom.rip/open/#c="#) and open.contains("#c={task_chat}&i="), "with Open in loom, a link to the task's chat through loom.rip")
     let job_reply = try created(mut app, task_chat.copy(), "agent")
     let job_said = "{at(job_reply, "blocks")}"
     try check(job_said.contains("elliot: The server crashed at 03:00") and job_said.contains("ola: Can someone look?"), "told what was said in the thread, the message it was started from first")

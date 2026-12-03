@@ -3269,6 +3269,11 @@ ACTA_KEY=secret:ACTA_KEY",
             self.open_shop_package(&name, cx);
             return;
         }
+        // Open in loom, on an agent's post on Discord: the chat, on its server.
+        if let Some((conversation, instance)) = crate::single::chat_link(&link) {
+            self.open_chat_link(&conversation, &instance, cx);
+            return;
+        }
         let signed_out = self.here.is_empty()
             && matches!(self.model.conn, None | Some(Conn::SignedOut))
             && !self.local();
@@ -3288,6 +3293,46 @@ ACTA_KEY=secret:ACTA_KEY",
             }
         }
         cx.notify();
+    }
+
+    /// A `loom://chat` link: the server it names comes on screen, and its chat, task or
+    /// thread opens. Anyone in a Discord channel can press Open in loom, so a link for
+    /// a chat this loom hasn't says so.
+    fn open_chat_link(&mut self, conversation: &str, instance: &str, cx: &mut Context<Self>) {
+        let ours = |m: &Model| {
+            m.instance.as_deref() == Some(instance) && m.link_to(conversation).is_some()
+        };
+        if !ours(&self.model) {
+            if let Some(dir) = self
+                .away
+                .iter()
+                .find(|a| ours(&a.model))
+                .map(|a| a.dir.clone())
+            {
+                self.show_server(&dir, cx);
+            }
+        }
+        match self
+            .model
+            .link_to(conversation)
+            .filter(|_| ours(&self.model))
+        {
+            Some(model::LinkTo::Chat(agent)) => {
+                self.popup = None;
+                self.screen = Screen::Chat;
+                self.select(agent, cx);
+            }
+            Some(model::LinkTo::Task(task)) => self.open_task(Some(task), cx),
+            Some(model::LinkTo::Thread(agent, thread)) => self.open_thread(&agent, &thread, cx),
+            None => {
+                self.notice = Some((
+                    "That chat isn't in this loom.".into(),
+                    Instant::now(),
+                    false,
+                ));
+                cx.notify();
+            }
+        }
     }
 
     /// Stops waiting for a yes on the other device, here or in the popup.
