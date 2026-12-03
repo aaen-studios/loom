@@ -41,6 +41,16 @@ pub fn checked(name: String, icon: String) -> (String, String, String) {
     return (n, i, String())
 }
 
+// The icon an app the person names `name` gets (app.save): the first of its
+// words that's a Lucide icon's name, as "drum" in "drum machine", else ICON.
+pub fn icon_of(name: String) -> String {
+    for word in name.to_lower_root().split(" ") {
+        let w = word.trim().copy()
+        if w.len() > 1 and draw.icon(w.copy()) != none { return w }
+    }
+    return String(ICON)
+}
+
 // The ops of the Lucide icon `name`, as an icon node has them (docs/weft-ir.md),
 // for the apps to draw it by.
 pub fn icon_ops(name: String) -> Json {
@@ -170,6 +180,7 @@ fn names_and_icons_are_checked() {
     assert(bad.contains("Lucide"))
     let (_, _, empty) = checked(String(" "), String())
     assert(empty.starts_with("name is empty"))
+    assert(icon_of(String("Drum machine")) == "drum" and icon_of(String("packing list")) == "list" and icon_of(String("Voss")) == ICON)
 }
 
 @test
