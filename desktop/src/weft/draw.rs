@@ -3316,7 +3316,17 @@ impl Draw {
                 cx.stop_propagation();
             });
         match open {
-            Some((at, scroll)) => d.child(self.select_list(n, options, &now, at, scroll, field.get(), bw, pick, window)),
+            Some((at, scroll)) => d.child(self.select_list(
+                n,
+                options,
+                &now,
+                at,
+                scroll,
+                field.get(),
+                bw,
+                pick,
+                window,
+            )),
             None => d,
         }
     }
@@ -3382,7 +3392,9 @@ impl Draw {
         let over = field.top() - gap - edge;
         let tallest = px(320.0 * s).min(under.max(over)).max(px(96.0 * s));
         let mut rows = div()
-            .id(ElementId::Name(format!("{}-{}-list", self.key, n.id).into()))
+            .id(ElementId::Name(
+                format!("{}-{}-list", self.key, n.id).into(),
+            ))
             .flex()
             .flex_col()
             .max_h(tallest - px(2.0 * space::XS + 2.0))
@@ -3392,7 +3404,9 @@ impl Draw {
             let (moved_ui, pick) = (self.ui.clone(), pick.clone());
             rows = rows.child(
                 div()
-                    .id(ElementId::Name(format!("{}-{}-o{i}", self.key, n.id).into()))
+                    .id(ElementId::Name(
+                        format!("{}-{}-o{i}", self.key, n.id).into(),
+                    ))
                     .debug_selector(|| format!("weft-option-{}-{i}", n.id))
                     .flex()
                     .flex_none()
@@ -3402,7 +3416,7 @@ impl Draw {
                     .py(px(space::S))
                     .rounded(px(radius::ROW))
                     .cursor_pointer()
-                    .when(i == at, |d| d.bg(p.hover))
+                    .when(i == at, |d| d.bg(p.active))
                     .child(
                         div()
                             .flex_1()

@@ -11,9 +11,9 @@ mod paint;
 pub mod particles;
 pub mod picks;
 mod raster;
-pub mod sound;
 #[cfg(test)]
 mod select_tests;
+pub mod sound;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;

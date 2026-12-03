@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 // Not `super::*`: GPUI Kit's `test` would stand for the `#[test]` `gpui::test` makes.
 use gpui::{
-    div, point, px, size, AppContext as _, Bounds, Context, IntoElement, Modifiers,
-    ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    div, point, px, size, Bounds, Context, IntoElement, Modifiers, ParentElement as _, Pixels,
+    Render, Styled as _, TestAppContext, VisualTestContext, Window,
 };
 use serde_json::{json, Value};
 
@@ -88,7 +88,7 @@ fn open(cx: &mut TestAppContext, height: f32) -> (VisualTestContext, Rc<RefCell<
         view: form(),
         acts: heard,
     });
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();
     (cx, acts)
 }
@@ -135,7 +135,10 @@ fn a_selects_list_opens_over_the_fields_under_it_and_picks_there(cx: &mut TestAp
         heard(&acts, "top").as_deref(),
         Some("Short GIF of a view being made")
     );
-    assert!(bounds(&mut cx, "weft-list-top").is_none(), "picking closes it");
+    assert!(
+        bounds(&mut cx, "weft-list-top").is_none(),
+        "picking closes it"
+    );
 }
 
 #[gpui::test]
