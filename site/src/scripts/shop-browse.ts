@@ -147,7 +147,11 @@ export async function browsePage(view: HTMLElement): Promise<string | null> {
 		grid(cards, list, (p) => `${p.author} · ${installs(p.installs)}`);
 		state.next = typeof a.body.next === 'number' ? a.body.next : null;
 		more.hidden = state.next === null;
-		empty.textContent = 'Nothing found';
+		empty.textContent = state.q
+			? `Nothing matches “${state.q}”.`
+			: state.category
+				? `Nothing in ${state.category[0].toUpperCase() + state.category.slice(1)} yet.`
+				: 'The shop has no components yet.';
 		empty.hidden = cards.children.length > 0;
 		// The address keeps what's picked, so it can be shared and Back comes back to it.
 		const shown = new URLSearchParams(q);
