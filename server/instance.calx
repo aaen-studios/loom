@@ -16,7 +16,7 @@ import std.hash.{hmac_sha256, sha256}
 import std.http.{Header, get}
 import std.http.server.{Request, Response, Server, ServerSocket, content_type}
 import std.json.{Json, parse}
-import std.net.{Waker as LoopWaker}
+import std.net.{Waker as LoopWaker, host_name}
 import std.env.{os, user_id, variable}
 import std.process
 import std.path.{parent_dir}
@@ -113,6 +113,7 @@ import server.brains
 import server.fallback as fallbacks
 import server.egress
 import server.sandbox
+import server.fence
 import server.stage
 import server.tokenfile
 import server.update
@@ -762,6 +763,7 @@ struct Proc {
     closes: bool    // whether it offers session/close, which a routine run's session gets once it ends
     mcp_http: bool    // whether it connects to MCP servers over HTTP itself
     boxed: bool    // whether it runs in its person's sandbox
+    proxy: turn_failed.Proxy?    // in a sandbox, the address its settings name for its model, which a turn that can't reach it names (LOO-715)
     shared: bool    // whether it runs on the program's settings the owner shared, under a budget
     next_id: i64
     pending: Map<i64, Pending>
@@ -3913,7 +3915,7 @@ fn restarted_reply(store: Store, user: String, run: String, conversation: String
     for m in newest {
         if str_at(m.copy(), "role") == some(String("person")) { answering = str_at(m, "id") ?? String() }
     }
-    let shown = turn_failed.card(String("run_failed"), String("failed"), String("the instance restarted"), program, answering)
+    let shown = turn_failed.card(String("run_failed"), String("failed"), String("the instance restarted"), program, answering, none)
     try store.set_meta("failed_turn/{user}/{conversation}/{agent}", turn_failed.told(shown.copy()))
     let id = try store.new_id("msg")
     let block = Obj.new().s("kind", String("card")).j("card", shown).done()
@@ -26145,16 +26147,25 @@ impl Instance {
             }
         }
         var ender: Command? = none
+        var proxy: turn_failed.Proxy? = none
         if let p = place.copy() {
             let b = i.boxes.copy() else {
                 if i.sandboxed(user.copy()) { fail "Agents of people other than the owner run in their own sandbox, and this instance has none: the owner starts it with --sandboxes podman or --sandboxes docker" }
                 fail "This agent is isolated, so it runs in a sandbox, and this instance has none: on Linux, the owner starts it with --sandboxes podman or --sandboxes docker"
             }
-            try b.ready(p.copy())
+            let (boxed_settings, given) = try i.program_settings(user.copy(), program.copy(), acp_agent.env.copy(), true)
+            // A model's proxy on the server, which the fence keeps the sandbox from,
+            // is reached through pasta on the sandbox's own loopback (LOO-715): only
+            // where the owner's settings name it, the owner's own agents' and a
+            // program they share, never a member's own, which could name any of the
+            // server's services.
+            let owner_settings = if shared or not i.sandboxed(user.copy()) { try i.settings_filled(acp_agent.env.copy()) } else { Obj.new().done() }
+            let (reached, ports) = sandbox.for_sandbox(boxed_settings.copy(), owner_settings, fence.own_addresses(), host_name(), b.runtime.copy(), p.closed)
+            if let (proxy_at, port) = sandbox.proxy_of(boxed_settings, reached.copy()) { proxy = some(turn_failed.Proxy { at: proxy_at, port: port }) }
+            try b.ready_for(p.copy(), ports)
             i.ready_now = p.name()
             if p.closed { _ = try i.door(user.copy(), agent.copy()) }
-            let (boxed_settings, given) = try i.program_settings(user.copy(), program.copy(), acp_agent.env.copy(), true)
-            settings = if claude { acp.compact_env(boxed_settings, window, acp.outside_compacting()) } else { boxed_settings }
+            settings = if claude { acp.compact_env(reached, window, acp.outside_compacting()) } else { reached }
             // Each variable goes in by its name, those for compacting too.
             var names = given
             if let Json.Object(m) = settings.copy() {
@@ -26220,7 +26231,7 @@ impl Instance {
         try i.put_files(place.copy(), [folder.copy()], writes)
         if let names = skill_names { i.drop_old_skills(place.copy(), folder.copy(), names.copy()) }
         let to = try acp.start(key.copy(), command, args, settings, folder, jail, ender, i.lines_to.copy(), i.waker, i.stopped_to.copy())
-        var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>(), quiet: List<String>() }
+        var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, proxy: proxy, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>(), quiet: List<String>() }
         p.pending.insert(1, Pending.Init)
         p.to.send(Out.Send(acp.request(1, "initialize", acp.initialize_params())))
         i.procs.insert(key, p)
@@ -29543,7 +29554,9 @@ impl Instance {
     // session is told of it with its next turn.
     fn failed_block(i: Instance, r: Run, status: String, error: String?) -> Json ! Error {
         let said = error.copy() ?? String()
-        let shown = turn_failed.card(String("run_failed"), status, said, r.program.copy(), if r.starter == "person" { r.answering.copy() } else { String() })
+        var proxy: turn_failed.Proxy? = none
+        if let p = i.procs.find(r.proc.copy()) { proxy = p.proxy.copy() }
+        let shown = turn_failed.card(String("run_failed"), status, said, r.program.copy(), if r.starter == "person" { r.answering.copy() } else { String() }, proxy)
         if not own_seat_of(r.seat.copy()) and not i.watch.alone.contains(r.id.copy()) {
             try i.store.set_meta("failed_turn/{r.user}/{r.conversation}/{r.agent}", turn_failed.told(shown.copy()))
         }
