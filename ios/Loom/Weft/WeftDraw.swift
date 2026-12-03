@@ -951,7 +951,7 @@ struct WContent: View {
                         .foregroundStyle(ctx.text.fg)
                         .padding(1.5)
                 } else {
-                    WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files)
+                    WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files, motion: WDrawMotion(keyframes: ctx.keyframes, ui: ctx.ui, still: ctx.still, node: node.id, persp: s.tf?.persp ?? 0))
                 }
             }
             .accessibilityHidden(d.icon && node.label == nil)
