@@ -44,7 +44,7 @@ import std.toml.{Toml}
 import std.zstd
 import shared.obj.{Obj, at, bool_at, str_at}
 import shared.weft.parse.{parse}
-import shared.weft.tree.{build, is_element, ACTIONS}
+import shared.weft.tree.{build, is_element, ACTIONS, SCRIPT_ACTIONS}
 import shared.weft.templates
 
 // The most bytes a package's archive may be.
@@ -293,6 +293,8 @@ pub fn read_manifest(text: String) -> Manifest ! Error {
         caps.logic = (c.get(String("logic")) ?? Toml.Bool(false)).as_bool() ?? false
         caps.actions = try words_of(c.copy(), "actions")
         for a in caps.actions.copy() {
+            // A component reaches no host and no tool: only a view an agent shows does.
+            if SCRIPT_ACTIONS.split(" ").contains(a.copy()) { fail "capabilities.actions has \"{a}\": a component can't {if a == "fetch" { "fetch" } else { "call its agent's tools" }}, only the view that uses it" }
             if not ACTIONS.split(" ").contains(a.copy()) { fail "capabilities.actions has \"{a}\", which isn't one: {ACTIONS.split(" ").join(", ")}" }
         }
         let data = (text_of(c, "data") ?? String("none")).trim().copy()
@@ -964,6 +966,13 @@ fn a_package_is_held_to_its_capabilities() {
     // A component named for another file is a problem.
     let p4 = from_files(three(String(TOML_OK), String(BUDGET).replace("name=\"Budget\"", "name=\"Other\"")))!
     assert(check(p4, Json.Null, String()).problems.any(|x| x.contains("name it Budget")))
+    // A component fetches nothing and calls no tool.
+    let fetching = String(TOML_OK).replace("actions = [\"reply\"]", "actions = [\"reply\", \"fetch\"]")
+    let why = match from_files(three(fetching, String(BUDGET))) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(why.contains("a component can't fetch"), why)
 }
 
 @test
