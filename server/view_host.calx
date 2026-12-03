@@ -395,8 +395,9 @@ function view() {
   const stateOf = () => (mod && mod.state && typeof mod.state === "object") ? mod.state : globalThis.state;
   class Stop extends Error {}
   // Draws the view, and sends it when it changed, or always for an event. What
-  // a frame or a timer drew (`tick`) waits to be taken before the next frame.
-  function draw(id, tick) {
+  // a frame or a timer drew (`tick`) waits to be taken before the next frame. One
+  // that answers a press says so (`press`): only it may open a sheet.
+  function draw(id, tick, press) {
     if (!mod || stopped) return;
     handlers = new Map();
     nextHandler = 0;
@@ -410,7 +411,7 @@ function view() {
     if (id === undefined && text === last) return;
     last = text;
     if (tick) owed++;
-    post({ t: "tree", tree, state: JSON.parse(s), id: id ?? null, ...(tick ? { tick: true } : {}) });
+    post({ t: "tree", tree, state: JSON.parse(s), id: id ?? null, ...(tick ? { tick: true } : {}), ...(press ? { press: true } : {}) });
   }
   function stop(why) {
     stopped = true;
@@ -435,7 +436,7 @@ function view() {
     realSetTimeout(() => {
       pressing = false;
       pressEvent = null;
-      try { draw(id, tick); } catch (e) { stop(e instanceof Stop ? e.message : show(e)); }
+      try { draw(id, tick, press); } catch (e) { stop(e instanceof Stop ? e.message : show(e)); }
       post({ t: "idle" });
       frameSoon();
       if (after && !stopped) after();

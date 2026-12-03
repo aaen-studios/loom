@@ -125,6 +125,35 @@
 @keyframes weft-draw{0%{--weft-draw:0}100%{--weft-draw:1}}
 .weft-drawin path{stroke-dasharray:1 1;stroke-dashoffset:calc(1 - var(--weft-draw,1))}
 .weft-view[data-weft-off] *{animation-play-state:paused!important}
+.weft-menu{position:fixed;inset:auto;margin:0;width:230px;padding:4px;display:flex;flex-direction:column;background:var(--raised);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius-card,12px);box-shadow:0 10px 30px rgba(0,0,0,.12);font-family:var(--font,system-ui,sans-serif);font-size:var(--size-small,13px);line-height:18px;overflow:visible;z-index:60}
+.weft-menu-sub{position:absolute}
+.weft-menu-row{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:var(--radius-row,6px);cursor:pointer;outline:none;white-space:nowrap}
+.weft-menu-row:hover,.weft-menu-row:focus-visible{background:var(--hover)}
+.weft-menu-row[aria-disabled]{opacity:.45;cursor:default;background:none}
+.weft-menu-row[data-danger]{color:var(--bad)}
+.weft-menu-icon{width:14px;height:14px;flex:none;color:var(--ink-2)}
+.weft-menu-row[data-danger] .weft-menu-icon{color:var(--bad)}
+.weft-menu-icon svg{display:block;width:14px;height:14px}
+.weft-menu-words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.weft-menu-keys{color:var(--ink-3);font-size:var(--size-caption,12px)}
+.weft-menu-end{width:14px;height:14px;flex:none;color:var(--ink-2)}
+.weft-menu-end svg{display:block;width:14px;height:14px}
+.weft-menu-line{margin:4px 0;height:1px;background:var(--line)}
+.weft-menu-ask{padding:8px 12px 4px;color:var(--ink)}
+.weft-menu-acts{display:flex;justify-content:flex-end;gap:4px;padding:8px}
+.weft-menu-cancel,.weft-menu-yes{padding:4px 10px!important;border-radius:var(--radius-row,6px)!important;font-weight:500}
+.weft-menu-cancel{color:var(--ink-2)}.weft-menu-cancel:hover{background:var(--hover)}
+.weft-menu-yes{background:var(--button)!important;color:var(--button-ink)!important}
+.weft-menu-bad{background:var(--bad)!important;color:#fff!important}
+.weft-sheet{padding:0;border:1px solid var(--line);border-radius:var(--radius-card,12px);background:var(--bg);color:var(--ink);width:min(480px,calc(100vw - 32px));min-width:min(280px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.18);font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55}
+.weft-sheet[open]{display:flex;flex-direction:column}
+.weft-sheet::backdrop{background:color-mix(in srgb,var(--bg,#fff) 70%,transparent)}
+.weft-sheet-head{display:flex;align-items:center;gap:8px;height:48px;flex:none;padding:0 8px 0 16px;border-bottom:1px solid var(--line)}
+.weft-sheet-who{flex:1;min-width:0;font-size:var(--size-small,13px);font-weight:500;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.weft-sheet-x{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-row,6px)!important;color:var(--ink-2)}
+.weft-sheet-x:hover{background:var(--hover)}
+.weft-sheet-body{display:flex;flex-direction:column;gap:12px;padding:16px 20px 20px;overflow:auto}
+.weft-sheet-title{font-size:20px;line-height:26px;font-weight:600}
 .weft-media:fullscreen{width:100vw!important;height:100vh!important;border-radius:0!important}
 .weft-media:fullscreen>[data-weft-picture]{flex:1;aspect-ratio:auto!important}
 `;
@@ -584,6 +613,7 @@
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
     if (n.drop && typeof n.drop === "object") dropBox(el, n, cx);
+    if (n.menu && typeof n.menu === "object") menuOn(el, n, cx);
     if (Array.isArray(n.step) && n.t !== "input") el.setAttribute("data-weft-step", JSON.stringify(n.step));
     if (n.fx && typeof n.fx.sound === "string" && typeof cx.view.id === "string") {
       const name = n.fx.sound;
@@ -2557,7 +2587,7 @@
     return el;
   }
 
-  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles, media };
+  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles, sheet, media };
 
   // ---- Markdown, the small part of it a view's `md` needs.
 
@@ -2994,6 +3024,7 @@
     paperclip: ["m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"],
     file: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4"],
     x: ["M18 6 6 18", "m6 6 12 12"],
+    check: ["M20 6 9 17l-5-5"],
   };
 
   function glyph(name, size) {
@@ -3279,7 +3310,9 @@
         const value = press.action === "reply" ? vals.map(([k, v]) => `${k}: ${said(v)}`).join("\n") : Object.fromEntries(vals);
         // Sent as the form, which the instance checks by its fields.
         emit(cx, press, value, form.node || n.id);
-      } else if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
+        sentFrom(el);
+      } else if (typeof p.sheet === "string") openSheet(cx, p.sheet);
+      else if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
       else if (typeof p.action === "string") emit(cx, Object.assign({}, p), p.value === undefined ? null : p.value, n.id);
     };
     el.addEventListener("click", (e) => {
@@ -3291,6 +3324,316 @@
       e.preventDefault();
       go(e);
     });
+  }
+
+  // ---- Menus and sheets (docs/weft-spec.md, "Menus and sheets"): a node's menu, as a
+  // popover under its button or at a right click, and a sheet, as a dialog over the page.
+
+  // The menu open now, one in the page at a time.
+  let menuOpen = null;
+
+  function closeMenu() {
+    if (!menuOpen) return;
+    const m = menuOpen;
+    menuOpen = null;
+    if (m.isConnected) {
+      try {
+        if (m.matches(":popover-open")) m.hidePopover();
+      } catch (e) {
+        // Not a popover where the browser has none.
+      }
+      m.remove();
+    }
+  }
+
+  function menuOn(el, n, cx) {
+    const m = n.menu;
+    // A locked node's menu doesn't open, as its press doesn't go.
+    if (n.disabled === true) return;
+    if (!Array.isArray(m.items)) return;
+    const open = (x, y, under) => {
+      closeMenu();
+      const panel = div("weft-menu");
+      panel.setAttribute("role", "menu");
+      panel.setAttribute("popover", "auto");
+      // The view's own colours, as its theme has them.
+      for (const k of ["bg", "raised", "raised-2", "hover", "line", "line-strong", "ink", "ink-2", "ink-3", "bad", "button", "button-ink"]) {
+        const v = getComputedStyle(cx.container).getPropertyValue(`--${k}`);
+        if (v) panel.style.setProperty(`--${k}`, v);
+      }
+      panel.style.setProperty("--weft-accent", getComputedStyle(cx.container).getPropertyValue("--weft-accent"));
+      menuRows(panel, m.items, n, cx, 0);
+      (el.closest("dialog") || document.body).appendChild(panel);
+      menuOpen = panel;
+      panel.addEventListener("toggle", (e) => {
+        if (e.newState === "closed" && menuOpen === panel) closeMenu();
+      });
+      try {
+        panel.showPopover();
+      } catch (e) {
+        // Without popovers it's an ordinary box over the page, closed by a press outside.
+        setTimeout(() => document.addEventListener("pointerdown", (d) => !panel.contains(d.target) && closeMenu(), { once: true }));
+      }
+      const w = panel.offsetWidth, h = panel.offsetHeight, M = 8;
+      const left = under ? x - w : x;
+      const top = y + h + M > innerHeight && under ? under.top - h - 4 : y;
+      panel.style.left = Math.max(M, Math.min(left, innerWidth - w - M)) + "px";
+      panel.style.top = Math.max(M, Math.min(top, innerHeight - h - M)) + "px";
+      if (!cx.still && panel.animate) panel.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: "ease-out" });
+      const first = panel.querySelector("[role=menuitem]:not([aria-disabled])");
+      if (first) first.focus({ preventScroll: true });
+    };
+    if (m.on === "context") {
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        open(e.clientX, e.clientY, null);
+      });
+      return;
+    }
+    el.style.cursor = "pointer";
+    if (!el.hasAttribute("role")) el.setAttribute("role", "button");
+    el.setAttribute("aria-haspopup", "menu");
+    if (el.tabIndex < 0) el.tabIndex = 0;
+    const go = (e) => {
+      e.stopPropagation();
+      if (menuOpen && menuOpen.__weftOn === el) return closeMenu();
+      const r = el.getBoundingClientRect();
+      open(r.right, r.bottom + 4, r);
+      if (menuOpen) menuOpen.__weftOn = el;
+    };
+    el.addEventListener("click", go);
+    el.addEventListener("keydown", (e) => {
+      if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      go(e);
+    });
+  }
+
+  // The rows of a menu's `items` into `panel`: an item's icon, words, keys and check, a
+  // submenu beside it on hover, and an item that asks first asking in the menu.
+  function menuRows(panel, items, n, cx, depth) {
+    for (const it of items) {
+      if (!it || typeof it !== "object") continue;
+      if (it.divider === true) {
+        panel.appendChild(div("weft-menu-line"));
+        continue;
+      }
+      const row = document.createElement("div");
+      row.className = "weft-menu-row";
+      row.setAttribute("role", it.checked === undefined ? "menuitem" : "menuitemcheckbox");
+      if (it.checked !== undefined) row.setAttribute("aria-checked", String(it.checked === true));
+      row.tabIndex = -1;
+      if (it.danger === true) row.setAttribute("data-danger", "");
+      if (it.disabled === true) row.setAttribute("aria-disabled", "true");
+      const mark = div("weft-menu-icon");
+      if (Array.isArray(it.ops) && it.ops.length) mark.appendChild(drawing(it.ops, [0, 0, 24, 24], false, cx));
+      row.appendChild(mark);
+      const words = div("weft-menu-words");
+      words.textContent = String(it.label || "");
+      row.appendChild(words);
+      if (typeof it.keys === "string" && it.keys) {
+        const k = div("weft-menu-keys");
+        k.textContent = it.keys;
+        row.appendChild(k);
+      }
+      if (it.checked === true) {
+        const c = div("weft-menu-end");
+        c.appendChild(glyph("check", 14));
+        row.appendChild(c);
+      }
+      const subs = Array.isArray(it.items) && depth === 0 ? it.items : null;
+      if (subs) {
+        const c = div("weft-menu-end");
+        c.appendChild(chevron("right"));
+        row.appendChild(c);
+        row.setAttribute("aria-haspopup", "menu");
+        let sub = null;
+        const show = () => {
+          panel.querySelectorAll(":scope > .weft-menu-sub").forEach((s) => s !== sub && s.remove());
+          if (sub && sub.isConnected) return;
+          sub = div("weft-menu weft-menu-sub");
+          sub.setAttribute("role", "menu");
+          menuRows(sub, subs, n, cx, 1);
+          panel.appendChild(sub);
+          const r = row.getBoundingClientRect(), p = panel.getBoundingClientRect();
+          const right = p.right + sub.offsetWidth + 8 < innerWidth;
+          sub.style.left = (right ? p.width - 1 : -sub.offsetWidth + 1) + "px";
+          sub.style.top = r.top - p.top - 5 + "px";
+        };
+        row.addEventListener("mouseenter", show);
+        row.addEventListener("click", (e) => {
+          e.stopPropagation();
+          show();
+          const f = sub && sub.querySelector("[role^=menuitem]:not([aria-disabled])");
+          if (f) f.focus({ preventScroll: true });
+        });
+      } else {
+        row.addEventListener("mouseenter", () => panel.querySelectorAll(":scope > .weft-menu-sub").forEach((s) => s.remove()));
+        if (it.disabled !== true && it.press && typeof it.press === "object") {
+          const run = () => {
+            closeMenu();
+            const p = it.press;
+            if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
+            else if (typeof p.sheet === "string") openSheet(cx, p.sheet);
+            else if (typeof p.action === "string") {
+              const press = Object.assign({}, p);
+              delete press.confirm;
+              emit(cx, press, p.value === undefined ? null : p.value, n.id);
+            }
+          };
+          row.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const q = it.press.confirm;
+            if (typeof q === "string" && q) ask(panel, q, it, run);
+            else run();
+          });
+        }
+      }
+      row.addEventListener("keydown", (e) => {
+        const rows = [...row.parentElement.querySelectorAll(":scope > [role^=menuitem]:not([aria-disabled])")];
+        const at = rows.indexOf(row);
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const to = rows[(at + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length];
+          if (to) to.focus({ preventScroll: true });
+        } else if (e.key === "Enter" || e.key === " " || (e.key === "ArrowRight" && subs)) {
+          e.preventDefault();
+          row.click();
+        } else if (e.key === "ArrowLeft" && depth > 0) {
+          e.preventDefault();
+          const up = row.parentElement;
+          up.remove();
+        } else if (e.key === "Escape") closeMenu();
+      });
+      panel.appendChild(row);
+    }
+  }
+
+  // An item that asks first: its question in the menu, in place of its rows, with Cancel
+  // and the item's own words.
+  function ask(panel, words, it, run) {
+    const kept = [...panel.childNodes];
+    const q = div("weft-menu-ask");
+    q.textContent = words;
+    const acts = div("weft-menu-acts");
+    const b = (words, cls, then) => {
+      const e = document.createElement("button");
+      e.type = "button";
+      e.className = "weft-b " + cls;
+      e.textContent = words;
+      e.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        then();
+      });
+      acts.appendChild(e);
+      return e;
+    };
+    b("Cancel", "weft-menu-cancel", () => panel.replaceChildren(...kept));
+    const yes = b(String(it.label || "OK"), it.danger === true ? "weft-menu-yes weft-menu-bad" : "weft-menu-yes", run);
+    panel.replaceChildren(q, acts);
+    yes.focus({ preventScroll: true });
+  }
+
+  // A sheet: a dialog over the page, the agent's thread and the view's title at its top,
+  // which the view can't draw over, then its title and what's in it.
+  function sheet(n, s, cx) {
+    const d = document.createElement("dialog");
+    d.className = "weft-sheet";
+    const name = typeof n.name === "string" && n.name ? n.name : null;
+    const key = name || String(n.id);
+    if (!cx.state.sheets) cx.state.sheets = { open: new Set(), shut: new Set(), shown: new Set(), els: {} };
+    const st = cx.state.sheets;
+    st.els[key] = d;
+    d.__weftState = st;
+    if (name) d.setAttribute("data-weft-sheet", name);
+    const head = div("weft-sheet-head");
+    const mark = liveMark("slow");
+    head.appendChild(mark);
+    const who = div("weft-sheet-who");
+    who.textContent = String(cx.view.title || "");
+    head.appendChild(who);
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "weft-b weft-sheet-x";
+    x.setAttribute("aria-label", "Close");
+    x.appendChild(glyph("x", 16));
+    x.addEventListener("click", () => d.close());
+    head.appendChild(x);
+    d.appendChild(head);
+    const body = div("weft-sheet-body");
+    const h = div("weft-sheet-title");
+    h.setAttribute("role", "heading");
+    h.setAttribute("aria-level", "2");
+    h.textContent = String(n.title || "");
+    body.appendChild(h);
+    const inside = div();
+    inside.style.display = "flex";
+    inside.style.flexDirection = "column";
+    apply(inside, decls(s, cx));
+    for (const k of kids(n)) inside.appendChild(node(k, cx));
+    body.appendChild(inside);
+    d.appendChild(body);
+    // A press on the dim around it closes it.
+    d.addEventListener("click", (e) => {
+      if (e.target !== d) return;
+      const r = d.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+    });
+    d.addEventListener("close", () => {
+      // Taken out of the page by a new drawing: that drawing has it.
+      if (!d.isConnected) return;
+      // Closed by a form sent in it: nothing more to do, this once.
+      if (d.__weftQuiet) {
+        d.__weftQuiet = false;
+        return;
+      }
+      st.open.delete(key);
+      st.shown.delete(key);
+      if (n.open === true) st.shut.add(key);
+      if (typeof n.close === "string" && n.close) emit(cx, { handler: n.close }, null, n.id);
+    });
+    if (n.open !== true) st.shut.delete(key);
+    const shown = n.open === true ? !st.shut.has(key) : name !== null && st.open.has(name);
+    if (shown) cx.after.push(() => showSheet(d, key, cx));
+    else st.shown.delete(key);
+    return d;
+  }
+
+  function showSheet(d, key, cx) {
+    const st = cx.state.sheets;
+    if (!d.isConnected || d.open) return;
+    try {
+      d.showModal();
+    } catch (e) {
+      d.setAttribute("open", "");
+    }
+    if (st.shown.has(key)) return;
+    st.shown.add(key);
+    if (!cx.still && d.animate) d.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(0, 0, 0.58, 1)" });
+    const f = d.querySelector(".weft-sheet-body input, .weft-sheet-body select, .weft-sheet-body textarea, .weft-sheet-body [tabindex='0']");
+    if (f) f.focus({ preventScroll: true });
+  }
+
+  // A press asks for the sheet `name`: it opens, as the person's own.
+  function openSheet(cx, name) {
+    const st = cx.state.sheets;
+    if (!st || !st.els[name]) return;
+    st.open.add(name);
+    showSheet(st.els[name], name, cx);
+  }
+
+  // A form sent from inside a sheet opened by its name closes it.
+  function sentFrom(el) {
+    const d = el.closest && el.closest("dialog.weft-sheet[data-weft-sheet]");
+    if (!d) return;
+    const st = d.__weftState;
+    d.__weftQuiet = true;
+    if (st) {
+      st.open.delete(d.getAttribute("data-weft-sheet"));
+      st.shown.delete(d.getAttribute("data-weft-sheet"));
+    }
+    d.close();
   }
 
   function tipOn(el, words, cx) {

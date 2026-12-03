@@ -413,6 +413,75 @@ pub fn only_drawn(had: Json, now: Json) -> bool {
     return not ops.any(|o| str_at(o.copy(), "op") == some(String("set")))
 }
 
+// A drawing of `now`'s from its logic that didn't answer the person's press opens
+// no sheet (docs/weft-spec.md, "Menus and sheets"): a timer, a frame or a move
+// can't put one over the chat. Each sheet open in `now` that wasn't open in `had`
+// (by its id, its name or its title) is drawn shut; `had` is null for a view's
+// first drawing.
+pub fn sheets_held(had: Json, now: own Json) -> Json {
+    let tree = at(now.copy(), "tree")
+    if not "{tree}".contains("\"open\":true") { return now }
+    var open = List<String>()
+    open_sheets(at(had, "tree"), mut open)
+    var shut = false
+    let held = held_tree(tree, open, mut shut)
+    if not shut { return now }
+    return merge(now, Obj.new().j("tree", held).done())
+}
+
+fn sheet_marks(n: Json) -> List<String> {
+    var out = List<String>()
+    for k in ["id", "name", "title"] {
+        if let v = str_at(n.copy(), k) { out.push("{k}:{v}") }
+    }
+    return out
+}
+
+fn open_sheets(n: Json, out: mut List<String>) {
+    if str_at(n.copy(), "t") == some(String("sheet")) and bool_at(n.copy(), "open") == some(true) {
+        for m in sheet_marks(n.copy()) { out.push(m.copy()) }
+    }
+    if let Json.Array(kids) = at(n.copy(), "c") {
+        for k in kids { open_sheets(k, mut out) }
+    }
+    if let Json.Array(rows) = at(n, "rows") {
+        for r in rows {
+            if let Json.Array(cells) = at(r, "cells") {
+                for c in cells { open_sheets(c, mut out) }
+            }
+        }
+    }
+}
+
+fn held_tree(n: Json, open: List<String>, shut: mut bool) -> Json {
+    var out = n.copy()
+    if str_at(n.copy(), "t") == some(String("sheet")) and bool_at(n.copy(), "open") == some(true) {
+        if not sheet_marks(n.copy()).any(|m| open.contains(m.copy())) {
+            out = merge(out, Obj.new().b("open", false).done())
+            shut = true
+        }
+    }
+    if let Json.Array(kids) = at(n.copy(), "c") {
+        var list = List<Json>()
+        for k in kids { list.push(held_tree(k, open.copy(), mut shut)) }
+        out = merge(out, Obj.new().j("c", Json.Array(list)).done())
+    }
+    if let Json.Array(rows) = at(n, "rows") {
+        var rs = List<Json>()
+        for r in rows {
+            var row = r.copy()
+            if let Json.Array(cells) = at(r, "cells") {
+                var cs = List<Json>()
+                for c in cells { cs.push(held_tree(c, open.copy(), mut shut)) }
+                row = merge(row, Obj.new().j("cells", Json.Array(cs)).done())
+            }
+            rs.push(row)
+        }
+        out = merge(out, Obj.new().j("rows", Json.Array(rs)).done())
+    }
+    return out
+}
+
 // `view` stopped, saying why, one rev on: it keeps its last tree.
 pub fn stopped(view: Json, why: String) -> Json {
     return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
@@ -1211,8 +1280,10 @@ pub fn answer_refused(view: Json, node: String, action: str) -> String {
     if str_at(at(n.copy(), "form"), "action") == some(String(action)) { return String() }
     if action == "reply" and str_at(at(n.copy(), "press"), "action") == some(String("reply")) { return String() }
     // A box that takes a drop replies with the files dropped in it.
-    if action == "reply" and str_at(at(at(n, "drop"), "press"), "action") == some(String("reply")) { return String() }
-    return if action == "reply" { "{node} isn't a button, a form or a drop box that replies." } else { "{node} isn't a form that sends to the agent." }
+    if action == "reply" and str_at(at(at(n.copy(), "drop"), "press"), "action") == some(String("reply")) { return String() }
+    // An item of its menu that replies (docs/weft-spec.md, "Menus and sheets").
+    if action == "reply" and "{at(n, "menu")}".contains("\"action\":\"reply\"") { return String() }
+    return if action == "reply" { "{node} isn't a button, a form, a drop box or a menu item that replies." } else { "{node} isn't a form that sends to the agent." }
 }
 
 // `view` answered through `node` at `at_ms`: a form, with its fields' `values`
@@ -1449,7 +1520,9 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
             let kind = str_at(j.copy(), "t") ?? String()
             let id = str_at(j.copy(), "id") ?? String()
             let is_node = kind.len() > 0 and id.len() > 0
-            if is_node and not l.form and id == l.node { return (chosen_button(j), true) }
+            // The node answered with: marked, unless it was an item of its menu, which is
+            // locked below as the others are.
+            if is_node and not l.form and id == l.node and at(j.copy(), "menu") == Json.Null { return (chosen_button(j), true) }
             let here = inside or (is_node and l.form and id == l.node)
             let press = at(j.copy(), "press")
             if is_node and here and bool_at(press.copy(), "submit") == some(true) { return (sent_line(id, l.time.copy()), false) }
@@ -1464,6 +1537,8 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
             }
             var n = o.done()
             if not is_node { return (n, false) }
+            // A menu's items that reply are locked too.
+            if let Json.Object(menu) = at(n.copy(), "menu") { n = merge(n, Obj.new().j("menu", Json.Object(locked_menu(menu))).done()) }
             if here and (kind == "input" or kind == "select" or kind == "toggle") {
                 if let name = str_at(n.copy(), "name") {
                     let sent = l.values.get(name) ?? Json.Null
@@ -1486,6 +1561,26 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
         },
         _ => return (j.copy(), false),
     }
+}
+
+// An answered view's menu: each item that replies, or sends to the agent,
+// disabled, as a button that did is.
+fn locked_menu(menu: LinkedMap<String, Json>) -> LinkedMap<String, Json> {
+    var out = menu.copy()
+    if let Json.Array(items) = Json.Object(menu.copy()).get(String("items")) ?? Json.Null {
+        var list = List<Json>()
+        for it in items {
+            let act = str_at(at(it.copy(), "press"), "action") ?? String()
+            var x = it.copy()
+            if act == "reply" or act == "agent" { x = merge(without(x, "press"), Obj.new().b("disabled", true).done()) }
+            if let Json.Object(sub) = x.copy() {
+                if sub.contains(String("items")) { x = Json.Object(locked_menu(sub)) }
+            }
+            list.push(x)
+        }
+        out.insert(String("items"), Json.Array(list))
+    }
+    return out
 }
 
 // A node made quiet: `opacity` on its style.
@@ -2090,4 +2185,34 @@ fn a_reply_line_reads_back_as_its_field() {
     assert(m.problems.len() == 0, "{m.problems}")
     let (_, values) = answered_by_words(m.view, String("Diet: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22")) ?? (String(), Json.Null)
     assert("{values}" == #"{"Diet":["Vegetarian","Nut allergy"],"Stay":{"from":"2026-12-19","to":"2026-12-22"}}"#, "{values}")
+}
+
+@test
+fn only_a_press_opens_a_sheet() {
+    let shut = #"{"tree":{"t":"box","id":"n0","c":[{"t":"sheet","id":"n1","title":"Rename","open":false,"c":[]}]}}"#
+    let open = #"{"tree":{"t":"box","id":"n0","c":[{"t":"sheet","id":"n1","title":"Rename","open":true,"c":[]}]}}"#
+    let had = parse(String(shut))!
+    let now = parse(String(open))!
+    // A timer's drawing that opens it is drawn with it shut.
+    let held = sheets_held(had.copy(), now.copy())
+    assert(held.pointer(String("/tree/c/0/open")) == some(Json.Bool(false)), "{held}")
+    // One open already stays open, and a first drawing opens nothing.
+    assert(sheets_held(now.copy(), now.copy()) == now, "{now}")
+    assert(sheets_held(Json.Null, now.copy()).pointer(String("/tree/c/0/open")) == some(Json.Bool(false)))
+    // Moved to another id, it's the same sheet by its title.
+    let moved = parse(String(#"{"tree":{"t":"box","id":"n0","c":[{"t":"text","id":"n1"},{"t":"sheet","id":"n2","title":"Rename","open":true,"c":[]}]}}"#))!
+    assert(sheets_held(now, moved.copy()) == moved)
+}
+
+@test
+fn an_answered_views_menu_replies_no_more() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","menu":{"on":"press","items":[{"label":"Book","press":{"action":"reply","value":"Book"}},{"label":"Copy","press":{"action":"copy","value":"x"}}]}},{"t":"box","id":"n2","press":{"action":"reply","value":"No"}}]}"#))!
+    let answer = Obj.new().s("node", String("n2")).s("time", String("14:02")).done()
+    let out = locked(tree, answer)
+    assert(out.pointer(String("/c/0/menu/items/0/disabled")) == some(Json.Bool(true)) and out.pointer(String("/c/0/menu/items/0/press")) == none, "{out}")
+    assert(out.pointer(String("/c/0/menu/items/1/press/action")) == some(Json.Str(String("copy"))), "{out}")
+    // Answered from that menu itself: its reply items lock as well, and the node isn't
+    // marked as a button pressed.
+    let by_menu = locked(parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","menu":{"on":"press","items":[{"label":"Book","press":{"action":"reply","value":"Book"}}]}}]}"#))!, Obj.new().s("node", String("n1")).s("time", String("14:02")).done())
+    assert(by_menu.pointer(String("/c/0/menu/items/0/press")) == none and by_menu.pointer(String("/c/1")) == none, "{by_menu}")
 }
