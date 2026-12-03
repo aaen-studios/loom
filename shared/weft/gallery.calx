@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown dashboard diagram drum-machine exchange-rates form-card form gallery game heatmap html kanban life line-chart live noughts-agents packing-list pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme tilt timeline weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock compare confetti countdown dashboard diagram drum-machine exchange-rates form-card form gallery game heatmap html kanban life line-chart live noughts-agents packing-list pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme ticket tilt timeline weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -227,52 +227,6 @@ pub fn source(name: String) -> str? {
           <circle cx="130" cy="130" r="6" fill="var(--accent)" />
         </svg>
       </box>
-    )
-  }
-</script>
-</view>
-"#)
-    }
-    if name == "collage" {
-        return some(#"
-<view title="Collage" width="fit" actions="export">
-<script>
-  type Photo = { file: string, name: string, w?: number, h?: number }
-  export const state = { photos: [] as Photo[], saved: "" }
-
-  // Photos picked or dropped fill the grid in order, the newest nine kept.
-  function add(files: Photo[]) {
-    state.photos = [...state.photos, ...files].slice(-9)
-    state.saved = ""
-  }
-
-  async function save() {
-    const f = await act("export", { node: "grid", name: "Collage" })
-    state.saved = f.name
-  }
-
-  export default function View() {
-    const cells = Array.from({ length: 9 }, (_, i) => state.photos[i])
-    return (
-      <col class="w-[320px] gap-3 p-4 rounded-2xl border border-line bg-raised">
-        <row class="items-center gap-2">
-          <h3 class="text-[15px] font-semibold">Collage</h3>
-          <spacer />
-          <text class="text-xs text-ink-3 tabular-nums">{state.photos.length} of 9</text>
-        </row>
-        <box id="grid" drop accept="image/*" onDrop={add} class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-raised-2">
-          {cells.map((p) => p
-            ? <img src={"loom:file/" + p.file} alt={p.name} fit="cover" class="w-full aspect-square rounded-md" />
-            : <box class="w-full aspect-square rounded-md bg-bg" />)}
-        </box>
-        <input type="file" accept="image/*" multiple onPick={add} />
-        <row class="gap-2 items-center">
-          <button variant="ghost" disabled={state.photos.length === 0} onClick={() => { state.photos = []; state.saved = "" }}>Clear</button>
-          <spacer />
-          {state.saved && <text class="text-xs text-ink-3">Saved {state.saved}</text>}
-          <button disabled={state.photos.length === 0} onClick={save}>Export</button>
-        </row>
-      </col>
     )
   }
 </script>
@@ -965,6 +919,44 @@ pub fn source(name: String) -> str? {
   </col>
 </view>
 "#)
+    }
+    if name == "ticket" {
+        return some(##"
+<view title="Concert ticket" width="fit">
+  <box class="w-fit p-8">
+    <col class="group w-[300px] gap-3 p-4 rounded-2xl bg-raised border border-line shadow-lg rotate-[-4deg] hover:scale-105 transition">
+      <box class="relative h-24 rounded-xl overflow-hidden bg-indigo-950">
+        <box class="absolute left-[96px] -top-[72px] size-[120px] rounded-3xl bg-gradient-to-br from-fuchsia-500 to-orange-400 rotate-12 group-hover:rotate-45 transition duration-500" />
+        <col class="absolute left-3 bottom-2.5">
+          <text class="text-[11px] font-semibold uppercase tracking-widest text-white/80">Grieghallen, Bergen</text>
+          <text class="text-lg font-bold text-white">Kings of Convenience</text>
+        </col>
+      </box>
+      <svg class="w-full h-10 rounded-lg" viewBox="0 0 268 40">
+        <defs>
+          <linearGradient id="sea" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#0ea5e9" />
+            <stop offset="1" stop-color="#8b5cf6" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="268" height="40" fill="#e0f2fe" />
+        <path d="M0 24 C45 8 90 40 134 22 C178 4 223 36 268 18 L268 40 L0 40 Z" fill="url(#sea)" />
+      </svg>
+      <row class="justify-between items-center">
+        <col>
+          <text class="text-xs text-ink-3">Sat 12 Dec, doors 19:00</text>
+          <text class="text-sm font-semibold">Row F, seat 14</text>
+        </col>
+        <canvas class="size-14 rounded-xl" viewBox="0 0 56 56" draw={[
+          {"op": "rect", "x": 0, "y": 0, "w": 56, "h": 56, "fill": "#fef3c7"},
+          {"op": "circle", "cx": 28, "cy": 28, "r": 17, "fill": "#f59e0b", "shadow": {"x": 0, "y": 0, "blur": 6, "color": "#f59e0b"}},
+          {"op": "text", "x": 28, "y": 28, "text": "F14", "size": 12, "fill": "#451a03", "anchor": "middle"}
+        ]} />
+      </row>
+    </col>
+  </box>
+</view>
+"##)
     }
     if name == "tilt" {
         return some(#"
