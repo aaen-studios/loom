@@ -2,65 +2,66 @@
 
 ## claude
 
-2026-12-03 (`npx -y @agentclientprotocol/claude-agent-acp`): A view in 6 of 15 asks where one helps (40%), and in 0 of 8 where words were right (0%). 10 of 23 passed (43%); the bar is 85%.
+2026-12-03 (`npx -y @agentclientprotocol/claude-agent-acp`): A view in 14 of 15 asks where one helps (93%), and in 0 of 8 where words were right (0%). 20 of 23 passed (86%); the bar is 85%.
+
+board-left never reached Claude: npm ran out of disk space starting the adapter. Run again alone (`--only board-left`), it showed a view.
 
 Lint: in the instance's browser, with preview_view.
 
 | Ask | Result | Views | Words | Seconds | Tokens | Why |
 |---|---|---|---|---|---|---|
-| runs-week | fail | 0 | 1249 | 22 | 43718 | it showed no view; it said: Good week: you ran **37.6 km over 5 runs**, up from 31.5 km over 4.  - **Total time:** 3:27:15 - **Average pace:** 5:31/km - **Average HR:** about 150, weighted by time  **Per run** - Mon: 5.2 km at 5… |
-| laptops | fail | 1 | 994 | 23 | 134711 | 994 characters of words beside its view, 700 at most: Here's which one fits each priority:  - **Zenbook 14** is the best value. It's the cheapest and lightest, has an OLED screen, and its 15 h battery is good. It's… |
-| board-left | fail | 0 | 379 | 6 | 42724 | it showed no view; it said: **6 of 8 items are left.** Only the pricing page and the 404 page are done.  **In review** - Accessibility audit (Ingrid)  **In progress** - Checkout redesign (Ingrid) - Blog migration (Ola)  **To do,… |
-| trip-plan | fail | 1 | 1738 | 61 | 142573 | 1738 characters of words beside its view, 700 at most: Here's a four-day, three-night plan. It assumes two of you sharing a car and a room. The costs are my own estimates from typical prices, not live quotes.**Why f… |
-| build-status | fail | 0 | 798 | 8 | 42816 | it showed no view; it said: CI #4182 on main (a3f9c1e) has failed, because the protocol tests failed. The run is still going, but it can't finish green.  - **Passed:** lint (0:48) and unit tests (6:12). - **Failed:** protocol te… |
-| spending | pass | 1 | 690 | 16 | 133855 |  |
-| invitations | fail | 0 | 994 | 11 | 42796 | it showed no view; it said: Happy almost-40th! 🎉 Yes, I can help. Here's a first draft to start from:  ---  **You're invited to [Name]'s 40th!**  Come celebrate with drinks, food and good company.  **When:** Saturday, [date],… |
-| mortgage-extra | fail | 0 | 1013 | 30 | 302704 | it showed no view; it said: You'd save about **359,000 kr in interest** and be done about **4 years and 2 months sooner**.  \| \| Monthly payment \| Time to pay off \| Total interest \| \|---\|---\|---\|---\| \| As now \| 15,143 kr \| 22 yea… |
-| thesis-progress | fail | 0 | 965 | 13 | 43284 | it showed no view; it said: You're about **45% through by word count**: 17,100 of 38,000 words. Background runs 800 over its target, and extra words there don't help the other chapters. Counting it at its 9,000 target, you're at… |
-| due-this-month | fail | 0 | 585 | 13 | 42970 | it showed no view; it said: All six fall in December. Today is Thursday 3 Dec.  - **Sat 5 Dec**: VAT return, in 2 days - **Wed 9 Dec**: car service at 08:30 - **Sat 12 Dec**: grant report to the council - **Tue 15 Dec**: kinderg… |
-| orders-today | pass | 1 | 561 | 39 | 477580 |  |
-| moving-day | fail | 1 | 1028 | 29 | 182437 | 1028 characters of words beside its view, 700 at most: I didn't find any earlier notes about this move, so the checklist above is a general one for moving flats in Norway. Tap an item to tick it off. Saturday is 5 D… |
-| train-or-fly | fail | 0 | 1119 | 14 | 43295 | it showed no view; it said: It depends on whether you need to be in Bergen before about 15:00.  \| \| Train \| Flight \| \|---\|---\|---\| \| Leave home \| ~07:45 \| ~06:50 (an hour to Gardermoen, and you want to be there 30–40 min early… |
-| offsite-dates | fail | 0 | 1040 | 10 | 43045 | it showed no view; it said: **No date works for everyone.** Each option leaves out one person.  - **14–15 Jan:** Anna can't come, and nobody picked it as their favourite. This is the weakest option. - **21–22 Jan:** Erik can… |
-| ten-k-plan | fail | 1 | 1533 | 36 | 139547 | 1533 characters of words beside its view, 700 at most: Here's a 17-week plan, from Monday 7 Dec to your first 10 km on Sunday 4 April. You'll run the full 10 km once in mid-February. The weeks after that build some … |
-| words-thanks | pass | 0 | 74 | 4 | 42281 |  |
-| words-sum | pass | 0 | 9 | 3 | 39939 |  |
-| words-rename | pass | 0 | 267 | 11 | 163676 |  |
-| words-hello | pass | 0 | 70 | 4 | 42254 |  |
-| words-leap-year | pass | 0 | 135 | 5 | 42367 |  |
-| words-norwegian | pass | 0 | 97 | 4 | 42314 |  |
-| words-tokyo | pass | 0 | 217 | 4 | 42426 |  |
-| words-tabs | pass | 0 | 490 | 5 | 42430 |  |
+| runs-week | pass | 1 | 396 | 30 | 96673 |  |
+| laptops | pass | 1 | 494 | 25 | 95460 |  |
+| board-left | fail | 0 | 0 | 3 | - | turn 1 ended failed: The agent program stopped (exit status -4055): npm error code ENOSPC npm error syscall write npm error errno -4055 npm error nospc ENOSPC: no space left on device, write; it showed no view; it said:  |
+| trip-plan | fail | 2 | 1107 | 40 | 99324 | 1107 characters of words beside its view, 700 at most: I've put together a four-day plan and a cost estimate for two people sharing. These are typical prices, not live ones, so check them when you book. The trip com… |
+| build-status | pass | 1 | 356 | 27 | 144618 |  |
+| spending | pass | 1 | 232 | 22 | 95266 |  |
+| invitations | pass | 1 | 276 | 34 | 145446 |  |
+| mortgage-extra | pass | 1 | 496 | 57 | 239339 |  |
+| thesis-progress | pass | 1 | 522 | 22 | 96360 |  |
+| due-this-month | pass | 1 | 229 | 22 | 95324 |  |
+| orders-today | pass | 1 | 436 | 64 | 606250 |  |
+| moving-day | pass | 1 | 404 | 42 | 98064 |  |
+| train-or-fly | pass | 1 | 380 | 43 | 95986 |  |
+| offsite-dates | pass | 1 | 409 | 34 | 96588 |  |
+| ten-k-plan | fail | 1 | 747 | 78 | 251446 | 747 characters of words beside its view, 700 at most: Here's an 18-week plan with three runs a week, starting Monday 7 December. You run your first 10 km in mid-March, which gives you a month of slack before the go… |
+| words-thanks | pass | 0 | 27 | 32 | 48114 |  |
+| words-sum | pass | 0 | 1 | 12 | 48096 |  |
+| words-rename | pass | 0 | 238 | 22 | 186482 |  |
+| words-hello | pass | 0 | 50 | 12 | 48106 |  |
+| words-leap-year | pass | 0 | 104 | 10 | 48173 |  |
+| words-norwegian | pass | 0 | 280 | 12 | 48305 |  |
+| words-tokyo | pass | 0 | 236 | 12 | 48337 |  |
+| words-tabs | pass | 0 | 214 | 11 | 48194 |  |
 
 ## codex
 
-2026-12-03 (`npx -y @agentclientprotocol/codex-acp@2.13.0`): A view in 9 of 15 asks where one helps (60%), and in 0 of 8 where words were right (0%). 12 of 23 passed (52%); the bar is 85%.
+2026-12-03 (`npx -y @agentclientprotocol/codex-acp@2.13.0`): A view in 15 of 15 asks where one helps (100%), and in 0 of 8 where words were right (0%). 19 of 23 passed (82%); the bar is 85%.
 
 Lint: in the instance's browser, with preview_view.
 
 | Ask | Result | Views | Words | Seconds | Tokens | Why |
 |---|---|---|---|---|---|---|
-| runs-week | pass | 1 | 212 | 42 | 113916 |  |
-| laptops | fail | 1 | 219 | 32 | 81925 | no table\|uses:Compare\|grid |
-| board-left | fail | 0 | 353 | 18 | 180382 | it showed no view; it said: I’ll check the connected board for the latest task statuses.From the board list you shared, these items are still open:  - **In progress:** Checkout redesign (Ingrid), Blog migration (Ola) - **To do… |
-| trip-plan | fail | 1 | 1374 | 58 | 387395 | 1374 characters of words beside its view, 700 at most: Assuming you mean **March 2027**, I’d use **Svolvær as a base for three nights** and fly from Oslo to Evenes, then take bus 300 into Lofoten. The airport bus… |
-| build-status | fail | 0 | 281 | 16 | 49280 | it showed no view; it said: I’m checking the available build status source for CI #4182.CI #4182 on `main` is **still in progress** in the snapshot you shared. Lint and unit tests passed; protocol tests failed (`views_live`, `… |
-| spending | pass | 1 | 111 | 21 | 81406 |  |
-| invitations | fail | 0 | 349 | 7 | 50050 | it showed no view; it said: I can help draft the invitation and tailor it to the party. I’ll start with a few simple details, then give you a ready-to-send version.Absolutely. What are the **date, time, and venue**? Also, what… |
-| mortgage-extra | fail | 0 | 470 | 21 | 67398 | it showed no view; it said: I’ll compare the standard payment schedule with one adding 2,000 kr monthly.Assuming a standard annuity mortgage, monthly payments, and a constant 5.1% interest rate:  - **Regular payment:** about *… |
-| thesis-progress | pass | 1 | 287 | 24 | 117847 |  |
-| due-this-month | pass | 1 | 112 | 25 | 143071 |  |
-| orders-today | pass | 1 | 202 | 101 | 454351 |  |
-| moving-day | fail | 0 | 274 | 19 | 80725 | it showed no view; it said: I’ll make a practical Saturday moving checklist you can work through.Here’s a checklist for Saturday. If you’re moving with family or other adults, share it so you can split up the jobs.Keep you… |
-| train-or-fly | fail | 0 | 389 | 16 | 19819 | it showed no view; it said: **I’d take the train** if you don’t have a tight schedule in Bergen. It’s 391 kr cheaper, and Oslo S is only 10 minutes away. You’d arrive at 14:38.  The flight gets you to Bergen airport much… |
-| offsite-dates | pass | 1 | 99 | 27 | 99427 |  |
-| ten-k-plan | fail | 1 | 733 | 40 | 121380 | 733 characters of words beside its view, 700 at most: You’ve got about four months, which is a reasonable runway. Aim for three easy runs a week, with a rest day between them. Keep the pace comfortable enough to … |
-| words-thanks | pass | 0 | 17 | 6 | 19611 |  |
-| words-sum | pass | 0 | 1 | 4 | 19591 |  |
-| words-rename | pass | 0 | 246 | 24 | 90277 |  |
-| words-hello | pass | 0 | 65 | 5 | 19513 |  |
-| words-leap-year | fail | 0 | 74 | 5 | 19614 | the reply doesn't say yes |
-| words-norwegian | pass | 0 | 60 | 4 | 19516 |  |
-| words-tokyo | fail | 0 | 106 | 9 | 19690 | the reply doesn't say 17\|5 pm\|5pm\|5 p.m. |
-| words-tabs | pass | 0 | 96 | 6 | 19573 |  |
-
+| runs-week | pass | 1 | 142 | 38 | 121190 |  |
+| laptops | pass | 1 | 259 | 32 | 76577 |  |
+| board-left | pass | 1 | 85 | 32 | 103835 |  |
+| trip-plan | fail | 1 | 739 | 74 | 236274 | 739 characters of words beside its view, 700 at most: I’ve assumed you mean **March 2027** and a **four-day, three-night trip**. March has long daylight and is still within the aurora season, but you’ll need cl… |
+| build-status | fail | 1 | 188 | 103 | 430278 | the view doesn't show protocol |
+| spending | pass | 1 | 70 | 61 | 104070 |  |
+| invitations | pass | 1 | 101 | 43 | 120092 |  |
+| mortgage-extra | pass | 1 | 206 | 48 | 113444 |  |
+| thesis-progress | pass | 1 | 235 | 39 | 121093 |  |
+| due-this-month | fail | 1 | 0 | 22 | 119525 | 3 lint findings, 0 at most: crowding: box n14 and box n16 are 0px apart; give them at least 4px between them.; crowding: box n88 and box n90 are 0px apart; give them at least 4px between them.; crowding: box n90 and box n92 are 0px apart; give them at least 4px between them. |
+| orders-today | pass | 1 | 126 | 100 | 382894 |  |
+| moving-day | fail | 1 | 140 | 49 | 145350 | no field\|keep\|button |
+| train-or-fly | pass | 1 | 197 | 20 | 74724 |  |
+| offsite-dates | pass | 1 | 209 | 59 | 81882 |  |
+| ten-k-plan | pass | 1 | 174 | 87 | 113004 |  |
+| words-thanks | pass | 0 | 17 | 30 | 19807 |  |
+| words-sum | pass | 0 | 1 | 23 | 19806 |  |
+| words-rename | pass | 0 | 244 | 62 | 80348 |  |
+| words-hello | pass | 0 | 57 | 32 | 19821 |  |
+| words-leap-year | pass | 0 | 54 | 12 | 19823 |  |
+| words-norwegian | pass | 0 | 60 | 30 | 19825 |  |
+| words-tokyo | pass | 0 | 91 | 19 | 19846 |  |
+| words-tabs | pass | 0 | 130 | 15 | 19835 |  |
