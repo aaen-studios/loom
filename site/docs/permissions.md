@@ -8,9 +8,11 @@ Each agent has a permission mode, set on its edit page under **Brain**, or on th
 
 - **Asks first** (`ask`): every request comes to you. New agents start here.
 - **Asks when it's risky** (`auto`): loom allows what only looks (reading, searching, thinking and fetching) and asks about the rest.
-- **Doesn't ask** (`allow`): everything goes.
+- **Doesn't ask** (`allow`): everything goes, and a secret you've let it use somewhere goes anywhere without asking ([Secrets](secrets.md#the-first-time-youre-asked)).
 
 Whatever the mode, some things always ask: sending, paying, deleting, letting people in, changing permissions and moving the instance. An agent can't loosen its own mode, delete itself or answer its own approval.
+
+A routine's run asks nothing. Where it would ask, it stops, failed, and you get a notification saying what it needed.
 
 A question comes as a card in the chat. It says what the agent wants to do in plain words, with the badge of each service it reaches, and the server and tool under it. A pill says what loom knows the call does, such as **Only reads**, **Can change** or **Deletes**. A call that runs several tools lists each as a step, and the agent's reason, when it gave one, is under them. **Details** shows everything the call was given. **Allow** lets this one call go, and the arrow beside it has **Always allow**, where that's offered, which makes a rule. **Deny** stops it.
 

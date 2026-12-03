@@ -1103,14 +1103,21 @@ pub fn loom_tools(prompt: String) -> String {
 // its agent said with routine_failed or routine_quiet (`mark`, with `why`),
 // whether it posted, and whether the routine has a flow: done (it posted, or
 // its answer goes on to the flow), quiet (nothing to say), failed with why, or
-// how the turn ended when it didn't end by itself.
+// how the turn ended when it didn't end by itself. A run loom stopped because
+// it would have waited for its person's yes (`needs_yes`, #532) failed, with
+// why, however its turn ended.
 pub fn outcome(status: String, error: String?, mark: String, why: String, posted: bool, flow: bool) -> (String, String?) {
+    if mark == NEEDS_YES { return (String("failed"), some(why.copy())) }
     if status != "done" { return (status.copy(), error.copy()) }
     if mark == "failed" { return (String("failed"), some(why.copy())) }
     if posted { return (String("done"), none) }
     if mark == "quiet" or not flow { return (String("quiet"), none) }
     return (String("done"), none)
 }
+
+// The mark of a routine's run that loom stopped, failed, because something in
+// it would have waited for its person's yes, with no one there to give it (#532).
+pub const NEEDS_YES: str = "needs_yes"
 
 // How long, in bytes, and in lines with something on them, an answer is when
 // it reads like a report rather than "Nothing new".
@@ -1162,7 +1169,9 @@ fn a_run_is_quiet_unless_it_posts() {
     assert(outcome(String("done"), none_given.copy(), String("quiet"), String(), false, true) == (String("quiet"), none_given.copy()))
     assert(outcome(String("done"), none_given.copy(), String("failed"), String("the shop was down"), true, false) == (String("failed"), some(String("the shop was down"))))
     assert(outcome(String("failed"), some(String("it crashed")), String("quiet"), String(), false, false) == (String("failed"), some(String("it crashed"))))
-    assert(outcome(String("cancelled"), none_given.copy(), String(), String(), false, false) == (String("cancelled"), none_given))
+    assert(outcome(String("cancelled"), none_given.copy(), String(), String(), false, false) == (String("cancelled"), none_given.copy()))
+    // Stopped by loom where it would have waited for a yes: failed, with why.
+    assert(outcome(String("cancelled"), none_given, String(NEEDS_YES), String("it needed your yes"), true, false) == (String("failed"), some(String("it needed your yes"))))
 }
 
 @test
