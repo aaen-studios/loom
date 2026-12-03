@@ -161,7 +161,25 @@ struct WGhost: Identifiable {
 /// one inside a node that leaves with an exit goes with it.
 func goneWithExits(_ old: WNode, _ ids: Set<String>) -> [WNode] {
     if !ids.contains(old.id) && old.s.exit != nil { return [old] }
-    return old.c.flatMap { goneWithExits($0, ids) }
+    var kids = old.c
+    if case .table(_, let rows, _, _) = old.kind { kids += rows.flatMap(\.cells).flatMap(\.c) }
+    return kids.flatMap { goneWithExits($0, ids) }
+}
+
+/// How long each child of `n` and below that hasn't entered yet waits after its siblings
+/// that enter with it, `stagger` ms each, by id, into `out`.
+func staggered(_ n: WNode, _ entered: [String: Date], _ out: inout [String: Double]) {
+    var rank = 0.0
+    for k in n.c {
+        if let e = k.s.enter, e.stagger > 0, entered[k.id] == nil {
+            out[k.id] = rank * e.stagger
+            rank += 1
+        }
+        staggered(k, entered, &out)
+    }
+    if case .table(_, let rows, _, _) = n.kind {
+        for k in rows.flatMap(\.cells).flatMap(\.c) { staggered(k, entered, &out) }
+    }
 }
 
 /// A node as it's drawn while it leaves: its own style without what moves it in, its
@@ -229,8 +247,11 @@ extension WeftUi {
                 leaving.append(WGhost(node: ghostly(n), exit: e, at: at, text: was.text, persp: was.persp, start: now))
             }
         }
-        // One back while it was leaving comes back as it is.
-        leaving.removeAll { ids.contains($0.node.id) }
+        // One back while it was leaving comes back as it is, and one whose exit has
+        // played is done with.
+        leaving.removeAll { ids.contains($0.node.id) || $0.k(now) == nil }
+        ranks = [:]
+        staggered(tree, entered, &ranks)
         entered = entered.filter { ids.contains($0.key) }
         started = started.filter { ids.contains(String($0.key.split(separator: "/", maxSplits: 1).first ?? "")) }
         tweens = tweens.filter { ids.contains($0.key) }

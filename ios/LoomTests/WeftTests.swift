@@ -288,6 +288,24 @@ struct WeftMotionTests {
         var s = WStyle()
         enteredBy(&s, try #require(WEnter(["x": 10, "y": -8, "rotate": 90, "scale": .number(0.5), "blur": 4])), 0.5)
         #expect(s.tf?.tx[0] == 5 && s.tf?.ty[0] == -4 && s.tf?.rotate == 45 && s.tf?.scale == [0.75, 0.75] && s.blur == 2)
+        // One whose exit has played is done with at the next change.
+        ui.leaving = [WGhost(node: ghostly(gone[0]), exit: ghost.exit, at: ghost.at, text: ghost.text, persp: 0, start: .now.addingTimeInterval(-1))]
+        _ = ui.changed(now, rev: 3)
+        #expect(ui.leaving.isEmpty)
+    }
+
+    @Test func aStaggerCountsOnlyWhatComesWithIt() throws {
+        let enter: JSON = ["enter": ["fade": 0, "stagger": 70]]
+        let three = try #require(WNode.read(box("n0", ["ka", "kb", "kc"].map { box($0, [], s: enter) } + [box("n1", [])])))
+        let four = try #require(WNode.read(box("n0", ["ka", "kb", "kc", "kd"].map { box($0, [], s: enter) } + [box("n1", [])])))
+        // All of it at first: one after another, what doesn't enter not counted.
+        let ui = WeftUi()
+        _ = ui.changed(three, rev: 0)
+        #expect(ui.ranks == ["ka": 0, "kb": 70, "kc": 140])
+        // One added after the rest came in comes at once.
+        for id in ["ka", "kb", "kc"] { _ = ui.firstSeen(id, entrance: true) }
+        _ = ui.changed(four, rev: 1)
+        #expect(ui.ranks == ["kd": 0])
     }
 }
 

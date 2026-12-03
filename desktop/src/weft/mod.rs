@@ -1466,6 +1466,8 @@ pub struct Enter {
     pub ms: f32,
     pub ease: Ease,
     pub delay: f32,
+    /// How long after each sibling that enters with it it starts, in ms (`stagger`).
+    pub stagger: f32,
 }
 
 impl Enter {
@@ -1492,6 +1494,7 @@ impl Enter {
             ms: lasting(ease, num(v, "ms").unwrap_or(ms).max(0.0)),
             ease,
             delay: num(v, "delay").unwrap_or(0.0).max(0.0),
+            stagger: num(v, "stagger").unwrap_or(0.0).max(0.0),
         })
     }
 

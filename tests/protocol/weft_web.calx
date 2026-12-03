@@ -3,8 +3,10 @@ module tests.protocol.weft_web
 // Weft's web renderer (design/weft.js) in a headless browser, off screen: a
 // range being dragged keeps its drag while the view is drawn again under it,
 // from whole trees and from view.frame (LOO-622, LOO-621); weft.frame draws a
-// frame's changes and leaves a stale one; and a bar across's tip never covers
-// its own row on a phone's narrow chart (LOO-618).
+// frame's changes and leaves a stale one; a list's rows come in one after
+// another, a row added later at once, and leave with what's in them (LOO-636);
+// and a bar across's tip never covers its own row on a phone's narrow chart
+// (LOO-618).
 //
 // It uses the browser loom would (server/browser.calx, `find`), and without
 // one it's skipped, and says so.
@@ -82,7 +84,7 @@ impl Tab {
 // chart's tip checks.
 const PAGE: str = ##"
 <!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c{width:340px;padding:16px}</style>
-<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><script>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><script>
 window.sent = []; window.useFrame = false;
 let rev = 0;
 const root = document.getElementById("v");
@@ -112,6 +114,12 @@ window.rows = () => {
 };
 window.rowAt = (k) => { const svg = document.querySelector("#c svg").getBoundingClientRect(); return [svg.left + svg.width * 0.7, svg.top + window.rows()[k]]; };
 // Whether the tip shown covers any bar in its row.
+// A list whose rows come in one after another (`stagger`), each row leaving with its
+// tick, which leaves with an exit of its own; `rows` names the rows drawn.
+window.list = (rows) => weft.render({ id: "view_m", rev: rows.length, tree: { t: "box", id: "n0", s: { dir: "col" }, c: rows.map((r) => (
+  { t: "box", id: "k" + r, s: { enter: { fade: 0, ms: 200, stagger: 70 }, exit: { fade: 0, ms: 400 } }, c: [{ t: "text", id: "k" + r + ".1", s: { exit: { x: 16, ms: 400 } }, runs: [{ text: r }] }] })) } }, document.getElementById("m"), {});
+// When each row's entrance starts, by row.
+window.waits = () => Object.fromEntries([...document.querySelectorAll("#m [data-weft^='k']")].filter((e) => !e.getAttribute("data-weft").includes(".")).map((e) => [e.textContent, e.getAnimations().map((a) => a.effect.getTiming().delay)]));
 window.tipClear = (k) => {
   const tip = document.querySelector("#c .weft-tip");
   if (!tip) return "no tip";
@@ -193,6 +201,18 @@ fn run(tab: mut Tab) ! Error {
     // --- A frame's changes, and a stale one ---
     let ops = try tab.eval(String(#"(() => { const r = document.getElementById('v'); const at = r.__weft.view.rev; return [weft.frame(r, {rev: at + 1, base: at, ops: [{op: 'runs', id: 'n2', runs: [{text: 'Changed'}]}]}), r.textContent, weft.frame(r, {rev: at + 2, base: at, ops: [{op: 'runs', id: 'n2', runs: [{text: 'Stale'}]}]}), r.textContent, weft.frame(r, {rev: at, tree: {t: 'text', id: 'x', runs: []}}), r.textContent]; })()"#))
     try check("{ops}" == #"[true,"Changed",false,"Changed",false,"Changed"]"#, "weft.frame draws a frame's changes, and leaves one from a rev it doesn't have, or older")
+
+    // --- Rows that come in one after another, and leave with what's in them ---
+    let first = "{try tab.eval(String(#"list(["a", "b", "c"]) || JSON.stringify(waits())"#))}"
+    if first != #""{\"a\":[0],\"b\":[70],\"c\":[140]}""# { eprintln("it said: {first}") }
+    try check(first == #""{\"a\":[0],\"b\":[70],\"c\":[140]}""#, "a list's rows come in 70 ms apart")
+    wait_ms(400)
+    let later = "{try tab.eval(String(#"list(["a", "b", "c", "d"]) || JSON.stringify(waits())"#))}"
+    if later != #""{\"a\":[],\"b\":[],\"c\":[],\"d\":[0]}""# { eprintln("it said: {later}") }
+    try check(later == #""{\"a\":[],\"b\":[],\"c\":[],\"d\":[0]}""#, "a row added later comes in at once")
+    let ghosts = "{try tab.eval(String(##"list(["a", "c", "d"]) || JSON.stringify([...document.querySelectorAll("#m [data-weft-ghost]")].map((g) => [g.getAttribute("data-weft-ghost"), g.textContent]))"##))}"
+    if ghosts != #""[[\"kb\",\"b\"]]""# { eprintln("it said: {ghosts}") }
+    try check(ghosts == #""[[\"kb\",\"b\"]]""#, "a row that leaves takes its tick, leaving too, with it")
 
     // --- A bar across's tip, on a phone's narrow chart ---
     let b = build(String(CHART), Json.Null, Json.Null)

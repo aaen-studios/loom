@@ -301,6 +301,9 @@ pub struct Ui {
     /// so only a change moves a node with `layout`.
     last: Option<Arc<View>>,
     turn: u64,
+    /// How long each node that came with the last change waits, in ms, after its
+    /// siblings that came with it (`stagger`).
+    ranks: HashMap<String, f32>,
 }
 
 /// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
@@ -965,6 +968,8 @@ fn changed_tree(ui: &Entity<Ui>, view: &Arc<View>, cx: &mut App) -> u64 {
         }
         // One back while it was leaving comes back as it is.
         u.leaving.retain(|g| !ids.contains(g.node.id.as_str()));
+        u.ranks.clear();
+        staggered(&view.tree, &u.entered, &mut u.ranks);
         u.entered.retain(|k, _| ids.contains(k.as_str()));
         u.started
             .retain(|k, _| ids.contains(k.rsplit_once('/').map_or(k.as_str(), |(id, _)| id)));
@@ -975,6 +980,26 @@ fn changed_tree(ui: &Entity<Ui>, view: &Arc<View>, cx: &mut App) -> u64 {
         u.turn += 1;
         u.turn
     })
+}
+
+/// How long each child of `n` and below that hasn't entered yet waits after its
+/// siblings that enter with it, `stagger` ms each, by id, into `out`.
+fn staggered(n: &Node, entered: &HashMap<String, Instant>, out: &mut HashMap<String, f32>) {
+    let mut rank = 0.0;
+    for k in &n.c {
+        if let Some(e) = &k.s.enter {
+            if e.stagger > 0.0 && !entered.contains_key(&k.id) {
+                out.insert(k.id.clone(), rank * e.stagger);
+                rank += 1.0;
+            }
+        }
+        staggered(k, entered, out);
+    }
+    if let Kind::Table { rows, .. } = &n.kind {
+        for k in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            staggered(k, entered, out);
+        }
+    }
 }
 
 fn mods(m: &Modifiers) -> Mods {
@@ -1624,7 +1649,10 @@ impl Draw {
         let Some(tr) = base.tr.clone() else {
             return;
         };
-        let to = Snap::of(base, &self.t, fg);
+        // Its colours as they are before a hue turns them, so a hue turning round them
+        // doesn't start it again each frame; the hue turns what it shows.
+        let flat = Theme { hue: 0.0, ..self.t };
+        let to = Snap::of(base, &flat, hue_rotated(fg, -self.t.hue));
         let (shown, moving) = self.ui.update(cx, |u, _| {
             let t = u.tweens.entry(n.id.clone()).or_insert_with(|| Tween {
                 from: to.clone(),
@@ -1649,12 +1677,12 @@ impl Draw {
         self.moving.set(true);
         if tr.colors {
             if shown.fg.is_some() {
-                base.fg = shown.fg.map(|c| solid(c, self.t.hue));
+                base.fg = shown.fg.map(|c| solid(c, 0.0));
             }
             if !shown.rich {
-                base.bg = shown.bg.map(|c| Paint::Color(solid(c, self.t.hue)));
+                base.bg = shown.bg.map(|c| Paint::Color(solid(c, 0.0)));
             }
-            base.bc = shown.bc.map(|c| solid(c, self.t.hue));
+            base.bc = shown.bc.map(|c| solid(c, 0.0));
         }
         if tr.opacity {
             base.opacity = Some(shown.opacity);
@@ -1679,8 +1707,21 @@ impl Draw {
             match m.get(id) {
                 Some(t) => *t,
                 None => {
-                    m.insert(id.to_string(), now);
-                    now
+                    // An entrance with `stagger` waits its turn among the siblings that
+                    // came with it.
+                    let after = if enter {
+                        u.ranks.get(id).copied().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
+                    let start = now + Duration::from_secs_f32(after.max(0.0) / 1000.0);
+                    let m = if enter {
+                        &mut u.entered
+                    } else {
+                        &mut u.started
+                    };
+                    m.insert(id.to_string(), start);
+                    start
                 }
             }
         })
@@ -4991,14 +5032,39 @@ fn words_in(n: &Node) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        entered_by, ghostly, gone_with_exits, hue_rotated, Color, Enter, Flip, Len, Node, Palette,
-        Snap, Style, Theme, Tween, View,
+        entered_by, ghostly, gone_with_exits, hue_rotated, staggered, Color, Enter, Flip, Len,
+        Node, Palette, Snap, Style, Theme, Tween, View,
     };
     use crate::weft::paint::F as _;
     use gpui_kit::{point, px, rgb, Hsla, Point, Rgba};
     use serde_json::{json, Value};
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_stagger_counts_only_what_comes_with_it() {
+        let row = |id: &str| json!({ "t": "box", "id": id, "s": { "enter": { "fade": 0, "stagger": 70 } }, "c": [] });
+        let list = tree(
+            json!({ "t": "box", "id": "n0", "c": [row("ka"), row("kb"), { "t": "box", "id": "n1", "c": [] }, row("kc")] }),
+        );
+        // All of it at first: one after another, what doesn't enter not counted.
+        let mut ranks = HashMap::new();
+        staggered(&list, &HashMap::new(), &mut ranks);
+        assert_eq!(
+            ranks,
+            HashMap::from([
+                ("ka".to_string(), 0.0),
+                ("kb".to_string(), 70.0),
+                ("kc".to_string(), 140.0)
+            ])
+        );
+        // One added after the rest came in comes at once.
+        let now = Instant::now();
+        let entered = HashMap::from([("ka".to_string(), now), ("kb".to_string(), now)]);
+        let mut ranks = HashMap::new();
+        staggered(&list, &entered, &mut ranks);
+        assert_eq!(ranks, HashMap::from([("kc".to_string(), 0.0)]));
+    }
 
     fn theme(hue: f32) -> Theme {
         Theme {

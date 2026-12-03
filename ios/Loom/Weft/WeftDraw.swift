@@ -497,7 +497,7 @@ struct WFace: View {
                 face(s)
             }
         }
-        .modifier(WEnterEffect(enter: s.enter, still: ctx.still, played: ctx.ui.entered[node.id] != nil) {
+        .modifier(WEnterEffect(enter: s.enter, still: ctx.still, played: ctx.ui.entered[node.id] != nil, after: ctx.ui.ranks[node.id] ?? 0) {
             _ = ctx.ui.firstSeen(node.id, entrance: true)
         })
         .modifier(WMoved(node: node, s: s, ctx: ctx))
@@ -619,6 +619,8 @@ struct WEnterEffect: ViewModifier {
     var enter: WEnter?
     var still: Bool
     var played: Bool
+    /// How long it waits after its siblings that came with it, in ms (`stagger`).
+    var after: Double = 0
     var seen: () -> Void
     @State private var shown: Bool?
 
@@ -636,7 +638,7 @@ struct WEnterEffect: ViewModifier {
                     guard !on else { return }
                     seen()
                     shown = false
-                    withAnimation(e.ease.animation(e.ms).delay(e.delay / 1000)) { shown = true }
+                    withAnimation(e.ease.animation(e.ms).delay((e.delay + after) / 1000)) { shown = true }
                 }
         } else {
             content

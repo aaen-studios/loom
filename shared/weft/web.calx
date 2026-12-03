@@ -569,7 +569,7 @@ pub const SCRIPT: str = ###"
       const e = base.enter;
       const fade = typeof e.fade === "number" ? e.fade : 1;
       const own = base.opacity === undefined ? 1 : +base.opacity;
-      const timing = { duration: lasts(e.ease, typeof e.ms === "number" ? e.ms : 200), easing: easeCss(e.ease, "out"), delay: e.delay || 0, fill: "backwards" };
+      const timing = { duration: lasts(e.ease, typeof e.ms === "number" ? e.ms : 200), easing: easeCss(e.ease, "out"), delay: (e.delay || 0) + (cx.ranks.get(n.id) || 0), fill: "backwards" };
       cx.after.push(() => {
         if (!el.animate) return;
         if (cx.still) {
@@ -604,6 +604,24 @@ pub const SCRIPT: str = ###"
 
   function kids(n) {
     return Array.isArray(n.c) ? n.c : [];
+  }
+
+  // How long each node that enters now waits after its siblings that enter with it
+  // (`stagger`), in ms, by id: those that entered already don't count.
+  function staggered(n, entered, out) {
+    out = out || new Map();
+    if (!n || typeof n !== "object") return out;
+    let rank = 0;
+    for (const k of kids(n)) {
+      const e = k && k.s && k.s.enter;
+      if (e && typeof e === "object" && e.stagger > 0 && !entered.has(k.id)) {
+        out.set(k.id, rank * e.stagger);
+        rank++;
+      }
+      staggered(k, entered, out);
+    }
+    if (Array.isArray(n.rows)) for (const r of n.rows) for (const c of (r && r.cells) || []) for (const k of (c && c.c) || []) staggered(k, entered, out);
+    return out;
   }
 
   function box(n, s, cx) {
@@ -3264,13 +3282,18 @@ pub const SCRIPT: str = ###"
       el.animate(frames, timing);
       state.motion[id] = { from: turns ? was : tf, to: tf, target, frames, timing, t0: now, delay: timing.delay, ms: timing.duration, ease: easeFn(tr.ease, "in-out") };
     }
-    for (const [id, old] of before.nodes) {
+    // What leaves with an exit; one inside another that does goes with it.
+    const going = new Set();
+    for (const [id, old] of before.nodes) if (!seen.has(id) && old.m.exit && old.el.animate) going.add(id);
+    const outermost = [...going].filter((id) => {
+      for (let up = before.nodes.get(id).el.parentElement; up && up !== container; up = up.parentElement) {
+        if (going.has(up.getAttribute("data-weft"))) return false;
+      }
+      return true;
+    });
+    for (const id of outermost) {
+      const old = before.nodes.get(id);
       const e = old.m.exit;
-      if (seen.has(id) || !e || !old.el.animate) continue;
-      // One inside a node that leaves with an exit too goes with it.
-      const up = old.el.parentElement && old.el.parentElement.closest("[data-weft]");
-      const upId = up && up.getAttribute("data-weft");
-      if (upId && !seen.has(upId) && before.nodes.has(upId) && before.nodes.get(upId).m.exit) continue;
       const ghost = old.el;
       ghost.setAttribute("data-weft-ghost", id);
       for (const x of [ghost, ...ghost.querySelectorAll("[data-weft]")]) x.removeAttribute("data-weft");
@@ -3353,7 +3376,7 @@ pub const SCRIPT: str = ###"
       root.appendChild(aside);
     } else root.replaceChildren(container);
     const width = typeof view.width === "number" ? Math.min(view.width, room) : room;
-    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null, still, present: new Set(), gradients: {} };
+    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null, still, present: new Set(), gradients: {}, ranks: staggered(view.tree, state.entered) };
     state.cx = cx;
     if (!state.motion) state.motion = {};
     if (view.keyframes && typeof view.keyframes === "object") {

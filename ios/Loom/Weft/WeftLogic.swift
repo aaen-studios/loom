@@ -267,8 +267,9 @@ final class WeftUi {
     var fxTurn = 0
     /// What moves its nodes when its tree changes (WeftTween.swift): each node's change
     /// easing, each width and height easing, where each node with `layout` was, where
-    /// each that leaves with an exit was drawn last, what's leaving, and the tree drawn
-    /// last and how many times it has changed.
+    /// each that leaves with an exit was drawn last, what's leaving, the tree drawn last
+    /// and how many times it has changed, and how long each node that came with that
+    /// change waits after its siblings that came with it, in ms (`stagger`).
     @ObservationIgnored var tweens: [String: WTween] = [:]
     @ObservationIgnored var sizings: [String: WResize] = [:]
     @ObservationIgnored var flips: [String: WFlip] = [:]
@@ -276,6 +277,7 @@ final class WeftUi {
     @ObservationIgnored var leaving: [WGhost] = []
     @ObservationIgnored var last: (rev: Int, tree: WNode)?
     @ObservationIgnored var turn = 0
+    @ObservationIgnored var ranks: [String: Double] = [:]
     /// Goes on when something that moved stops, so it's drawn again and stops being drawn
     /// each frame.
     var settled = 0

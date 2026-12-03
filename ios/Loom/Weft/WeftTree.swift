@@ -786,6 +786,8 @@ struct WEnter: Equatable, Sendable {
     var ms: Double
     var ease: WEase
     var delay: Double
+    /// How long after each sibling that enters with it it starts, in ms (`stagger`).
+    var stagger: Double = 0
 
     init?(_ v: JSON) { self.init(v, ms: 200, or: .easeOut) }
 
@@ -802,6 +804,7 @@ struct WEnter: Equatable, Sendable {
         ease = WEase.of(v, or: or)
         self.ms = ease.lasting(max(v["ms"].double ?? ms, 0))
         delay = max(v["delay"].double ?? 0, 0)
+        stagger = max(v["stagger"].double ?? 0, 0)
     }
 
     /// How far through it is `ms` after it started, before its easing: below 0 while it

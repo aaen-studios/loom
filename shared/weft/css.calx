@@ -103,18 +103,25 @@ fn animation(f: mut Flat, v: String) -> bool {
     var a = Obj.new().i("ms", 1000).s("ease", String("in-out")).i("iter", 1)
     var times = 0
     var named = false
+    // Whether it says more than `none` and how it fills or plays, which need a name.
+    var more = false
     for w in words(v) {
         if let ms = time_ms(w.copy()) {
             a = a.j(if times == 0 { "ms" } else { "delay" }, num(ms))
             times += 1
+            more = true
         } else if w == "infinite" {
             a = a.s("iter", String("inf"))
+            more = true
         } else if let n = f64.parse(w.copy()) {
             a = a.j("iter", num(n))
+            more = true
         } else if let e = easing(w.copy()) {
             a = a.j("ease", e)
+            more = true
         } else if " normal reverse alternate alternate-reverse ".contains(" {w} ") {
             a = a.s("dir", w.copy())
+            more = true
         } else if " none forwards backwards both running paused ".contains(" {w} ") {
             continue
         } else if not named {
@@ -124,7 +131,8 @@ fn animation(f: mut Flat, v: String) -> bool {
             return false
         }
     }
-    if not named { return false }
+    // `animation: none` is fine, and plays nothing.
+    if not named { return not more }
     set(mut f, "anim", a.done())
     return true
 }

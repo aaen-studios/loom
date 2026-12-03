@@ -3041,24 +3041,21 @@ fn finish_in(n: Json, next: mut i64, depth: usize, b: mut B, prefix: String) -> 
         next += 1
     }
     let kid_prefix = if let id = keyed.copy() { "{id}." } else { prefix.copy() }
-    // `stagger-N`: each child that enters does so N ms after the one before.
+    // `stagger-N`: each child that enters does so N ms after the one before that
+    // enters with it, which the apps count, as they know what's new.
     let stagger = ((n.get(String("s")) ?? Json.Null).get(String("stagger")) ?? Json.Null).as_f64() ?? 0.0
     if let Json.Object(m) = n.copy() {
         for (k, v) in m {
             if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" or k == "_key" { continue }
             if k == "c" {
                 var kids = List<Json>()
-                var entering = 0.0
                 if let Json.Array(xs) = v.copy() {
                     // The labels laid in rows here line their fields up.
                     let lead = lead_width(xs)
                     for x in xs {
                         var kid = if lead > 0 { lined(x.copy(), lead) } else { x.copy() }
                         if stagger > 0.0 {
-                            if let later = staggered(kid.copy(), stagger * entering) {
-                                kid = later
-                                entering += 1.0
-                            }
+                            if let later = staggered(kid.copy(), stagger) { kid = later }
                         }
                         let f = if keyed != none { finish_in(kid, mut inside, depth + 1, mut b, kid_prefix.copy()) } else { finish_in(kid, mut next, depth + 1, mut b, kid_prefix.copy()) }
                         if f != Json.Null { kids.push(f) }
@@ -3107,14 +3104,13 @@ fn without(o: Json, k: str) -> Json {
     return Json.Object(kept)
 }
 
-// A node with an entrance, `ms` later than its own says, or none for one
-// without.
-fn staggered(n: Json, ms: f64) -> Json? {
+// A node with an entrance that starts `step` ms after each sibling entering with
+// it, or none for one without.
+fn staggered(n: Json, step: f64) -> Json? {
     let s = n.get(String("s")) ?? Json.Null
     let e = s.get(String("enter")) ?? Json.Null
     if e == Json.Null { return none }
-    let delay = (e.get(String("delay")) ?? Json.Null).as_f64() ?? 0.0
-    return some(set_field(n.copy(), "s", set_field(s.copy(), "enter", set_field(e, "delay", num(delay + ms)))))
+    return some(set_field(n.copy(), "s", set_field(s.copy(), "enter", set_field(e, "stagger", num(step)))))
 }
 
 fn first_heading(n: Json) -> String {
@@ -3502,9 +3498,11 @@ fn frame(name: String, at: String, style: Json, b: mut B, at_line: i64) -> Json 
                 if fine { o = put(o, p.copy(), num(n)) }
             } else if p == "rotate" or p == "rx" or p == "ry" or p == "hue" {
                 if let n = kf_num(v.copy(), "deg") { o = put(o, p.copy(), num(n)) } else { fine = false }
-            } else if p == "tz" or p == "blur" or p == "w" or p == "h" {
+            } else if p == "tz" {
+                if let n = kf_num(v.copy(), "px") { o = put(o, p.copy(), num(n)) } else { fine = false }
+            } else if p == "blur" or p == "w" or p == "h" {
                 let n = kf_num(v.copy(), "px") ?? -1.0
-                fine = n >= 0.0 or p == "tz"
+                fine = n >= 0.0
                 if fine { o = put(o, p.copy(), num(n)) }
             } else if p == "tx" or p == "ty" {
                 let s = v.as_str() ?? String()
@@ -4009,10 +4007,12 @@ fn motion_classes_build_into_the_tree() {
     let b = build(String("<view><box class=\"stagger-80\"><text class=\"animate-in fade-in spin-in-12 blur-in delay-100\">A</text><text class=\"animate-in zoom-in-95\">B</text><box>C</box><box class=\"animate-in slide-in-from-bottom-2 animate-out fade-out slide-out-to-right-4 layout\">D</box></box><box class=\"rotate-[1980deg] transition-transform duration-3000 ease-[cubic-bezier(.15,.85,.25,1)]\" /><box class=\"transition-all ease-[spring(170,26)] hue-rotate-90\" /><box class=\"animate-pop\" /><box class=\"animate-float\" /><box class=\"animate-[sway_2s_cubic-bezier(.2,.8,.2,1)_infinite]\" style=\"animation-delay: 300ms; animation-direction: alternate\" /><box class=\"animate-out spin-out-45 blur-out-sm duration-300\" /></view>"), Json.Null, Json.Null)
     assert(b.problems.len() == 0, "{b.problems}")
     let t = "{b.view}"
-    // Each entering child N ms after the one before, the box's stagger gone.
-    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":0,\"rotate\":12,\"blur\":8,\"delay\":100\}"), t)
-    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":1,\"scale\":0.95,\"delay\":80\}"), t)
-    assert(t.contains("\"y\":8,\"delay\":160\}") and not t.contains("stagger"), t)
+    // Each child with an entrance N ms after the one before that enters with it, which
+    // the apps count; the box's stagger gone.
+    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":0,\"rotate\":12,\"blur\":8,\"delay\":100,\"stagger\":80\}"), t)
+    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":1,\"scale\":0.95,\"stagger\":80\}"), t)
+    assert(t.contains("\"y\":8,\"stagger\":80\}") and not t.contains("\"s\":\{\"stagger"), t)
+    assert(t.contains("\"id\":\"n4\",\"runs\""), t)
     assert(t.contains("\"exit\":\{\"ms\":150,\"ease\":\"in\",\"fade\":0,\"x\":16\}"), t)
     assert(t.contains("\"tr\":\{\"props\":[\"layout\"],\"ms\":300,\"ease\":\"spring\",\"delay\":0\}"), t)
     assert(t.contains("\"tf\":\{\"rotate\":1980\},\"tr\":\{\"props\":[\"transform\"],\"ms\":3000,\"ease\":\{\"bezier\":[0.15,0.85,0.25,1]\},\"delay\":0\}"), t)
@@ -4032,6 +4032,9 @@ fn css_transitions_and_animations_build_into_the_tree() {
     let t = "{b.view}"
     assert(t.contains("\"tr\":\{\"props\":[\"transform\",\"opacity\"],\"ms\":3000,\"ease\":\{\"bezier\":[0.15,0.85,0.25,1]\},\"delay\":100\}"), t)
     assert(t.contains("\"anim\":\{\"ms\":2000,\"ease\":\"in-out\",\"iter\":\"inf\",\"name\":\"breathe\",\"delay\":500,\"dir\":\"alternate-reverse\"\}"), t)
+    // `none` plays nothing and is fine; a time with no name isn't.
+    let still = build(String("<view><box style=\"animation: none\" /><box style=\"animation: 2s infinite\" /></view>"), Json.Null, Json.Null)
+    assert(still.problems.len() == 1 and not "{still.view}".contains("\"anim\""), "{still.problems}")
 }
 
 @test
@@ -4055,8 +4058,8 @@ fn keyframes_are_read_frame_by_frame() {
     assert(k.contains("\"tilt\":[[0,\{\"ry\":-14,\"rx\":5\}],[0.5,\{\"ry\":14,\"rx\":-5,\"ease\":\"in-out\"\}],[1,\{\"ry\":-14,\"rx\":5\}]]"), k)
     assert(k.contains("[0,\{\"bg\":\{\"linear\":90,\"stops\":[[0,\"@pink\"],[1,\"@sky\"]]\},\"hue\":0,\"blur\":2\}]"), k)
     assert(k.contains("\"hue\":120,\"fg\":\"@ink\",\"tx\":\"50%\",\"scale\":[1.1,1.1]"), k)
-    let bad = build(String("<view keyframes=\{\{\"x\": \{\"half\": \{\"scale\": 1\}, \"50%\": \{\"wobble\": 1, \"opacity\": 2\}\}\}\}><box /></view>"), Json.Null, Json.Null)
-    assert(bad.problems.len() == 3, "{bad.problems}")
+    let bad = build(String("<view keyframes=\{\{\"x\": \{\"half\": \{\"scale\": 1\}, \"50%\": \{\"wobble\": 1, \"opacity\": 2, \"tz\": \"high\"\}\}\}\}><box /></view>"), Json.Null, Json.Null)
+    assert(bad.problems.len() == 4 and bad.problems.any(|p| p.contains("tz")), "{bad.problems}")
 }
 
 @test
