@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -201,7 +201,261 @@ mod decode {
                 }
             }
         }
+
+        /// Goes to `secs` into the file, or as near before it as the file allows.
+        pub fn seek(&mut self, secs: f64) -> bool {
+            use symphonia::core::formats::{SeekMode, SeekTo};
+            use symphonia::core::units::Time;
+            let Some(time) = Time::try_from_secs_f64(secs.max(0.0)) else {
+                return false;
+            };
+            let to = SeekTo::Time {
+                time,
+                track_id: Some(self.track),
+            };
+            if self.reader.seek(SeekMode::Accurate, to).is_err() {
+                return false;
+            }
+            self.decoder.reset();
+            true
+        }
+
+        /// How long the file is in seconds, decoding it to its end, and how loud each
+        /// `step` seconds of it are, 0 to 1 of its loudest.
+        pub fn look(mut self, step: f64) -> (f64, Vec<f32>) {
+            let per = ((step * f64::from(self.rate)) as usize).max(1);
+            let (mut peaks, mut frames, mut peak, mut n) = (Vec::new(), 0u64, 0.0f32, 0);
+            while let Some(chunk) = self.next() {
+                for frame in chunk.chunks(self.channels) {
+                    peak = frame.iter().fold(peak, |m, x| m.max(x.abs()));
+                    n += 1;
+                    if n == per {
+                        peaks.push(peak);
+                        peak = 0.0;
+                        n = 0;
+                    }
+                }
+                frames += (chunk.len() / self.channels) as u64;
+            }
+            if n > 0 {
+                peaks.push(peak);
+            }
+            let most = peaks.iter().fold(1e-4f32, |m, p| m.max(*p));
+            for p in &mut peaks {
+                *p /= most;
+            }
+            (frames as f64 / f64::from(self.rate.max(1)), peaks)
+        }
     }
+}
+
+/// A sound's or a video's file as its waveform shows it: how long it is, and how loud
+/// each twentieth of a second, 0 to 1 of its loudest.
+#[derive(Debug)]
+pub struct Look {
+    pub secs: f64,
+    pub peaks: Vec<f32>,
+}
+
+/// The file `sha`'s look, decoded once off the UI thread: none until it's ready, or
+/// for a file with no sound loom decodes.
+pub fn look(sha: &str, path: &Path) -> Option<Arc<Look>> {
+    static LOOKS: OnceLock<Mutex<HashMap<String, Option<Arc<Look>>>>> = OnceLock::new();
+    let looks = LOOKS.get_or_init(Mutex::default);
+    let mut kept = looks.lock().ok()?;
+    if let Some(l) = kept.get(sha) {
+        return l.clone();
+    }
+    kept.insert(sha.to_string(), None);
+    let (sha, path) = (sha.to_string(), path.to_path_buf());
+    let _ = std::thread::Builder::new()
+        .name("loom-weft-look".into())
+        .spawn(move || {
+            let Some(open) = decode::open(&path) else {
+                return;
+            };
+            let (secs, peaks) = open.look(0.05);
+            if let Ok(mut kept) = looks.lock() {
+                kept.insert(sha, Some(Arc::new(Look { secs, peaks })));
+            }
+        });
+    None
+}
+
+/// A person's file played as it's decoded, for `<audio>` and a video's sound: its
+/// decoding thread keeps a second or two ahead in `queue`, and the mixer takes from
+/// the front. A video's file with no sound loom decodes plays silence at 48 kHz, so it
+/// keeps its clock all the same.
+#[derive(Debug, Default)]
+pub struct Stream {
+    queue: Mutex<VecDeque<f32>>,
+    rate: Mutex<f32>,
+    channels: Mutex<usize>,
+    /// The file has ended and won't loop.
+    ended: AtomicBool,
+    /// It's been let go: the decoding thread stops.
+    quit: AtomicBool,
+    /// The frames of the file played since its start, or since where it was sent.
+    taken: AtomicU64,
+    /// Where the person sent it, in seconds, for the decoding thread to go to.
+    seek: Mutex<Option<f64>>,
+}
+
+impl Stream {
+    /// Where it is in the file, in seconds.
+    fn at(&self) -> f64 {
+        let rate = self.rate.lock().map_or(0.0, |r| f64::from(*r));
+        if rate > 0.0 {
+            self.taken.load(Ordering::Relaxed) as f64 / rate
+        } else {
+            0.0
+        }
+    }
+
+    fn send(&self, secs: f64) {
+        let rate = self.rate.lock().map_or(0.0, |r| f64::from(*r));
+        self.taken
+            .store((secs.max(0.0) * rate) as u64, Ordering::Relaxed);
+        self.ended.store(false, Ordering::Relaxed);
+        if let Ok(mut s) = self.seek.lock() {
+            *s = Some(secs.max(0.0));
+        }
+    }
+}
+
+fn stream_file(path: PathBuf, looped: bool, from: f64, video: bool) -> Arc<Stream> {
+    let s = Arc::new(Stream::default());
+    let feed = s.clone();
+    let _ = std::thread::Builder::new()
+        .name("loom-weft-media".into())
+        .spawn(move || {
+            let mut from = from;
+            // Sent elsewhere: what was decoded ahead goes, and the file goes there.
+            let sent = || {
+                let secs = feed.seek.lock().ok().and_then(|mut s| s.take())?;
+                if let Ok(mut q) = feed.queue.lock() {
+                    q.clear();
+                }
+                Some(secs)
+            };
+            let Some(mut open) = decode::open(&path) else {
+                if !video {
+                    // A sound loom can't decode ends at once, each time it's played.
+                    while !feed.quit.load(Ordering::Relaxed) {
+                        let _ = sent();
+                        feed.ended.store(true, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    return;
+                }
+                // A video with no sound: silence, as long as it's wanted.
+                if let Ok(mut r) = feed.rate.lock() {
+                    *r = 48000.0;
+                }
+                if let Ok(mut c) = feed.channels.lock() {
+                    *c = 1;
+                }
+                while !feed.quit.load(Ordering::Relaxed) {
+                    let _ = sent();
+                    let have = feed.queue.lock().map(|q| q.len()).unwrap_or(0);
+                    if have < 48000 {
+                        if let Ok(mut q) = feed.queue.lock() {
+                            q.extend(std::iter::repeat_n(0.0, 4800));
+                        }
+                    } else {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+                return;
+            };
+            if let Ok(mut r) = feed.rate.lock() {
+                *r = open.rate as f32;
+            }
+            if let Ok(mut c) = feed.channels.lock() {
+                *c = open.channels;
+            }
+            let ahead = open.rate as usize * open.channels * 2;
+            // A decoder that has read on gives nothing once it's been to the end, even
+            // sent back, so each place it's sent to starts from the file opened again.
+            let mut fresh = true;
+            // Times round in a row that gave nothing: a file that can't be read past
+            // where it is ends there rather than coming round for ever.
+            let mut empty = 0;
+            'file: loop {
+                if !fresh {
+                    open = match decode::open(&path) {
+                        Some(o) => o,
+                        None => break,
+                    };
+                }
+                fresh = false;
+                if from > 0.0 && !open.seek(from) {
+                    from = 0.0;
+                }
+                feed.taken
+                    .store((from * f64::from(open.rate)) as u64, Ordering::Relaxed);
+                // Each time round.
+                loop {
+                    let mut got = false;
+                    loop {
+                        loop {
+                            if feed.quit.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            if let Some(secs) = sent() {
+                                from = secs;
+                                empty = 0;
+                                continue 'file;
+                            }
+                            let have = feed.queue.lock().map(|q| q.len()).unwrap_or(0);
+                            if have < ahead {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        let Some(chunk) = open.next() else {
+                            break;
+                        };
+                        got = true;
+                        if let Ok(mut q) = feed.queue.lock() {
+                            q.extend(chunk);
+                        }
+                    }
+                    if !looped {
+                        break;
+                    }
+                    empty = if got { 0 } else { empty + 1 };
+                    if empty >= 2 {
+                        break 'file;
+                    }
+                    // Around again, its clock as it is until the loop's first frames
+                    // are heard, which count from the start again.
+                    open = match decode::open(&path) {
+                        Some(o) => o,
+                        None => break 'file,
+                    };
+                    if let Ok(mut q) = feed.queue.lock() {
+                        q.push_back(f32::NAN);
+                    }
+                }
+                // The end: what's decoded plays out, and a scrub sends it back.
+                loop {
+                    if feed.quit.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(secs) = sent() {
+                        from = secs;
+                        continue 'file;
+                    }
+                    if feed.queue.lock().map_or(true, |q| q.is_empty()) {
+                        feed.ended.store(true, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            feed.ended.store(true, Ordering::Relaxed);
+        });
+    s
 }
 
 /// A person's sound file whole, up to `most` seconds: none for one that isn't a sound
@@ -509,6 +763,93 @@ struct Deck {
     /// How loud it was just now, four ways: each jumps to the loudest it plays and
     /// falls back at its own pace, for the bars of the chat header's chip.
     meter: [f32; 4],
+    /// Its sounds' and videos' files as they play, by node: outside its 32 voices, so
+    /// a drum never cuts one off.
+    media: HashMap<String, Track>,
+}
+
+/// A sound's or a video's file as the mixer plays it.
+#[derive(Debug)]
+struct Track {
+    st: Arc<Stream>,
+    paused: bool,
+    /// How loud the player wants it: 0 for a video that's muted.
+    gain: f32,
+    /// How loud it is now, easing to `gain`, or to nothing while it's paused or its view
+    /// is off screen, which pauses it once it's quiet.
+    now: f32,
+    /// Where it is between the file's frames `cur` and `next`, for the mixer's rate.
+    pos: f64,
+    cur: [f32; 2],
+    next: [f32; 2],
+}
+
+impl Track {
+    fn new(st: Arc<Stream>, gain: f32) -> Track {
+        Track {
+            st,
+            paused: false,
+            gain,
+            now: 0.0,
+            pos: 1.0,
+            cur: [0.0; 2],
+            next: [0.0; 2],
+        }
+    }
+
+    /// Whether it may be heard: playing, and not muted.
+    fn heard(&self) -> bool {
+        !self.paused && self.gain > 0.0 && !self.st.ended.load(Ordering::Relaxed)
+    }
+
+    /// The next frame at the mixer's `rate`, or none while it waits on its decoding, or
+    /// has ended.
+    fn frame(&mut self, rate: f32) -> Option<[f32; 2]> {
+        let src_rate = self.st.rate.lock().map(|r| *r).unwrap_or(0.0);
+        let channels = self.st.channels.lock().map(|c| *c).unwrap_or(0).max(1);
+        if src_rate <= 0.0 {
+            return None;
+        }
+        self.pos += f64::from(src_rate) / f64::from(rate);
+        while self.pos >= 1.0 {
+            let mut q = self.st.queue.lock().ok()?;
+            // The file came round again: its frames count from its start.
+            while q.front().is_some_and(|v| v.is_nan()) {
+                q.pop_front();
+                self.st.taken.store(0, Ordering::Relaxed);
+            }
+            if q.len() < channels {
+                // Not decoded yet: a moment's quiet where it is.
+                self.pos = self.pos.min(1.0);
+                return None;
+            }
+            self.pos -= 1.0;
+            self.cur = self.next;
+            let l = q.pop_front().unwrap_or(0.0);
+            let r = if channels > 1 {
+                q.pop_front().unwrap_or(l)
+            } else {
+                l
+            };
+            for _ in 2..channels {
+                q.pop_front();
+            }
+            self.st.taken.fetch_add(1, Ordering::Relaxed);
+            self.next = [l, r];
+        }
+        let k = self.pos as f32;
+        Some([
+            self.cur[0] + (self.next[0] - self.cur[0]) * k,
+            self.cur[1] + (self.next[1] - self.cur[1]) * k,
+        ])
+    }
+}
+
+impl Drop for Track {
+    /// Its decoding stops with it.
+    fn drop(&mut self) {
+        self.st.quit.store(true, Ordering::Relaxed);
+    }
 }
 
 /// How fast each of a deck's meters falls back, in seconds.
@@ -661,6 +1002,71 @@ impl Mixer {
         }
     }
 
+    /// Plays the view's media node `node` from `path`, at `gain`: from where it was,
+    /// or from `from` seconds the first time. It sounds as its view may, and moves only
+    /// while its view is on screen. A `video`'s file without sound loom decodes plays
+    /// silence, for its clock; a sound's ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn media_play(
+        &mut self,
+        key: &str,
+        node: &str,
+        path: &Path,
+        looped: bool,
+        from: f64,
+        gain: f32,
+        video: bool,
+    ) {
+        let deck = self.decks.entry(key.to_string()).or_default();
+        match deck.media.get_mut(node) {
+            Some(t) => {
+                t.paused = false;
+                t.gain = gain;
+            }
+            None => {
+                let st = stream_file(path.to_path_buf(), looped, from, video);
+                deck.media.insert(node.to_string(), Track::new(st, gain));
+            }
+        }
+        self.idle_since = None;
+    }
+
+    /// Pauses the view's media node `node` where it is.
+    pub fn media_pause(&mut self, key: &str, node: &str) {
+        if let Some(t) = self.decks.get_mut(key).and_then(|d| d.media.get_mut(node)) {
+            t.paused = true;
+        }
+    }
+
+    /// Lets the view's media node `node` go: it's no longer drawn.
+    pub fn media_stop(&mut self, key: &str, node: &str) {
+        if let Some(d) = self.decks.get_mut(key) {
+            d.media.remove(node);
+        }
+    }
+
+    /// Sends the view's media node `node` to `secs`.
+    pub fn media_seek(&mut self, key: &str, node: &str, secs: f64) {
+        if let Some(t) = self.decks.get(key).and_then(|d| d.media.get(node)) {
+            t.st.send(secs);
+        }
+    }
+
+    /// How loud the view's media node `node` plays: 0 while its video is muted.
+    pub fn media_gain(&mut self, key: &str, node: &str, gain: f32) {
+        if let Some(t) = self.decks.get_mut(key).and_then(|d| d.media.get_mut(node)) {
+            t.gain = gain;
+        }
+    }
+
+    /// Where the view's media node `node` is, in seconds, whether it plays, and whether
+    /// it has ended; none before it first played.
+    pub fn media_at(&self, key: &str, node: &str) -> Option<(f64, bool, bool)> {
+        let t = self.decks.get(key)?.media.get(node)?;
+        let ended = t.st.ended.load(Ordering::Relaxed);
+        Some((t.st.at(), !t.paused && !ended, ended))
+    }
+
     /// The step each of the view's sequencers plays at `heard`, the frame being heard
     /// now: the last that started by then, while it plays.
     pub fn heads(&self, key: &str, heard: f64) -> Vec<(String, usize)> {
@@ -687,18 +1093,27 @@ impl Mixer {
         self.decks.keys()
     }
 
-    /// Whether any sequencer of the view plays, or any of its voices.
+    /// Whether any sequencer of the view plays, any of its voices, or a sound or video's
+    /// file that may be heard.
     pub fn going(&self, key: &str) -> bool {
-        self.decks
-            .get(key)
-            .is_some_and(|d| d.runs.iter().any(|r| r.playing) || !d.voices.is_empty())
+        self.decks.get(key).is_some_and(|d| {
+            d.runs.iter().any(|r| r.playing)
+                || !d.voices.is_empty()
+                || d.media.values().any(Track::heard)
+        })
     }
 
     /// Whether anything may be heard or seen: a sequencer of a view on screen or that may
-    /// sound plays, or a voice rings out. The stream closes once nothing has for `IDLE`.
+    /// sound plays, a voice rings out, or a file plays in a view on screen. The stream
+    /// closes once nothing has for `IDLE`.
     fn busy(&self) -> bool {
         self.decks.values().any(|d| {
-            ((d.open || d.shown) && d.runs.iter().any(|r| r.playing)) || !d.voices.is_empty()
+            ((d.open || d.shown) && d.runs.iter().any(|r| r.playing))
+                || !d.voices.is_empty()
+                || (d.shown
+                    && d.media
+                        .values()
+                        .any(|t| !t.paused && !t.st.ended.load(Ordering::Relaxed)))
         })
     }
 
@@ -775,7 +1190,7 @@ impl Mixer {
                 }
             }
             let target = if deck.open { master } else { 0.0 };
-            if deck.voices.is_empty() {
+            if deck.voices.is_empty() && deck.media.is_empty() {
                 deck.gain = target;
                 deck.measure(0.0, n, rate);
                 continue;
@@ -798,6 +1213,23 @@ impl Mixer {
             }
             deck.voices.retain(|v| !v.done);
             let ease = 1.0 / (FADE_SECS * rate);
+            // Its files: each moves while it plays and its view is on screen, a muted
+            // one too, and holds where it is once paused and quiet.
+            let shown = deck.shown;
+            for t in deck.media.values_mut() {
+                let still = t.paused || !shown;
+                for i in 0..n {
+                    let want = if still { 0.0 } else { t.gain };
+                    t.now += (want - t.now).clamp(-ease, ease);
+                    if still && t.now <= 0.0 {
+                        break;
+                    }
+                    if let Some([l, r]) = t.frame(rate) {
+                        buf[i * 2] += l * t.now;
+                        buf[i * 2 + 1] += r * t.now;
+                    }
+                }
+            }
             let mut peak = 0.0f32;
             for i in 0..n {
                 deck.gain += (target - deck.gain).clamp(-ease, ease);
@@ -1183,6 +1615,67 @@ pub fn press(key: &str, sound: &str) {
         m.play(key, sound, 1.0, 0.0, 0);
     }
     ensure();
+}
+
+/// A sound's or a video's file in the view `key` plays, or goes on, as media node
+/// `node`, at `gain` (0 for a muted video), from `from` seconds the first time. Heard
+/// only as the view may sound; it moves only while the view is on screen.
+pub fn media_play(
+    key: &str,
+    node: &str,
+    path: &Path,
+    looped: bool,
+    from: f64,
+    gain: f32,
+    video: bool,
+) {
+    if let Ok(mut m) = engine().mixer.lock() {
+        m.media_play(key, node, path, looped, from, gain, video);
+    }
+    regate();
+    ensure();
+}
+
+/// The media node pauses where it is.
+pub fn media_pause(key: &str, node: &str) {
+    if let Ok(mut m) = engine().mixer.lock() {
+        m.media_pause(key, node);
+    }
+}
+
+/// The media node is no longer drawn: its file stops, and its decoding with it.
+pub fn media_stop(key: &str, node: &str) {
+    if let Ok(mut m) = engine().mixer.lock() {
+        m.media_stop(key, node);
+    }
+}
+
+/// The person scrubbed the media node to `secs`.
+pub fn media_seek(key: &str, node: &str, secs: f64) {
+    if let Ok(mut m) = engine().mixer.lock() {
+        m.media_seek(key, node, secs);
+    }
+}
+
+/// How loud the media node plays: 0 while its video is muted.
+pub fn media_gain(key: &str, node: &str, gain: f32) {
+    if let Ok(mut m) = engine().mixer.lock() {
+        m.media_gain(key, node, gain);
+    }
+}
+
+/// Where the media node is, in seconds, whether it plays and whether it ended; none
+/// before it first played.
+pub fn media_at(key: &str, node: &str) -> Option<(f64, bool, bool)> {
+    engine().mixer.lock().ok()?.media_at(key, node)
+}
+
+/// Whether the view is on screen in a window that's shown: its players move only then.
+pub fn shown(key: &str) -> bool {
+    GATE.with(|g| {
+        let g = g.borrow();
+        !g.hidden && g.on_screen.contains(key)
+    })
 }
 
 /// `view.sound` from the instance: the view's logic played or stopped a sound.
@@ -1687,5 +2180,141 @@ mod tests {
             wav.extend(((s * 32767.0) as i16).to_le_bytes());
         }
         std::fs::write(path, wav).unwrap();
+    }
+
+    /// The gallery's sample media (design/weft/media).
+    fn media(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../design/weft/media")
+            .join(name)
+    }
+
+    /// `secs` of the mixer, in buffers of 10 ms, each once the file's decoding is ahead
+    /// of it; how loud it was at its loudest.
+    fn play_for(m: &mut Mixer, secs: f32, key: &str, node: &str) -> f32 {
+        let n = (m.rate * 0.01) as usize;
+        let mut out = vec![0.0; n * 2];
+        let mut loudest = 0.0f32;
+        for _ in 0..(secs * 100.0).round() as usize {
+            for _ in 0..400 {
+                let t = &m.decks[key].media[node];
+                let have = t.st.queue.lock().unwrap().len();
+                if have >= n * 4 || t.st.ended.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            m.render(&mut out, 2);
+            loudest = out.iter().fold(loudest, |a, s| a.max(s.abs()));
+        }
+        loudest
+    }
+
+    /// A sound's file moves only while its view is on screen, holds where it's paused,
+    /// goes where it's sent, and moves on silently while a video's sound is off.
+    #[test]
+    fn a_file_plays_while_its_view_is_on_screen() {
+        let mut m = Mixer::new(48000.0);
+        m.media_play("v", "n1", &media("tune.m4a"), false, 0.0, 1.0, false);
+        m.open("v", true);
+        play_for(&mut m, 0.2, "v", "n1");
+        let (at, playing, ended) = m.media_at("v", "n1").unwrap();
+        assert!(at < 0.001 && playing && !ended, "off screen it holds: {at}");
+        m.shown("v", true);
+        let loud = play_for(&mut m, 0.5, "v", "n1");
+        let at = m.media_at("v", "n1").unwrap().0;
+        assert!((at - 0.5).abs() < 0.03, "{at}");
+        assert!(loud > 0.05, "{loud}");
+        m.media_pause("v", "n1");
+        play_for(&mut m, 0.2, "v", "n1");
+        let held = m.media_at("v", "n1").unwrap();
+        assert!(!held.1 && held.0 - at < 0.02, "{held:?}");
+        m.media_seek("v", "n1", 2.0);
+        assert!((m.media_at("v", "n1").unwrap().0 - 2.0).abs() < 0.001);
+        // Once its decoding has taken the seek: what was decoded before it is gone.
+        for _ in 0..400 {
+            if m.decks["v"].media["n1"].st.seek.lock().unwrap().is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Muted: it moves on, and nothing's heard once it has faded.
+        m.media_gain("v", "n1", 0.0);
+        m.media_play("v", "n1", &media("tune.m4a"), false, 0.0, 0.0, false);
+        play_for(&mut m, 0.05, "v", "n1");
+        let from = m.media_at("v", "n1").unwrap().0;
+        let quiet = play_for(&mut m, 0.3, "v", "n1");
+        let at = m.media_at("v", "n1").unwrap().0;
+        assert!(from >= 2.0 && at - from > 0.28, "{from} to {at}");
+        assert!(quiet < 0.001, "{quiet}");
+        m.media_stop("v", "n1");
+        assert!(m.media_at("v", "n1").is_none());
+    }
+
+    /// A file that comes round counts from its start again, and one that doesn't ends.
+    #[test]
+    fn a_file_comes_round_or_ends() {
+        let mut m = Mixer::new(48000.0);
+        let secs = decode::open(&media("tune.m4a")).unwrap().look(0.05).0;
+        m.media_play("v", "a", &media("tune.m4a"), true, secs - 0.2, 1.0, false);
+        m.media_play("v", "b", &media("tune.m4a"), false, secs - 0.2, 1.0, false);
+        m.shown("v", true);
+        // Each as its decoding keeps up. A seek lands up to half a second early.
+        play_for(&mut m, 0.6, "v", "b");
+        play_for(&mut m, 0.6, "v", "a");
+        let a = m.media_at("v", "a").unwrap();
+        assert!(a.0 < 1.0 && a.1 && !a.2, "{a:?}");
+        let b = m.media_at("v", "b").unwrap();
+        assert!(b.2 && !b.1, "{b:?}");
+        // Ended, it keeps nothing playing.
+        m.media_stop("v", "a");
+        assert!(!m.busy());
+    }
+
+    /// A file that comes round goes on counting from its start, its clock moving all
+    /// the way round, and what's heard stays a sound; a video's file too.
+    #[test]
+    fn a_file_keeps_time_as_it_comes_round() {
+        for name in ["tune.m4a", "voss.mp4"] {
+            let mut m = Mixer::new(48000.0);
+            let secs = decode::open(&media(name)).unwrap().look(0.05).0;
+            m.media_play("v", "a", &media(name), true, secs - 2.5, 0.5, false);
+            m.open("v", true);
+            m.shown("v", true);
+            play_for(&mut m, 1.5, "v", "a");
+            let before = m.media_at("v", "a").unwrap().0;
+            assert!(
+                before > secs - 1.6 && before < secs - 0.9,
+                "{name}: {before} of {secs}"
+            );
+            // Round, and on from its start.
+            let loud = play_for(&mut m, 2.0, "v", "a");
+            let after = m.media_at("v", "a").unwrap().0;
+            let want = before + 2.0 - secs;
+            assert!((after - want).abs() < 0.05, "{name}: {after}, not {want}");
+            assert!(loud.is_finite() && loud > 0.01, "{name}: {loud}");
+        }
+    }
+
+    /// A sound loom can't decode ends at once, and keeps nothing playing; a video's file
+    /// without sound plays silence, for its clock.
+    #[test]
+    fn a_file_without_sound_ends_or_keeps_time() {
+        let path =
+            std::env::temp_dir().join(format!("loom-weft-nosound-{}.m4a", std::process::id()));
+        std::fs::write(&path, b"not a sound").unwrap();
+        let mut m = Mixer::new(48000.0);
+        m.media_play("v", "a", &path, false, 0.0, 1.0, false);
+        m.media_play("v", "b", &path, false, 0.0, 1.0, true);
+        m.shown("v", true);
+        play_for(&mut m, 0.3, "v", "a");
+        let a = m.media_at("v", "a").unwrap();
+        assert!(a.2 && !a.1, "{a:?}");
+        play_for(&mut m, 0.3, "v", "b");
+        let b = m.media_at("v", "b").unwrap();
+        assert!(b.1 && !b.2 && b.0 > 0.2, "{b:?}");
+        m.media_stop("v", "b");
+        assert!(!m.busy());
+        let _ = std::fs::remove_file(&path);
     }
 }

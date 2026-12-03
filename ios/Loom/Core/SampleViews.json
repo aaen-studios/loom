@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            78.127,
-            133.627
+            82.134,
+            109.682
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            73.703,
-            76.013
+            53.459,
+            114.983
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            113.556,
-            122.679
+            143.377,
+            142.044
            ],
            [
             "L",
-            212.219,
-            166.606
+            63.117,
+            69.778
            ]
           ],
           "stroke": "@accent",
@@ -15806,7 +15806,7 @@
           },
           "runs": [
            {
-            "text": "15"
+            "text": "14"
            }
           ]
          },
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "7"
+            "text": "13"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "39"
+            "text": "7"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796327540266
+    "now": 1796330812036
    }
   }
  },
@@ -54331,6 +54331,85 @@
   }
  },
  {
+  "name": "music-box",
+  "view": {
+   "v": 2,
+   "title": "Music box",
+   "width": "fill",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "weight": 600
+        },
+        "runs": [
+         {
+          "text": "Music box"
+         }
+        ]
+       },
+       {
+        "t": "media",
+        "id": "n3",
+        "s": {
+         "w": "full"
+        },
+        "kind": "audio",
+        "file": "03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469",
+        "loop": false
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Music box\">\n  <card class=\"gap-3\">\n    <text class=\"font-semibold\">Music box</text>\n    <audio src=\"loom:file/03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469\" />\n  </card>\n</view>\n"
+  }
+ },
+ {
   "name": "noughts-agents",
   "view": {
    "v": 1,
@@ -73590,6 +73669,121 @@
   }
  },
  {
+  "name": "video-clip",
+  "view": {
+   "v": 2,
+   "title": "Voss, Saturday",
+   "width": "fill",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "baseline",
+         "justify": "between"
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "weight": 600
+          },
+          "runs": [
+           {
+            "text": "Voss, Saturday"
+           }
+          ]
+         },
+         {
+          "t": "text",
+          "id": "n4",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "lh": 1.4
+          },
+          "runs": [
+           {
+            "text": "14 Feb, 22:40"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "media",
+        "id": "n5",
+        "s": {
+         "w": "full",
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ]
+        },
+        "kind": "video",
+        "file": "5306de9f31c5d8b0aef15b78aebfb7c3dd3162c900567d890eec9fbf3b387f53",
+        "poster": "b350ef357bc30d328d2725308fda16ff9306567f1a3e69ed4b5a27b3c8b4d5f5",
+        "loop": true,
+        "controls": true,
+        "fit": "contain",
+        "aspect": 1.7777777777777777
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Voss, Saturday\">\n  <card class=\"gap-3\">\n    <row class=\"justify-between items-baseline\">\n      <text class=\"font-semibold\">Voss, Saturday</text>\n      <text class=\"text-xs text-ink-3\">14 Feb, 22:40</text>\n    </row>\n    <video src=\"loom:file/5306de9f31c5d8b0aef15b78aebfb7c3dd3162c900567d890eec9fbf3b387f53\" poster=\"loom:file/b350ef357bc30d328d2725308fda16ff9306567f1a3e69ed4b5a27b3c8b4d5f5\" loop />\n  </card>\n</view>\n"
+  }
+ },
+ {
   "name": "weather-live",
   "view": {
    "v": 2,
@@ -73612,9 +73806,9 @@
     "wx_place": "Voss",
     "wx": [
      {
-      "time": "2026-12-03T20:00:00+01:00",
+      "time": "2026-12-03T21:00:00+01:00",
       "day": "Thursday",
-      "hour": 20,
+      "hour": 21,
       "temp": -4.0,
       "feels": -9.2,
       "precip": 1.6,
@@ -73627,26 +73821,11 @@
       "now": true
      },
      {
-      "time": "2026-12-03T21:00:00+01:00",
-      "day": "Thursday",
-      "hour": 21,
-      "temp": -5.0,
-      "feels": -10.4,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": false
-     },
-     {
       "time": "2026-12-03T22:00:00+01:00",
       "day": "Thursday",
       "hour": 22,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73660,8 +73839,8 @@
       "time": "2026-12-03T23:00:00+01:00",
       "day": "Thursday",
       "hour": 23,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73675,8 +73854,8 @@
       "time": "2026-12-04T00:00:00+01:00",
       "day": "Friday",
       "hour": 0,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73690,8 +73869,8 @@
       "time": "2026-12-04T01:00:00+01:00",
       "day": "Friday",
       "hour": 1,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73705,8 +73884,8 @@
       "time": "2026-12-04T02:00:00+01:00",
       "day": "Friday",
       "hour": 2,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73720,8 +73899,8 @@
       "time": "2026-12-04T03:00:00+01:00",
       "day": "Friday",
       "hour": 3,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73735,8 +73914,8 @@
       "time": "2026-12-04T04:00:00+01:00",
       "day": "Friday",
       "hour": 4,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73750,8 +73929,8 @@
       "time": "2026-12-04T05:00:00+01:00",
       "day": "Friday",
       "hour": 5,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73765,8 +73944,8 @@
       "time": "2026-12-04T06:00:00+01:00",
       "day": "Friday",
       "hour": 6,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73780,8 +73959,8 @@
       "time": "2026-12-04T07:00:00+01:00",
       "day": "Friday",
       "hour": 7,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73795,8 +73974,8 @@
       "time": "2026-12-04T08:00:00+01:00",
       "day": "Friday",
       "hour": 8,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73810,8 +73989,8 @@
       "time": "2026-12-04T09:00:00+01:00",
       "day": "Friday",
       "hour": 9,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73825,8 +74004,8 @@
       "time": "2026-12-04T10:00:00+01:00",
       "day": "Friday",
       "hour": 10,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73840,8 +74019,8 @@
       "time": "2026-12-04T11:00:00+01:00",
       "day": "Friday",
       "hour": 11,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73855,8 +74034,8 @@
       "time": "2026-12-04T12:00:00+01:00",
       "day": "Friday",
       "hour": 12,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73870,8 +74049,8 @@
       "time": "2026-12-04T13:00:00+01:00",
       "day": "Friday",
       "hour": 13,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -73885,8 +74064,8 @@
       "time": "2026-12-04T14:00:00+01:00",
       "day": "Friday",
       "hour": 14,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73900,8 +74079,8 @@
       "time": "2026-12-04T15:00:00+01:00",
       "day": "Friday",
       "hour": 15,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73915,8 +74094,8 @@
       "time": "2026-12-04T16:00:00+01:00",
       "day": "Friday",
       "hour": 16,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73930,8 +74109,8 @@
       "time": "2026-12-04T17:00:00+01:00",
       "day": "Friday",
       "hour": 17,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73945,8 +74124,8 @@
       "time": "2026-12-04T18:00:00+01:00",
       "day": "Friday",
       "hour": 18,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73960,8 +74139,8 @@
       "time": "2026-12-04T19:00:00+01:00",
       "day": "Friday",
       "hour": 19,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73975,8 +74154,8 @@
       "time": "2026-12-04T20:00:00+01:00",
       "day": "Friday",
       "hour": 20,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -73990,8 +74169,8 @@
       "time": "2026-12-04T21:00:00+01:00",
       "day": "Friday",
       "hour": 21,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -74005,8 +74184,8 @@
       "time": "2026-12-04T22:00:00+01:00",
       "day": "Friday",
       "hour": 22,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74020,8 +74199,8 @@
       "time": "2026-12-04T23:00:00+01:00",
       "day": "Friday",
       "hour": 23,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74035,8 +74214,8 @@
       "time": "2026-12-05T00:00:00+01:00",
       "day": "Saturday",
       "hour": 0,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74050,8 +74229,8 @@
       "time": "2026-12-05T01:00:00+01:00",
       "day": "Saturday",
       "hour": 1,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74065,8 +74244,8 @@
       "time": "2026-12-05T02:00:00+01:00",
       "day": "Saturday",
       "hour": 2,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74080,8 +74259,8 @@
       "time": "2026-12-05T03:00:00+01:00",
       "day": "Saturday",
       "hour": 3,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74095,8 +74274,8 @@
       "time": "2026-12-05T04:00:00+01:00",
       "day": "Saturday",
       "hour": 4,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74110,8 +74289,8 @@
       "time": "2026-12-05T05:00:00+01:00",
       "day": "Saturday",
       "hour": 5,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74125,8 +74304,8 @@
       "time": "2026-12-05T06:00:00+01:00",
       "day": "Saturday",
       "hour": 6,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74140,8 +74319,8 @@
       "time": "2026-12-05T07:00:00+01:00",
       "day": "Saturday",
       "hour": 7,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74155,8 +74334,8 @@
       "time": "2026-12-05T08:00:00+01:00",
       "day": "Saturday",
       "hour": 8,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74170,8 +74349,8 @@
       "time": "2026-12-05T09:00:00+01:00",
       "day": "Saturday",
       "hour": 9,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74185,8 +74364,8 @@
       "time": "2026-12-05T10:00:00+01:00",
       "day": "Saturday",
       "hour": 10,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74200,8 +74379,8 @@
       "time": "2026-12-05T11:00:00+01:00",
       "day": "Saturday",
       "hour": 11,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74215,8 +74394,8 @@
       "time": "2026-12-05T12:00:00+01:00",
       "day": "Saturday",
       "hour": 12,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74230,8 +74409,8 @@
       "time": "2026-12-05T13:00:00+01:00",
       "day": "Saturday",
       "hour": 13,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -74245,8 +74424,8 @@
       "time": "2026-12-05T14:00:00+01:00",
       "day": "Saturday",
       "hour": 14,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -74260,8 +74439,8 @@
       "time": "2026-12-05T15:00:00+01:00",
       "day": "Saturday",
       "hour": 15,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -74275,8 +74454,8 @@
       "time": "2026-12-05T16:00:00+01:00",
       "day": "Saturday",
       "hour": 16,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -74290,8 +74469,8 @@
       "time": "2026-12-05T17:00:00+01:00",
       "day": "Saturday",
       "hour": 17,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -74305,8 +74484,8 @@
       "time": "2026-12-05T18:00:00+01:00",
       "day": "Saturday",
       "hour": 18,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -74320,6 +74499,21 @@
       "time": "2026-12-05T19:00:00+01:00",
       "day": "Saturday",
       "hour": 19,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T20:00:00+01:00",
+      "day": "Saturday",
+      "hour": 20,
       "temp": -6.0,
       "feels": -11.7,
       "precip": 1.6,
@@ -74716,7 +74910,7 @@
           },
           "runs": [
            {
-            "text": "Snow from 20:00, about 3 cm."
+            "text": "Snow from 21:00, about 2 cm."
            }
           ]
          },
@@ -74754,7 +74948,7 @@
               },
               "runs": [
                {
-                "text": "23"
+                "text": "00"
                }
               ]
              },
@@ -74863,7 +75057,7 @@
               },
               "runs": [
                {
-                "text": "02"
+                "text": "03"
                }
               ]
              },
@@ -74972,7 +75166,7 @@
               },
               "runs": [
                {
-                "text": "05"
+                "text": "06"
                }
               ]
              },
@@ -75081,7 +75275,7 @@
               },
               "runs": [
                {
-                "text": "08"
+                "text": "09"
                }
               ]
              },

@@ -15,7 +15,7 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `keyframes` are the view's own animations, by name, each a list of frames `[at, style]`, `at` from 0 to 1, in order. A frame's style has a node's fields: `opacity`, the colours `bg`, `fg` and `bc`, `w` and `h`, `hue`, `blur`, a transform's parts at the top (`tx`, `ty`, `rotate`, `scale`, `skew`, `rx`, `ry`, `tz`), and `ease`, which eases the stretch after it. For a drawing's paths ([Motion in drawings](#motion-in-drawings)) a frame can also have `d` (a path, as a `path` op's), `draw` (0 to 1), `fill` and `stroke` (colours). The instance makes every `d` in an animation the same commands, all cubics, each subpath cut into as many pieces as the most any frame has, so an app only blends numbers.
 
-`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, or a `table` with `edit`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, `media`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, or a `table` with `edit`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
 
 A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
 
@@ -61,6 +61,7 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `code` | `text`, `lang` | None |
 | `web` | `page` (the page's file), `html` before it's kept | None |
 | `particles` | `emit`, `burst`, `spill`, `name` ([Particles](#particles)). Weft 2 | None |
+| `media` | `kind` (`audio` or `video`), `file` (a person's file, by SHA-256), or `url` while the instance hasn't taken in a path in the agent's folder, `name` (the file's own name, which the apps keep it by so its player knows its kind), `loop`; a video's `poster` (a picture, by SHA-256, or `poster_url` before it's taken in), `controls` (its bar, true unless the view says not), `autoplay`, `fit` (`contain`, `cover`, `fill`) and `aspect` (its picture's width over its height, 16:9 unless its classes said another; the bar goes under that). Weft 2 ([weft-spec.md, "Audio and video"](weft-spec.md#audio-and-video)) | None |
 
 `badge`, `avatar`, `divider`, `skeleton`, `kbd`, `spacer`, `row`, `col`, `grid`, `stack`, `scroll`, `button`, `form` and every HTML tag that isn't above are turned into these by the instance: a button is a `box` with `press` and the style its variant gives, a badge a `box` with a `text`, and so on.
 
@@ -285,4 +286,4 @@ The app draws the plot inside its node, leaving room on the left for the y ticks
 
 ## Limits
 
-An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 20,000 ops in a drawing, 50,000 shapes in batches and 262,144 cells a view, 12 series and 2,000 points in a chart, 30 pictures. It keeps 2,000 particles alive in a view at most.
+An app draws nothing of a view whose tree breaks these, and says "This view couldn't be drawn" in its place: 5,000 nodes, 64 deep, 20,000 ops in a drawing, 50,000 shapes in batches and 262,144 cells a view, 12 series and 2,000 points in a chart, 30 pictures, 8 `media`. It keeps 2,000 particles alive in a view at most.

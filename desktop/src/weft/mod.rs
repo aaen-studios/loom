@@ -16,6 +16,7 @@ mod raster;
 #[cfg(test)]
 mod select_tests;
 pub mod sound;
+mod video;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -182,6 +183,14 @@ fn pictures_in(n: &Node, out: &mut Vec<String>) {
             }
         }
     }
+    // A sound's or a video's file, and a video's poster.
+    if let Kind::Media { file, poster, .. } = &n.kind {
+        for f in [file, poster] {
+            if !f.is_empty() && !out.contains(f) {
+                out.push(f.clone());
+            }
+        }
+    }
     if let Kind::Draw { ops, .. } = &n.kind {
         for op in ops.iter() {
             if let Op::Image { file, .. } = op {
@@ -222,6 +231,24 @@ impl View {
                 }
             }
         }
+        out
+    }
+
+    /// The names its sounds' and videos' files are kept by, by SHA-256, for those the
+    /// instance named: a player's system decoder goes by the name's end.
+    pub fn media_names(&self) -> HashMap<String, String> {
+        fn walk(n: &Node, out: &mut HashMap<String, String>) {
+            if let Kind::Media { file, name, .. } = &n.kind {
+                if !file.is_empty() && !name.is_empty() {
+                    out.insert(file.clone(), name.clone());
+                }
+            }
+            for c in &n.c {
+                walk(c, out);
+            }
+        }
+        let mut out = HashMap::new();
+        walk(&self.tree, &mut out);
         out
     }
 
@@ -2797,6 +2824,25 @@ pub enum Kind {
         /// How far past its box they may fly.
         spill: f32,
     },
+    /// A person's sound or video played with loom's own player (docs/weft-ir.md,
+    /// "Audio and video"): `file` and a video's `poster` by SHA-256, empty where the
+    /// instance couldn't keep it.
+    Media {
+        video: bool,
+        file: String,
+        /// The file's own name, which the app keeps it by, so the players know its kind.
+        name: String,
+        poster: String,
+        looped: bool,
+        /// A video's bar under its picture.
+        controls: bool,
+        /// A video that plays muted by itself while it's on screen.
+        autoplay: bool,
+        cover: bool,
+        fill: bool,
+        /// A video's picture's width over its height.
+        aspect: f32,
+    },
     /// What this app doesn't draw yet, such as a web page in a view.
     Other,
 }
@@ -3253,6 +3299,23 @@ impl Node {
                     .unwrap_or(0.0)
                     .clamp(0.0, particles::SPILL_MOST),
             },
+            "media" => {
+                let fit = v.get("fit").and_then(Value::as_str);
+                Kind::Media {
+                    video: v.get("kind").and_then(Value::as_str) == Some("video"),
+                    file: text(v, "file"),
+                    name: text(v, "name"),
+                    poster: text(v, "poster"),
+                    looped: v.get("loop").and_then(Value::as_bool) == Some(true),
+                    controls: v.get("controls").and_then(Value::as_bool) != Some(false),
+                    autoplay: v.get("autoplay").and_then(Value::as_bool) == Some(true),
+                    cover: fit == Some("cover"),
+                    fill: fit == Some("fill"),
+                    aspect: num(v, "aspect")
+                        .filter(|a| a.is_finite() && *a > 0.05 && *a < 20.0)
+                        .unwrap_or(16.0 / 9.0),
+                }
+            }
             _ => Kind::Other,
         };
         let mut variants = Vec::new();
@@ -3413,6 +3476,54 @@ mod tests {
         };
         assert_eq!(runs[1].bold, Some(700.0));
         assert_eq!(runs[1].href.as_deref(), Some("https://loom.rip"));
+    }
+
+    /// A sound and a video are the person's files, which the app fetches by SHA-256 and
+    /// keeps by their names, with the video's poster.
+    #[test]
+    fn reads_a_sound_and_a_video() {
+        let (song, clip, still) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let v = View::of(&json!({"id": "v1", "v": 2, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "media", "id": "n1", "kind": "audio", "file": song, "name": "tune.m4a", "loop": true},
+            {"t": "media", "id": "n2", "kind": "video", "file": clip, "name": "voss.mp4",
+             "poster": still, "autoplay": true, "controls": false, "fit": "cover", "aspect": 1.5},
+            {"t": "media", "id": "n3", "kind": "video", "file": "", "aspect": 99}]}}))
+        .unwrap();
+        let Kind::Media {
+            video,
+            looped,
+            controls,
+            ..
+        } = &v.tree.c[0].kind
+        else {
+            panic!("not media")
+        };
+        assert!(!video && *looped && *controls);
+        let Kind::Media {
+            video,
+            poster,
+            autoplay,
+            controls,
+            cover,
+            fill,
+            aspect,
+            ..
+        } = &v.tree.c[1].kind
+        else {
+            panic!("not media")
+        };
+        assert!(*video && *autoplay && !controls && *cover && !fill);
+        assert_eq!((poster.as_str(), *aspect), (still.as_str(), 1.5));
+        // A video's picture is 16:9 unless it says another it can be.
+        let Kind::Media { aspect, .. } = &v.tree.c[2].kind else {
+            panic!("not media")
+        };
+        assert!((aspect - 16.0 / 9.0).abs() < 0.001);
+        assert_eq!(v.pictures(), vec![song.clone(), clip.clone(), still]);
+        let names = v.media_names();
+        assert_eq!(names.get(&song).map(String::as_str), Some("tune.m4a"));
+        assert_eq!(names.get(&clip).map(String::as_str), Some("voss.mp4"));
+        assert_eq!(names.len(), 2);
     }
 
     #[test]

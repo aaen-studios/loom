@@ -89,7 +89,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 ### Refused
 
-`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
+`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
 
 ## Classes
 
@@ -150,6 +150,13 @@ A view can make sound, once the person has pressed in it.
 - `sound="kick"` on a button plays it at once as it's pressed; `haptic="light"` taps on the iPhone (`light`, `medium`, `heavy`, `soft`, `rigid`, `select`, `success`, `warning`, `error`).
 - In logic, `play("kick", {volume, pitch, at})` and `stop("kick")`.
 - At most 32 sounds, 4 sequencers of 8 tracks of 64 steps.
+
+### Audio and video
+
+- `<audio src="loom:file/<sha256>" loop />` plays a sound file of your person's with loom's player: a play button, its waveform to scrub and the time. WAV, MP3, M4A or FLAC.
+- `<video src="clips/voss.mp4" poster="pictures/voss.jpg" loop />` plays a video, MP4, MOV or M4V, with a bar under its picture: play, a scrubber, the time, volume and full screen. Its picture is 16:9 unless a class gives another shape (`aspect-square`); `fit` is `contain`, `cover` or `fill`. `controls={false}` with `autoplay loop` is a picture that plays by itself, muted.
+- `src` is one of your person's files (`loom:file/<sha256>`) or a path in your folder or the shared folder, kept as their file when the view is shown; 64 MB at most, 8 a view. `poster` is a picture, as an `img`'s `src`.
+- Each plays once your person presses its play, only while it's on screen; a video is muted until its volume is pressed.
 
 ## Files
 
@@ -373,4 +380,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each.

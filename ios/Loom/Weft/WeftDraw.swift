@@ -41,8 +41,16 @@ struct WeftBlock: View {
         .onChange(of: view, initial: true) { if !key.isEmpty { audio.sync(key, view, files: files) } }
         // A sound's file that came after it was drawn, and a view let go off screen.
         .onChange(of: soundFiles) { if !key.isEmpty { audio.sync(key, view, files: files) } }
-        .onAppear { if !key.isEmpty { audio.sync(key, view, files: files) } }
+        .onAppear {
+            if !key.isEmpty { audio.sync(key, view, files: files) }
+            // Outside a message, its players are on screen while it is.
+            if key.isEmpty && view.hasMedia { audio.onScreen(mediaKey, true) }
+        }
+        .onDisappear { if key.isEmpty && view.hasMedia { audio.onScreen(mediaKey, false) } }
     }
+
+    /// What its players go by: its sounds' key, or the view's own outside a message.
+    private var mediaKey: String { key.isEmpty ? WeftAudio.key("here", view.id) : key }
 
     /// The files its sounds play that the app has.
     private var soundFiles: [String] {
@@ -70,6 +78,7 @@ struct WeftBlock: View {
         ctx.heads = heads
         // A change of the tree: what left with an exit starts to leave.
         ctx.turn = ui.changed(view.tree, rev: view.rev)
+        ctx.media = mediaKey
         var root = WItem(ctx.style(view.tree))
         if case .px(let w) = view.width, root.w == nil { root.maxw = .px(w) }
         return VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
@@ -235,6 +244,8 @@ struct WCtx {
 
     static let root = "weft-root"
     static func space(_ id: String) -> String { "weft-layout-\(id)" }
+    /// What its players go by: its sounds' key, or one of its own outside a message.
+    var media = ""
 
     /// A node's style as it holds now: its own, with what loom draws a kind with where it
     /// says nothing, and the variants that hold (the theme's, the view's width, and
@@ -329,6 +340,8 @@ struct WCtx {
             s.h = .px(320)
             s.r = [10, 10, 10, 10]
             s.bg = .color(.token("raised-2", 1))
+        case .media:
+            s.w = .full
         case .img(let i):
             s.overflow = "hidden"
             if i.file.isEmpty {
@@ -997,6 +1010,10 @@ struct WContent: View {
         case .particles(let emit, let burst, let spill):
             WeftLeafLayout(least: 0, flexible: true) {
                 WParticlesView(node: node, emit: emit, burst: burst, spill: spill, ctx: ctx)
+            }
+        case .media(let m):
+            WeftLeafLayout(least: 0, flexible: true) {
+                WMediaView(node: node, media: m, s: s, ctx: ctx)
             }
         case .web, .other:
             WBoxView(node: node, s: s, ctx: ctx)

@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 51)
+        #expect(all.count == 53)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
