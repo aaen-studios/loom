@@ -1708,7 +1708,8 @@ struct WDrop: Equatable, Sendable {
     var to: WFilesTo
 
     init?(_ v: JSON) {
-        guard case .object = v else { return nil }
+        // A drop of a group takes what's dragged in the view, not files.
+        guard case .object = v, v["group"].isNull else { return nil }
         if let h = v["on"].string, !h.isEmpty {
             to = .handler(h)
         } else if let a = v["press"]["action"].string, !a.isEmpty {
@@ -1718,6 +1719,60 @@ struct WDrop: Equatable, Sendable {
         }
         accept = v["accept"].text
         multiple = v["multiple"].bool != false
+    }
+}
+
+/// Where a sortable box's new order goes once it's let go (docs/weft-ir.md,
+/// "Dragging"): its logic's handler, or the instance, which writes its table's rows.
+enum WSortTo: Equatable, Sendable {
+    case handler(String)
+    case rows
+
+    init?(_ v: JSON) {
+        if let h = v["on"].string, !h.isEmpty {
+            self = .handler(h)
+        } else if case .object = v["write"] {
+            self = .rows
+        } else {
+            return nil
+        }
+    }
+
+    /// The act for its children's new order, from place `from` to place `to`.
+    func act(_ box: String, from: Int, to: Int) -> WAct {
+        let value: JSON = ["from": .int(from), "to": .int(to)]
+        switch self {
+        case .handler(let h): return .event(box, h, value)
+        case .rows: return WAct(action: "rows", value: value, node: box)
+        }
+    }
+}
+
+/// A box that takes what's dragged of its group: its logic's handler hears it, or the
+/// instance does the box's action with it.
+struct WTakes: Equatable, Sendable {
+    var group: String
+    var handler: String?
+    var action: String?
+
+    init?(_ v: JSON) {
+        guard let g = v["group"].string, !g.isEmpty else { return nil }
+        group = g
+        if let h = v["on"].string, !h.isEmpty {
+            handler = h
+        } else if let a = v["press"]["action"].string, !a.isEmpty {
+            action = a
+        } else {
+            return nil
+        }
+    }
+
+    /// The act for node `dragged` let go on box `box`.
+    func act(_ box: String, dragged: String) -> WAct? {
+        let value: JSON = ["drag": JSON(dragged)]
+        if let handler { return .event(box, handler, value) }
+        if let action { return WAct(action: action, value: value, node: box) }
+        return nil
     }
 }
 
@@ -1849,6 +1904,11 @@ struct WNode: Equatable, Sendable, Identifiable {
     var edit: WEdit?
     /// Its menu, by its press or a long press on it.
     var menu: WMenu?
+    /// What dragging does (docs/weft-ir.md, "Dragging"): a box's children dragged into a
+    /// new order, the group it's dragged to a box of, and the group a box takes.
+    var sort: WSortTo?
+    var drag: String?
+    var takes: WTakes?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1958,7 +2018,8 @@ struct WNode: Equatable, Sendable, Identifiable {
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
                      burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]),
-                     edit: WEdit(v["edit"]), menu: WMenu(v["menu"]))
+                     edit: WEdit(v["edit"]), menu: WMenu(v["menu"]), sort: WSortTo(v["sort"]),
+                     drag: v["drag"]["group"].string.flatMap { $0.isEmpty ? nil : $0 }, takes: WTakes(v["drop"]))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.

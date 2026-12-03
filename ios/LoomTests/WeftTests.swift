@@ -978,3 +978,66 @@ struct WeftInputTests {
         #expect(!still.due)
     }
 }
+
+@MainActor
+struct WeftDragTests {
+    private func ctx() -> WCtx {
+        WCtx(theme: WTheme(dark: false, tint: .blue), width: 300, text: WText(fg: .black), ui: WeftUi(), keyframes: [:], files: [:], picked: nil, still: true)
+    }
+
+    @Test func readsWhatDraggingDoes() throws {
+        let row: JSON = ["t": "box", "id": "k1", "drag": ["group": "card", "value": ["id": 4]]]
+        let tree = box("n0", [
+            ["t": "box", "id": "n1", "sort": ["on": "h0", "keys": ["a", "b"]], "c": [row]],
+            ["t": "box", "id": "n2", "sort": ["write": ["table": "tasks", "field": "order"], "rows": [1, 2]]],
+            ["t": "box", "id": "n3", "drop": ["group": "card", "press": ["action": "rows", "value": ["where": ["id": "{drag.id}"]]]]],
+            ["t": "box", "id": "n4", "drop": ["group": "card", "on": "h1"]],
+        ])
+        let v = try #require(WeftView(view(tree)))
+        let c = v.tree.c
+        #expect(c[0].sort == .handler("h0"))
+        #expect(c[0].c[0].drag == "card")
+        #expect(c[1].sort == .rows)
+        // A drop of a group takes what's dragged, not files.
+        #expect(c[2].drop == nil)
+        #expect(c[2].takes?.act("n3", dragged: "k1") == WAct(action: "rows", value: ["drag": "k1"], node: "n3"))
+        #expect(c[3].takes?.act("n4", dragged: "k1") == .event("n4", "h1", ["drag": "k1"]))
+        #expect(c[0].sort?.act("n1", from: 0, to: 2) == .event("n1", "h0", ["from": 0, "to": 2]))
+        #expect(c[1].sort?.act("n2", from: 2, to: 0) == WAct(action: "rows", value: ["from": 2, "to": 0], node: "n2"))
+    }
+
+    @Test func aLiftedRowLeavesAGapWhereItWouldGo() {
+        // Four rows 40 high with 4 between them; the first lifted and moved down past two.
+        let rects = (0..<4).map { CGRect(x: 0, y: Double($0) * 44, width: 200, height: 40) }
+        var l = WLift(id: "r0", copy: WNode.read(box("r0", []))!, ctx: ctx(), frame: rects[0])
+        l.box = "list"
+        l.sort = .handler("h0")
+        l.kids = ["r0", "r1", "r2", "r3"]
+        l.rects = rects
+        l.step = 44
+        #expect(l.place(CGSize(width: 0, height: 10)) == 0)
+        l.to = l.place(CGSize(width: 0, height: 95))
+        #expect(l.to == 2)
+        #expect(l.shift(1) == CGSize(width: 0, height: -44))
+        #expect(l.shift(2) == CGSize(width: 0, height: -44))
+        #expect(l.shift(3) == .zero)
+        #expect(l.slot == CGSize(width: 0, height: 88))
+        // Back up from the last.
+        l.from = 3
+        l.frame = rects[3]
+        l.to = l.place(CGSize(width: 0, height: -100))
+        #expect(l.to == 1)
+        #expect(l.shift(1) == CGSize(width: 0, height: 44))
+        #expect(l.shift(0) == .zero)
+        #expect(l.slot == CGSize(width: 0, height: -88))
+    }
+
+    @Test func aLetGoShowsItsNewOrderUntilATreeComes() throws {
+        let ui = WeftUi()
+        let list = try #require(WNode.read(["t": "box", "id": "list", "sort": ["on": "h0"], "c": [box("a", []), box("b", []), box("c", [])]]))
+        ui.held = ("list", ["c", "a", "b"], ui.turn, .now)
+        #expect(ui.order(list, list.c).map(\.id) == ["c", "a", "b"])
+        ui.turn += 1
+        #expect(ui.order(list, list.c).map(\.id) == ["a", "b", "c"])
+    }
+}

@@ -3003,6 +3003,11 @@ pub struct Node {
     pub drop: Option<Arc<DropBox>>,
     /// Its menu, by its press or a right click on it.
     pub menu: Option<Arc<Menu>>,
+    /// What dragging does (docs/weft-ir.md, "Dragging"): a box's children dragged into
+    /// a new order, the group it's dragged to a box of, and the group a box takes.
+    pub sort: Option<SortTo>,
+    pub drag: Option<String>,
+    pub takes: Option<Arc<GroupDrop>>,
 }
 
 /// What a box takes dropped on it, pasted into it or picked by a press of it: the kinds
@@ -3016,6 +3021,10 @@ pub struct DropBox {
 
 impl DropBox {
     fn of(v: &Value) -> Option<DropBox> {
+        // A drop of a group takes what's dragged in the view, not files.
+        if v.get("group").is_some() {
+            return None;
+        }
         let to = match (words(v, "on"), v.get("press")) {
             (Some(h), _) => FilesTo::Handler(h),
             (None, Some(p)) => FilesTo::Action(
@@ -3029,6 +3038,50 @@ impl DropBox {
             multiple: v.get("multiple") != Some(&Value::Bool(false)),
             to,
         })
+    }
+}
+
+/// Where a sortable box's new order goes once it's let go (docs/weft-ir.md,
+/// "Dragging"): its logic's handler, or the instance, which writes its table's rows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SortTo {
+    Handler(String),
+    Rows,
+}
+
+impl SortTo {
+    fn of(v: &Value) -> Option<SortTo> {
+        match (words(v, "on"), v.get("write")) {
+            (Some(h), _) => Some(SortTo::Handler(h)),
+            (None, Some(Value::Object(_))) => Some(SortTo::Rows),
+            _ => None,
+        }
+    }
+}
+
+/// A box that takes what's dragged of its group: its logic's handler hears it, or
+/// the instance does the box's action with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupDrop {
+    pub group: String,
+    pub to: DropTo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropTo {
+    Handler(String),
+    Action(String),
+}
+
+impl GroupDrop {
+    fn of(v: &Value) -> Option<GroupDrop> {
+        let group = words(v, "group")?;
+        let to = match (words(v, "on"), v.get("press")) {
+            (Some(h), _) => DropTo::Handler(h),
+            (None, Some(p)) => DropTo::Action(words(p, "action")?),
+            _ => return None,
+        };
+        Some(GroupDrop { group, to })
     }
 }
 
@@ -3444,6 +3497,9 @@ impl Node {
             drop: v.get("drop").and_then(DropBox::of).map(Arc::new),
             edit: v.get("edit").and_then(Edit::of).map(Arc::new),
             menu: v.get("menu").and_then(Menu::of).map(Arc::new),
+            sort: v.get("sort").and_then(SortTo::of),
+            drag: v.get("drag").and_then(|d| words(d, "group")),
+            takes: v.get("drop").and_then(GroupDrop::of).map(Arc::new),
         })
     }
 
