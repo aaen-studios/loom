@@ -5,12 +5,24 @@ import Foundation
 /// hears goes to the core as 16-bit little-endian PCM at the mic's own rate and channels,
 /// in base64, about every 100 ms (`voice.audio`), straight from the mic's thread, and the
 /// core does the rest.
+///
+/// In live mode it records as a voice chat does, through the system's voice processing,
+/// whose echo cancellation takes what plays through it out of what the mic hears, on the
+/// speaker and on earbuds; and the agent's speech plays through it (`play`), so the mic
+/// doesn't hear the agent as the person (LOO-700).
 final class Mic: @unchecked Sendable {
     /// Whether the audio session plays and records, for a mic recording or live mode
     /// muted, so loom's own sounds and speech leave it as it is.
     @MainActor static var on = false
 
+    /// The speech the core writes: 16-bit mono at 24 kHz (std.wave), as the engine plays it.
+    static let speech = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+
     private let engine = AVAudioEngine()
+    /// Live mode's speech, played in the mic's own engine.
+    private let voice = AVAudioPlayerNode()
+    private var voiceFormat: AVAudioFormat?
+    private var live = false
     private let lock = NSLock()
     private var held = Data()
     private var rate = 0
@@ -23,17 +35,30 @@ final class Mic: @unchecked Sendable {
         self.send = send
     }
 
-    /// Starts recording. Gives whether it did: there may be no mic to hear.
+    /// Starts recording, for live mode with `live`. Gives whether it did: there may be no
+    /// mic to hear.
     @MainActor
-    func start() -> Bool {
+    func start(live: Bool = false) -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try session.setCategory(.playAndRecord, mode: live ? .voiceChat : .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
         } catch {
             return false
         }
         let input = engine.inputNode
+        if live {
+            // Where the device has no voice processing, as some simulators haven't, it
+            // records as dictation does, and the core tells the agent's echo apart.
+            if (try? input.setVoiceProcessingEnabled(true)) != nil {
+                // Loom's own sounds, and other apps', aren't ducked by it.
+                input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            }
+            engine.attach(voice)
+            engine.connect(voice, to: engine.mainMixerNode, format: Self.speech)
+            voiceFormat = Self.speech
+            self.live = true
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return false }
         rate = Int(format.sampleRate.rounded())
@@ -75,10 +100,36 @@ final class Mic: @unchecked Sendable {
     func stop(keep: Bool = false) {
         timer?.cancel()
         timer = nil
+        voice.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         queue.sync(execute: tick())
         if !keep { Mic.release() }
+    }
+
+    /// Plays live mode's speech, a WAV the core wrote, through the mic's engine, so its
+    /// echo is taken out of what the mic hears, in place of what played; `from` seconds
+    /// into it, for one that started playing elsewhere. Gives whether it could: only
+    /// while live mode records.
+    @MainActor
+    func play(_ path: String, from: Double = 0) -> Bool {
+        guard live, engine.isRunning, let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { return false }
+        voice.stop()
+        if file.processingFormat != voiceFormat {
+            engine.connect(voice, to: engine.mainMixerNode, format: file.processingFormat)
+            voiceFormat = file.processingFormat
+        }
+        let start = AVAudioFramePosition(max(from, 0) * file.processingFormat.sampleRate)
+        guard start < file.length else { return true }
+        voice.scheduleSegment(file, startingFrame: start, frameCount: AVAudioFrameCount(file.length - start), at: nil)
+        voice.play()
+        return true
+    }
+
+    /// Stops live mode's speech playing through the mic's engine.
+    @MainActor
+    func hush() {
+        voice.stop()
     }
 
     /// Lets the audio session go.
@@ -134,18 +185,23 @@ final class Mic: @unchecked Sendable {
 }
 
 /// Speech the core wrote (`core.speak`): a reply read aloud or a voice's preview, each in
-/// place of what was playing; and in live mode, each piece of the reply as `core.live`
-/// says to play it.
+/// place of what was playing; and in live mode while the mic is muted, each piece of the
+/// reply as `core.live` says to play it, which otherwise plays through the mic's engine.
 enum Speaker {
     @MainActor private static var playing: AVAudioPlayer?
 
+    /// Plays `path`, `from` seconds into it.
     @MainActor
-    static func play(_ path: String) {
+    static func play(_ path: String, from: Double = 0) {
         stop()
         guard let player = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else { return }
         if !Mic.on {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try? AVAudioSession.sharedInstance().setActive(true)
+        }
+        if from > 0 {
+            guard from < player.duration else { return }
+            player.currentTime = from
         }
         player.play()
         playing = player

@@ -61,6 +61,12 @@ struct LivePiece: Equatable, Sendable {
         elapsed(t) < ms
     }
 
+    /// How far into it `t` is, in seconds, for playing the rest of it elsewhere, or nil
+    /// once it's over.
+    func offset(_ t: Date) -> Double? {
+        playing(t) ? Double(elapsed(t)) / 1000 : nil
+    }
+
     /// How many of its words have started at `t`.
     func spoken(_ t: Date) -> Int {
         let e = elapsed(t)
