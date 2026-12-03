@@ -259,12 +259,22 @@ pub struct WeftView {
     files: HashMap<String, String>,
     on_act: OnAct,
     on_right: Option<OnRight>,
+    /// The message it's in, which its sounds go by with its id (`audio::key`); none
+    /// where it can't sound.
+    message: Option<String>,
 }
 
 impl WeftView {
     /// What a right click on it opens: the view's menu.
     pub fn on_right(mut self, f: OnRight) -> WeftView {
         self.on_right = Some(f);
+        self
+    }
+
+    /// The view as part of message `message`: it plays its sounds and sequencers, and
+    /// the instance's `view.sound` for it.
+    pub fn in_message(mut self, message: &str) -> WeftView {
+        self.message = Some(message.to_string());
         self
     }
 
@@ -301,6 +311,7 @@ impl WeftView {
             files,
             on_act,
             on_right: None,
+            message: None,
         }
     }
 }
@@ -385,6 +396,10 @@ struct Draw {
     ui: Entity<Ui>,
     files: HashMap<String, String>,
     on_act: OnAct,
+    /// What its sounds go by (`audio::key`), where it can sound, and the step each of
+    /// its sequencers plays as it's heard now, which `current` lights.
+    sound: Option<String>,
+    heads: Vec<(String, usize)>,
 }
 
 impl RenderOnce for WeftView {
@@ -422,6 +437,20 @@ impl RenderOnce for WeftView {
         };
         let mut keyed = HashMap::new();
         keys_in(&self.view.tree, &mut keyed);
+        // Its sounds and sequencers, played by the app's mixer, and where their playhead is.
+        let sound = self
+            .message
+            .as_deref()
+            .map(|m| super::audio::key(m, &self.view.id));
+        let mut heads = Vec::new();
+        if let Some(k) = &sound {
+            super::audio::sync(k, &self.view, &self.files);
+            let (h, going) = super::audio::heads(k);
+            heads = h;
+            if going {
+                window.request_animation_frame();
+            }
+        }
         let d = Draw {
             view: self.view.clone(),
             picked: self.picked.clone(),
@@ -433,6 +462,8 @@ impl RenderOnce for WeftView {
             ui,
             files: self.files,
             on_act,
+            sound: sound.clone(),
+            heads,
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -449,6 +480,10 @@ impl RenderOnce for WeftView {
         }
         let view = div()
             .id(ElementId::Name(format!("weft-{}", self.key).into()))
+            // A press anywhere in it lets it sound, here, from now on.
+            .when_some(sound, |d, k| {
+                d.capture_any_mouse_down(move |_, _, _| super::audio::pressed(&k))
+            })
             .min_w_0()
             .map(|e| match self.view.width {
                 Width::Fill => e.w_full(),
@@ -932,6 +967,12 @@ impl Draw {
                     "sm" => holds &= self.width >= 420.0,
                     "md" => holds &= self.width >= 600.0,
                     "lg" => holds &= self.width >= 800.0,
+                    // While its sequencer plays its step, as it's heard.
+                    "current" => {
+                        holds &= n.step.as_ref().is_some_and(|(seq, at)| {
+                            self.heads.iter().any(|(s, i)| s == seq && i == at)
+                        })
+                    }
                     "hover" => state = Some("hover"),
                     "pressed" => state = Some("pressed"),
                     "group-hover" => state = Some("group-hover"),
@@ -3457,6 +3498,7 @@ impl Draw {
             .map(str::to_string);
         let input = n.ptr.is_some() || n.keys.is_some() || n.burst.is_some();
         if n.press.is_none()
+            && n.fx.is_none()
             && n.tip.is_none()
             && pressed.is_none()
             && scroll.is_none()
@@ -3472,6 +3514,14 @@ impl Draw {
             d = d.child(self.spotted(n, ptr.clone(), spot.clone()));
         }
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
+        // Its own sound, as the press lands, here (`fx.sound`).
+        if let (Some(sound), Some(key)) = (n.fx.clone(), self.sound.clone()) {
+            s = s
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    super::audio::press(&key, &sound)
+                });
+        }
         let hover = n.ptr.as_ref().and_then(|p| p.hover.clone());
         if follow.hover || hover.is_some() {
             let (ui, id, follows) = (self.ui.clone(), n.id.clone(), follow.hover);

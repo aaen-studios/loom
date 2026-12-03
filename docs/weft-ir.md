@@ -29,11 +29,13 @@ A view the person answered has `answered`: `{"node": "n12", "form": true, "at": 
 
 A view open from one of the person's apps ([Apps](weft-spec.md#apps)) has `app`: `{"id": "app_1", "name": "drum machine", "icon": "drum", "icon_ops": [ … ]}`, its id, name, Lucide icon, and the icon's ops as an `icon` node has them, for the apps to draw it. Its `state` is the app's.
 
+A view with sound has `sounds`, each by its name `{src: "drum:kick"}`, `{file}` (a person's file, by SHA-256) or `{synth: {wave, freq, attack, decay, sustain, hold, release, to?, glide?, filter?: {type, freq, q}, volume?}}`, with `volume` where it isn't 1; and `seqs`, each by its name `{bpm, steps, swing, playing, volume, loop, tracks: [{sound, steps: [0..1], volume?, pitch?}]}`, every default filled in ([Sound](weft-spec.md#sound)). A `view.changed` carries both whenever it carries a tree. A sound plays only after a press in the view on that device, while it's on screen and the app is in front; `view.sound` frames play one from logic (protocol.md, "Views").
+
 A view with logic has `"logic": true`, and its `tree` is what its script last drew, resolved as any view's is, with its handlers as `press: {"handler": …}`, a field's `on` and a form's `form: {"handler": …}` ([Pressing](#pressing)). It has `state`, its script's state, and `stopped` once its logic has stopped (words, as `"it took too long"`): it keeps its last tree, and its handlers do nothing. A handler's id (`h0`, `h1`, …) is its place in the drawing, and an app sends the one in the tree it has.
 
 ## Nodes
 
-Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `fx`, what a press does at once in the app ([Particles](#particles)); `ptr` and `keys`, its pointer and key handlers ([Input](#input)); `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); and `ref`, the `id` its element was given, which an export names it by.
+Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `fx`, what a press does at once in the app: `burst`, a particles node to burst ([Particles](#particles)), `sound`, one of the view's sounds, and `haptic`, the iPhone's tap; `ptr` and `keys`, its pointer and key handlers ([Input](#input)); `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); `ref`, the `id` its element was given, which an export names it by; and `step`, the sequencer and step it lights with `current` (`["beat", 3]`, from 0).
 
 | `t` | Its own fields | Children |
 |---|---|---|
@@ -172,7 +174,7 @@ A **paint** is a colour, or a gradient with any number of stops: `{"linear": ang
 
 ### Variants
 
-`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts.
+`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts.
 
 ## Drawings
 

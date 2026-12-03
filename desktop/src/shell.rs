@@ -764,6 +764,24 @@ pub fn window_shown(_hwnd: isize) -> bool {
     true
 }
 
+/// Whether the window is minimised to the taskbar or the Dock.
+#[cfg(windows)]
+pub fn minimized(hwnd: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
+    // SAFETY: IsIconic only reads the window's state, and takes any handle.
+    unsafe { IsIconic(hwnd as _) != 0 }
+}
+
+#[cfg(target_os = "macos")]
+pub fn minimized(hwnd: isize) -> bool {
+    crate::mac::minimized(hwnd)
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn minimized(_hwnd: isize) -> bool {
+    false
+}
+
 /// Whether the window is the one in front of the person, on screen. GPUI's
 /// `is_window_active` starts as its thread's active window, which a window that opened
 /// behind another app, at login or in the tray, can be without being in front; so as it

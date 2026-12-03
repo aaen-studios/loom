@@ -1,0 +1,48 @@
+<view title="drum machine">
+<script>
+  const ROWS = [["kick", "apricot"], ["snare", "pink"], ["hat", "sky"], ["clap", "mint"]]
+  const PATTERNS: Record<string, string[]> = {
+    A: ["x.x.....x.x.....", "....x.......x...", "x.x.x.xxx.x.x.x.", "............x..."],
+    B: ["x.......x.......", "....x.......x...", "x.x.x.x.x.x.x.x.", "....x.......x..."],
+    C: ["x..x..x...x..x..", "....x.......x..x", "xxxxxxxxxxxxxxxx", "................"],
+    D: ["x...x...x...x...", "........x.......", "..x...x...x...x.", "....x.......x..x"],
+  }
+  const grid = (p: string) => PATTERNS[p].map((r) => r.split("").map((c) => c === "x"))
+  export const state = { playing: false, swing: 0.17, pattern: "A", grid: grid("A") }
+
+  export default function View() {
+    return (
+      <col class="gap-1.5 p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[640px]">
+        {ROWS.map(([name]) => <sound name={name} src={`drum:${name}`} />)}
+        <sequencer name="beat" bpm={102} swing={state.swing} playing={state.playing}
+          tracks={ROWS.map(([name], r) => ({ sound: name, steps: state.grid[r].map((on) => (on ? 1 : 0)) }))} />
+        <row class="items-center mb-3">
+          <text class="text-lg font-semibold tracking-tight">drum machine</text>
+          <box class="flex-1" />
+          <text class="font-mono text-[13px] text-ink-2 mr-3">102 bpm</text>
+          <box class="size-8 rounded-full bg-button items-center justify-center" label={state.playing ? "Pause" : "Play"} onClick={() => (state.playing = !state.playing)}>
+            <icon name={state.playing ? "pause" : "play"} class="size-3 text-button-ink" />
+          </box>
+        </row>
+        {ROWS.map(([name, color], r) => (
+          <row class="items-center">
+            <text class="w-10 sm:w-[52px] font-mono text-xs text-ink-2">{name}</text>
+            {state.grid[r].map((on, i) => (
+              <box step={`beat ${i}`} label={`${name} ${i + 1}`} onClick={() => (state.grid[r][i] = !on)}
+                class={`size-3.5 sm:size-[26px] rounded-[4px] sm:rounded-md transition ${i === 0 ? "" : i % 4 === 0 ? "ml-1.5 sm:ml-3" : "ml-0.5 sm:ml-1.5"} ${on ? `bg-${color} current:scale-110 ${state.playing ? "opacity-60 current:opacity-100" : ""}` : "bg-raised-2 current:bg-active current:ring-1 current:ring-line-strong"}`} />
+            ))}
+          </row>
+        ))}
+        <row class="items-center mt-3.5">
+          <text class="w-10 sm:w-[52px] shrink-0 font-mono text-xs text-ink-2">swing</text>
+          <input type="range" class="w-24 sm:w-[170px] shrink-0" min={0} max={0.5} step={0.01} value={state.swing} onInput={(v) => (state.swing = v)} />
+          <box class="w-3 sm:flex-1" />
+          <segmented value={state.pattern} onChange={(p) => Object.assign(state, { pattern: p, grid: grid(p) })}>
+            {["A", "B", "C", "D"].map((p) => <option value={p}>{p}</option>)}
+          </segmented>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>

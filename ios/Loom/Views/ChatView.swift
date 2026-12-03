@@ -239,6 +239,12 @@ struct ChatView: View {
                     ConnLine(conn: model.conn)
                 }
             }
+            // While a view in the chat plays, a chip first: a tap mutes them all.
+            if thread == nil, WeftAudio.shared.changes >= 0, WeftAudio.shared.playing({ id in model.messages.contains { $0.id == id } }) != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    WSoundChip(tint: P.thread(agent?.color ?? "")) { id in model.messages.contains { $0.id == id } }
+                }
+            }
             // How full the agent's session context is, in a group chat the member's that
             // answered last, with its card in a sheet.
             if thread == nil, here, showContext, let fill = model.context {

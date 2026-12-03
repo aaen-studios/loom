@@ -17,16 +17,17 @@ extension Sample {
 
     /// `-weft name`'s turn in the Builder's chat: the person asking for a view of the
     /// gallery's, and the reply that shows it; or every view, a reply each, for `-weft`
-    /// alone.
+    /// alone. With `-weftPlaying`, their sequencers play.
     static func weftTurns(_ name: String?) -> [JSON] {
         let shown = views.filter { name == nil || $0.name == name }
+        let play = ProcessInfo.processInfo.arguments.contains("-weftPlaying")
         var out: [JSON] = []
         for (n, v) in shown.enumerated() {
             let at = 1795187300000 + n * 60_000
             out.append(["id": JSON("msg_weft_ask_\(n)"), "conversation": "c_1", "role": "person", "from": "d_4", "at": JSON(at),
                         "blocks": [["kind": "text", "text": v.view["title"]]]])
             out.append(["id": JSON("msg_weft_\(n)"), "conversation": "c_1", "role": "agent", "agent": "a_1", "run": JSON("run_weft_\(n)"), "at": JSON(at + 5_000),
-                        "blocks": [["kind": "view", "view": v.view]]])
+                        "blocks": [["kind": "view", "view": play ? playing(v.view) : v.view]]])
         }
         return out
     }
@@ -57,6 +58,21 @@ extension Sample {
             ["id": "msg_app_saved", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_app_2", "at": JSON(at + 65_000),
              "blocks": [["kind": "text", "text": "Saved. It's one of your apps now."], ["kind": "app", "app": chip]]],
         ]
+    }
+
+    /// The view with its sequencers playing, for screenshots of a view that plays. Only
+    /// they change: the sample has no script to draw the tree again, so a button that
+    /// says Play still does.
+    static func playing(_ view: JSON) -> JSON {
+        guard case .object(var v) = view, case .object(var seqs)? = v["seqs"] else { return view }
+        for (name, s) in seqs {
+            if case .object(var q) = s {
+                q["playing"] = .bool(true)
+                seqs[name] = .object(q)
+            }
+        }
+        v["seqs"] = .object(seqs)
+        return .object(v)
     }
 }
 

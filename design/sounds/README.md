@@ -25,3 +25,13 @@ calx run --release design/sounds/sounds.calx -- design/sounds
 ```
 
 The desktop app builds them in, the Mac app's bundle and the iPhone app carry them as resources, where a notification names one, and loom.rip's demo plays these same files.
+
+## Weft's drums
+
+[`weft/`](weft/) holds the drums a Weft view plays (`drum:kick`, docs/weft-spec.md, "Sound"): kick, snare, hat, openhat, clap, rim, tom, cowbell, shaker and crash, each a short WAV, 44100 Hz, mono, 16-bit, peaking at −3 dB. [`scripts/weft_drums.calx`](../../scripts/weft_drums.calx) makes them in Calx, the 808's way, from sines, noise and filters, the same each time. To make them again, from the repo's root:
+
+```sh
+calx run --release scripts/weft_drums.calx -- design/sounds/weft
+```
+
+The desktop app builds them in, the iPhone app carries the folder as a resource, and the web renderer plays them from where its page says (`opts.drums`).

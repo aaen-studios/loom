@@ -11,7 +11,8 @@ module shared.sounds
 //     {"mode": "loom", "volume": 0.8,
 //      "cues": {"reply": true, "waiting": true, "other": true, "routine": false,
 //               "failed": true, "sent": false, "dictation": true},
-//      "in_front": true, "quiet": {"on": false, "from": "22:00", "to": "07:30"}}
+//      "in_front": true, "quiet": {"on": false, "from": "22:00", "to": "07:30"},
+//      "views": true}
 import std.json.{Json, parse}
 import std.time.{TimeZone, Timestamp}
 import shared.obj.{Obj, at, bool_at, str_at}
@@ -44,6 +45,7 @@ pub struct Prefs {
     pub quiet: bool    // quiet hours, from `from` to `to` on the device's clock
     pub from: i64    // minutes after midnight
     pub to: i64
+    pub views: bool    // views can play sound: their sounds and sequencers, after a press in them
 }
 
 /// What else decides whether a cue plays: whether its agent is muted, whether the chat
@@ -85,8 +87,8 @@ fn number(j: Json) -> f64? {
 
 /// The prefs in `j`, with the defaults for any it doesn't have: loom's own sounds at
 /// 80%, every cue on but Routine posted and Message sent, silent while the chat is in
-/// front, and quiet hours from 22:00 to 07:30, off. An older app's `sound: false`
-/// (its "Play a sound") is Off.
+/// front, quiet hours from 22:00 to 07:30, off, and views that may play sound. An
+/// older app's `sound: false` (its "Play a sound") is Off.
 pub fn prefs(j: Json) -> Prefs {
     let cues = at(j.copy(), "cues")
     let given = str_at(j.copy(), "mode") ?? String()
@@ -102,10 +104,11 @@ pub fn prefs(j: Json) -> Prefs {
         failed: bool_at(cues.copy(), "failed") ?? true,
         sent: bool_at(cues.copy(), "sent") ?? false,
         dictation: bool_at(cues.copy(), "dictation") ?? true,
-        in_front: bool_at(j, "in_front") ?? true,
+        in_front: bool_at(j.copy(), "in_front") ?? true,
         quiet: bool_at(quiet.copy(), "on") ?? false,
         from: minute(str_at(quiet.copy(), "from") ?? String()) ?? QUIET_FROM,
         to: minute(str_at(quiet, "to") ?? String()) ?? QUIET_TO,
+        views: bool_at(j, "views") ?? true,
     }
 }
 
@@ -113,7 +116,7 @@ pub fn prefs(j: Json) -> Prefs {
 pub fn json(p: Prefs) -> Json {
     let cues = Obj.new().b("reply", p.reply).b("waiting", p.waiting).b("other", p.other).b("routine", p.routine).b("failed", p.failed).b("sent", p.sent).b("dictation", p.dictation).done()
     let quiet = Obj.new().b("on", p.quiet).s("from", clock(p.from)).s("to", clock(p.to)).done()
-    return Obj.new().s("mode", p.mode.copy()).j("volume", Json.Float(p.volume)).j("cues", cues).b("in_front", p.in_front).j("quiet", quiet).done()
+    return Obj.new().s("mode", p.mode.copy()).j("volume", Json.Float(p.volume)).j("cues", cues).b("in_front", p.in_front).j("quiet", quiet).b("views", p.views).done()
 }
 
 /// Whether the cue is switched on.
@@ -222,7 +225,7 @@ fn moment(muted: bool, in_front: bool, now_ms: i64) -> Moment {
 @test
 fn the_defaults_are_the_cards() {
     let p = prefs(Json.Null)
-    assert(p.mode == "loom" and p.volume == 0.8 and p.in_front and not p.quiet)
+    assert(p.mode == "loom" and p.volume == 0.8 and p.in_front and not p.quiet and p.views)
     assert(p.reply and p.waiting and p.other and not p.routine and p.failed and not p.sent and p.dictation)
     assert(clock(p.from) == "22:00" and clock(p.to) == "07:30")
     // Kept as JSON, they come back the same.
@@ -235,6 +238,7 @@ fn prefs_read_what_was_given() {
     let p = prefs(parse(#"{"mode":"system","volume":1,"cues":{"sent":true,"reply":false},"in_front":false,"quiet":{"on":true,"from":"23:15","to":"6:05"}}"#)!)
     assert(p.mode == "system" and p.volume == 1.0 and p.sent and not p.reply and not p.in_front)
     assert(p.quiet and p.from == 23 * 60 + 15 and p.to == 6 * 60 + 5)
+    assert(not prefs(parse(#"{"views":false}"#)!).views)
     // An older app's "Play a sound" off is Off, and a mode or a time that isn't one is the default.
     assert(prefs(parse(#"{"sound":false}"#)!).mode == "off")
     assert(prefs(parse(#"{"mode":"loud","volume":7,"quiet":{"from":"25:00"}}"#)!).mode == "loom")

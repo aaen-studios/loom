@@ -103,6 +103,8 @@ An agent can show a view in its reply, such as a dashboard, a form or a small ap
 - **Ticks that stay.** A view such as a packing list keeps what you tick and type in it, and your other devices show it too.
 - **Agents that play.** Two of your agents can play in one view, such as noughts and crosses, each taking its turn.
 
+A view can play sound, such as a drum machine, once you press in it, and only while it's on screen. While one plays, a speaker with moving bars shows in the chat's header: click it to mute every view playing in the chat, and again to hear them, or choose **Mute** in a view's menu for that one. **Views can play sound** in [Settings](settings.md#app--notifications) turns them all off.
+
 ## Apps
 
 When an agent makes you something you want to keep, such as a drum machine or a packing list, ask it to save it ("save it"). It becomes one of your apps, with its name and an icon, and the reply gets a small chip with them. The app keeps where you left it: the pattern you tapped in, the ticks on your list.

@@ -15,6 +15,11 @@
 //     what it heard: a pointer's {x, y, id, kind, buttons, shift, alt, ctrl, meta}, a
 //     wheel's {x, y, dx, dy, …}, a key's {key, code, shift, alt, ctrl, meta, repeat}, or
 //     null when a hover leaves. Moves, hovers and wheels come at most once a frame.
+//     opts.drums  where loom's drums are (design/sounds/weft/): a folder's address, or
+//       {kick: url, …}. Without it a view's drums are silent.
+//     opts.sound  false: the view plays no sound.
+//     opts.message  the message the view is in, which its `view.sound` frames name.
+//   weft.sound(frame)  a `view.sound` frame (protocol.md, "Views"): a sound played or stopped.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
 //   weft.copy(frame, files)  a view.copy (protocol.md, "Views") on the clipboard, where the
 //     browser lets it: its words, or its picture, fetched from files(sha), an address
@@ -41,8 +46,8 @@
   const EASE = { linear: "linear", in: "ease-in", out: "ease-out", "in-out": "ease-in-out", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" };
   const ITEMS = { start: "flex-start", end: "flex-end", center: "center", stretch: "stretch", baseline: "baseline" };
   const SPREAD = { start: "flex-start", end: "flex-end", center: "center", between: "space-between", around: "space-around", evenly: "space-evenly", stretch: "stretch" };
-  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]" };
-  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open"];
+  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]", current: "[data-current]" };
+  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open", "current"];
   const CHEVRON = { down: "M6 9l6 6 6-6", right: "M9 18l6-6-6-6" };
   let seq = 0;
 
@@ -362,6 +367,16 @@
     stateRules(n, states, cx);
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
+    if (Array.isArray(n.step) && n.t !== "input") el.setAttribute("data-weft-step", JSON.stringify(n.step));
+    if (n.fx && typeof n.fx.sound === "string" && typeof cx.view.id === "string") {
+      const name = n.fx.sound;
+      el.style.cursor = "pointer";
+      el.addEventListener("click", () => {
+        const d = deckOf(deckKey(cx.opts.message, cx.view.id));
+        pressed(d);
+        if (mayPlay(d)) voice(d, name, AUDIO.ctx.currentTime, 1, 0);
+      });
+    }
     if (n.keys && typeof n.keys === "object") {
       el.setAttribute("data-weft-keys", "");
       cx.state.keyed[n.id] = n.keys;
@@ -2175,6 +2190,314 @@
     return el;
   }
 
+  // ---- Sound (docs/weft-spec.md, "Sound"): a view's sounds and sequencers played with
+  // WebAudio against its clock, every second step late by the swing, the steps heard
+  // now lit by `current`. A view sounds only after a press in it, while it's on screen,
+  // the page is shown and opts.sound isn't false.
+
+  const AUDIO = { ctx: null, out: null, decks: new Map(), buffers: new Map(), looks: new Map(), raf: 0, timer: 0 };
+  const VOICES = 32;
+  const AHEAD = 0.12;
+  const WAVES = { sine: "sine", square: "square", saw: "sawtooth", triangle: "triangle" };
+  const FILTERS = { lowpass: "lowpass", highpass: "highpass", bandpass: "bandpass" };
+
+  function audio() {
+    if (AUDIO.ctx) return AUDIO.ctx;
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    AUDIO.ctx = new C({ latencyHint: "interactive" });
+    AUDIO.out = AUDIO.ctx.createGain();
+    AUDIO.out.connect(AUDIO.ctx.destination);
+    document.addEventListener("visibilitychange", regate);
+    return AUDIO.ctx;
+  }
+
+  // What a view's sounds go by: its message and its id, as `view.sound` names them.
+  function deckKey(message, id) {
+    return (typeof message === "string" ? message : "") + "\u001f" + id;
+  }
+
+  // The view's deck: what it plays, kept from one drawing of it to the next.
+  function deckOf(key) {
+    let d = AUDIO.decks.get(key);
+    if (!d) {
+      d = { key, sounds: {}, runs: new Map(), voices: [], pressed: false, seen: false, gain: null, opts: {}, container: null, watch: null };
+      AUDIO.decks.set(key, d);
+    }
+    return d;
+  }
+
+  function mayPlay(d) {
+    return d.pressed && d.seen && !document.hidden && d.opts.sound !== false;
+  }
+
+  function regate() {
+    const ctx = AUDIO.ctx;
+    if (!ctx) return;
+    for (const d of AUDIO.decks.values()) {
+      if (!d.gain) continue;
+      const open = mayPlay(d);
+      d.gain.gain.setTargetAtTime(open ? 1 : 0, ctx.currentTime, 0.01);
+    }
+  }
+
+  // A drum's or a file's samples, fetched and decoded once.
+  function buffer(url) {
+    const ctx = audio();
+    if (!ctx || !url) return null;
+    let b = AUDIO.buffers.get(url);
+    if (!b) {
+      b = { ready: null };
+      AUDIO.buffers.set(url, b);
+      fetch(url)
+        .then((r) => r.arrayBuffer())
+        .then((a) => new Promise((ok, bad) => ctx.decodeAudioData(a, ok, bad)))
+        .then((decoded) => (b.ready = decoded))
+        .catch(() => {});
+    }
+    return b.ready;
+  }
+
+  function drumUrl(name, opts) {
+    const d = opts.drums;
+    if (typeof d === "string") return d.replace(/\/?$/, "/") + name + ".wav";
+    if (d && typeof d === "object" && typeof d[name] === "string") return d[name];
+    return null;
+  }
+
+  function srcOf(s, cx) {
+    if (typeof s.src === "string" && s.src.startsWith("drum:")) return drumUrl(s.src.slice(5), cx.opts);
+    if (typeof s.file === "string") return fileSrc(s.file, cx);
+    return null;
+  }
+
+  // Plays the view's sound `name` at `when` on the clock.
+  function voice(d, name, when, volume, pitch) {
+    const ctx = AUDIO.ctx;
+    const s = d.sounds[name];
+    if (!ctx || !s || !d.gain) return;
+    const out = ctx.createGain();
+    out.gain.value = (typeof s.volume === "number" ? s.volume : 1) * volume;
+    out.connect(d.gain);
+    const rate = Math.pow(2, (pitch || 0) / 12);
+    let src, end;
+    if (s.synth && typeof s.synth === "object") {
+      const y = s.synth;
+      const num = (k, or) => (typeof y[k] === "number" ? y[k] : or);
+      const [a, dk, su, ho, re] = [num("attack", 0.005), num("decay", 0.25), num("sustain", 0), num("hold", 0), num("release", 0.08)];
+      const f0 = num("freq", 440) * rate;
+      if (y.wave === "noise") {
+        const len = Math.ceil(ctx.sampleRate * (a + dk + ho + re + 0.05));
+        const nb = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = nb.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        src = ctx.createBufferSource();
+        src.buffer = nb;
+      } else {
+        src = ctx.createOscillator();
+        src.type = WAVES[y.wave] || "sine";
+        src.frequency.setValueAtTime(f0, when);
+        if (typeof y.to === "number" && y.to > 0) src.frequency.exponentialRampToValueAtTime(y.to * rate, when + (typeof y.glide === "number" ? y.glide : a + dk + ho));
+      }
+      const env = ctx.createGain();
+      const peak = num("volume", 1);
+      env.gain.setValueAtTime(0, when);
+      env.gain.linearRampToValueAtTime(peak, when + a);
+      env.gain.linearRampToValueAtTime(peak * su, when + a + dk);
+      env.gain.setValueAtTime(peak * su, when + a + dk + ho);
+      env.gain.linearRampToValueAtTime(0, when + a + dk + ho + re);
+      let head = src;
+      if (y.filter && typeof y.filter === "object") {
+        const f = ctx.createBiquadFilter();
+        f.type = FILTERS[y.filter.type] || "lowpass";
+        f.frequency.value = typeof y.filter.freq === "number" ? y.filter.freq : 2000;
+        f.Q.value = typeof y.filter.q === "number" ? y.filter.q : 0.7;
+        head.connect(f);
+        head = f;
+      }
+      head.connect(env);
+      env.connect(out);
+      end = when + a + dk + ho + re + 0.02;
+    } else {
+      const b = buffer(srcOf(s, d.cx));
+      if (!b) return;
+      src = ctx.createBufferSource();
+      src.buffer = b;
+      src.playbackRate.value = rate;
+      src.connect(out);
+      end = when + b.duration / rate;
+    }
+    src.start(Math.max(when, ctx.currentTime));
+    src.stop(end);
+    const v = { name, src, out, end };
+    src.onended = () => {
+      d.voices = d.voices.filter((x) => x !== v);
+      out.disconnect();
+    };
+    d.voices.push(v);
+    while (d.voices.length > VOICES) {
+      const old = d.voices.shift();
+      try {
+        old.out.gain.setTargetAtTime(0, ctx.currentTime, 0.003);
+        old.src.stop(ctx.currentTime + 0.02);
+      } catch (e) {}
+    }
+  }
+
+  // Each sequencer's steps that start before the clock is AHEAD further on.
+  function schedule() {
+    const ctx = AUDIO.ctx;
+    if (!ctx) return;
+    let going = false;
+    for (const d of AUDIO.decks.values()) {
+      for (const r of d.runs.values()) {
+        if (!r.playing) continue;
+        going = true;
+        const seq = r.seq;
+        const step = 240 / Math.min(300, Math.max(20, seq.bpm || 120)) / Math.max(1, seq.steps || 16);
+        if (r.fresh) {
+          r.fresh = false;
+          r.next = 0;
+          r.grid = ctx.currentTime + 0.03;
+        }
+        for (;;) {
+          const late = r.next % 2 === 1 ? (seq.swing || 0) * step : 0;
+          const at = r.grid + late;
+          if (at >= ctx.currentTime + AHEAD) break;
+          if (mayPlay(d) && at >= ctx.currentTime - 0.01) {
+            for (const t of seq.tracks || []) {
+              const hit = Array.isArray(t.steps) ? +t.steps[r.next] || 0 : 0;
+              if (hit > 0) voice(d, t.sound, at, hit * (typeof t.volume === "number" ? t.volume : 1) * (typeof seq.volume === "number" ? seq.volume : 1), t.pitch || 0);
+            }
+          }
+          r.heads.push([at, r.next]);
+          if (r.heads.length > 32) r.heads.shift();
+          r.grid += step;
+          r.next++;
+          if (r.next >= (seq.steps || 16)) {
+            r.next = 0;
+            if (seq.loop === false) {
+              r.playing = false;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!going && AUDIO.timer) {
+      clearInterval(AUDIO.timer);
+      AUDIO.timer = 0;
+    }
+  }
+
+  // The steps heard now lit (`current`): the clock less the output's latency.
+  function light() {
+    AUDIO.raf = 0;
+    const ctx = AUDIO.ctx;
+    if (!ctx) return;
+    const heard = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+    let again = false;
+    for (const d of AUDIO.decks.values()) {
+      if (!d.container || !d.container.isConnected) continue;
+      const now = {};
+      for (const [name, r] of d.runs) {
+        if (!r.playing) continue;
+        again = true;
+        let at = null;
+        for (const [t, i] of r.heads) if (t <= heard) at = i;
+        if (at !== null) now[name] = at;
+      }
+      for (const el of d.container.querySelectorAll("[data-weft-step]")) {
+        const [seq, i] = JSON.parse(el.getAttribute("data-weft-step"));
+        const on = now[seq] === i;
+        if (on !== el.hasAttribute("data-current")) el.toggleAttribute("data-current", on);
+      }
+    }
+    if (again) AUDIO.raf = requestAnimationFrame(light);
+  }
+
+  function wake() {
+    if (!AUDIO.timer) AUDIO.timer = setInterval(schedule, 25);
+    schedule();
+    if (!AUDIO.raf) AUDIO.raf = requestAnimationFrame(light);
+  }
+
+  // The person pressed in the view: from now on it may sound.
+  function pressed(d) {
+    const ctx = audio();
+    if (!ctx) return;
+    if (ctx.state === "suspended") ctx.resume();
+    if (!d.gain) {
+      d.gain = ctx.createGain();
+      d.gain.gain.value = 0;
+      d.gain.connect(AUDIO.out);
+    }
+    d.pressed = true;
+    // Its drums and files fetched now, so they're there for the press's own sound.
+    for (const s of Object.values(d.sounds)) if (s && !s.synth && d.cx) buffer(srcOf(s, d.cx));
+    regate();
+    wake();
+  }
+
+  // A view drawn: its sounds and sequencers as it has them now. A change plays from the
+  // next step; a sequencer that starts playing starts its bar. Only the view's `playing`
+  // turning true starts it (`asked`), so one that doesn't loop plays once a start.
+  function syncSound(view, container, cx) {
+    if (typeof view.id !== "string") return;
+    const key = deckKey(cx.opts.message, view.id);
+    const has = (view.sounds && typeof view.sounds === "object") || (view.seqs && typeof view.seqs === "object");
+    if (!has && !AUDIO.decks.has(key)) return;
+    const d = deckOf(key);
+    d.cx = cx;
+    d.opts = cx.opts || {};
+    d.sounds = view.sounds && typeof view.sounds === "object" ? view.sounds : {};
+    const seqs = view.seqs && typeof view.seqs === "object" ? view.seqs : {};
+    for (const name of [...d.runs.keys()]) if (!(name in seqs)) d.runs.delete(name);
+    for (const [name, seq] of Object.entries(seqs)) {
+      const r = d.runs.get(name);
+      if (!r) d.runs.set(name, { seq, playing: !!seq.playing, asked: !!seq.playing, fresh: !!seq.playing, next: 0, grid: 0, heads: [] });
+      else {
+        if (seq.playing && !r.asked) {
+          r.playing = true;
+          r.fresh = true;
+          r.heads = [];
+        }
+        if (!seq.playing) {
+          r.playing = false;
+          r.heads = [];
+        }
+        r.asked = !!seq.playing;
+        r.seq = seq;
+        if (r.next >= (seq.steps || 16)) r.next = 0;
+      }
+    }
+    d.container = container;
+    container.addEventListener("pointerdown", () => pressed(d), true);
+    if (d.watch) d.watch.disconnect();
+    if (typeof IntersectionObserver === "function") {
+      d.watch = new IntersectionObserver((es) => {
+        d.seen = es.some((e) => e.isIntersecting);
+        regate();
+      });
+      d.watch.observe(container);
+    } else d.seen = true;
+    if (AUDIO.ctx && [...d.runs.values()].some((r) => r.playing)) wake();
+  }
+
+  // `view.sound` from the instance: the view's logic played or stopped a sound.
+  function sound(f) {
+    if (!f || typeof f !== "object") return;
+    const d = AUDIO.decks.get(deckKey(f.message, f.view));
+    const ctx = AUDIO.ctx;
+    if (!d || !ctx) return;
+    if (f.op === "stop") {
+      for (const v of d.voices) if (!f.sound || v.name === f.sound) v.out.gain.setTargetAtTime(0, ctx.currentTime, 0.003), v.src.stop(ctx.currentTime + 0.02);
+      return;
+    }
+    if (!mayPlay(d)) return;
+    voice(d, f.sound, ctx.currentTime + (typeof f.at === "number" ? f.at / 1000 : 0), typeof f.volume === "number" ? f.volume : 1, f.pitch || 0);
+  }
+
   // ---- Drawing a view.
 
   function contentWidth(el) {
@@ -2320,6 +2643,7 @@
       if (keyed) container.focus({ preventScroll: true });
     } else state.keyTo = null;
     for (const f of cx.after) f();
+    syncSound(view, container, cx);
     const kept = { id: view.id, state, watch: null };
     root.__weft = kept;
     if (typeof ResizeObserver === "function" && view.width !== "fit") {
@@ -2723,5 +3047,5 @@
     }
   }
 
-  window.weft = { render, lint, copy };
+  window.weft = { render, lint, copy, sound };
 })();

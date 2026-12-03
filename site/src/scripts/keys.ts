@@ -152,7 +152,7 @@ const PAGES: [string, string, string, string][] = [
 	['About you', 'You', 'user', 'profile name instructions notes import'],
 	['Appearance', 'You', 'palette', 'theme dark light text size font emoji'],
 	['Chat', 'You', 'chat', 'tool calls thoughts context send enter suggest next message bubbles width'],
-	['App & notifications', 'You', 'bell', 'start login tray notifications sounds quiet hours updates whats new release notes'],
+	['App & notifications', 'You', 'bell', 'start login tray notifications sounds views can play sound quiet hours updates whats new release notes'],
 	['Voice', 'You', 'mic', 'dictation dictate microphone speech read aloud'],
 	['Defaults', 'Agents', 'sliders', 'every agent brain backup effort permission rules'],
 	['Brains', 'Agents', 'brain', 'models programs claude codex gemini tokens limits'],

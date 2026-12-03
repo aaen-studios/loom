@@ -18,6 +18,7 @@ import shared.weft.colors.{class_color, css_color}
 import shared.weft.draw
 import shared.weft.chart
 import shared.weft.templates
+import shared.weft.sound
 
 // The Weft a view is written in (docs/weft-ir.md, "Versions"): 1, or 2 for one
 // that draws what only Weft 2 draws.
@@ -47,7 +48,7 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web "
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer "
 const REFUSED: str = "iframe video audio object embed style link meta template dialog frame frameset noscript"
 
 struct B {
@@ -77,10 +78,16 @@ struct B {
     // How many <particles> it has, and how many presses burst one (`burst="…"`).
     particles: i64
     bursts: i64
+    // Its sounds and sequencers, by name (shared/weft/sound.calx), and the sounds
+    // its presses play and the steps its nodes light, checked once it's built.
+    sounds: LinkedMap<String, Json>
+    seqs: LinkedMap<String, Json>
+    plays: List<String>
+    steps: List<Json>
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0 }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>() }
 }
 
 impl B {
@@ -1217,6 +1224,10 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         b.problem(el, String("<slot> goes inside a <component>"))
         return List<Json>()
     }
+    if name == "sound" or name == "sequencer" {
+        take_sound(mut b, el, name == "sound")
+        return List<Json>()
+    }
     if name == "tooltip" {
         let text = a_str(el.copy(), "text") ?? String()
         var out = List<Json>()
@@ -1589,7 +1600,60 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     if name != "view" {
         if let given = a_str(el.copy(), "id") { built = set_field(built, "ref", Json.Str(given)) }
     }
+    // A sequencer's step it lights while that step plays (`current:`), and a press's
+    // own sound and tap. An input's `step` is its own.
+    if name != "input" {
+        if let st = a_json(el.copy(), "step") {
+            let (step, why) = sound.step_of(el.copy(), st)
+            if let w = why { b.problem(el.copy(), w) }
+            if let s = step {
+                b.steps.push(s.copy())
+                built = set_field(built, "step", s)
+            }
+        }
+    }
+    if built.get(String("step")) == none and says_current(built.copy()) {
+        b.problem(el.copy(), String("current: lights an element while its sequencer plays its step: give it step=\"beat 3\" too"))
+    }
+    let (fx, said) = sound.fx_of(el.copy())
+    for p in said { b.problem(el.copy(), p) }
+    if let f = fx {
+        if let s = (f.get(String("sound")) ?? Json.Null).as_str() { b.plays.push(s) }
+        built = set_field(built, "fx", f)
+    }
     return [built]
+}
+
+// Whether a node's style changes under `current`.
+fn says_current(n: Json) -> bool {
+    if let Json.Object(m) = n.get(String("v")) ?? Json.Null {
+        for (k, _) in m {
+            if k.split("+").contains(String("current")) { return true }
+        }
+    }
+    return false
+}
+
+// A <sound> or a <sequencer>: what it is, kept in the view's `sounds` or `seqs`.
+fn take_sound(b: mut B, el: Json, is_sound: bool) {
+    let taken = if is_sound { sound.sound(el.copy()) } else { sound.sequencer(el.copy()) }
+    for p in taken.problems {
+        if b.problems.len() < 30 { b.problems.push(p.copy()) }
+    }
+    if taken.name.len() == 0 { return }
+    if is_sound {
+        if not b.sounds.contains(taken.name.copy()) and b.sounds.len() >= sound.MOST_SOUNDS {
+            b.problem(el, "a view has {sound.MOST_SOUNDS} sounds at most")
+            return
+        }
+        b.sounds.insert(taken.name, taken.value)
+    } else {
+        if not b.seqs.contains(taken.name.copy()) and b.seqs.len() >= sound.MOST_SEQS {
+            b.problem(el, "a view has {sound.MOST_SEQS} sequencers at most")
+            return
+        }
+        b.seqs.insert(taken.name, taken.value)
+    }
 }
 
 impl Sty {
@@ -3093,6 +3157,9 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     for x in actions {
         acts.push(Json.Str(x.copy()))
     }
+    for p in sound.checked(Json.Object(b.sounds.copy()), Json.Object(b.seqs.copy()), b.plays.copy(), b.steps.copy()) {
+        if b.problems.len() < 30 { b.problems.push(p.copy()) }
+    }
     // A view with what an older app can't draw (Weft 2's drawings, or
     // particles) is Weft 2's, which such an app shows as its picture.
     var view = Obj.new().i("v", if weight.v2 or b.particles > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
@@ -3104,6 +3171,8 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     if flag(root_el.copy(), "keep") and not b.logic { view = view.b("keep", true) }
     let named = agents_of(root_el.copy())
     if named != Json.Array(List<Json>()) { view = view.j("agents", named) }
+    if b.sounds.len() > 0 { view = view.j("sounds", Json.Object(b.sounds.copy())) }
+    if b.seqs.len() > 0 { view = view.j("seqs", Json.Object(b.seqs.copy())) }
     if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
     if any_outside(b.binds.copy()) { view = view.b("outside", true) }
     view = view.j("tree", tree)
@@ -3597,4 +3666,31 @@ fn an_element_keeps_its_own_id_as_ref_for_exports() {
     // An export comes from a script, never a button.
     let pressed = build(String(#"<view actions="export"><button action="export">Save</button></view>"#), Json.Null, Json.Null)
     assert(pressed.problems.any(|p| p.contains("act(\"export\"")), "{pressed.problems}")
+}
+
+@test
+fn sounds_and_a_sequencer_go_with_the_view() {
+    let source = "<view title=\"Beat\">\n<sound name=\"kick\" src=\"drum:kick\" />\n<sound name=\"blip\" synth=\{\{\"wave\": \"square\", \"note\": \"A5\", \"decay\": 0.12\}\} />\n<sequencer name=\"beat\" bpm=\{102\} swing=\{0.2\} tracks=\{[\{\"sound\": \"kick\", \"steps\": [1,0,1,0]\}]\} />\n<row><box step=\"beat 0\" class=\"size-4 bg-raised-2 current:bg-active dark:current:scale-110\" /><button sound=\"blip\" haptic=\"light\">Blip</button></row>\n</view>"
+    let b = build(String(source), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains("\"sounds\":\{\"kick\":\{\"src\":\"drum:kick\"\},\"blip\":\{\"synth\":\{\"wave\":\"square\",\"freq\":880"), text)
+    assert(text.contains("\"seqs\":\{\"beat\":\{\"bpm\":102,\"steps\":16,\"swing\":0.2,\"playing\":false"), text)
+    assert(text.contains("\"step\":[\"beat\",0]") and text.contains("\"current\":\{\"bg\":\"@active\"\}") and text.contains("\"dark+current\":"), text)
+    assert(text.contains("\"fx\":\{\"sound\":\"blip\",\"haptic\":\"light\"\}"), text)
+    assert(b.view.get(String("v")) == some(Json.Int(1)))
+}
+
+@test
+fn a_sound_a_view_doesnt_have_is_a_mistake() {
+    let unknown = build(String("<view><button sound=\"snare\">Hit</button></view>"), Json.Null, Json.Null)
+    assert(unknown.problems.len() == 1 and unknown.problems[0].contains("\"snare\" isn't one of the view's sounds"), "{unknown.problems}")
+    let no_seq = build(String("<view><box step=\"beat 2\" /></view>"), Json.Null, Json.Null)
+    assert(no_seq.problems.len() == 1 and no_seq.problems[0].contains("no <sequencer name=\"beat\">"), "{no_seq.problems}")
+    let past = build(String("<view><sequencer name=\"beat\" steps=\{8\} /><box step=\"beat 8\" /></view>"), Json.Null, Json.Null)
+    assert(past.problems.len() == 1 and past.problems[0].contains("has 8 steps"), "{past.problems}")
+    let lonely = build(String("<view><box class=\"current:bg-active\" /></view>"), Json.Null, Json.Null)
+    assert(lonely.problems.len() == 1 and lonely.problems[0].contains("give it step="), "{lonely.problems}")
+    let range = build(String("<view><input type=\"range\" step=\"0.01\" /></view>"), Json.Null, Json.Null)
+    assert(range.problems.len() == 0, "{range.problems}")
 }

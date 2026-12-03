@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Settings → Sounds, the same rows as the desktop's App & notifications (PLAN.md, "Sounds"):
-/// loom, System or Off, the volume, each cue with its play button and switch, silent while
-/// the chat is in front, and quiet hours. Each change goes to the core (`app.sounds`).
+/// loom, System or Off, the volume, views can play sound, each cue with its play button and
+/// switch, silent while the chat is in front, and quiet hours. Each change goes to the core
+/// (`app.sounds`).
 struct SoundsView: View {
     @Environment(Session.self) private var session
     @State private var prefs = SoundPrefs.load()
@@ -22,6 +23,9 @@ struct SoundsView: View {
                     Text("Volume").font(Fonts.body).foregroundStyle(P.ink)
                     Slider(value: $prefs.volume, in: 0...1, step: 0.05)
                         .tint(P.ink)
+                }
+                Toggle(isOn: $prefs.views) {
+                    Text("Views can play sound").font(Fonts.body).foregroundStyle(P.ink)
                 }
             }
             Section {
@@ -68,6 +72,7 @@ struct SoundsView: View {
         .onChange(of: prefs) { _, now in
             now.save()
             session.send(now.frame)
+            WeftAudio.shared.prefs(views: now.views, volume: now.volume)
         }
     }
 

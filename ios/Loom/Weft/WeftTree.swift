@@ -47,6 +47,9 @@ struct WeftView: Equatable, Sendable {
     /// The theme it's drawn in whatever the app's (`scheme`): dark, light, or nil to
     /// follow the app.
     var dark: Bool?
+    /// Its sounds and sequencers (docs/weft-ir.md, "Sound"), which `WeftAudio` plays.
+    var sounds: [String: WSound] = [:]
+    var seqs: [WSeq] = []
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -78,6 +81,8 @@ struct WeftView: Equatable, Sendable {
         case "light": dark = false
         default: dark = nil
         }
+        sounds = WSound.all(v["sounds"])
+        seqs = WSeq.all(v["seqs"])
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -117,6 +122,11 @@ struct WeftView: Equatable, Sendable {
         if !f["stopped"].isNull { out.stopped = Self.stopped(f) }
         // Each change of a view with data from outside says what it waits on.
         if !f["asks"].isNull { out.asks = WAsk.all(f["asks"]) }
+        // Its sounds and sequencers as its logic draws them now, where they came.
+        if !f["sounds"].isNull || !f["seqs"].isNull {
+            out.sounds = WSound.all(f["sounds"])
+            out.seqs = WSeq.all(f["seqs"])
+        }
         return out
     }
 
@@ -139,6 +149,7 @@ struct WeftView: Equatable, Sendable {
                 for op in d.ops { if case .image(let file, _) = op { out.append(file) } }
             }
         }
+        for s in sounds.values { if case .file(let sha) = s.src { out.append(sha) } }
         return out
     }
 }
@@ -1373,6 +1384,9 @@ struct WNode: Equatable, Sendable, Identifiable {
     var keys: WKeys?
     /// The particles node a press of it bursts, at once (`fx.burst`).
     var burst: String?
+    /// The sequencer and step it lights, with `current`, and a press's own sound and haptic.
+    var step: WStep?
+    var fx: WPressFx?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1467,7 +1481,7 @@ struct WNode: Equatable, Sendable, Identifiable {
                      on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 },
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
-                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 })
+                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.

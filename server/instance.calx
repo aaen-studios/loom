@@ -17339,6 +17339,30 @@ impl Instance {
             try i.view_act(key, m)
         } else if kind == "called" {
             try i.view_called(m)
+        } else if kind == "sound" {
+            i.view_sound(key, m)
+        }
+    }
+
+    // play() or stop() from a view's logic (docs/weft-spec.md, "Sound"): sent to the
+    // sessions that have the view on screen as `view.sound`, which their apps play if
+    // the person let them, and never kept. A sound the view doesn't have is logged.
+    fn view_sound(i: mut Instance, key: String, m: Json) {
+        let l = i.live_of(key.copy()) else return
+        let (frame, why) = views.sound_frame(l.view.copy(), l.message.copy(), l.id.copy(), m)
+        if let w = why {
+            if let x = mut i.views_live.find(key) { x.logged(w) }
+            return
+        }
+        let f = frame else return
+        if let x = mut i.views_live.find(key) {
+            if not x.takes_sound(now()) { return }
+        }
+        let text = "{f}"
+        for session in l.watchers {
+            if let s = i.sessions.find(session) {
+                if s.live and s.weft > 0 { _ = i.server.send_text(s.socket, text.copy()) }
+            }
         }
     }
 
@@ -17681,6 +17705,11 @@ impl Instance {
             return
         }
         var o = Obj.new().s("message", message).s("view", id).i("rev", int_at(view.copy(), "rev") ?? 0).j("tree", at(view.copy(), "tree")).j("state", at(view.copy(), "state"))
+        // Its sounds and sequencers as its logic draws them now, none when it draws none.
+        for k in ["sounds", "seqs"] {
+            let v = at(view.copy(), k)
+            o = o.j(k, if v == Json.Null { Obj.new().done() } else { v })
+        }
         if let why = str_at(view, "stopped") { o = o.s("stopped", why) }
         try i.event(user, "view.changed", o.done())
     }

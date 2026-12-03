@@ -65,6 +65,10 @@ targets:
       - path: ../design/sounds/loom-dictation-off.wav
         group: Loom/Resources/Sounds
         buildPhase: resources
+      # loom's drums, which a view's sounds play (design/sounds/weft, scripts/weft_drums.calx).
+      - path: ../design/sounds/weft
+        group: Loom/Resources/Sounds
+        buildPhase: resources
       - path: ../desktop/assets/fonts/Geist-Regular.ttf
         group: Loom/Resources/Fonts
       - path: ../desktop/assets/fonts/Geist-Medium.ttf

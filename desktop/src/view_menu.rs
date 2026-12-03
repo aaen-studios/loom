@@ -11,6 +11,11 @@ pub enum Item {
     CopyPicture,
     /// A picture of it saved where the person picks (`view.export`).
     SavePicture,
+    /// For a view with sounds: it sounds no more here, or sounds again
+    /// (docs/weft-spec.md, "Sound"), as the chat header's chip does for every view
+    /// playing in the chat.
+    Mute,
+    Unmute,
 }
 
 impl Item {
@@ -18,6 +23,8 @@ impl Item {
         match self {
             Item::CopyPicture => "Copy as picture",
             Item::SavePicture => "Save as picture…",
+            Item::Mute => "Mute",
+            Item::Unmute => "Unmute",
         }
     }
 
@@ -25,6 +32,8 @@ impl Item {
         match self {
             Item::CopyPicture => Ico::Image,
             Item::SavePicture => Ico::ImageDown,
+            Item::Mute => Ico::VolumeX,
+            Item::Unmute => Ico::Volume2,
         }
     }
 
@@ -33,13 +42,21 @@ impl Item {
         match self {
             Item::CopyPicture => "ctx-view-copy",
             Item::SavePicture => "ctx-view-save",
+            Item::Mute => "ctx-view-mute",
+            Item::Unmute => "ctx-view-unmute",
         }
     }
 }
 
-/// What the menu of `view` has, in order, `None` being a line between two groups.
-pub fn items(_view: &crate::weft::View) -> Vec<Option<Item>> {
-    vec![Some(Item::CopyPicture), Some(Item::SavePicture)]
+/// What the menu of `view` has, in order, `None` being a line between two groups:
+/// with sounds, Mute after a line, or Unmute where the person `muted` it here.
+pub fn items(view: &crate::weft::View, muted: bool) -> Vec<Option<Item>> {
+    let mut out = vec![Some(Item::CopyPicture), Some(Item::SavePicture)];
+    if !view.sounds.is_empty() || !view.seqs.is_empty() {
+        out.push(None);
+        out.push(Some(if muted { Item::Unmute } else { Item::Mute }));
+    }
+    out
 }
 
 /// The name a saved picture of a view is offered under: its title, as a file's name.
@@ -65,10 +82,28 @@ mod tests {
     fn a_views_menu_offers_its_picture() {
         let v = crate::weft::View::of(&serde_json::json!({"id": "v1", "title": "Pixel art", "tree": {"t": "box", "id": "n0"}})).unwrap();
         assert_eq!(
-            items(&v),
+            items(&v, false),
             vec![Some(Item::CopyPicture), Some(Item::SavePicture)]
         );
         assert_eq!(Item::SavePicture.title(), "Save as picture…");
+    }
+
+    #[test]
+    fn a_view_with_sounds_can_be_muted_from_its_menu() {
+        let v = crate::weft::View::of(
+            &serde_json::json!({"id": "v1", "title": "Beat", "tree": {"t": "box", "id": "n0"},
+            "sounds": {"kick": {"src": "drum:kick"}}}),
+        )
+        .unwrap();
+        let pictures = [Some(Item::CopyPicture), Some(Item::SavePicture)];
+        assert_eq!(
+            items(&v, false),
+            [&pictures[..], &[None, Some(Item::Mute)]].concat()
+        );
+        assert_eq!(
+            items(&v, true),
+            [&pictures[..], &[None, Some(Item::Unmute)]].concat()
+        );
     }
 
     #[test]

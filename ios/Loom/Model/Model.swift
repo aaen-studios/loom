@@ -2810,6 +2810,9 @@ final class Model {
             // An address a view's script opened from a press here.
             let url = f["url"].text
             if url.hasPrefix("https://") || url.hasPrefix("http://") { toBrowse = URL(string: url) }
+        case "view.sound":
+            // A view's logic played or stopped a sound (protocol.md, "Views").
+            WeftAudio.shared.delta(f)
         case "card":
             // A card in a reply still being written, new or changed: it takes its
             // block's place whole.

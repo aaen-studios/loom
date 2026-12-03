@@ -484,7 +484,10 @@ gpui_kit::assets::icon_assets!(
         // A saved app's head: its small window and full screen (apps_ui.rs).
         PictureInPicture2,
         Maximize2,
-        Minimize2
+        Minimize2,
+        // The chat header's chip while a view plays, and muted (app.rs, sound_chip).
+        Volume2,
+        VolumeX
     ]
 );
 
