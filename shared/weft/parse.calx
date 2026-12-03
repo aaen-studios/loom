@@ -4,8 +4,10 @@ module shared.weft.parse
 //
 // An element is {"el": name, "a": {attributes}, "k": [children], "at": [line, column]},
 // and text is {"text": what it says, "at": [line, column]}. An attribute's value is
-// its text, true for a bare name, or what `{…}` holds: JSON when it's JSON, and
-// {"$expr": the words} when it isn't, for a component's `{prop}`. `script` and `web`
+// its text, true for a bare name, or what `{…}` holds: JSON when it's JSON, or a
+// JavaScript object or array literal that's JSON but for its bare keys, single
+// quotes and trailing commas, as agents often write one; and {"$expr": the
+// words} when it's neither, for a component's `{prop}`. `script` and `web`
 // keep what's in them as it is, in "raw". Entities are decoded; spaces are kept, for
 // the tree to collapse.
 import std.json.{Json}
@@ -343,8 +345,11 @@ fn attr_value(p: mut P, name: String) -> Json {
         }
         let inner = p.src[start..p.i]
         p.step()
-        let ok(parsed) = json.parse(inner.copy()) else { return Obj.new().s("$expr", inner.trim()).done() }
-        return parsed
+        if let ok(parsed) = json.parse(inner.copy()) { return parsed }
+        if let loose = as_json(inner.copy()) {
+            if let ok(parsed) = json.parse(loose) { return parsed }
+        }
+        return Obj.new().s("$expr", inner.trim()).done()
     }
     // Unquoted, as HTML allows: up to a space or the tag's end.
     let start = p.i
@@ -352,6 +357,96 @@ fn attr_value(p: mut P, name: String) -> Json {
         p.step()
     }
     return Json.Str(p.src[start..p.i])
+}
+
+// A JavaScript object or array literal, as agents often write a prop
+// (`[{title: 'Lint', state: "done"},]`), as JSON text: its bare keys quoted, its
+// single-quoted strings in double quotes and its trailing commas left out
+// (LOO-668). None when it doesn't start as one; what it gives may still not be
+// JSON, as for `[item.a]`, which stays an expression.
+fn as_json(text: String) -> String? {
+    let t = text.trim().copy()
+    if not (t.starts_with("[") or t.starts_with("\{")) { return none }
+    let n = t.len()
+    var out = String()
+    var i: usize = 0
+    while i < n {
+        let b = t.byte_at(i)
+        if b == b'"' {
+            // A JSON string, as it is.
+            var j = i + 1
+            while j < n and t.byte_at(j) != b'"' {
+                if t.byte_at(j) == b'\\' { j += 1 }
+                j += 1
+            }
+            let end = if j < n { j + 1 } else { n }
+            out.push_str(t[i..end])
+            i = end
+        } else if b == b'\'' {
+            // A single-quoted string, in double quotes: a `"` in it escaped, and an
+            // escaped `'` as itself.
+            out.push_str("\"")
+            var j = i + 1
+            var run = j
+            while j < n and t.byte_at(j) != b'\'' {
+                let c = t.byte_at(j)
+                if c == b'\\' and j + 1 < n and t.byte_at(j + 1) == b'\'' {
+                    out.push_str(t[run..j])
+                    out.push_str("'")
+                    j += 2
+                    run = j
+                } else if c == b'\\' {
+                    j += 2
+                } else if c == b'"' {
+                    out.push_str(t[run..j])
+                    out.push_str("\\\"")
+                    j += 1
+                    run = j
+                } else {
+                    j += 1
+                }
+            }
+            if j > n { j = n }
+            out.push_str(t[run..j])
+            out.push_str("\"")
+            i = if j < n { j + 1 } else { n }
+        } else if b == b'`' {
+            return none
+        } else if is_ident_start(b) {
+            // A word: a key when a `:` comes next, quoted; else as it is (true, null).
+            var j = i
+            while j < n and (is_ident_start(t.byte_at(j)) or (t.byte_at(j) >= b'0' and t.byte_at(j) <= b'9')) {
+                j += 1
+            }
+            var k = j
+            while k < n and is_space(t.byte_at(k)) {
+                k += 1
+            }
+            if k < n and t.byte_at(k) == b':' { out.push_str("\"{t[i..j]}\"") } else { out.push_str(t[i..j]) }
+            i = j
+        } else if b == b',' {
+            // Left out before a closing bracket.
+            var k = i + 1
+            while k < n and is_space(t.byte_at(k)) {
+                k += 1
+            }
+            if not (k < n and (t.byte_at(k) == b']' or t.byte_at(k) == b'}')) { out.push_str(",") }
+            i += 1
+        } else {
+            // Anything else, a whole character at a time.
+            var j = i + 1
+            while j < n and (t.byte_at(j) & 0xC0) == 0x80 {
+                j += 1
+            }
+            out.push_str(t[i..j])
+            i = j
+        }
+    }
+    return some(out)
+}
+
+fn is_ident_start(b: u8) -> bool {
+    return (b >= b'a' and b <= b'z') or (b >= b'A' and b <= b'Z') or b == b'_' or b == b'$'
 }
 
 // An entity, from its `&`: what it stands for, or the `&` alone when it isn't one.
@@ -424,6 +519,22 @@ fn reads_a_less_than_before_any_character() {
         let got = parse(String(src))
         assert(got.root.get(String("el")) == some(Json.Str(String("view"))), src)
     }
+}
+
+@test
+fn reads_props_written_as_javascript() {
+    let got = parse(String("<view><Steps items=\{[\{title:\"Checkout redesign\", state: 'active', meta:'Ingrid\\'s',\}, \{title: 'Say \"hi\" – på norsk', done: true\},]\} /></view>"))
+    assert(got.problems.len() == 0, "{got.problems}")
+    let items = got.root.pointer(String("/k/0/a/items")) ?? Json.Null
+    assert(items.pointer(String("/0/title")) == some(Json.Str(String("Checkout redesign"))), "{items}")
+    assert(items.pointer(String("/0/state")) == some(Json.Str(String("active"))))
+    assert(items.pointer(String("/0/meta")) == some(Json.Str(String("Ingrid's"))))
+    assert(items.pointer(String("/1/title")) == some(Json.Str(String("Say \"hi\" – på norsk"))))
+    assert(items.pointer(String("/1/done")) == some(Json.Bool(true)))
+    // Still an expression where it's one, and JSON where it was.
+    assert(parse(String("<view><X items=\{[item.a, item.b]\} /></view>")).root.pointer(String("/k/0/a/items/$expr")) == some(Json.Str(String("[item.a, item.b]"))))
+    assert(parse(String("<view><X goal=\{\{\"value\": 250\}\} /></view>")).root.pointer(String("/k/0/a/goal/value")) == some(Json.Int(250)))
+    assert(as_json(String("item.title")) == none)
 }
 
 @test

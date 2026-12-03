@@ -2703,6 +2703,89 @@ fn field_number(row: Json, field: String) -> f64? {
     return none
 }
 
+// A loom template's props as it takes them, from what agents often give it
+// (LOO-668): Compare's options as objects with a name, label or title, and a
+// best as an option's place; Steps' and Timeline's states in other words.
+fn as_meant(name: String, env: LinkedMap<String, Json>) -> LinkedMap<String, Json> {
+    var out = env.copy()
+    if name == "Compare" {
+        var names = List<Json>()
+        if let Json.Array(options) = found(env.copy(), String("options")) ?? Json.Null {
+            for o in options {
+                names.push(option_name(o.copy()))
+            }
+            out.insert(String("options"), Json.Array(names.copy()))
+        }
+        if let Json.Array(rows) = found(env.copy(), String("rows")) ?? Json.Null {
+            var fixed = List<Json>()
+            for r in rows {
+                let best = r.get(String("best")) ?? Json.Null
+                if let k = place_of(best, names.len()) {
+                    fixed.push(set_field(r.copy(), "best", names[k].copy()))
+                } else {
+                    fixed.push(r.copy())
+                }
+            }
+            out.insert(String("rows"), Json.Array(fixed))
+        }
+        if let Json.Array(bests) = found(env.copy(), String("best")) ?? Json.Null {
+            var fixed = List<Json>()
+            for x in bests {
+                if let k = place_of(x.copy(), names.len()) { fixed.push(names[k].copy()) } else { fixed.push(x.copy()) }
+            }
+            out.insert(String("best"), Json.Array(fixed))
+        }
+    } else if name == "Steps" or name == "Timeline" {
+        for key in ["items", "data"] {
+            if let Json.Array(items) = found(env.copy(), String(key)) ?? Json.Null {
+                var fixed = List<Json>()
+                for it in items {
+                    if let said = (it.get(String("state")) ?? Json.Null).as_str() {
+                        fixed.push(set_field(it.copy(), "state", Json.Str(state_of(said))))
+                    } else {
+                        fixed.push(it.copy())
+                    }
+                }
+                out.insert(String(key), Json.Array(fixed))
+            }
+        }
+    }
+    return out
+}
+
+// An option of Compare's as its name: itself, or an object's name, label or title.
+fn option_name(o: Json) -> Json {
+    if let Json.Object(_) = o.copy() {
+        for k in ["name", "label", "title", "option"] {
+            if let s = (o.get(String(k)) ?? Json.Null).as_str() { return Json.Str(s) }
+        }
+    }
+    return o.copy()
+}
+
+// A best given as an option's place, from 0: that place, where there's one.
+fn place_of(best: Json, count: usize) -> usize? {
+    let Json.Int(n) = best else return none
+    if n < 0 or n >= i64.wrap(count) { return none }
+    return some(usize.wrap(n))
+}
+
+// A step's or an event's state as Steps and Timeline draw it: done, going,
+// failed or waiting, from the words agents use for each; else as it was.
+fn state_of(said: String) -> String {
+    let w = said.to_lower_root().replace("_", " ").replace("-", " ").trim().copy()
+    let words: List<(str, str)> = [
+        ("done", " done complete completed passed pass ok success succeeded finished "),
+        ("going", " going active running in progress current started doing now "),
+        ("failed", " failed fail failure error errored broken blocked "),
+        ("waiting", " waiting pending queued todo to do upcoming not started next later planned "),
+    ]
+    for (state, said_so) in words {
+        if said_so.contains(" {w} ") { return String(state) }
+    }
+    return said.copy()
+}
+
 // The figure a component's `sum`, `avg`, `count` or `field` asks of the
 // view's data, as words in its `format` and `unit`: none when it asks none.
 // Each is "name.field" (count: "name"), or a field of its own `data` prop's
@@ -2822,6 +2905,7 @@ fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     if env.contains(String("value")) and (found(env.copy(), String("value")) ?? Json.Null) == Json.Null {
         if let v = figure(mut b, el.copy(), env.copy()) { env.insert(String("value"), v) }
     }
+    if " {templates.NAMES} ".contains(" {name} ") { env = as_meant(name.copy(), env) }
     if let Json.Object(m) = given.copy() {
         for (k, _) in m {
             let known = (a_str(def.copy(), "props") ?? String()).split_whitespace().any(|p| p.trim_suffix("?").split("=")[0] == k)
@@ -3301,6 +3385,22 @@ fn data_from_outside_is_kept_as_a_binding() {
         assert(p.len() == 1 and p[0].contains(said), "{bad}: {p}")
     }
     assert(every_seconds(String("90s")) == some(90) and every_seconds(String("2h")) == some(7200) and every_seconds(String("5")) == none)
+}
+
+@test
+fn templates_take_props_as_agents_write_them() {
+    // As Codex wrote them in LOO-654's evals: bare keys, options as objects, best by place.
+    let compare = build(String("<view><Compare options=\{[\{name:\"Train\"\}, \{label:\"Flight\"\}]\} rows=\{[\{label:\"Fare\", values:[\"899 kr\", \"1,290 kr\"], best:0\}]\} /></view>"), Json.Null, Json.Null)
+    assert(compare.problems.len() == 0, "{compare.problems}")
+    let shown = "{compare.view}"
+    assert(shown.contains("\"Train\"") and shown.contains("\"Flight\"") and shown.contains("899 kr") and shown.contains("@ok"), shown)
+    assert(state_of(String("active")) == "going" and state_of(String("In_Progress")) == "going" and state_of(String("pending")) == "waiting" and state_of(String("to-do")) == "waiting")
+    assert(state_of(String("Completed")) == "done" and state_of(String("error")) == "failed" and state_of(String("paused")) == "paused")
+    let steps = build(String("<view><Steps items=\{[\{title:'Lint', state:'passed'\}, \{title:'Desktop build', state:'running'\}]\} /></view>"), Json.Null, Json.Null)
+    assert(steps.problems.len() == 0, "{steps.problems}")
+    let drawn = "{steps.view}"
+    assert(drawn.contains("Lint") and drawn.contains("Desktop build") and drawn.contains("loader-circle") and drawn.contains("\"check\""), drawn)
+    assert(place_of(Json.Int(2), 3) == some(2) and place_of(Json.Int(3), 3) == none and place_of(Json.Str(String("Train")), 3) == none)
 }
 
 @test
