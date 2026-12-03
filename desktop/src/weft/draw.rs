@@ -25,8 +25,9 @@ use super::paint::F as _;
 use super::particles::{self, System};
 use super::picks::{self, Picked};
 use super::{
-    eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
-    Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf, Tr, Track, View, Width,
+    eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Enter,
+    Form, Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf, Tr, Track, View,
+    Width,
 };
 use crate::app::Palette;
 
@@ -37,6 +38,43 @@ mod colour;
 pub struct Theme {
     pub p: Palette,
     pub tint: Hsla,
+    /// How far round the colour wheel every colour is turned, in degrees, as CSS's
+    /// `hue-rotate` turns it (`hue`).
+    pub hue: f32,
+}
+
+/// `c` turned `degrees` round the colour wheel, as CSS's `hue-rotate()` filter does.
+pub fn hue_rotated(c: Hsla, degrees: f32) -> Hsla {
+    if degrees == 0.0 {
+        return c;
+    }
+    let (s, k) = degrees.to_radians().sin_cos();
+    let m = [
+        [
+            0.213 + k * 0.787 - s * 0.213,
+            0.715 - k * 0.715 - s * 0.715,
+            0.072 - k * 0.072 + s * 0.928,
+        ],
+        [
+            0.213 - k * 0.213 + s * 0.143,
+            0.715 + k * 0.285 + s * 0.140,
+            0.072 - k * 0.072 - s * 0.283,
+        ],
+        [
+            0.213 - k * 0.213 - s * 0.787,
+            0.715 - k * 0.715 + s * 0.715,
+            0.072 + k * 0.928 + s * 0.072,
+        ],
+    ];
+    let o: Rgba = c.into();
+    let ch = |r: [f32; 3]| (r[0] * o.r + r[1] * o.g + r[2] * o.b).clamp(0.0, 1.0);
+    Rgba {
+        r: ch(m[0]),
+        g: ch(m[1]),
+        b: ch(m[2]),
+        a: o.a,
+    }
+    .into()
 }
 
 /// The chart colours, in order: `chart-1` is periwinkle.
@@ -87,13 +125,15 @@ impl Theme {
     pub fn color(&self, c: &Color, current: Hsla) -> Hsla {
         match c {
             Color::Token(name, a) => {
-                let mut h = self.token(name);
+                let mut h = hue_rotated(self.token(name), self.hue);
                 h.a *= a;
                 h
             }
-            Color::Rgba(n) => rgba(*n).into(),
+            Color::Rgba(n) => hue_rotated(rgba(*n).into(), self.hue),
             Color::Transparent => transparent_black(),
+            // The text's colour is turned already.
             Color::Current => current,
+            Color::Shown(n, by) => hue_rotated(rgba(*n).into(), self.hue - by),
         }
     }
 
@@ -247,6 +287,183 @@ pub struct Ui {
     boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     /// Its colour inputs' swatches, and the popover open over one.
     colours: colour::Colours,
+    /// Each node whose changes ease (`tr`): how its style has it, and what it eases
+    /// from, since when.
+    tweens: HashMap<String, Tween>,
+    /// Each node that moves with `layout`: where it was, and the move it's making.
+    flips: HashMap<String, Rc<RefCell<Flip>>>,
+    /// Each node that leaves with an exit: where it was and what it took from the boxes
+    /// around it, as it was drawn last.
+    exits: HashMap<String, Rc<Was>>,
+    /// What's leaving: drawn where it was, over the rest, until its exit has played.
+    leaving: Vec<Ghost>,
+    /// The tree drawn last, to find what's left it, and how many times it has changed,
+    /// so only a change moves a node with `layout`.
+    last: Option<Arc<View>>,
+    turn: u64,
+}
+
+/// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
+/// opacity, transform and size.
+#[derive(Clone, Debug, PartialEq)]
+struct Snap {
+    fg: Option<Hsla>,
+    /// Its paint when that's a colour, or none, which is clear.
+    bg: Option<Hsla>,
+    /// Whether its paint is a gradient, which doesn't ease.
+    rich: bool,
+    bc: Option<Hsla>,
+    opacity: f32,
+    tf: Tf,
+    w: Option<Len>,
+    h: Option<Len>,
+}
+
+impl Snap {
+    fn of(s: &Style, t: &Theme, fg: Hsla) -> Snap {
+        let (bg, rich) = match &s.bg {
+            None => (None, false),
+            Some(Paint::Color(c)) => (Some(t.color(c, fg)), false),
+            Some(_) => (None, true),
+        };
+        Snap {
+            fg: s.fg.as_ref().map(|c| t.color(c, fg)),
+            bg,
+            rich,
+            bc: s.bc.as_ref().map(|c| t.color(c, fg)),
+            opacity: s.opacity.unwrap_or(1.0),
+            tf: s.tf.unwrap_or_default(),
+            w: s.w,
+            h: s.h,
+        }
+    }
+
+    /// This one `k` of the way to `b`; with less motion, its transform and size are
+    /// `b`'s at once.
+    fn mix(&self, b: &Snap, k: f32, still: bool) -> Snap {
+        let clear = transparent_black();
+        let ink = |x: Option<Hsla>, y: Option<Hsla>| match (x, y) {
+            (None, None) => None,
+            (x, y) => Some(blend(x.unwrap_or(clear), y.unwrap_or(clear), k)),
+        };
+        let len = |x: Option<Len>, y: Option<Len>| match (x, y) {
+            (Some(Len::Px(a)), Some(Len::Px(b))) if !still => Some(Len::Px(lerp(a, b, k))),
+            (Some(Len::Pct(a)), Some(Len::Pct(b))) if !still => Some(Len::Pct(lerp(a, b, k))),
+            (_, y) => y,
+        };
+        Snap {
+            fg: match (self.fg, b.fg) {
+                (Some(x), Some(y)) => Some(blend(x, y, k)),
+                (_, y) => y,
+            },
+            bg: if self.rich || b.rich {
+                b.bg
+            } else {
+                ink(self.bg, b.bg)
+            },
+            rich: b.rich,
+            bc: ink(self.bc, b.bc),
+            opacity: lerp(self.opacity, b.opacity, k),
+            tf: if still { b.tf } else { self.tf.mix(&b.tf, k) },
+            w: len(self.w, b.w),
+            h: len(self.h, b.h),
+        }
+    }
+}
+
+/// A node's change easing: from how it showed to how its style has it now, since
+/// `start`, none for one that hasn't changed.
+struct Tween {
+    from: Snap,
+    to: Snap,
+    start: Option<Instant>,
+    tr: Tr,
+}
+
+impl Tween {
+    /// How it shows `now`, and whether it's still easing.
+    fn at(&self, now: Instant, still: bool) -> (Snap, bool) {
+        let raw = match self.start {
+            Some(start) if self.tr.ms > 0.0 => (since_ms(start, now) - self.tr.delay) / self.tr.ms,
+            _ => 1.0,
+        };
+        if raw >= 1.0 {
+            return (self.to.clone(), false);
+        }
+        let k = eased(self.tr.ease, raw.max(0.0));
+        (self.from.mix(&self.to, k, still), true)
+    }
+}
+
+/// A node's move to its new place with `layout`, as CSS's FLIP: where it was from the
+/// box it moves in, and how far from where it's laid out it showed when the move began.
+#[derive(Default)]
+struct Flip {
+    at: Option<Point<Pixels>>,
+    turn: u64,
+    from: Point<Pixels>,
+    start: Option<Instant>,
+}
+
+impl Flip {
+    /// How far from where it's laid out it shows `now`, and whether it's still moving.
+    fn offset(&self, now: Instant, tr: &Tr) -> (Point<Pixels>, bool) {
+        let Some(start) = self.start else {
+            return (Point::default(), false);
+        };
+        let raw = if tr.ms > 0.0 {
+            (since_ms(start, now) - tr.delay) / tr.ms
+        } else {
+            1.0
+        };
+        if raw >= 1.0 {
+            return (Point::default(), false);
+        }
+        let k = 1.0 - eased(tr.ease, raw.max(0.0));
+        (point(self.from.x * k, self.from.y * k), true)
+    }
+
+    /// Where it shows, laid out `at` from the box it moves in this frame, the tree
+    /// having changed `turn` times: a change of the tree that moved it starts a move from
+    /// where it showed.
+    fn place(
+        &mut self,
+        at: Point<Pixels>,
+        turn: u64,
+        now: Instant,
+        tr: &Tr,
+        still: bool,
+    ) -> (Point<Pixels>, bool) {
+        if let Some(was) = self.at {
+            let d = was - at;
+            if turn != self.turn && !still && (d.x.f().abs() > 0.5 || d.y.f().abs() > 0.5) {
+                let (shown, _) = self.offset(now, tr);
+                self.from = shown + d;
+                self.start = Some(now);
+            }
+        }
+        self.at = Some(at);
+        self.turn = turn;
+        self.offset(now, tr)
+    }
+}
+
+/// Where a node that leaves with an exit was, from the view's top left, and the text's
+/// colour and size it took from the boxes around it, as it was drawn last.
+#[derive(Default)]
+struct Was {
+    at: Cell<Option<Bounds<Pixels>>>,
+    fg: Cell<Option<Hsla>>,
+    size: Cell<f32>,
+}
+
+/// A node that left the tree, drawn where it was until its exit has played.
+struct Ghost {
+    node: Node,
+    at: Bounds<Pixels>,
+    fg: Hsla,
+    size: f32,
+    start: Instant,
 }
 
 /// A select's open list: which select, the option the keys and the pointer are on, and
@@ -352,7 +569,7 @@ impl WeftView {
             view,
             picked,
             key: key.into(),
-            theme: Theme { p, tint },
+            theme: Theme { p, tint, hue: 0.0 },
             room,
             scale,
             files,
@@ -365,7 +582,11 @@ impl WeftView {
 
 /// A Lucide icon from its ops (an app's, `super::icon_ops`), `size` square, in `ink`.
 pub fn icon_mark(ops: Arc<Vec<super::Op>>, size: f32, ink: Hsla, p: Palette) -> Div {
-    let t = Theme { p, tint: ink };
+    let t = Theme {
+        p,
+        tint: ink,
+        hue: 0.0,
+    };
     div().size(px(size)).flex_none().child(
         canvas(
             |_, _, _| (),
@@ -401,6 +622,9 @@ struct Ctx {
     /// The perspective of the box it's in, for a node that turns in 3D, as CSS's
     /// `perspective` gives a box's children and not those further in.
     persp: Option<Persp>,
+    /// Where the nearest box around it that moves with `layout` shows this frame, or
+    /// the view, which a node that moves with `layout` measures its place from.
+    anchor: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 /// The perspective a box gives what turns inside it: how far the eye is, in pixels,
@@ -447,6 +671,10 @@ struct Draw {
     /// its sequencers plays as it's heard now, which `current` lights.
     sound: Option<String>,
     heads: Vec<(String, usize)>,
+    /// Where the view's top left is this frame, which a leaving node's place is from.
+    origin: Rc<Cell<Option<Point<Pixels>>>>,
+    /// How many times its tree has changed.
+    turn: u64,
 }
 
 impl RenderOnce for WeftView {
@@ -479,6 +707,7 @@ impl RenderOnce for WeftView {
             Some(dark) if dark != self.theme.p.dark => Theme {
                 p: Palette::new(dark),
                 tint: tint_in(self.theme.tint, self.theme.p.dark, dark),
+                hue: 0.0,
             },
             _ => self.theme,
         };
@@ -498,6 +727,8 @@ impl RenderOnce for WeftView {
                 window.request_animation_frame();
             }
         }
+        let turn = changed_tree(&ui, &self.view, cx);
+        let origin: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
         let d = Draw {
             view: self.view.clone(),
             picked: self.picked.clone(),
@@ -511,6 +742,8 @@ impl RenderOnce for WeftView {
             on_act,
             sound: sound.clone(),
             heads,
+            origin: origin.clone(),
+            turn,
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -519,18 +752,25 @@ impl RenderOnce for WeftView {
             form: None,
             group: None,
             persp: None,
+            anchor: origin.clone(),
         };
         let ui = d.ui.clone();
         let root = d.node(&self.view.tree, &ctx, window, cx);
+        let ghosts = d.ghosts(&ctx, window, cx);
         if d.moving.get() {
             window.request_animation_frame();
         }
+        let root = Origin {
+            child: root,
+            at: origin,
+        };
         let view = div()
             .id(ElementId::Name(format!("weft-{}", self.key).into()))
             // A press anywhere in it lets it sound, here, from now on.
             .when_some(sound, |d, k| {
                 d.capture_any_mouse_down(move |_, _, _| super::audio::pressed(&k))
             })
+            .relative()
             .min_w_0()
             .map(|e| match self.view.width {
                 Width::Fill => e.w_full(),
@@ -540,6 +780,8 @@ impl RenderOnce for WeftView {
             .text_color(theme.p.ink)
             .text_size(px(14.0 * self.scale))
             .child(root)
+            // What's leaving is drawn over the rest, where it was.
+            .children(ghosts)
             .when_some(self.view.stopped.clone(), |d, why| {
                 d.child(stopped_line(theme.p, why))
             })
@@ -634,6 +876,100 @@ fn keys_in(n: &Node, out: &mut HashMap<String, Arc<Keys>>) {
     for c in &n.c {
         keys_in(c, out);
     }
+}
+
+/// Every node in a tree, `n` first.
+fn each<'a>(n: &'a Node, f: &mut impl FnMut(&'a Node)) {
+    f(n);
+    if let Kind::Table { rows, .. } = &n.kind {
+        for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            each(c, f);
+        }
+    }
+    for c in &n.c {
+        each(c, f);
+    }
+}
+
+/// The nodes that left `old` for `now` (whose ids are `ids`) with an exit, outermost
+/// first: one inside a node that leaves with an exit goes with it.
+fn gone_with_exits<'a>(old: &'a Node, ids: &HashSet<&str>, out: &mut Vec<&'a Node>) {
+    if !ids.contains(old.id.as_str()) && old.s.exit.is_some() {
+        out.push(old);
+        return;
+    }
+    let mut kids: Vec<&Node> = old.c.iter().collect();
+    if let Kind::Table { rows, .. } = &old.kind {
+        kids.extend(rows.iter().flatten().flat_map(|cell| &cell.c));
+    }
+    for c in kids {
+        gone_with_exits(c, ids, out);
+    }
+}
+
+/// A node as it's drawn while it leaves: its own style without what moves it in, its
+/// motion or anything else that would play again.
+fn ghostly(n: &Node) -> Node {
+    let mut g = n.clone();
+    for s in std::iter::once(&mut g.s).chain(g.v.iter_mut().map(|(_, s)| s)) {
+        s.enter = None;
+        s.exit = None;
+        s.tr = None;
+        s.anim = None;
+    }
+    g.press = None;
+    g.ptr = None;
+    g.keys = None;
+    g.tip = None;
+    g.burst = None;
+    g.c = g.c.iter().map(ghostly).collect();
+    g
+}
+
+/// How many times the view's tree has changed, `view` being the one drawn now: on a
+/// change, what left with an exit starts to leave, and what's kept for nodes no longer
+/// in it goes, so one that comes back enters again.
+fn changed_tree(ui: &Entity<Ui>, view: &Arc<View>, cx: &mut App) -> u64 {
+    ui.update(cx, |u, _| {
+        if u.last.as_ref().is_some_and(|l| Arc::ptr_eq(l, view)) {
+            return u.turn;
+        }
+        let now = Instant::now();
+        let mut ids = HashSet::new();
+        each(&view.tree, &mut |n| {
+            ids.insert(n.id.as_str());
+        });
+        if let Some(old) = u.last.take() {
+            let mut gone = Vec::new();
+            gone_with_exits(&old.tree, &ids, &mut gone);
+            for n in gone {
+                let Some(was) = u.exits.get(&n.id) else {
+                    continue;
+                };
+                let (Some(at), Some(fg)) = (was.at.get(), was.fg.get()) else {
+                    continue;
+                };
+                u.leaving.push(Ghost {
+                    node: ghostly(n),
+                    at,
+                    fg,
+                    size: was.size.get(),
+                    start: now,
+                });
+            }
+        }
+        // One back while it was leaving comes back as it is.
+        u.leaving.retain(|g| !ids.contains(g.node.id.as_str()));
+        u.entered.retain(|k, _| ids.contains(k.as_str()));
+        u.started
+            .retain(|k, _| ids.contains(k.rsplit_once('/').map_or(k.as_str(), |(id, _)| id)));
+        u.tweens.retain(|k, _| ids.contains(k.as_str()));
+        u.flips.retain(|k, _| ids.contains(k.as_str()));
+        u.exits.retain(|k, _| ids.contains(k.as_str()));
+        u.last = Some(view.clone());
+        u.turn += 1;
+        u.turn
+    })
 }
 
 fn mods(m: &Modifiers) -> Mods {
@@ -1050,7 +1386,46 @@ impl Draw {
                 return self.asking_row(n, words).into_any_element();
             }
         }
-        let l = self.look(n, ctx, cx);
+        let mut l = self.look(n, ctx, cx);
+        // Every colour it and what's in it paint, turned round the colour wheel.
+        if let Some(h) = l.base.hue.filter(|h| *h != 0.0) {
+            l.base.hue = None;
+            l.inner.fg = hue_rotated(l.inner.fg, h);
+            let turned = self.turned(h);
+            let out = turned.kind_of(n, l, window, cx);
+            if turned.moving.get() {
+                self.moving.set(true);
+            }
+            return out;
+        }
+        self.kind_of(n, l, window, cx)
+    }
+
+    /// This drawing with its colours turned `degrees` more round the colour wheel.
+    fn turned(&self, degrees: f32) -> Draw {
+        Draw {
+            view: self.view.clone(),
+            picked: self.picked.clone(),
+            moving: Cell::new(false),
+            t: Theme {
+                hue: self.t.hue + degrees,
+                ..self.t
+            },
+            width: self.width,
+            scale: self.scale,
+            key: self.key.clone(),
+            ui: self.ui.clone(),
+            files: self.files.clone(),
+            on_act: self.on_act.clone(),
+            sound: self.sound.clone(),
+            heads: self.heads.clone(),
+            origin: self.origin.clone(),
+            turn: self.turn,
+        }
+    }
+
+    /// A node as its kind draws it, as it looks now.
+    fn kind_of(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
         match &n.kind {
             Kind::Box { .. } => self.boxed(n, l, window, cx),
             Kind::Text { .. } => self.text_node(n, l),
@@ -1090,6 +1465,8 @@ impl Draw {
             (base.display.as_deref(), base.dir.as_deref()),
             (Some("grid"), _) | (_, Some("row")) | (_, Some("row-rev"))
         );
+        // What's in a node that moves with `layout` measures its place from it.
+        let layout = base.tr.as_ref().is_some_and(|t| t.layout);
         let mut inner = Ctx {
             fg,
             column,
@@ -1100,7 +1477,21 @@ impl Draw {
                 d: t.persp,
                 at: Rc::new(Cell::new(None)),
             }),
+            anchor: if layout {
+                Rc::default()
+            } else {
+                ctx.anchor.clone()
+            },
         };
+        // A node that leaves with an exit is drawn as it was, in what it took from
+        // the boxes around it.
+        if base.exit.is_some() {
+            let was = self
+                .ui
+                .update(cx, |u, _| u.exits.entry(n.id.clone()).or_default().clone());
+            was.fg.set(Some(ctx.fg));
+            was.size.set(ctx.size);
+        }
         if base.group == Some(true) {
             inner.group = Some(format!("weft-g-{}-{}", self.key, n.id).into());
         }
@@ -1140,11 +1531,18 @@ impl Draw {
                 .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
             press,
         };
-        if base.anim.is_none() && base.enter.is_none() && !follow.hover && !follow.press {
+        let changes = base.tr.as_ref().is_some_and(Tr::changes);
+        if base.anim.is_none() && base.enter.is_none() && !changes && !follow.hover && !follow.press
+        {
             return follow;
         }
         let now = Instant::now();
         let still = cx.reduce_motion();
+        // A change to its style, from logic, update_view or its data, eases first, under
+        // what the pointer does.
+        if changes {
+            self.changed(n, base, fg, now, still, cx);
+        }
         for (name, on) in [("hover", follow.hover), ("pressed", follow.press)] {
             let Some(i) = state(states, name).filter(|_| on) else {
                 continue;
@@ -1191,24 +1589,78 @@ impl Draw {
         }
         if let Some(e) = base.enter.clone() {
             let start = self.first_seen(true, &n.id, now, cx);
-            let raw = if still || e.ms <= 0.0 {
-                1.0
-            } else {
-                since_ms(start, now) / e.ms
-            };
+            let raw = e.raw(since_ms(start, now));
             if raw < 1.0 {
                 self.moving.set(true);
-                let k = eased(e.ease, raw);
+                // From its entrance's look, held there through its delay. With less
+                // motion, only its fade.
+                let k = eased(e.ease, raw.max(0.0));
                 base.opacity = Some(base.opacity.unwrap_or(1.0) * lerp(e.fade, 1.0, k));
-                let mut tf = base.tf.unwrap_or_default();
-                tf.tx[0] += (1.0 - k) * e.x;
-                tf.ty[0] += (1.0 - k) * e.y;
-                let s = lerp(e.scale, 1.0, k);
-                tf.scale = [tf.scale[0] * s, tf.scale[1] * s];
-                base.tf = Some(tf);
+                if !still {
+                    entered_by(base, &e, 1.0 - k);
+                }
             }
         }
         follow
+    }
+
+    /// A change to a node's style eased as its `tr` says, from how it showed to how its
+    /// style has it now: its colours, opacity, transform and size. With less motion,
+    /// only its colours and opacity.
+    fn changed(
+        &self,
+        n: &Node,
+        base: &mut Style,
+        fg: Hsla,
+        now: Instant,
+        still: bool,
+        cx: &mut App,
+    ) {
+        let Some(tr) = base.tr.clone() else {
+            return;
+        };
+        let to = Snap::of(base, &self.t, fg);
+        let (shown, moving) = self.ui.update(cx, |u, _| {
+            let t = u.tweens.entry(n.id.clone()).or_insert_with(|| Tween {
+                from: to.clone(),
+                to: to.clone(),
+                start: None,
+                tr: tr.clone(),
+            });
+            if t.to != to {
+                let (was, _) = t.at(now, still);
+                *t = Tween {
+                    from: was,
+                    to: to.clone(),
+                    start: Some(now),
+                    tr: tr.clone(),
+                };
+            }
+            t.at(now, still)
+        });
+        if !moving {
+            return;
+        }
+        self.moving.set(true);
+        if tr.colors {
+            if shown.fg.is_some() {
+                base.fg = shown.fg.map(|c| solid(c, self.t.hue));
+            }
+            if !shown.rich {
+                base.bg = shown.bg.map(|c| Paint::Color(solid(c, self.t.hue)));
+            }
+            base.bc = shown.bc.map(|c| solid(c, self.t.hue));
+        }
+        if tr.opacity {
+            base.opacity = Some(shown.opacity);
+        }
+        if tr.transform {
+            base.tf = Some(shown.tf);
+        }
+        if tr.size {
+            base.w = shown.w;
+            base.h = shown.h;
+        }
     }
 
     /// When a node first showed, or its animation started, by `id`.
@@ -1250,11 +1702,17 @@ impl Draw {
             let ink =
                 |c: &Option<Color>, or: Hsla| c.as_ref().map(|c| self.t.color(c, fg)).unwrap_or(or);
             if from.fg.is_some() || to.fg.is_some() {
-                now.fg = Some(solid(blend(ink(&from.fg, fg), ink(&to.fg, fg), k)));
+                now.fg = Some(solid(
+                    blend(ink(&from.fg, fg), ink(&to.fg, fg), k),
+                    self.t.hue,
+                ));
             }
             let none = transparent_black();
             if from.bc.is_some() || to.bc.is_some() {
-                now.bc = Some(solid(blend(ink(&from.bc, none), ink(&to.bc, none), k)));
+                now.bc = Some(solid(
+                    blend(ink(&from.bc, none), ink(&to.bc, none), k),
+                    self.t.hue,
+                ));
             }
             let flat = |p: &Option<Paint>| match p {
                 None => Some(none),
@@ -1263,7 +1721,7 @@ impl Draw {
             };
             if from.bg.is_some() || to.bg.is_some() {
                 if let (Some(a), Some(b)) = (flat(&from.bg), flat(&to.bg)) {
-                    now.bg = Some(Paint::Color(solid(blend(a, b, k))));
+                    now.bg = Some(Paint::Color(solid(blend(a, b, k), self.t.hue)));
                 }
             }
         }
@@ -1306,29 +1764,37 @@ impl Draw {
                 moved = true;
             }
         }
-        if let Some(r) = track_num(keys, |k| k.rotate, Some(own.rotate), p, e) {
-            tf.rotate = r;
-            moved = true;
+        type Turn = fn(&Key) -> Option<f32>;
+        let turns: [(Turn, &mut f32); 4] = [
+            (|k| k.rotate, &mut tf.rotate),
+            (|k| k.rx, &mut tf.rx),
+            (|k| k.ry, &mut tf.ry),
+            (|k| k.tz, &mut tf.tz),
+        ];
+        for (get, into) in turns {
+            if let Some(v) = track_num(keys, get, Some(*into), p, e) {
+                *into = v;
+                moved = true;
+            }
         }
         if moved {
             base.tf = Some(tf);
         }
+        if let Some(h) = track_num(keys, |k| k.hue, Some(base.hue.unwrap_or(0.0)), p, e) {
+            base.hue = Some(h);
+        }
         let none = transparent_black();
         let ink = |c: &Option<Color>| c.as_ref().map(|c| self.t.color(c, fg));
-        let own_bg = match &base.bg {
-            Some(Paint::Color(c)) => self.t.color(c, fg),
-            _ => none,
-        };
-        if let Some(c) = track(keys, |k| ink(&k.bg), Some(own_bg), p, e, blend) {
-            base.bg = Some(Paint::Color(solid(c)));
+        if let Some(bg) = self.keyed_paint(keys, base.bg.as_ref(), p, e, fg) {
+            base.bg = Some(bg);
         }
         let own_fg = ink(&base.fg).unwrap_or(fg);
         if let Some(c) = track(keys, |k| ink(&k.fg), Some(own_fg), p, e, blend) {
-            base.fg = Some(solid(c));
+            base.fg = Some(solid(c, self.t.hue));
         }
         let own_bc = ink(&base.bc).unwrap_or(none);
         if let Some(c) = track(keys, |k| ink(&k.bc), Some(own_bc), p, e, blend) {
-            base.bc = Some(solid(c));
+            base.bc = Some(solid(c, self.t.hue));
         }
         let px_of = |l: Option<Len>| match l {
             Some(Len::Px(v)) => Some(v),
@@ -1339,6 +1805,87 @@ impl Draw {
         }
         if let Some(h) = track_num(keys, |k| k.h, px_of(base.h), p, e) {
             base.h = Some(Len::Px(h));
+        }
+    }
+
+    /// A node's paint at `p` through its keyframes, `own` at the start and end where no
+    /// frame says it: colour to colour, and gradient to gradient of the same kind and
+    /// stops, stop by stop; anything else changes halfway. None when no frame says it.
+    fn keyed_paint(
+        &self,
+        keys: &[Key],
+        own: Option<&Paint>,
+        p: f32,
+        ease: Ease,
+        fg: Hsla,
+    ) -> Option<Paint> {
+        let clear = Paint::Color(Color::Transparent);
+        let own = own.unwrap_or(&clear);
+        let mut pts: Vec<(f32, &Paint, Ease)> = keys
+            .iter()
+            .filter_map(|k| Some((k.at, k.bg.as_ref()?, k.ease.unwrap_or(ease))))
+            .collect();
+        let (first, last) = (pts.first()?.0, pts.last()?.0);
+        if first > 0.0 {
+            pts.insert(0, (0.0, own, ease));
+        }
+        if last < 1.0 {
+            pts.push((1.0, own, ease));
+        }
+        if p <= pts[0].0 {
+            return Some(self.mix_paint(pts[0].1, pts[0].1, 0.0, fg));
+        }
+        for w in pts.windows(2) {
+            let ((a_at, a, e), (b_at, b, _)) = (w[0], w[1]);
+            if p <= b_at {
+                let span = b_at - a_at;
+                let t = if span > 0.0 { (p - a_at) / span } else { 1.0 };
+                return Some(self.mix_paint(a, b, eased(e, t), fg));
+            }
+        }
+        pts.last().map(|x| self.mix_paint(x.1, x.1, 0.0, fg))
+    }
+
+    /// `a` `k` of the way to `b`, its colours as they show.
+    fn mix_paint(&self, a: &Paint, b: &Paint, k: f32, fg: Hsla) -> Paint {
+        let ink = |c: &Color| self.t.color(c, fg);
+        let stops = |x: &[(f32, Color)], y: &[(f32, Color)]| -> Vec<(f32, Color)> {
+            x.iter()
+                .zip(y)
+                .map(|(s, t)| {
+                    (
+                        lerp(s.0, t.0, k),
+                        solid(blend(ink(&s.1), ink(&t.1), k), self.t.hue),
+                    )
+                })
+                .collect()
+        };
+        match (a, b) {
+            (Paint::Color(x), Paint::Color(y)) => {
+                Paint::Color(solid(blend(ink(x), ink(y), k), self.t.hue))
+            }
+            (Paint::Linear(x, xs), Paint::Linear(y, ys)) if xs.len() == ys.len() => {
+                Paint::Linear(lerp(*x, *y, k), stops(xs, ys))
+            }
+            (Paint::Radial(x, xs), Paint::Radial(y, ys)) if xs.len() == ys.len() => {
+                Paint::Radial([lerp(x[0], y[0], k), lerp(x[1], y[1], k)], stops(xs, ys))
+            }
+            (Paint::Conic(x, xs), Paint::Conic(y, ys)) if xs.len() == ys.len() => Paint::Conic(
+                [
+                    lerp(x[0], y[0], k),
+                    lerp(x[1], y[1], k),
+                    lerp(x[2], y[2], k),
+                ],
+                stops(xs, ys),
+            ),
+            // A gradient and a colour, or two gradients that don't match.
+            _ => {
+                if k < 0.5 {
+                    a.clone()
+                } else {
+                    b.clone()
+                }
+            }
         }
     }
 
@@ -1363,7 +1910,7 @@ impl Draw {
             follow,
         } = *l;
         let el = self.finish(d, n, &base, states, &outer, follow);
-        self.moved(el, &base, outer.persp, inner.persp)
+        self.moved(n, el, &base, &outer, &inner)
     }
 
     /// Nodes, drawn, in order.
@@ -3984,28 +4531,121 @@ impl Draw {
     }
 
     /// The node where its transform puts it, in the perspective of the box it's in
-    /// (`seen`), noting where it is when it gives a perspective of its own (`gives`).
+    /// (`outer`), noting where it is when it gives a perspective of its own (`inner`),
+    /// easing to its new place when it moves with `layout`, and noting where it is
+    /// when it leaves with an exit.
     fn moved(
         &self,
+        n: &Node,
         el: AnyElement,
         base: &Style,
-        seen: Option<Persp>,
-        gives: Option<Persp>,
+        outer: &Ctx,
+        inner: &Ctx,
     ) -> AnyElement {
         let tf = base.tf.unwrap_or_default();
         let moves = tf.tx != [0.0, 0.0] || tf.ty != [0.0, 0.0] || !tf.moves_only();
-        if !moves && gives.is_none() {
+        let layout = base.tr.as_ref().filter(|t| t.layout).cloned();
+        let exits = base.exit.is_some();
+        if !moves && inner.persp.is_none() && layout.is_none() && !exits {
             return el;
         }
+        let laid = (layout.is_some() || exits).then(|| Laid {
+            ui: self.ui.clone(),
+            id: n.id.clone(),
+            gives: layout.is_some().then(|| inner.anchor.clone()),
+            layout,
+            anchor: outer.anchor.clone(),
+            origin: self.origin.clone(),
+            exits,
+            turn: self.turn,
+        });
         Moved {
             child: el,
             tf,
             scale: self.scale,
-            seen,
-            gives,
+            seen: outer.persp.clone(),
+            gives: inner.persp.clone(),
+            laid,
         }
         .into_any_element()
     }
+
+    /// What's leaving, each drawn where it was, over the rest, as far through its exit
+    /// as it is.
+    fn ghosts(&self, ctx: &Ctx, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let now = Instant::now();
+        let still = cx.reduce_motion();
+        let going: Vec<(Node, Bounds<Pixels>, Hsla, f32, f32)> = self.ui.update(cx, |u, _| {
+            u.leaving.retain(|g| {
+                g.node
+                    .s
+                    .exit
+                    .as_ref()
+                    .is_some_and(|e| e.raw(since_ms(g.start, now)) < 1.0)
+            });
+            u.leaving
+                .iter()
+                .filter_map(|g| {
+                    let e = g.node.s.exit.as_ref()?;
+                    let k = eased(e.ease, e.raw(since_ms(g.start, now)).clamp(0.0, 1.0));
+                    Some((g.node.clone(), g.at, g.fg, g.size, k))
+                })
+                .collect()
+        });
+        if going.is_empty() {
+            return Vec::new();
+        }
+        self.moving.set(true);
+        going
+            .into_iter()
+            .filter_map(|(mut node, at, fg, size, k)| {
+                let e = node.s.exit.take()?;
+                let s = &mut node.s;
+                s.w = Some(Len::Full);
+                s.h = Some(Len::Full);
+                s.abs = None;
+                s.inset = None;
+                s.m = None;
+                // With less motion, it only fades, all the way.
+                let fade = if still { 0.0 } else { e.fade };
+                s.opacity = Some(s.opacity.unwrap_or(1.0) * lerp(1.0, fade, k));
+                if !still {
+                    entered_by(s, &e, k);
+                }
+                let inner = Ctx {
+                    fg,
+                    size,
+                    ..ctx.clone()
+                };
+                let el = self.node(&node, &inner, window, cx);
+                Some(
+                    div()
+                        .absolute()
+                        .left(at.origin.x)
+                        .top(at.origin.y)
+                        .w(at.size.width)
+                        .h(at.size.height)
+                        .child(el)
+                        .into_any_element(),
+                )
+            })
+            .collect()
+    }
+}
+
+/// `base` moved `k` of the way to how its entrance or exit `e` has it: shifted, turned
+/// and scaled. The desktop doesn't blur a box.
+fn entered_by(base: &mut Style, e: &Enter, k: f32) {
+    if k == 0.0 || (e.x == 0.0 && e.y == 0.0 && e.rotate == 0.0 && e.scale == 1.0) {
+        return;
+    }
+    let mut tf = base.tf.unwrap_or_default();
+    tf.tx[0] += e.x * k;
+    tf.ty[0] += e.y * k;
+    tf.rotate += e.rotate * k;
+    let s = lerp(1.0, e.scale, k);
+    tf.scale = [tf.scale[0] * s, tf.scale[1] * s];
+    base.tf = Some(tf);
 }
 
 /// Where the pointer is on a node, for its handlers: in its own pixels, or in its
@@ -4065,11 +4705,15 @@ fn blend(a: Hsla, b: Hsla, k: f32) -> Hsla {
     .into()
 }
 
-/// A colour as the tree's own, for a style.
-fn solid(h: Hsla) -> Color {
+/// A colour as it shows, turned `by` degrees round the colour wheel, as the tree's
+/// own, for a style.
+fn solid(h: Hsla, by: f32) -> Color {
     let c: Rgba = h.into();
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    Color::Rgba(byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a))
+    Color::Shown(
+        byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a),
+        by,
+    )
 }
 
 /// A node drawn where its transform puts it and laid out where it was, as CSS's
@@ -4084,6 +4728,120 @@ struct Moved {
     seen: Option<Persp>,
     /// The perspective it gives what's inside it, where it notes its box.
     gives: Option<Persp>,
+    /// Where it's laid out, for a node that moves with `layout` or leaves with an exit.
+    laid: Option<Laid>,
+}
+
+/// What a node that moves with `layout` or leaves with an exit notes as it's drawn.
+struct Laid {
+    ui: Entity<Ui>,
+    id: String,
+    /// Its `tr`, when it moves with `layout`.
+    layout: Option<Tr>,
+    /// Where the box it moves in shows.
+    anchor: Rc<Cell<Option<Point<Pixels>>>>,
+    /// Where it shows, for what's inside it, when it moves with `layout`.
+    gives: Option<Rc<Cell<Option<Point<Pixels>>>>>,
+    /// Where the view's top left is.
+    origin: Rc<Cell<Option<Point<Pixels>>>>,
+    exits: bool,
+    turn: u64,
+}
+
+impl Laid {
+    /// How far from `at`, where it's laid out, it shows this frame, noting where it is.
+    fn place(&self, at: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Point<Pixels> {
+        let mut off = Point::default();
+        if let Some(tr) = &self.layout {
+            let still = cx.reduce_motion();
+            let flip = self.ui.update(cx, |u, _| {
+                u.flips.entry(self.id.clone()).or_default().clone()
+            });
+            let from = self.anchor.get().unwrap_or(at.origin);
+            let (o, moving) =
+                flip.borrow_mut()
+                    .place(at.origin - from, self.turn, Instant::now(), tr, still);
+            if moving {
+                window.request_animation_frame();
+            }
+            off = o;
+        }
+        if self.exits {
+            if let (Some(was), Some(origin)) = (
+                self.ui.read(cx).exits.get(&self.id).cloned(),
+                self.origin.get(),
+            ) {
+                was.at.set(Some(Bounds {
+                    origin: at.origin + off - origin,
+                    size: at.size,
+                }));
+            }
+        }
+        off
+    }
+}
+
+/// The view's tree, noting where its top left is this frame before it's drawn.
+struct Origin {
+    child: AnyElement,
+    at: Rc<Cell<Option<Point<Pixels>>>>,
+}
+
+impl IntoElement for Origin {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Origin {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.at.set(Some(bounds.origin));
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// How a node is turned this frame.
@@ -4159,7 +4917,14 @@ impl Element for Moved {
         let (x, y) = self
             .tf
             .offset(bounds.size.width.f(), bounds.size.height.f(), self.scale);
-        let moved = point(px(x), px(y));
+        let mut moved = point(px(x), px(y));
+        if let Some(laid) = &self.laid {
+            let off = laid.place(bounds, window, cx);
+            moved += off;
+            if let Some(gives) = &laid.gives {
+                gives.set(Some(bounds.origin + moved));
+            }
+        }
         if let Some(gives) = &self.gives {
             gives.at.set(Some(bounds + moved));
         }
@@ -4223,4 +4988,201 @@ fn words_in(n: &Node) -> String {
         out.push_str(&words_in(k));
     }
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        entered_by, ghostly, gone_with_exits, hue_rotated, Color, Enter, Flip, Len, Node, Palette,
+        Snap, Style, Theme, Tween, View,
+    };
+    use crate::weft::paint::F as _;
+    use gpui_kit::{point, px, rgb, Hsla, Point, Rgba};
+    use serde_json::{json, Value};
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    fn theme(hue: f32) -> Theme {
+        Theme {
+            p: Palette::new(false),
+            tint: rgb(0x6a5acd).into(),
+            hue,
+        }
+    }
+
+    fn close(a: Hsla, b: Hsla) -> bool {
+        let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+        [a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a]
+            .iter()
+            .all(|d| d.abs() < 0.01)
+    }
+
+    fn tree(v: Value) -> Node {
+        View::of(&json!({ "tree": v })).unwrap().tree
+    }
+
+    #[test]
+    fn a_hue_turns_colours_round_the_wheel() {
+        let red: Hsla = rgb(0xff0000).into();
+        assert_eq!(hue_rotated(red, 0.0), red);
+        assert!(close(hue_rotated(red, 360.0), red));
+        // A grey stays grey; red half way round is cyan-ish, as CSS has it.
+        let grey: Hsla = rgb(0x808080).into();
+        assert!(close(hue_rotated(grey, 120.0), grey));
+        let turned: Rgba = hue_rotated(red, 180.0).into();
+        assert!(turned.r < 0.1 && turned.g > 0.2 && turned.b > 0.2);
+        // A colour in the tree is turned; one worked out as it shows isn't turned again,
+        // only by what it wasn't turned by yet.
+        let t = theme(90.0);
+        let ink = t.p.ink;
+        assert!(close(
+            t.color(&Color::Rgba(0xff0000ff), ink),
+            hue_rotated(red, 90.0)
+        ));
+        assert!(close(t.color(&Color::Shown(0xff0000ff, 90.0), ink), red));
+        assert!(close(
+            t.color(&Color::Shown(0xff0000ff, 30.0), ink),
+            hue_rotated(red, 60.0)
+        ));
+        assert_eq!(t.color(&Color::Current, ink), ink);
+    }
+
+    #[test]
+    fn a_change_eases_its_colours_opacity_transform_and_size() {
+        let t = theme(0.0);
+        let ink = t.p.ink;
+        let a = Snap::of(
+            &Style::of(&json!({"fg": "#000000", "opacity": 0.2, "w": 100,
+                "tf": {"rotate": 0}})),
+            &t,
+            ink,
+        );
+        let b = Snap::of(
+            &Style::of(&json!({"fg": "#ffffff", "opacity": 1, "w": 200,
+                "tf": {"rotate": 1980}})),
+            &t,
+            ink,
+        );
+        let mid = a.mix(&b, 0.5, false);
+        assert!(close(mid.fg.unwrap(), rgb(0x808080).into()));
+        assert!((mid.opacity - 0.6).abs() < 1e-5);
+        // A turn of many turns goes all the way round, not the short way.
+        assert_eq!(mid.tf.rotate, 990.0);
+        assert_eq!(mid.w, Some(Len::Px(150.0)));
+        // With less motion, its transform and size are where they end at once.
+        let still = a.mix(&b, 0.5, true);
+        assert_eq!((still.tf.rotate, still.w), (1980.0, Some(Len::Px(200.0))));
+        assert!((still.opacity - 0.6).abs() < 1e-5);
+        // A gradient doesn't ease; it's the new one at once.
+        let rich = Snap::of(
+            &Style::of(&json!({"bg": {"linear": 90, "stops": [[0, "#000000"], [1, "#ffffff"]]}})),
+            &t,
+            ink,
+        );
+        assert!(rich.rich && a.mix(&rich, 0.1, false).bg.is_none());
+    }
+
+    #[test]
+    fn a_tween_eases_from_where_it_was() {
+        let t = theme(0.0);
+        let ink = t.p.ink;
+        let tr = Style::of(
+            &json!({"tr": {"props": ["opacity"], "ms": 100, "ease": "linear",
+            "delay": 20}}),
+        )
+        .tr
+        .unwrap();
+        let from = Snap::of(&Style::of(&json!({"opacity": 0})), &t, ink);
+        let to = Snap::of(&Style::of(&json!({"opacity": 1})), &t, ink);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let tw = Tween {
+            from,
+            to: to.clone(),
+            start: Some(t0),
+            tr: tr.clone(),
+        };
+        // It waits out its delay, then eases.
+        assert_eq!(tw.at(at(10), false), (tw.from.clone(), true));
+        let (half, going) = tw.at(at(70), false);
+        assert!(going && (half.opacity - 0.5).abs() < 0.02);
+        assert_eq!(tw.at(at(200), false), (to.clone(), false));
+        // One that hasn't changed is as it is.
+        let idle = Tween {
+            from: to.clone(),
+            to: to.clone(),
+            start: None,
+            tr,
+        };
+        assert_eq!(idle.at(at(0), false), (to, false));
+    }
+
+    #[test]
+    fn a_node_with_layout_eases_to_its_new_place() {
+        let tr = Style::of(&json!({"tr": {"props": ["layout"], "ms": 100, "ease": "linear"}}))
+            .tr
+            .unwrap();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut f = Flip::default();
+        // Where it's first laid out, it stays.
+        assert!(!f.place(point(px(0.0), px(0.0)), 1, at(0), &tr, false).1);
+        // Moved without the tree changing (the window was resized), it jumps.
+        let (o, going) = f.place(point(px(0.0), px(10.0)), 1, at(5), &tr, false);
+        assert_eq!((o, going), (Point::default(), false));
+        // Moved 40px down by a change, it shows where it was, then eases there.
+        let (o, going) = f.place(point(px(0.0), px(50.0)), 2, at(10), &tr, false);
+        assert!(going && o == point(px(0.0), px(-40.0)));
+        let (o, _) = f.place(point(px(0.0), px(50.0)), 2, at(60), &tr, false);
+        assert!((o.y.f() + 20.0).abs() < 0.5);
+        // Moved again halfway, it carries on from where it shows.
+        let (o, _) = f.place(point(px(0.0), px(70.0)), 3, at(60), &tr, false);
+        assert!((o.y.f() + 40.0).abs() < 0.5);
+        assert!(!f.place(point(px(0.0), px(70.0)), 3, at(200), &tr, false).1);
+        // With less motion, it jumps.
+        let (o, going) = f.place(point(px(0.0), px(0.0)), 4, at(300), &tr, true);
+        assert_eq!((o, going), (Point::default(), false));
+    }
+
+    #[test]
+    fn what_leaves_with_an_exit_is_drawn_as_it_was() {
+        let exit = json!({"exit": {"fade": 0}});
+        let leaves = json!({"exit": {"fade": 0}, "anim": {"name": "spin"},
+            "enter": {"fade": 0}, "tr": {"props": ["colors"]}});
+        let inside = json!({"t": "box", "id": "kgone.0", "s": exit});
+        let gone = json!({"t": "box", "id": "kgone", "s": leaves, "c": [inside],
+            "press": {"action": "event", "handler": "h"}});
+        let stays = json!({"t": "box", "id": "kstays", "s": exit});
+        let plain = json!({"t": "box", "id": "n1", "c": [{"t": "box", "id": "kplain"}]});
+        let old = tree(json!({"t": "box", "id": "n0", "c": [gone, stays, plain]}));
+        let ids: HashSet<&str> = ["n0", "kstays", "n1"].into_iter().collect();
+        let mut gone = Vec::new();
+        gone_with_exits(&old, &ids, &mut gone);
+        // Only the outermost that leaves with an exit; what's in it goes with it, and
+        // one without an exit just goes.
+        assert_eq!(
+            gone.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["kgone"]
+        );
+        let g = ghostly(gone[0]);
+        assert!(g.s.exit.is_none() && g.s.enter.is_none() && g.s.anim.is_none());
+        assert!(g.s.tr.is_none() && g.press.is_none());
+        assert!(g.c[0].s.exit.is_none());
+    }
+
+    #[test]
+    fn an_entrance_or_exit_moves_a_node_part_way() {
+        let e = Enter::of(&json!({"x": 10, "y": -8, "rotate": 90, "scale": 0.5})).unwrap();
+        let mut s = Style::of(&json!({"tf": {"scale": [2, 2]}}));
+        entered_by(&mut s, &e, 0.0);
+        assert_eq!(s.tf.unwrap().scale, [2.0, 2.0]);
+        entered_by(&mut s, &e, 0.5);
+        let tf = s.tf.unwrap();
+        assert_eq!((tf.tx[0], tf.ty[0], tf.rotate), (5.0, -4.0, 45.0));
+        assert_eq!(tf.scale, [1.5, 1.5]);
+        // One that only fades leaves the style as it is.
+        let mut plain = Style::of(&json!({}));
+        entered_by(&mut plain, &Enter::of(&json!({"fade": 0})).unwrap(), 0.5);
+        assert!(plain.tf.is_none());
+    }
 }
