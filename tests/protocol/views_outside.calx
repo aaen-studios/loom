@@ -11,8 +11,9 @@ module tests.protocol.views_outside
 //   says why in data_errors; a place that isn't one says so.
 // - An address: nothing read until the person says yes to its host for the
 //   view's agent (view.allow), the view carrying what waits in `asks`; not now
-//   for one view; JSON at `pick` and CSV with numbers as numbers; an answer
-//   over 1 MB refused; an address that isn't https a mistake in the view.
+//   for one view; read as often as the view on screen that wants it most often
+//   says; JSON at `pick` and CSV with numbers as numbers; an answer over 1 MB
+//   refused; an address that isn't https a mistake in the view.
 // - read_view gives the agent a view's data by name and size.
 //
 //     calx tests/protocol/views_outside.calx
@@ -45,6 +46,20 @@ const RATES: str = #"
 <view id="rates" title="Rates">
   <data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />
   <table data="rates" columns="code rate" />
+</view>
+"#
+
+const OFTEN: str = #"
+<view id="often" title="Often">
+  <data name="often" url="https://api.example.com/rates.json" pick="items" every="1m" />
+  <table data="often" columns="code rate" />
+</view>
+"#
+
+const SELDOM: str = #"
+<view id="seldom" title="Seldom">
+  <data name="seldom" url="https://api.example.com/rates.json" pick="items" every="30m" />
+  <table data="seldom" columns="code rate" />
 </view>
 "#
 
@@ -263,6 +278,26 @@ fn run(i: Instance, fake: String) ! Error {
     let read = try kept_with(mut app, chat.copy(), rates_id.copy(), "rates", "\"code\":\"SEK\"", 15000)
     let rate_rows = rows_of(read.copy(), "rates")
     try see(rate_rows.len() == 3 and str_at(rate_rows[0].copy(), "code") == some(String("EUR")) and at(read.copy(), "asks") == Json.Null, "and the address is read, its rows at pick, with nothing more to ask", "{read}")
+
+    // Views that share an address read it as often as the one on screen that
+    // wants it most often says, and slower again once that one goes (LOO-645).
+    // A test's minute is 300 ms, and feeds are looked at each second: every
+    // minute is each second, every 30 minutes each 9 s.
+    let rates_path = "/api.example.com/rates.json"
+    let often_id = str_at(try show(mut app, chat.copy(), "m_5e", OFTEN), "id") ?? String()
+    let seldom_id = str_at(try show(mut app, chat.copy(), "m_5f", SELDOM), "id") ?? String()
+    try watch(mut app, [(often_id.copy(), "often"), (seldom_id.copy(), "seldom")])
+    let before_often = try asked(fake.copy(), rates_path)
+    unsafe { sleep(3500000000) }
+    let while_often = try asked(fake.copy(), rates_path) - before_often
+    try see(while_often >= 2, "views sharing an address read it as often as the one on screen that wants it most often", "{while_often} reads in 3.5 s")
+    try watch(mut app, [(seldom_id.copy(), "seldom")])
+    unsafe { sleep(1500000000) }
+    let before_seldom = try asked(fake.copy(), rates_path)
+    unsafe { sleep(4000000000) }
+    let while_seldom = try asked(fake.copy(), rates_path) - before_seldom
+    try see(while_seldom == 0, "and as seldom as the other says once that one is off screen", "{while_seldom} reads in 4 s")
+    try watch(mut app, List<(String, str)>())
     let moved = try show(mut app, chat.copy(), "m_5c", MOVED)
     let moved_id = str_at(moved, "id") ?? String()
     let sent_on = try kept_with(mut app, chat.copy(), moved_id, "moved", "elsewhere", 15000)

@@ -782,10 +782,13 @@ pub fn for_app(text: own String, weft: i64) -> String? {
         return none
     }
     // A view a change made newer than the app draws: it has the view's picture,
-    // from the message.updated that went with the change (LOO-625).
+    // from the message.updated that went with the change, so the event, which
+    // it can't miss, comes without what it can't draw (LOO-625).
     if str_at(j.copy(), "kind") == some(String("view.changed")) {
-        if weft == 0 or not draws(j.copy(), weft) { return none }
-        return some(text)
+        if weft > 0 and draws(j.copy(), weft) { return some(text) }
+        var bare = j
+        for key in ["tree", "state", "data", "sounds", "seqs"] { bare = without(bare, key) }
+        return some("{bare}")
     }
     var swapped = false
     let out = as_older(j, weft, mut swapped)
@@ -1401,10 +1404,12 @@ fn an_older_app_gets_a_views_picture() {
     assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"a","v":1}}"#), 1) != none)
     assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"b","v":2}}"#), 1) == none)
     assert(for_app(String(both), 2) == some(String(both)))
-    // A change that makes a view Weft 2 doesn't reach an app that draws Weft 1,
-    // which has its picture from the message sent again with it (LOO-625).
-    let newer = #"{"t":"event","seq":9,"kind":"view.changed","message":"m","view":"b","rev":3,"v":2,"tree":{"t":"box"}}"#
-    assert(for_app(String(newer), 1) == none and for_app(String(newer), 0) == none and for_app(String(newer), 2) == some(String(newer)))
+    // A change that makes a view Weft 2 reaches an app that draws Weft 1 without
+    // its tree: the app has its picture from the message sent again with it
+    // (LOO-625).
+    let newer = #"{"t":"event","seq":9,"kind":"view.changed","message":"m","view":"b","rev":3,"v":2,"tree":{"t":"box"},"state":{"n":1}}"#
+    let stripped = #"{"t":"event","seq":9,"kind":"view.changed","message":"m","view":"b","rev":3,"v":2}"#
+    assert(for_app(String(newer), 1) == some(String(stripped)) and for_app(String(newer), 0) == some(String(stripped)) and for_app(String(newer), 2) == some(String(newer)))
     let same = #"{"t":"event","seq":9,"kind":"view.changed","message":"m","view":"a","rev":3,"v":1,"tree":{"t":"box"}}"#
     assert(for_app(String(same), 1) == some(String(same)))
 }

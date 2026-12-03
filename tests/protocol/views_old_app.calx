@@ -134,9 +134,10 @@ fn newer_by_a_press(i: Instance, app: mut Session, chat: String) ! Error {
     }
     try check(int_at(changed, "v") == some(2), "pressed, it draws dots, and view.changed says it's Weft 2")
     let again = at(try old.until("event", "message.updated", 30000), "message")
+    // Its view.changed comes all the same, as each event does, but without the tree.
     var stray = false
     for f in old.frames[from..] {
-        if str_at(f.copy(), "kind") == some(String("view.changed")) and str_at(f, "view") == some(String("dotty")) { stray = true }
+        if str_at(f.copy(), "kind") == some(String("view.changed")) and str_at(f.copy(), "view") == some(String("dotty")) and at(f, "tree") != Json.Null { stray = true }
     }
     let said = "{again}"
     if stray or said.contains("\"kind\":\"view\"") { eprintln("it said: {said}") }

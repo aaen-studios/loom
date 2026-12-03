@@ -1302,6 +1302,7 @@ struct Feed {
     read_at: i64    // when it was last read, or 0
     asking: bool    // a read is under way
     views: List<String>    // the views that show it, each "user\nmessage\nid"
+    wants: Map<String, i64>    // how often each of those wants it read, in ms
     used: i64    // when a view last showed it
 }
 
@@ -1310,6 +1311,40 @@ const FEEDS_MOST: usize = 500
 const FEED_IDLE_MS: i64 = 3600000
 // How often feeds due a read are looked for.
 const FEEDS_TICK_MS: i64 = 1000
+
+// How often a feed is read that the views `following` follow, each wanting it
+// as `wants` says (`every`, the feed's own, where one doesn't say): as often as
+// the one on screen (`on_screen`) that wants it most often, or none while none is.
+fn every_on_screen(following: List<String>, wants: Map<String, i64>, on_screen: List<String>, every: i64) -> i64? {
+    var most: i64? = none
+    for w in following {
+        if not on_screen.contains(w.copy()) { continue }
+        let e = wants.get(w.copy()) ?? every
+        if let m = most {
+            if m <= e { continue }
+        }
+        most = some(e)
+    }
+    return most
+}
+
+// The feeds to drop at `t`: those no view has shown for FEED_IDLE_MS, or, with
+// `room` and none of those, the one shown longest ago; never one being read.
+fn feeds_to_drop(feeds: LinkedMap<String, Feed>, t: i64, room: bool) -> List<String> {
+    var gone = List<String>()
+    var oldest = String()
+    var oldest_at = t + 1
+    for (key, f) in feeds {
+        if f.asking { continue }
+        if t - f.used >= FEED_IDLE_MS { gone.push(key.copy()) }
+        if f.used < oldest_at {
+            oldest_at = f.used
+            oldest = key.copy()
+        }
+    }
+    if room and gone.len() == 0 and oldest.len() > 0 { gone.push(oldest) }
+    return gone
+}
 
 // A view_call waiting on a view's Worker: the held tool call, and the view.
 struct ViewCall {
@@ -3044,6 +3079,30 @@ fn a_path_on_another_computer_is_refused_before_it_is_looked_at() {
     for p in ["pictures/a.png", "C:\\work\\a.png", "/home/me/a.png", "\\work\\a.png", "a\\\\b.png"] {
         assert(not remote_path(String(p)))
     }
+}
+
+@test
+fn a_feed_is_read_as_often_as_its_views_on_screen_want_and_kept_to_its_room() {
+    let following: List<String> = [String("fast"), String("slow"), String("gone")]
+    var wants = Map<String, i64>()
+    wants.insert(String("fast"), 60000)
+    wants.insert(String("slow"), 1800000)
+    assert(every_on_screen(following.copy(), wants.copy(), [String("fast"), String("slow")], 300000) == some(60000))
+    // The one that wanted it most often goes: it slows down again (LOO-645).
+    assert(every_on_screen(following.copy(), wants.copy(), [String("slow")], 300000) == some(1800000))
+    assert(every_on_screen(following.copy(), wants.copy(), [String("gone")], 300000) == some(300000))
+    assert(every_on_screen(following, wants, List<String>(), 300000) == none)
+    // With every one being read, none is dropped to make room, so the new one waits.
+    let s = outside.Source { weather: false, place: String(), lat: 0.0, lon: 0.0, url: String("https://x.example.com/a"), pick: String(), zone: String(), every_ms: 300000 }
+    var feeds = LinkedMap<String, Feed>()
+    for (key, asking, used) in [("a", true, 10i64), ("b", true, 20i64)] {
+        feeds.insert(String(key), Feed { source: s.copy(), rows: List<Json>(), place: String(), error: String(), read_at: 0, asking: asking, views: List<String>(), wants: Map<String, i64>(), used: used })
+    }
+    assert(feeds_to_drop(feeds.copy(), 100, true).len() == 0)
+    if let f = mut feeds.find(String("b")) { f.asking = false }
+    assert(feeds_to_drop(feeds.copy(), 100, true) == [String("b")])
+    assert(feeds_to_drop(feeds.copy(), 100, false).len() == 0)
+    assert(feeds_to_drop(feeds, FEED_IDLE_MS + 20, false) == [String("b")])
 }
 
 @test
@@ -18871,33 +18930,56 @@ impl Instance {
     }
 
     // `view`, `agent`'s in `user`'s message `message`, follows the feeds its data
-    // from outside reads (but an address its person hasn't said yes to), each read
-    // now unless it has been, or is being.
+    // from outside reads now (but an address its person hasn't said yes to), each
+    // read now unless it has been, or is being, and no others.
     fn follow_outside(i: mut Instance, user: String, agent: String, message: String, view: Json) ! Error {
-        if bool_at(view.copy(), "outside") != some(true) or message.len() == 0 { return }
+        if message.len() == 0 { return }
         let who = "{user}\n{message}\n{str_at(view.copy(), "id") ?? String()}"
-        let Json.Object(m) = at(view, "bind") else return
+        var follows = List<String>()
         let t = now()
-        for (_, bind) in m {
-            let s = outside.source_of(bind.copy()) else continue
-            if not s.weather and not try i.store.host_allowed(user.copy(), agent.copy(), outside.host_of(s.url.copy())) { continue }
-            let key = outside.key_of(s.copy())
-            if not i.feeds.contains(key.copy()) {
-                if i.feeds.len() >= FEEDS_MOST { i.drop_feeds(t, true) }
-                i.feeds.insert(key.copy(), Feed { source: s.copy(), rows: List<Json>(), place: String(), error: String(), read_at: 0, asking: false, views: List<String>(), used: t })
-            }
-            var read = false
-            if let f = mut i.feeds.find(key.copy()) {
-                if not f.views.contains(who.copy()) {
-                    f.views.push(who.copy())
-                    if f.views.len() > 200 { _ = f.views.remove(0) }
+        let binds = if bool_at(view.copy(), "outside") == some(true) { at(view.copy(), "bind") } else { Json.Null }
+        if let Json.Object(m) = binds {
+            for (_, bind) in m {
+                let s = outside.source_of(bind.copy()) else continue
+                if not s.weather and not try i.store.host_allowed(user.copy(), agent.copy(), outside.host_of(s.url.copy())) { continue }
+                let key = outside.key_of(s.copy())
+                if not i.feeds.contains(key.copy()) {
+                    if i.feeds.len() >= FEEDS_MOST { i.drop_feeds(t, true) }
+                    // Each one kept is being read: this one waits for room.
+                    if i.feeds.len() >= FEEDS_MOST { continue }
+                    i.feeds.insert(key.copy(), Feed { source: s.copy(), rows: List<Json>(), place: String(), error: String(), read_at: 0, asking: false, views: List<String>(), wants: Map<String, i64>(), used: t })
                 }
-                f.used = t
-                // The view that wants it most often has its way.
-                if s.every_ms < f.source.every_ms { f.source.every_ms = s.every_ms }
-                read = f.read_at == 0 and not f.asking
+                follows.push(key.copy())
+                var read = false
+                if let f = mut i.feeds.find(key.copy()) {
+                    if not f.views.contains(who.copy()) {
+                        f.views.push(who.copy())
+                        if f.views.len() > 200 {
+                            let first = f.views.remove(0)
+                            _ = f.wants.remove(first)
+                        }
+                    }
+                    f.wants.insert(who.copy(), s.every_ms)
+                    f.used = t
+                    read = f.read_at == 0 and not f.asking
+                }
+                if read { i.read_feed(key) }
             }
-            if read { i.read_feed(key) }
+        }
+        i.unfollow(who, follows)
+    }
+
+    // The view `who` ("user\nmessage\nid") follows no feed but those keyed in `keep`.
+    fn unfollow(i: mut Instance, who: String, keep: List<String>) {
+        var left = List<String>()
+        for (key, f) in i.feeds {
+            if f.wants.contains(who.copy()) and not keep.contains(key.copy()) { left.push(key.copy()) }
+        }
+        for key in left {
+            if let f = mut i.feeds.find(key) {
+                _ = f.wants.remove(who.copy())
+                if let k = f.views.position(|x| x == who) { _ = f.views.remove(k) }
+            }
         }
     }
 
@@ -18949,13 +19031,13 @@ impl Instance {
     fn refresh_outside(i: mut Instance, user: String, message: String, id: String) ! Error {
         let (found, agent, conversation, run_id) = try i.view_where(user.copy(), message.copy(), id.copy())
         if found == Json.Null {
-            let who = "{user}\n{message}\n{id}"
-            for f in mut i.feeds.values() {
-                if let k = f.views.position(|x| x == who) { _ = f.views.remove(k) }
-            }
+            i.unfollow("{user}\n{message}\n{id}", List<String>())
             return
         }
-        if bool_at(found.copy(), "outside") != some(true) { return }
+        if bool_at(found.copy(), "outside") != some(true) {
+            i.unfollow("{user}\n{message}\n{id}", List<String>())
+            return
+        }
         // One with logic in use is newest with its Worker.
         let key = view_host.key_of(user.copy(), message.copy(), id.copy())
         var view = found.copy()
@@ -18976,8 +19058,8 @@ impl Instance {
     }
 
     // The feeds due a read, and those no view has shown for a while, at most
-    // every FEEDS_TICK_MS: a feed is read again, as its `every` says, only
-    // while one of its views is on screen.
+    // every FEEDS_TICK_MS: a feed is read again only while one of its views is
+    // on screen, as often as the one of those that wants it most often says.
     fn feeds_tick(i: mut Instance) {
         let t = now()
         if t < i.feeds_tick_at { return }
@@ -18990,14 +19072,10 @@ impl Instance {
         var due = List<String>()
         let minute = i.minute_ms
         for (key, f) in i.feeds {
-            var shown = false
-            for w in f.views {
-                if on_screen.contains(w.copy()) { shown = true }
-            }
-            if not shown { continue }
+            let every_ms = every_on_screen(f.views, f.wants, on_screen, f.source.every_ms) else continue
             seen.push(key.copy())
             // A test's minutes are shorter, and so is its every.
-            let every = f.source.every_ms * minute / 60000
+            let every = every_ms * minute / 60000
             if not f.asking and t - f.read_at >= every { due.push(key.copy()) }
         }
         for key in seen {
@@ -19008,21 +19086,9 @@ impl Instance {
     }
 
     // Drops the feeds no view has shown for FEED_IDLE_MS, or, with `room`, the
-    // one shown longest ago, to make room for another.
+    // one shown longest ago, to make room for another: feeds_to_drop.
     fn drop_feeds(i: mut Instance, t: i64, room: bool) {
-        var gone = List<String>()
-        var oldest = String()
-        var oldest_at = t + 1
-        for (key, f) in i.feeds {
-            if f.asking { continue }
-            if t - f.used >= FEED_IDLE_MS { gone.push(key.copy()) }
-            if f.used < oldest_at {
-                oldest_at = f.used
-                oldest = key.copy()
-            }
-        }
-        if room and gone.len() == 0 and oldest.len() > 0 { gone.push(oldest) }
-        for key in gone { _ = i.feeds.remove(key) }
+        for key in feeds_to_drop(i.feeds, t, room) { _ = i.feeds.remove(key) }
     }
 
     // The views with data from outside `session` has on screen now, from its
@@ -19138,7 +19204,10 @@ impl Instance {
             j += 1
         }
         try i.store.put_message(user.copy(), merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done()))
-        try i.event(user, "view.changed", Obj.new().s("message", message).s("view", id).j("rev", at(now_view.copy(), "rev")).j("tree", at(now_view.copy(), "tree")).j("state", at(now_view, "state")).done())
+        let v = int_at(now_view.copy(), "v") ?? 1
+        try i.event(user.copy(), "view.changed", Obj.new().s("message", message.copy()).s("view", id).j("rev", at(now_view.copy(), "rev")).i("v", v).j("tree", at(now_view.copy(), "tree")).j("state", at(now_view, "state")).done())
+        // An app too old for it now has its picture (LOO-625).
+        if v != (int_at(view, "v") ?? 1) { try i.message_again(user, message) }
         return Answer.Value(Obj.new().b("ok", true).done())
     }
 
