@@ -375,6 +375,15 @@ impl Draw {
         });
     }
 
+    /// Colour input `id` locked, as an answered view has it: its popover goes.
+    pub(super) fn colour_locked(&self, id: &str, cx: &mut App) {
+        self.ui.update(cx, |u, _| {
+            if u.colours.open.as_ref().is_some_and(|o| o.id == id) {
+                u.colours.open = None;
+            }
+        });
+    }
+
     /// Input `id` at colour `c`, from the popover: shown at once, and its logic told,
     /// paced to a frame. `hsv` is where the knob and the handle go, when they were
     /// dragged there; otherwise it's worked out from `c`.
@@ -390,7 +399,8 @@ impl Draw {
                 .and_then(Value::as_str)
                 .or(u.seen.get(id).map(String::as_str))
                 .and_then(parse);
-            (was != Some(c), u.handlers.contains_key(id))
+            let heard = u.handlers.contains_key(id) || u.keeps.contains_key(id);
+            (was != Some(c), heard)
         });
         Draw::set_value(ui, id, Value::String(words.clone()), cx);
         if changed && heard {
@@ -398,7 +408,8 @@ impl Draw {
         }
     }
 
-    /// The popover's `#rrggbb` typed: a whole colour is taken; Return closes it.
+    /// The popover's `#rrggbb` typed: a whole one is taken as it's typed, and a `#rgb`
+    /// on Return, which closes it. `#e89` on the way to `#e893c9` isn't a colour picked.
     fn colour_typed(
         ui: &WeakEntity<Ui>,
         id: &str,
@@ -409,23 +420,25 @@ impl Draw {
         let Some(ui) = ui.upgrade() else {
             return;
         };
-        match e {
-            InputEvent::Change => {
-                let Some(c) = parse(&state.read(cx).value()) else {
-                    return;
-                };
-                let now = ui
-                    .read(cx)
-                    .values
-                    .get(id)
-                    .and_then(Value::as_str)
-                    .and_then(parse);
-                if now != Some(c) {
-                    Draw::set_colour(&ui, id, c, None, cx);
-                }
+        let typed = state.read(cx).value().to_string();
+        let whole = typed.trim().trim_start_matches('#').len() == 6;
+        let done = matches!(e, InputEvent::PressEnter { .. });
+        if !matches!(e, InputEvent::Change) && !done {
+            return;
+        }
+        if let Some(c) = parse(&typed).filter(|_| whole || done) {
+            let now = ui
+                .read(cx)
+                .values
+                .get(id)
+                .and_then(Value::as_str)
+                .and_then(parse);
+            if now != Some(c) {
+                Draw::set_colour(&ui, id, c, None, cx);
             }
-            InputEvent::PressEnter { .. } => Draw::close_colour(&ui, cx),
-            _ => {}
+        }
+        if done {
+            Draw::close_colour(&ui, cx);
         }
     }
 
@@ -478,7 +491,24 @@ impl Draw {
             field.update(cx, |f, cx| f.set_value(words.clone(), window, cx));
         }
         let shown = now.unwrap_or_else(|| from_hsv(hsv));
-        let inner = (POP_W - 2.0 * PAD) * s;
+
+        // Above the swatch, its caret on the swatch's middle, as the window lets it; under
+        // it where there's no room above.
+        let half = crate::tokens::layout::CARET * FRAC_1_SQRT_2;
+        let view = window.viewport_size();
+        let at = crate::model::pop_under(
+            (well.left().as_f32(), well.right().as_f32()),
+            view.width.as_f32(),
+            POP_W * s,
+            MARGIN,
+            POP_R * s + half,
+        );
+        let tall = pop_height(s);
+        let above = well.top().as_f32() - LIFT * s - tall
+            >= crate::tokens::layout::TITLEBAR + MARGIN
+            || well.bottom().as_f32() + LIFT * s + tall > view.height.as_f32() - MARGIN;
+        // How wide the shade area and the hue bar are, inside its padding and line.
+        let inner = at.width - 2.0 * PAD * s - 2.0;
 
         // While the pointer holds the shade area or the hue bar, it moves it from anywhere.
         let follower = {
@@ -651,7 +681,7 @@ impl Draw {
         // Loom's twelve, the one it is ringed.
         let mut chips = div().flex().flex_row().gap(px(CHIP_GAP * s));
         for (k, c) in loom_colours(p.dark).into_iter().enumerate() {
-            let (ui, id) = (self.ui.clone(), id.to_string());
+            let (ui, id, focus) = (self.ui.clone(), id.to_string(), focus.clone());
             chips = chips.child(
                 div()
                     .id(ElementId::Name(
@@ -664,8 +694,10 @@ impl Draw {
                     .bg(fill(c))
                     .cursor_pointer()
                     .when(now == Some(c), |d| d.child(ring(p, CHIP_R * s, s)))
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
+                        // Out of the field, so it shows the colour.
+                        window.focus(&focus, cx);
                         Draw::set_colour(&ui, &id, c, None, cx);
                     }),
             );
@@ -692,7 +724,7 @@ impl Draw {
                     .with_size(gpui_kit::component::Size::Small),
             );
         let dropper = crate::eyedropper::can().then(|| {
-            let (ui, id) = (self.ui.clone(), id.to_string());
+            let (ui, id, focus) = (self.ui.clone(), id.to_string(), focus.clone());
             div()
                 .id(ElementId::Name(format!("{}-{id}-dropper", self.key).into()))
                 .flex_none()
@@ -707,7 +739,10 @@ impl Draw {
                 .cursor_pointer()
                 .child(Icon::new(gpui_kit::assets::IconName::Pipette).small())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| Draw::sample_colour(&ui, &id, p.dark, cx))
+                .on_click(move |_, window, cx| {
+                    window.focus(&focus, cx);
+                    Draw::sample_colour(&ui, &id, p.dark, cx)
+                })
         });
         let row = div()
             .flex()
@@ -758,21 +793,6 @@ impl Draw {
             .child(chips)
             .child(row);
 
-        // Above the swatch, its caret on the swatch's middle, as the window lets it; under
-        // it where there's no room above.
-        let half = crate::tokens::layout::CARET * FRAC_1_SQRT_2;
-        let view = window.viewport_size();
-        let at = crate::model::pop_under(
-            (well.left().as_f32(), well.right().as_f32()),
-            view.width.as_f32(),
-            POP_W * s,
-            MARGIN,
-            POP_R * s + half,
-        );
-        let tall = pop_height(s);
-        let above = well.top().as_f32() - LIFT * s - tall
-            >= crate::tokens::layout::TITLEBAR + MARGIN
-            || well.bottom().as_f32() + LIFT * s + tall > view.height.as_f32() - MARGIN;
         let (anchor, y) = if above {
             (Anchor::BottomLeft, well.top().as_f32() - LIFT * s)
         } else {
@@ -804,7 +824,7 @@ impl Draw {
             return;
         };
         ui.update(cx, |u, cx| {
-            if let Some(o) = u.colours.open.as_mut() {
+            if let Some(o) = u.colours.open.as_mut().filter(|o| o.id == id) {
                 o.sampling = true;
                 cx.notify();
             }
@@ -816,13 +836,14 @@ impl Draw {
                 let Some(ui) = weak.upgrade() else {
                     return;
                 };
-                ui.update(cx, |u, cx| {
-                    if let Some(o) = u.colours.open.as_mut() {
-                        o.sampling = false;
-                        cx.notify();
-                    }
+                // Taken only while its popover is still open.
+                let open = ui.update(cx, |u, cx| {
+                    let o = u.colours.open.as_mut().filter(|o| o.id == id)?;
+                    o.sampling = false;
+                    cx.notify();
+                    Some(())
                 });
-                if let Some(c) = got {
+                if let Some(c) = got.filter(|_| open.is_some()) {
                     Draw::set_colour(&ui, &id, c, None, cx);
                 }
             });

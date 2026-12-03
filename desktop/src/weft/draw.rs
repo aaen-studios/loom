@@ -1809,6 +1809,7 @@ impl Draw {
             return self.checkbox(n, l, value == "true", cx);
         }
         if kind == "color" && n.disabled {
+            self.colour_locked(&n.id, cx);
             return self.color_node(n, l, value, cx);
         }
         // Locked, as an answered view has it: what was sent, as words, or a range's

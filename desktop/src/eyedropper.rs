@@ -37,8 +37,17 @@ fn byte(x: f64) -> u8 {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use std::cell::RefCell;
+
     use block2::RcBlock;
+    use objc2::rc::Retained;
     use objc2_app_kit::{NSColor, NSColorSampler, NSColorSpace};
+
+    thread_local! {
+        /// The sampler last shown, kept until the next, so it lives through its session
+        /// whether or not AppKit keeps it.
+        static SAMPLER: RefCell<Option<Retained<NSColorSampler>>> = const { RefCell::new(None) };
+    }
 
     /// macOS's own sampler: its loupe follows the pointer, a click picks, Escape lets it
     /// be. It answers on the main thread.
@@ -51,6 +60,7 @@ mod mac {
         });
         // SAFETY: the block lives as long as the session needs it; AppKit copies it.
         unsafe { sampler.showSamplerWithSelectionHandler(&picked) };
+        SAMPLER.with(|s| *s.borrow_mut() = Some(sampler));
     }
 
     /// A colour as sRGB's red, green and blue, whatever space it was picked in.
@@ -100,6 +110,7 @@ const CHIP_H: f32 = 24.0;
 const CHIP_W: f32 = 96.0;
 const CHIP_R: f32 = 6.0;
 const SWATCH: f32 = 12.0;
+#[cfg_attr(not(windows), allow(dead_code))]
 const TEXT: f32 = 12.0;
 /// The soft shadow round it.
 const SHADOW: f32 = 4.0;
@@ -419,6 +430,12 @@ mod win {
                 )
             };
             if hwnd.is_null() {
+                // SAFETY: the bitmap and its DC are ours and in no window.
+                unsafe {
+                    SelectObject(dc, was);
+                    DeleteObject(bitmap);
+                    DeleteDC(dc);
+                }
                 continue;
             }
             let on = (pointer.x - s.x, pointer.y - s.y);
