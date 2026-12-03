@@ -14525,8 +14525,8 @@
            ],
            [
             "L",
-            166.447,
-            92.911
+            108.85,
+            82.496
            ]
           ],
           "stroke": "@ink",
@@ -14543,8 +14543,8 @@
            ],
            [
             "L",
-            137.747,
-            207.614
+            205.053,
+            108.762
            ]
           ],
           "stroke": "@ink",
@@ -14556,13 +14556,13 @@
           "d": [
            [
             "M",
-            122.88,
-            146.532
+            117.956,
+            116.623
            ],
            [
             "L",
-            165.599,
-            47.34
+            190.222,
+            196.883
            ]
           ],
           "stroke": "@accent",
@@ -16048,7 +16048,7 @@
           },
           "runs": [
            {
-            "text": "10"
+            "text": "0"
            }
           ]
          },
@@ -16102,7 +16102,7 @@
           },
           "runs": [
            {
-            "text": "30"
+            "text": "47"
            }
           ]
          },
@@ -16156,7 +16156,7 @@
           },
           "runs": [
            {
-            "text": "56"
+            "text": "37"
            }
           ]
          },
@@ -16182,7 +16182,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796257743578
+    "now": 1796292742765
    }
   }
  },
@@ -18267,6 +18267,191 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"One message's trip\">\n  <svg viewBox=\"0 0 640 140\" class=\"w-full text-ink\">\n    <g font-size=\"13\" text-anchor=\"middle\">\n      <rect x=\"10\" y=\"40\" width=\"130\" height=\"56\" rx=\"10\" class=\"fill-raised stroke-line-strong\" />\n      <text x=\"75\" y=\"73\">App</text>\n      <rect x=\"255\" y=\"40\" width=\"130\" height=\"56\" rx=\"10\" class=\"fill-raised stroke-line-strong\" />\n      <text x=\"320\" y=\"73\">Instance</text>\n      <rect x=\"500\" y=\"40\" width=\"130\" height=\"56\" rx=\"10\" class=\"fill-accent/15 stroke-accent\" />\n      <text x=\"565\" y=\"73\">Agent</text>\n      <line x1=\"140\" y1=\"68\" x2=\"253\" y2=\"68\" stroke=\"currentColor\" />\n      <path d=\"M247 63 L253 68 L247 73\" stroke=\"currentColor\" fill=\"none\" />\n      <line x1=\"385\" y1=\"68\" x2=\"498\" y2=\"68\" stroke=\"currentColor\" />\n      <path d=\"M492 63 L498 68 L492 73\" stroke=\"currentColor\" fill=\"none\" />\n      <text x=\"197\" y=\"58\" class=\"fill-ink-3\" font-size=\"11\">send</text>\n      <text x=\"442\" y=\"58\" class=\"fill-ink-3\" font-size=\"11\">ACP prompt</text>\n    </g>\n  </svg>\n</view>\n"
+  }
+ },
+ {
+  "name": "exchange-rates",
+  "view": {
+   "v": 1,
+   "title": "Exchange rates",
+   "width": "fit",
+   "actions": [],
+   "logic": false,
+   "bind": {
+    "rates": {
+     "url": "https://api.example.com/rates.json",
+     "pick": "items",
+     "every": 300
+    }
+   },
+   "outside": true,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": 288,
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "size": 18,
+         "weight": 600,
+         "lh": 1.375
+        },
+        "runs": [
+         {
+          "text": "Kroner for one"
+         }
+        ],
+        "heading": 3
+       },
+       {
+        "t": "table",
+        "id": "t0",
+        "s": {
+         "w": "full",
+         "size": 13,
+         "lh": 1.45
+        },
+        "cols": 2,
+        "rows": [
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n4",
+              "runs": [
+               {
+                "text": "code"
+               }
+              ]
+             }
+            ],
+            "head": true,
+            "s": {
+             "fg": "@ink-2",
+             "weight": 500,
+             "talign": "left",
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n5",
+              "runs": [
+               {
+                "text": "rate"
+               }
+              ]
+             }
+            ],
+            "head": true,
+            "s": {
+             "fg": "@ink-2",
+             "weight": 500,
+             "talign": "left",
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ],
+          "head": true
+         }
+        ],
+        "mins": [
+         54,
+         48
+        ],
+        "scroll": "x"
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Exchange rates\" width=\"fit\">\n  <data name=\"rates\" url=\"https://api.example.com/rates.json\" pick=\"items\" every=\"5m\" />\n  <col class=\"gap-3 p-4 w-72 rounded-card bg-raised border border-line\">\n    <h3>Kroner for one</h3>\n    <table data=\"rates\" columns=\"code rate\" class=\"text-sm\" />\n  </col>\n</view>\n",
+   "data": {
+    "rates": []
+   },
+   "asks": [
+    {
+     "data": "rates",
+     "host": "api.example.com",
+     "every": 300,
+     "often": "every 5 min"
+    }
+   ]
   }
  },
  {
@@ -47456,6 +47641,958 @@
   }
  },
  {
+  "name": "noughts-agents",
+  "view": {
+   "v": 1,
+   "title": "Moss vs Juniper",
+   "width": "fit",
+   "actions": [
+    "agent"
+   ],
+   "logic": true,
+   "agents": [
+    "Juniper"
+   ],
+   "id": "view_1",
+   "rev": 1,
+   "source": "<view title=\"Moss vs Juniper\" agents=\"Juniper\" actions=\"agent\" width=\"fit\">\n<script>\n  type Mark = \"\" | \"X\" | \"O\"\n  export const state = { board: Array<Mark>(9).fill(\"\"), turn: \"Moss\", won: \"\", line: [] as number[] }\n  const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]\n  const mark = (who: string): Mark => (who === \"Moss\" ? \"X\" : \"O\")\n\n  // A move by the agent whose turn it is: the cell it marks, 0 to 8, by rows. The other\n  // agent is woken to play next.\n  export function move(cell: number, by: { agent: string }) {\n    if (state.won) throw new Error(\"The game is over\")\n    if (by.agent !== state.turn) throw new Error(`It's ${state.turn}'s turn`)\n    if (!(cell >= 0 && cell < 9) || state.board[cell]) throw new Error(\"That cell isn't free\")\n    state.board[cell] = mark(by.agent)\n    const line = lines.find((l) => l.every((i) => state.board[i] === mark(by.agent)))\n    if (line) {\n      state.won = by.agent\n      state.line = line\n    } else if (state.board.every(Boolean)) {\n      state.won = \"nobody\"\n    } else {\n      state.turn = by.agent === \"Moss\" ? \"Juniper\" : \"Moss\"\n      act(\"agent\", { board: state.board, you: mark(state.turn), call: \"move(cell)\" }, state.turn)\n    }\n    return state.board\n  }\n\n  function Cell(props: { i: number }) {\n    const m = state.board[props.i]\n    const lit = state.line.includes(props.i)\n    return (\n      <box class={`size-[92px] rounded-[10px] items-center justify-center ${lit ? \"bg-active\" : \"bg-raised-2\"}`}>\n        {m === \"X\" && <svg viewBox=\"0 0 54 54\" class=\"size-14\"><path d=\"M10 10L44 44M44 10L10 44\" fill=\"none\" class=\"stroke-mint\" stroke-width=\"7\" stroke-linecap=\"round\" /></svg>}\n        {m === \"O\" && <svg viewBox=\"0 0 54 54\" class=\"size-14\"><circle cx=\"27\" cy=\"27\" r=\"17\" fill=\"none\" class=\"stroke-sky\" stroke-width=\"7\" /></svg>}\n      </box>\n    )\n  }\n\n  export default function View() {\n    return (\n      <col class=\"gap-4 p-5 w-fit rounded-card bg-raised border border-line\">\n        <row class=\"items-center gap-2 text-sm font-medium\">\n          <box class=\"size-2.5 rounded-full bg-mint\" /><text>Moss</text>\n          <text class=\"font-mono text-xs text-ink-3\">vs</text>\n          <box class=\"size-2.5 rounded-full bg-sky\" /><text>Juniper</text>\n        </row>\n        <grid class=\"grid-cols-3 gap-2\">\n          {state.board.map((_, i) => <Cell i={i} />)}\n        </grid>\n        <row class=\"items-center gap-2 text-sm text-ink-2\">\n          {!state.won && <icon name=\"loader-circle\" class=\"animate-spin size-3.5\" />}\n          <text>{state.won === \"nobody\" ? \"A draw\" : state.won ? `${state.won} wins` : `${state.turn} to play`}</text>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "state": {
+    "board": [
+     "X",
+     "O",
+     "O",
+     "X",
+     "X",
+     "",
+     "X",
+     "",
+     "O"
+    ],
+    "turn": "Moss",
+    "won": "Moss",
+    "line": [
+     0,
+     3,
+     6
+    ]
+   },
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": "fit",
+       "gap": [
+        16,
+        16
+       ],
+       "p": [
+        20,
+        20,
+        20,
+        20
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "size": 13,
+         "weight": 500,
+         "lh": 1.45,
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n3",
+          "s": {
+           "w": 10,
+           "h": 10,
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@mint"
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n4",
+          "runs": [
+           {
+            "text": "Moss"
+           }
+          ]
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "font": "mono",
+           "lh": 1.4
+          },
+          "runs": [
+           {
+            "text": "vs"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n6",
+          "s": {
+           "w": 10,
+           "h": 10,
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@sky"
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n7",
+          "runs": [
+           {
+            "text": "Juniper"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n8",
+        "s": {
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n9",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@active"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n10",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                10
+               ],
+               [
+                "L",
+                44,
+                44
+               ],
+               [
+                "M",
+                44,
+                10
+               ],
+               [
+                "L",
+                10,
+                44
+               ]
+              ],
+              "stroke": "@mint",
+              "sw": 7,
+              "cap": "round"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n11",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n12",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                44,
+                27
+               ],
+               [
+                "C",
+                44,
+                36.389,
+                36.389,
+                44,
+                27,
+                44
+               ],
+               [
+                "C",
+                17.611,
+                44,
+                10,
+                36.389,
+                10,
+                27
+               ],
+               [
+                "C",
+                10,
+                17.611,
+                17.611,
+                10,
+                27,
+                10
+               ],
+               [
+                "C",
+                36.389,
+                10,
+                44,
+                17.611,
+                44,
+                27
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "@sky",
+              "sw": 7
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n13",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n14",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                44,
+                27
+               ],
+               [
+                "C",
+                44,
+                36.389,
+                36.389,
+                44,
+                27,
+                44
+               ],
+               [
+                "C",
+                17.611,
+                44,
+                10,
+                36.389,
+                10,
+                27
+               ],
+               [
+                "C",
+                10,
+                17.611,
+                17.611,
+                10,
+                27,
+                10
+               ],
+               [
+                "C",
+                36.389,
+                10,
+                44,
+                17.611,
+                44,
+                27
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "@sky",
+              "sw": 7
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n15",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@active"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n16",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                10
+               ],
+               [
+                "L",
+                44,
+                44
+               ],
+               [
+                "M",
+                44,
+                10
+               ],
+               [
+                "L",
+                10,
+                44
+               ]
+              ],
+              "stroke": "@mint",
+              "sw": 7,
+              "cap": "round"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n17",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n18",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                10
+               ],
+               [
+                "L",
+                44,
+                44
+               ],
+               [
+                "M",
+                44,
+                10
+               ],
+               [
+                "L",
+                10,
+                44
+               ]
+              ],
+              "stroke": "@mint",
+              "sw": 7,
+              "cap": "round"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised-2"
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n20",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@active"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n21",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                10
+               ],
+               [
+                "L",
+                44,
+                44
+               ],
+               [
+                "M",
+                44,
+                10
+               ],
+               [
+                "L",
+                10,
+                44
+               ]
+              ],
+              "stroke": "@mint",
+              "sw": 7,
+              "cap": "round"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n22",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised-2"
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n23",
+          "s": {
+           "align": "center",
+           "justify": "center",
+           "w": 92,
+           "h": 92,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "draw",
+            "id": "n24",
+            "s": {
+             "w": 56,
+             "h": 56
+            },
+            "vb": [
+             0,
+             0,
+             54,
+             54
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                44,
+                27
+               ],
+               [
+                "C",
+                44,
+                36.389,
+                36.389,
+                44,
+                27,
+                44
+               ],
+               [
+                "C",
+                17.611,
+                44,
+                10,
+                36.389,
+                10,
+                27
+               ],
+               [
+                "C",
+                10,
+                17.611,
+                17.611,
+                10,
+                27,
+                10
+               ],
+               [
+                "C",
+                36.389,
+                10,
+                44,
+                17.611,
+                44,
+                27
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "@sky",
+              "sw": 7
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n25",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "runs": [
+         {
+          "text": "Moss wins"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "packing-list",
+  "view": {
+   "v": 1,
+   "title": "Cabin packing",
+   "width": "fit",
+   "actions": [],
+   "logic": false,
+   "keep": true,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": 320,
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "size": 18,
+         "weight": 600,
+         "lh": 1.375
+        },
+        "runs": [
+         {
+          "text": "Cabin packing"
+         }
+        ],
+        "heading": 3
+       },
+       {
+        "t": "box",
+        "id": "n3",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          10,
+          10
+         ]
+        },
+        "c": [
+         {
+          "t": "toggle",
+          "id": "n4",
+          "value": true,
+          "runs": [
+           {
+            "text": "Boots and gaiters"
+           }
+          ],
+          "name": "boots",
+          "keep": "boots"
+         },
+         {
+          "t": "toggle",
+          "id": "n5",
+          "value": true,
+          "runs": [
+           {
+            "text": "Wool layers"
+           }
+          ],
+          "name": "wool",
+          "keep": "wool"
+         },
+         {
+          "t": "toggle",
+          "id": "n6",
+          "value": true,
+          "runs": [
+           {
+            "text": "Head torch"
+           }
+          ],
+          "name": "torch",
+          "keep": "torch"
+         },
+         {
+          "t": "toggle",
+          "id": "n7",
+          "value": false,
+          "runs": [
+           {
+            "text": "Food for Saturday"
+           }
+          ],
+          "name": "food",
+          "keep": "food"
+         },
+         {
+          "t": "toggle",
+          "id": "n8",
+          "value": false,
+          "runs": [
+           {
+            "text": "Cabin keys"
+           }
+          ],
+          "name": "keys",
+          "keep": "keys"
+         }
+        ]
+       },
+       {
+        "t": "input",
+        "id": "n9",
+        "s": {
+         "h": 34,
+         "fg": "@ink",
+         "size": 13,
+         "lh": 1.45,
+         "p": [
+          0,
+          12,
+          0,
+          12
+         ],
+         "bw": [
+          1,
+          1,
+          1,
+          1
+         ],
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ],
+         "bc": "@line-strong",
+         "bg": "@bg"
+        },
+        "kind": "text",
+        "name": "note",
+        "placeholder": "Anything else",
+        "keep": "note"
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 3,
+   "source": "<view title=\"Cabin packing\" keep width=\"fit\">\n  <col class=\"gap-3 p-4 w-80 rounded-card bg-raised border border-line\">\n    <h3>Cabin packing</h3>\n    <col class=\"gap-2.5\">\n      <toggle name=\"boots\">Boots and gaiters</toggle>\n      <toggle name=\"wool\">Wool layers</toggle>\n      <toggle name=\"torch\">Head torch</toggle>\n      <toggle name=\"food\">Food for Saturday</toggle>\n      <toggle name=\"keys\">Cabin keys</toggle>\n    </col>\n    <input name=\"note\" placeholder=\"Anything else\" />\n  </col>\n</view>\n",
+   "state": {
+    "boots": true,
+    "wool": true,
+    "torch": true
+   }
+  }
+ },
+ {
   "name": "pipeline",
   "view": {
    "v": 1,
@@ -62202,6 +63339,1767 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"0.5.9 release\">\n  <Timeline items={[\n    {\"time\": \"09:10\", \"title\": \"Branch cut\", \"state\": \"done\"},\n    {\"time\": \"11:42\", \"title\": \"CI green on all three\", \"text\": \"Windows took 14 min\", \"state\": \"done\"},\n    {\"time\": \"13:05\", \"title\": \"Signed and notarised\", \"state\": \"done\"},\n    {\"time\": \"now\", \"title\": \"Waiting for Elliot to tag\", \"state\": \"going\"},\n    {\"time\": \"later\", \"title\": \"Site and changelog\", \"state\": \"waiting\"}\n  ]} />\n</view>\n"
+  }
+ },
+ {
+  "name": "weather-live",
+  "view": {
+   "v": 1,
+   "title": "Voss",
+   "width": "fit",
+   "actions": [],
+   "logic": true,
+   "bind": {
+    "wx": {
+     "source": "weather",
+     "place": "Voss"
+    }
+   },
+   "outside": true,
+   "id": "view_1",
+   "rev": 2,
+   "source": "<view title=\"Voss\" width=\"fit\">\n<data name=\"wx\" source=\"weather\" place=\"Voss\" />\n<script>\n  type Hour = { time: string, day: string, hour: number, temp: number, snow: number, wind: number, icon: string }\n  export const state = {}\n  const two = (h: number) => String(h).padStart(2, \"0\")\n\n  export default function View() {\n    const rows: Hour[] = data.wx ?? []\n    const now = rows[0]\n    // The next day's snow: when it starts, and how much falls in the 12 hours from then.\n    const from = rows.slice(0, 24).findIndex((r) => r.snow > 0)\n    const snow = from < 0 ? undefined : rows[from]\n    const cm = Math.round(rows.slice(from, from + 12).reduce((a, r) => a + r.snow, 0))\n    const when = snow && now && snow.day !== now.day ? `${snow.day} ` : \"\"\n    return (\n      <col class=\"gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-700 to-indigo-800 w-80\">\n        <row class=\"justify-between items-start\">\n          <col>\n            <text class=\"text-sm opacity-80\">{data.wx_place || \"Voss\"}{now ? ` · ${now.day}` : \"\"}</text>\n            <text class=\"text-6xl font-semibold tabular-nums\">{now ? `${Math.round(now.temp)}°` : \"–\"}</text>\n          </col>\n          {now && <icon name={now.icon} size={44} />}\n        </row>\n        {now && <text class=\"text-sm\">{snow ? `Snow from ${when}${two(snow.hour)}:00, about ${cm} cm.` : `Wind ${Math.round(now.wind)} m/s.`}</text>}\n        <row class=\"justify-between text-sm\">\n          {[3, 6, 9, 12].map((k) => rows[k]).filter(Boolean).map((r) => (\n            <col class=\"items-center gap-1\">\n              <text class=\"opacity-80 tabular-nums\">{two(r.hour)}</text>\n              <icon name={r.icon} />\n              <text class=\"tabular-nums\">{Math.round(r.temp)}°</text>\n            </col>\n          ))}\n        </row>\n        <text class=\"text-xs opacity-60\">{data.wx_credit}</text>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "data": {
+    "wx_credit": "MET Norway",
+    "wx_place": "Voss",
+    "wx": [
+     {
+      "time": "2026-12-03T11:00:00+01:00",
+      "day": "Thursday",
+      "hour": 11,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": true
+     },
+     {
+      "time": "2026-12-03T12:00:00+01:00",
+      "day": "Thursday",
+      "hour": 12,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T13:00:00+01:00",
+      "day": "Thursday",
+      "hour": 13,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T14:00:00+01:00",
+      "day": "Thursday",
+      "hour": 14,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T15:00:00+01:00",
+      "day": "Thursday",
+      "hour": 15,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T16:00:00+01:00",
+      "day": "Thursday",
+      "hour": 16,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T17:00:00+01:00",
+      "day": "Thursday",
+      "hour": 17,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T18:00:00+01:00",
+      "day": "Thursday",
+      "hour": 18,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T19:00:00+01:00",
+      "day": "Thursday",
+      "hour": 19,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T20:00:00+01:00",
+      "day": "Thursday",
+      "hour": 20,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T21:00:00+01:00",
+      "day": "Thursday",
+      "hour": 21,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T22:00:00+01:00",
+      "day": "Thursday",
+      "hour": 22,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-03T23:00:00+01:00",
+      "day": "Thursday",
+      "hour": 23,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T00:00:00+01:00",
+      "day": "Friday",
+      "hour": 0,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T01:00:00+01:00",
+      "day": "Friday",
+      "hour": 1,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T02:00:00+01:00",
+      "day": "Friday",
+      "hour": 2,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T03:00:00+01:00",
+      "day": "Friday",
+      "hour": 3,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T04:00:00+01:00",
+      "day": "Friday",
+      "hour": 4,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T05:00:00+01:00",
+      "day": "Friday",
+      "hour": 5,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T06:00:00+01:00",
+      "day": "Friday",
+      "hour": 6,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T07:00:00+01:00",
+      "day": "Friday",
+      "hour": 7,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T08:00:00+01:00",
+      "day": "Friday",
+      "hour": 8,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T09:00:00+01:00",
+      "day": "Friday",
+      "hour": 9,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T10:00:00+01:00",
+      "day": "Friday",
+      "hour": 10,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T11:00:00+01:00",
+      "day": "Friday",
+      "hour": 11,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T12:00:00+01:00",
+      "day": "Friday",
+      "hour": 12,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T13:00:00+01:00",
+      "day": "Friday",
+      "hour": 13,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T14:00:00+01:00",
+      "day": "Friday",
+      "hour": 14,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T15:00:00+01:00",
+      "day": "Friday",
+      "hour": 15,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T16:00:00+01:00",
+      "day": "Friday",
+      "hour": 16,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T17:00:00+01:00",
+      "day": "Friday",
+      "hour": 17,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T18:00:00+01:00",
+      "day": "Friday",
+      "hour": 18,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T19:00:00+01:00",
+      "day": "Friday",
+      "hour": 19,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T20:00:00+01:00",
+      "day": "Friday",
+      "hour": 20,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T21:00:00+01:00",
+      "day": "Friday",
+      "hour": 21,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T22:00:00+01:00",
+      "day": "Friday",
+      "hour": 22,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-04T23:00:00+01:00",
+      "day": "Friday",
+      "hour": 23,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T00:00:00+01:00",
+      "day": "Saturday",
+      "hour": 0,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T01:00:00+01:00",
+      "day": "Saturday",
+      "hour": 1,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T02:00:00+01:00",
+      "day": "Saturday",
+      "hour": 2,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T03:00:00+01:00",
+      "day": "Saturday",
+      "hour": 3,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T04:00:00+01:00",
+      "day": "Saturday",
+      "hour": 4,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T05:00:00+01:00",
+      "day": "Saturday",
+      "hour": 5,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T06:00:00+01:00",
+      "day": "Saturday",
+      "hour": 6,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T07:00:00+01:00",
+      "day": "Saturday",
+      "hour": 7,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T08:00:00+01:00",
+      "day": "Saturday",
+      "hour": 8,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T09:00:00+01:00",
+      "day": "Saturday",
+      "hour": 9,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T10:00:00+01:00",
+      "day": "Saturday",
+      "hour": 10,
+      "temp": -6.0,
+      "feels": -11.7,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     }
+    ]
+   },
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": 320,
+       "fg": "#ffffff",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        20,
+        20,
+        20,
+        20
+       ],
+       "r": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bg": {
+        "linear": 135,
+        "stops": [
+         [
+          0,
+          "#0369a1"
+         ],
+         [
+          1,
+          "#3730a3"
+         ]
+        ]
+       }
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "start",
+         "justify": "between"
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n3",
+          "s": {
+           "display": "flex",
+           "dir": "col"
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n4",
+            "s": {
+             "opacity": 0.8,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "Voss · Thursday"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n5",
+            "s": {
+             "size": 48,
+             "weight": 600,
+             "lh": 1.05,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "-4°"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "icon",
+          "id": "n6",
+          "name": "cloud",
+          "ops": [
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              17.5,
+              19
+             ],
+             [
+              "L",
+              9,
+              19
+             ],
+             [
+              "C",
+              5.396,
+              18.999,
+              2.381,
+              16.261,
+              2.034,
+              12.674
+             ],
+             [
+              "C",
+              1.687,
+              9.086,
+              4.121,
+              5.822,
+              7.659,
+              5.13
+             ],
+             [
+              "C",
+              11.196,
+              4.438,
+              14.68,
+              6.546,
+              15.71,
+              10
+             ],
+             [
+              "L",
+              17.5,
+              10
+             ],
+             [
+              "C",
+              19.985,
+              10,
+              22,
+              12.015,
+              22,
+              14.5
+             ],
+             [
+              "C",
+              22,
+              16.985,
+              19.985,
+              19,
+              17.5,
+              19
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           }
+          ],
+          "size": 44
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n7",
+        "s": {
+         "size": 13,
+         "lh": 1.45
+        },
+        "runs": [
+         {
+          "text": "Snow from 14:00, about 13 cm."
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n8",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "justify": "between",
+         "size": 13,
+         "lh": 1.45
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n9",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "align": "center",
+           "gap": [
+            4,
+            4
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n10",
+            "s": {
+             "opacity": 0.8,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "14"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "n11",
+            "name": "cloud-snow",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                4,
+                14.899
+               ],
+               [
+                "C",
+                1.965,
+                12.82,
+                1.428,
+                9.699,
+                2.652,
+                7.059
+               ],
+               [
+                "C",
+                3.875,
+                4.419,
+                6.604,
+                2.812,
+                9.506,
+                3.021
+               ],
+               [
+                "C",
+                12.408,
+                3.23,
+                14.878,
+                5.212,
+                15.71,
+                8
+               ],
+               [
+                "L",
+                17.5,
+                8
+               ],
+               [
+                "C",
+                19.482,
+                8,
+                21.231,
+                9.297,
+                21.807,
+                11.194
+               ],
+               [
+                "C",
+                22.382,
+                13.091,
+                21.648,
+                15.141,
+                20,
+                16.242
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                8,
+                15
+               ],
+               [
+                "L",
+                8.01,
+                15
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                8,
+                19
+               ],
+               [
+                "L",
+                8.01,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                17
+               ],
+               [
+                "L",
+                12.01,
+                17
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                21
+               ],
+               [
+                "L",
+                12.01,
+                21
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                15
+               ],
+               [
+                "L",
+                16.01,
+                15
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "L",
+                16.01,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n12",
+            "s": {
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "-7°"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n13",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "align": "center",
+           "gap": [
+            4,
+            4
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n14",
+            "s": {
+             "opacity": 0.8,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "17"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "n15",
+            "name": "cloud-snow",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                4,
+                14.899
+               ],
+               [
+                "C",
+                1.965,
+                12.82,
+                1.428,
+                9.699,
+                2.652,
+                7.059
+               ],
+               [
+                "C",
+                3.875,
+                4.419,
+                6.604,
+                2.812,
+                9.506,
+                3.021
+               ],
+               [
+                "C",
+                12.408,
+                3.23,
+                14.878,
+                5.212,
+                15.71,
+                8
+               ],
+               [
+                "L",
+                17.5,
+                8
+               ],
+               [
+                "C",
+                19.482,
+                8,
+                21.231,
+                9.297,
+                21.807,
+                11.194
+               ],
+               [
+                "C",
+                22.382,
+                13.091,
+                21.648,
+                15.141,
+                20,
+                16.242
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                8,
+                15
+               ],
+               [
+                "L",
+                8.01,
+                15
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                8,
+                19
+               ],
+               [
+                "L",
+                8.01,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                17
+               ],
+               [
+                "L",
+                12.01,
+                17
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                21
+               ],
+               [
+                "L",
+                12.01,
+                21
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                15
+               ],
+               [
+                "L",
+                16.01,
+                15
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "L",
+                16.01,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n16",
+            "s": {
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "-5°"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n17",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "align": "center",
+           "gap": [
+            4,
+            4
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n18",
+            "s": {
+             "opacity": 0.8,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "20"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "n19",
+            "name": "cloud-snow",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                4,
+                14.899
+               ],
+               [
+                "C",
+                1.965,
+                12.82,
+                1.428,
+                9.699,
+                2.652,
+                7.059
+               ],
+               [
+                "C",
+                3.875,
+                4.419,
+                6.604,
+                2.812,
+                9.506,
+                3.021
+               ],
+               [
+                "C",
+                12.408,
+                3.23,
+                14.878,
+                5.212,
+                15.71,
+                8
+               ],
+               [
+                "L",
+                17.5,
+                8
+               ],
+               [
+                "C",
+                19.482,
+                8,
+                21.231,
+                9.297,
+                21.807,
+                11.194
+               ],
+               [
+                "C",
+                22.382,
+                13.091,
+                21.648,
+                15.141,
+                20,
+                16.242
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                8,
+                15
+               ],
+               [
+                "L",
+                8.01,
+                15
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                8,
+                19
+               ],
+               [
+                "L",
+                8.01,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                17
+               ],
+               [
+                "L",
+                12.01,
+                17
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                21
+               ],
+               [
+                "L",
+                12.01,
+                21
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                15
+               ],
+               [
+                "L",
+                16.01,
+                15
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "L",
+                16.01,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n20",
+            "s": {
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "-8°"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n21",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "align": "center",
+           "gap": [
+            4,
+            4
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n22",
+            "s": {
+             "opacity": 0.8,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "23"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "n23",
+            "name": "moon",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                3
+               ],
+               [
+                "C",
+                9.515,
+                5.485,
+                9.515,
+                9.515,
+                12,
+                12
+               ],
+               [
+                "C",
+                14.485,
+                14.485,
+                18.515,
+                14.485,
+                21,
+                12
+               ],
+               [
+                "C",
+                21,
+                16.971,
+                16.971,
+                21,
+                12,
+                21
+               ],
+               [
+                "C",
+                7.029,
+                21,
+                3,
+                16.971,
+                3,
+                12
+               ],
+               [
+                "C",
+                3,
+                7.029,
+                7.029,
+                3,
+                12,
+                3
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n24",
+            "s": {
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "-6°"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n25",
+        "s": {
+         "opacity": 0.6,
+         "size": 12,
+         "lh": 1.4
+        },
+        "runs": [
+         {
+          "text": "MET Norway"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {}
   }
  },
  {
