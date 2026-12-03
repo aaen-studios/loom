@@ -8,7 +8,8 @@ import XCTest
 final class WeftMenusUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         continueAfterFailure = false
-        if ProcessInfo.processInfo.environment["LOOM_UI_MODE"] == nil { XCUIDevice.shared.appearance = .light }
+        // As the run asks, whatever a test before left it as.
+        XCUIDevice.shared.appearance = ProcessInfo.processInfo.environment["LOOM_UI_MODE"] == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchArguments = ["-sample", "-open", "a_1", "-weft", "recipes"]
         app.launch()
