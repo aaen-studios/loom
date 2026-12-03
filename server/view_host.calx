@@ -30,6 +30,9 @@ import shared.obj.{Obj, at, int_at, str_at}
 // The limits on a view's logic (docs/weft-spec.md, "Limits").
 pub const MEMORY_MB: str = "32"
 pub const EVENTS_A_SECOND: usize = 30
+// Pointer moves, hovers and wheels, which come as often as a frame
+// (docs/weft-spec.md, "Input").
+pub const FAST_A_SECOND: usize = 60
 // A Worker no one has on screen stops this long after the last looked away.
 pub const IDLE_MS: i64 = 60000
 // A changed view's message is kept at most this often, its changes sent at
@@ -104,7 +107,10 @@ function view() {
   const FRAME_MS = 1000 / 60;
 
   // JSX as Weft's elements, {el, a, k}, with each function a handler {"$h": id}.
+  // What the person presses (a click, a pointer going down or up, a key) may
+  // act as theirs; a move, a hover or a wheel may not.
   const Fragment = Symbol("fragment");
+  const PRESSES = new Set(["onClick", "onPress", "onSubmit", "onPointerDown", "onPointerUp", "onKeyDown"]);
   function kidsOf(list, out) {
     for (const k of list) {
       if (k === null || k === undefined || typeof k === "boolean" || k === "") continue;
@@ -200,7 +206,7 @@ function view() {
         a[k] = plain(record(v));
       } else if (typeof v === "function") {
         const id = "h" + nextHandler++;
-        handlers.set(id, { fn: v, press: k === "onClick" || k === "onPress" || k === "onSubmit" });
+        handlers.set(id, { fn: v, press: PRESSES.has(k) });
         a[k] = { $h: id };
       } else if (k === "style" && v && typeof v === "object") {
         a[k] = css(v);
@@ -571,6 +577,9 @@ pub struct Live {
     pub watchers: List<u32>    // the sessions that have it on screen
     pub unwatched: i64    // when the last looked away, or 0
     pub events: List<i64>    // when its events of the last second came
+    pub fast: List<String>    // the handlers of pointer moves, hovers and wheels in what it draws now
+    pub fast_events: List<i64>    // when those of the last second came
+    pub held: Json    // the newest of those for each handler and pointer, [{handler, value}], while one before is answered or the rate is full; null for none
     pub waiting: i64    // events sent that no tree has answered yet
     pub dirty: bool    // changed since its message was last kept
     pub kept: i64    // when its message was last kept
@@ -592,7 +601,7 @@ pub struct Live {
 }
 
 pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
-    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), session: 0, scheme: String(), log: List<String>(), app: String() }
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), session: 0, scheme: String(), log: List<String>(), app: String() }
 }
 
 // What a session watching a view was sent last, by frame or by view.changed:
@@ -606,17 +615,31 @@ pub struct Out {
     pub gap: i64    // the time between its frames, FRAME_HERE_MS or FRAME_AWAY_MS
 }
 
+// Whether a list of when events came has room for one more at `t`, within
+// `most` a second, counting it if it has.
+fn within(times: mut List<i64>, t: i64, most: usize) -> bool {
+    var recent = List<i64>()
+    for e in times.copy() {
+        if t - e < 1000 { recent.push(e) }
+    }
+    times.clear()
+    times.extend(recent)
+    if times.len() >= most { return false }
+    times.push(t)
+    return true
+}
+
 impl Live {
-    // Whether an event at `t` is within the view's rate, counting it if it is.
+    // Whether an event at `t` is within the view's rate, counting it if it is:
+    // FAST_A_SECOND for the handler of a pointer move, hover or wheel, and
+    // EVENTS_A_SECOND for the rest.
     pub fn takes_event(mut self, t: i64) -> bool {
-        var recent = List<i64>()
-        for e in self.events {
-            if t - e < 1000 { recent.push(e) }
-        }
-        self.events = recent
-        if self.events.len() >= EVENTS_A_SECOND { return false }
-        self.events.push(t)
-        return true
+        return within(mut self.events, t, EVENTS_A_SECOND)
+    }
+
+    pub fn takes(mut self, handler: String, t: i64) -> bool {
+        if self.fast.contains(handler) { return within(mut self.fast_events, t, FAST_A_SECOND) }
+        return within(mut self.events, t, EVENTS_A_SECOND)
     }
 
     pub fn logged(mut self, text: own String) {
@@ -624,6 +647,58 @@ impl Live {
         while self.log.len() > LOG_MOST {
             _ = self.log.remove(0)
         }
+    }
+}
+
+// A view's waiting moves, hovers and wheels (`held`: a list of {handler,
+// value}, or null), with `value` for `handler` in the place of the one waiting
+// for the same handler and pointer, or after them: each finger's newest waits.
+pub fn with_held(held: Json, handler: String, value: Json) -> Json {
+    let id = int_at(value.copy(), "id") ?? 1
+    var out = List<Json>()
+    var put = false
+    if let Json.Array(list) = held {
+        for h in list {
+            if str_at(h.copy(), "handler") == some(handler.copy()) and (int_at(at(h.copy(), "value"), "id") ?? 1) == id {
+                out.push(Obj.new().s("handler", handler.copy()).j("value", value.copy()).done())
+                put = true
+            } else {
+                out.push(h.copy())
+            }
+        }
+    }
+    if not put { out.push(Obj.new().s("handler", handler).j("value", value).done()) }
+    return Json.Array(out)
+}
+
+// The handlers of pointer moves, hovers and wheels in a view's tree
+// (docs/weft-ir.md, "Input"), which may come as often as a frame.
+pub fn fast_of(tree: Json) -> List<String> {
+    var out = List<String>()
+    gather_fast(tree, mut out)
+    return out
+}
+
+fn gather_fast(n: Json, out: mut List<String>) {
+    match n {
+        Json.Object(m) => {
+            if let Json.Object(ptr) = n.get(String("ptr")) ?? Json.Null {
+                for (k, h) in ptr {
+                    if k == "move" or k == "hover" or k == "wheel" {
+                        if let s = h.as_str() { out.push(s) }
+                    }
+                }
+            }
+            for (k, v) in m {
+                if k == "c" or k == "rows" or k == "cells" { gather_fast(v.copy(), mut out) }
+            }
+        },
+        Json.Array(xs) => {
+            for x in xs {
+                gather_fast(x.copy(), mut out)
+            }
+        },
+        _ => {},
     }
 }
 
@@ -670,4 +745,20 @@ fn events_past_the_rate_are_dropped() {
     }
     assert(taken == 30)
     assert(l.takes_event(2100))
+}
+
+@test
+fn pointer_moves_come_sixty_a_second() {
+    let tree = read(String(#"{"t": "box", "c": [{"t": "draw", "ptr": {"down": "h0", "move": "h1"}}, {"t": "box", "ptr": {"hover": "h2", "wheel": "h3", "up": "h4"}}]}"#)) ?? Json.Null
+    let fast = fast_of(tree)
+    assert(fast.len() == 3 and fast.contains(String("h1")) and fast.contains(String("h2")) and fast.contains(String("h3")), "{fast}")
+    var l = live(String("k"), String("u"), String("a"), String("c"), String("m"), String("v"), Json.Null)
+    l.fast = fast
+    var moves = 0
+    var presses = 0
+    for n in 0i64..80 {
+        if l.takes(String("h1"), 1000 + n) { moves += 1 }
+        if l.takes(String("h0"), 1000 + n) { presses += 1 }
+    }
+    assert(moves == 60 and presses == 30, "{moves} {presses}")
 }

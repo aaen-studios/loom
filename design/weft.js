@@ -10,6 +10,10 @@
 //     opts.accent  the agent's colour, for @accent: "#rrggbb", "@mint" or "mint".
 //     opts.files  where a person's file is drawn from, by its SHA, for a page that can't
 //       fetch /files/ (the instance's pictures of a view): {sha: "data:image/png;base64,…"}.
+//     A pointer, wheel or key handler (`ptr`, `keys`) comes to onPress as {handler} with
+//     what it heard: a pointer's {x, y, id, kind, buttons, shift, alt, ctrl, meta}, a
+//     wheel's {x, y, dx, dy, …}, a key's {key, code, shift, alt, ctrl, meta, repeat}, or
+//     null when a hover leaves. Moves, hovers and wheels come at most once a frame.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
 //   weft.copy(frame, files)  a view.copy (protocol.md, "Views") on the clipboard, where the
 //     browser lets it: its words, or its picture, fetched from files(sha), an address
@@ -21,7 +25,18 @@
     light: { periwinkle: "#5763e0", mint: "#18a06a", apricot: "#e07a3d", pink: "#cf4f9d", sky: "#1f8fc7", gold: "#b8961a", lavender: "#7d5fd6", grey: "#6b7078", coral: "#d9534a", moss: "#6b8f23", teal: "#11998e", plum: "#9b4fb5" },
     dark: { periwinkle: "#9ea8ff", mint: "#74d6a6", apricot: "#f2a77a", pink: "#e893c9", sky: "#7cc8f0", gold: "#e8d27a", lavender: "#b49cff", grey: "#9aa0a6", coral: "#f29286", moss: "#b3d47a", teal: "#6fd4c8", plum: "#d39ae8" },
   };
+  // loom's own tokens in each theme (design/tokens.toml), for a view drawn in a theme of
+  // its own (`scheme`) whatever the page's.
+  const TOKENS = {
+    light: { bg: "#ffffff", side: "#f7f7f8", raised: "#f3f3f4", "raised-2": "#ececee", hover: "#f0f0f2", active: "#e8e8eb", line: "#ebebed", "line-strong": "#dcdce0", ink: "#111113", "ink-2": "#4a4a52", "ink-3": "#707079", button: "#111113", "button-ink": "#ffffff", bubble: "#f1f1f3", ok: "#1f8a55", bad: "#d4442f", warn: "#c2621f" },
+    dark: { bg: "#0b0b0c", side: "#0f0f10", raised: "#161618", "raised-2": "#1c1c1f", hover: "#18181b", active: "#202024", line: "#222226", "line-strong": "#2e2e33", ink: "#ededee", "ink-2": "#b4b4ba", "ink-3": "#86868f", button: "#ededee", "button-ink": "#0b0b0c", bubble: "#1c1c1f", ok: "#6ccf9a", bad: "#ff7a6b", warn: "#f2a77a" },
+  };
   const CHART = ["periwinkle", "mint", "apricot", "pink", "sky", "gold", "lavender", "coral"];
+  // The most particles alive in a view, and how far past their box they may fly.
+  const PARTICLES_MOST = 2000;
+  const SPILL_MOST = 240;
+  // Moves, hovers and wheels go at most this often, in ms: 60 a second.
+  const FRAME_MS = 16;
   const EASE = { linear: "linear", in: "ease-in", out: "ease-out", "in-out": "ease-in-out", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" };
   const ITEMS = { start: "flex-start", end: "flex-end", center: "center", stretch: "stretch", baseline: "baseline" };
   const SPREAD = { start: "flex-start", end: "flex-end", center: "center", between: "space-between", around: "space-around", evenly: "space-evenly", stretch: "stretch" };
@@ -344,7 +359,12 @@
       el.setAttribute("aria-level", String(n.heading));
     }
     stateRules(n, states, cx);
-    if (n.press && typeof n.press === "object") pressable(el, n, cx);
+    if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
+    if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
+    if (n.keys && typeof n.keys === "object") {
+      el.setAttribute("data-weft-keys", "");
+      cx.state.keyed[n.id] = n.keys;
+    }
     if (typeof n.tip === "string" && n.tip) tipOn(el, n.tip, cx);
     if (base.enter && typeof base.enter === "object" && !cx.state.entered.has(n.id)) {
       cx.state.entered.add(n.id);
@@ -958,7 +978,9 @@
       f.value = String(now);
       if (kind === "range") f.style.accentColor = "var(--weft-accent)";
       if (kind === "color") f.style.cssText = "width:28px;height:24px;padding:0;border:0;background:none";
-      f.addEventListener("input", () => changed(f.value, kind === "range" || kind === "color"));
+      // A slider's logic hears it as it slides, at most every 50 ms and always where it
+      // was left; a colour as it's picked.
+      f.addEventListener("input", () => changed(f.value, kind === "color"));
     }
     el.appendChild(f);
     // An answered form's field holds what was sent, and can't change (docs/weft-ir.md, "Pressing").
@@ -1274,7 +1296,7 @@
     return el;
   }
 
-  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web };
+  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles };
 
   // ---- Markdown, the small part of it a view's `md` needs.
 
@@ -1676,12 +1698,14 @@
   }
 
   function pressable(el, n, cx) {
-    const p = n.press;
+    const p = n.press && typeof n.press === "object" ? n.press : {};
     el.style.cursor = "pointer";
     if (!el.hasAttribute("role")) el.setAttribute("role", "button");
     el.tabIndex = 0;
     const go = (e) => {
       e.stopPropagation();
+      // Its particles burst at once, here, before what the press asks of the view.
+      if (n.fx && typeof n.fx.burst === "string") burst(cx.state, n.fx.burst);
       if (p.submit === true) {
         const form = cx.form;
         if (!form) return;
@@ -1724,6 +1748,428 @@
       if (box) box.remove();
       box = null;
     });
+  }
+
+  // ---- Pointers, wheels and keys (docs/weft-ir.md, "Input").
+
+  const round2 = (v) => Math.round(v * 100) / 100;
+
+  // Where the event `e` is on the node `n` drawn as `el`: in its own pixels from its top
+  // left, or in a drawing's viewBox space.
+  function local(el, n, e) {
+    const r = el.getBoundingClientRect();
+    let x = e.clientX - r.left, y = e.clientY - r.top;
+    if (n.t === "draw" && Array.isArray(n.vb) && n.vb.length === 4) {
+      const [vx, vy, vw, vh] = n.vb.map(Number);
+      const w = Math.max(r.width, 1e-6), h = Math.max(r.height, 1e-6);
+      if (n.fit === "fill") {
+        x = vx + (x / w) * vw;
+        y = vy + (y / h) * vh;
+      } else {
+        const k = Math.max(Math.min(w / Math.max(vw, 1e-6), h / Math.max(vh, 1e-6)), 1e-6);
+        x = vx + (x - (w - vw * k) / 2) / k;
+        y = vy + (y - (h - vh * k) / 2) / k;
+      }
+    }
+    return { x: round2(x), y: round2(y), shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey };
+  }
+
+  function pointer(el, n, e) {
+    return Object.assign(local(el, n, e), { id: e.pointerId ?? 1, kind: e.pointerType || "mouse", buttons: e.buttons ?? 0 });
+  }
+
+  // A move, hover or wheel, sent once a frame at most: the newest for each handler and
+  // pointer, a wheel's turns added up.
+  function soon(state, handler, value, id, add) {
+    const key = handler + " " + ((value && value.id) ?? 1);
+    const had = state.queued.get(key);
+    if (add && had && had.value && value) value = Object.assign({}, value, { dx: round2(had.value.dx + value.dx), dy: round2(had.value.dy + value.dy) });
+    state.queued.set(key, { handler, value, id });
+    if (state.flushing) return;
+    state.flushing = true;
+    const go = () => {
+      const wait = FRAME_MS - (performance.now() - state.flushed);
+      if (wait > 0) return setTimeout(go, wait);
+      state.flushing = false;
+      flush(state);
+    };
+    requestAnimationFrame(go);
+  }
+
+  function flush(state) {
+    if (!state.queued.size) return;
+    state.flushed = performance.now();
+    const all = [...state.queued];
+    state.queued.clear();
+    for (const [, q] of all) emit(state.cx, { handler: q.handler }, q.value, q.id);
+  }
+
+  // What's sent at once (a press, a let-go, a key) goes after the moves before it.
+  function now(state, handler, value, id) {
+    flush(state);
+    emit(state.cx, { handler }, value, id);
+  }
+
+  // The node drawn now with id `id`, and its element, after the view drew again.
+  function drawnNow(state, id) {
+    const el = state.root && state.root.querySelector(`[data-weft="${cssId(id)}"]`);
+    const n = state.pointed[id];
+    return el && n ? { el, n } : null;
+  }
+
+  function pointable(el, n, cx) {
+    const ptr = n.ptr;
+    const state = cx.state;
+    state.pointed[n.id] = n;
+    if (typeof ptr.move === "string") el.style.touchAction = "none";
+    if (typeof ptr.down === "string" || typeof ptr.move === "string" || typeof ptr.up === "string") {
+      el.addEventListener("pointerdown", (e) => {
+        // A drag keeps its pointer: its moves come here until it lets go, wherever it is,
+        // and the page under it neither scrolls nor selects.
+        e.stopPropagation();
+        if (typeof ptr.move === "string" || e.pointerType !== "mouse") e.preventDefault();
+        state.drags.set(e.pointerId, n.id);
+        follow(state);
+        if (typeof ptr.down === "string") now(state, ptr.down, pointer(el, n, e), n.id);
+      });
+    }
+    if (typeof ptr.hover === "string") {
+      el.addEventListener("pointermove", (e) => {
+        if (state.drags.size || e.buttons) return;
+        soon(state, ptr.hover, pointer(el, n, e), n.id, false);
+      });
+      el.addEventListener("pointerleave", () => {
+        if (state.drags.size) return;
+        // Its leaving comes after the last place it was.
+        for (const k of [...state.queued.keys()]) if (state.queued.get(k).handler === ptr.hover) state.queued.delete(k);
+        now(state, ptr.hover, null, n.id);
+      });
+    }
+    if (typeof ptr.wheel === "string") {
+      el.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+          soon(state, ptr.wheel, Object.assign(local(el, n, e), { dx: round2(e.deltaX * k), dy: round2(e.deltaY * k) }), n.id, true);
+        },
+        { passive: false },
+      );
+    }
+  }
+
+  // While a pointer is held, the window's moves and let-gos go to the node it pressed.
+  function follow(state) {
+    if (state.following) return;
+    const move = (e) => {
+      const id = state.drags.get(e.pointerId);
+      if (id === undefined) return;
+      const p = drawnNow(state, id);
+      if (!p || typeof p.n.ptr.move !== "string") return;
+      e.preventDefault();
+      soon(state, p.n.ptr.move, pointer(p.el, p.n, e), id, false);
+    };
+    const up = (e) => {
+      const id = state.drags.get(e.pointerId);
+      if (id === undefined) return;
+      state.drags.delete(e.pointerId);
+      const p = drawnNow(state, id);
+      if (p && typeof p.n.ptr.up === "string") now(state, p.n.ptr.up, pointer(p.el, p.n, e), id);
+      else flush(state);
+      if (!state.drags.size) {
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", up, true);
+        state.following = false;
+      }
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    state.following = true;
+  }
+
+  // Keys go to the view once the person has pressed inside it, until they press
+  // elsewhere or press Escape: to the node pressed last with a key handler, or its
+  // nearest one above. The page keeps its own shortcuts, and typing in a field.
+  function keyable(container, state) {
+    container.addEventListener(
+      "pointerdown",
+      (e) => {
+        const at = e.target.closest && e.target.closest("[data-weft-keys]");
+        state.keyTo = at && container.contains(at) ? at.getAttribute("data-weft") : null;
+        if (state.keyTo !== null && !(e.target.closest && e.target.closest("input, textarea, select"))) {
+          // Its element takes the keys, as a field would, without the page scrolling to it.
+          requestAnimationFrame(() => container.focus({ preventScroll: true }));
+        }
+      },
+      true,
+    );
+    const key = (down) => (e) => {
+      if (state.keyTo === null || e.ctrlKey || e.metaKey) return;
+      if (e.target.closest && e.target.closest("input, textarea, select")) return;
+      if (down && e.key === "Escape") {
+        state.keyTo = null;
+        container.blur();
+        return;
+      }
+      const keys = state.keyed[state.keyTo];
+      const h = keys && keys[down ? "down" : "up"];
+      if (typeof h !== "string") return;
+      e.preventDefault();
+      now(state, h, { key: e.key, code: e.code, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, repeat: !!e.repeat }, state.keyTo);
+    };
+    container.addEventListener("keydown", key(true));
+    container.addEventListener("keyup", key(false));
+    container.addEventListener("focusout", (e) => {
+      if (!container.contains(e.relatedTarget)) state.keyTo = null;
+    });
+  }
+
+  // ---- Particles (docs/weft-ir.md, "Particles"): moved here, at the display's rate.
+
+  // The same numbers for the same seed, so a picture of a view is the same each time.
+  function seeded(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function hashOf(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+
+  const still = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  function span(v, or) {
+    if (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && isFinite(x))) return v;
+    if (typeof v === "number" && isFinite(v)) return [v, v];
+    return or;
+  }
+
+  // What an `emit` says, with what it leaves out as the instance starts it.
+  function emitOf(e) {
+    e = e && typeof e === "object" ? e : {};
+    const list = (v, or) => (Array.isArray(v) && v.length ? v : or);
+    return {
+      count: Math.max(0, Math.min(PARTICLES_MOST, Number(e.count ?? 80) || 0)),
+      rate: Math.max(0, Math.min(PARTICLES_MOST, Number(e.rate ?? 0) || 0)),
+      x: span(e.x, [0.5, 0.5]), y: span(e.y, [0.5, 0.5]), angle: span(e.angle, [0, 360]), speed: span(e.speed, [100, 300]),
+      gravity: span(e.gravity, [0, 0]), wind: span(e.wind, [0, 0]), drag: span(e.drag, [0, 0]), wobble: span(e.wobble, [0, 0]),
+      spin: span(e.spin, [0, 0]), life: span(e.life, [1, 2]), size: span(e.size, [4, 8]), fade: span(e.fade, [0.3, 0.3]),
+      shape: list(e.shape, ["circle"]), colors: list(e.colors, ["@accent"]), shrink: e.shrink === true,
+    };
+  }
+
+  // A particles node's system, kept by its id as the view draws again: what's alive,
+  // where it last burst, and its canvas.
+  function systemOf(state, n) {
+    let s = state.fx[n.id];
+    if (!s) {
+      s = state.fx[n.id] = { id: n.id, parts: [], rand: seeded(hashOf(String(n.id))), carry: 0, seen: false, last: undefined, at: 0, canvas: null, box: null, emit: null, inks: [], raf: 0, shown: true, warm: false };
+    }
+    s.emit = emitOf(n.emit);
+    s.spill = Math.max(0, Math.min(SPILL_MOST, Number(n.spill) || 0));
+    s.name = n.name;
+    // A burst comes when `burst` changes, not when the view first shows it.
+    const b = n.burst === undefined ? undefined : JSON.stringify(n.burst);
+    if (s.seen && b !== s.last) s.burstDue = true;
+    s.seen = true;
+    s.last = b;
+    return s;
+  }
+
+  function alive(state) {
+    let n = 0;
+    for (const k in state.fx) n += state.fx[k].parts.length;
+    return n;
+  }
+
+  // One particle, from where its emitter says, in its box's pixels.
+  function spawn(s, w, h) {
+    const e = s.emit, r = s.rand;
+    const pick = (v) => v[0] + (v[1] - v[0]) * r();
+    const a = (pick(e.angle) * Math.PI) / 180, v = pick(e.speed);
+    return {
+      x: pick(e.x) * w, y: pick(e.y) * h, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      g: pick(e.gravity), wind: pick(e.wind), drag: Math.min(1, Math.max(0, pick(e.drag))), wob: pick(e.wobble), sway: 0.6 + 0.8 * r(), phase: r() * Math.PI * 2,
+      rot: r() * 360, spin: pick(e.spin), age: 0, life: Math.max(0.05, pick(e.life)), size: pick(e.size), fade: Math.min(1, Math.max(0, pick(e.fade))),
+      shape: e.shape[Math.floor(r() * e.shape.length)], ink: Math.floor(r() * e.colors.length),
+    };
+  }
+
+  function step(s, dt, w, h) {
+    const out = [];
+    for (const p of s.parts) {
+      p.vx += p.wind * dt;
+      p.vy += p.g * dt;
+      const k = Math.pow(1 - p.drag, dt);
+      p.vx *= k;
+      p.vy *= k;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.spin * dt;
+      p.age += dt;
+      const m = s.spill + p.size + p.wob;
+      const gone = p.age >= p.life || (p.y > h + m && p.vy >= 0) || (p.x < -m && p.vx <= 0) || (p.x > w + m && p.vx >= 0);
+      if (!gone) out.push(p);
+    }
+    s.parts = out;
+  }
+
+  function burst(state, id) {
+    const s = state.fx[id];
+    if (!s || still() || !s.box) return;
+    const w = s.box.clientWidth, h = s.box.clientHeight;
+    const room = Math.max(0, PARTICLES_MOST - alive(state));
+    for (let i = 0; i < Math.min(s.emit.count, room); i++) s.parts.push(spawn(s, w, h));
+    run(state, s);
+  }
+
+  // A stream's particles as they'd be had it been throwing them all along, so snow is
+  // already falling when it shows.
+  function warm(state, s, w, h) {
+    if (s.warm || s.emit.rate <= 0) return;
+    s.warm = true;
+    const most = s.emit.life[1];
+    for (let t = 0; t < most; t += 1 / 30) {
+      s.carry += s.emit.rate / 30;
+      while (s.carry >= 1 && alive(state) < PARTICLES_MOST) {
+        s.carry -= 1;
+        s.parts.push(spawn(s, w, h));
+      }
+      step(s, 1 / 30, w, h);
+    }
+  }
+
+  function paintParticles(s) {
+    const c = s.canvas, box = s.box;
+    if (!c || !box) return;
+    const w = box.clientWidth, h = box.clientHeight, ratio = window.devicePixelRatio || 1;
+    const cw = Math.round((w + 2 * s.spill) * ratio), ch = Math.round((h + 2 * s.spill) * ratio);
+    if (c.width !== cw || c.height !== ch) {
+      c.width = cw;
+      c.height = ch;
+    }
+    const g = c.getContext("2d");
+    if (!g) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cw, ch);
+    g.setTransform(ratio, 0, 0, ratio, s.spill * ratio, s.spill * ratio);
+    for (const p of s.parts) {
+      const left = p.life - p.age, fading = p.life * p.fade;
+      const a = fading > 0 && left < fading ? Math.max(0, left / fading) : 1;
+      const size = p.size * (s.emit.shrink ? a : 1);
+      if (size <= 0 || a <= 0) continue;
+      g.globalAlpha = a;
+      g.fillStyle = g.strokeStyle = s.inks[p.ink] || "#888";
+      g.save();
+      g.translate(p.x + (p.wob ? Math.sin(p.age * p.sway * Math.PI * 2 + p.phase) * p.wob : 0), p.y);
+      g.rotate((p.rot * Math.PI) / 180);
+      shapeOf(g, p.shape, size);
+      g.restore();
+    }
+    g.globalAlpha = 1;
+  }
+
+  function shapeOf(g, shape, size) {
+    const r = size / 2;
+    g.beginPath();
+    if (shape === "rect") g.rect(-r, -r * 0.6, size, size * 0.6);
+    else if (shape === "triangle") {
+      g.moveTo(0, -r);
+      g.lineTo(r * 0.866, r * 0.5);
+      g.lineTo(-r * 0.866, r * 0.5);
+      g.closePath();
+    } else if (shape === "star") {
+      for (let i = 0; i < 10; i++) {
+        const k = i % 2 ? r * 0.45 : r, a = (i * Math.PI) / 5 - Math.PI / 2;
+        g.lineTo(Math.cos(a) * k, Math.sin(a) * k);
+      }
+      g.closePath();
+    } else if (shape === "line") {
+      g.lineWidth = Math.max(1, size / 6);
+      g.lineCap = "round";
+      g.moveTo(-r, 0);
+      g.lineTo(r, 0);
+      g.stroke();
+      return;
+    } else g.arc(0, 0, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Its frames, while it's on screen and has something to move.
+  function run(state, s) {
+    if (s.raf || still()) return;
+    s.at = performance.now();
+    const frame = (t) => {
+      s.raf = 0;
+      if (!s.canvas || !s.canvas.isConnected) return;
+      const dt = Math.min(0.05, Math.max(0, (t - s.at) / 1000));
+      s.at = t;
+      const w = s.box.clientWidth, h = s.box.clientHeight;
+      if (s.emit.rate > 0 && s.shown) {
+        s.carry += s.emit.rate * dt;
+        while (s.carry >= 1) {
+          s.carry -= 1;
+          if (alive(state) < PARTICLES_MOST) s.parts.push(spawn(s, w, h));
+        }
+      }
+      step(s, dt, w, h);
+      paintParticles(s);
+      if (s.shown && (s.parts.length || s.emit.rate > 0)) s.raf = requestAnimationFrame(frame);
+    };
+    s.raf = requestAnimationFrame(frame);
+  }
+
+  function particles(n, s, cx) {
+    const el = div();
+    el.style.display = "block";
+    el.style.pointerEvents = "none";
+    if (s.pos !== "abs") el.style.position = "relative";
+    apply(el, decls(s, cx));
+    const sys = systemOf(cx.state, n);
+    const c = document.createElement("canvas");
+    c.setAttribute("aria-hidden", "true");
+    c.style.cssText = `position:absolute;left:${-sys.spill}px;top:${-sys.spill}px;width:calc(100% + ${2 * sys.spill}px);height:calc(100% + ${2 * sys.spill}px);pointer-events:none`;
+    el.appendChild(c);
+    cx.after.push(() => {
+      sys.canvas = c;
+      sys.box = el;
+      // Its colours as the theme it's in has them, which a canvas can't look up.
+      const probe = document.createElement("span");
+      el.appendChild(probe);
+      sys.inks = sys.emit.colors.map((k) => {
+        probe.style.color = color(k) || "";
+        return getComputedStyle(probe).color;
+      });
+      probe.remove();
+      const w = el.clientWidth, h = el.clientHeight;
+      warm(cx.state, sys, w, h);
+      if (sys.burstDue) {
+        sys.burstDue = false;
+        burst(cx.state, sys.id);
+      }
+      paintParticles(sys);
+      if (typeof IntersectionObserver === "function") {
+        if (sys.watch) sys.watch.disconnect();
+        sys.watch = new IntersectionObserver((seen) => {
+          sys.shown = seen.some((x) => x.isIntersecting);
+          if (sys.shown) run(cx.state, sys);
+        });
+        sys.watch.observe(el);
+      }
+      run(cx.state, sys);
+    });
+    return el;
   }
 
   // ---- Drawing a view.
@@ -1797,11 +2243,22 @@
     opts = opts || {};
     const prev = root.__weft;
     if (prev && prev.watch) prev.watch.disconnect();
-    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set() };
+    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null };
+    // What the tree drawn now has: the nodes that hear pointers and keys, by id.
+    state.pointed = {};
+    state.keyed = {};
+    state.root = root;
     const uid = (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
     const container = div("weft-view");
     container.setAttribute("data-weft-view", uid);
     if (typeof view.id === "string") container.setAttribute("data-weft-id", view.id);
+    // A view in a theme of its own takes that theme's tokens, whatever the page's.
+    if (view.scheme === "light" || view.scheme === "dark") {
+      for (const [k, v] of Object.entries(TOKENS[view.scheme])) container.style.setProperty(`--${k}`, v);
+      for (const [k, v] of Object.entries(THREAD[view.scheme])) container.style.setProperty(`--weft-${k}`, v);
+      container.style.colorScheme = view.scheme;
+      container.setAttribute("data-weft-scheme", view.scheme);
+    }
     const room = contentWidth(root);
     if (view.width === "fit") {
       container.style.width = "fit-content";
@@ -1814,9 +2271,12 @@
       const a = opts.accent[0] === "@" || opts.accent[0] === "#" ? color(opts.accent) : color("@" + opts.accent);
       if (a) container.style.setProperty("--weft-accent", a);
     }
+    // The keys stay with a view drawn again while they come to it.
+    const keyed = state.keyTo !== null && document.activeElement && root.contains(document.activeElement) && document.activeElement.hasAttribute("data-weft-view");
     root.replaceChildren(container);
     const width = typeof view.width === "number" ? Math.min(view.width, room) : room;
-    const cx = { uid, ids: 0, state, dark: isDark(container), width, opts, rules: [], after: [], view, container, root, form: null };
+    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null };
+    state.cx = cx;
     if (view.keyframes && typeof view.keyframes === "object") {
       for (const [name, frames] of Object.entries(view.keyframes)) {
         if (!Array.isArray(frames)) continue;
@@ -1850,6 +2310,12 @@
       container.appendChild(style);
     }
     container.appendChild(tree);
+    if (Object.keys(state.keyed).length) {
+      container.tabIndex = -1;
+      container.style.outline = "none";
+      keyable(container, state);
+      if (keyed) container.focus({ preventScroll: true });
+    } else state.keyTo = null;
     for (const f of cx.after) f();
     const kept = { id: view.id, state, watch: null };
     root.__weft = kept;

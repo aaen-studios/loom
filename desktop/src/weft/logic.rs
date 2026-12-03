@@ -65,6 +65,11 @@ impl Throttle {
         Push::Wait(self.every - since.unwrap_or_default().min(self.every))
     }
 
+    /// The value waiting, while one is.
+    pub fn held(&self) -> Option<&Value> {
+        self.waiting.as_ref()
+    }
+
     /// The value that waited, once its time came.
     pub fn due(&mut self, now: Instant) -> Option<Value> {
         self.armed = false;

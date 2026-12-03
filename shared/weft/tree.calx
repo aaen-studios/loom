@@ -14,7 +14,7 @@ import shared.files.{is_sha}
 import shared.weft.parse.{parse}
 import shared.weft.classes.{Styles, Flat, apply, finish, num}
 import shared.weft.css
-import shared.weft.colors.{class_color}
+import shared.weft.colors.{class_color, css_color}
 import shared.weft.draw
 import shared.weft.chart
 import shared.weft.templates
@@ -47,7 +47,7 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart data component slot script web "
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web "
 const REFUSED: str = "iframe video audio object embed style link meta template dialog frame frameset noscript"
 
 struct B {
@@ -74,10 +74,13 @@ struct B {
     owners: LinkedMap<String, String>
     // What each of those packages can do: {actions, data}, as its weft.toml says.
     packages: LinkedMap<String, Json>
+    // How many <particles> it has, and how many presses burst one (`burst="…"`).
+    particles: i64
+    bursts: i64
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>() }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0 }
 }
 
 impl B {
@@ -501,7 +504,10 @@ fn boxy(el: Json) -> bool {
             if u.starts_with(p) { return true }
         }
     }
-    if has(el.copy(), "action") or has(el.copy(), "onClick") { return true }
+    if has(el.copy(), "action") or has(el.copy(), "onClick") or has(el.copy(), "burst") { return true }
+    for h in ["onPointerDown", "onPointerMove", "onPointerUp", "onHover", "onWheel", "onKeyDown", "onKeyUp"] {
+        if has(el.copy(), h) { return true }
+    }
     for k in kids_of(el) {
         if k.get(String("el")) != none {
             let n = name_of(k.copy())
@@ -1419,6 +1425,8 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     } else if name == "chart" {
         built = chart_node(mut b, el.copy(), sty)
         if built == Json.Null { return List<Json>() }
+    } else if name == "particles" {
+        built = particles_node(mut b, el.copy(), sty)
     } else if name == "li" {
         b.problem(el, String("<li> goes in a <ul> or an <ol>"))
         return List<Json>()
@@ -1438,6 +1446,23 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         let href = a_str(el.copy(), "href") ?? String()
         b.uses(el.copy(), String("open"))
         built = set_field(built, "press", Obj.new().s("action", String("open")).s("value", href).done())
+    }
+    // Pointers, wheels and keys its logic hears (docs/weft-spec.md, "Input").
+    let (ptr, keys) = input_of(mut b, el.copy())
+    if ptr != Json.Null { built = set_field(built, "ptr", ptr) }
+    if keys != Json.Null { built = set_field(built, "keys", keys) }
+    // A press that bursts <particles> at once, in the app: the particles' id is
+    // put in once every node has one (with_fx).
+    if name != "particles" {
+        if let burst = a_str(el.copy(), "burst") {
+            let named = burst.trim().copy()
+            if named.len() == 0 {
+                b.problem(el.copy(), String("burst names the <particles> a press bursts: burst=\"pop\""))
+            } else {
+                built = set_field(built, "_burst", Json.Str(named))
+                b.bursts += 1
+            }
+        }
     }
     if let tip = a_str(el.copy(), "title") {
         if name != "view" and name != "tab" { built = set_field(built, "tip", Json.Str(tip)) }
@@ -1581,6 +1606,233 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
     n = set_field(n, "s", s)
     if sty.v != Json.Null { n = set_field(n, "v", sty.v.copy()) }
     return n
+}
+
+// --- Input (docs/weft-spec.md, "Input") ---
+
+// An element's pointer handlers (`ptr`: down, move, up, hover, wheel) and key
+// handlers (`keys`: down, up), each the handler its logic gave, or null for none.
+fn input_of(b: mut B, el: Json) -> (Json, Json) {
+    var ptr = Obj.new()
+    var keys = Obj.new()
+    var pointers = 0
+    var keyed = 0
+    for (attr, key, is_key) in [("onPointerDown", "down", false), ("onPointerMove", "move", false), ("onPointerUp", "up", false), ("onHover", "hover", false), ("onWheel", "wheel", false), ("onKeyDown", "down", true), ("onKeyUp", "up", true)] {
+        if not has(el.copy(), attr) { continue }
+        if not b.logic {
+            b.problem(el.copy(), "{attr} needs logic: put the view in a <script>, whose View() draws it")
+            continue
+        }
+        let h = handler_of(el.copy(), [attr]) else {
+            b.problem(el.copy(), "{attr} takes a function, as {attr}=\{(p) => paint(p.x, p.y)\}")
+            continue
+        }
+        if is_key {
+            keys = keys.s(key, h)
+            keyed += 1
+        } else {
+            ptr = ptr.s(key, h)
+            pointers += 1
+        }
+    }
+    return (if pointers > 0 { ptr.done() } else { Json.Null }, if keyed > 0 { keys.done() } else { Json.Null })
+}
+
+// --- Particles (docs/weft-spec.md, "Particles") ---
+
+// The most particles a burst throws, or a second of a stream, and alive in a
+// view; how far past its box they may fly.
+pub const PARTICLES_MOST: i64 = 2000
+pub const SPILL_MOST: f64 = 240.0
+const SHAPES: str = " rect circle triangle line star "
+const EMIT_KEYS: str = "count, rate, x, y, angle, speed, gravity, wind, drag, wobble, spin, life, size, shape, colors, fade, shrink"
+
+// A <particles>: a box that throws particles the app moves itself.
+fn particles_node(b: mut B, el: Json, sty: Sty) -> Json {
+    b.particles += 1
+    for k in kids_of(el.copy()) {
+        let words = (k.get(String("text")) ?? Json.Null).as_str() ?? String()
+        if k.get(String("el")) != none or words.trim().len() > 0 {
+            b.problem(el.copy(), String("<particles> holds nothing: put what it flies over beside it, in a relative box"))
+            break
+        }
+    }
+    var n = node("particles", sty).j("emit", emit_of(mut b, el.copy()))
+    if let name = a_str(el.copy(), "name") { n = n.s("name", name.trim().copy()) }
+    if let burst = a_json(el.copy(), "burst") {
+        if burst != Json.Null { n = n.j("burst", burst) }
+    }
+    if has(el.copy(), "spill") {
+        let spill = a_num(el.copy(), "spill") ?? -1.0
+        if spill < 0.0 or spill > SPILL_MOST {
+            b.problem(el.copy(), "spill is the pixels its particles may fly past its box: 0 to {SPILL_MOST}")
+        } else {
+            n = n.j("spill", num(spill))
+        }
+    }
+    return n.done()
+}
+
+// A number, or [from, to], as [from, to]; none when it's neither.
+fn span_of(v: Json) -> Json? {
+    if let x = v.as_f64() { return some(Json.Array([num(x), num(x)])) }
+    if let Json.Array(xs) = v {
+        if xs.len() == 2 {
+            let a = xs[0].as_f64() else return none
+            let z = xs[1].as_f64() else return none
+            return some(Json.Array([num(a), num(z)]))
+        }
+    }
+    return none
+}
+
+// What a particles' `emit` says, checked, with what it leaves out as loom
+// starts it, each range as [from, to] and each colour as the tree's.
+fn emit_of(b: mut B, el: Json) -> Json {
+    let given = a_json(el.copy(), "emit") ?? Json.Object(LinkedMap<String, Json>())
+    let Json.Object(m) = given.copy() else {
+        b.problem(el, String("emit says how it throws them: emit=\{\{\"count\": 80, \"speed\": [200, 400], \"colors\": [\"pink\", \"gold\"]\}\}"))
+        return Json.Null
+    }
+    // Each range, and the least and most it may be.
+    let ranges = [("x", 0.5, 0.5, -10.0, 10.0), ("y", 0.5, 0.5, -10.0, 10.0), ("angle", 0.0, 360.0, -3600.0, 3600.0), ("speed", 100.0, 300.0, 0.0, 10000.0), ("gravity", 0.0, 0.0, -10000.0, 10000.0), ("wind", 0.0, 0.0, -10000.0, 10000.0), ("drag", 0.0, 0.0, 0.0, 1.0), ("wobble", 0.0, 0.0, 0.0, 400.0), ("spin", 0.0, 0.0, -7200.0, 7200.0), ("life", 1.0, 2.0, 0.05, 30.0), ("size", 4.0, 8.0, 0.5, 200.0), ("fade", 0.3, 0.3, 0.0, 1.0)]
+    var out = Obj.new()
+    for (k, _) in m {
+        var known = k == "count" or k == "rate" or k == "shape" or k == "colors" or k == "shrink"
+        for (name, _, _, _, _) in ranges {
+            if k == name { known = true }
+        }
+        if not known { b.problem(el.copy(), "emit has \"{k}\", which particles don't take. They take {EMIT_KEYS}") }
+    }
+    for (key, what) in [("count", "how many a burst throws"), ("rate", "how many it throws a second")] {
+        var n = if key == "count" { 80.0 } else { 0.0 }
+        if let v = given.get(String(key)) {
+            n = v.as_f64() ?? -1.0
+            if n < 0.0 or n > f64.nearest(PARTICLES_MOST) {
+                b.problem(el.copy(), "emit's {key} is {what}: 0 to {PARTICLES_MOST}")
+                n = 0.0
+            }
+        }
+        out = out.j(key, num(n))
+    }
+    for (key, from, to, least, most) in ranges {
+        var span = Json.Array([num(from), num(to)])
+        if let v = given.get(String(key)) {
+            if let s = span_of(v) {
+                let a = (s.at(0) ?? Json.Null).as_f64() ?? 0.0
+                let z = (s.at(1) ?? Json.Null).as_f64() ?? 0.0
+                if a < least or a > most or z < least or z > most {
+                    b.problem(el.copy(), "emit's {key} is {least} to {most}")
+                } else {
+                    span = s
+                }
+            } else {
+                b.problem(el.copy(), "emit's {key} is a number, or [from, to] for each particle to pick from: \"{key}\": [{from}, {to}]")
+            }
+        }
+        out = out.j(key, span)
+    }
+    var shapes = List<Json>()
+    for s in listed_of(given.get(String("shape")) ?? Json.Str(String("circle"))) {
+        let w = s.as_str() ?? "{s}"
+        if w.len() > 0 and SHAPES.contains(" {w} ") {
+            shapes.push(Json.Str(w))
+        } else {
+            b.problem(el.copy(), "emit's shape has \"{w}\": the shapes are rect, circle, triangle, line and star")
+        }
+    }
+    if shapes.len() == 0 { shapes.push(Json.Str(String("circle"))) }
+    out = out.j("shape", Json.Array(shapes))
+    var colors = List<Json>()
+    for c in listed_of(given.get(String("colors")) ?? Json.Str(String("accent"))) {
+        let w = c.as_str() ?? "{c}"
+        if let resolved = css_color(w.copy()) ?? class_color(w.copy()) {
+            colors.push(Json.Str(resolved))
+        } else {
+            b.problem(el.copy(), "emit's colors has \"{w}\", which isn't a colour: give loom's (pink, accent, ink-3), Tailwind's (sky-400) or #rrggbb")
+        }
+    }
+    if colors.len() == 0 { colors.push(Json.Str(String("@accent"))) }
+    out = out.j("colors", Json.Array(colors))
+    let shrink = given.get(String("shrink")) ?? Json.Bool(false)
+    if shrink != Json.Bool(true) and shrink != Json.Bool(false) { b.problem(el.copy(), String("emit's shrink is true or false")) }
+    out = out.b("shrink", shrink == Json.Bool(true))
+    return out.done()
+}
+
+// One value or a list of them, as a list.
+fn listed_of(v: own Json) -> List<Json> {
+    if let Json.Array(xs) = v { return xs }
+    return [v]
+}
+
+// Each <particles> in a built tree by its name, its id; how many there are.
+fn particles_named(n: Json, out: mut LinkedMap<String, Json>) -> i64 {
+    var count = 0i64
+    match n {
+        Json.Object(m) => {
+            if (n.get(String("t")) ?? Json.Null).as_str() == some(String("particles")) {
+                count += 1
+                if let name = (n.get(String("name")) ?? Json.Null).as_str() {
+                    if not out.contains(name.copy()) { out.insert(name, n.get(String("id")) ?? Json.Null) }
+                }
+            }
+            for (k, v) in m {
+                if k == "c" or k == "rows" or k == "cells" { count += particles_named(v.copy(), mut out) }
+            }
+        },
+        Json.Array(xs) => {
+            for x in xs {
+                count += particles_named(x.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
+    return count
+}
+
+// A built tree with each press's `burst` the id of the <particles> it names,
+// as `fx: {"burst": id}`.
+fn with_fx(n: Json, named: LinkedMap<String, Json>, b: mut B) -> Json {
+    match n {
+        Json.Object(m) => {
+            var out = LinkedMap<String, Json>()
+            for (k, v) in m {
+                if k == "_burst" {
+                    let name = v.as_str() ?? String()
+                    if let id = named.find(name.copy()) {
+                        out.insert(String("fx"), Obj.new().j("burst", id.copy()).done())
+                    } else if b.problems.len() < 30 {
+                        b.problems.push("burst=\"{name}\" names no <particles name=\"{name}\"> in this view")
+                    }
+                } else if k == "c" or k == "rows" or k == "cells" {
+                    out.insert(k.copy(), with_fx(v.copy(), named.copy(), mut b))
+                } else {
+                    out.insert(k.copy(), v.copy())
+                }
+            }
+            return Json.Object(out)
+        },
+        Json.Array(xs) => {
+            var out = List<Json>()
+            for x in xs {
+                out.push(with_fx(x.copy(), named.copy(), mut b))
+            }
+            return Json.Array(out)
+        },
+        _ => return n.copy(),
+    }
+}
+
+// --- A view's theme (docs/weft-spec.md, "Syntax") ---
+
+// What `<view theme="…">` says: light or dark, or none to follow the app.
+fn theme_of(b: mut B, root: Json) -> String? {
+    let t = a_str(root.copy(), "theme") else return none
+    let low = t.trim().to_lower_root().copy()
+    if low == "light" or low == "dark" { return some(low) }
+    if low != "auto" { b.problem(root, "theme=\"{t}\" is light, dark or auto (the app's)") }
+    return none
 }
 
 fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
@@ -2629,6 +2881,7 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
     }
     var view = Obj.new().i("v", VERSION).s("title", a_str(root.copy(), "title") ?? String("View")).j("width", Json.Str(a_str(root.copy(), "width") ?? String("fill"))).j("actions", Json.Array(actions)).b("logic", true)
     if let id = a_str(root.copy(), "id") { view = view.s("id", id) }
+    if let scheme = theme_of(mut b, root.copy()) { view = view.s("scheme", scheme) }
     if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
     view = view.s("script", code).i("script_line", line(script))
     return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: List<String>() }
@@ -2674,12 +2927,18 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     // The root sets what the text in it starts as.
     root = with_style(root, Obj.new().i("size", 14).j("lh", Json.Float(1.55)).s("fg", String("@ink")).done())
     var next = 0i64
-    let tree = finish_tree(root, mut next, 0, mut b)
+    var tree = finish_tree(root, mut next, 0, mut b)
     if next > i64.saturate(f64.nearest(MOST_NODES)) { b.problems.push("the view has {next} nodes: {MOST_NODES} at most") }
     var weight = Weight { v2: false, shapes: 0, cells: 0 }
     weigh(tree.copy(), mut weight)
     if weight.shapes > MOST_SHAPES { b.problems.push("the view's drawings have {weight.shapes} shapes in dots and rects: {MOST_SHAPES} at most") }
     if weight.cells > MOST_CELLS { b.problems.push("the view's drawings have {weight.cells} pixel cells: {MOST_CELLS} at most") }
+    // Each press that bursts particles names them by their id, now each has one.
+    if b.bursts > 0 {
+        var named = LinkedMap<String, Json>()
+        _ = particles_named(tree.copy(), mut named)
+        tree = with_fx(tree, named, mut b)
+    }
     // What it says of itself.
     var actions = b.actions.copy()
     if let declared = a_str(root_el.copy(), "actions") {
@@ -2709,8 +2968,11 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     for x in actions {
         acts.push(Json.Str(x.copy()))
     }
-    var view = Obj.new().i("v", if weight.v2 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    // A view with what an older app can't draw (Weft 2's drawings, or
+    // particles) is Weft 2's, which such an app shows as its picture.
+    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
+    if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
     if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k)) }
     if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
     view = view.j("tree", tree)
@@ -3028,6 +3290,72 @@ fn a_label_with_something_after_its_field_is_a_row() {
 
 fn at_path(tree: Json, p: str) -> Json {
     return tree.pointer(String(p)) ?? Json.Null
+}
+
+fn handler(id: str) -> Json {
+    return Obj.new().s("$h", String(id)).done()
+}
+
+@test
+fn pointers_wheels_and_keys_go_to_logic() {
+    let source = String("<view title=\"Paint\"><script>export default function View() \{\}</script></view>")
+    let a = Obj.new().s("viewBox", String("0 0 16 16")).j("onPointerDown", handler("h0")).j("onPointerMove", handler("h1")).j("onWheel", handler("h2")).j("onKeyDown", handler("h3")).j("onHover", handler("h4")).done()
+    let canvas = Obj.new().s("el", String("canvas")).j("a", a).j("k", Json.Array(List<Json>())).done()
+    let b = build_drawn(source, canvas, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    assert(at_path(tree.copy(), "/c/0/ptr/down") == Json.Str(String("h0")) and at_path(tree.copy(), "/c/0/ptr/move") == Json.Str(String("h1")), "{tree}")
+    assert(at_path(tree.copy(), "/c/0/ptr/wheel") == Json.Str(String("h2")) and at_path(tree.copy(), "/c/0/ptr/hover") == Json.Str(String("h4")), "{tree}")
+    assert(at_path(tree.copy(), "/c/0/keys/down") == Json.Str(String("h3")) and at_path(tree, "/c/0/keys/up") == Json.Null)
+    // An inline element with one is a box of its own, not words in a paragraph.
+    let span = Obj.new().s("el", String("span")).j("a", Obj.new().j("onHover", handler("h0")).done()).j("k", Json.Array([Obj.new().s("text", String("Hover me")).done()])).done()
+    let para = Obj.new().s("el", String("p")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("Say ")).done(), span])).done()
+    let inline = build_drawn(String("<view><script>export default function View() \{\}</script></view>"), para, Json.Null, Json.Null)
+    assert("{inline.view}".contains("\"ptr\":\{\"hover\":\"h0\"\}"), "{inline.view}")
+    // Without logic, or without a function, they're mistakes.
+    let plain = build(String("<view><box onPointerDown=\"go()\">x</box></view>"), Json.Null, Json.Null)
+    assert(plain.problems.any(|p| p.contains("onPointerDown needs logic")), "{plain.problems}")
+    let words = Obj.new().s("el", String("box")).j("a", Obj.new().s("onKeyDown", String("go")).done()).j("k", Json.Array(List<Json>())).done()
+    let given = build_drawn(String("<view><script>export default function View() \{\}</script></view>"), words, Json.Null, Json.Null)
+    assert(given.problems.any(|p| p.contains("onKeyDown takes a function")), "{given.problems}")
+}
+
+@test
+fn particles_burst_from_a_press_and_make_it_weft_2() {
+    let src = String(##"<view><box class="relative"><particles class="absolute inset-0" name="pop" spill="200" emit={{"count": 140, "y": 0.6, "angle": [-160, -20], "speed": [380, 900], "colors": ["pink", "#7cc8f0", "sky-400"], "shape": ["rect", "circle"]}} /><button burst="pop">celebrate</button></box></view>"##)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    let p = at_path(tree.copy(), "/c/0/c/0")
+    assert(at_path(p.copy(), "/t") == Json.Str(String("particles")) and at_path(p.copy(), "/spill") == Json.Int(200) and at_path(p.copy(), "/name") == Json.Str(String("pop")), "{p}")
+    assert(at_path(p.copy(), "/emit/count") == Json.Int(140) and at_path(p.copy(), "/emit/rate") == Json.Int(0), "{p}")
+    // Each range is [from, to], what it leaves out as loom starts it.
+    assert(at_path(p.copy(), "/emit/y") == Json.Array([Json.Float(0.6), Json.Float(0.6)]) and at_path(p.copy(), "/emit/life") == Json.Array([Json.Int(1), Json.Int(2)]), "{p}")
+    assert(at_path(p.copy(), "/emit/colors") == Json.Array([Json.Str(String("@pink")), Json.Str(String("#7cc8f0")), Json.Str(String("#38bdf8"))]), "{p}")
+    assert(at_path(p.copy(), "/emit/shape/0") == Json.Str(String("rect")) and at_path(p.copy(), "/emit/shrink") == Json.Bool(false), "{p}")
+    // The button bursts them by their id.
+    assert(at_path(tree.copy(), "/c/0/c/1/fx/burst") == at_path(p, "/id"), "{tree}")
+    assert(not "{tree}".contains("_burst"))
+    // A view without them is Weft 1's still.
+    assert(build(String("<view><text>Hi</text></view>"), Json.Null, Json.Null).view.get(String("v")) == some(Json.Int(1)))
+    // A press naming none, a shape there isn't, too far a spill and a key it doesn't take are told.
+    let bad = build(String(#"<view><particles name="a" spill="400" emit={{"shape": "blob", "speed": "fast", "glitter": 2, "colors": ["nope"]}} /><button burst="b">Go</button></view>"#), Json.Null, Json.Null)
+    for want in ["burst=\"b\" names no", "spill is", "\"blob\"", "speed is a number", "\"glitter\"", "\"nope\""] {
+        assert(bad.problems.any(|x| x.contains(want)), "{want}: {bad.problems}")
+    }
+}
+
+@test
+fn a_view_has_its_own_theme() {
+    let light = build(String("<view theme=\"light\"><text>Hi</text></view>"), Json.Null, Json.Null)
+    assert(light.problems.len() == 0 and light.view.get(String("scheme")) == some(Json.Str(String("light"))), "{light.view}")
+    let auto = build(String("<view theme=\"auto\"><text>Hi</text></view>"), Json.Null, Json.Null)
+    assert(auto.problems.len() == 0 and auto.view.get(String("scheme")) == none)
+    let logic = build(String("<view theme=\"dark\"><script>export default function View() \{ return null \}</script></view>"), Json.Null, Json.Null)
+    assert(logic.view.get(String("scheme")) == some(Json.Str(String("dark"))), "{logic.view}")
+    let odd = build(String("<view theme=\"sepia\"><text>Hi</text></view>"), Json.Null, Json.Null)
+    assert(odd.problems.any(|p| p.contains("light, dark or auto")), "{odd.problems}")
 }
 
 @test

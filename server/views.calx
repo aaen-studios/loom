@@ -211,9 +211,9 @@ pub fn stopped(view: Json, why: String) -> Json {
     return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
 }
 
-// The view `had` with what `args` changes (update_view's `source`, `data`
-// and `state`), one rev on. Its data changes by name: what `data` names is
-// replaced, and the rest stays.
+// The view `had` with what `args` changes (update_view's `source`, `data`,
+// `state` and `theme`), one rev on. Its data changes by name: what `data`
+// names is replaced, and the rest stays.
 pub fn changed(had: Json, args: Json, saved: Json) -> Made {
     let id = str_at(had.copy(), "id") ?? String()
     var given = Obj.new()
@@ -221,8 +221,39 @@ pub fn changed(had: Json, args: Json, saved: Json) -> Made {
     let data = at(args.copy(), "data")
     given = given.j("data", if data != Json.Null { merge(at(had.copy(), "data"), data) } else { at(had.copy(), "data") })
     let state = at(args.copy(), "state")
-    given = given.j("state", if state != Json.Null { state } else { at(had.copy(), "state") })
-    return made(given.done(), id, (int_at(had, "rev") ?? 0) + 1, saved)
+    given = given.j("state", if state != Json.Null { state.copy() } else { at(had.copy(), "state") })
+    // A theme update_view gave holds until it gives another, or a new source
+    // that says its own (docs/weft-spec.md, "A view's theme").
+    var theme = str_at(args.copy(), "theme")
+    if theme == none and str_at(args.copy(), "source") == none { theme = str_at(had.copy(), "theme") }
+    if let t = theme {
+        if t != "light" and t != "dark" and t != "auto" { return Made { view: Json.Null, problems: ["theme is \"{t}\": it's light, dark or auto (the app's)."], warnings: List<String>() } }
+    }
+    // A theme alone changes nothing else: a view without logic keeps its
+    // answer, its tree and its pictures until new ones are taken, one rev on.
+    // One with logic is drawn again by its Worker, as any update_view of it is.
+    if str_at(args.copy(), "theme") != none and str_at(args.copy(), "source") == none and data == Json.Null and state == Json.Null and not is_logic(had.copy()) {
+        let next = merge(had.copy(), Obj.new().i("rev", (int_at(had.copy(), "rev") ?? 0) + 1).done())
+        return Made { view: in_theme(next, theme ?? String("auto")), problems: List<String>(), warnings: List<String>() }
+    }
+    var m = made(given.done(), id, (int_at(had, "rev") ?? 0) + 1, saved)
+    if m.problems.len() > 0 { return m }
+    if let t = theme { m.view = in_theme(m.view.copy(), t) }
+    return m
+}
+
+// `view` drawn in `theme` (light, dark, or auto for the app's), whatever its
+// source says, which it keeps as the theme update_view gave it.
+fn in_theme(view: Json, theme: String) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = view { o.m = m.copy() }
+    o = o.s("theme", theme.copy())
+    if theme == "auto" {
+        _ = o.m.remove(String("scheme"))
+    } else {
+        o = o.s("scheme", theme)
+    }
+    return o.done()
 }
 
 // --- Live data (docs/weft-spec.md, "Live data") ---
@@ -1128,6 +1159,24 @@ fn an_older_app_gets_a_views_picture() {
     assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"a","v":1}}"#), 1) != none)
     assert(for_app(String(#"{"t":"view","run":"r","view":{"id":"b","v":2}}"#), 1) == none)
     assert(for_app(String(both), 2) == some(String(both)))
+}
+
+@test
+fn update_view_gives_a_view_its_theme() {
+    let m = made(Obj.new().s("source", String("<view theme=\"dark\"><text>Hi</text></view>")).done(), String("v"), 0, Json.Null)
+    assert(str_at(m.view.copy(), "scheme") == some(String("dark")), "{m.view}")
+    // "Make it light": light, whatever its source says, and still after a change of its data.
+    let light = changed(m.view.copy(), Obj.new().s("theme", String("light")).done(), Json.Null)
+    assert(str_at(light.view.copy(), "scheme") == some(String("light")), "{light.view}")
+    let again = changed(light.view, Obj.new().j("state", Obj.new().i("n", 1).done()).done(), Json.Null)
+    assert(str_at(again.view.copy(), "scheme") == some(String("light")), "{again.view}")
+    // Auto follows the app; a new source says its own.
+    let auto = changed(again.view.copy(), Obj.new().s("theme", String("auto")).done(), Json.Null)
+    assert(str_at(auto.view, "scheme") == none)
+    let fresh = changed(again.view, Obj.new().s("source", String("<view><text>Hi</text></view>")).done(), Json.Null)
+    assert(str_at(fresh.view, "scheme") == none)
+    let odd = changed(m.view, Obj.new().s("theme", String("sepia")).done(), Json.Null)
+    assert(odd.problems.len() == 1 and odd.problems[0].contains("light, dark or auto"))
 }
 
 @test

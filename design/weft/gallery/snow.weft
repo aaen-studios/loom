@@ -1,0 +1,18 @@
+<view title="Voss, Saturday" width="fit">
+  <box class="relative overflow-hidden w-[380px] p-6 rounded-[20px] text-white bg-gradient-to-br from-sky-700 to-indigo-800">
+    <particles class="absolute inset-0"
+      emit={{"rate": 24, "x": [0, 1], "y": -0.04, "angle": [80, 100], "speed": [45, 110], "wobble": [3, 9],
+             "life": [6, 8], "size": [3, 7], "colors": ["white", "#ffffffb0", "#ffffff70"], "fade": 0.15}} />
+    <col class="relative">
+      <text class="text-[17px] opacity-80">Voss · Saturday</text>
+      <text class="text-[68px] font-semibold leading-tight tracking-tight">-4°</text>
+      <text class="text-base mt-1">Snow from 14:00, about 12 cm.</text>
+      <row class="justify-between mt-4 text-[15px]">
+        <col class="items-center"><text class="opacity-75">09</text><text class="font-medium">-7°</text></col>
+        <col class="items-center"><text class="opacity-75">12</text><text class="font-medium">-5°</text></col>
+        <col class="items-center"><text class="opacity-75">15</text><text class="font-medium">-4°</text></col>
+        <col class="items-center"><text class="opacity-75">18</text><text class="font-medium">-6°</text></col>
+      </row>
+    </col>
+  </box>
+</view>

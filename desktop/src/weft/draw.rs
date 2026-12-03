@@ -19,12 +19,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{json, Value};
 
+use super::input::{self, Mods};
 use super::logic::{self, Follow, Push, Throttle};
 use super::paint::F as _;
+use super::particles::{self, System};
 use super::picks::{self, Picked};
 use super::{
     eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
-    Key, Kind, Len, Node, Op, Paint, Press, Run, Style, Tf, Tr, Track, View, Width,
+    Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf, Tr, Track, View, Width,
 };
 use crate::app::Palette;
 
@@ -211,6 +213,19 @@ pub struct Ui {
     subs: Vec<Subscription>,
     /// Whether a look again at fields holding against an older value is coming.
     rechecking: bool,
+    /// The node a held press goes to, its moves and its letting go, while it's held.
+    drag: Option<String>,
+    /// The pointer's moves, hovers and wheels, paced by handler, with the node each
+    /// came from.
+    pacers: HashMap<String, (String, Throttle)>,
+    /// The node with key handlers the keys go to, once the person pressed in it.
+    key_to: Option<String>,
+    /// The view's focus, which takes its keys, when something in it has key handlers.
+    focus: Option<FocusHandle>,
+    /// Each particles node's particles, by its id, and when they last moved.
+    fx: HashMap<String, (System, Option<Instant>)>,
+    /// Where each particles node's box is on the screen, as it was drawn last.
+    boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
 }
 
 impl Drop for Ui {
@@ -388,11 +403,22 @@ impl RenderOnce for WeftView {
             Width::Px(n) => n.min(self.room),
             _ => self.room,
         };
+        // A view with its own theme is drawn in it whatever the app's, its agent's
+        // colour as that theme has it.
+        let theme = match self.view.dark {
+            Some(dark) if dark != self.theme.p.dark => Theme {
+                p: Palette::new(dark),
+                tint: tint_in(self.theme.tint, self.theme.p.dark, dark),
+            },
+            _ => self.theme,
+        };
+        let mut keyed = HashMap::new();
+        keys_in(&self.view.tree, &mut keyed);
         let d = Draw {
             view: self.view.clone(),
             picked: self.picked.clone(),
             moving: Cell::new(false),
-            t: self.theme,
+            t: theme,
             width,
             scale: self.scale,
             key: self.key.clone(),
@@ -401,18 +427,19 @@ impl RenderOnce for WeftView {
             on_act,
         };
         let ctx = Ctx {
-            fg: self.theme.p.ink,
+            fg: theme.p.ink,
             column: true,
             size: 14.0 * self.scale,
             form: None,
             group: None,
             persp: None,
         };
+        let ui = d.ui.clone();
         let root = d.node(&self.view.tree, &ctx, window, cx);
         if d.moving.get() {
             window.request_animation_frame();
         }
-        div()
+        let view = div()
             .id(ElementId::Name(format!("weft-{}", self.key).into()))
             .min_w_0()
             .map(|e| match self.view.width {
@@ -420,11 +447,11 @@ impl RenderOnce for WeftView {
                 Width::Fit => e.max_w_full(),
                 Width::Px(n) => e.w(px(n)).max_w_full(),
             })
-            .text_color(self.theme.p.ink)
+            .text_color(theme.p.ink)
             .text_size(px(14.0 * self.scale))
             .child(root)
             .when_some(self.view.stopped.clone(), |d, why| {
-                d.child(stopped_line(self.theme.p, why))
+                d.child(stopped_line(theme.p, why))
             })
             .when_some(self.on_right, |d, f| {
                 d.on_mouse_down(MouseButton::Right, move |e, window, cx| {
@@ -434,8 +461,133 @@ impl RenderOnce for WeftView {
                     cx.stop_propagation();
                     f(e, window, cx);
                 })
-            })
+            });
+        if keyed.is_empty() {
+            return view;
+        }
+        keyable(view, &ui, Rc::new(keyed), cx)
     }
+}
+
+/// A view whose nodes hear keys: they go to it once the person presses inside it,
+/// to the node pressed last with key handlers or its nearest one above, until they
+/// press elsewhere or press Escape. The app keeps its shortcuts (Ctrl or ⌘ with a key)
+/// and typing in a field.
+fn keyable(
+    view: Stateful<Div>,
+    ui: &Entity<Ui>,
+    keyed: Rc<HashMap<String, Arc<Keys>>>,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let focus = ui.update(cx, |u, cx| {
+        u.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+    });
+    let (pressed, out, down, up) = (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let (down_keys, up_keys) = (keyed.clone(), keyed);
+    let (down_focus, up_focus) = (focus.clone(), focus.clone());
+    view.track_focus(&focus)
+        // A press in it starts again; a node with key handlers it lands in takes them.
+        .capture_any_mouse_down(move |_, _, cx| {
+            pressed.update(cx, |u, _| u.key_to = None);
+        })
+        .on_mouse_down_out(move |_, _, cx| {
+            out.update(cx, |u, _| u.key_to = None);
+        })
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            let k = &e.keystroke;
+            // Typing in a field is the field's, and Ctrl or ⌘ with a key the app's.
+            if !down_focus.is_focused(window) || k.modifiers.control || k.modifiers.platform {
+                return;
+            }
+            let Some(to) = down.read(cx).key_to.clone() else {
+                return;
+            };
+            if k.key == "escape" {
+                down.update(cx, |u, _| u.key_to = None);
+                window.blur(cx);
+                return;
+            }
+            let Some(h) = down_keys.get(&to).and_then(|ks| ks.down.clone()) else {
+                return;
+            };
+            cx.stop_propagation();
+            let v = input::key(&k.key, k.key_char.as_deref(), mods(&k.modifiers), e.is_held);
+            Draw::now(&down, &to, &h, v, cx);
+        })
+        .on_key_up(move |e: &KeyUpEvent, window, cx| {
+            let k = &e.keystroke;
+            if !up_focus.is_focused(window) || k.modifiers.control || k.modifiers.platform {
+                return;
+            }
+            let Some(to) = up.read(cx).key_to.clone() else {
+                return;
+            };
+            let Some(h) = up_keys.get(&to).and_then(|ks| ks.up.clone()) else {
+                return;
+            };
+            cx.stop_propagation();
+            let v = input::key(&k.key, k.key_char.as_deref(), mods(&k.modifiers), false);
+            Draw::now(&up, &to, &h, v, cx);
+        })
+}
+
+/// The nodes with key handlers in `n`, by id.
+fn keys_in(n: &Node, out: &mut HashMap<String, Arc<Keys>>) {
+    if let Some(k) = &n.keys {
+        out.insert(n.id.clone(), k.clone());
+    }
+    if let Kind::Table { rows, .. } = &n.kind {
+        for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            keys_in(c, out);
+        }
+    }
+    for c in &n.c {
+        keys_in(c, out);
+    }
+}
+
+fn mods(m: &Modifiers) -> Mods {
+    Mods {
+        shift: m.shift,
+        alt: m.alt,
+        ctrl: m.control,
+        meta: m.platform,
+    }
+}
+
+/// The thread colours, by name, as `crate::thread::color` knows them.
+const THREADS: [&str; 12] = [
+    "periwinkle",
+    "mint",
+    "apricot",
+    "pink",
+    "sky",
+    "gold",
+    "lavender",
+    "grey",
+    "coral",
+    "moss",
+    "teal",
+    "plum",
+];
+
+/// The agent's colour `tint`, as the app's theme (`was` dark or not) has it, as the
+/// theme `dark` has it: the same thread colour, or an agent's own one made light or
+/// dark enough to read there.
+fn tint_in(tint: Hsla, was: bool, dark: bool) -> Hsla {
+    if let Some(name) = THREADS
+        .iter()
+        .find(|n| crate::thread::color(n, was) == tint)
+    {
+        return crate::thread::color(name, dark);
+    }
+    let mut c = tint;
+    c.l = if dark {
+        c.l.clamp(0.62, 0.8)
+    } else {
+        c.l.clamp(0.3, 0.52)
+    };
+    c
 }
 
 /// Under a view whose logic stopped, one quiet line: why.
@@ -819,6 +971,7 @@ impl Draw {
             Kind::Ring { .. } => self.ring(n, l, window, cx),
             Kind::Md { .. } => self.md(n, l, cx),
             Kind::Code { .. } => self.code(n, l),
+            Kind::Particles { .. } => self.particles(n, l, cx),
             Kind::Other => {
                 let d = self.start(&l);
                 self.done(d, n, l)
@@ -1597,6 +1750,14 @@ impl Draw {
         else {
             return div().into_any_element();
         };
+        // A check box is drawn alike locked or not, a locked one only showing; so is a
+        // locked colour.
+        if kind == "checkbox" {
+            return self.checkbox(n, l, value == "true", cx);
+        }
+        if kind == "color" && n.disabled {
+            return self.color_node(n, l, value, cx);
+        }
         // Locked, as an answered view has it: what was sent, as words, or a range's
         // slider where it was left.
         if n.disabled && kind == "range" {
@@ -1632,18 +1793,201 @@ impl Draw {
         }
         let state = self.input(&n.id, kind, value, placeholder, window, cx);
         self.input_follows(n, kind, value, &state, window, cx);
+        // A colour is typed as its #rrggbb, its swatch beside it, until its popover.
+        let swatch = (kind == "color").then(|| {
+            let typed = state.read(cx).value().to_string();
+            self.swatch(&typed)
+        });
         let field = Input::new(&state)
             .appearance(false)
             .with_size(gpui_kit::component::Size::Small);
-        let d = self.start(&l).flex().items_center().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
-                    IN_FIELD.with(|c| c.set(Some(e.position)))
+        let d = self
+            .start(&l)
+            .flex()
+            .items_center()
+            .when_some(swatch, |d, sw| d.gap(px(8.0 * self.scale)).child(sw))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
+                        IN_FIELD.with(|c| c.set(Some(e.position)))
+                    })
+                    .child(field),
+            );
+        self.done(d, n, l)
+    }
+
+    /// A colour's swatch, of `hex`, or empty when it isn't one.
+    fn swatch(&self, hex: &str) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let fill = Color::of(&Value::String(hex.to_string())).map(|c| self.t.color(&c, p.ink));
+        div()
+            .flex_none()
+            .size(px(20.0 * s))
+            .rounded(px(6.0 * s))
+            .border_1()
+            .border_color(p.line_strong)
+            .when_some(fill, |d, c| d.bg(c))
+    }
+
+    /// A check box: a square, filled with the agent's colour and checked when it's on,
+    /// as the iPhone and the web draw it. Its logic hears it as a toggle's does, and a
+    /// form sends it as yes or no; locked, it only shows.
+    #[inline(never)]
+    fn checkbox(&self, n: &Node, l: Box<Look>, value: bool, cx: &mut App) -> AnyElement {
+        let (p, s) = (self.t.p, self.scale);
+        self.follow(&n.id, if value { "true" } else { "false" }, false, cx);
+        let on = if n.disabled {
+            value
+        } else {
+            self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true)
+        };
+        let ink = p.bg;
+        let mark = canvas(
+            |_, _, _| (),
+            move |b, _, window, _| {
+                if on {
+                    paint::check(b, ink, window)
+                }
+            },
+        )
+        .size_full();
+        let square = div()
+            .id(ElementId::Name(
+                format!("{}-{}-check", self.key, n.id).into(),
+            ))
+            .flex_none()
+            .size(px(16.0 * s))
+            .rounded(px(4.0 * s))
+            .map(|d| {
+                if on {
+                    d.bg(self.t.tint)
+                } else {
+                    d.border_1().border_color(p.line_strong).bg(p.bg)
+                }
+            })
+            .child(mark);
+        let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
+        let square = if n.disabled {
+            square.cursor_default()
+        } else {
+            square.cursor_pointer().on_click(move |_, _, cx| {
+                Draw::set_value(&ui, &id, Value::Bool(!on), cx);
+                if let Some(h) = &heard {
+                    Draw::sent(&ui, &id, (!on).to_string(), cx);
+                    Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
+                }
+            })
+        };
+        let d = self.start(&l).flex().items_center().child(square);
+        self.done(d, n, l)
+    }
+
+    /// A locked colour: a swatch of it and its `#rrggbb`.
+    #[inline(never)]
+    fn color_node(&self, n: &Node, l: Box<Look>, value: &str, _cx: &mut App) -> AnyElement {
+        let (p, s) = (self.t.p, self.scale);
+        let hex = value.to_string();
+        let d = self
+            .start(&l)
+            .flex()
+            .items_center()
+            .gap(px(8.0 * s))
+            .child(self.swatch(&hex))
+            .child(
+                div()
+                    .text_size(px(13.0 * s))
+                    .text_color(p.ink_2)
+                    .font_family(crate::prefs::mono_font())
+                    .child(hex),
+            );
+        self.done(d, n, l)
+    }
+
+    /// Particles, moved here each frame while there's something to move: a burst that
+    /// its `burst` changing or a press threw, and a stream's. They fly up to `spill`
+    /// past its box, which takes no pointer, and hold still while motion is reduced.
+    #[inline(never)]
+    fn particles(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Particles { emit, burst, spill } = &n.kind else {
+            return div().into_any_element();
+        };
+        let s = self.scale;
+        let still = cx.reduce_motion();
+        let now = Instant::now();
+        let (id, e, spill) = (n.id.clone(), emit.clone(), *spill);
+        let (room, dots, moving) = self.ui.update(cx, |u, _| {
+            let room = u.boxes.entry(id.clone()).or_default().clone();
+            let b = room.get();
+            let (w, h) = (b.size.width.f() / s, b.size.height.f() / s);
+            let others: usize =
+                u.fx.iter()
+                    .filter(|(k, _)| **k != id)
+                    .map(|(_, f)| f.0.parts.len())
+                    .sum();
+            let (sys, at) =
+                u.fx.entry(id.clone())
+                    .or_insert_with(|| (System::new(&id), None));
+            sys.saw(burst.as_deref());
+            let mut moving = false;
+            if w <= 0.0 || h <= 0.0 {
+                // Not laid out yet: drawn again once it has its size.
+                moving = sys.due || e.rate > 0.0;
+            } else if still {
+                // A stream shows as it would be, still, and nothing bursts.
+                sys.warm(&e, w, h, spill, others);
+                sys.due = false;
+                *at = None;
+            } else {
+                sys.warm(&e, w, h, spill, others);
+                let dt = at
+                    .map(|t| {
+                        now.saturating_duration_since(t)
+                            .as_secs_f32()
+                            .min(particles::STEP_MOST)
+                    })
+                    .unwrap_or(0.0);
+                if sys.due {
+                    sys.due = false;
+                    sys.burst(&e, w, h, others);
+                }
+                sys.stream(&e, dt, w, h, others);
+                sys.step(dt, w, h, spill);
+                moving = sys.moving(&e);
+                *at = moving.then_some(now);
+            }
+            let dots: Vec<particles::Dot> =
+                sys.parts.iter().filter_map(|p| p.dot(e.shrink)).collect();
+            (room, dots, moving)
+        });
+        if moving {
+            self.moving.set(true);
+        }
+        let inks: Vec<Hsla> = emit
+            .colors
+            .iter()
+            .map(|c| self.t.color(c, l.inner.fg))
+            .collect();
+        let out = spill * s;
+        let picture = canvas(
+            move |b, _, _| {
+                room.set(Bounds {
+                    origin: point(b.origin.x + px(out), b.origin.y + px(out)),
+                    size: Size {
+                        width: b.size.width - px(2.0 * out),
+                        height: b.size.height - px(2.0 * out),
+                    },
                 })
-                .child(field),
-        );
+            },
+            move |b, _, window, _| paint::particles(&dots, &inks, b, out, s, window),
+        )
+        .absolute()
+        .top(px(-out))
+        .bottom(px(-out))
+        .left(px(-out))
+        .right(px(-out));
+        let d = self.start(&l).child(picture);
         self.done(d, n, l)
     }
 
@@ -2288,6 +2632,214 @@ impl Draw {
         }
     }
 
+    /// A node's pointer handlers (docs/weft-ir.md, "Input"): a press on it, held, sends
+    /// its moves and its letting go wherever the pointer goes; the pointer moving over
+    /// it unpressed, its hover; a wheel turned on it, its wheel, and the chat doesn't
+    /// scroll.
+    fn pointed(
+        &self,
+        s: Stateful<Div>,
+        n: &Node,
+        ptr: Arc<Ptr>,
+        spot: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    ) -> Stateful<Div> {
+        let mut s = s;
+        let place = Place::of(n, self.scale);
+        if ptr.holds() {
+            let (ui, id, ptr, spot) = (self.ui.clone(), n.id.clone(), ptr.clone(), spot.clone());
+            // A press or a burst of its own still clicks.
+            let own = n.press.is_none() && n.burst.is_none();
+            s = s.on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                if own {
+                    cx.stop_propagation();
+                }
+                if ptr.moved.is_some() || ptr.up.is_some() {
+                    ui.update(cx, |u, cx| {
+                        u.drag = Some(id.clone());
+                        cx.notify();
+                    });
+                }
+                if let Some(h) = &ptr.down {
+                    let v = input::pointer(place.at(e.position, &spot), true, mods(&e.modifiers));
+                    Draw::now(&ui, &id, h, v, cx);
+                }
+            });
+        }
+        if let Some(h) = ptr.hover.clone() {
+            let (ui, id, spot) = (self.ui.clone(), n.id.clone(), spot.clone());
+            s = s.on_mouse_move(move |e, _, cx| {
+                if e.dragging() || ui.read(cx).drag.is_some() {
+                    return;
+                }
+                let v = input::pointer(place.at(e.position, &spot), false, mods(&e.modifiers));
+                Draw::soon(&ui, &id, &h, v, false, cx);
+            });
+        }
+        if let Some(h) = ptr.wheel.clone() {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            s = s.on_scroll(move |e: &ScrollEvent, _, cx| {
+                cx.stop_propagation();
+                // Turned towards the person is more than 0, as the web's.
+                let d = e.delta.pixel_delta(px(input::LINE));
+                let at = place.at(e.position, &spot);
+                let v = input::wheel(at, (-d.x.f(), -d.y.f()), mods(&e.modifiers));
+                Draw::soon(&ui, &id, &h, v, true, cx);
+            });
+        }
+        s
+    }
+
+    /// What measures a node with pointer handlers, and, while a press on it is held,
+    /// takes the pointer's moves and its letting go anywhere in the window, and keeps
+    /// the chat from scrolling under it.
+    fn spotted(
+        &self,
+        n: &Node,
+        ptr: Arc<Ptr>,
+        spot: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    ) -> impl IntoElement {
+        let (measured, ui, id) = (spot.clone(), self.ui.clone(), n.id.clone());
+        let place = Place::of(n, self.scale);
+        canvas(
+            move |b, _, _| measured.set(b),
+            move |_, _, window, cx| {
+                if ui.read(cx).drag.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                let (up_ui, up_id, up_ptr, up_spot) =
+                    (ui.clone(), id.clone(), ptr.clone(), spot.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let held = e.dragging();
+                    let v = input::pointer(place.at(e.position, &spot), held, mods(&e.modifiers));
+                    if !held {
+                        // Let go outside the window.
+                        Draw::let_go(&ui, &id, ptr.up.as_deref(), v, cx);
+                    } else if let Some(h) = &ptr.moved {
+                        Draw::soon(&ui, &id, h, v, false, cx);
+                    }
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let at = place.at(e.position, &up_spot);
+                    let v = input::pointer(at, false, mods(&e.modifiers));
+                    Draw::let_go(&up_ui, &up_id, up_ptr.up.as_deref(), v, cx);
+                });
+                window.on_mouse_event(|_: &ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// A move, hover or wheel for `handler`: sent at most once a frame, the newest
+    /// kept, a wheel's turns added up.
+    fn soon(ui: &Entity<Ui>, node: &str, handler: &str, value: Value, add: bool, cx: &mut App) {
+        let now = Instant::now();
+        let push = ui.update(cx, |u, _| {
+            let (from, t) = u
+                .pacers
+                .entry(handler.to_string())
+                .or_insert_with(|| (node.to_string(), Throttle::every(input::FRAME)));
+            node.clone_into(from);
+            let v = if add {
+                input::add_turns(t.held(), value)
+            } else {
+                value
+            };
+            t.push(v, now)
+        });
+        match push {
+            Push::Send(v) => Self::tell(ui, node, handler, v, cx),
+            Push::Wait(after) => {
+                let (weak, handler) = (ui.downgrade(), handler.to_string());
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(after).await;
+                    cx.update(|cx| {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        let due = ui.update(cx, |u, _| {
+                            let (node, t) = u.pacers.get_mut(&handler)?;
+                            Some((node.clone(), t.due(Instant::now())?))
+                        });
+                        if let Some((node, v)) = due {
+                            Self::tell(&ui, &node, &handler, v, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            Push::Held => {}
+        }
+    }
+
+    /// What goes at once, a press, a letting go or a key, after the moves before it.
+    fn now(ui: &Entity<Ui>, node: &str, handler: &str, value: Value, cx: &mut App) {
+        Self::flush(ui, cx);
+        Self::tell(ui, node, handler, value, cx);
+    }
+
+    /// The moves, hovers and wheels waiting, sent now.
+    fn flush(ui: &Entity<Ui>, cx: &mut App) {
+        let at = Instant::now();
+        let waiting: Vec<(String, String, Value)> = ui.update(cx, |u, _| {
+            u.pacers
+                .iter_mut()
+                .filter(|(_, (_, t))| t.held().is_some())
+                .filter_map(|(h, (node, t))| Some((node.clone(), h.clone(), t.due(at)?)))
+                .collect()
+        });
+        for (node, h, v) in waiting {
+            Self::tell(ui, &node, &h, v, cx);
+        }
+    }
+
+    /// The pointer left a node with a hover handler: it hears null, after the last
+    /// place it was, unless a press is held.
+    fn left(ui: &Entity<Ui>, id: &str, handler: &str, cx: &mut App) {
+        if ui.read(cx).drag.is_some() {
+            return;
+        }
+        Self::now(ui, id, handler, Value::Null, cx);
+    }
+
+    /// A held press let go: its logic hears where, after the moves before it.
+    fn let_go(ui: &Entity<Ui>, id: &str, up: Option<&str>, value: Value, cx: &mut App) {
+        let held = ui.update(cx, |u, cx| {
+            let held = u.drag.as_deref() == Some(id);
+            if held {
+                u.drag = None;
+                cx.notify();
+            }
+            held
+        });
+        match (held, up) {
+            (true, Some(h)) => Self::now(ui, id, h, value, cx),
+            (true, None) => Self::flush(ui, cx),
+            _ => {}
+        }
+    }
+
+    /// A press's burst: the particles node `target` throws its burst now.
+    fn burst(ui: &Entity<Ui>, target: &str, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            u.fx.entry(target.to_string())
+                .or_insert_with(|| (System::new(target), None))
+                .0
+                .due = true;
+            cx.notify();
+        });
+    }
+
     /// A field's value sent its logic, kept against older ones coming back.
     fn sent(ui: &Entity<Ui>, id: &str, v: String, cx: &mut App) {
         let id = id.to_string();
@@ -2871,24 +3423,38 @@ impl Draw {
             .as_deref()
             .filter(|o| o.starts_with("scroll"))
             .map(str::to_string);
+        let input = n.ptr.is_some() || n.keys.is_some() || n.burst.is_some();
         if n.press.is_none()
             && n.tip.is_none()
             && pressed.is_none()
             && scroll.is_none()
             && !follow.hover
             && !follow.press
+            && !input
         {
             return d.into_any_element();
         }
+        // A node with pointer handlers knows where it is, for where the pointer is on it.
+        let spot: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
+        if let Some(ptr) = &n.ptr {
+            d = d.child(self.spotted(n, ptr.clone(), spot.clone()));
+        }
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
-        if follow.hover {
-            let (ui, id) = (self.ui.clone(), n.id.clone());
+        let hover = n.ptr.as_ref().and_then(|p| p.hover.clone());
+        if follow.hover || hover.is_some() {
+            let (ui, id, follows) = (self.ui.clone(), n.id.clone(), follow.hover);
             s = s.on_hover(move |inside: &bool, _, cx| {
-                let (on, id) = (*inside, id.clone());
-                ui.update(cx, |u, cx| {
-                    u.hovered.insert(id, (on, Instant::now()));
-                    cx.notify();
-                });
+                if follows {
+                    let (on, id) = (*inside, id.clone());
+                    ui.update(cx, |u, cx| {
+                        u.hovered.insert(id, (on, Instant::now()));
+                        cx.notify();
+                    });
+                }
+                // Its leaving comes after the last place it was.
+                if let (false, Some(h)) = (*inside, &hover) {
+                    Draw::left(&ui, &id, h, cx);
+                }
             });
         }
         if follow.press {
@@ -2923,6 +3489,29 @@ impl Draw {
                         moved(cx);
                     }
                 });
+        }
+        if let Some(ptr) = n.ptr.clone() {
+            s = self.pointed(s, n, ptr, spot);
+        }
+        // A press in a node with key handlers sends the view's keys to it.
+        if n.keys.is_some() {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            s = s.capture_any_mouse_down(move |_, window, cx| {
+                let focus = ui.update(cx, |u, _| {
+                    u.key_to = Some(id.clone());
+                    u.focus.clone()
+                });
+                if let Some(f) = focus {
+                    window.focus(&f, cx);
+                }
+            });
+        }
+        // A press that bursts particles throws them at once, here.
+        if let Some(target) = n.burst.clone() {
+            let ui = self.ui.clone();
+            s = s
+                .cursor_pointer()
+                .on_click(move |_, _, cx| Draw::burst(&ui, &target, cx));
         }
         if let Some(st) = pressed {
             s = s.active(move |mut r| {
@@ -3009,6 +3598,41 @@ impl Draw {
             gives,
         }
         .into_any_element()
+    }
+}
+
+/// Where the pointer is on a node, for its handlers: in its own pixels, or in its
+/// drawing's viewBox space.
+#[derive(Clone, Copy)]
+struct Place {
+    drawing: Option<([f32; 4], bool)>,
+    scale: f32,
+}
+
+impl Place {
+    fn of(n: &Node, scale: f32) -> Place {
+        let drawing = match &n.kind {
+            Kind::Draw {
+                vb,
+                fill,
+                icon: false,
+                ..
+            } => Some((*vb, *fill)),
+            _ => None,
+        };
+        Place { drawing, scale }
+    }
+
+    /// `at`, in the window, on the node drawn at `spot`.
+    fn at(&self, at: Point<Pixels>, spot: &std::cell::Cell<Bounds<Pixels>>) -> (f64, f64) {
+        let b = spot.get();
+        input::local(
+            (at.x.f(), at.y.f()),
+            (b.origin.x.f(), b.origin.y.f()),
+            (b.size.width.f(), b.size.height.f()),
+            self.scale,
+            self.drawing,
+        )
     }
 }
 

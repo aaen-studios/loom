@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use gpui_kit::*;
 
 use super::draw::Theme;
+use super::particles::{Dot, Shape};
 use super::raster;
 use super::{Chart, Color, Ink, Op, Paint, Seg};
 
@@ -1216,6 +1217,92 @@ pub fn chart(
         words(
             line, x, y, 12.0, weight, false, color, 0.0, false, window, cx,
         );
+    }
+}
+
+/// A check box's mark, in `b`.
+pub fn check(b: Bounds<Pixels>, c: Hsla, window: &mut Window) {
+    let (x, y, w, h) = (
+        b.origin.x.f(),
+        b.origin.y.f(),
+        b.size.width.f(),
+        b.size.height.f(),
+    );
+    let at = |u: f32, v: f32| point(px(x + u * w), px(y + v * h));
+    let mut p = PathBuilder::stroke(px((w * 0.125).max(1.5)));
+    p.move_to(at(0.26, 0.52));
+    p.line_to(at(0.43, 0.69));
+    p.line_to(at(0.75, 0.33));
+    if let Ok(path) = p.build() {
+        window.paint_path(path, c);
+    }
+}
+
+/// Particles as they show, in the box that starts `inset` into `b`, each in its
+/// colour of `inks`, at the person's text `scale`.
+pub fn particles(
+    dots: &[Dot],
+    inks: &[Hsla],
+    b: Bounds<Pixels>,
+    inset: f32,
+    scale: f32,
+    window: &mut Window,
+) {
+    let (ox, oy) = (b.origin.x.f() + inset, b.origin.y.f() + inset);
+    for d in dots {
+        let mut c = inks.get(d.ink).copied().unwrap_or_default();
+        c.a *= d.alpha;
+        let (x, y, big) = (ox + d.x * scale, oy + d.y * scale, d.size * scale);
+        let r = big / 2.0;
+        if d.shape == Shape::Circle {
+            window.paint_quad(
+                fill(
+                    Bounds {
+                        origin: point(px(x - r), px(y - r)),
+                        size: Size {
+                            width: px(big),
+                            height: px(big),
+                        },
+                    },
+                    c,
+                )
+                .corner_radii(px(r)),
+            );
+            continue;
+        }
+        let (sin, cos) = d.rot.to_radians().sin_cos();
+        let at = |u: f32, v: f32| point(px(x + u * cos - v * sin), px(y + u * sin + v * cos));
+        let corners: Vec<(f32, f32)> = match d.shape {
+            Shape::Rect => vec![(-r, -r * 0.6), (r, -r * 0.6), (r, r * 0.6), (-r, r * 0.6)],
+            Shape::Triangle => vec![(0.0, -r), (r * 0.866, r * 0.5), (-r * 0.866, r * 0.5)],
+            Shape::Star => (0..10)
+                .map(|i| {
+                    let k = if i % 2 == 1 { r * 0.45 } else { r };
+                    let a = i as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
+                    (a.cos() * k, a.sin() * k)
+                })
+                .collect(),
+            Shape::Line | Shape::Circle => Vec::new(),
+        };
+        let mut p = if d.shape == Shape::Line {
+            let mut p = PathBuilder::stroke(px((big / 6.0).max(1.0)));
+            p.move_to(at(-r, 0.0));
+            p.line_to(at(r, 0.0));
+            p
+        } else {
+            let mut p = PathBuilder::fill();
+            p.move_to(at(corners[0].0, corners[0].1));
+            for q in &corners[1..] {
+                p.line_to(at(q.0, q.1));
+            }
+            p
+        };
+        if d.shape != Shape::Line {
+            p.close();
+        }
+        if let Ok(path) = p.build() {
+            window.paint_path(path, c);
+        }
     }
 }
 

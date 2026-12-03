@@ -1,0 +1,34 @@
+<view title="Pixel art" width="fit">
+<script>
+  const W = 11, H = 10, CELL = 24
+  const SWATCHES = ["#e893c9", "#f29286", "#e8d27a", "#74d6a6", "#7cc8f0"]
+  export const state = { cells: Array<string>(W * H).fill(""), color: SWATCHES[0] }
+
+  // A press or a drag paints the cell under it, in the canvas's own space.
+  function paint(p: { x: number, y: number }) {
+    const x = Math.floor(p.x / CELL), y = Math.floor(p.y / CELL)
+    if (x < 0 || y < 0 || x >= W || y >= H) return
+    state.cells[y * W + x] = state.color
+  }
+
+  export default function View() {
+    return (
+      <col class="w-[300px] gap-3.5 p-[18px] rounded-2xl border border-line bg-raised">
+        <canvas class="w-[262px]" viewBox="0 0 262 238" onPointerDown={paint} onPointerMove={paint}
+          draw={state.cells.map((c, i) => ({ op: "rect", x: (i % W) * CELL, y: Math.floor(i / W) * CELL, w: 22, h: 22, r: 4, fill: c || "raised-2" }))} />
+        <row class="gap-3 items-center">
+          {SWATCHES.map((c) => (
+            <box class={c === state.color ? "size-[26px] rounded-full ring-2 ring-ink ring-offset-2" : "size-[26px] rounded-full"}
+              style={{ background: c }} onClick={() => (state.color = c)} />
+          ))}
+        </row>
+        <row class="gap-3 items-center">
+          <input type="color" value={state.color} onInput={(v: string) => (state.color = v)} />
+          <spacer />
+          <button variant="ghost" onClick={() => state.cells.fill("")}>Clear</button>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>

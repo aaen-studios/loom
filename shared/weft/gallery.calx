@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "aurora budget calculator calendar canvas clock compare countdown dashboard diagram form-card form gallery game heatmap html kanban life line-chart live pipeline receipt recipe report services stat stats-row support-dashboard tilt timeline weather week-report"
+pub const NAMES: str = "aurora budget calculator calendar canvas clock compare confetti countdown dashboard diagram form-card form gallery game heatmap html kanban life line-chart live pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme tilt timeline weather week-report"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -216,6 +216,19 @@ pub fn source(name: String) -> str? {
     <button action="reply" value="Book Myrkdalen Lodge">Myrkdalen</button>
     <button action="reply" value="Book Bordalen">Bordalen</button>
   </row>
+</view>
+"#)
+    }
+    if name == "confetti" {
+        return some(#"
+<view title="Confetti">
+  <box class="relative flex items-center justify-center h-[250px] rounded-2xl border border-line bg-raised">
+    <button variant="primary" burst="pop" class="h-auto px-8 py-4 rounded-[14px] text-[22px] font-semibold pressed:scale-95">celebrate</button>
+    <particles class="absolute inset-0" name="pop" spill="200"
+      emit={{"count": 140, "x": 0.5, "y": 0.55, "angle": [-160, -20], "speed": [380, 900], "gravity": 1100, "drag": 0.5,
+             "spin": [-720, 720], "life": [1.4, 2.4], "size": [7, 12], "shape": ["rect", "rect", "circle"],
+             "colors": ["pink", "sky", "gold", "mint", "lavender", "coral"], "fade": 0.3}} />
+  </box>
 </view>
 "#)
     }
@@ -518,6 +531,44 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "pixel-art" {
+        return some(##"
+<view title="Pixel art" width="fit">
+<script>
+  const W = 11, H = 10, CELL = 24
+  const SWATCHES = ["#e893c9", "#f29286", "#e8d27a", "#74d6a6", "#7cc8f0"]
+  export const state = { cells: Array<string>(W * H).fill(""), color: SWATCHES[0] }
+
+  // A press or a drag paints the cell under it, in the canvas's own space.
+  function paint(p: { x: number, y: number }) {
+    const x = Math.floor(p.x / CELL), y = Math.floor(p.y / CELL)
+    if (x < 0 || y < 0 || x >= W || y >= H) return
+    state.cells[y * W + x] = state.color
+  }
+
+  export default function View() {
+    return (
+      <col class="w-[300px] gap-3.5 p-[18px] rounded-2xl border border-line bg-raised">
+        <canvas class="w-[262px]" viewBox="0 0 262 238" onPointerDown={paint} onPointerMove={paint}
+          draw={state.cells.map((c, i) => ({ op: "rect", x: (i % W) * CELL, y: Math.floor(i / W) * CELL, w: 22, h: 22, r: 4, fill: c || "raised-2" }))} />
+        <row class="gap-3 items-center">
+          {SWATCHES.map((c) => (
+            <box class={c === state.color ? "size-[26px] rounded-full ring-2 ring-ink ring-offset-2" : "size-[26px] rounded-full"}
+              style={{ background: c }} onClick={() => (state.color = c)} />
+          ))}
+        </row>
+        <row class="gap-3 items-center">
+          <input type="color" value={state.color} onInput={(v: string) => (state.color = v)} />
+          <spacer />
+          <button variant="ghost" onClick={() => state.cells.fill("")}>Clear</button>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>
+"##)
+    }
     if name == "receipt" {
         return some(#"
 <view title="Dinner at Bryggeloftet" width="fit">
@@ -583,6 +634,28 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "snow" {
+        return some(##"
+<view title="Voss, Saturday" width="fit">
+  <box class="relative overflow-hidden w-[380px] p-6 rounded-[20px] text-white bg-gradient-to-br from-sky-700 to-indigo-800">
+    <particles class="absolute inset-0"
+      emit={{"rate": 24, "x": [0, 1], "y": -0.04, "angle": [80, 100], "speed": [45, 110], "wobble": [3, 9],
+             "life": [6, 8], "size": [3, 7], "colors": ["white", "#ffffffb0", "#ffffff70"], "fade": 0.15}} />
+    <col class="relative">
+      <text class="text-[17px] opacity-80">Voss · Saturday</text>
+      <text class="text-[68px] font-semibold leading-tight tracking-tight">-4°</text>
+      <text class="text-base mt-1">Snow from 14:00, about 12 cm.</text>
+      <row class="justify-between mt-4 text-[15px]">
+        <col class="items-center"><text class="opacity-75">09</text><text class="font-medium">-7°</text></col>
+        <col class="items-center"><text class="opacity-75">12</text><text class="font-medium">-5°</text></col>
+        <col class="items-center"><text class="opacity-75">15</text><text class="font-medium">-4°</text></col>
+        <col class="items-center"><text class="opacity-75">18</text><text class="font-medium">-6°</text></col>
+      </row>
+    </col>
+  </box>
+</view>
+"##)
+    }
     if name == "stat" {
         return some(#"
 <view title="Monthly revenue">
@@ -629,6 +702,27 @@ pub fn source(name: String) -> str? {
     <chart type="bar" class="h-48" data="tickets" x="day" y="opened" series="team" stacked />
     <chart type="line" class="h-48" data="tickets" x="day" y="hours" series="team" unit="h" />
   </Dashboard>
+</view>
+"#)
+    }
+    if name == "theme" {
+        return some(#"
+<view title="Practice" theme="light" width="fit">
+  <col class="gap-4 w-[340px] p-5 rounded-2xl border border-line bg-raised">
+    <row class="justify-between items-start">
+      <col class="gap-0.5">
+        <text class="text-sm text-ink-3">Guitar, this week</text>
+        <text class="text-2xl font-semibold tabular-nums">4 h 20 min</text>
+      </col>
+      <badge tone="ok">+40 min</badge>
+    </row>
+    <chart type="bar" class="h-28" x="day" y="min" grid="none" data={[
+      {"day": "Mon", "min": 30}, {"day": "Tue", "min": 45}, {"day": "Wed", "min": 20}, {"day": "Thu", "min": 60},
+      {"day": "Fri", "min": 35}, {"day": "Sat", "min": 50}, {"day": "Sun", "min": 20}]} />
+    <row class="gap-2">
+      <badge>Scales</badge><badge>Barre chords</badge><badge tone="accent">Blackbird</badge>
+    </row>
+  </col>
 </view>
 "#)
     }
