@@ -9,7 +9,7 @@
    "logic": true,
    "id": "view_1",
    "rev": 0,
-   "source": "<view title=\"Cabin trip\" width=\"fit\">\n<script>\n  const ALL = [\"wool socks\", \"matches\", \"headlamp\", \"chocolate\", \"cards\"]\n  export const state = { left: [...ALL] }\n\n  export function pack(item: string) {\n    state.left = state.left.filter((t) => t !== item)\n  }\n\n  export function again() {\n    state.left = [...ALL]\n  }\n\n  export default function View() {\n    return (\n      <col class=\"w-[340px] p-[22px] rounded-2xl bg-raised border-[1.5px] border-line stagger-70\">\n        <text class=\"mb-3.5 text-xl font-semibold animate-in fade-in slide-in-from-bottom-2 blur-in\">cabin trip</text>\n        {state.left.map((t) => (\n          <row key={t} onClick={() => pack(t)} title=\"Packed\" class=\"layout h-10 items-center gap-3 text-lg animate-in fade-in slide-in-from-bottom-2 blur-in animate-out fade-out zoom-out-95 slide-out-to-right-4\">\n            <box class=\"size-5 rounded-[6px] border-2 border-line-strong\" />\n            <text>{t}</text>\n          </row>\n        ))}\n        {state.left.length === 0 && (\n          <button key=\"again\" variant=\"secondary\" class=\"self-start animate-in fade-in zoom-in-95\" onClick={again}>Pack again</button>\n        )}\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "source": "<view title=\"Cabin trip\" width=\"fit\">\n<script>\n  const ALL = [\"wool socks\", \"matches\", \"headlamp\", \"chocolate\", \"cards\"]\n  export const state = { left: [...ALL] }\n\n  export function pack(item: string) {\n    state.left = state.left.filter((t) => t !== item)\n  }\n\n  export function again() {\n    state.left = [...ALL]\n  }\n\n  export default function View() {\n    return (\n      <col class=\"w-[340px] p-[22px] rounded-2xl bg-raised border-[1.5px] border-line stagger-70\">\n        <text class=\"mb-3.5 text-[20px] font-semibold animate-in fade-in slide-in-from-bottom-2 blur-in\">cabin trip</text>\n        {state.left.map((t) => (\n          <row key={t} onClick={() => pack(t)} title=\"Packed\" class=\"layout h-10 items-center gap-3 text-xl animate-in fade-in slide-in-from-bottom-2 blur-in animate-out fade-out zoom-out-95 slide-out-to-right-4\">\n            <box class=\"size-5 rounded-[6px] border-2 border-line-strong\" />\n            <text>{t}</text>\n          </row>\n        ))}\n        {state.left.length === 0 && (\n          <button key=\"again\" variant=\"secondary\" class=\"self-start animate-in fade-in zoom-in-95\" onClick={again}>Pack again</button>\n        )}\n      </col>\n    )\n  }\n</script>\n</view>\n",
    "tree": {
     "t": "box",
     "id": "n0",
@@ -58,9 +58,8 @@
         "t": "text",
         "id": "n2",
         "s": {
-         "size": 18,
+         "size": 20,
          "weight": 600,
-         "lh": 1.4,
          "m": [
           0,
           0,
@@ -90,8 +89,8 @@
          "dir": "row",
          "align": "center",
          "h": 40,
-         "size": 16,
-         "lh": 1.5,
+         "size": 18,
+         "lh": 1.4,
          "gap": [
           12,
           12
@@ -166,8 +165,8 @@
          "dir": "row",
          "align": "center",
          "h": 40,
-         "size": 16,
-         "lh": 1.5,
+         "size": 18,
+         "lh": 1.4,
          "gap": [
           12,
           12
@@ -242,8 +241,8 @@
          "dir": "row",
          "align": "center",
          "h": 40,
-         "size": 16,
-         "lh": 1.5,
+         "size": 18,
+         "lh": 1.4,
          "gap": [
           12,
           12
@@ -318,8 +317,8 @@
          "dir": "row",
          "align": "center",
          "h": 40,
-         "size": 16,
-         "lh": 1.5,
+         "size": 18,
+         "lh": 1.4,
          "gap": [
           12,
           12
@@ -394,8 +393,8 @@
          "dir": "row",
          "align": "center",
          "h": 40,
-         "size": 16,
-         "lh": 1.5,
+         "size": 18,
+         "lh": 1.4,
          "gap": [
           12,
           12
@@ -475,7 +474,1493 @@
      "cards"
     ]
    }
-  }
+  },
+  "then": [
+   {
+    "after": 2200,
+    "state": {
+     "left": [
+      "wool socks",
+      "headlamp",
+      "chocolate",
+      "cards"
+     ]
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "w": 340,
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ],
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n2",
+         "s": {
+          "size": 20,
+          "weight": 600,
+          "m": [
+           0,
+           0,
+           14,
+           0
+          ],
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 0
+          }
+         },
+         "runs": [
+          {
+           "text": "cabin trip"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "kwool_socks",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 70
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kwool_socks.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kwool_socks.1",
+           "runs": [
+            {
+             "text": "wool socks"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h0"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kheadlamp",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 140
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kheadlamp.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kheadlamp.1",
+           "runs": [
+            {
+             "text": "headlamp"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h1"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kchocolate",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 210
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kchocolate.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kchocolate.1",
+           "runs": [
+            {
+             "text": "chocolate"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h2"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kcards",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 280
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kcards.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kcards.1",
+           "runs": [
+            {
+             "text": "cards"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h3"
+         },
+         "tip": "Packed"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "after": 1100,
+    "state": {
+     "left": [
+      "wool socks",
+      "chocolate",
+      "cards"
+     ]
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "w": 340,
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ],
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n2",
+         "s": {
+          "size": 20,
+          "weight": 600,
+          "m": [
+           0,
+           0,
+           14,
+           0
+          ],
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 0
+          }
+         },
+         "runs": [
+          {
+           "text": "cabin trip"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "kwool_socks",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 70
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kwool_socks.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kwool_socks.1",
+           "runs": [
+            {
+             "text": "wool socks"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h0"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kchocolate",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 140
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kchocolate.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kchocolate.1",
+           "runs": [
+            {
+             "text": "chocolate"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h1"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kcards",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 210
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kcards.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kcards.1",
+           "runs": [
+            {
+             "text": "cards"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h2"
+         },
+         "tip": "Packed"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "after": 1100,
+    "state": {
+     "left": [
+      "chocolate"
+     ]
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "w": 340,
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ],
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n2",
+         "s": {
+          "size": 20,
+          "weight": 600,
+          "m": [
+           0,
+           0,
+           14,
+           0
+          ],
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 0
+          }
+         },
+         "runs": [
+          {
+           "text": "cabin trip"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "kchocolate",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 70
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kchocolate.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kchocolate.1",
+           "runs": [
+            {
+             "text": "chocolate"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h0"
+         },
+         "tip": "Packed"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "after": 1300,
+    "state": {
+     "left": []
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "w": 340,
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ],
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n2",
+         "s": {
+          "size": 20,
+          "weight": 600,
+          "m": [
+           0,
+           0,
+           14,
+           0
+          ],
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 0
+          }
+         },
+         "runs": [
+          {
+           "text": "cabin trip"
+          }
+         ]
+        },
+        {
+         "t": "text",
+         "id": "kagain",
+         "s": {
+          "display": "flex",
+          "align": "center",
+          "justify": "center",
+          "self": "start",
+          "shrink": 0,
+          "h": 34,
+          "fg": "@ink",
+          "size": 13,
+          "weight": 500,
+          "lh": 1.45,
+          "gap": [
+           6,
+           6
+          ],
+          "p": [
+           0,
+           12,
+           0,
+           12
+          ],
+          "bw": [
+           1,
+           1,
+           1,
+           1
+          ],
+          "r": [
+           8,
+           8,
+           8,
+           8
+          ],
+          "bc": "@line-strong",
+          "bg": "@bg",
+          "tr": {
+           "props": [
+            "colors"
+           ],
+           "ms": 150,
+           "ease": "in-out",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "scale": 0.95,
+           "delay": 70
+          }
+         },
+         "v": {
+          "disabled": {
+           "opacity": 0.5
+          },
+          "hover": {
+           "bg": "@hover"
+          },
+          "pressed": {
+           "bg": "@active"
+          }
+         },
+         "runs": [
+          {
+           "text": "Pack again"
+          }
+         ],
+         "press": {
+          "handler": "h0"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "after": 1600,
+    "state": {
+     "left": [
+      "wool socks",
+      "matches",
+      "headlamp",
+      "chocolate",
+      "cards"
+     ]
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "w": 340,
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ],
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n2",
+         "s": {
+          "size": 20,
+          "weight": 600,
+          "m": [
+           0,
+           0,
+           14,
+           0
+          ],
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 0
+          }
+         },
+         "runs": [
+          {
+           "text": "cabin trip"
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "kwool_socks",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 70
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kwool_socks.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kwool_socks.1",
+           "runs": [
+            {
+             "text": "wool socks"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h0"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kmatches",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 140
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kmatches.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kmatches.1",
+           "runs": [
+            {
+             "text": "matches"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h1"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kheadlamp",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 210
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kheadlamp.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kheadlamp.1",
+           "runs": [
+            {
+             "text": "headlamp"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h2"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kchocolate",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 280
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kchocolate.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kchocolate.1",
+           "runs": [
+            {
+             "text": "chocolate"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h3"
+         },
+         "tip": "Packed"
+        },
+        {
+         "t": "box",
+         "id": "kcards",
+         "s": {
+          "display": "flex",
+          "dir": "row",
+          "align": "center",
+          "h": 40,
+          "size": 18,
+          "lh": 1.4,
+          "gap": [
+           12,
+           12
+          ],
+          "tr": {
+           "props": [
+            "layout"
+           ],
+           "ms": 300,
+           "ease": "spring",
+           "delay": 0
+          },
+          "enter": {
+           "ms": 200,
+           "ease": "out",
+           "fade": 0,
+           "y": 8,
+           "blur": 8,
+           "delay": 350
+          },
+          "exit": {
+           "ms": 150,
+           "ease": "in",
+           "fade": 0,
+           "scale": 0.95,
+           "x": 16
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "kcards.0",
+           "s": {
+            "w": 20,
+            "h": 20,
+            "bw": [
+             2,
+             2,
+             2,
+             2
+            ],
+            "r": [
+             6,
+             6,
+             6,
+             6
+            ],
+            "bc": "@line-strong"
+           },
+           "c": []
+          },
+          {
+           "t": "text",
+           "id": "kcards.1",
+           "runs": [
+            {
+             "text": "cards"
+            }
+           ]
+          }
+         ],
+         "press": {
+          "handler": "h4"
+         },
+         "tip": "Packed"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ]
  },
  {
   "name": "aurora",
@@ -15003,8 +16488,8 @@
            ],
            [
             "L",
-            156.392,
-            85.195
+            172.334,
+            99.803
            ]
           ],
           "stroke": "@ink",
@@ -15021,8 +16506,8 @@
            ],
            [
             "L",
-            139.641,
-            52.598
+            61.323,
+            93.021
            ]
           ],
           "stroke": "@ink",
@@ -15034,13 +16519,13 @@
           "d": [
            [
             "M",
-            112.881,
-            135.562
+            147.798,
+            127.308
            ],
            [
             "L",
-            215.595,
-            102.188
+            41.012,
+            143.458
            ]
           ],
           "stroke": "@accent",
@@ -16580,7 +18065,7 @@
           },
           "runs": [
            {
-            "text": "58"
+            "text": "10"
            }
           ]
          },
@@ -16634,7 +18119,7 @@
           },
           "runs": [
            {
-            "text": "47"
+            "text": "15"
            }
           ]
          },
@@ -16660,7 +18145,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796299272248
+    "now": 1796302184239
    }
   }
  },
@@ -67954,7 +69439,575 @@
    "state": {
     "turns": 0
    }
-  }
+  },
+  "then": [
+   {
+    "after": 2500,
+    "state": {
+     "turns": 1
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "w": "fit",
+        "p": [
+         24,
+         24,
+         24,
+         24
+        ],
+        "tf": {
+         "persp": 300
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n2",
+         "s": {
+          "anim": {
+           "name": "tilt",
+           "ms": 6000,
+           "ease": "in-out",
+           "iter": "inf"
+          },
+          "tf": {
+           "persp": 300
+          }
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n3",
+           "s": {
+            "display": "flex",
+            "dir": "col",
+            "w": 300,
+            "fg": "#ffffff",
+            "shadow": [
+             {
+              "x": 0,
+              "y": 10,
+              "blur": 15,
+              "spread": -3,
+              "color": "#0000001a"
+             },
+             {
+              "x": 0,
+              "y": 4,
+              "blur": 6,
+              "spread": -4,
+              "color": "#0000001a"
+             }
+            ],
+            "gap": [
+             16,
+             16
+            ],
+            "p": [
+             20,
+             20,
+             20,
+             20
+            ],
+            "r": [
+             16,
+             16,
+             16,
+             16
+            ],
+            "bg": {
+             "linear": 135,
+             "stops": [
+              [
+               0,
+               "#0284c7"
+              ],
+              [
+               1,
+               "#4338ca"
+              ]
+             ]
+            },
+            "tf": {
+             "ry": 360
+            },
+            "tr": {
+             "props": [
+              "transform"
+             ],
+             "ms": 1000,
+             "ease": "spring",
+             "delay": 0
+            }
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n4",
+             "s": {
+              "display": "flex",
+              "dir": "row",
+              "align": "center",
+              "justify": "between"
+             },
+             "c": [
+              {
+               "t": "text",
+               "id": "n5",
+               "s": {
+                "opacity": 0.8,
+                "size": 12,
+                "weight": 600,
+                "lh": 1.4,
+                "track": 0.1,
+                "case": "upper"
+               },
+               "runs": [
+                {
+                 "text": "Boarding pass"
+                }
+               ]
+              },
+              {
+               "t": "icon",
+               "id": "n6",
+               "name": "plane-takeoff",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   2,
+                   22
+                  ],
+                  [
+                   "L",
+                   22,
+                   22
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                },
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   6.36,
+                   17.4
+                  ],
+                  [
+                   "L",
+                   4,
+                   17
+                  ],
+                  [
+                   "L",
+                   2,
+                   13
+                  ],
+                  [
+                   "L",
+                   3.1,
+                   12.45
+                  ],
+                  [
+                   "C",
+                   3.666,
+                   12.165,
+                   4.334,
+                   12.165,
+                   4.9,
+                   12.45
+                  ],
+                  [
+                   "L",
+                   5.07,
+                   12.55
+                  ],
+                  [
+                   "C",
+                   5.636,
+                   12.835,
+                   6.304,
+                   12.835,
+                   6.87,
+                   12.55
+                  ],
+                  [
+                   "L",
+                   8,
+                   12
+                  ],
+                  [
+                   "L",
+                   5,
+                   6
+                  ],
+                  [
+                   "L",
+                   5.9,
+                   5.55
+                  ],
+                  [
+                   "C",
+                   6.578,
+                   5.216,
+                   7.387,
+                   5.294,
+                   7.99,
+                   5.75
+                  ],
+                  [
+                   "L",
+                   12.01,
+                   8.75
+                  ],
+                  [
+                   "C",
+                   12.615,
+                   9.21,
+                   13.429,
+                   9.288,
+                   14.11,
+                   8.95
+                  ],
+                  [
+                   "L",
+                   18.3,
+                   6.89
+                  ],
+                  [
+                   "C",
+                   18.835,
+                   6.62,
+                   19.452,
+                   6.559,
+                   20.03,
+                   6.72
+                  ],
+                  [
+                   "L",
+                   21,
+                   7
+                  ],
+                  [
+                   "C",
+                   21.406,
+                   7.113,
+                   21.739,
+                   7.402,
+                   21.908,
+                   7.788
+                  ],
+                  [
+                   "C",
+                   22.077,
+                   8.174,
+                   22.063,
+                   8.616,
+                   21.87,
+                   8.99
+                  ],
+                  [
+                   "L",
+                   21.49,
+                   9.75
+                  ],
+                  [
+                   "C",
+                   21.26,
+                   10.21,
+                   20.89,
+                   10.59,
+                   20.42,
+                   10.83
+                  ],
+                  [
+                   "L",
+                   7.58,
+                   17.2
+                  ],
+                  [
+                   "C",
+                   7.202,
+                   17.387,
+                   6.775,
+                   17.45,
+                   6.36,
+                   17.38
+                  ],
+                  [
+                   "Z"
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 16
+              }
+             ]
+            },
+            {
+             "t": "box",
+             "id": "n7",
+             "s": {
+              "display": "flex",
+              "dir": "row",
+              "align": "end",
+              "justify": "between"
+             },
+             "c": [
+              {
+               "t": "box",
+               "id": "n8",
+               "s": {
+                "display": "flex",
+                "dir": "col"
+               },
+               "c": [
+                {
+                 "t": "text",
+                 "id": "n9",
+                 "s": {
+                  "size": 26,
+                  "weight": 700,
+                  "lh": 1.25,
+                  "track": -0.025
+                 },
+                 "runs": [
+                  {
+                   "text": "OSL"
+                  }
+                 ]
+                },
+                {
+                 "t": "text",
+                 "id": "n10",
+                 "s": {
+                  "opacity": 0.8,
+                  "size": 12,
+                  "lh": 1.4
+                 },
+                 "runs": [
+                  {
+                   "text": "Oslo"
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "t": "text",
+               "id": "n11",
+               "s": {
+                "opacity": 0.8,
+                "size": 16,
+                "lh": 1.5
+               },
+               "runs": [
+                {
+                 "text": "→"
+                }
+               ]
+              },
+              {
+               "t": "box",
+               "id": "n12",
+               "s": {
+                "display": "flex",
+                "dir": "col",
+                "align": "end"
+               },
+               "c": [
+                {
+                 "t": "text",
+                 "id": "n13",
+                 "s": {
+                  "size": 26,
+                  "weight": 700,
+                  "lh": 1.25,
+                  "track": -0.025
+                 },
+                 "runs": [
+                  {
+                   "text": "BGO"
+                  }
+                 ]
+                },
+                {
+                 "t": "text",
+                 "id": "n14",
+                 "s": {
+                  "opacity": 0.8,
+                  "size": 12,
+                  "lh": 1.4
+                 },
+                 "runs": [
+                  {
+                   "text": "Bergen"
+                  }
+                 ]
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "t": "box",
+             "id": "n15",
+             "s": {
+              "display": "flex",
+              "dir": "row",
+              "align": "center",
+              "justify": "between",
+              "size": 12,
+              "lh": 1.4
+             },
+             "c": [
+              {
+               "t": "box",
+               "id": "n16",
+               "s": {
+                "display": "flex",
+                "dir": "col"
+               },
+               "c": [
+                {
+                 "t": "text",
+                 "id": "n17",
+                 "s": {
+                  "opacity": 0.7
+                 },
+                 "runs": [
+                  {
+                   "text": "Seat"
+                  }
+                 ]
+                },
+                {
+                 "t": "text",
+                 "id": "n18",
+                 "s": {
+                  "weight": 600
+                 },
+                 "runs": [
+                  {
+                   "text": "14A"
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "t": "box",
+               "id": "n19",
+               "s": {
+                "display": "flex",
+                "dir": "col"
+               },
+               "c": [
+                {
+                 "t": "text",
+                 "id": "n20",
+                 "s": {
+                  "opacity": 0.7
+                 },
+                 "runs": [
+                  {
+                   "text": "Gate"
+                  }
+                 ]
+                },
+                {
+                 "t": "text",
+                 "id": "n21",
+                 "s": {
+                  "weight": 600
+                 },
+                 "runs": [
+                  {
+                   "text": "D7"
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "t": "box",
+               "id": "n22",
+               "s": {
+                "display": "flex",
+                "dir": "col",
+                "align": "end"
+               },
+               "c": [
+                {
+                 "t": "text",
+                 "id": "n23",
+                 "s": {
+                  "opacity": 0.7
+                 },
+                 "runs": [
+                  {
+                   "text": "Boards"
+                  }
+                 ]
+                },
+                {
+                 "t": "text",
+                 "id": "n24",
+                 "s": {
+                  "weight": 600
+                 },
+                 "runs": [
+                  {
+                   "text": "07:40"
+                  }
+                 ]
+                }
+               ]
+              }
+             ]
+            }
+           ],
+           "press": {
+            "handler": "h0"
+           },
+           "tip": "Turn"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ]
  },
  {
   "name": "timeline",
@@ -72491,6 +74544,1131 @@
     "spins": 0,
     "spinning": false
    }
-  }
+  },
+  "then": [
+   {
+    "after": 1200,
+    "state": {
+     "turn": 1920,
+     "picked": -1,
+     "spins": 1,
+     "spinning": true
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "pos": "rel",
+        "w": 300,
+        "h": 330,
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n2",
+         "s": {
+          "pos": "abs",
+          "w": 256,
+          "h": 256,
+          "inset": [
+           10,
+           null,
+           null,
+           22
+          ],
+          "tf": {
+           "rotate": 1920
+          },
+          "tr": {
+           "props": [
+            "transform"
+           ],
+           "ms": 3000,
+           "ease": {
+            "bezier": [
+             0.15,
+             0.85,
+             0.25,
+             1
+            ]
+           },
+           "delay": 0
+          }
+         },
+         "c": [
+          {
+           "t": "draw",
+           "id": "n3",
+           "s": {
+            "w": 256,
+            "h": 256
+           },
+           "vb": [
+            22,
+            10,
+            256,
+            256
+           ],
+           "ops": [
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               262,
+               138
+              ],
+              [
+               "C",
+               262,
+               178.014,
+               240.653,
+               214.988,
+               206,
+               234.995
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@apricot",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0.866,
+              0.5,
+              -0.5,
+              0.866,
+              114.352,
+              -81.767
+             ]
+            },
+            {
+             "op": "text",
+             "x": 209.756,
+             "y": 172.5,
+             "text": "tacos",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               206,
+               234.995
+              ],
+              [
+               "C",
+               171.347,
+               255.002,
+               128.653,
+               255.002,
+               94,
+               234.995
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@sky",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0,
+              1,
+              -1,
+              0,
+              357,
+              57
+             ]
+            },
+            {
+             "op": "text",
+             "x": 150,
+             "y": 207,
+             "text": "pasta",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               94,
+               234.995
+              ],
+              [
+               "C",
+               59.347,
+               214.988,
+               38,
+               178.014,
+               38,
+               138
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@mint",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              -0.866,
+              0.5,
+              -0.5,
+              -0.866,
+              254.648,
+              276.767
+             ]
+            },
+            {
+             "op": "text",
+             "x": 90.244,
+             "y": 172.5,
+             "text": "curry",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               38,
+               138
+              ],
+              [
+               "C",
+               38,
+               97.986,
+               59.347,
+               61.012,
+               94,
+               41.005
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@pink",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              -0.866,
+              -0.5,
+              0.5,
+              -0.866,
+              116.648,
+              238.256
+             ]
+            },
+            {
+             "op": "text",
+             "x": 90.244,
+             "y": 103.5,
+             "text": "pizza",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               94,
+               41.005
+              ],
+              [
+               "C",
+               128.653,
+               20.998,
+               171.347,
+               20.998,
+               206,
+               41.005
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@gold",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0,
+              -1,
+              1,
+              0,
+              81,
+              219
+             ]
+            },
+            {
+             "op": "text",
+             "x": 150,
+             "y": 69,
+             "text": "soup",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               206,
+               41.005
+              ],
+              [
+               "C",
+               240.653,
+               61.012,
+               262,
+               97.986,
+               262,
+               138
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@lavender",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0.866,
+              -0.5,
+              0.5,
+              0.866,
+              -23.648,
+              118.744
+             ]
+            },
+            {
+             "op": "text",
+             "x": 209.756,
+             "y": 103.5,
+             "text": "sushi",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "draw",
+         "id": "n4",
+         "s": {
+          "pos": "abs",
+          "w": 300,
+          "h": 270,
+          "inset": [
+           0,
+           null,
+           null,
+           0
+          ]
+         },
+         "vb": [
+          0,
+          0,
+          300,
+          270
+         ],
+         "ops": [
+          {
+           "op": "path",
+           "d": [
+            [
+             "M",
+             163,
+             138
+            ],
+            [
+             "C",
+             163,
+             145.18,
+             157.18,
+             151,
+             150,
+             151
+            ],
+            [
+             "C",
+             142.82,
+             151,
+             137,
+             145.18,
+             137,
+             138
+            ],
+            [
+             "C",
+             137,
+             130.82,
+             142.82,
+             125,
+             150,
+             125
+            ],
+            [
+             "C",
+             157.18,
+             125,
+             163,
+             130.82,
+             163,
+             138
+            ],
+            [
+             "Z"
+            ]
+           ],
+           "fill": "@raised"
+          },
+          {
+           "op": "path",
+           "d": [
+            [
+             "M",
+             150,
+             34
+            ],
+            [
+             "L",
+             139,
+             12
+            ],
+            [
+             "L",
+             161,
+             12
+            ],
+            [
+             "Z"
+            ]
+           ],
+           "fill": "@ink",
+           "stroke": "@ink",
+           "sw": 1,
+           "join": "round"
+          }
+         ]
+        },
+        {
+         "t": "text",
+         "id": "n5",
+         "s": {
+          "pos": "abs",
+          "opacity": 0.25,
+          "size": 28,
+          "weight": 600,
+          "track": -0.025,
+          "talign": "center",
+          "inset": [
+           null,
+           0,
+           20,
+           0
+          ]
+         },
+         "runs": [
+          {
+           "text": "…"
+          }
+         ]
+        }
+       ],
+       "press": {
+        "handler": "h0"
+       },
+       "tip": "Spin"
+      }
+     ]
+    }
+   },
+   {
+    "after": 3300,
+    "state": {
+     "turn": 1920,
+     "picked": 2,
+     "spins": 1,
+     "spinning": false
+    },
+    "tree": {
+     "t": "box",
+     "id": "n0",
+     "s": {
+      "size": 14,
+      "lh": 1.55,
+      "fg": "@ink",
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       12,
+       12
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n1",
+       "s": {
+        "pos": "rel",
+        "w": 300,
+        "h": 330,
+        "bw": [
+         1.5,
+         1.5,
+         1.5,
+         1.5
+        ],
+        "r": [
+         16,
+         16,
+         16,
+         16
+        ],
+        "bc": "@line",
+        "bg": "@raised"
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n2",
+         "s": {
+          "pos": "abs",
+          "w": 256,
+          "h": 256,
+          "inset": [
+           10,
+           null,
+           null,
+           22
+          ],
+          "tf": {
+           "rotate": 1920
+          },
+          "tr": {
+           "props": [
+            "transform"
+           ],
+           "ms": 3000,
+           "ease": {
+            "bezier": [
+             0.15,
+             0.85,
+             0.25,
+             1
+            ]
+           },
+           "delay": 0
+          }
+         },
+         "c": [
+          {
+           "t": "draw",
+           "id": "n3",
+           "s": {
+            "w": 256,
+            "h": 256
+           },
+           "vb": [
+            22,
+            10,
+            256,
+            256
+           ],
+           "ops": [
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               262,
+               138
+              ],
+              [
+               "C",
+               262,
+               178.014,
+               240.653,
+               214.988,
+               206,
+               234.995
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@apricot",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0.866,
+              0.5,
+              -0.5,
+              0.866,
+              114.352,
+              -81.767
+             ]
+            },
+            {
+             "op": "text",
+             "x": 209.756,
+             "y": 172.5,
+             "text": "tacos",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               206,
+               234.995
+              ],
+              [
+               "C",
+               171.347,
+               255.002,
+               128.653,
+               255.002,
+               94,
+               234.995
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@sky",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0,
+              1,
+              -1,
+              0,
+              357,
+              57
+             ]
+            },
+            {
+             "op": "text",
+             "x": 150,
+             "y": 207,
+             "text": "pasta",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               94,
+               234.995
+              ],
+              [
+               "C",
+               59.347,
+               214.988,
+               38,
+               178.014,
+               38,
+               138
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@mint",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              -0.866,
+              0.5,
+              -0.5,
+              -0.866,
+              254.648,
+              276.767
+             ]
+            },
+            {
+             "op": "text",
+             "x": 90.244,
+             "y": 172.5,
+             "text": "curry",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               38,
+               138
+              ],
+              [
+               "C",
+               38,
+               97.986,
+               59.347,
+               61.012,
+               94,
+               41.005
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@pink",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              -0.866,
+              -0.5,
+              0.5,
+              -0.866,
+              116.648,
+              238.256
+             ]
+            },
+            {
+             "op": "text",
+             "x": 90.244,
+             "y": 103.5,
+             "text": "pizza",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               94,
+               41.005
+              ],
+              [
+               "C",
+               128.653,
+               20.998,
+               171.347,
+               20.998,
+               206,
+               41.005
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@gold",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0,
+              -1,
+              1,
+              0,
+              81,
+              219
+             ]
+            },
+            {
+             "op": "text",
+             "x": 150,
+             "y": 69,
+             "text": "soup",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            },
+            {
+             "op": "path",
+             "d": [
+              [
+               "M",
+               150,
+               138
+              ],
+              [
+               "L",
+               206,
+               41.005
+              ],
+              [
+               "C",
+               240.653,
+               61.012,
+               262,
+               97.986,
+               262,
+               138
+              ],
+              [
+               "Z"
+              ]
+             ],
+             "fill": "@lavender",
+             "stroke": "@raised",
+             "sw": 3
+            },
+            {
+             "op": "push",
+             "m": [
+              0.866,
+              -0.5,
+              0.5,
+              0.866,
+              -23.648,
+              118.744
+             ]
+            },
+            {
+             "op": "text",
+             "x": 209.756,
+             "y": 103.5,
+             "text": "sushi",
+             "size": 16,
+             "fill": "#0b0b0c",
+             "anchor": "middle",
+             "base": "middle",
+             "weight": 600
+            },
+            {
+             "op": "pop"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "draw",
+         "id": "n4",
+         "s": {
+          "pos": "abs",
+          "w": 300,
+          "h": 270,
+          "inset": [
+           0,
+           null,
+           null,
+           0
+          ]
+         },
+         "vb": [
+          0,
+          0,
+          300,
+          270
+         ],
+         "ops": [
+          {
+           "op": "path",
+           "d": [
+            [
+             "M",
+             163,
+             138
+            ],
+            [
+             "C",
+             163,
+             145.18,
+             157.18,
+             151,
+             150,
+             151
+            ],
+            [
+             "C",
+             142.82,
+             151,
+             137,
+             145.18,
+             137,
+             138
+            ],
+            [
+             "C",
+             137,
+             130.82,
+             142.82,
+             125,
+             150,
+             125
+            ],
+            [
+             "C",
+             157.18,
+             125,
+             163,
+             130.82,
+             163,
+             138
+            ],
+            [
+             "Z"
+            ]
+           ],
+           "fill": "@raised"
+          },
+          {
+           "op": "path",
+           "d": [
+            [
+             "M",
+             150,
+             34
+            ],
+            [
+             "L",
+             139,
+             12
+            ],
+            [
+             "L",
+             161,
+             12
+            ],
+            [
+             "Z"
+            ]
+           ],
+           "fill": "@ink",
+           "stroke": "@ink",
+           "sw": 1,
+           "join": "round"
+          }
+         ]
+        },
+        {
+         "t": "text",
+         "id": "kdinner-1",
+         "s": {
+          "pos": "abs",
+          "size": 28,
+          "weight": 600,
+          "track": -0.025,
+          "talign": "center",
+          "anim": {
+           "name": "pop",
+           "ms": 400,
+           "ease": "spring",
+           "iter": 1
+          },
+          "inset": [
+           null,
+           0,
+           20,
+           0
+          ]
+         },
+         "runs": [
+          {
+           "text": "curry"
+          }
+         ]
+        }
+       ],
+       "press": {
+        "handler": "h0"
+       },
+       "tip": "Spin"
+      }
+     ]
+    }
+   }
+  ]
  }
 ]
