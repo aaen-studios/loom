@@ -8,7 +8,9 @@ module tests.protocol.core_update
 // everything has the instance update itself; the core sees it restart, tries
 // again every second, and is back on the new version by itself, with nothing
 // left behind. An instance that can't update itself where it runs (here, one
-// that says it's in Docker) is listed with why, and isn't offered Update.
+// that says it's in Docker) is listed with why, and isn't offered Update. Free up
+// space (`space`) lists the app's old downloads and the instance's old images, and
+// with `free` removes the downloads, keeping the current and newer releases'.
 //
 //     calx tests/protocol/core_update.calx
 import std.bytes
@@ -22,9 +24,10 @@ import std.process.{Child, Command, exit}
 import std.random.{Random}
 import std.thread.{Task, sleep}
 import std.time.{Instant}
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import core.cache.{Cache}
 import core.conn.{Conn, ToApp}
+import core.update.{Updater}
 import core.updates.{Hub}
 import server.update
 import shared.client.{json_of}
@@ -69,13 +72,14 @@ struct Core {
 }
 
 impl Core {
-    fn start(base: String, token: String, cache: String) -> Core ! Error {
+    fn start(base: String, token: String, cache: String, updates: String) -> Core ! Error {
         let inbox = Receiver<String>()
         let to_core = inbox.sender()
         let from_core = Receiver<ToApp>()
         var random = Random.system()
         var conn = Conn.new(some("http://{base}"), some(token.copy()), "loom-test-{random.next_u32()}", try Cache.open(cache), inbox, from_core.sender())
         conn.hub = some(Hub.new(String("0.0.1")))
+        if updates.len() > 0 { conn.updater = some(Updater.new(String("0.7.0"), String("windows-desktop"), String("http://127.0.0.1:9/manifest.json"), updates.copy())) }
         let t = unsafe { Thread.spawn(conn) }
         return Core { to_core: to_core, from_core: from_core, thread: some(t) }
     }
@@ -164,7 +168,7 @@ fn run(root: String, started: mut List<Child>) ! Error {
     let cmd = Command.new(exe.copy()).args([String("serve"), String("--data"), data.copy(), String("--port"), String("0"), String("--allow-root"), String("--test-fast-hashes"), String("--test-release"), "{base}/rel/manifest.json", public.copy()]).env_remove(String("INVOCATION_ID")).env_remove(String("LOOM_SERVICE")).own_group()
     let i = try Instance.launch(data.copy(), cmd)
     started.push(i.server)
-    var core = try Core.start(i.base.copy(), i.token.copy(), "{root}/core.db")
+    var core = try Core.start(i.base.copy(), i.token.copy(), "{root}/core.db", String())
     _ = try core.until("core.conn", 30000, live)
     core.send(Obj.new().s("t", String("release")).s("version", v2.copy()).done())
     let behind = try core.until("core.server", 10000, |f| bool_at(f.copy(), "behind") == some(true) and bool_at(f, "may") == some(true))
@@ -184,10 +188,18 @@ fn run(root: String, started: mut List<Child>) ! Error {
     // --- One that can't update itself where it runs says why ---
     let docker_data = "{root}/docker"
     try fs.make_dir_all(docker_data.copy())
-    let dcmd = Command.new(p2.copy()).args([String("serve"), String("--data"), docker_data.copy(), String("--port"), String("0"), String("--allow-root"), String("--test-fast-hashes")]).env(String("LOOM_SERVICE"), String("docker")).own_group()
+    let dcmd = Command.new(p2.copy()).args([String("serve"), String("--data"), docker_data.copy(), String("--port"), String("0"), String("--allow-root"), String("--test-fast-hashes")]).env(String("LOOM_SERVICE"), String("docker")).env(String("LOOM_COMPUTERS"), String("0")).own_group()
     let d = try Instance.launch(docker_data, dcmd)
     started.push(d.server)
-    var other = try Core.start(d.base.copy(), d.token.copy(), "{root}/core2.db")
+    // Its core is the app's first, with the app's updates folder: 0.7.0 runs, older
+    // releases' downloads are left, and one of 0.7.1's was cut short.
+    let updates = "{root}/updates"
+    for v in ["0.6.0", "0.6.1", "0.7.0", "0.7.1"] {
+        try fs.make_dir_all("{updates}/{v}")
+        try fs.write("{updates}/{v}/loom-setup.exe", "x".repeat(2000).to_bytes())
+    }
+    try fs.write("{updates}/0.7.1/loom-setup.exe.part", "x".repeat(500).to_bytes())
+    var other = try Core.start(d.base.copy(), d.token.copy(), "{root}/core2.db", updates.copy())
     _ = try other.until("core.conn", 30000, live)
     other.send(Obj.new().s("t", String("release")).s("version", "9{v2[1..]}").done())
     _ = try other.until("core.updates", 10000, cant)
@@ -198,6 +210,16 @@ fn run(root: String, started: mut List<Child>) ! Error {
     let still = try other.until("core.server", 5000, |f| bool_at(f, "behind") == some(true))
     if at(still.copy(), "update") != Json.Null { println("said: {still}") }
     try check(at(still, "update") == Json.Null, "and update everything leaves it alone")
+
+    // --- Free up space ---
+    other.send(Obj.new().s("t", String("space")).s("id", String("sp_1")).done())
+    let looked = try other.until("core.space", 10000, |f| str_at(f, "id") == some(String("sp_1")))
+    try check("{at(looked.copy(), "downloads")}" == #"[{"version":"0.6.0","size":2000},{"version":"0.6.1","size":2000},{"version":"unfinished","size":500}]"# and int_at(looked.copy(), "downloads_total") == some(4500), "space says which of the app's downloads would go: older releases' and the one cut short")
+    try check("{at(looked.copy(), "images")}" == "[]" and int_at(looked, "total") == some(0), "and the instance's images, of which one with no runtime has none")
+    try check(fs.exists("{updates}/0.6.0"), "and removes nothing")
+    other.send(Obj.new().s("t", String("space")).s("id", String("sp_2")).b("free", true).done())
+    let freed = try other.until("core.space", 10000, |f| str_at(f, "id") == some(String("sp_2")))
+    try check(int_at(freed, "downloads_freed") == some(4500) and not fs.exists("{updates}/0.6.0") and not fs.exists("{updates}/0.6.1") and fs.exists("{updates}/0.7.0/loom-setup.exe") and fs.exists("{updates}/0.7.1/loom-setup.exe") and not fs.exists("{updates}/0.7.1/loom-setup.exe.part"), "with free they go, and the current and newer releases' stay")
     other.stop()
 }
 
