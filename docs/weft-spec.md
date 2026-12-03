@@ -2,7 +2,7 @@
 
 Weft is loom's own UI language. An agent writes a view in it, and the apps draw that view natively in the chat: GPUI on the desktop, SwiftUI on the iPhone, and the DOM on loom.rip and in exports. No web view. It replaces inline HTML pages for nearly everything an agent shows in a reply; an HTML page stays as a rare escape hatch ([The escape hatch](#the-escape-hatch)).
 
-This is the whole language and how it travels. [PLAN.md, "Weft"](../PLAN.md#weft) has the decisions and the phases; [docs/weft-guide.md](weft-guide.md) is what agents are taught. What 0.6.2 adds (motion, sound, input, effects, outside data, shared state, saved apps, export) is planned in [docs/weft-apps.md](weft-apps.md) and moves here as it lands.
+This is the whole language and how it travels. [PLAN.md, "Weft"](../PLAN.md#weft) has the decisions and the phases; [docs/weft-guide.md](weft-guide.md) is what agents are taught. What 0.7.0 adds (motion, sound, input, effects, outside data, shared state, saved apps, export) is planned in [docs/weft-apps.md](weft-apps.md) and moves here as it lands.
 
 Contents:
 

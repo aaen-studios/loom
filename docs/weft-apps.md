@@ -1,6 +1,6 @@
-# Weft for real apps (0.6.2)
+# Weft for real apps (0.7.0)
 
-What Weft gains in 0.6.2 so agents can make real mini-apps in the chat: motion at the display's rate, sound, pointer and key input, faster drawing with effects, live data from outside, state that two agents share, a theme of its own, saving a view as an app, and export. It's the plan the area pull requests build to, under LOO-517 ([PLAN.md, "Weft for real apps"](../PLAN.md#weft-for-real-apps-062)). As each area lands, its part moves into [weft-spec.md](weft-spec.md), [weft-ir.md](weft-ir.md), [weft-reference.md](weft-reference.md) and [protocol.md](../protocol/protocol.md), and leaves this file; once all have, this file goes.
+What Weft gains in 0.7.0 so agents can make real mini-apps in the chat: motion at the display's rate, sound, pointer and key input, faster drawing with effects, live data from outside, state that two agents share, a theme of its own, saving a view as an app, and export. It's the plan the area pull requests build to, under LOO-517 ([PLAN.md, "Weft for real apps"](../PLAN.md#weft-for-real-apps-070)). As each area lands, its part moves into [weft-spec.md](weft-spec.md), [weft-ir.md](weft-ir.md), [weft-reference.md](weft-reference.md) and [protocol.md](../protocol/protocol.md), and leaves this file; once all have, this file goes.
 
 The launch video's scenes are the acceptance tests: the video may show nothing loom can't do ([The scenes](#the-scenes)).
 

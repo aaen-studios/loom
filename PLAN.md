@@ -316,7 +316,7 @@ Each is a card under LOO-517, merged to main behind the `weft` flag until the de
 | W8 | Teaching: templates, saved components, the guide, `weft_guide` and the gallery, the eval suite, Weft first in the defaults, the flag on | The eval suite passes and agents use views by themselves |
 | W9 | The component shop: packages, the registry and its admin area on loom.rip, the Shop tab, the agents' tools | A component is published from the app, reviewed, installed by an agent and drawn |
 
-### Weft for real apps (0.6.2)
+### Weft for real apps (0.7.0)
 
 Weft grows from cards into real mini-apps: what loom's launch video shows, an agent can make with `show_view`, on the desktop and the iPhone, and the video's scenes are the tests ([docs/weft-apps.md](docs/weft-apps.md), the plan until each part moves into the spec). Decided on 2 December 2026:
 
