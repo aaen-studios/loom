@@ -632,8 +632,22 @@ final class WeftAudio {
         if had { changes += 1 }
     }
 
-    func mayPlay(_ key: String) -> Bool {
-        !off && !background && seen.contains(key) && pressed.contains(key) && !muted.contains(key)
+    /// Whether the view may sound: on screen (or its video full screen), pressed in here,
+    /// not muted, and views can play sound.
+    func mayPlay(_ key: String, full: Bool = false) -> Bool {
+        !off && !background && (full || seen.contains(key)) && pressed.contains(key) && !muted.contains(key)
+    }
+
+    /// Whether the view is on screen with the app in front: its players move only then.
+    func shown(_ key: String) -> Bool { !background && seen.contains(key) }
+
+    /// loom's volume for views (Settings › Sounds).
+    var level: Double { volume }
+
+    /// The audio session, for a player: as loom's sounds have it.
+    func prepare() {
+        if !Mic.on { try? AVAudioSession.sharedInstance().setCategory(.ambient) }
+        try? AVAudioSession.sharedInstance().setActive(true)
     }
 
     /// Tells the mixer which views may sound now and which are on screen, and plays on
@@ -651,6 +665,7 @@ final class WeftAudio {
             return mixer.busy
         }
         if busy { start() }
+        WPlayers.shared.gate()
     }
 
     /// The person pressed in the view: from now on it may sound here.
@@ -701,6 +716,7 @@ final class WeftAudio {
                 if let since = audio.away[key], since.timeIntervalSinceNow <= -60 {
                     audio.away[key] = nil
                     audio.forget(key)
+                    WPlayers.shared.drop(key)
                 }
             }
         }
@@ -745,15 +761,22 @@ final class WeftAudio {
     /// person pressed in here: their keys, whether they're all muted, and the meters.
     func playing(_ inChat: (String) -> Bool) -> (keys: [String], muted: Bool, meter: [Float])? {
         guard !off else { return nil }
-        let (keys, meter): ([String], [Float]) = mixer.lock.withLock {
+        func ours(_ k: String) -> Bool { inChat(String(k.split(separator: "\u{1f}").first ?? "")) }
+        var (keys, meter): ([String], [Float]) = mixer.lock.withLock {
             let keys = mixer.decks.keys.filter { k in
-                pressed.contains(k) && mixer.going(k) && inChat(String(k.split(separator: "\u{1f}").first ?? ""))
-            }.sorted()
+                pressed.contains(k) && mixer.going(k) && ours(k)
+            }
             var m: [Float] = [0, 0, 0, 0]
             for k in keys { for i in 0 ..< 4 { m[i] = max(m[i], mixer.decks[k]?.meter[i] ?? 0) } }
             return (keys, m)
         }
+        // And its players heard, their meters from their waveforms.
+        for (k, m) in WPlayers.shared.heard() where pressed.contains(k) && ours(k) {
+            if !keys.contains(k) { keys.append(k) }
+            for i in 0 ..< 4 { meter[i] = max(meter[i], m[i]) }
+        }
         guard !keys.isEmpty else { return nil }
+        keys.sort()
         return (keys, keys.allSatisfy { muted.contains($0) }, meter)
     }
 

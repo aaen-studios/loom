@@ -474,7 +474,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "core.file", "id": f["id"], "path": JSON(path)])
             }
         case "file.get":
-            if let path = Sample.picture(f["file"].text) {
+            if let path = Sample.picture(f["file"].text) ?? Sample.pushedFile(f["file"].text) {
                 tell(["t": "core.file", "id": f["id"], "path": JSON(path)])
             } else {
                 tell(["t": "core.file", "id": f["id"], "error": ["code": "not_found", "message": "Sample files aren't kept."]])
@@ -1393,6 +1393,16 @@ enum Sample {
     ]
 
     /// The file of a sample picture, drawn the first time it's asked for.
+    /// A file put in the app's Caches for the sample, as `sample-files/<sha>.<ext>`: the
+    /// gallery's sound and video (design/weft/media), copied into a simulator to take
+    /// pictures of them playing.
+    static func pushedFile(_ sha: String) -> String? {
+        guard !sha.isEmpty, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("sample-files")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.first { $0.hasPrefix(sha + ".") }.map { dir.appendingPathComponent($0).path }
+    }
+
     static func picture(_ sha: String) -> String? {
         // The sky, the ground and the tomato of each: a tall one by day, a wide one at
         // dusk, leaves, and the rest of a week's.

@@ -8,9 +8,10 @@ module server.view_host
 // The instance and the host talk in lines of JSON, each naming a view by its
 // key. The instance sends `start` (`url`, the script as a data: URL of TSX;
 // `state`, or null for the script's own; `data`, `props`, `names`, the
-// components a script draws by name; `watched`), `data` (`data`, its bound
+// components a script draws by name; `watched`; `tz` and `locale`, the
+// person's clock and language), `data` (`data`, its bound
 // tables' new rows), `event` (`handler`, `value`,
-// `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`), `call` (`id`,
+// `id`), `watch` (`on`), `clock` (`tz`, `locale`: another device has it now), `acted` (`id`, `ok`, `value` or `error`), `call` (`id`,
 // `fn`, `args`, `agent`: an agent's view_call), `took` (the instance has taken
 // its last drawing from a frame or a timer) and `stop`.
 // The host sends `tree` (`tree`, the elements View() gave; `state`; `id`, the
@@ -91,6 +92,154 @@ function view() {
   for (const k of ["fetch", "WebSocket", "WebSocketStream", "EventSource", "XMLHttpRequest", "Request", "Response", "Headers", "BroadcastChannel", "Worker", "importScripts", "caches", "localStorage", "sessionStorage", "indexedDB", "navigator", "Deno", "close"]) {
     try { Object.defineProperty(globalThis, k, { value: undefined, writable: false, configurable: false }); } catch { try { delete globalThis[k]; } catch {} }
   }
+
+  // The person's clock and language (docs/weft-spec.md, "Logic"): the time zone
+  // and locale of the device that has the view on screen. Deno reads TZ once
+  // for every view, so Date here works its local fields out in the view's own
+  // zone, and Intl and toLocale…String take its zone and locale unless told.
+  const RealDate = Date;
+  const RealDTF = Intl.DateTimeFormat;
+  const hostZone = new RealDTF().resolvedOptions().timeZone || "UTC";
+  const hostLang = new RealDTF().resolvedOptions().locale || "en-US";
+  let zone = hostZone, lang = hostLang, fields = null, longName = null;
+  const offsets = new Map();
+  function setClock(tz, loc) {
+    try { new RealDTF("en-US", { timeZone: tz || hostZone }); zone = tz || hostZone; } catch { zone = hostZone; }
+    try { lang = Intl.getCanonicalLocales(loc || hostLang)[0] || hostLang; } catch { lang = hostLang; }
+    fields = new RealDTF("en-US", { timeZone: zone, hourCycle: "h23", era: "short", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+    longName = new RealDTF("en-US", { timeZone: zone, timeZoneName: "long" });
+    offsets.clear();
+  }
+  const utcOf = (y, mo, d, h, mi, s, ms) => {
+    const g = new RealDate(0);
+    g.setUTCFullYear(y, mo, d);
+    g.setUTCHours(h, mi, s, ms);
+    return g.getTime();
+  };
+  // How far the zone is ahead of UTC at `t`, in milliseconds (an old local
+  // mean time has seconds), the same through each quarter hour.
+  function offsetAt(t) {
+    const q = Math.floor(t / 900000);
+    const had = offsets.get(q);
+    if (had !== undefined) return had;
+    const at = q * 900000;
+    if (Math.abs(at) > 8.64e15) return 0;
+    const f = {};
+    for (const p of fields.formatToParts(new RealDate(at))) f[p.type] = p.value;
+    const y = f.era === "BC" || f.era === "B" ? 1 - Number(f.year) : Number(f.year);
+    const o = utcOf(y, f.month - 1, +f.day, f.hour % 24, +f.minute, +f.second, 0) - at;
+    if (offsets.size > 4096) offsets.clear();
+    offsets.set(q, o);
+    return o;
+  }
+  // The instant a time on the zone's clock is: the earlier of two in an hour
+  // the clock goes back, and as before the change in one it skips, as Date does.
+  function fromLocal(y, mo, d, h, mi, s, ms) {
+    const guess = utcOf(y, mo, d, h, mi, s, ms);
+    if (!Number.isFinite(guess)) return NaN;
+    const before = offsetAt(guess - 86400000), after = offsetAt(guess + 86400000);
+    let best = NaN;
+    for (const o of [before, after]) {
+      const t = guess - o;
+      if (offsetAt(t) === o && !(t >= best)) best = t;
+    }
+    return Number.isFinite(best) ? best : guess - before;
+  }
+  const timeOf = (d) => RealDate.prototype.getTime.call(d);
+  const localOf = (t) => new RealDate(t + offsetAt(t));
+  const partsOf = (t) => { const l = localOf(t); return [l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate(), l.getUTCHours(), l.getUTCMinutes(), l.getUTCSeconds(), l.getUTCMilliseconds()]; };
+  // A date written without a zone is on the person's clock; one with only a day, UTC.
+  // A zone is a Z or an offset after a time, or a zone's name.
+  const dayOnly = /^\s*[+-]?\d{4,6}(-\d\d(-\d\d)?)?\s*$/;
+  const zoned = /(\dZ|\d\d:\d\d(:\d\d(\.\d+)?)?\s*[+-]\d\d(:?\d\d)?|\b(GMT|UTC|UT|[ECMP][SD]T)\b.*)\s*$/i;
+  const isoTime = /^\s*[+-]?\d{4,6}-\d\d-\d\d[T ]\d\d:\d\d/;
+  function parseLocal(s) {
+    const t = RealDate.parse(s);
+    if (!Number.isFinite(t) || dayOnly.test(s) || zoned.test(s)) return t;
+    // Its fields, read on UTC's clock, which skips no hour as the host's may.
+    const u = RealDate.parse(isoTime.test(s) ? s.trim().replace(" ", "T") + "Z" : s + " UTC");
+    if (!Number.isFinite(u)) return t;
+    const h = new RealDate(u);
+    return fromLocal(h.getUTCFullYear(), h.getUTCMonth(), h.getUTCDate(), h.getUTCHours(), h.getUTCMinutes(), h.getUTCSeconds(), h.getUTCMilliseconds());
+  }
+  function ZDate(...a) {
+    if (!new.target) return new ZDate().toString();
+    let t;
+    if (a.length === 0) t = RealDate.now();
+    else if (a.length === 1) t = a[0] instanceof RealDate ? timeOf(a[0]) : typeof a[0] === "string" ? parseLocal(a[0]) : new RealDate(a[0]).getTime();
+    else {
+      const n = a.map(Number);
+      const y = Number.isInteger(n[0]) && n[0] >= 0 && n[0] <= 99 ? 1900 + n[0] : n[0];
+      t = fromLocal(y, n[1], a.length > 2 ? n[2] : 1, a.length > 3 ? n[3] : 0, a.length > 4 ? n[4] : 0, a.length > 5 ? n[5] : 0, a.length > 6 ? n[6] : 0);
+    }
+    return Reflect.construct(RealDate, [t], new.target);
+  }
+  Object.setPrototypeOf(ZDate, RealDate);
+  ZDate.parse = (s) => parseLocal(String(s));
+  // Date's own methods change in place, so a date the engine makes itself, as
+  // structuredClone does, is on the person's clock too.
+  const P = RealDate.prototype;
+  ZDate.prototype = P;
+  const real = {};
+  for (const k of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) real[k] = P[k];
+  const def = (k, fn) => Object.defineProperty(P, k, { value: fn, writable: true, configurable: true });
+  def("constructor", ZDate);
+  ["getFullYear", "getMonth", "getDate", "getHours", "getMinutes", "getSeconds", "getMilliseconds"].forEach((k, n) => def(k, function () { const t = timeOf(this); return Number.isFinite(t) ? partsOf(t)[n] : NaN; }));
+  def("getDay", function () { const t = timeOf(this); return Number.isFinite(t) ? localOf(t).getUTCDay() : NaN; });
+  def("getYear", function () { return this.getFullYear() - 1900; });
+  def("getTimezoneOffset", function () { const t = timeOf(this); return Number.isFinite(t) ? -offsetAt(t) / 60000 : NaN; });
+  // Setters change the local fields from `from` on, as many as they're given.
+  const setter = (from, most) => function (...v) {
+    let t = timeOf(this);
+    if (!Number.isFinite(t)) { if (from !== 0) return NaN; t = fromLocal(1970, 0, 1, 0, 0, 0, 0); }
+    const f = partsOf(t);
+    for (let k = 0; k < Math.min(Math.max(v.length, 1), most); k++) f[from + k] = Number(v[k]);
+    return RealDate.prototype.setTime.call(this, fromLocal(...f));
+  };
+  def("setFullYear", setter(0, 3));
+  def("setMonth", setter(1, 2));
+  def("setDate", setter(2, 1));
+  def("setHours", setter(3, 4));
+  def("setMinutes", setter(4, 3));
+  def("setSeconds", setter(5, 2));
+  def("setMilliseconds", setter(6, 1));
+  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const two = (n) => String(n).padStart(2, "0");
+  function dateText(t) {
+    const l = localOf(t), y = l.getUTCFullYear();
+    return DAYS[l.getUTCDay()] + " " + MONTHS[l.getUTCMonth()] + " " + two(l.getUTCDate()) + " " + (y < 0 ? "-" : "") + String(Math.abs(y)).padStart(4, "0");
+  }
+  function timeText(t) {
+    const l = localOf(t), o = Math.round(offsetAt(t) / 60000), a = Math.abs(o);
+    const name = (longName.formatToParts(new RealDate(t)).find((p) => p.type === "timeZoneName") || {}).value;
+    return two(l.getUTCHours()) + ":" + two(l.getUTCMinutes()) + ":" + two(l.getUTCSeconds()) + " GMT" + (o < 0 ? "-" : "+") + two(Math.floor(a / 60)) + two(a % 60) + (name ? " (" + name + ")" : "");
+  }
+  def("toString", function () { const t = timeOf(this); return Number.isFinite(t) ? dateText(t) + " " + timeText(t) : "Invalid Date"; });
+  def("toDateString", function () { const t = timeOf(this); return Number.isFinite(t) ? dateText(t) : "Invalid Date"; });
+  def("toTimeString", function () { const t = timeOf(this); return Number.isFinite(t) ? timeText(t) : "Invalid Date"; });
+  for (const k of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+    def(k, function (l, o) { return real[k].call(this, l === undefined ? lang : l, { timeZone: zone, ...(o || {}) }); });
+  }
+  globalThis.Date = ZDate;
+  // Intl's formatters, and what formats by them, in the view's language, and
+  // dates in its zone.
+  const inLang = (C, withZone) => {
+    const W = function (l, o) { return new C(l === undefined ? lang : l, withZone ? { timeZone: zone, ...(o || {}) } : o); };
+    W.prototype = C.prototype;
+    W.supportedLocalesOf = C.supportedLocalesOf;
+    return W;
+  };
+  Intl.DateTimeFormat = inLang(RealDTF, true);
+  for (const k of ["NumberFormat", "Collator", "PluralRules", "RelativeTimeFormat", "ListFormat", "DisplayNames", "Segmenter", "DurationFormat"]) if (typeof Intl[k] === "function") Intl[k] = inLang(Intl[k], false);
+  for (const [proto, k] of [[Number.prototype, "toLocaleString"], [BigInt.prototype, "toLocaleString"], [String.prototype, "toLocaleUpperCase"], [String.prototype, "toLocaleLowerCase"]]) {
+    const real = proto[k];
+    Object.defineProperty(proto, k, { value: function (l, o) { return real.call(this, l === undefined ? lang : l, o); }, writable: true, configurable: true });
+  }
+  const realCompare = String.prototype.localeCompare;
+  Object.defineProperty(String.prototype, "localeCompare", { value: function (that, l, o) { return realCompare.call(this, that, l === undefined ? lang : l, o); }, writable: true, configurable: true });
+  Object.defineProperty(globalThis, "timeZone", { get: () => zone, configurable: true });
+  Object.defineProperty(globalThis, "locale", { get: () => lang, configurable: true });
+  setClock("", "");
   const realSetTimeout = setTimeout, realSetInterval = setInterval, realClearTimeout = clearTimeout, realClearInterval = clearInterval;
   let watched = false;
   let mod = null;
@@ -359,6 +508,7 @@ function view() {
 
   async function begin(m) {
     watched = !!m.watched;
+    setClock(m.tz, m.locale);
     globalThis.data = Object.freeze(m.data ?? {});
     globalThis.props = Object.freeze(m.props ?? {});
     globalThis.state = m.state ?? {};
@@ -392,6 +542,11 @@ function view() {
     } else if (m.t === "took") {
       owed = Math.max(0, owed - 1);
       frameSoon();
+    } else if (m.t === "clock") {
+      // Another device has it on screen, or the one that has it moved: it
+      // draws again on that clock and in that language.
+      setClock(m.tz, m.locale);
+      turn(() => {});
     } else if (m.t === "data") {
       // Its bound tables changed: it draws again with their rows.
       globalThis.data = Object.freeze(m.data ?? {});
@@ -463,7 +618,7 @@ function start(m) {
     send({ t: "error", view: m.view, error: String(e.message) });
     stopView(m.view, "it failed: " + e.message);
   };
-  w.postMessage({ t: "start", url: m.url, state: m.state, data: m.data, props: m.props, names: m.names, watched: m.watched });
+  w.postMessage({ t: "start", url: m.url, state: m.state, data: m.data, props: m.props, names: m.names, watched: m.watched, tz: m.tz, locale: m.locale });
 }
 
 // A view whose code runs past its time is stopped. A Worker stopped in the
@@ -522,8 +677,9 @@ pub fn start(deno: String, folder: String, cache: String, waker: Waker) -> Child
     try fs.write_text(host.copy(), String(HOST))
     let args: List<String> = [String("run"), String("--quiet"), String("--no-prompt"), String("--no-remote"), String("--no-npm"), String("--no-config"), String("--no-lock"), String("--no-check"), String("--unstable-worker-options"), "--v8-flags=--max-old-space-size={MEMORY_MB}", host]
     var c = Command.new(deno).args(args).dir(folder.copy()).env_clear().env(String("DENO_DIR"), cache).env(String("NO_COLOR"), String("1")).env(String("DENO_NO_UPDATE_CHECK"), String("1"))
-    // Windows's own folder, which programs there need to start.
-    for name in ["SystemRoot", "SYSTEMROOT", "TEMP", "TMP"] {
+    // Windows's own folder, which programs there need to start, and the
+    // instance's time zone, which a view uses only where its person's isn't known.
+    for name in ["SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "TZ"] {
         if let v = env.variable(String(name)) { c = c.env(String(name), v) }
     }
     let child = try c.stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group().ends_with_this().spawn()
@@ -541,13 +697,19 @@ fn line_of(o: own Obj) -> String {
     return "{o.done()}\n"
 }
 
-// The line that starts `key`'s Worker with `script`.
-pub fn start_line(key: String, script: String, state: Json, data: Json, props: Json, names: List<String>, watched: bool) -> String {
+// The line that starts `key`'s Worker with `script`, on the clock `tz` and in
+// the language `locale` ("" for the instance's own).
+pub fn start_line(key: String, script: String, state: Json, data: Json, props: Json, names: List<String>, watched: bool, tz: String, locale: String) -> String {
     var ns = List<Json>()
     for n in names {
         ns.push(Json.Str(n.copy()))
     }
-    return line_of(Obj.new().s("t", String("start")).s("view", key).s("url", url(script)).j("state", state).j("data", data).j("props", props).j("names", Json.Array(ns)).b("watched", watched))
+    return line_of(Obj.new().s("t", String("start")).s("view", key).s("url", url(script)).j("state", state).j("data", data).j("props", props).j("names", Json.Array(ns)).b("watched", watched).s("tz", tz).s("locale", locale))
+}
+
+// The line that gives `key`'s Worker another clock and language.
+pub fn clock_line(key: String, tz: String, locale: String) -> String {
+    return line_of(Obj.new().s("t", String("clock")).s("view", key).s("tz", tz).s("locale", locale))
 }
 
 pub fn event_line(key: String, handler: String, value: Json, id: i64) -> String {
@@ -671,11 +833,15 @@ pub struct Live {
     // and `message`, `id`, `agent` and `conversation` say the reply its last
     // event came from, or the one it was saved in. "" for a view in one message.
     pub app: String
+    // The clock and language its Worker runs on: those of the device that has
+    // it on screen, else of the person's newest device (docs/weft-spec.md, "Logic").
+    pub tz: String
+    pub locale: String
 }
 
 pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
     let weft = int_at(view.copy(), "v") ?? 1
-    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), sounds: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, moves: List<(i64, u32)>(), dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), weft: weft, pressed: Map<i64, (u32, String)>(), scheme: String(), log: List<String>(), app: String() }
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), sounds: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, moves: List<(i64, u32)>(), dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), weft: weft, pressed: Map<i64, (u32, String)>(), scheme: String(), log: List<String>(), app: String(), tz: String(), locale: String() }
 }
 
 // What a session watching a view was sent last, by frame or by view.changed:
@@ -811,9 +977,12 @@ fn a_script_s_failure_says_its_line_in_the_view() {
 
 @test
 fn lines_name_their_view() {
-    let l = start_line(String("u m v"), String("export default function View() \{ return null \}"), Json.Null, Json.Null, Json.Null, [String("Stat")], true)
+    let l = start_line(String("u m v"), String("export default function View() \{ return null \}"), Json.Null, Json.Null, Json.Null, [String("Stat")], true, String("Europe/Oslo"), String("nb-NO"))
     let j = read(l.trim().copy()) ?? Json.Null
     assert(str_at(j.copy(), "t") == some(String("start")) and str_at(j.copy(), "view") == some(String("u m v")))
+    assert(str_at(j.copy(), "tz") == some(String("Europe/Oslo")) and str_at(j.copy(), "locale") == some(String("nb-NO")))
+    let c = read(clock_line(String("k"), String("UTC"), String("en-GB")).trim().copy()) ?? Json.Null
+    assert(str_at(c.copy(), "t") == some(String("clock")) and str_at(c.copy(), "tz") == some(String("UTC")) and str_at(c, "locale") == some(String("en-GB")))
     assert((str_at(j.copy(), "url") ?? String()).starts_with("data:text/tsx;base64,"))
     let e = read(event_line(String("k"), String("h2"), Json.Int(4), 7).trim().copy()) ?? Json.Null
     assert(str_at(e.copy(), "handler") == some(String("h2")) and int_at(e.copy(), "id") == some(7) and at(e, "value") == Json.Int(4))

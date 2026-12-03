@@ -669,6 +669,13 @@ impl Store {
             if text(r[1].copy()) == "sounds" { sounded = true }
         }
         if not sounded { try s.db.execute_script(String("ALTER TABLE devices ADD COLUMN sounds TEXT NOT NULL DEFAULT '';")) }
+        // Devices from before they said their language get the column, empty for not
+        // known (docs/weft-spec.md, "Logic").
+        var spoken = false
+        for r in try s.db.query(String("PRAGMA table_info(devices)")) {
+            if text(r[1].copy()) == "locale" { spoken = true }
+        }
+        if not spoken { try s.db.execute_script(String("ALTER TABLE devices ADD COLUMN locale TEXT NOT NULL DEFAULT '';")) }
         // People from before the owner set how many computers each may have awake get
         // the column, -1 for their role's. A loom from before ignores it.
         var computered = false
@@ -1292,6 +1299,24 @@ impl Store {
 
     pub fn update_device_tz(self, id: String, tz: String) ! Error {
         _ = try self.db.execute(String("UPDATE devices SET tz = ? WHERE id = ?"), [t(tz), t(id)])
+    }
+
+    // The language a device last said it writes in, BCP 47, such as nb-NO.
+    pub fn update_device_locale(self, id: String, locale: String) ! Error {
+        _ = try self.db.execute(String("UPDATE devices SET locale = ? WHERE id = ?"), [t(locale), t(id)])
+    }
+
+    // The time zone and language device `id` last said, "" for either it hasn't.
+    pub fn device_clock(self, id: String) -> (String, String) ! Error {
+        let r = try self.db.query_one(String("SELECT tz, locale FROM devices WHERE id = ?"), [t(id)]) else return (String(), String())
+        return (text(r[0].copy()), text(r[1].copy()))
+    }
+
+    // The time zone and language of `user`'s newest device that said each, "" for none.
+    pub fn user_clock(self, user: String) -> (String, String) ! Error {
+        let tz = try self.user_tz(user.copy())
+        let r = try self.db.query_one(String("SELECT locale FROM devices WHERE user = ? AND revoked = 0 AND locale != '' ORDER BY at DESC LIMIT 1"), [t(user)]) else return (tz, String())
+        return (tz, text(r[0].copy()))
     }
 
     // The sound prefs a device last said, as JSON, which its push sounds by.

@@ -2086,6 +2086,8 @@ final class Model {
     var passwordError: String?
     /// What's new: the releases the person hasn't seen, and the sheet (Model/WhatsNew.swift).
     var whatsNew = WhatsNewState()
+    /// Free up space: the server's disk and the images loom no longer needs (Model/Space.swift).
+    var space = SpaceState()
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
@@ -2702,7 +2704,7 @@ final class Model {
 
     /// Takes a frame from the core.
     func take(_ f: JSON) {
-        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) { return }
+        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || spaceFrame(f) { return }
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text
@@ -3512,12 +3514,15 @@ final class Model {
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
-        // The pictures views show, whole, and the app open on its own.
-        for sha in weftPictures(shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)).union(apps.view?.pictures ?? []) {
+        // The pictures views show, whole, and the app open on its own; a sound's or a
+        // video's file by its own name, so its player knows its kind.
+        let viewBlocks = shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)
+        let names = weftMediaNames(viewBlocks.compactMap(\.view) + [apps.view].compactMap { $0 })
+        for sha in weftPictures(viewBlocks).union(apps.view?.pictures ?? []) {
             if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
             let id = id("app.get")
             getting[id] = (sha, false)
-            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "picture"])
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": JSON(names[sha] ?? "picture")])
         }
         // And each view's tree for what was picked in it, again where it changed.
         out += weftSettle()

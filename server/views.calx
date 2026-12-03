@@ -690,9 +690,16 @@ fn picture_node(m: LinkedMap<String, Json>) -> bool {
     return name == "image" or name == "tiles"
 }
 
-// An `img` node's address, or a drawing's picture's, when it has no file yet.
+// An `img` node's address, or a drawing's picture's, when it has no file yet, or a
+// video's poster's from an address or a path, which is a picture too.
 fn waiting_url(x: Json) -> String? {
     let Json.Object(m) = x else return none
+    if let t = m.find(String("t")) {
+        if t.as_str() == some(String("media")) {
+            let u = m.find(String("poster_url")) else return none
+            return u.as_str()
+        }
+    }
     if not picture_node(m) { return none }
     if let f = m.find(String("file")) {
         if f.as_str() != none { return none }
@@ -701,11 +708,25 @@ fn waiting_url(x: Json) -> String? {
     return u.as_str()
 }
 
-// Whether `tree` has a picture by address with no file yet, for `kept` to fill.
-fn waits_for_pictures(tree: Json) -> bool {
+// Whether `x` is a sound or a video still waiting: on its path's file, or on its
+// file's name, which the apps keep it by, once `kept` has it.
+fn waiting_media(x: Json, kept: Map<String, Json>) -> bool {
+    let Json.Object(m) = x else return false
+    let t = m.find(String("t")) else return false
+    if t.as_str() != some(String("media")) { return false }
+    if m.contains(String("url")) { return true }
+    if m.contains(String("name")) { return false }
+    let f = m.find(String("file")) else return false
+    let sha = f.as_str() else return false
+    return kept.contains(media_key(sha))
+}
+
+// Whether `tree` has a picture, a sound or a video by address with no file yet,
+// or a sound or a video without the name `kept` has for it, for `kept` to fill.
+fn waits_for_pictures(tree: Json, kept: Map<String, Json>) -> bool {
     var any = false
     tree.walk(|_, x| {
-        if not any and waiting_url(x) != none { any = true }
+        if not any and (waiting_url(x) != none or waiting_media(x, kept)) { any = true }
     })
     return any
 }
@@ -719,7 +740,7 @@ pub fn told_src(url: String) -> String {
 // `view` with the pictures `kept` has (each address's `{file, iw, ih}`, as the
 // person's file) in place of their addresses, one rev on when any changed.
 pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
-    if kept.len() == 0 or not waits_for_pictures(view) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
+    if kept.len() == 0 or not waits_for_pictures(view, kept) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
     var swapped = false
     let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
     if not swapped { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
@@ -730,7 +751,7 @@ pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
 // `view`, before any app has it, with the pictures `kept` has in place of their
 // addresses, as `pictured` puts them, its rev as it is.
 pub fn with_pictures(view: Json, kept: Map<String, Json>) -> Json {
-    if kept.len() == 0 or not waits_for_pictures(view) { return view.copy() }
+    if kept.len() == 0 or not waits_for_pictures(view, kept) { return view.copy() }
     var swapped = false
     let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
     if not swapped { return view.copy() }
@@ -754,6 +775,29 @@ fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
                         return merge(without(j.copy(), "url"), k.copy())
                     }
                 }
+            }
+            // A sound or video from a path, and a video's poster from one; and the
+            // file's name, which the apps keep it by, so their players know its kind.
+            if str_at(j.copy(), "t") == some(String("media")) {
+                var n = j.copy()
+                for (from, to) in [("url", "file"), ("poster_url", "poster")] {
+                    let u = str_at(n.copy(), from) else continue
+                    let k = kept.find(picture_key(u)) else continue
+                    let f = str_at(k.copy(), "file") else continue
+                    swapped = true
+                    n = merge(without(n, from), Obj.new().s(to, f).done())
+                }
+                if str_at(n.copy(), "name") == none {
+                    if let f = str_at(n.copy(), "file") {
+                        if let k = kept.find(media_key(f)) {
+                            if let name = str_at(k.copy(), "name") {
+                                swapped = true
+                                n = merge(n, Obj.new().s("name", name).done())
+                            }
+                        }
+                    }
+                }
+                return n
             }
             var o = Obj.new()
             for (key, v) in m {
@@ -927,12 +971,84 @@ fn mark_missing(j: Json, given: Map<String, String>, whys: Map<String, String>) 
     }
 }
 
-// The person's files `view` draws: each `img`'s `file` and each drawing's
-// `image` (docs/weft-ir.md), by SHA-256, once each.
+// The person's files `view` draws: each `img`'s `file`, each drawing's `image`
+// and each video's `poster` (docs/weft-ir.md), by SHA-256, once each.
 pub fn picture_files(view: Json) -> List<String> {
     var out = List<String>()
     gather_files(at(view, "tree"), mut out)
     return out
+}
+
+// The person's files `view` plays: each `media`'s `file`, once each, with its
+// kind ("audio" or "video").
+pub fn media_files(view: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    gather_media(at(view, "tree"), "file", mut out)
+    return out
+}
+
+// The sounds and videos `view` gives as paths in its agent's folder or the
+// shared folder (`media`'s `url`), once each, with their kind: the instance
+// reads each and keeps it as the person's file, as it does a picture's.
+pub fn media_paths(view: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    gather_media(at(view, "tree"), "url", mut out)
+    return out
+}
+
+// Where they are, gone through without copying, as a big drawing is each time
+// it's drawn again.
+fn gather_media(j: Json, key: str, out: mut List<(String, String)>) {
+    j.walk(|_, x| {
+        if let p = media_of(x, key) {
+            if not out.any(|o| o.0 == p.0) { out.push(p) }
+        }
+    })
+}
+
+// A `media` node's `key` ("file" or "url") and its kind, when it has one.
+fn media_of(x: Json, key: str) -> (String, String)? {
+    let Json.Object(m) = x else return none
+    let t = m.find(String("t")) else return none
+    if t.as_str() != some(String("media")) { return none }
+    let v = m.find(String(key)) else return none
+    let f = v.as_str() else return none
+    var kind = String("audio")
+    if let k = m.find(String("kind")) { kind = k.as_str() ?? String("audio") }
+    return some((f, kind))
+}
+
+// What the name of the person's file `sha` that a view plays is kept by, beside
+// its pictures: {name}.
+pub fn media_key(sha: String) -> String {
+    return "media:{sha}"
+}
+
+// The most bytes a sound or video a view plays may be, as attach_files takes.
+pub const MEDIA_MOST: i64 = 67108864
+
+// What a file of type `mime` named `name` is to a view's player: "audio" for a
+// WAV, an MP3, an M4A or a FLAC, "video" for an MP4, a MOV or an M4V, which
+// every app plays; none for anything else. A video's sound plays in <audio> too.
+pub fn media_kind(mime: String, name: String) -> str? {
+    let low = name.to_lower_root()
+    let ext = if let dot = low.find_last(".") { low[dot + 1..].copy() } else { String() }
+    let m = mime.to_lower_root().copy()
+    if m == "video/mp4" or m == "video/quicktime" or m == "video/x-m4v" or " mp4 mov m4v ".contains(" {ext} ") { return some("video") }
+    if m == "audio/mpeg" or m == "audio/mp3" or m == "audio/wav" or m == "audio/x-wav" or m == "audio/wave" or m == "audio/flac" or m == "audio/mp4" or m == "audio/x-m4a" or m == "audio/aac" { return some("audio") }
+    if " mp3 wav m4a flac ".contains(" {ext} ") { return some("audio") }
+    return none
+}
+
+// Why a file of the person's can't be played as `kind` ("audio" or "video") in
+// a view: its type or its size; none when it can.
+pub fn media_unplayable(kind: String, mime: String, name: String, size: i64) -> String? {
+    let found = media_kind(mime, name)
+    if found == none or (kind == "video" and found != some("video")) {
+        return some(String(if kind == "video" { "it isn't a video loom plays: an MP4, a MOV or an M4V" } else { "it isn't a sound loom plays: a WAV, an MP3, an M4A or a FLAC, or a video's sound" }))
+    }
+    if size > MEDIA_MOST { return some("it's {size / 1048576} MB, and a view plays {MEDIA_MOST / 1048576} MB at most") }
+    return none
 }
 
 fn gather_files(j: Json, out: mut List<String>) {
@@ -941,6 +1057,11 @@ fn gather_files(j: Json, out: mut List<String>) {
             let kind = str_at(j.copy(), if str_at(j.copy(), "op") != none { "op" } else { "t" }) ?? String()
             if kind == "img" or kind == "image" or kind == "tiles" {
                 if let f = str_at(j.copy(), "file") {
+                    if is_sha(f.copy()) and not out.contains(f.copy()) { out.push(f) }
+                }
+            }
+            if kind == "media" {
+                if let f = str_at(j.copy(), "poster") {
                     if is_sha(f.copy()) and not out.contains(f.copy()) { out.push(f) }
                 }
             }
@@ -1868,6 +1989,35 @@ fn a_move_that_changes_only_what_s_drawn_is_told_apart() {
     let field = merge(had.copy(), Obj.new().j("tree", parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[]},{"t":"input","id":"n2","value":"1"}]}"#))!).done())
     assert(not only_drawn(field.copy(), merge(field, Obj.new().j("tree", valued).done())))
     assert(not only_drawn(had.copy(), merge(had.copy(), Obj.new().s("title", String("New")).done())))
+}
+
+@test
+fn a_views_sounds_and_videos_are_the_persons_files_it_plays() {
+    let sha = String("ab").repeat(32)
+    let poster = String("cd").repeat(32)
+    let source = "<view><video src=\"clips/voss.mp4\" poster=\"loom:file/{poster}\" /><audio src=\"loom:file/{sha}\" /><video src=\"loom:file/{sha}\" poster=\"pictures/voss.jpg\" /></view>"
+    let b = build(source, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let files = media_files(b.view.copy())
+    assert(files.len() == 1 and files[0].0 == sha and files[0].1 == "audio", "{files.len()}")
+    let paths = media_paths(b.view.copy())
+    assert(paths.len() == 1 and paths[0].0 == "clips/voss.mp4" and paths[0].1 == "video")
+    // The poster's file is a picture the view draws, and one from a path is read as one.
+    assert(picture_files(b.view.copy()) == [poster.copy()])
+    assert(path_urls(b.view.copy()) == [String("pictures/voss.jpg")])
+    // Kept, the paths become the person's files.
+    var kept = Map<String, Json>()
+    kept.insert(String("clips/voss.mp4"), Obj.new().s("file", String("ef").repeat(32)).done())
+    kept.insert(String("pictures/voss.jpg"), Obj.new().s("file", String("12").repeat(32)).i("iw", 10).i("ih", 10).done())
+    kept.insert(media_key(sha.copy()), Obj.new().s("name", String("Voice note.m4a")).done())
+    let shown = "{with_pictures(b.view, kept)}"
+    assert(shown.contains("\"kind\":\"video\",\"poster\":\"{poster}\"") and shown.contains("\"file\":\"{String("ef").repeat(32)}\"") and shown.contains("\"poster\":\"{String("12").repeat(32)}\"") and not shown.contains("\"url\"") and not shown.contains("poster_url") and shown.contains("\"kind\":\"audio\",\"file\":\"{sha}\",\"loop\":false,\"name\":\"Voice note.m4a\""), shown)
+    // What loom plays.
+    assert(media_kind(String("video/mp4"), String("a.mp4")) == some("video") and media_kind(String("application/octet-stream"), String("Voice note.M4A")) == some("audio"))
+    assert(media_kind(String("audio/ogg"), String("a.ogg")) == none and media_kind(String("video/webm"), String("a.webm")) == none)
+    assert(media_unplayable(String("audio"), String("video/mp4"), String("a.mp4"), 1000) == none)
+    assert((media_unplayable(String("video"), String("audio/mpeg"), String("a.mp3"), 1000) ?? String()).contains("isn't a video"))
+    assert((media_unplayable(String("audio"), String("audio/mpeg"), String("a.mp3"), MEDIA_MOST + 1) ?? String()).contains("64 MB at most"))
 }
 
 // The id of the first node in `view`'s tree that's a `t` named `name`.

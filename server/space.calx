@@ -1,0 +1,457 @@
+module server.space
+
+// Room on the disk (PLAN.md, "Room on the disk"): the container images loom
+// pulled or built itself and no longer needs, removed after an update, once a
+// day, before an update that wouldn't fit, and when the owner asks (`instance.space`).
+//
+// Only loom's own images are ever looked at: the sandboxes' (`ghcr.io/aaen-studios/loom`)
+// and the computers' (`ghcr.io/aaen-studios/loom-computer`, and `localhost/loom-computer…`
+// built here). Of those, it keeps every image a container uses, running or
+// stopped, since a stopped computer holds its agent's disk; the ones this loom
+// runs now; the sandboxes' image of the release before, to go back to; and any
+// newer release's. The rest go, with `rmi` and never `-f`, so the runtime
+// refuses whatever it knows is still used.
+import std.fs
+import std.io
+import std.json.{Json}
+import std.net.{Waker as LoopWaker}
+import std.thread.{Task}
+import shared.obj.{Obj}
+import shared.release.{newer}
+import shared.space.{is_version, size_text}
+import server.computer.{IMAGE as COMPUTER_IMAGE, Runtime, built_tag, images_for}
+import server.sandbox
+import server.systems.{systems}
+
+/// The room an update's sandbox image takes, which the new loom pulls once it starts.
+pub const IMAGE_ROOM: i64 = 2000000000
+
+/// An image the runtime has: its name (`repository:tag`), its id (without
+/// `sha256:`), and its size in bytes.
+pub struct Image {
+    pub name: String
+    pub id: String
+    pub size: i64
+}
+
+/// Whether `name` is one of loom's own images.
+pub fn ours(name: String) -> bool {
+    let (repo, _) = split(name)
+    return repo == sandbox.IMAGE or repo == COMPUTER_IMAGE or repo == "localhost/loom-computer" or repo.starts_with("localhost/loom-computer-")
+}
+
+// A name's repository and tag. A port in the registry's address has a `:` too, so
+// the tag is after the last `:` that comes after the last `/`.
+fn split(name: String) -> (String, String) {
+    let slash = name.find_last("/") ?? 0
+    if let k = name.find_last(":") {
+        if k > slash { return (name[..k].copy(), name[k + 1..].copy()) }
+    }
+    return (name.copy(), String("latest"))
+}
+
+// Whether `version` is a release's, which has images of its own: not a build from source.
+fn release(version: String) -> bool {
+    return is_version(version.copy()) and not version.contains("-dev") and not version.starts_with("0.0.0")
+}
+
+// A computer image's tag less its system, as "0.6.0-ubuntu" is 0.6.0's for Ubuntu.
+fn computer_version(tag: String) -> String {
+    for s in systems() {
+        let end = "-{s.id}"
+        if tag.ends_with(end.copy()) { return tag[..tag.len() - end.len()].copy() }
+    }
+    return tag.copy()
+}
+
+/// The images loom `version` runs now, which are never removed: the sandboxes'
+/// image (`sandbox_image`, or "" for none), and each system's computer image,
+/// fetched for the release or built here.
+pub fn in_use(version: String, sandbox_image: String) -> List<String> {
+    var out = List<String>()
+    if sandbox_image.len() > 0 {
+        let (repo, tag) = split(sandbox_image.copy())
+        out.push("{repo}:{tag}")
+    }
+    for s in systems() {
+        for name in images_for(version.copy(), s.id.copy()) { out.push(name.copy()) }
+        let built = built_tag(s.id.copy())
+        if not out.contains(built.copy()) { out.push(built) }
+    }
+    return out
+}
+
+/// The images to remove, from those the runtime has (`images`), the ids of those a
+/// container uses, running or stopped (`used`), the version loom runs, and the
+/// images it runs now (`keep`, from `in_use`).
+pub fn removable(images: List<Image>, used: List<String>, version: String, keep: List<String>) -> List<Image> {
+    // The sandboxes' image of the release before this one, kept to go back to.
+    var before = String()
+    if release(version.copy()) {
+        for im in images {
+            let (repo, tag) = split(im.name.copy())
+            if repo != sandbox.IMAGE or not release(tag.copy()) or not newer(version.copy(), tag.copy()) { continue }
+            if before.len() == 0 or newer(tag.copy(), before.copy()) { before = tag.copy() }
+        }
+    }
+    var out = List<Image>()
+    for im in images {
+        if not ours(im.name.copy()) or used.contains(im.id.copy()) or keep.contains(im.name.copy()) { continue }
+        let (repo, tag) = split(im.name.copy())
+        let gone = if repo.starts_with("localhost/") {
+            // Built here from an older loom's Containerfile.
+            true
+        } else if tag == "latest" {
+            // What a build from source, or a release whose own image couldn't be
+            // fetched, ran; fetched again if it's wanted.
+            true
+        } else {
+            let v = if repo == sandbox.IMAGE { tag.copy() } else { computer_version(tag.copy()) }
+            // Only a release's images are told apart by their version: a build from
+            // source keeps them all, as it does any tag it doesn't know.
+            release(version.copy()) and release(v.copy()) and newer(version.copy(), v.copy()) and not (repo == sandbox.IMAGE and v == before)
+        }
+        if gone { out.push(im.copy()) }
+    }
+    return out
+}
+
+/// How much removing `gone` frees, of `images`: an image goes only once its every
+/// name does, and each counts once, however many names it had.
+pub fn frees(images: List<Image>, gone: List<Image>) -> i64 {
+    var counted = List<String>()
+    var total: i64 = 0
+    for g in gone {
+        if counted.contains(g.id.copy()) { continue }
+        counted.push(g.id.copy())
+        var all_names = true
+        for im in images {
+            if im.id != g.id { continue }
+            var named = false
+            for x in gone {
+                if x.name == im.name { named = true }
+            }
+            if not named { all_names = false }
+        }
+        if all_names { total += g.size }
+    }
+    return total
+}
+
+/// `gone`, each with the room it frees as its size: an image's whole size on the first
+/// of its names, once its every name goes, and nothing on the others, so the sizes add
+/// up to what `frees` says.
+pub fn shares(images: List<Image>, gone: List<Image>) -> List<Image> {
+    var out = List<Image>()
+    var counted = List<String>()
+    for g in gone.copy() {
+        var im = g.copy()
+        if counted.contains(g.id.copy()) {
+            im.size = 0
+        } else {
+            counted.push(g.id.copy())
+            let mine = gone.filter(|x| x.id == g.id)
+            im.size = frees(images.copy(), mine)
+        }
+        out.push(im)
+    }
+    return out
+}
+
+// --- With the runtime ---
+
+/// What a look at the runtime found: loom's images, the ids containers use, and the
+/// room left where the runtime keeps them (-1 where it can't be told).
+pub struct Found {
+    pub images: List<Image>
+    pub used: List<String>
+    pub free: i64
+}
+
+fn plain_id(id: String) -> String {
+    return id.trim().trim_prefix("sha256:").copy()
+}
+
+/// Looks at what `rt` has. Fails when it can't tell which images containers use,
+/// since then nothing is removed.
+pub fn look(rt: Runtime) -> Found ! Error {
+    let (listed, names_said, why) = rt.output([String("image"), String("ls"), String("--format"), String(#"{{.Repository}}:{{.Tag}}"#)])
+    if not listed { fail "the runtime didn't list its images: {why}" }
+    var names = List<String>()
+    for line in names_said.lines() {
+        let n = line.trim().copy()
+        if n.len() > 0 and ours(n.copy()) and not names.contains(n.copy()) { names.push(n) }
+    }
+    var images = List<Image>()
+    if names.len() > 0 {
+        var args: List<String> = [String("image"), String("inspect"), String("--format"), String(#"{{.Id}} {{.Size}}"#)]
+        args.extend(names.copy())
+        let (inspected, said, why2) = rt.output(args)
+        if not inspected { fail "the runtime didn't say what its images are: {why2}" }
+        let lines = said.lines()
+        if lines.len() != names.len() { fail "the runtime said {lines.len()} images for {names.len()} names" }
+        for k in 0..names.len() {
+            let (id, size) = lines[k].trim().split_once(" ") ?? (lines[k].trim().copy(), String("0"))
+            images.push(Image { name: names[k].copy(), id: plain_id(id), size: i64.parse(size.trim()) ?? 0 })
+        }
+    }
+    let (ps_ok, ids_said, why3) = rt.output([String("ps"), String("-a"), String("-q")])
+    if not ps_ok { fail "the runtime didn't list its containers: {why3}" }
+    var ids = List<String>()
+    for line in ids_said.lines() {
+        if line.trim().len() > 0 { ids.push(line.trim().copy()) }
+    }
+    var used = List<String>()
+    if ids.len() > 0 {
+        var args: List<String> = [String("container"), String("inspect"), String("--format"), String(#"{{.Image}}"#)]
+        args.extend(ids)
+        let (inspected, said, why4) = rt.output(args)
+        if not inspected { fail "the runtime didn't say which images its containers use: {why4}" }
+        for line in said.lines() {
+            let id = plain_id(line.copy())
+            if id.len() > 0 and not used.contains(id.copy()) { used.push(id) }
+        }
+    }
+    return Found { images: images, used: used, free: free_in_store(rt) }
+}
+
+/// The room left where `rt` keeps its images, or -1 where it can't be told, as for
+/// an engine in a VM of its own.
+pub fn free_in_store(rt: Runtime) -> i64 {
+    if rt.host.len() > 0 { return -1 }
+    let format = if rt.kind == "docker" { String(#"{{.DockerRootDir}}"#) } else { String(#"{{.Store.GraphRoot}}"#) }
+    let (ok_info, root, _) = rt.output([String("info"), String("--format"), format])
+    if not ok_info or root.trim().len() == 0 { return -1 }
+    return free_at(root.trim().copy())
+}
+
+/// The room left on the disk that holds `path`, or -1 where it can't be told.
+pub fn free_at(path: String) -> i64 {
+    return match unsafe { fs.disk_usage(path) } {
+        ok(d) => i64.wrap(d.available),
+        err(_) => -1,
+    }
+}
+
+/// What a clean-up did: the names it removed, those the runtime refused, and the
+/// room it freed.
+pub struct Cleaned {
+    pub removed: List<String>
+    pub refused: List<String>
+    pub freed: i64
+}
+
+/// Removes `gone` from `rt`, of what it found (`f`). The room freed is what the disk
+/// says, where it can tell, or else the images' sizes.
+pub fn clean(rt: Runtime, f: Found, gone: List<Image>) -> Cleaned {
+    var removed = List<String>()
+    var refused = List<String>()
+    var went = List<Image>()
+    for im in gone.copy() {
+        let (done, _, why) = rt.output([String("rmi"), im.name.copy()])
+        if done {
+            removed.push(im.name.copy())
+            went.push(im.copy())
+        } else {
+            eprintln("loom: {im.name} stays: {why}")
+            refused.push(im.name.copy())
+        }
+    }
+    var freed = frees(f.images.copy(), went)
+    if f.free >= 0 and removed.len() > 0 {
+        let after = free_in_store(rt)
+        if after >= f.free { freed = after - f.free }
+    }
+    return Cleaned { removed: removed, refused: refused, freed: freed }
+}
+
+/// The disk that holds `path`, the instance's data folder, as the app shows it: how
+/// much is free and how big it is, in bytes; nothing where it can't be told.
+pub fn disk_json(path: String) -> Json {
+    return match unsafe { fs.disk_usage(path) } {
+        ok(d) => Obj.new().i("disk_free", i64.wrap(d.available)).i("disk_total", i64.wrap(d.total)).done(),
+        err(_) => Obj.new().done(),
+    }
+}
+/// The line for the log, and the app, after a clean-up.
+pub fn told(c: Cleaned) -> String {
+    if c.removed.len() == 0 { return String("loom: no old images to remove") }
+    let what = if c.removed.len() == 1 { String("1 old image") } else { "{c.removed.len()} old images" }
+    return "loom: removed {what} ({c.removed.join(", ")}), which freed {size_text(c.freed)}"
+}
+
+/// Says `line` in the log at once: standard output is otherwise written out only
+/// later, and a clean-up is what someone looking at the log after an update wants.
+pub fn log(line: String) {
+    println(line)
+    io.flush()
+}
+// --- On a thread of its own ---
+
+/// What the thread is asked: to look at `rt` for what loom `version` doesn't need,
+/// `keep` aside, and with `free` to remove it. `n` says whose it is.
+pub struct Job {
+    pub n: i64
+    pub rt: Runtime
+    pub version: String
+    pub keep: List<String>
+    pub free: bool
+}
+
+/// What it found, or removed, or why it couldn't.
+pub struct Back {
+    pub n: i64
+    pub plan: List<Image>    // what goes, or went
+    pub total: i64    // and the room it frees
+    pub cleaned: Cleaned?    // what removing it did, with `free`
+    pub disk: i64    // the room left after, or -1
+    pub error: String
+}
+
+struct Worker {
+    job: Job
+    back: Sender<Back>
+    wake: LoopWaker
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        w.back.send(work(w.job.copy()))
+        w.wake.wake()
+    }
+}
+
+/// Does `job` here and now: the thread's work, and an update's before it downloads.
+pub fn work(job: Job) -> Back {
+    let f = match look(job.rt.copy()) {
+        ok(f) => f,
+        err(e) => return Back { n: job.n, plan: List<Image>(), total: 0, cleaned: none, disk: -1, error: "{e}" },
+    }
+    let plan = shares(f.images.copy(), removable(f.images.copy(), f.used.copy(), job.version.copy(), job.keep.copy()))
+    let total = frees(f.images.copy(), plan.copy())
+    if not job.free or plan.len() == 0 { return Back { n: job.n, plan: plan, total: total, cleaned: none, disk: f.free, error: String() } }
+    let c = clean(job.rt.copy(), f, plan.copy())
+    return Back { n: job.n, plan: plan, total: total, cleaned: some(c), disk: free_in_store(job.rt.copy()), error: String() }
+}
+
+/// Starts `job` on a thread of its own, which sends `back` what it did and wakes the loop.
+pub fn start(job: own Job, back: own Sender<Back>, wake: LoopWaker) {
+    _ = unsafe { Thread.spawn(Worker { job: job, back: back, wake: wake }) }
+}
+
+/// What the app hears: each image that goes, with its size, and the room it frees.
+pub fn plan_json(b: Back) -> Json {
+    var items = List<Json>()
+    for im in b.plan {
+        items.push(Obj.new().s("name", im.name.copy()).i("size", im.size).done())
+    }
+    var o = Obj.new().j("images", Json.Array(items)).i("total", b.total)
+    if let c = b.cleaned {
+        o = o.j("removed", Json.Array(c.removed.map(|n| Json.Str(n.copy())))).i("freed", c.freed)
+        if c.refused.len() > 0 { o = o.j("refused", Json.Array(c.refused.map(|n| Json.Str(n.copy())))) }
+    }
+    return o.done()
+}
+
+// --- Tests ---
+
+fn img(name: str, id: str, size: i64) -> Image {
+    return Image { name: String(name), id: String(id), size: size }
+}
+
+fn names_of(images: List<Image>) -> String {
+    return images.map(|i| i.name.copy()).join(" ")
+}
+
+@test
+fn only_loom_images_are_ours() {
+    assert(ours(String("ghcr.io/aaen-studios/loom:0.6.0")) and ours(String("ghcr.io/aaen-studios/loom-computer:0.6.0-ubuntu")))
+    assert(ours(String("localhost/loom-computer:abc")) and ours(String("localhost/loom-computer-fedora:abc")))
+    assert(not ours(String("docker.io/library/debian:12")) and not ours(String("docker.io/library/alpine:3.20")))
+    assert(not ours(String("ghcr.io/aaen-studios/loomish:1.0.0")) and not ours(String("localhost/my-loom:1")) and not ours(String("<none>:<none>")))
+    assert(not ours(String("localhost:5000/loom-computer:abc")))
+}
+
+// The VPS on 3 Dec 2026: every server image since 0.5.3, :latest, two computer
+// images built here, Debian and Alpine the person pulled, and a stopped computer.
+@test
+fn the_old_server_images_go_and_the_last_two_stay() {
+    let built = built_tag(String("debian"))
+    let images: List<Image> = [
+        img("ghcr.io/aaen-studios/loom:0.5.3", "a53", 1200000000),
+        img("ghcr.io/aaen-studios/loom:0.5.4", "a54", 1300000000),
+        img("ghcr.io/aaen-studios/loom:0.5.5", "a55", 1300000000),
+        img("ghcr.io/aaen-studios/loom:0.6.0", "a60", 1600000000),
+        img("ghcr.io/aaen-studios/loom:0.6.1", "a61", 1700000000),
+        img("ghcr.io/aaen-studios/loom:0.7.0", "a70", 1700000000),
+        img("ghcr.io/aaen-studios/loom:latest", "a61", 1700000000),
+        img("localhost/loom-computer:0123456789ab", "c01", 2400000000),
+        img("localhost/loom-computer:ba9876543210", "c02", 2400000000),
+        Image { name: built.copy(), id: String("c03"), size: 2400000000 },
+        img("ghcr.io/aaen-studios/loom-computer:0.6.1", "c61", 2400000000),
+        img("ghcr.io/aaen-studios/loom-computer:0.6.1-ubuntu", "u61", 2700000000),
+        img("ghcr.io/aaen-studios/loom-computer:0.7.0", "c70", 2400000000),
+        img("docker.io/library/debian:12", "d12", 120000000),
+        img("docker.io/library/alpine:3.20", "al3", 8000000),
+    ]
+    // A stopped computer made from 0.6.1's Debian image holds its agent's disk, and
+    // Alpine runs in a container of the person's own.
+    let used: List<String> = [String("c61"), String("al3"), String("a70")]
+    let keep = in_use(String("0.7.0"), sandbox.image_for(String("0.7.0")))
+    let gone = removable(images.copy(), used, String("0.7.0"), keep)
+    assert(names_of(gone.copy()) == "ghcr.io/aaen-studios/loom:0.5.3 ghcr.io/aaen-studios/loom:0.5.4 ghcr.io/aaen-studios/loom:0.5.5 ghcr.io/aaen-studios/loom:0.6.0 ghcr.io/aaen-studios/loom:latest localhost/loom-computer:0123456789ab localhost/loom-computer:ba9876543210 ghcr.io/aaen-studios/loom-computer:0.6.1-ubuntu")
+    // 0.6.1's server image stays to go back to, though :latest, its other name, goes.
+    assert(frees(images, gone) == 1200000000 + 1300000000 + 1300000000 + 1600000000 + 2400000000 + 2400000000 + 2700000000)
+}
+
+@test
+fn a_newer_release_and_unknown_tags_stay() {
+    let images: List<Image> = [
+        img("ghcr.io/aaen-studios/loom:0.6.0", "a", 1),
+        img("ghcr.io/aaen-studios/loom:0.7.0-beta.1", "b", 1),
+        img("ghcr.io/aaen-studios/loom:0.8.0", "c", 1),
+        img("ghcr.io/aaen-studios/loom:ci", "d", 1),
+        img("ghcr.io/aaen-studios/loom-computer:0.8.0-fedora", "e", 1),
+    ]
+    let keep = in_use(String("0.7.0"), sandbox.image_for(String("0.7.0")))
+    // 0.7.0-beta.1 is the release before 0.7.0, so it stays and 0.6.0 goes.
+    assert(names_of(removable(images, List<String>(), String("0.7.0"), keep)) == "ghcr.io/aaen-studios/loom:0.6.0")
+}
+
+@test
+fn a_build_from_source_keeps_every_release_image() {
+    let images: List<Image> = [
+        img("ghcr.io/aaen-studios/loom:0.5.3", "a", 1),
+        img("ghcr.io/aaen-studios/loom:latest", "b", 1),
+        img("ghcr.io/aaen-studios/loom-computer:0.6.0", "c", 1),
+        img("localhost/loom-computer:0123456789ab", "d", 1),
+    ]
+    let keep = in_use(String("0.7.0-dev"), sandbox.image_for(String("0.7.0-dev")))
+    // Its sandboxes run :latest, and an old build of the computer image goes.
+    assert(names_of(removable(images, List<String>(), String("0.7.0-dev"), keep)) == "localhost/loom-computer:0123456789ab")
+}
+
+@test
+fn an_image_a_container_uses_stays_whatever_its_name() {
+    let images: List<Image> = [img("ghcr.io/aaen-studios/loom:0.5.0", "a", 1), img("localhost/loom-computer:0123456789ab", "b", 1)]
+    let used: List<String> = [String("a"), String("b")]
+    assert(removable(images, used, String("0.7.0"), List<String>()).len() == 0)
+}
+
+@test
+fn the_log_says_what_went_and_what_it_freed() {
+    let c = Cleaned { removed: [String("ghcr.io/aaen-studios/loom:0.5.3"), String("ghcr.io/aaen-studios/loom:0.5.4")], refused: List<String>(), freed: 2500000000 }
+    assert(told(c) == "loom: removed 2 old images (ghcr.io/aaen-studios/loom:0.5.3, ghcr.io/aaen-studios/loom:0.5.4), which freed 2.5 GB")
+    assert(told(Cleaned { removed: List<String>(), refused: List<String>(), freed: 0 }) == "loom: no old images to remove")
+}
+
+@test
+fn each_name_says_the_room_it_frees() {
+    let images: List<Image> = [img("ghcr.io/aaen-studios/loom:0.6.1", "a", 5), img("ghcr.io/aaen-studios/loom:latest", "a", 5), img("ghcr.io/aaen-studios/loom:0.5.0", "b", 3), img("ghcr.io/aaen-studios/loom:old", "b", 3)]
+    // :latest shares 0.6.1's image, which stays, so it frees nothing; 0.5.0 and :old go together.
+    let gone: List<Image> = [images[1].copy(), images[2].copy(), images[3].copy()]
+    let s = shares(images.copy(), gone.copy())
+    assert(s.map(|i| "{i.size}").join(" ") == "0 3 0")
+    assert(frees(images, gone) == 3)
+}

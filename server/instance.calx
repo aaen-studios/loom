@@ -115,6 +115,7 @@ import server.brains
 import server.fallback as fallbacks
 import server.egress
 import server.sandbox
+import server.space
 import server.fence
 import server.stage
 import server.tokenfile
@@ -183,6 +184,11 @@ const UPDATE_STOP_MS: i64 = 15000
 // How long after the owner's instance starts it waits to tell them of an update
 // it made by itself, when none of their devices connects before.
 const UPDATE_TELL_MS: i64 = 120000
+// The instance removes the images it no longer needs two minutes after it starts, once
+// the sandboxes made from an older loom's image are gone, then once a day.
+const SPACE_FIRST_MINUTES: i64 = 2
+const SPACE_LATER_MINUTES: i64 = 10
+const SPACE_EVERY_MINUTES: i64 = 1440
 // Finished runs, sent messages' client ids and turns' usage go with the events' age,
 // but never younger than ROWS_KEPT_MIN_MS, 35 days: a month's budget and an agent's
 // tokens this month count the usage, and its runs, of up to 31 days and a time zone.
@@ -1043,7 +1049,7 @@ pub struct Instance {
     doors: LinkedMap<String, egress.Door>    // "user/agent" -> the egress of an agent closed to the network (server/egress.calx)
     file_moves: Map<String, FileMove>    // "user/agent" -> an agent.update waiting on the agent's files moving
     files_moved: Receiver<sandbox.Moved>    // how each of those moves went, from its thread
-    update_waiter: Waiter?    // who hears an agent.update whose files move, while `waited_command` runs it
+    update_waiter: Waiter?    // who hears a command that answers later, while `waited_command` runs it: an agent.update whose files move, or instance.space
     moving: String    // where the instance is moving to, while it is
     move_waiters: List<Waiter>    // instance.move commands waiting on the move
     moved: Json    // once the instance has moved: the signed moved frame, which every device gets
@@ -1093,6 +1099,10 @@ pub struct Instance {
     mcp_exe: String    // the program each session's `loom mcp` runs (Config.mcp), or "" for this one
     update_to: Sender<update.Job>    // the thread that downloads and checks updates
     update_back: Receiver<update.Back>
+    space_back: Receiver<space.Back>    // what a look or a clean-up of the container images found (server/space.calx)
+    space_waits: Map<i64, Waiter>    // instance.space asks waiting for theirs, by number; 0 is the instance's own
+    next_space: i64    // the last ask's number
+    space_due: i64    // when the instance next removes the images it no longer needs by itself
     notes: List<whatsnew.Release>    // every release's notes, for What's new: those it carries, and its own when it had to read them
     notes_back: Receiver<whatsnew.Release>
     updating: Updating
@@ -4058,7 +4068,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -5618,6 +5628,8 @@ impl Instance {
             while let back = i.computers.done.next() { i.computer_back(back) }
             if now() >= i.computers.next_sweep { i.sweep_computers() }
             while let back = i.update_back.next() { i.update_came(back) }
+            while let back = i.space_back.next() { i.space_came(back) }
+            i.space_tick()
             i.update_tick()
             // Background mode: long lead turns move to workers, and workers' notes go
             // to their leads (PLAN.md, "Background mode").
@@ -13363,7 +13375,7 @@ impl Instance {
     // Asks the update thread to look for a newer release, and stage it.
     fn look_for_update(i: mut Instance, auto: bool, by: String, now_too: bool) {
         i.updating = Updating { state: String("downloading"), version: String(), why: String(), now: now_too, auto: auto, by: by.copy(), sha: String(), since: 0 }
-        i.update_to.send(update.Job { source: i.release.copy(), current: i.version.copy(), exe: i.exe.copy(), auto: auto })
+        i.update_to.send(update.Job { source: i.release.copy(), current: i.version.copy(), exe: i.exe.copy(), auto: auto, images: i.space_job(0, true), sandboxes: i.boxes != none })
         if not auto { i.tell_update() }
     }
 
@@ -13564,6 +13576,93 @@ impl Instance {
         i.updating.state = String("restarting")
         i.tell_update()
         i.restart = true
+    }
+
+    // --- Room on the disk (PLAN.md, "Room on the disk"; server/space.calx) ---
+
+    // What runs the instance's containers: its computers', which is the sandboxes'
+    // where it has them, or the sandboxes' before computers have looked; none for neither.
+    fn space_runtime(i: Instance) -> computer.Runtime? {
+        if let rt = i.computers.found.runtime.copy() { return some(rt) }
+        let b = i.boxes.copy() else return none
+        return some(computer.Runtime { program: b.runtime.copy(), before: List<String>(), kind: b.runtime.copy(), oci: String(), tmp: if b.runtime == "podman" { "{b.root}/.tmp" } else { String() }, host: String() })
+    }
+
+    // A look at the images this loom doesn't need, numbered `n`, and with `free` their
+    // removal; none where nothing runs containers.
+    fn space_job(i: Instance, n: i64, free: bool) -> space.Job? {
+        let rt = i.space_runtime() else return none
+        let image = if let b = i.boxes { b.image.copy() } else { String() }
+        return some(space.Job { n: n, rt: rt, version: i.version.copy(), keep: space.in_use(i.version.copy(), image), free: free })
+    }
+
+    // Once a loop: the images loom no longer needs go two minutes after it starts, and
+    // once a day after, once no sandbox waits to be made again from the new image and
+    // the new image is here.
+    fn space_tick(i: mut Instance) {
+        if i.space_due == 0 or now() < i.space_due { return }
+        i.space_due = now() + SPACE_LATER_MINUTES * i.minute_ms
+        if i.space_waits.contains(0) { return }
+        if i.stale_boxes.len() > 0 { return }
+        if let b = i.boxes.copy() {
+            if b.image_id() == none { return }
+        }
+        let job = i.space_job(0, true) else {
+            i.space_due = now() + SPACE_EVERY_MINUTES * i.minute_ms
+            return
+        }
+        i.space_waits.insert(0, Waiter { socket: none, id: String() })
+        space.start(job, i.space_back.sender(), i.waker)
+    }
+
+    // instance.space: what the images loom no longer needs are, or with `free`, their
+    // removal, which `w` hears once the runtime has said.
+    fn space_cmd(i: mut Instance, user: String, args: Json) -> Answer ! Error {
+        if not try i.may_update(user) { return Answer.Refused(String("not_allowed"), String("Only the instance's owner and admins free up its space.")) }
+        let free = bool_at(args, "free") ?? false
+        i.next_space += 1
+        let n = i.next_space
+        let job = i.space_job(n, free) else {
+            return Answer.Value(merge(Obj.new().j("images", Json.Array(List<Json>())).i("total", 0).done(), space.disk_json(i.data.copy())))
+        }
+        let w = i.update_waiter.copy() else return Answer.Refused(String("not_here"), String("Free up space from the app."))
+        i.update_waiter = none
+        i.space_waits.insert(n, w)
+        space.start(job, i.space_back.sender(), i.waker)
+        return Answer.Value(Json.Null)
+    }
+
+    // What a look or a clean-up found: the log says what went, and whoever asked hears it.
+    fn space_came(i: mut Instance, b: space.Back) {
+        let w = i.space_waits.remove(b.n) else return
+        if b.n == 0 {
+            i.space_due = now() + SPACE_EVERY_MINUTES * i.minute_ms
+            if b.error.len() > 0 {
+                eprintln("loom: looking for old images: {b.error}")
+                return
+            }
+            // The first after an update says so, even with nothing to remove.
+            let first = match i.store.meta("space_for") {
+                ok(v) => v != some(i.version.copy()),
+                err(_) => false,
+            }
+            if let c = b.cleaned.copy() {
+                space.log(space.told(c))
+            } else if first {
+                space.log(String("loom: no old images to remove"))
+            }
+            if first {
+                if let err(e) = i.store.set_meta("space_for", i.version.copy()) { eprintln("loom: {e}") }
+            }
+            return
+        }
+        if b.error.len() > 0 {
+            i.answer_cmd(w, Answer.Refused(String("unavailable"), "loom couldn't look at its images: {b.error}"))
+            return
+        }
+        if let c = b.cleaned.copy() { space.log(space.told(c)) }
+        let said = merge(space.plan_json(b), space.disk_json(i.data.copy()))
+        i.answer_cmd(w, Answer.Value(said))
     }
 
     // Runs the store has running that the loop no longer does: those an update
@@ -17532,27 +17631,99 @@ impl Instance {
                         continue
                     }
                     _ = i.view_pictures.remove(key.copy())
-                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false })
+                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false, media: false })
                     i.folder_reads.insert(key, FolderRead { agent: agent.copy(), src: p.copy(), stamp: stamp, views: List<ViewWait>(), previews: List<String>(), lives: List<String>(), apps: List<String>() })
                 },
                 err(e) => i.picture_missed(key, p, "{e}", mut told),
             }
         }
+        // Its sounds and videos from paths, each looked at here and read on the
+        // picture thread as a picture is, and kept as the person's file as it is.
+        for (p, kind) in views.media_paths(view) {
+            let key = "{user} path:{agent}:{p}"
+            if i.folder_reads.contains(key.copy()) { continue }
+            let kept = i.view_pictures.contains(key.copy())
+            if not fresh and (kept or i.view_picture_whys.contains(key.copy())) {
+                if kept { any = true }
+                continue
+            }
+            match i.folder_media(user.copy(), agent.copy(), p.copy(), kind.copy()) {
+                ok((path, stamp)) => {
+                    var same = false
+                    if let had = i.folder_stamps.find(key.copy()) { same = kept and had == stamp }
+                    if same {
+                        any = true
+                        continue
+                    }
+                    _ = i.view_pictures.remove(key.copy())
+                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false, media: true })
+                    i.folder_reads.insert(key, FolderRead { agent: agent.copy(), src: p.copy(), stamp: stamp, views: List<ViewWait>(), previews: List<String>(), lives: List<String>(), apps: List<String>() })
+                },
+                err(e) => {
+                    if i.view_picture_whys.len() > VIEW_PICTURES_KEPT { i.view_picture_whys = Map<String, String>() }
+                    i.view_picture_whys.insert(key, "{e}")
+                    told.push("<{kind} src=\"{p}\"> can't be played: {e}.")
+                },
+            }
+        }
+        // The name of each loom file it plays, which the apps keep it by.
+        for (sha, _) in views.media_files(view) {
+            let key = "{user} {views.media_key(sha.copy())}"
+            if i.view_pictures.contains(key.copy()) {
+                any = true
+                continue
+            }
+            let f = try i.store.file(user.copy(), sha.copy()) else continue
+            if i.view_pictures.len() > VIEW_PICTURES_KEPT { i.view_pictures = Map<String, Json>() }
+            i.view_pictures.insert(key, Obj.new().s("name", str_at(f, "name") ?? String()).done())
+            any = true
+        }
         if not fresh { return (any, told) }
-        for sha in views.picture_files(view) {
+        for sha in views.picture_files(view.copy()) {
             if try i.store.file(user.copy(), sha.copy()) != none { continue }
             i.picture_missed("{user} file:{sha}", "loom:file/{sha}", String("it isn't one of your person's files: loom:file/ takes a file of theirs by its SHA-256. To show a file from your folder, give its path, as src=\"pictures/avatar.jpg\""), mut told)
+        }
+        // And each loom file it plays one of the person's that loom plays.
+        for (sha, kind) in views.media_files(view) {
+            let why = match try i.store.file(user.copy(), sha.copy()) {
+                some(f) => views.media_unplayable(kind.copy(), str_at(f.copy(), "mime") ?? String(), str_at(f.copy(), "name") ?? String(), int_at(f, "size") ?? 0),
+                none => some(String("it isn't one of your person's files: loom:file/ takes a file of theirs by its SHA-256. To play a file from your folder, give its path, as src=\"clips/voss.mp4\"")),
+            }
+            if let w = why { told.push("<{kind} src=\"loom:file/{sha}\"> can't be played: {w}.") }
         }
         return (any, told)
     }
 
-    // A picture a view shows, kept as `user`'s file under `key` ("user key"),
-    // or false when they haven't room for it.
+    // The sound or video (`kind`) a view of `agent`'s plays by `path`, a path in
+    // its folder or the shared folder, or a file a reply mentions
+    // (`loom:file/AGENT/PATH`), as folder_picture finds a picture: where it is,
+    // and its size and time, or why not. The picture thread reads it.
+    fn folder_media(i: Instance, user: String, agent: String, path: String, kind: String) -> (String, String) ! Error {
+        var given = path.copy()
+        if path.starts_with("loom:file/") {
+            let rest = path[10..].copy()
+            let cut = rest.find("/") ?? 0
+            if rest[..cut] != agent { fail "it's a file in another agent's folder: give a path in your own folder or the shared folder" }
+            given = url.decode(rest[cut + 1..].copy())
+        }
+        if remote_path(given.copy()) { fail "it's a path on another computer: give a path in your own folder or the shared folder" }
+        let found = handoff_path(given, i.folder_of(user.copy(), agent.copy()), i.shared_of(user, agent)) else { fail "there's no such file in your folder or the shared folder" }
+        let meta = match fs.metadata(found.copy()) {
+            ok(m) => m,
+            err(_) => fail "there's no such file in your folder or the shared folder",
+        }
+        let name = if let cut = found.replace("\\", "/").find_last("/") { found[cut + 1..].copy() } else { found.copy() }
+        if let why = views.media_unplayable(kind, content_type(name.copy()), name, i64.wrap(meta.size)) { fail why }
+        return (found, "{meta.size} {meta.modified.unix_ms}")
+    }
+
+    // A picture, a sound or a video a view shows, kept as `user`'s file under
+    // `key` ("user key"), or false when they haven't room for it.
     fn keep_view_picture(i: mut Instance, user: String, key: String, name: String, mime: String, data: List<u8>) -> bool ! Error {
         if let room = try i.space_left(user.copy()) {
-            if i64.wrap(u64(data.len())) > room and try i.store.file(user.copy(), bytes.hex(sha256(data.copy()))) == none { return false }
+            if i64.wrap(u64(data.len())) > room and try i.store.file(user.copy(), bytes.hex(sha256(data))) == none { return false }
         }
-        let (iw, ih) = files.picture_size(data.copy()) ?? (0u32, 0u32)
+        let (iw, ih) = files.picture_size(data) ?? (0u32, 0u32)
         let kept = try i.agent_file(user, name, mime, data)
         if i.view_pictures.len() > VIEW_PICTURES_KEPT { i.view_pictures = Map<String, Json>() }
         _ = i.view_picture_whys.remove(key.copy())
@@ -17608,9 +17779,14 @@ impl Instance {
                 let stem = if let dot = name.find_last(".") { name[..dot].copy() } else { name.copy() }
                 name = "{stem}{ext}"
             }
-            if try i.keep_view_picture(d.user.copy(), d.key.copy(), name, d.mime.copy(), d.thumb.copy()) {
+            if try i.keep_view_picture(d.user.copy(), d.key.copy(), name.copy(), d.mime.copy(), d.thumb) {
                 if i.folder_stamps.len() > VIEW_PICTURES_KEPT { i.folder_stamps = Map<String, String>() }
                 i.folder_stamps.insert(d.key.copy(), r.stamp.copy())
+                // A sound's or a video's name, which the apps keep it by.
+                if not d.mime.starts_with("image/") {
+                    let sha = if let k = i.view_pictures.find(d.key.copy()) { str_at(k.copy(), "file") ?? String() } else { String() }
+                    i.view_pictures.insert("{d.user} {views.media_key(sha)}", Obj.new().s("name", name).done())
+                }
             } else {
                 why = String(NO_ROOM_FOR_PICTURE)
             }
@@ -17658,13 +17834,15 @@ impl Instance {
         try i.event(user, "app.changed", Obj.new().s("app", id).j("rev", at(m.view.copy(), "rev")).j("tree", at(m.view, "tree")).done())
     }
 
-    // The keys of the pictures `view` shows from `agent`'s folder being read
-    // for `user` now.
+    // The keys of the pictures, sounds and videos `view` shows from `agent`'s
+    // folder being read for `user` now.
     fn folder_reading(i: Instance, user: String, agent: String, view: Json) -> List<String> {
         var out = List<String>()
-        for p in views.path_urls(view) {
+        var paths = views.path_urls(view)
+        for (p, _) in views.media_paths(view) { paths.push(p.copy()) }
+        for p in paths {
             let key = "{user} path:{agent}:{p}"
-            if i.folder_reads.contains(key.copy()) { out.push(key) }
+            if i.folder_reads.contains(key.copy()) and not out.contains(key.copy()) { out.push(key) }
         }
         return out
     }
@@ -18117,7 +18295,7 @@ impl Instance {
                 eprintln("loom: a picture in a view is {size} bytes, too big to go in the view's picture, so it goes without it: {sha}")
                 i.keep_inlined(key, String())
             } else {
-                i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha.copy(), path: "{i.data}/files/{sha}", key: key.copy(), side: side, view: false, rgba: false })
+                i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha.copy(), path: "{i.data}/files/{sha}", key: key.copy(), side: side, view: false, rgba: false, media: false })
                 i.view_inlining.push(key)
                 waiting = true
             }
@@ -18199,7 +18377,9 @@ impl Instance {
         i.next_view_try += 1
         let key = "try {i.next_view_try}"
         let (script, _) = views.script_of(s.view.copy())
-        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy(), try i.weft_saved(s.g.user.copy())), false)
+        // Drawn first on the clock of the person's newest device.
+        let (tz, locale) = try i.store.user_clock(s.g.user.copy())
+        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy(), try i.weft_saved(s.g.user.copy())), false, tz, locale)
         i.view_starts.insert(key, s)
         try i.view_host_line(line)
     }
@@ -19106,7 +19286,12 @@ impl Instance {
         if l.running or str_at(l.view.copy(), "stopped") != none { return }
         let view = l.view.copy()
         let watched = l.watchers.len() > 0
-        if let x = mut i.views_live.find(key.copy()) { x.running = true }
+        let (tz, locale) = try i.view_clock_of(l.copy())
+        if let x = mut i.views_live.find(key.copy()) {
+            x.running = true
+            x.tz = tz.copy()
+            x.locale = locale.copy()
+        }
         // A Worker before this one's pixel reads have no act left to answer.
         var gone = List<String>()
         for (k, v) in i.file_reads {
@@ -19115,7 +19300,49 @@ impl Instance {
         for k in gone { _ = i.file_reads.remove(k) }
         let (script, _) = views.script_of(view.copy())
         let saved = try i.weft_saved(l.user.copy())
-        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy(), saved), watched))
+        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy(), saved), watched, tz, locale))
+    }
+
+    // The clock and language a view's logic runs on (docs/weft-spec.md,
+    // "Logic"): those of the device that came to have it on screen last, else
+    // of the person's newest device that said them.
+    fn view_clock_of(i: Instance, l: view_host.Live) -> (String, String) ! Error {
+        var tz = String()
+        var locale = String()
+        var k = l.watchers.len()
+        while k > 0 and (tz.len() == 0 or locale.len() == 0) {
+            k -= 1
+            let s = i.sessions.find(l.watchers[k]) else continue
+            let (t, lc) = try i.store.device_clock(s.device.copy())
+            if tz.len() == 0 { tz = t }
+            if locale.len() == 0 { locale = lc }
+        }
+        if tz.len() > 0 and locale.len() > 0 { return (tz, locale) }
+        let (user_tz, user_locale) = try i.store.user_clock(l.user.copy())
+        return (if tz.len() > 0 { tz } else { user_tz }, if locale.len() > 0 { locale } else { user_locale })
+    }
+
+    // Gives the running view `key` the clock of the device that has it now,
+    // when that's changed.
+    fn view_clock(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        if not l.running { return }
+        let (tz, locale) = try i.view_clock_of(l.copy())
+        if tz == l.tz and locale == l.locale { return }
+        if let x = mut i.views_live.find(key.copy()) {
+            x.tz = tz.copy()
+            x.locale = locale.copy()
+        }
+        try i.view_host_line(view_host.clock_line(key, tz, locale))
+    }
+
+    // The views `session` has on screen, on its device's clock now that it said another.
+    fn views_clock(i: mut Instance, session: u32) ! Error {
+        var keys = List<String>()
+        if let ks = i.view_watching.find(session) { keys = ks.copy() }
+        for key in keys {
+            try i.view_clock(key)
+        }
     }
 
     // After update_view, each of `user`'s views `id` starts again from what it
@@ -19343,7 +19570,7 @@ impl Instance {
             i.next_job += 1
             let read_key = "rgba {i.next_job}"
             i.file_reads.insert(read_key.copy(), (key.copy(), id))
-            i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha, path: path, key: read_key, side: files.RGBA_SIDE, view: false, rgba: true })
+            i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha, path: path, key: read_key, side: files.RGBA_SIDE, view: false, rgba: true, media: false })
             return
         }
         let data = match fs.read(path) {
@@ -19402,6 +19629,8 @@ impl Instance {
                 }
             }
             if off { try i.view_host_line(view_host.watch_line(key.copy(), false)) }
+            // Another device that has it still has its clock.
+            if not off { try i.view_clock(key.copy()) }
         }
         for key in keys {
             var on = false
@@ -19416,7 +19645,7 @@ impl Instance {
                 if let k = l.outs.position(|o| o.session == session) { _ = l.outs.remove(k) }
             }
             if on { try i.view_host_line(view_host.watch_line(key.copy(), true)) }
-            if start { try i.view_running(key.copy()) }
+            if start { try i.view_running(key.copy()) } else { try i.view_clock(key.copy()) }
         }
     }
 
@@ -24033,6 +24262,9 @@ impl Instance {
             try i.cmd(s, user, device, f)
         } else if t == "device" {
             if let tz = str_at(f.copy(), "tz") { try i.store.update_device_tz(device.copy(), tz) }
+            if let locale = str_at(f.copy(), "locale") { try i.store.update_device_locale(device.copy(), locale) }
+            // The views it has on screen run on its clock and in its language now.
+            if str_at(f.copy(), "tz") != none or str_at(f.copy(), "locale") != none { try i.views_clock(s.id()) }
             // Its sound prefs, which its push sounds by (shared/sounds.calx).
             if let Json.Object(_) = at(f.copy(), "sounds") { try i.store.set_device_sounds(device, "{sounds.json(sounds.prefs(at(f.copy(), "sounds")))}") }
             if let session = mut i.sessions.find(s.id()) {
@@ -24075,6 +24307,8 @@ impl Instance {
             return
         }
         if let tz = str_at(at(f.copy(), "device"), "tz") { try i.store.update_device_tz(device.id.copy(), tz) }
+        // The language it writes in, which views' logic uses (docs/weft-spec.md, "Logic").
+        if let locale = str_at(at(f.copy(), "device"), "locale") { try i.store.update_device_locale(device.id.copy(), locale) }
         // Whether someone is using it, and the chat in front of them there (shared/notices.calx).
         let in_use = bool_at(at(f.copy(), "device"), "active") ?? false
         let in_front = str_at(at(f.copy(), "device"), "front") ?? String()
@@ -29760,7 +29994,7 @@ impl Instance {
             // A watch's wake in a session of its own, which the chat's own session
             // hears of with its next turn.
             if woke_alone { try i.store.post_untold(r.user.copy(), r.conversation.copy(), r.message.copy(), String(), r.prompt.copy()) }
-            for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false, rgba: false }) }
+            for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false, rgba: false, media: false }) }
         }
         // Its session went to another model: loom's card goes under the reply (PLAN.md,
         // "A model fallback").
@@ -32790,6 +33024,7 @@ impl Instance {
             return try i.start_move(user, device, args)
         }
         if name == "instance.update" or name == "instance.updates" { return try i.update_cmd(user, device, name, args) }
+        if name == "instance.space" { return try i.space_cmd(user, args) }
         if name == "conversation.create" {
             let agent = str_at(args.copy(), "agent") ?? String()
             if try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), "There's no agent {agent}.") }

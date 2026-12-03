@@ -6,8 +6,11 @@ module tests.protocol.weft_web
 // frame's changes and leaves a stale one; a list's rows come in one after
 // another, a row added later at once, and leave with what's in them (LOO-636);
 // a bar across's tip never covers its own row on a phone's narrow chart
-// (LOO-618); and a drawing's stroke draws in, again when its part comes back,
-// and a colour its keyframes ease goes back to its own when they end (LOO-628).
+// (LOO-618); a drawing's stroke draws in, again when its part comes back,
+// and a colour its keyframes ease goes back to its own when they end (LOO-628);
+// and a video's and a sound's players are drawn, keep their elements when
+// drawn again, and where nothing sounds a sound's file isn't fetched
+// (LOO-637, LOO-694).
 //
 // It uses the browser loom would (server/browser.calx, `find`), and without
 // one it's skipped, and says so.
@@ -85,7 +88,7 @@ impl Tab {
 // chart's tip checks.
 const PAGE: str = ##"
 <!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d{width:340px;padding:16px}</style>
-<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="d"></div><script>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><script>
 window.sent = []; window.useFrame = false;
 let rev = 0;
 const root = document.getElementById("v");
@@ -135,6 +138,22 @@ window.tipClear = (k) => {
   }
   return "clear";
 };
+// A video's and a sound's players in view `id`, drawn with sound or without, and what's
+// fetched for them (each media element's src and each fetch) in window.fetched.
+window.fetched = [];
+const mediaSrc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+Object.defineProperty(HTMLMediaElement.prototype, "src", { get() { return mediaSrc.get.call(this); }, set(v) { window.fetched.push(String(v)); mediaSrc.set.call(this, v); } });
+const pageFetch = window.fetch;
+window.fetch = (u, o) => (window.fetched.push(String(u)), pageFetch(u, o));
+window.players = (id, sound) => weft.render({ id, rev: 1, tree: { t: "box", id: "n0", s: { dir: "col" }, c: [
+  { t: "media", id: "n1", kind: "video", file: "a".repeat(64), name: "clip.mp4" },
+  { t: "media", id: "n2", kind: "audio", file: "b".repeat(64), name: "tune.m4a" } ] } },
+  document.getElementById("p"), { sound, files: { ["a".repeat(64)]: "video-file", ["b".repeat(64)]: "sound-file" } });
+// What the players show: their buttons, their times, whether the video is muted, and
+// the files fetched.
+window.shown = () => [[...document.querySelectorAll("#p button")].map((b) => b.getAttribute("aria-label")).join(","),
+  [...document.querySelectorAll("#p span")].map((s) => s.textContent).join(","),
+  document.querySelector("#p video").muted, [...new Set(window.fetched)].sort().join(",")].join("|");
 </script></body></html>
 "##
 
@@ -216,6 +235,18 @@ fn run(tab: mut Tab) ! Error {
     let ghosts = "{try tab.eval(String(##"list(["a", "c", "d"]) || JSON.stringify([...document.querySelectorAll("#m [data-weft-ghost]")].map((g) => [g.getAttribute("data-weft-ghost"), g.textContent]))"##))}"
     if ghosts != #""[[\"kb\",\"b\"]]""# { eprintln("it said: {ghosts}") }
     try check(ghosts == #""[[\"kb\",\"b\"]]""#, "a row that leaves takes its tick, leaving too, with it")
+
+    // --- A video's and a sound's players ---
+    let drawn = try tab.eval(String(##"players("view_p", true) || shown()"##))
+    let heard = Json.Str(String("Play,Unmute,Full screen,Play|0:00 / 0:00,0:00 / 0:00|true|sound-file,video-file"))
+    if drawn != heard { eprintln("it said: {drawn}") }
+    try check(drawn == heard, "a video's bar and a sound's row are drawn, the video muted, and both files are fetched")
+    let kept = try tab.eval(String(##"(() => { const v = document.querySelector("#p video"); players("view_p", true); return v === document.querySelector("#p video"); })()"##))
+    try check(kept == Json.Bool(true), "a player keeps its element when its view is drawn again, so it plays on")
+    let quiet = try tab.eval(String(##"(() => { window.fetched = []; players("view_q", false); document.querySelectorAll("#p button")[3].click(); return shown(); })()"##))
+    let silent = Json.Str(String("Play,Unmute,Full screen,Play|0:00 / 0:00,0:00 / 0:00|true|video-file"))
+    if quiet != silent { eprintln("it said: {quiet}") }
+    try check(quiet == silent, "where nothing sounds, a sound's file isn't fetched and its play starts nothing; a video's is")
 
     // --- A bar across's tip, on a phone's narrow chart ---
     let b = build(String(CHART), Json.Null, Json.Null)

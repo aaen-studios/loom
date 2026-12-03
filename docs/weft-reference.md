@@ -89,7 +89,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 ### Refused
 
-`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
+`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
 
 ## Classes
 
@@ -152,6 +152,13 @@ A view can make sound, once the person has pressed in it.
 - `sound="kick"` on a button plays it at once as it's pressed; `haptic="light"` taps on the iPhone (`light`, `medium`, `heavy`, `soft`, `rigid`, `select`, `success`, `warning`, `error`).
 - In logic, `play("kick", {volume, pitch, at})` and `stop("kick")`.
 - At most 32 sounds, 4 sequencers of 8 tracks of 64 steps.
+
+### Audio and video
+
+- `<audio src="loom:file/<sha256>" loop />` plays a sound file of your person's with loom's player: a play button, its waveform to scrub and the time. WAV, MP3, M4A or FLAC.
+- `<video src="clips/voss.mp4" poster="pictures/voss.jpg" loop />` plays a video, MP4, MOV or M4V, with a bar under its picture: play, a scrubber, the time, volume and full screen. Its picture is 16:9 unless a class gives another shape (`aspect-square`); `fit` is `contain`, `cover` or `fill`. `controls={false}` with `autoplay loop` is a picture that plays by itself, muted.
+- `src` is one of your person's files (`loom:file/<sha256>`) or a path in your folder or the shared folder, kept as their file when the view is shown; 64 MB at most, 8 a view. `poster` is a picture, as an `img`'s `src`.
+- Each plays once your person presses its play, only while it's on screen; a video is muted until its volume is pressed.
 
 ## Files
 
@@ -216,6 +223,7 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 - `requestAnimationFrame(fn)` calls `fn(t)` (ms since it started) before the next drawing, up to 60 a second while someone has it on screen, for a simulation or a game: call it again in `fn` to keep going, and `cancelAnimationFrame(id)` to stop. Motion that only has to look smooth (a hand that eases, a card that turns) is a transition or an animation, which the apps play themselves.
 - Any element takes `onPointerDown`, `onPointerMove` (a drag, while it's pressed), `onPointerUp`, `onHover` (null when the pointer leaves), `onWheel`, `onKeyDown` and `onKeyUp`. A pointer is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`, `x` and `y` in the element's pixels or a `canvas`'s or `svg`'s `viewBox`; a wheel `{x, y, dx, dy, …}`; a key `{key, code, shift, alt, ctrl, meta, repeat}`, as the web names them. Keys come once the person presses in the view. Moves, hovers and wheels come at most once a frame, the newest kept.
 - It has `state`, `data` (its bound data, read-only, including data from outside: [Data](#data)), `Math`, `Date`, `Intl`, `JSON`, `crypto.randomUUID`, `console.log` (which preview_view shows you) and `act(action, value)`. No network, files or imports.
+- `Date`, `toLocaleString()` and `Intl` are on your person's clock and in their language, wherever the instance runs: `new Date().getHours()` is their hour, and `(1234.5).toLocaleString()` is "1 234,5" for someone writing Norwegian. `timeZone` (`Europe/Oslo`) and `locale` (`nb-NO`) say which. Don't hard-code a zone or a locale.
 - Functions it exports can be called by you or another agent with view_call ([Agents that play](#agents-that-play)).
 - 100 ms an event, timer or frame, 32 MB, state of 256 KB. One that goes past stops and says why.
 
@@ -375,4 +383,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each.

@@ -125,6 +125,8 @@
 @keyframes weft-draw{0%{--weft-draw:0}100%{--weft-draw:1}}
 .weft-drawin path{stroke-dasharray:1 1;stroke-dashoffset:calc(1 - var(--weft-draw,1))}
 .weft-view[data-weft-off] *{animation-play-state:paused!important}
+.weft-media:fullscreen{width:100vw!important;height:100vh!important;border-radius:0!important}
+.weft-media:fullscreen>[data-weft-picture]{flex:1;aspect-ratio:auto!important}
 `;
     const s = document.createElement("style");
     s.id = "weft-css";
@@ -2555,7 +2557,7 @@
     return el;
   }
 
-  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles };
+  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles, media };
 
   // ---- Markdown, the small part of it a view's `md` needs.
 
@@ -4213,6 +4215,308 @@
     return row;
   }
 
+  // ---- Audio and video (docs/weft-spec.md, "Audio and video"): a person's file played
+  // with loom's own player, the same as the desktop's and the iPhone's. A sound is a
+  // row: a round play button, its waveform as the scrubber (the played part in ink, the
+  // rest faint) and the time. A video is its picture with a bar under it, never over it:
+  // play, a scrubber, the time, volume and full screen. Each plays once the person
+  // presses its play (a video with `autoplay` plays muted by itself), only while it's on
+  // screen and the page is shown; a video is muted until its volume is pressed, and
+  // where opts.sound is false nothing is heard and a sound's file isn't fetched (loom.rip,
+  // LOO-694). The element is kept from one drawing of
+  // the view to the next, so a change to the view doesn't stop it.
+
+  const PLAYERS = new Map();
+  const PLAYER_ICONS = {
+    play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/>',
+    pause: '<rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>',
+    volume: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+    muted: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>',
+    full: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="10" height="8" x="7" y="8" rx="1"/>',
+  };
+  const PLAYER_WORDS = { play: "Play", pause: "Pause", volume: "Mute", muted: "Unmute", full: "Full screen" };
+
+  // "m:ss", as the players say a time.
+  function clock(secs) {
+    const s = Math.max(0, Math.floor(isFinite(secs) ? secs : 0));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  // One of the players' buttons: an icon `size` square, its words for a screen reader.
+  function playerButton(name, size, onPress) {
+    const b = document.createElement("button");
+    b.className = "weft-b";
+    b.type = "button";
+    b.style.cssText = `display:grid;place-items:center;flex:none;width:${size}px;height:${size}px`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onPress();
+    });
+    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+    setPlayerIcon(b, name, size);
+    return b;
+  }
+
+  function setPlayerIcon(b, name, size) {
+    if (b.getAttribute("data-icon") === name) return;
+    b.setAttribute("data-icon", name);
+    b.setAttribute("aria-label", PLAYER_WORDS[name]);
+    b.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${PLAYER_ICONS[name]}</svg>`;
+  }
+
+  // Where a media node's file is played from: none on a page that fetches nothing
+  // and wasn't given it (the instance's pictures of a view).
+  function mediaSrc(file, cx) {
+    if (typeof file !== "string" || !/^[0-9a-f]{16,}$/i.test(file)) return null;
+    if (cx.opts && cx.opts.files && typeof cx.opts.files === "object" && !(file in cx.opts.files)) return null;
+    return fileSrc(file, cx);
+  }
+
+  // How loud each twentieth of a second of a file is, 0 to 1 of its loudest, for the
+  // waveform: fetched and decoded once.
+  const LOOKS = new Map();
+  function peaksOf(url, done) {
+    let l = LOOKS.get(url);
+    if (l) return l.peaks ? done(l.peaks) : l.wait.push(done);
+    l = { peaks: null, wait: [done] };
+    LOOKS.set(url, l);
+    const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!C) return;
+    fetch(url)
+      .then((r) => r.arrayBuffer())
+      .then((a) => new Promise((ok, bad) => new C(1, 1, 44100).decodeAudioData(a, ok, bad)))
+      .then((b) => {
+        const per = Math.max(1, Math.floor(b.sampleRate * 0.05));
+        const chans = [];
+        for (let c = 0; c < b.numberOfChannels; c++) chans.push(b.getChannelData(c));
+        const peaks = [];
+        let most = 1e-4;
+        for (let i = 0; i < b.length; i += per) {
+          let m = 0;
+          for (const ch of chans) for (let j = i; j < Math.min(b.length, i + per); j++) m = Math.max(m, Math.abs(ch[j]));
+          peaks.push(m);
+          most = Math.max(most, m);
+        }
+        l.peaks = peaks.map((p) => p / most);
+        for (const f of l.wait) f(l.peaks);
+      })
+      .catch(() => {});
+  }
+
+  // The waveform's bars for `width`: each 2 px apart, about 3 wide, each the loudest of
+  // its part of the file, 3 px at least, as the apps draw it.
+  function waveBars(peaks, width) {
+    const count = Math.max(8, Math.round((width + 2) / 5));
+    const bars = [];
+    for (let i = 0; i < count; i++) {
+      let lv = 0;
+      if (peaks && peaks.length) {
+        const a = Math.floor((i * peaks.length) / count);
+        const z = Math.max(a + 1, Math.floor(((i + 1) * peaks.length) / count));
+        for (let j = a; j < Math.min(z, peaks.length); j++) lv = Math.max(lv, peaks[j]);
+      }
+      bars.push(lv);
+    }
+    return bars;
+  }
+
+  // Whether a player plays now, and whether it's heard.
+  function gatePlayer(m) {
+    const may = m.wanted && m.seen && !document.hidden && m.src;
+    // Muted first: a browser lets a muted video play by itself, and decides at play().
+    m.el.muted = m.opts.sound === false || (m.kind === "video" && m.quiet);
+    if (may && m.el.paused) m.el.play().catch(() => {});
+    else if (!may && !m.el.paused) m.el.pause();
+  }
+
+  function gatePlayers() {
+    for (const m of PLAYERS.values()) gatePlayer(m);
+  }
+
+  // Draws a player as it is now, and again each frame while it plays.
+  function tickPlayer(m) {
+    if (m.draw) m.draw();
+    if (!m.el.paused && !m.raf) {
+      m.raf = requestAnimationFrame(() => {
+        m.raf = 0;
+        tickPlayer(m);
+      });
+    }
+  }
+
+  function media(n, s, cx) {
+    const video = n.kind === "video";
+    const outer = div("weft-media");
+    outer.style.display = "flex";
+    outer.style.minWidth = "0";
+    apply(outer, decls(s, cx));
+    // Where nothing sounds a sound's row is drawn, and its file isn't fetched.
+    const src = video || cx.opts.sound !== false ? mediaSrc(n.file, cx) : null;
+    const key = deckKey(cx.opts.message, String(cx.view.id || "")) + "\u001f" + String(n.id || "");
+    let m = PLAYERS.get(key);
+    if (!m || m.src !== src || m.kind !== n.kind) {
+      if (m) m.el.pause();
+      const el = document.createElement(video ? "video" : "audio");
+      el.preload = "metadata";
+      if (src) el.src = src;
+      if (video) {
+        el.playsInline = true;
+        el.muted = true;
+      }
+      m = { key, src, kind: n.kind, el, wanted: video && !!n.autoplay, quiet: true, seen: false, opts: cx.opts, draw: null, watch: null, raf: 0, peaks: null };
+      PLAYERS.set(key, m);
+      el.addEventListener("ended", () => {
+        if (!el.loop) m.wanted = false;
+        tickPlayer(m);
+      });
+      for (const ev of ["play", "pause", "loadedmetadata", "seeked"]) el.addEventListener(ev, () => tickPlayer(m));
+    }
+    m.opts = cx.opts || {};
+    m.el.loop = !!n.loop;
+    const el = m.el;
+    if (video) el.poster = typeof n.poster === "string" && mediaSrc(n.poster, cx) ? mediaSrc(n.poster, cx) : "";
+    if (!cx.state.players) cx.state.players = new Set();
+    cx.state.players.add(key);
+    const toggle = () => {
+      m.wanted = el.paused || !m.wanted;
+      if (m.wanted && el.ended) el.currentTime = 0;
+      gatePlayer(m);
+      tickPlayer(m);
+    };
+    const seekTo = (e, over) => {
+      const r = over.getBoundingClientRect();
+      if (!isFinite(el.duration) || r.width <= 0) return;
+      el.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * el.duration;
+      tickPlayer(m);
+    };
+    const scrubs = (over) => {
+      over.style.cursor = "pointer";
+      over.style.touchAction = "none";
+      over.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        try {
+          over.setPointerCapture(e.pointerId);
+        } catch (_) {}
+        seekTo(e, over);
+        const move = (ev) => seekTo(ev, over);
+        const up = () => (over.removeEventListener("pointermove", move), over.removeEventListener("pointerup", up));
+        over.addEventListener("pointermove", move);
+        over.addEventListener("pointerup", up);
+      });
+    };
+    const time = document.createElement("span");
+    time.style.cssText = "flex:none;white-space:nowrap;font-family:var(--font-mono,ui-monospace,monospace);font-size:11.5px;line-height:1;color:var(--ink-3)";
+    const said = () => `${clock(el.currentTime)} / ${clock(el.duration)}`;
+    if (video) {
+      outer.style.flexDirection = "column";
+      outer.style.overflow = "hidden";
+      const pic = div();
+      pic.setAttribute("data-weft-picture", "");
+      pic.style.cssText = `position:relative;width:100%;min-height:0;background:#000;${s.h ? "flex:1" : `aspect-ratio:${typeof n.aspect === "number" && n.aspect > 0 ? n.aspect : 16 / 9}`}`;
+      el.style.cssText = `position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:${n.fit === "cover" || n.fit === "fill" ? n.fit : "contain"}`;
+      pic.appendChild(el);
+      pic.style.cursor = src ? "pointer" : "default";
+      pic.addEventListener("click", (e) => (e.stopPropagation(), src && toggle()));
+      outer.appendChild(pic);
+      if (n.controls !== false) {
+        const bar = div();
+        bar.style.cssText = "flex:none;display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;background:var(--raised-2);color:var(--ink-2)";
+        const play = playerButton("play", 15, toggle);
+        const track = div();
+        track.style.cssText = "position:relative;flex:1;min-width:0;height:16px;display:flex;align-items:center";
+        track.innerHTML = '<div style="position:relative;width:100%;height:4px;border-radius:2px;background:var(--line-strong)"><b style="position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--ink-2);width:0"></b><i style="position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--ink);left:0"></i></div>';
+        scrubs(track);
+        const vol = playerButton(m.quiet ? "muted" : "volume", 15, () => {
+          m.quiet = !m.quiet;
+          gatePlayer(m);
+          tickPlayer(m);
+        });
+        const full = playerButton("full", 15, () => {
+          if (document.fullscreenElement === outer) document.exitFullscreen();
+          else if (outer.requestFullscreen) outer.requestFullscreen().catch(() => {});
+          else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen();
+        });
+        bar.append(play, track, time, vol, full);
+        outer.appendChild(bar);
+        m.draw = () => {
+          const f = isFinite(el.duration) && el.duration > 0 ? el.currentTime / el.duration : 0;
+          track.querySelector("b").style.width = f * 100 + "%";
+          track.querySelector("i").style.left = f * 100 + "%";
+          time.textContent = said();
+          setPlayerIcon(play, el.paused ? "play" : "pause", 15);
+          setPlayerIcon(vol, m.quiet ? "muted" : "volume", 15);
+        };
+      } else m.draw = null;
+    } else {
+      outer.style.alignItems = "center";
+      outer.style.gap = "10px";
+      const play = playerButton("play", 13, toggle);
+      play.style.cssText += ";width:30px;height:30px;border-radius:50%;background:var(--button);color:var(--button-ink)";
+      const wave = document.createElement("canvas");
+      wave.style.cssText = "flex:1;min-width:0;height:30px;display:block";
+      if (src) scrubs(wave);
+      const paint = () => {
+        const w = wave.clientWidth, h = 30, dpr = window.devicePixelRatio || 1;
+        if (!w) return;
+        if (wave.width !== Math.round(w * dpr)) (wave.width = Math.round(w * dpr)), (wave.height = h * dpr);
+        const g = wave.getContext("2d");
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+        const cs = getComputedStyle(wave);
+        const bars = waveBars(m.peaks, w);
+        const bw = (w - 2 * (bars.length - 1)) / bars.length;
+        const f = isFinite(el.duration) && el.duration > 0 ? el.currentTime / el.duration : 0;
+        bars.forEach((lv, i) => {
+          const tall = Math.max(3, lv * h);
+          const lit = (i + 0.5) / bars.length <= f;
+          g.globalAlpha = lit ? 1 : 0.45;
+          g.fillStyle = cs.getPropertyValue(lit ? "--ink" : "--ink-3").trim() || (lit ? "#111113" : "#707079");
+          g.beginPath();
+          if (g.roundRect) g.roundRect(i * (bw + 2), (h - tall) / 2, bw, tall, 1);
+          else g.rect(i * (bw + 2), (h - tall) / 2, bw, tall);
+          g.fill();
+        });
+      };
+      if (src && !m.peaks) peaksOf(src, (p) => ((m.peaks = p), paint()));
+      outer.append(play, wave, time);
+      m.draw = () => {
+        paint();
+        time.textContent = said();
+        setPlayerIcon(play, el.paused ? "play" : "pause", 13);
+      };
+      cx.after.push(paint);
+    }
+    time.textContent = said();
+    if (m.draw) cx.after.push(m.draw);
+    // On screen or not, as the sound's views are.
+    if (m.watch) m.watch.disconnect();
+    if (typeof IntersectionObserver === "function") {
+      m.watch = new IntersectionObserver((es) => {
+        m.seen = es.some((e) => e.isIntersecting);
+        gatePlayer(m);
+      });
+      m.watch.observe(outer);
+    } else m.seen = true;
+    if (!PLAYERS.listening) {
+      PLAYERS.listening = true;
+      document.addEventListener("visibilitychange", gatePlayers);
+    }
+    return outer;
+  }
+
+  // The players a view drew before and not now are let go.
+  function dropPlayers(view, cx, had) {
+    const now = cx.state.players || new Set();
+    for (const key of had) {
+      if (now.has(key)) continue;
+      const m = PLAYERS.get(key);
+      if (!m) continue;
+      m.el.pause();
+      if (m.watch) m.watch.disconnect();
+      PLAYERS.delete(key);
+    }
+  }
+
   // ---- Drawing a view.
 
   function contentWidth(el) {
@@ -4594,10 +4898,13 @@
     const before = prev && prev.id === view.id ? snapshot(root) : null;
     const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null, motion: {}, errors: {}, cell: null };
     // What the tree drawn now has: the nodes that hear pointers and keys, and the
-    // fields' handlers, by id.
+    // fields' handlers, by id, and its players.
     state.pointed = {};
     state.keyed = {};
     state.fields = {};
+    // Those of the view drawn here before, this one or another, so another's go too.
+    const hadPlayers = prev && prev.state && prev.state.players ? [...prev.state.players] : [];
+    state.players = new Set();
     state.root = root;
     // A range the pointer holds keeps its element, so its drag goes on (transplant).
     const held = prev && prev.state === state ? heldField(root, state) : null;
@@ -4682,6 +4989,7 @@
       } else root.replaceChildren(container);
     }
     syncSound(view, cx.container, cx);
+    dropPlayers(view, cx, hadPlayers);
     if (before) carry(before, cx.container, state, still);
     // A node that left the tree enters again when it comes back.
     for (const id of [...state.entered]) if (!cx.present.has(String(id))) state.entered.delete(id);
