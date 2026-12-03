@@ -187,10 +187,20 @@ pub fn place_put(old: Json, given: Json, agents: List<String>, guild: String, na
     if let Json.Array(ps) = people_given {
         for p in ps {
             let pid = (str_at(p.copy(), "id") ?? String()).trim().copy()
-            if pid.len() == 0 or pid.len() > 24 or not digits(pid.copy()) { return (Json.Null, String("Each person is their Discord id: its digits.")) }
+            let pname = (str_at(p, "name") ?? String()).trim().trim_prefix("@").trim().copy()
+            // Someone given by name only waits, with no id, while loom looks them up in the server.
+            if pid.len() == 0 {
+                if pname.len() == 0 { return (Json.Null, String("Each person is their Discord id or name.")) }
+                if id == "dm" { return (Json.Null, String("In direct messages, add people by their Discord id.")) }
+                let key = "name:{pname.to_lower_root()}"
+                if seen.contains(key.copy()) { continue }
+                seen.push(key)
+                people.push(Obj.new().s("id", String()).s("name", cut(pname, 64)).done())
+                continue
+            }
+            if pid.len() > 24 or not digits(pid.copy()) { return (Json.Null, String("A Discord id is its digits.")) }
             if seen.contains(pid.copy()) { continue }
             seen.push(pid.copy())
-            let pname = (str_at(p, "name") ?? String()).trim().copy()
             people.push(Obj.new().s("id", pid).s("name", cut(pname, 64)).done())
         }
     }
@@ -227,6 +237,71 @@ pub fn cut(s: String, most: usize) -> String {
 /// The place's agents.
 pub fn agents_of(p: Json) -> List<String> {
     return strings_of(at(p, "agents"))
+}
+
+/// The names of the place's people who wait to be looked up, given with no id.
+pub fn unlooked(p: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(ps) = at(p, "people") {
+        for q in ps {
+            if (str_at(q.copy(), "id") ?? String()).len() == 0 { out.push(str_at(q, "name") ?? String()) }
+        }
+    }
+    return out
+}
+
+/// Who `name` is among the members Discord's member search gave: the one whose
+/// username, display name or nickname it is, or the only one there is. Gives
+/// `{id, name}`, the name their username, or none.
+pub fn member_named(members: Json, name: String) -> Json? {
+    let want = name.to_lower_root()
+    let Json.Array(ms) = members else return none
+    var only = Json.Null
+    for m in ms {
+        let u = at(m.copy(), "user")
+        let username = str_at(u.copy(), "username") ?? String()
+        let shown: List<String> = [username.copy(), str_at(u.copy(), "global_name") ?? String(), str_at(m.copy(), "nick") ?? String()]
+        let found = Obj.new().s("id", str_at(u, "id") ?? String()).s("name", username).done()
+        for s in shown {
+            if s.len() > 0 and s.to_lower_root() == want { return some(found.copy()) }
+        }
+        only = found
+    }
+    if ms.len() == 1 { return some(only) }
+    return none
+}
+
+/// The document once `name`, waiting in place `id`, is looked up: as `found`,
+/// once (dropped if they're there already), or dropped with why on the place
+/// when no one in its server is called that.
+pub fn with_looked_up(doc: Json, id: String, name: String, found: Json?, server: String) -> Json {
+    let p = place_in(doc.copy(), id.copy()) else return doc.copy()
+    let fid = str_at(found.copy() ?? Json.Null, "id") ?? String()
+    var people = List<Json>()
+    var there = false
+    var waited = false
+    if let Json.Array(ps) = at(p.copy(), "people") {
+        for q in ps {
+            if fid.len() > 0 and str_at(q.copy(), "id") == some(fid.copy()) { there = true }
+        }
+        for q in ps {
+            let waiting = (str_at(q.copy(), "id") ?? String()).len() == 0 and (str_at(q.copy(), "name") ?? String()).to_lower_root() == name.to_lower_root()
+            if not waiting {
+                people.push(q.copy())
+                continue
+            }
+            waited = true
+            if let f = found.copy() {
+                if not there { people.push(f) }
+                there = true
+            }
+        }
+    }
+    // Taken off the place while loom looked: nothing changes.
+    if not waited { return doc.copy() }
+    var changed = merge(p, Obj.new().j("people", Json.Array(people)).done())
+    if found == none { changed = merge(changed, Obj.new().s("error", "No one called {name} is in {server}. Add them by their Discord id.").done()) }
+    return with_place(doc, changed)
 }
 
 /// Whether the place lets Discord user `id` ask, besides the person.
@@ -524,6 +599,33 @@ pub fn url_of(guild: String, channel: String, message: String) -> String {
 pub fn place_name(p: Json) -> String {
     if str_at(p.copy(), "id") == some(String("dm")) { return String("direct message") }
     return "#{str_at(p, "name") ?? String()}"
+}
+
+/// Where an agent's post goes (its chat_post tool): of the channels it answers
+/// in, the one `given` names, by id or name, with or without its #, or the only
+/// one when it names none. Direct messages are never one. Gives the place, or
+/// why there's none, as the agent is told it.
+pub fn post_place(doc: Json, agent: String, given: String) -> (Json?, String) {
+    var mine = List<Json>()
+    for p in places_of(doc) {
+        if str_at(p.copy(), "id") == some(String("dm")) { continue }
+        if agents_of(p.copy()).contains(agent.copy()) { mine.push(p.copy()) }
+    }
+    if mine.len() == 0 { return (none, String("Your person hasn't set you up in a Discord channel. They do that in loom's Settings, under Chat apps.")) }
+    let want = given.trim().trim_prefix("#").to_lower_root()
+    if want.len() == 0 {
+        if mine.len() == 1 { return (some(mine[0].copy()), String()) }
+    } else {
+        for p in mine {
+            if str_at(p.copy(), "id") == some(want.copy()) { return (some(p.copy()), String()) }
+            if (str_at(p.copy(), "name") ?? String()).to_lower_root() == want { return (some(p.copy()), String()) }
+        }
+    }
+    var names = List<String>()
+    for p in mine { names.push(place_name(p.copy())) }
+    let yours = names.join(", ")
+    if want.len() == 0 { return (none, "Say which channel: you're in {yours}.") }
+    return (none, "You aren't in #{want} on Discord. You're in {yours}.")
 }
 
 // --- What's posted to Discord ---
@@ -860,10 +962,114 @@ pub fn files_note(files: List<Json>) -> String {
     return "[loom: Attached to the message on Discord, which you can fetch:\n{lines.join("\n")}]"
 }
 
+// --- Starting a job ---
+
+/// What a "start a job on this" says the job is beyond that, "" for nothing
+/// more, or none when the ask isn't one. "start a task" and "start a job" with
+/// "on this", "on it" or "for this" are one too.
+pub fn job_of(text: String) -> String? {
+    let t = text.trim().copy()
+    let low = t.to_lower_root()
+    var rest_at: usize = 0
+    var found = false
+    for head in ["start a job", "start a task", "start job", "start task"] {
+        if not found and low.starts_with(head) {
+            rest_at = head.len()
+            found = true
+        }
+    }
+    if not found { return none }
+    var rest = t[rest_at..].trim_start().copy()
+    let after = rest.to_lower_root()
+    for tail in ["on this", "on it", "for this"] {
+        if after.starts_with(tail) {
+            rest = rest[tail.len()..].copy()
+            break
+        }
+    }
+    // What follows the words must start apart from them: "start a jobs list" isn't one.
+    if rest.len() > 0 and not (rest.starts_with(" ") or rest.starts_with(":") or rest.starts_with(",") or rest.starts_with("\n") or rest.starts_with(".") or rest.starts_with("-")) { return none }
+    var said = rest.trim().copy()
+    while said.starts_with(":") or said.starts_with(",") or said.starts_with(".") or said.starts_with("-") { said = said[1..].trim_start().copy() }
+    return some(said)
+}
+
+/// What was said in a thread or channel, as Discord's `GET /channels/C/messages`
+/// gives it (newest first), as lines, oldest first: without the message
+/// `skip` (the ask), and with `only` given, only those people's and loom's
+/// agents'. A thread's first message is the one it was started from.
+pub fn thread_lines(messages: Json, skip: String, only: List<String>) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(ms) = messages {
+        var k = ms.len()
+        while k > 0 {
+            k -= 1
+            var m = ms[k].copy()
+            if int_at(m.copy(), "type") == some(21) {
+                let started = at(m.copy(), "referenced_message")
+                if started == Json.Null { continue }
+                m = started
+            }
+            if str_at(m.copy(), "id") == some(skip.copy()) { continue }
+            let author = str_at(at(m.copy(), "author"), "id") ?? String()
+            let agents = str_at(m.copy(), "webhook_id") != none
+            if only.len() > 0 and not agents and not only.contains(author) { continue }
+            let name = str_at(at(m.copy(), "author"), "global_name") ?? str_at(at(m.copy(), "author"), "username") ?? String("someone")
+            let content = (str_at(m.copy(), "content") ?? String()).trim().copy()
+            var line = if content.len() > 0 { "{name}: {cut(content, 1500)}" } else { String() }
+            for f in files_of(m) {
+                if line.len() == 0 { line = "{name}:" }
+                line = "{line} [{str_at(f.copy(), "name") ?? String()}: {str_at(f, "url") ?? String()}]"
+            }
+            if line.len() > 0 { out.push(line) }
+        }
+    }
+    return out
+}
+
+/// The working message a job starts with on Discord, until its first step.
+pub fn job_started(title: String) -> String {
+    return "-# Started a job: {cut(title.replace("\n", " "), 200)}"
+}
+
+/// A job's title: the first line of what the person said it is, or else of
+/// the first thing said in the thread, or where it came from.
+pub fn job_title(rest: String, lines: List<String>, where: String) -> String {
+    let first = rest.split("\n")[0].trim().copy()
+    if first.len() > 0 { return cut(first, 80) }
+    if lines.len() > 0 {
+        let (_, said) = said_of(lines[0].copy())
+        let l = said.split("\n")[0].trim().copy()
+        if l.len() > 0 { return cut(l, 80) }
+    }
+    return "A job from {where}"
+}
+
 /// Who said what in a remembered line, for the router: (who, words).
 pub fn said_of(line: String) -> (String, String) {
     if let k = line.find(": ") { return (line[..k].copy(), line[k + 2..].copy()) }
     return (String("someone"), line.copy())
+}
+
+@test
+fn a_job_reads_its_thread() {
+    assert(job_of(String("start a job on this")) == some(String()))
+    assert(job_of(String("Start a task on it: fix the crash")) == some(String("fix the crash")))
+    assert(job_of(String("start a job, and look at the logs")) == some(String("and look at the logs")))
+    assert(job_of(String("start a jobs list")) == none and job_of(String("can you start a job")) == none)
+    let messages = Json.Array([
+        Obj.new().s("id", String("m9")).s("content", String("<@1144> start a job on this")).j("author", Obj.new().s("id", String("9001")).s("username", String("elliot")).done()).done(),
+        Obj.new().s("id", String("m8")).s("content", String("Looking at it.")).s("webhook_id", String("h3")).j("author", Obj.new().s("id", String("h3")).s("username", String("Minecraft")).done()).done(),
+        Obj.new().s("id", String("m7")).s("content", String("spam")).j("author", Obj.new().s("id", String("5555")).s("username", String("stranger")).done()).done(),
+        Obj.new().s("id", String("m6")).i("type", 21).j("referenced_message", Obj.new().s("id", String("m1")).s("content", String("It crashed at 03:00")).j("author", Obj.new().s("id", String("9002")).s("username", String("ola")).done()).done()).done(),
+    ])
+    let all = thread_lines(messages.copy(), String("m9"), List<String>())
+    assert(all.len() == 3 and all[0] == "ola: It crashed at 03:00" and all[1] == "stranger: spam" and all[2] == "Minecraft: Looking at it.")
+    let only = thread_lines(messages, String("m9"), [String("9001"), String("9002")])
+    assert(only.len() == 2 and only[1] == "Minecraft: Looking at it.")
+    assert(job_title(String("fix the crash\nand more"), only.copy(), String("#mc-admins")) == "fix the crash")
+    assert(job_title(String(), only, String("#mc-admins")) == "It crashed at 03:00")
+    assert(job_title(String(), List<String>(), String("#mc-admins")) == "A job from #mc-admins")
 }
 
 @test
@@ -907,6 +1113,43 @@ fn a_place_is_checked() {
     assert(str_at(one, "loom") == some(String()))
     let (_, bad_person) = place_put(p, Obj.new().s("id", String("501")).j("people", Json.Array([Obj.new().s("id", String("ola")).done()])).done(), agents, String("77"), String("mc-admins"))
     assert(bad_person.contains("Discord id"))
+}
+
+@test
+fn people_are_looked_up_by_name() {
+    let agents: List<String> = [String("a_1")]
+    let given = Obj.new().s("id", String("501")).j("agents", strings_json([String("a_1")])).j("people", Json.Array([Obj.new().s("id", String("9002")).s("name", String("ola")).done(), Obj.new().s("name", String("@Sondre")).done(), Obj.new().s("name", String("sondre")).done(), Obj.new().s("name", String("nobody")).done()])).done()
+    let (p, why) = place_put(Json.Null, given.copy(), agents.copy(), String("77"), String("mc-admins"))
+    assert(why == "")
+    assert(unlooked(p.copy()) == [String("Sondre"), String("nobody")])
+    let (_, in_dm) = place_put(Json.Null, Obj.new().s("id", String("dm")).j("agents", strings_json([String("a_1")])).j("people", Json.Array([Obj.new().s("name", String("sondre")).done()])).done(), agents, String(), String())
+    assert(in_dm.contains("by their Discord id"))
+    let members = Json.Array([Obj.new().j("user", Obj.new().s("id", String("9004")).s("username", String("sondre_09")).s("global_name", String("Sondre")).done()).done(), Obj.new().j("user", Obj.new().s("id", String("9005")).s("username", String("sondrebakken")).done()).done()])
+    let found = member_named(members.copy(), String("Sondre"))
+    assert(str_at(found.copy() ?? Json.Null, "id") == some(String("9004")) and str_at(found.copy() ?? Json.Null, "name") == some(String("sondre_09")))
+    assert(member_named(members, String("sondr")) == none)
+    var doc = with_place(Json.Null, p)
+    doc = with_looked_up(doc, String("501"), String("Sondre"), found, String("Aaen"))
+    doc = with_looked_up(doc, String("501"), String("nobody"), none, String("Aaen"))
+    let after = place_in(doc, String("501")) ?? Json.Null
+    assert("{at(after.copy(), "people")}" == #"[{"id":"9002","name":"ola"},{"id":"9004","name":"sondre_09"}]"#)
+    assert(str_at(after, "error") == some(String("No one called nobody is in Aaen. Add them by their Discord id.")))
+}
+
+@test
+fn an_agent_posts_where_it_answers() {
+    let doc = doc_for_test()
+    // a_1 answers in #mc-admins and in direct messages, and posts only in the channel.
+    let (only, _) = post_place(doc.copy(), String("a_1"), String())
+    assert(str_at(only ?? Json.Null, "id") == some(String("501")))
+    let (named, _) = post_place(doc.copy(), String("a_2"), String("#MC-Admins"))
+    assert(str_at(named ?? Json.Null, "id") == some(String("501")))
+    let (by_id, _) = post_place(doc.copy(), String("a_2"), String("501"))
+    assert(by_id != none)
+    let (elsewhere, why) = post_place(doc.copy(), String("a_2"), String("general"))
+    assert(elsewhere == none and why.contains("#general") and why.contains("#mc-admins"))
+    let (nowhere, unset) = post_place(doc, String("a_9"), String())
+    assert(nowhere == none and unset.contains("Chat apps"))
 }
 
 fn doc_for_test() -> Json {
