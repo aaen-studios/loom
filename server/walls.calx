@@ -56,6 +56,7 @@ pub fn never_tool(name: String) -> String? {
     if name == "browser_fill_secret" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. Ask for one with browser_ask_secret: they type it on a card, and it goes into the page without you seeing it.")) }
     if name == "computer_type_secret" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. Ask for one with computer_ask_secret: they type it on a card, and it's typed on your computer without you seeing it.")) }
     if name == "list_secrets" or name == "ask_secret" or name == "run_with_secrets" or name == "fetch_with_secrets" { return some(String("You're secluded, so the secrets your person keeps are out of your reach. On a page, ask for one with browser_ask_secret.")) }
+    if name == "check_access" { return never(String("mcp.list")) }
     return none
 }
 

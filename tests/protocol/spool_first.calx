@@ -1,0 +1,190 @@
+module tests.protocol.spool_first
+
+// Spool first (PLAN.md, "Spool first", LOO-692): an agent reaches a service
+// through an MCP server before a key. The person keeps keys for Cloudflare,
+// PostHog and Fiken, and has Cloudflare's spool, given to one agent, Builder,
+// and not to the other, Helper. list_secrets says of the Cloudflare key that
+// Builder has the spool, and Helper that the person has it but hasn't given it;
+// of the PostHog key that Spools has PostHog; and nothing of Fiken's. ask_secret
+// for a key to a service with a spool puts no card in the reply and says which
+// to use, by the key's name or the host it'd be sent to, while spool_lacks, or a
+// service with none, asks on a card as before. check_access gives the servers,
+// Spools' entries and secret names for a service together, with which to use.
+// A session is told the order once, and Code Mode's search finds check_access.
+// No value reaches the agent.
+//
+//     calx tests/protocol/spool_first.calx
+import std.json.{Json, parse}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance}
+
+const CF_VALUE: str = "cf-9Lp2-never-for-agents"
+const PH_VALUE: str = "phx-41Qz-never-for-agents"
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", 60000)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return reply_text(try reply_in(mut app, conversation))
+}
+
+// check, saying what came when it fails.
+fn see(passed: bool, what: str, got: String) ! Error {
+    if not passed { fail "failed: {what}, from:\n{got}" }
+    println("ok    {what}")
+}
+
+// Whether a card of `kind` went in a reply among the frames from `mark` on.
+fn carded_since(app: Session, mark: usize, kind: str) -> bool {
+    var k = mark
+    while k < app.frames.len() {
+        let f = app.frames[k].copy()
+        if str_at(f.copy(), "t") == some(String("card")) and str_at(at(f, "card"), "type") == some(String(kind)) { return true }
+        k += 1
+    }
+    return false
+}
+
+// The next card of `kind` put in a reply.
+fn card_of(app: mut Session, kind: str) -> Json ! Error {
+    loop {
+        let f = try app.until("card", "")
+        let c = at(f, "card")
+        if str_at(c.copy(), "type") == some(String(kind)) { return c }
+    }
+}
+
+// What a tool's answer `said` ("TOOL: JSON") holds, read.
+fn answer_of(said: String) -> Json {
+    let colon = said.find(": ") ?? 0
+    return match parse(said[colon + 2..].copy()) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+fn items(j: Json) -> List<Json> {
+    if let Json.Array(xs) = j { return xs.copy() }
+    return List<Json>()
+}
+
+// The secret `name` in list_secrets' answer, or null.
+fn secret_in(said: String, name: str) -> Json {
+    for s in items(answer_of(said)) {
+        if str_at(s.copy(), "name") == some(String(name)) { return s.copy() }
+    }
+    return Json.Null
+}
+
+fn clean(text: String) -> bool {
+    return not text.contains(CF_VALUE) and not text.contains(PH_VALUE)
+}
+
+fn ask(args: Json) -> String {
+    return "/mcp ask_secret {args}"
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var ids = List<String>()
+    for (cid, name) in [("q_1", "Builder"), ("q_2", "Helper")] {
+        let made = try app.cmd(cid, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+        ids.push(str_at(at(at(made, "value"), "agent"), "id") ?? String())
+    }
+    let builder = ids[0].copy()
+    let helper = ids[1].copy()
+    let chat = str_at(at(try app.cmd("q_3", "conversation.create", Obj.new().s("agent", builder.copy()).done()), "value"), "conversation") ?? String()
+    let helper_chat = str_at(at(try app.cmd("q_4", "conversation.create", Obj.new().s("agent", helper.copy()).done()), "value"), "conversation") ?? String()
+
+    for (cid, name, value) in [("q_5", "CLOUDFLARE_API_TOKEN", CF_VALUE), ("q_6", "POSTHOG_PERSONAL_KEY", PH_VALUE), ("q_7", "FIKEN_TOKEN", "fk-not-a-spool")] {
+        _ = try app.cmd(cid, "secret.put", Obj.new().s("name", String(name)).s("kind", String("key")).s("value", String(value)).done())
+    }
+    // Cloudflare's spool, at its own address, as Spools connects it: every agent
+    // gets it, and the person keeps it to Builder.
+    _ = try app.cmd("q_8", "mcp.put", Obj.new().s("name", String("cloudflare")).s("url", String("https://mcp.cloudflare.com/mcp")).done())
+    let kept_to = try app.cmd("q_9", "mcp.agents", Obj.new().s("name", String("cloudflare")).j("agents", Json.Array([Json.Str(builder.copy())])).done())
+    try see("{at(at(kept_to.copy(), "value"), "agents")}" == "[\"{builder}\"]", "the person has Cloudflare's spool, and gives it to Builder only", "{kept_to}")
+
+    // --- What a session is told ---
+    let told = try say(mut app, helper_chat.copy(), "h_0", String("/context"))
+    try see(told.contains("reach it through an MCP server before a key") and told.contains("check_access looks in all of these at once") and told.contains("Never ask your person for a password or a code in the chat"), "a session is told the order once: its MCP servers, its person's, Spools, then a key", told.copy())
+
+    // --- list_secrets says which keys have a spool ---
+    let listed = try say(mut app, chat.copy(), "m_1", String("/mcp list_secrets \{\}"))
+    try see(str_at(secret_in(listed.copy(), "CLOUDFLARE_API_TOKEN"), "spool") == some(String("You have a Cloudflare spool, the MCP server cloudflare (mcp.cloudflare in run_code): use it instead of this key.")) and clean(listed.copy()), "list_secrets says of a key whose spool the agent has to use the spool", listed.copy())
+    try see(str_at(secret_in(listed.copy(), "POSTHOG_PERSONAL_KEY"), "spool") == some(String("Spools has PostHog too, as an MCP server: where its tools do the job, connect it with spool_connect (entry posthog) rather than using this key.")), "of a key whose service Spools has, that it has it", listed.copy())
+    try see(secret_in(listed.copy(), "FIKEN_TOKEN") != Json.Null and at(secret_in(listed.copy(), "FIKEN_TOKEN"), "spool") == Json.Null, "and nothing of one with no spool", listed.copy())
+    let theirs = try say(mut app, helper_chat.copy(), "h_1", String("/mcp list_secrets \{\}"))
+    try see((str_at(secret_in(theirs.copy(), "CLOUDFLARE_API_TOKEN"), "spool") ?? String()).starts_with("Your person has a Cloudflare spool, the MCP server cloudflare, but hasn't given it to you: ask them for it before using this key. spool_connect with entry cloudflare puts Spools' card for it in your reply"), "to an agent without it, that its person has it and how to ask for it", theirs.copy())
+
+    // --- ask_secret for a key a spool covers asks nothing ---
+    var mark = app.frames.len()
+    let refused = try say(mut app, chat.copy(), "m_2", ask(Obj.new().s("name", String("CLOUDFLARE_DNS_TOKEN")).s("what", String("your Cloudflare token")).done()))
+    try see(refused == "ask_secret failed: Not asked: You have a Cloudflare spool, the MCP server cloudflare (mcp.cloudflare in run_code): use it instead of a key. If that can't do what you need the key for, ask again with spool_lacks saying why." and not carded_since(app, mark, "secret_new"), "ask_secret for a key whose spool the agent has puts no card in, and says to use the spool", refused.copy())
+    mark = app.frames.len()
+    let by_host = try say(mut app, chat.copy(), "m_3", ask(Obj.new().s("name", String("DNS_TOKEN")).j("use", Json.Array([Obj.new().s("in", String("calls")).s("host", String("api.cloudflare.com")).done()])).done()))
+    try see(by_host.starts_with("ask_secret failed: Not asked: You have a Cloudflare spool") and not carded_since(app, mark, "secret_new"), "nor for one it would send to the service's host", by_host.copy())
+    mark = app.frames.len()
+    let not_given = try say(mut app, helper_chat.copy(), "h_2", ask(Obj.new().s("name", String("CLOUDFLARE_DNS_TOKEN")).done()))
+    try see(not_given.starts_with("ask_secret failed: Not asked: Your person has a Cloudflare spool, the MCP server cloudflare, but hasn't given it to you: ask them for it rather than for a key.") and not carded_since(app, mark, "secret_new"), "nor for one whose spool its person has, saying to ask for that", not_given.copy())
+    mark = app.frames.len()
+    let in_spools = try say(mut app, chat.copy(), "m_4", ask(Obj.new().s("name", String("SENTRY_AUTH_TOKEN")).done()))
+    try see(in_spools.starts_with("ask_secret failed: Not asked: Spools has Sentry: connect it with spool_connect (entry sentry) instead of asking for a key.") and not carded_since(app, mark, "secret_new"), "nor for one Spools has, saying to connect it", in_spools.copy())
+
+    // --- spool_lacks, or a service with no spool, asks on a card ---
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_5")).s("conversation", chat.copy()).s("text", ask(Obj.new().s("name", String("CLOUDFLARE_DNS_TOKEN")).s("spool_lacks", String("wrangler needs the token in its environment")).done())).done())
+    let lacking = try card_of(mut app, "secret_new")
+    try see(str_at(lacking.copy(), "name") == some(String("CLOUDFLARE_DNS_TOKEN")), "with spool_lacks saying why the spool won't do, the card goes in", "{lacking}")
+    _ = try app.cmd("q_10", "secret.answer", Obj.new().s("call", str_at(lacking, "call") ?? String()).s("answer", String("not_now")).done())
+    let no = reply_text(try reply_in(mut app, chat.copy()))
+    try see(no.starts_with("ask_secret failed: Your person said not now"), "and is answered as before", no.copy())
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_6")).s("conversation", chat.copy()).s("text", ask(Obj.new().s("name", String("FIKEN_CLIENT_KEY")).done())).done())
+    let plain = try card_of(mut app, "secret_new")
+    try see(str_at(plain.copy(), "name") == some(String("FIKEN_CLIENT_KEY")), "a key to a service with no spool is asked for on a card", "{plain}")
+    _ = try app.cmd("q_11", "secret.answer", Obj.new().s("call", str_at(plain, "call") ?? String()).s("answer", String("not_now")).done())
+    _ = try reply_in(mut app, chat.copy())
+
+    // --- check_access, everything at once ---
+    let cf = try say(mut app, chat.copy(), "m_7", String(#"/mcp check_access {"service":"Cloudflare"}"#))
+    let cf_answer = answer_of(cf.copy())
+    let yours = items(at(cf_answer.copy(), "your_servers"))
+    try see(yours.len() == 1 and str_at(yours[0].copy(), "server") == some(String("cloudflare")) and str_at(yours[0].copy(), "spool") == some(String("Cloudflare")) and str_at(yours[0].copy(), "in_scripts") == some(String("mcp.cloudflare")) and items(at(cf_answer.copy(), "their_servers")).is_empty(), "check_access gives the agent's servers for the service", cf.copy())
+    try see("{at(cf_answer.copy(), "secrets")}".contains(#""name":"CLOUDFLARE_API_TOKEN""#) and not "{at(cf_answer.copy(), "secrets")}".contains("POSTHOG") and (str_at(cf_answer, "use") ?? String()).starts_with("You have a Cloudflare spool") and clean(cf.copy()), "with the names of its person's keys for it, and which to use, never a value", cf.copy())
+    let cf_helper = answer_of(try say(mut app, helper_chat.copy(), "h_3", String(#"/mcp check_access {"service":"cloudflare"}"#)))
+    try see(items(at(cf_helper.copy(), "your_servers")).is_empty() and str_at(items(at(cf_helper.copy(), "their_servers"))[0].copy(), "server") == some(String("cloudflare")), "to an agent without it, its person's server", "{cf_helper}")
+    let ph = answer_of(try say(mut app, chat.copy(), "m_8", String(#"/mcp check_access {"service":"posthog"}"#)))
+    try see(str_at(items(at(ph.copy(), "spools"))[0].copy(), "entry") == some(String("posthog")) and "{at(ph.copy(), "secrets")}".contains("POSTHOG_PERSONAL_KEY") and (str_at(ph, "use") ?? String()).starts_with("Spools has PostHog"), "Spools' entry for one the person hasn't connected", String())
+    let fiken = answer_of(try say(mut app, chat.copy(), "m_9", String(#"/mcp check_access {"service":"fiken"}"#)))
+    try see((str_at(fiken.copy(), "use") ?? String()).starts_with("There's no MCP server for it, so use your person's secret FIKEN_TOKEN by name") and items(at(fiken, "spools")).is_empty(), "and with no MCP server anywhere, the key", String())
+
+    // --- In Code Mode, a script reaches it as loom's other tools ---
+    let found = try say(mut app, helper_chat.copy(), "h_4", String(#"/mcp search_tools {"query":"check_access"}"#))
+    try see(found.contains("loom.check_access("), "Code Mode's search finds check_access", found.copy())
+
+    _ = try app.cmd("q_12", "agent.delete", Obj.new().s("agent", builder).done())
+    _ = try app.cmd("q_13", "agent.delete", Obj.new().s("agent", helper).done())
+    app.close()
+}
+
+fn main() ! Error {
+    var failure: String? = none
+    let inst = try Instance.start()
+    match run(inst.copy()) {
+        ok => {},
+        err(e) => failure = some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nspool_first: all good")
+}
