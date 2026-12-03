@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art pomodoro receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -1021,6 +1021,175 @@ pub fn source(name: String) -> str? {
 </script>
 </view>
 "##)
+    }
+    if name == "platformer" {
+        return some(#########"
+<view title="Lantern run">
+<script>
+  // The art, each 16 pixels a tile: the hero's frames (standing, two running, jumping),
+  // and eight tiles (ground, earth, stone, a plank, a crystal, a mushroom, grass and
+  // the lantern).
+  const HERO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAQCAYAAACm53kpAAABPklEQVR42s2WIQ7CMBSGu2ZHgAMgCY4EAYZpboBFkSDgAEgOgCFBYeEEaBQINJnEAwfAlbyFJaR53V773sJ+xbr/6/+XbO0iVUN1WonBxm/3k3jfqIoCHB7Yywq39ZeGPAc1P5IuwOGLWIk5MDaSLCDJx905yvdGa9H82GV0FVBqrSji8DYLi74eF8pH1HxNLcAJ9+VtcRdflB9XUSCUh0ezv0xMY/NG779m26CToCgf3QQbm2lwAQ7P2UOGx4PJM3zya7MJUliJOWxW+xYAD3bOcnlQenuU8i5PaL6WKiDBcxWSr1VNBI/lZN8s9YFH8pNYSxX41wK4+ehGshs/g8rbLPjta8opguWHsJR89A9I2oPs9yk9ZwA2RuEo91wLyf1UJrQ7+iEERsqYy2OHfK+N8tBvns8rg3Vw9QJ9AO1MWYjZMu/sAAAAAElFTkSuQmCC"
+  const TILES = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAC9UlEQVR42u1ZT2sTQRR/G5ZeleJB8NCIIEoU60EPlWIvepIQL0L24q1iFA9ePHgW9CYiCfYDpCDinwVBBKElGiUqVlQUUSyGigeJ6BdY83Y7y+xk3u7szDabFH+w2dk387Lze+/Nm5eMdfmN44EBpho/yL49M3Pwqb0UkX1d68GuHZPh88PeNJjgy+sVI30bP969XIX9h4qRDpksTi6DSB7Bk0c4zilSv9m8ndh/6+wkmMBGQjwx9sxkCJmcyaZgIpSL3k0CRkinuxY7ppvQj1j5/BOmd2/XGlc48SoggHcWzthmF6yHOT8OLyTPZJR3ecPIIIsQHVDkzzR6ieOshfk5j5p0Gm/q6v8tnSP7Wq1nMDt7JLb/2NaOkfFsasLi5GUJLY5wWn1dNJ5MGOmHBkjyFj95mXdN9XXx4duSVdoZRDG2VXT48QVY944Iat0C4V0T/awMoTOWzAHDgmkd8ODOdcu4DuAhC0+VgkZXn9/nVfZ9sb9vAMjUADJSKgWNrr64z3czqAvSwM8BcetVBab6ecI3AOVN1eRmqp+7ASikCf2N0B+6AdJ6R/SwqX7uBjCt5fP6LfAfBrBgk4KVuwxUpWirfEmaMnNUyL93SxHZvjJ4Mh523JecXLwfPFQr3rgZwUexGtxXF8kh0m2QkT9/YIv/jG0xpDYLBgzAk7/59k8o33ahPn5GQM/HeB/EJEiRR7SeB3+X/bpRU8oJqkloo2CUBEXyOi++Vq5H5Jfc2lATKr7HOX7Yf2fzcYd8Z0FUuletDAxS9T6SR+J4Ha3tjfQx+agto4EcIBohLXmG5frHsM0bY9SMIF0CPtH+1se2QdV13w9zeYcL4wn0lK63UO/39xf+lZfHMQewPEAh9ucwej2vAkg8szQ9w9QygC7Q40+Xr4bP2E6KAhnB8sKMx/r4o7ksjWFDxmCTO/3oYniIipOv3C1CBRzvysEmGVFI2J1vW4ww6rvQBr4tGsMUI1Hf84TFOwiHsfw9zpji2qdqgX+O0dxeX7MQiQAAAABJRU5ErkJggg=="
+  const T = 16, COLS = 20, ROWS = 12
+  // A character a tile: # ground, x earth, B stone, = a plank you jump up through,
+  // * a crystal, m a mushroom, "," grass, L the lantern.
+  const LEVEL = [
+    "....................",
+    "....................",
+    "....................",
+    "...........*........",
+    "..........===.......",
+    ".......*........*..L",
+    "......===......BBBBB",
+    "...*...........BBBBB",
+    "..===..........BBBBB",
+    ".,..m.......,..BBBBB",
+    "########..##########",
+    "xxxxxxxx..xxxxxxxxxx",
+  ]
+  const TILE: Record<string, number> = { "#": 0, x: 1, B: 2, "=": 3, m: 5, ",": 6, L: 7 }
+  const cells = LEVEL.flatMap((row) => [...row].map((c) => TILE[c] ?? -1))
+  const places = (c: string) => LEVEL.flatMap((row, y) => [...row].flatMap((k, x) => (k === c ? [[x * T, y * T]] : [])))
+  const CRYSTALS = places("*")
+  const [LX, LY] = places("L")[0]
+  const START = { x: T, y: 9 * T }
+
+  export const state = { x: START.x, y: START.y, vx: 0, vy: 0, ground: true, facing: 1, got: [] as number[], lit: false }
+  const held = { left: false, right: false, jump: false }
+
+  const solid = (cx: number, cy: number) => cx < 0 || cx >= COLS || (cy >= 0 && cy < ROWS && "#xB".includes(LEVEL[cy][cx]))
+  const plank = (cx: number, cy: number) => cy >= 0 && cy < ROWS && LEVEL[cy][cx] === "="
+  // The hero's body inside its frame.
+  const BOX = { x: 3, y: 2, w: 10, h: 14 }
+
+  function step(dt: number) {
+    const s = state
+    const dir = (held.right ? 1 : 0) - (held.left ? 1 : 0)
+    if (dir) s.facing = dir
+    s.vx = dir * 90
+    if (held.jump && s.ground) s.vy = -290
+    s.vy = Math.min(s.vy + 900 * dt, 400)
+    // Across, then down, each stopped by what's solid.
+    let nx = s.x + s.vx * dt
+    const top = Math.floor((s.y + BOX.y) / T), bottom = Math.floor((s.y + BOX.y + BOX.h - 1) / T)
+    for (let cy = top; cy <= bottom; cy++) {
+      if (s.vx > 0 && solid(Math.floor((nx + BOX.x + BOX.w) / T), cy)) nx = Math.floor((nx + BOX.x + BOX.w) / T) * T - BOX.x - BOX.w
+      if (s.vx < 0 && solid(Math.floor((nx + BOX.x) / T), cy)) nx = (Math.floor((nx + BOX.x) / T) + 1) * T - BOX.x
+    }
+    s.x = nx
+    let ny = s.y + s.vy * dt
+    const left = Math.floor((s.x + BOX.x) / T), right = Math.floor((s.x + BOX.x + BOX.w - 1) / T)
+    s.ground = false
+    if (s.vy > 0) {
+      const feet = s.y + BOX.y + BOX.h, cy = Math.floor((ny + BOX.y + BOX.h) / T)
+      for (let cx = left; cx <= right; cx++) {
+        // A plank holds only what comes down on it from above.
+        if (solid(cx, cy) || (plank(cx, cy) && feet <= cy * T + 1)) {
+          ny = cy * T - BOX.y - BOX.h
+          s.vy = 0
+          s.ground = true
+          break
+        }
+      }
+    } else if (s.vy < 0) {
+      const cy = Math.floor((ny + BOX.y) / T)
+      for (let cx = left; cx <= right; cx++) {
+        if (solid(cx, cy)) {
+          ny = (cy + 1) * T - BOX.y
+          s.vy = 0
+          break
+        }
+      }
+    }
+    s.y = ny
+    // Down the pit: back to the start.
+    if (s.y > ROWS * T) Object.assign(s, { x: START.x, y: START.y, vx: 0, vy: 0 })
+    const [hx, hy] = [s.x + 8, s.y + 9]
+    CRYSTALS.forEach(([x, y], i) => {
+      if (!s.got.includes(i) && Math.abs(x + 8 - hx) < 10 && Math.abs(y + 8 - hy) < 12) s.got = [...s.got, i]
+    })
+    if (Math.abs(LX + 8 - hx) < 10 && Math.abs(LY + 8 - hy) < 14) {
+      s.lit = true
+      s.vx = 0
+    }
+  }
+
+  // It moves only while a key is held or the hero is in the air, in steps of a 60th of
+  // a second at most, however far apart the frames come.
+  let last = 0
+  function frame(t: number) {
+    let dt = last ? Math.min((t - last) / 1000, 0.25) : 0
+    last = t
+    while (dt > 0 && !state.lit && (held.left || held.right || held.jump || !state.ground || state.vx)) {
+      step(Math.min(dt, 1 / 60))
+      dt -= 1 / 60
+    }
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  const KEYS: Record<string, "left" | "right" | "jump"> = { ArrowLeft: "left", a: "left", ArrowRight: "right", d: "right", " ": "jump", ArrowUp: "jump", w: "jump" }
+  const key = (down: boolean) => (e: { key: string }) => {
+    const k = KEYS[e.key]
+    if (k) held[k] = down
+  }
+  const hold = (k: "left" | "right" | "jump", down: boolean) => () => {
+    held[k] = down
+  }
+
+  // A press that slides off its button lets go too.
+  const leave = (k: "left" | "right" | "jump") => (p: unknown) => {
+    if (!p) held[k] = false
+  }
+
+  function again() {
+    Object.assign(state, { x: START.x, y: START.y, vx: 0, vy: 0, ground: true, facing: 1, got: [], lit: false })
+  }
+
+  function draw(g: any) {
+    const s = state
+    g.fill({ linear: [0, 0, 0, 192], stops: [[0, "#232a4a"], [1, "#5d547e"]] }).rect(0, 0, 320, 192)
+    g.fill("#f4ead0").circle(262, 34, 11)
+    g.dots([24, 20, 1, 70, 42, 0.8, 120, 16, 1.2, 168, 36, 0.8, 212, 14, 1, 300, 62, 0.8, 40, 70, 0.8], { fill: "#f4ead0" })
+    g.fill("#30385c").path("M0 150 C40 110 80 112 120 140 C160 112 210 104 250 136 C280 118 300 120 320 128 L320 192 L0 192 Z")
+    g.tiles(TILES, { tw: T, th: T, w: 320, h: 192, cols: COLS, rows: ROWS, cells })
+    CRYSTALS.forEach(([x, y], i) => {
+      if (!s.got.includes(i)) g.image(TILES, x, y, T, T, { sx: 0, sy: T, sw: T, sh: T, smooth: false })
+    })
+    if (s.lit) g.group({ blend: "screen" }, (l: any) => l.fill({ radial: [LX + 8, LY + 4, 48], stops: [[0, "#ffd36b"], [1, "transparent"]] }).circle(LX + 8, LY + 4, 48))
+    const pose = !s.ground ? 3 : s.vx ? 1 + (Math.floor(s.x / 6) % 2) : 0
+    g.image(HERO, Math.round(s.x), Math.round(s.y), T, T, { sx: pose * T, sy: 0, sw: T, sh: T, flip: s.facing < 0 ? "x" : "none", smooth: false })
+  }
+
+  export default function View() {
+    return (
+      <col class="w-full max-w-[512px] gap-3 p-4 rounded-2xl bg-raised border border-line" onKeyDown={key(true)} onKeyUp={key(false)}>
+        <row class="items-center gap-2">
+          <h3 class="text-[15px] font-semibold">Lantern run</h3>
+          <spacer />
+          <text class="text-xs text-ink-3 tabular-nums">{state.got.length} of {CRYSTALS.length} crystals</text>
+        </row>
+        <canvas viewBox="0 0 320 192" class="w-full rounded-xl" draw={draw} />
+        {state.lit
+          ? <row class="items-center gap-2">
+              <text class="text-sm">The lantern is lit</text>
+              <spacer />
+              <button variant="secondary" onClick={again}>Play again</button>
+            </row>
+          : <row class="items-center gap-2">
+              <button variant="secondary" onPointerDown={hold("left", true)} onPointerUp={hold("left", false)} onHover={leave("left")}><icon name="arrow-left" /></button>
+              <button variant="secondary" onPointerDown={hold("right", true)} onPointerUp={hold("right", false)} onHover={leave("right")}><icon name="arrow-right" /></button>
+              <spacer />
+              <text class="text-xs text-ink-3">Arrows to run, Space to jump</text>
+              <button variant="secondary" onPointerDown={hold("jump", true)} onPointerUp={hold("jump", false)} onHover={leave("jump")}><icon name="arrow-up" /></button>
+            </row>}
+      </col>
+    )
+  }
+</script>
+</view>
+"#########)
     }
     if name == "pomodoro" {
         return some(#"

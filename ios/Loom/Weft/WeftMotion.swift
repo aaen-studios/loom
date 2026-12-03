@@ -309,8 +309,12 @@ private func projected(_ op: WOp, _ m: WM4) -> [WOp] {
             out.append(.path(projected(d, m), WPathLook(fill: ink, stroke: nil, sw: 1, dash: [], cap: "", join: "", evenOdd: false, alpha: b.alpha, fx: b.fx)))
         }
         return out
-    case .image(let file, let r):
-        return [.image(file, bounds(m, r))]
+    case .image(var i):
+        i.r = bounds(m, i.r)
+        return [.image(i)]
+    case .tiles(var t):
+        t.at = bounds(m, t.at)
+        return [.tiles(t)]
     case .pixels(var px):
         px.at = bounds(m, px.at)
         return [.pixels(px)]

@@ -752,7 +752,7 @@ pub fn picture(
     w: u32,
     h: u32,
     color: &dyn Fn(&Color) -> Rgba,
-    file: &dyn Fn(&str) -> Option<sk::Pixmap>,
+    file: &dyn Fn(&str) -> Option<Rc<sk::Pixmap>>,
     fonts: &dyn Fonts,
 ) -> Option<Picture> {
     let mut targets = vec![Target {
@@ -859,44 +859,92 @@ pub fn picture(
                     );
                 }
             }
-            Op::Image { file: sha, r } => {
-                // Filling its rect, cut to it, as CSS's `object-fit: cover`.
+            Op::Image {
+                file: sha,
+                r,
+                src,
+                flip,
+                smooth,
+                alpha,
+            } => {
                 let Some(pic) = file(sha) else {
                     continue;
                 };
                 let (iw, ih) = (pic.width() as f32, pic.height() as f32);
-                let k = (r[2] / iw).max(r[3] / ih);
-                let (cw, ch) = (iw * k, ih * k);
-                let place = ts.pre_concat(sk::Transform::from_row(
-                    k,
-                    0.0,
-                    0.0,
-                    k,
-                    r[0] + (r[2] - cw) / 2.0,
-                    r[1] + (r[3] - ch) / 2.0,
-                ));
-                let rect = sk::Rect::from_xywh(r[0], r[1], r[2], r[3]);
-                let mut clip = sk::Mask::new(w.max(1), h.max(1));
-                if let (Some(rect), Some(c)) = (rect, clip.as_mut()) {
-                    c.fill_path(
-                        &sk::PathBuilder::from_rect(rect),
-                        sk::FillRule::Winding,
-                        true,
-                        ts,
-                    );
-                }
-                targets[target].pix.draw_pixmap(
-                    0,
-                    0,
-                    pic.as_ref(),
-                    &sk::PixmapPaint {
-                        opacity: galpha.clamp(0.0, 1.0),
-                        quality: sk::FilterQuality::Bicubic,
-                        ..Default::default()
+                // Its part stretched over its rect, or the whole filling it and cut to
+                // it, as CSS's `object-fit: cover`.
+                let (part, at, cut) = match src {
+                    Some(p) => (*p, *r, None),
+                    None => {
+                        let k = (r[2] / iw).max(r[3] / ih);
+                        let (cw, ch) = (iw * k, ih * k);
+                        let at = [r[0] + (r[2] - cw) / 2.0, r[1] + (r[3] - ch) / 2.0, cw, ch];
+                        ([0.0, 0.0, iw, ih], at, Some(*r))
+                    }
+                };
+                sprite(
+                    &mut targets[target].pix,
+                    &pic,
+                    Sprite {
+                        part,
+                        at,
+                        cut,
+                        flip: *flip,
+                        smooth: *smooth,
+                        alpha: galpha * alpha,
                     },
-                    place,
-                    clip.as_ref(),
+                    ts,
                 );
+            }
+            Op::Tiles {
+                file: sha,
+                tile,
+                at,
+                cols,
+                rows,
+                cells,
+                smooth,
+                alpha,
+            } => {
+                let Some(pic) = file(sha) else {
+                    continue;
+                };
+                let (tw, th) = (tile[0], tile[1]);
+                let across = (pic.width() as f32 / tw).floor() as i32;
+                let down = (pic.height() as f32 / th).floor() as i32;
+                if across < 1 || down < 1 {
+                    continue;
+                }
+                let (cw, ch) = (at[2] / *cols as f32, at[3] / *rows as f32);
+                // Each tile cut out of the set once, however many cells it's in.
+                let mut cut: std::collections::HashMap<i32, Option<(sk::Pixmap, [u32; 4])>> =
+                    std::collections::HashMap::new();
+                for (i, &t) in cells.iter().enumerate() {
+                    if t < 0 || t / across >= down {
+                        continue;
+                    }
+                    let part = [(t % across) as f32 * tw, (t / across) as f32 * th, tw, th];
+                    let Some((own, p)) = cut
+                        .entry(t)
+                        .or_insert_with(|| {
+                            let p = pixels_of(&pic, part)?;
+                            Some((cut_out(&pic, p)?, p))
+                        })
+                        .as_ref()
+                    else {
+                        continue;
+                    };
+                    let (c, rw) = ((i as u32 % cols) as f32, (i as u32 / cols) as f32);
+                    let s = Sprite {
+                        part,
+                        at: [at[0] + c * cw, at[1] + rw * ch, cw, ch],
+                        cut: None,
+                        flip: [false; 2],
+                        smooth: *smooth,
+                        alpha: galpha * alpha,
+                    };
+                    put_part(&mut targets[target].pix, own, *p, &s, ts);
+                }
             }
             _ => {
                 let fx = fx_of(op);
@@ -1255,8 +1303,146 @@ pub fn paint_box(p: &Paint, w: u32, h: u32, color: &dyn Fn(&Color) -> Rgba) -> O
 }
 
 /// A picture file as a pixmap, or none when it can't be read.
-pub fn file_pixmap(path: &str) -> Option<sk::Pixmap> {
-    let img = image::open(path).ok()?.to_rgba8();
+pub fn file_pixmap(path: &str) -> Option<Rc<sk::Pixmap>> {
+    // The pictures read last, kept: a game draws from the same sheets every frame.
+    thread_local! {
+        static READ: std::cell::RefCell<Vec<(String, Rc<sk::Pixmap>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    if let Some(p) = READ.with_borrow_mut(|read| {
+        let i = read.iter().position(|(p, _)| p == path)?;
+        let hit = read.remove(i);
+        let pic = hit.1.clone();
+        read.push(hit);
+        Some(pic)
+    }) {
+        return Some(p);
+    }
+    let pic = Rc::new(read_pixmap(path)?);
+    READ.with_borrow_mut(|read| {
+        if read.len() >= 8 {
+            read.remove(0);
+        }
+        read.push((path.to_string(), pic.clone()));
+    });
+    Some(pic)
+}
+
+/// Where a drawing's picture, or part of it, goes (docs/weft-ir.md, "Drawings").
+struct Sprite {
+    /// The part of the picture, `x, y, w, h` in its pixels.
+    part: [f32; 4],
+    /// The rect in the drawing's space it's stretched over.
+    at: [f32; 4],
+    /// What it's cut to, when not `at`.
+    cut: Option<[f32; 4]>,
+    flip: [bool; 2],
+    smooth: bool,
+    alpha: f32,
+}
+
+/// The whole pixels of `pic` that `part` (`x, y, w, h`) takes in, `[x0, y0, x1, y1]`,
+/// within the picture: none where it takes in none.
+fn pixels_of(pic: &sk::Pixmap, part: [f32; 4]) -> Option<[u32; 4]> {
+    let [px, py, pw, ph] = part;
+    let (x0, y0) = (px.floor().max(0.0) as u32, py.floor().max(0.0) as u32);
+    let (x1, y1) = (
+        ((px + pw).ceil().max(0.0) as u32).min(pic.width()),
+        ((py + ph).ceil().max(0.0) as u32).min(pic.height()),
+    );
+    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
+}
+
+/// Those pixels of `pic` as a picture of their own, so a part's edge is its own and
+/// not the next sprite's on the sheet.
+fn cut_out(pic: &sk::Pixmap, p: [u32; 4]) -> Option<sk::Pixmap> {
+    sk::IntRect::from_xywh(p[0] as i32, p[1] as i32, p[2] - p[0], p[3] - p[1])
+        .and_then(|r| pic.clone_rect(r))
+}
+
+/// Part of `pic` onto `dst` as `s` says, `ts` putting the drawing's space on it.
+fn sprite(dst: &mut sk::Pixmap, pic: &sk::Pixmap, s: Sprite, ts: sk::Transform) {
+    let Some(p) = pixels_of(pic, s.part) else {
+        return;
+    };
+    if p == [0, 0, pic.width(), pic.height()] {
+        put_part(dst, pic, p, &s, ts);
+    } else if let Some(own) = cut_out(pic, p) {
+        put_part(dst, &own, p, &s, ts);
+    }
+}
+
+/// `part`, the pixels `p` of a picture, onto `dst` where `s` puts them. The part of
+/// `s.part` past the picture's edge draws nothing. Where `ts` neither turns nor
+/// skews, its edges go on whole device pixels, so tiles side by side leave no seam.
+fn put_part(dst: &mut sk::Pixmap, part: &sk::Pixmap, p: [u32; 4], s: &Sprite, ts: sk::Transform) {
+    let ([px, py, pw, ph], [ax, ay, aw, ah]) = (s.part, s.at);
+    if pw <= 0.0 || ph <= 0.0 || aw <= 0.0 || ah <= 0.0 {
+        return;
+    }
+    let (kx, ky) = (aw / pw, ah / ph);
+    // Where the pixels it has go across and down the box, mirrored in it by `flip`.
+    let span = |from: f32, to: f32, start: f32, size: f32, k: f32, flip: bool| {
+        let (lo, hi) = (from * k, to * k);
+        if flip {
+            (start + size - hi, start + size - lo)
+        } else {
+            (start + lo, start + hi)
+        }
+    };
+    let (l, r) = span(p[0] as f32 - px, p[2] as f32 - px, ax, aw, kx, s.flip[0]);
+    let (t, b) = span(p[1] as f32 - py, p[3] as f32 - py, ay, ah, ky, s.flip[1]);
+    let place = sk::Transform::from_row(
+        if s.flip[0] { -kx } else { kx },
+        0.0,
+        0.0,
+        if s.flip[1] { -ky } else { ky },
+        if s.flip[0] { r } else { l },
+        if s.flip[1] { b } else { t },
+    );
+    // What it fills: its pixels' rect, within the box and what it's cut to.
+    let [cx, cy, cw, ch] = s.cut.unwrap_or(s.at);
+    let (l, r) = (l.max(ax).max(cx), r.min(ax + aw).min(cx + cw));
+    let (t, b) = (t.max(ay).max(cy), b.min(ay + ah).min(cy + ch));
+    if r <= l || b <= t {
+        return;
+    }
+    let shader = sk::Pattern::new(
+        part.as_ref(),
+        sk::SpreadMode::Pad,
+        if s.smooth {
+            sk::FilterQuality::Bicubic
+        } else {
+            sk::FilterQuality::Nearest
+        },
+        s.alpha.clamp(0.0, 1.0),
+        ts.pre_concat(place),
+    );
+    let mut paint = sk::Paint {
+        shader,
+        ..Default::default()
+    };
+    if ts.kx == 0.0 && ts.ky == 0.0 {
+        let (x0, x1) = (ts.sx * l + ts.tx, ts.sx * r + ts.tx);
+        let (y0, y1) = (ts.sy * t + ts.ty, ts.sy * b + ts.ty);
+        let (x0, x1) = (x0.min(x1).round(), x0.max(x1).round());
+        let (y0, y1) = (y0.min(y1).round(), y0.max(y1).round());
+        if let Some(rect) = sk::Rect::from_ltrb(x0, y0, x1, y1) {
+            paint.anti_alias = false;
+            dst.fill_rect(rect, &paint, sk::Transform::identity(), None);
+        }
+    } else if let Some(rect) = sk::Rect::from_ltrb(l, t, r, b) {
+        dst.fill_rect(rect, &paint, ts, None);
+    }
+}
+
+fn read_pixmap(path: &str) -> Option<sk::Pixmap> {
+    // By its bytes: the app keeps a file as `picture`, with no ending to go by.
+    let img = image::ImageReader::open(path)
+        .and_then(|r| r.with_guessed_format())
+        .ok()?
+        .decode()
+        .ok()?
+        .to_rgba8();
     let (w, h) = img.dimensions();
     let mut data = img.into_raw();
     for p in data.as_chunks_mut::<4>().0 {
@@ -1286,6 +1472,7 @@ pub fn bgra(pix: &sk::Pixmap) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn ink(c: &Color) -> Rgba {
         match c {
@@ -1328,6 +1515,70 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn sprites_and_tiles_come_from_part_of_a_picture() {
+        // A sheet 4 by 2: red on the left half, blue on the right.
+        let mut sheet = sk::Pixmap::new(4, 2).unwrap();
+        for (i, p) in sheet.data_mut().chunks_mut(4).enumerate() {
+            p.copy_from_slice(if i % 4 < 2 {
+                &[255, 0, 0, 255]
+            } else {
+                &[0, 0, 255, 255]
+            });
+        }
+        let sheet = Rc::new(sheet);
+        let file = |_: &str| Some(sheet.clone());
+        let (red, blue, clear) = ([255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 0, 0]);
+        let unit = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let image = |src: Option<[f32; 4]>, flip: [bool; 2]| Op::Image {
+            file: "s".into(),
+            r: [0.0, 0.0, 8.0, 8.0],
+            src,
+            flip,
+            smooth: false,
+            alpha: 1.0,
+        };
+        // Its blue half over the whole box, sharp.
+        let ops = [image(Some([2.0, 0.0, 2.0, 2.0]), [false; 2])];
+        let p = picture(&ops, unit, 8, 8, &ink, &file, &Blocks)
+            .unwrap()
+            .pixmap;
+        assert_eq!((at(&p, 0, 0), at(&p, 7, 7)), (blue, blue));
+        // The whole sheet mirrored across: blue on the left.
+        let ops = [image(Some([0.0, 0.0, 4.0, 2.0]), [true, false])];
+        let p = picture(&ops, unit, 8, 8, &ink, &file, &Blocks)
+            .unwrap()
+            .pixmap;
+        assert_eq!((at(&p, 1, 4), at(&p, 6, 4)), (blue, red));
+        // Tiles 2 by 2: tile 1 is blue, 0 red, and -1 none.
+        let ops = [Op::Tiles {
+            file: "s".into(),
+            tile: [2.0, 2.0],
+            at: [0.0, 0.0, 8.0, 8.0],
+            cols: 2,
+            rows: 2,
+            cells: Arc::new(vec![1, 0, -1, 1]),
+            smooth: false,
+            alpha: 1.0,
+        }];
+        let p = picture(&ops, unit, 8, 8, &ink, &file, &Blocks)
+            .unwrap()
+            .pixmap;
+        assert_eq!(
+            [at(&p, 1, 1), at(&p, 6, 1), at(&p, 1, 6), at(&p, 6, 6)],
+            [blue, red, clear, blue]
+        );
+        // Edge to edge, with no seam where tiles meet.
+        assert_eq!((at(&p, 3, 1), at(&p, 4, 1)), (blue, red));
+        // A part running past the sheet's edge draws only what's on the sheet, where
+        // it falls in the box: its last two columns over the left half.
+        let ops = [image(Some([2.0, 0.0, 4.0, 2.0]), [false; 2])];
+        let p = picture(&ops, unit, 8, 8, &ink, &file, &Blocks)
+            .unwrap()
+            .pixmap;
+        assert_eq!((at(&p, 3, 4), at(&p, 5, 4)), (blue, clear));
     }
 
     fn square(c: u32, x: f32, y: f32, side: f32) -> Op {
