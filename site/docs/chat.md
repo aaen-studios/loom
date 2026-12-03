@@ -98,6 +98,11 @@ Anything bigger, such as a report or a chart, comes as a page in the chat instea
 
 An agent can show a view in its reply, such as a dashboard, a form or a small app it wrote. Right-click a view for **Copy as picture** and **Save as picture…**, above the message's own items. On the iPhone, long-press it. The picture is light or dark, as the app is.
 
+- **The weather.** A view can show the forecast for a place, from MET Norway, read again while the view is on screen.
+- **Data from a website.** A view can show data from an address on the web. Before it reads one, a tab under the view shows the site and how often it would read it, with **Allow** and **Not now**. **Allow** lets that agent's views read that site from then on. **Not now** leaves that view without it. Loom reads the site for the view, with no cookies, passwords or keys of yours.
+- **Ticks that stay.** A view such as a packing list keeps what you tick and type in it, and your other devices show it too.
+- **Agents that play.** Two of your agents can play in one view, such as noughts and crosses, each taking its turn.
+
 ## Apps
 
 When an agent makes you something you want to keep, such as a drum machine or a packing list, ask it to save it ("save it"). It becomes one of your apps, with its name and an icon, and the reply gets a small chip with them. The app keeps where you left it: the pattern you tapped in, the ticks on your list.

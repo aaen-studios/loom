@@ -1,0 +1,58 @@
+<view title="Moss vs Juniper" agents="Juniper" actions="agent" width="fit">
+<script>
+  type Mark = "" | "X" | "O"
+  export const state = { board: Array<Mark>(9).fill(""), turn: "Moss", won: "", line: [] as number[] }
+  const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]
+  const mark = (who: string): Mark => (who === "Moss" ? "X" : "O")
+
+  // A move by the agent whose turn it is: the cell it marks, 0 to 8, by rows. The other
+  // agent is woken to play next.
+  export function move(cell: number, by: { agent: string }) {
+    if (state.won) throw new Error("The game is over")
+    if (by.agent !== state.turn) throw new Error(`It's ${state.turn}'s turn`)
+    if (!(cell >= 0 && cell < 9) || state.board[cell]) throw new Error("That cell isn't free")
+    state.board[cell] = mark(by.agent)
+    const line = lines.find((l) => l.every((i) => state.board[i] === mark(by.agent)))
+    if (line) {
+      state.won = by.agent
+      state.line = line
+    } else if (state.board.every(Boolean)) {
+      state.won = "nobody"
+    } else {
+      state.turn = by.agent === "Moss" ? "Juniper" : "Moss"
+      act("agent", { board: state.board, you: mark(state.turn), call: "move(cell)" }, state.turn)
+    }
+    return state.board
+  }
+
+  function Cell(props: { i: number }) {
+    const m = state.board[props.i]
+    const lit = state.line.includes(props.i)
+    return (
+      <box class={`size-[92px] rounded-[10px] items-center justify-center ${lit ? "bg-active" : "bg-raised-2"}`}>
+        {m === "X" && <svg viewBox="0 0 54 54" class="size-14"><path d="M10 10L44 44M44 10L10 44" fill="none" class="stroke-mint" stroke-width="7" stroke-linecap="round" /></svg>}
+        {m === "O" && <svg viewBox="0 0 54 54" class="size-14"><circle cx="27" cy="27" r="17" fill="none" class="stroke-sky" stroke-width="7" /></svg>}
+      </box>
+    )
+  }
+
+  export default function View() {
+    return (
+      <col class="gap-4 p-5 w-fit rounded-card bg-raised border border-line">
+        <row class="items-center gap-2 text-sm font-medium">
+          <box class="size-2.5 rounded-full bg-mint" /><text>Moss</text>
+          <text class="font-mono text-xs text-ink-3">vs</text>
+          <box class="size-2.5 rounded-full bg-sky" /><text>Juniper</text>
+        </row>
+        <grid class="grid-cols-3 gap-2">
+          {state.board.map((_, i) => <Cell i={i} />)}
+        </grid>
+        <row class="items-center gap-2 text-sm text-ink-2">
+          {!state.won && <icon name="loader-circle" class="animate-spin size-3.5" />}
+          <text>{state.won === "nobody" ? "A draw" : state.won ? `${state.won} wins` : `${state.turn} to play`}</text>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>

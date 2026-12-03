@@ -1,0 +1,40 @@
+<view title="Voss" width="fit">
+<data name="wx" source="weather" place="Voss" />
+<script>
+  type Hour = { time: string, day: string, hour: number, temp: number, snow: number, wind: number, icon: string }
+  export const state = {}
+  const two = (h: number) => String(h).padStart(2, "0")
+
+  export default function View() {
+    const rows: Hour[] = data.wx ?? []
+    const now = rows[0]
+    // The next day's snow: when it starts, and how much falls in the 12 hours from then.
+    const from = rows.slice(0, 24).findIndex((r) => r.snow > 0)
+    const snow = from < 0 ? undefined : rows[from]
+    const cm = Math.round(rows.slice(from, from + 12).reduce((a, r) => a + r.snow, 0))
+    const when = snow && now && snow.day !== now.day ? `${snow.day} ` : ""
+    return (
+      <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-700 to-indigo-800 w-80">
+        <row class="justify-between items-start">
+          <col>
+            <text class="text-sm opacity-80">{data.wx_place || "Voss"}{now ? ` · ${now.day}` : ""}</text>
+            <text class="text-6xl font-semibold tabular-nums">{now ? `${Math.round(now.temp)}°` : "–"}</text>
+          </col>
+          {now && <icon name={now.icon} size={44} />}
+        </row>
+        {now && <text class="text-sm">{snow ? `Snow from ${when}${two(snow.hour)}:00, about ${cm} cm.` : `Wind ${Math.round(now.wind)} m/s.`}</text>}
+        <row class="justify-between text-sm">
+          {[3, 6, 9, 12].map((k) => rows[k]).filter(Boolean).map((r) => (
+            <col class="items-center gap-1">
+              <text class="opacity-80 tabular-nums">{two(r.hour)}</text>
+              <icon name={r.icon} />
+              <text class="tabular-nums">{Math.round(r.temp)}°</text>
+            </col>
+          ))}
+        </row>
+        <text class="text-xs opacity-60">{data.wx_credit}</text>
+      </col>
+    )
+  }
+</script>
+</view>

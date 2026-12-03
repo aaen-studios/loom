@@ -32,6 +32,11 @@ struct WeftView: Equatable, Sendable {
     var rev: Int
     /// Whether it has a script on the instance, which wants to know it's on screen.
     var logic: Bool
+    /// Whether it shows data from outside loom, which the instance reads again only while
+    /// it's on screen, so it wants to know that too.
+    var outside: Bool
+    /// What its data from outside waits on: the person's yes to reading a host.
+    var asks: [WAsk]
     /// Why its script stopped, when it has: it shows its last tree with this under it.
     var stopped: String?
     /// The actions it declared.
@@ -63,6 +68,8 @@ struct WeftView: Equatable, Sendable {
         keyframes = WKey.all(v["keyframes"])
         rev = v["rev"].int ?? 0
         logic = v["logic"].bool == true
+        outside = v["outside"].bool == true
+        asks = WAsk.all(v["asks"])
         stopped = Self.stopped(v)
         actions = v["actions"].array.map(\.text)
         app = WeftAppMark(v["app"])
@@ -108,6 +115,8 @@ struct WeftView: Equatable, Sendable {
         }
         if case .object = f["keyframes"] { out.keyframes = WKey.all(f["keyframes"]) }
         if !f["stopped"].isNull { out.stopped = Self.stopped(f) }
+        // Each change of a view with data from outside says what it waits on.
+        if !f["asks"].isNull { out.asks = WAsk.all(f["asks"]) }
         return out
     }
 
@@ -131,6 +140,19 @@ struct WeftView: Equatable, Sendable {
             }
         }
         return out
+    }
+}
+
+/// A host a view's data from outside waits on the person's yes to read (protocol.md,
+/// "Views"): its data's name, the host, and how often it's read, as the instance words
+/// it ("every 5 min").
+struct WAsk: Equatable, Sendable {
+    var data: String
+    var host: String
+    var often: String
+
+    static func all(_ v: JSON) -> [WAsk] {
+        v.array.map { WAsk(data: $0["data"].text, host: $0["host"].text, often: $0["often"].text) }.filter { !$0.host.isEmpty }
     }
 }
 
@@ -1337,6 +1359,9 @@ struct WNode: Equatable, Sendable, Identifiable {
     var on: String?
     /// The data a `select`, `segmented` or search field filters, as `name.field`.
     var filter: String?
+    /// The name a field of a view with `keep` is kept by (docs/weft-ir.md): its new value
+    /// goes to the instance, which keeps it for every device.
+    var keep: String?
     /// What a screen reader says.
     var label: String?
     /// A field locked, as an answered view has it (docs/weft-ir.md): it shows its value
@@ -1439,7 +1464,8 @@ struct WNode: Equatable, Sendable, Identifiable {
             for k in o.keys.sorted(by: variantOrder) { variants.append(WVariant(name: k, s: WStyle(o[k] ?? .null))) }
         }
         return WNode(id: v["id"].text, kind: kind, s: WStyle(v["s"]), v: variants, c: c, tip: v["tip"].string, press: WPress(v["press"]),
-                     on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
+                     on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 },
+                     keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
                      burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 })
     }

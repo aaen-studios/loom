@@ -44,6 +44,12 @@ struct WAct: Equatable, Sendable {
         WAct(action: "filter", value: ["filter": JSON(filter), "value": value])
     }
 
+    /// A kept field of a view with `keep` set: its `name` is now `value`, which the
+    /// instance keeps for every device.
+    static func keep(_ name: String, _ value: JSON) -> WAct {
+        WAct(action: "keep", value: ["name": JSON(name), "value": value])
+    }
+
     /// A sortable column pressed: table `table` by `field`.
     static func sort(_ table: String, _ field: String) -> WAct {
         WAct(action: "sort", value: ["table": JSON(table), "field": JSON(field)])
@@ -281,9 +287,10 @@ final class WeftUi {
         return f
     }
 
-    /// A field's new value, heard: kept, and sent to its logic's `handler` at most every
-    /// 50 ms, or as its filter's pick at most every 150 ms, the last always.
-    func typed(_ id: String, text: String, kind: String, handler: String?, filter: String?) {
+    /// A field's new value, heard: kept, and sent to its logic's `handler`, or to the
+    /// instance to keep as `keep`, at most every 50 ms, or as its filter's pick at most
+    /// every 150 ms, the last always.
+    func typed(_ id: String, text: String, kind: String, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = .string(text)
         let every: TimeInterval
         let send: (JSON) -> Void
@@ -293,6 +300,11 @@ final class WeftUi {
             guard let v = typedValue(kind, text) else { return }
             value = v
             send = { [weak self] v in self?.act(.event(id, handler, v)) }
+        } else if let keep {
+            every = WeftPace.every
+            guard let v = typedValue(kind, text) else { return }
+            value = v
+            send = { [weak self] v in self?.act(.keep(keep, v)) }
         } else if let filter {
             every = WeftPace.search
             value = .string(text)
@@ -378,12 +390,15 @@ final class WeftUi {
     }
 
     /// A pick that goes at once (a select's option, a switch): kept, and its logic hears
-    /// `raw`, the option's own value, a number where it's one.
-    func picked(_ id: String, value: JSON, raw: JSON, handler: String?, filter: String?) {
+    /// `raw`, the option's own value, a number where it's one, or the instance keeps it.
+    func picked(_ id: String, value: JSON, raw: JSON, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = value
         if let handler {
             sent[id] = (plain(value), .now)
             act(.event(id, handler, raw))
+        } else if let keep {
+            sent[id] = (plain(value), .now)
+            act(.keep(keep, raw))
         }
         if let filter { act(.filter(filter, raw)) }
     }

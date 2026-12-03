@@ -1,0 +1,151 @@
+module tests.fake_outside.main
+
+// A fake of the services views read data from outside loom through
+// (docs/weft-spec.md, "Data from outside"), for testing without a network. It
+// listens on 127.0.0.1 and prints `fake outside: http://127.0.0.1:PORT` once it
+// does. An instance started with `--test-outside` and that address asks it for
+// every https address, as /HOST/PATH:
+//
+//     /geocoding-api.open-meteo.com/v1/search?name=NAME
+//                     Open-Meteo's geocoding: Voss, and no other place
+//     /api.met.no/weatherapi/locationforecast/2.0/complete?lat=…&lon=…
+//                     MET Norway's Locationforecast: 60 hours from this one,
+//                     cloudy, with heavy snow from 13:00 UTC (14:00 in Voss)
+//                     to 20:00; 403 for a request whose User-Agent doesn't
+//                     name loom.rip, as MET answers one that doesn't say who
+//     /api.example.com/rates.json     JSON, its rows at `items`
+//     /api.example.com/moved.json     a redirect to /tracker.example.com/rows.json
+//     /data.example.com/sales.csv     CSV
+//     /big.example.com/big.json       JSON of more than 1 MB
+//
+// For tests: GET /test/stats gives how many times each was asked
+// (`geocode`, `forecast`, and `addresses`, by path) and the User-Agents they
+// were asked with (`agents`); /test/fail?on=1 makes the forecast and every
+// address answer 500 until /test/fail?on=0.
+//
+//     calx tests/fake_outside/main.calx
+import std.http.server.{Request, Response, Server}
+import std.io
+import std.json.{Json}
+import std.time.{Timestamp}
+import std.url
+import shared.obj.{Obj}
+
+struct Fake {
+    geocode: i64
+    forecast: i64
+    addresses: Map<String, i64>
+    agents: List<String>
+    failing: bool
+}
+
+fn query(req: Request) -> Map<String, String> {
+    var out = Map<String, String>()
+    for (k, v) in url.form_decode(req.query.copy()) {
+        out.insert(k.copy(), v.copy())
+    }
+    return out
+}
+
+fn field(m: Map<String, String>, key: str) -> String {
+    if let v = m.find(String(key)) { return v.copy() }
+    return String()
+}
+
+impl Fake {
+    fn handle(self: mut Fake, req: Request) -> Response {
+        let p = req.path.copy()
+        if p == "/test/stats" { return self.stats() }
+        if p == "/test/fail" {
+            self.failing = field(query(req), "on") == "1"
+            return Response.json("{Obj.new().b("failing", self.failing).done()}")
+        }
+        let agent = req.header(String("user-agent")) ?? String()
+        if not self.agents.contains(agent.copy()) { self.agents.push(agent.copy()) }
+        if p == "/geocoding-api.open-meteo.com/v1/search" {
+            self.geocode += 1
+            return Fake.place(field(query(req), "name"))
+        }
+        if p == "/api.met.no/weatherapi/locationforecast/2.0/complete" {
+            self.forecast += 1
+            if not agent.contains("loom.rip") { return Response.error(403, String("Say who you are in your User-Agent.")) }
+            if self.failing { return Response.error(500) }
+            return Response.json(Fake.forecast_of(unsafe { Timestamp.now() }.unix_ms))
+        }
+        let n = self.addresses.get(p.copy()) ?? 0
+        self.addresses.insert(p.copy(), n + 1)
+        if self.failing { return Response.error(500) }
+        if p == "/api.example.com/rates.json" { return Response.json(String(#"{"items": [{"code": "EUR", "rate": 11.52}, {"code": "USD", "rate": 10.87}, {"code": "SEK", "rate": 1.01}]}"#)) }
+        if p == "/api.example.com/moved.json" { return Response.redirect(String("/tracker.example.com/rows.json")) }
+        if p == "/tracker.example.com/rows.json" { return Response.json(String(#"{"items": [{"code": "XXX", "rate": 0}]}"#)) }
+        if p == "/data.example.com/sales.csv" { return Response.new(200, String("text/csv"), "day,region,total\n2026-12-01,EU,120\n2026-12-02,US,95.5\n".to_bytes()) }
+        if p == "/big.example.com/big.json" {
+            var body = String(#"{"items": ["#)
+            var k = 0
+            while k < 90000 {
+                body.push_str(#"{"n": 1234567}, "#)
+                k += 1
+            }
+            body.push_str(#"{"n": 0}]}"#)
+            return Response.json(body)
+        }
+        return Response.error(404)
+    }
+
+    fn stats(self: Fake) -> Response {
+        var addresses = Obj.new()
+        for (k, v) in self.addresses {
+            addresses.m.insert(k.copy(), Json.Int(v))
+        }
+        var agents = List<Json>()
+        for a in self.agents {
+            agents.push(Json.Str(a.copy()))
+        }
+        return Response.json("{Obj.new().i("geocode", self.geocode).i("forecast", self.forecast).j("addresses", addresses.done()).j("agents", Json.Array(agents)).done()}")
+    }
+
+    // Open-Meteo's answer for `name`: Voss, or no results.
+    fn place(name: String) -> Response {
+        if name.trim().to_lower_root() != "voss" { return Response.json(String(#"{"generationtime_ms": 0.4}"#)) }
+        return Response.json(String(#"{"results": [{"id": 3131329, "name": "Voss", "latitude": 60.62906, "longitude": 6.41092, "elevation": 56.0, "timezone": "Europe/Oslo", "country": "Norway", "admin1": "Vestland"}], "generationtime_ms": 0.6}"#))
+    }
+
+    // MET's answer: an hour each from the hour `now_ms` is in, for 60 hours.
+    fn forecast_of(now_ms: i64) -> String {
+        let hour_ms: i64 = 3600000
+        let first = now_ms - now_ms % hour_ms
+        var series = List<Json>()
+        var k: i64 = 0
+        while k < 60 {
+            let t = Timestamp { unix_ms: first + k * hour_ms }
+            let utc_hour = (first / hour_ms + k) % 24
+            let snowing = utc_hour >= 13 and utc_hour <= 20
+            let night = utc_hour < 7 or utc_hour > 15
+            let symbol = if snowing { "heavysnow" } else if night { "clearsky_night" } else { "cloudy" }
+            let precip = if snowing { 1.6 } else { 0.0 }
+            let temp = -4.0 - f64.nearest(k % 5)
+            let details = Obj.new().j("air_temperature", Json.Float(temp)).j("wind_speed", Json.Float(4.0)).j("wind_speed_of_gust", Json.Float(7.5)).j("cloud_area_fraction", Json.Float(if snowing { 100.0 } else { 40.0 })).done()
+            let next = Obj.new().j("summary", Obj.new().s("symbol_code", String(symbol)).done()).j("details", Obj.new().j("precipitation_amount", Json.Float(precip)).done()).done()
+            let data = Obj.new().j("instant", Obj.new().j("details", details).done()).j("next_1_hours", next).done()
+            series.push(Obj.new().s("time", t.iso(0)).j("data", data).done())
+            k += 1
+        }
+        let meta = Obj.new().s("updated_at", Timestamp { unix_ms: first }.iso(0)).done()
+        return "{Obj.new().s("type", String("Feature")).j("properties", Obj.new().j("meta", meta).j("timeseries", Json.Array(series)).done()).done()}"
+    }
+}
+
+fn main() ! Error {
+    var server = try Server.listen(0)
+    server.log = false
+    let base = server.url().trim_suffix("/").copy()
+    var fake = Fake { geocode: 0, forecast: 0, addresses: Map<String, i64>(), agents: List<String>(), failing: false }
+    println("fake outside: {base}")
+    io.flush()
+    loop {
+        if let req = server.next() {
+            let res = fake.handle(req.copy())
+            server.respond(req, res)
+        }
+    }
+}

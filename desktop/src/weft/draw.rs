@@ -150,6 +150,12 @@ impl Act {
         Act::action("filter", json!({"filter": filter, "value": value}), "")
     }
 
+    /// A kept field of a view with `keep` set: its `name` is now `value`, which the
+    /// instance keeps for every device.
+    pub fn keep(name: &str, value: Value) -> Act {
+        Act::action("keep", json!({"name": name, "value": value}), "")
+    }
+
     /// A sortable column clicked: table `table` by `field`.
     pub fn sort(table: &str, field: &str) -> Act {
         Act::action("sort", json!({"table": table, "field": field}), "")
@@ -207,6 +213,8 @@ pub struct Ui {
     handlers: HashMap<String, (String, String)>,
     /// Each search field's filter, as the tree drawn last says.
     filters: HashMap<String, String>,
+    /// Each kept field's name and kind, as the tree drawn last says.
+    keeps: HashMap<String, (String, String)>,
     /// Where what a field's logic hears goes, as the view drawn last says.
     act: Option<OnAct>,
     /// Its fields' typing, heard.
@@ -2299,14 +2307,19 @@ impl Draw {
     }
 
     /// Where a field's value goes, as its tree says now: the handler its logic hears
-    /// it by, or the filter it picks.
+    /// it by, the name the view keeps it by, or the filter it picks.
     fn hears(&self, n: &Node, kind: &str, cx: &mut App) {
         let heard = n.on.clone().map(|h| (h, kind.to_string()));
+        let kept = n.keep.clone().map(|k| (k, kind.to_string()));
         let (id, filter) = (n.id.clone(), n.filter.clone());
         self.ui.update(cx, |u, _| {
             match heard {
                 Some(h) => u.handlers.insert(id.clone(), h),
                 None => u.handlers.remove(&id),
+            };
+            match kept {
+                Some(k) => u.keeps.insert(id.clone(), k),
+                None => u.keeps.remove(&id),
             };
             match filter {
                 Some(k) => u.filters.insert(id, k),
@@ -2464,7 +2477,8 @@ impl Draw {
             if shown == Some(words.as_str()) {
                 return;
             }
-            match (u.handlers.contains_key(id), u.filters.contains_key(id)) {
+            let heard = u.handlers.contains_key(id) || u.keeps.contains_key(id);
+            match (heard, u.filters.contains_key(id)) {
                 (true, _) => (logic::typed("range", &words), logic::EVERY),
                 (false, true) => (Some(Value::String(words.clone())), picks::EVERY),
                 (false, false) => (None, logic::EVERY),
@@ -2561,8 +2575,9 @@ impl Draw {
         let text = state.read(cx).value().to_string();
         let (value, every) = {
             let u = ui.read(cx);
-            match (u.handlers.get(id), u.filters.contains_key(id)) {
-                (Some((_, kind)), _) => (logic::typed(kind, &text), logic::EVERY),
+            let kind = u.handlers.get(id).or(u.keeps.get(id)).map(|h| h.1.clone());
+            match (kind, u.filters.contains_key(id)) {
+                (Some(kind), _) => (logic::typed(&kind, &text), logic::EVERY),
                 (None, true) => (Some(Value::String(text)), picks::EVERY),
                 (None, false) => return,
             }
@@ -2608,18 +2623,21 @@ impl Draw {
     }
 
     /// A text field's value, gone where the tree drawn last says: to its logic's
-    /// handler, or as its filter's pick.
+    /// handler, to the instance to keep, or as its filter's pick.
     fn deliver(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
-        let (handler, filter, act) = {
+        let (handler, kept, filter, act) = {
             let u = ui.read(cx);
             (
                 u.handlers.get(id).map(|h| h.0.clone()),
+                u.keeps.get(id).map(|k| k.0.clone()),
                 u.filters.get(id).cloned(),
                 u.act.clone(),
             )
         };
         if let Some(h) = handler {
             Self::tell(ui, id, &h, v, cx);
+        } else if let (Some(name), Some(act)) = (kept, act.clone()) {
+            act(Act::keep(&name, v), cx);
         } else if let (Some(key), Some(act)) = (filter, act) {
             act(Act::filter(&key, v), cx);
         }
@@ -2840,6 +2858,13 @@ impl Draw {
         });
     }
 
+    /// Has the instance keep the field `name` of a view with `keep` as `value`.
+    fn keep(ui: &Entity<Ui>, name: &str, value: Value, cx: &mut App) {
+        if let Some(act) = ui.read(cx).act.clone() {
+            act(Act::keep(name, value), cx);
+        }
+    }
+
     /// A field's value sent its logic, kept against older ones coming back.
     fn sent(ui: &Entity<Ui>, id: &str, v: String, cx: &mut App) {
         let id = id.to_string();
@@ -2974,6 +2999,7 @@ impl Draw {
             // Its logic hears the option's own value, a number where it's one.
             let raw = values.get(i).cloned().unwrap_or(Value::Null);
             let heard = n.on.clone().map(|h| (h, raw.clone()));
+            let kept = n.keep.clone().map(|k| (k, raw.clone()));
             // A filter's pick filters the view's data by the option's own value.
             let filtered = n
                 .filter
@@ -2988,6 +3014,9 @@ impl Draw {
                 if let Some((h, raw)) = &heard {
                     Draw::sent(&ui, &id, v.clone(), cx);
                     Draw::tell(&ui, &id, h, raw.clone(), cx);
+                } else if let Some((name, raw)) = &kept {
+                    Draw::sent(&ui, &id, v.clone(), cx);
+                    Draw::keep(&ui, name, raw.clone(), cx);
                 }
                 if let Some((act, on_act)) = &filtered {
                     on_act(act.clone(), cx);
@@ -3111,7 +3140,7 @@ impl Draw {
         } else {
             self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true)
         };
-        let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
+        let (ui, id, heard, kept) = (self.ui.clone(), n.id.clone(), n.on.clone(), n.keep.clone());
         // The app's own switch, as settings has it; locked, it only shows.
         let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on);
         let knob = if n.disabled {
@@ -3122,6 +3151,9 @@ impl Draw {
                 if let Some(h) = &heard {
                     Draw::sent(&ui, &id, (!on).to_string(), cx);
                     Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
+                } else if let Some(name) = &kept {
+                    Draw::sent(&ui, &id, (!on).to_string(), cx);
+                    Draw::keep(&ui, name, Value::Bool(!on), cx);
                 }
             })
         };

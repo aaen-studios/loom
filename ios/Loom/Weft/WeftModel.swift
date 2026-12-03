@@ -86,6 +86,9 @@ extension Model {
             var args: [String: JSON] = ["message": JSON(message), "view": JSON(view), "node": a.value["node"], "handler": a.value["handler"], "value": a.value["value"]]
             if let scheme { args["scheme"] = JSON(scheme) }
             return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.event", "args": .object(args)]
+        case "keep":
+            let args: JSON = ["message": JSON(message), "view": JSON(view), "name": a.value["name"], "value": a.value["value"]]
+            return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.keep", "args": args]
         default:
             // The node pressed: a form sent to the agent is the view's answer, which it
             // keeps, locked.
@@ -93,6 +96,13 @@ extension Model {
             if !a.node.isEmpty { args["node"] = JSON(a.node) }
             return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.action", "args": .object(args)]
         }
+    }
+
+    /// The person's Allow, or Not now, on a view's ask to read `host` (protocol.md,
+    /// "Views"): `view.allow`.
+    func viewAllow(message: String, view: String, host: String, allow: Bool) -> JSON {
+        let args: JSON = ["message": JSON(message), "view": JSON(view), "host": JSON(host), "allow": .bool(allow)]
+        return ["t": "cmd", "id": JSON(id("app.view_allow")), "name": "view.allow", "args": args]
     }
 
     // MARK: Filters and sorts
@@ -298,8 +308,14 @@ extension Session {
         model.toCopy = []
     }
 
-    /// A view with logic came on screen or went: once that's held `WeftPace.settle`, the
-    /// instance hears which are on screen.
+    /// Allow, or Not now, pressed on the tab under a view whose data from outside waits
+    /// on the person's yes to read `host`.
+    func viewAllow(message: String, view: String, host: String, allow: Bool) {
+        send(model.viewAllow(message: message, view: view, host: host, allow: allow))
+    }
+
+    /// A view with logic or data from outside came on screen or went: once that's held
+    /// `WeftPace.settle`, the instance hears which are on screen.
     func viewOnScreen(message: String, view: String, _ on: Bool) {
         let n = model.weftOnScreen(message, view, on)
         Task { @MainActor [weak self] in

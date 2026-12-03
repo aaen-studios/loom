@@ -19,6 +19,12 @@ A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the
 
 A view that binds shared tables has `bind`, each `<data>` bound to one by its name: `{"sales": {"table": "sales", "where": {"year": 2026}, "order": "-day", "limit": 400, "fields": ["day", "total"], "write": true}}`, with what it doesn't say left out, and `data`, the rows the instance read of each by the same name, each its fields and its `id`. An app needs neither to draw it: the tree is built from them.
 
+A `<data>` read from outside loom ([Data from outside](weft-spec.md#data-from-outside)) is bound by its source instead: `{"wx": {"source": "weather", "place": "Voss", "every": 1800}}` (or `lat` and `lon`), or `{"rates": {"url": "https://api.example.com/rates.json", "pick": "items", "every": 300}}`, `every` in seconds when it says. Such a view has `"outside": true`, so an app tells the instance when it's on screen (`view.watch`), as for one with logic. While an address waits on the person's yes, the view has `asks`, each `{"data", "host", "every", "often"}` (`often` the words an app shows, "every 5 min"): an app shows the first on a tab hanging from the view's bottom edge, with Allow and Not now, which send `view.allow`. `data_errors` says by name why what it shows couldn't be read, for the agent; an app draws nothing of it.
+
+A view with `"keep": true` keeps its fields ([State without a script](weft-spec.md#state-without-a-script)): each `input`, `select` and `toggle` with a `name` outside a form has `keep`, its name, and `value` from the view's `state`. When the person changes one, the app sends `view.keep` with its `name` and new value (text at most every 50 ms), and draws what it's sent back.
+
+A view that names other agents that may act on it has `agents`, their names (`["Juniper"]`). An app draws nothing of it.
+
 A view the person answered has `answered`: `{"node": "n12", "form": true, "at": 1796216520000, "time": "14:02", "values": {"Ship": true}}`, the node pressed or the form sent, when, and for a form its values by name ([Answers](weft-spec.md#answers)). Its `tree` is then locked by the instance, so an app only draws it: the form's fields have the values sent and `disabled`, its submit button is a `box` row with a check icon and "Sent · 14:02", the reply button pressed is marked with an accent border and a check, and every other node that replied or sent has no `press`, `disabled`, and is quieter (`opacity`).
 
 A view open from one of the person's apps ([Apps](weft-spec.md#apps)) has `app`: `{"id": "app_1", "name": "drum machine", "icon": "drum", "icon_ops": [ … ]}`, its id, name, Lucide icon, and the icon's ops as an `icon` node has them, for the apps to draw it. Its `state` is the app's.
@@ -38,9 +44,9 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |
 | `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins` and `scroll` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
-| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic), `filter` | None |
-| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter` | None |
-| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label) | None |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic), `filter`, `keep` | None |
+| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter`, `keep` | None |
+| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `keep` | None |
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
 | `details` | `open` (whether it starts open), `summary` (runs) | Its content |
 | `progress` | `value` (0 to 1), `color` | None |
@@ -234,7 +240,7 @@ The app draws the plot inside its node, leaving room on the left for the y ticks
 
 ## Changes
 
-`view.changed`'s `tree` is the whole tree. A `view.frame` bigger than 8 KB has `ops` instead, the changes to the tree the app had at `base` (its `rev`): each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced; `{"op": "style", "id", "s", "v"}`, its style and its variants (null for none); `{"op": "runs", "id", "runs"}`, a text's words; or `{"op": "draw", "id", "ops"}`, a drawing's ops, so a canvas drawn again each frame doesn't send the tree around it; applied in order. An app whose view isn't at `base` leaves the frame and draws the next whole one.
+`view.changed`'s `tree` is the whole tree. For a view with data from outside, it carries `asks` each time, empty once nothing waits, and `data_errors`. A `view.frame` bigger than 8 KB has `ops` instead, the changes to the tree the app had at `base` (its `rev`): each `{"op": "set", "id", "node"}`, the node with that id and all inside it replaced; `{"op": "style", "id", "s", "v"}`, its style and its variants (null for none); `{"op": "runs", "id", "runs"}`, a text's words; or `{"op": "draw", "id", "ops"}`, a drawing's ops, so a canvas drawn again each frame doesn't send the tree around it; applied in order. An app whose view isn't at `base` leaves the frame and draws the next whole one.
 
 ## Limits
 

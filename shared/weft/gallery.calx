@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "aurora budget calculator calendar canvas clock compare confetti countdown dashboard diagram form-card form gallery game heatmap html kanban life line-chart live pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme tilt timeline weather week-report"
+pub const NAMES: str = "aurora budget calculator calendar canvas clock compare confetti countdown dashboard diagram exchange-rates form-card form gallery game heatmap html kanban life line-chart live noughts-agents packing-list pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme tilt timeline weather-live weather week-report"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -299,6 +299,17 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "exchange-rates" {
+        return some(#"
+<view title="Exchange rates" width="fit">
+  <data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />
+  <col class="gap-3 p-4 w-72 rounded-card bg-raised border border-line">
+    <h3>Kroner for one</h3>
+    <table data="rates" columns="code rate" class="text-sm" />
+  </col>
+</view>
+"#)
+    }
     if name == "form-card" {
         return some(#"
 <view title="Book a table">
@@ -514,6 +525,85 @@ pub fn source(name: String) -> str? {
       <button action="rows" value={{"table": "orders", "set": {"status": "shipped"}, "where": {"status": "packed"}}} variant="primary">Ship everything packed</button>
       <button action="agent" value={{"ask": "chase late orders"}} variant="ghost">Chase late orders</button>
     </row>
+  </col>
+</view>
+"#)
+    }
+    if name == "noughts-agents" {
+        return some(#"
+<view title="Moss vs Juniper" agents="Juniper" actions="agent" width="fit">
+<script>
+  type Mark = "" | "X" | "O"
+  export const state = { board: Array<Mark>(9).fill(""), turn: "Moss", won: "", line: [] as number[] }
+  const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]
+  const mark = (who: string): Mark => (who === "Moss" ? "X" : "O")
+
+  // A move by the agent whose turn it is: the cell it marks, 0 to 8, by rows. The other
+  // agent is woken to play next.
+  export function move(cell: number, by: { agent: string }) {
+    if (state.won) throw new Error("The game is over")
+    if (by.agent !== state.turn) throw new Error(`It's ${state.turn}'s turn`)
+    if (!(cell >= 0 && cell < 9) || state.board[cell]) throw new Error("That cell isn't free")
+    state.board[cell] = mark(by.agent)
+    const line = lines.find((l) => l.every((i) => state.board[i] === mark(by.agent)))
+    if (line) {
+      state.won = by.agent
+      state.line = line
+    } else if (state.board.every(Boolean)) {
+      state.won = "nobody"
+    } else {
+      state.turn = by.agent === "Moss" ? "Juniper" : "Moss"
+      act("agent", { board: state.board, you: mark(state.turn), call: "move(cell)" }, state.turn)
+    }
+    return state.board
+  }
+
+  function Cell(props: { i: number }) {
+    const m = state.board[props.i]
+    const lit = state.line.includes(props.i)
+    return (
+      <box class={`size-[92px] rounded-[10px] items-center justify-center ${lit ? "bg-active" : "bg-raised-2"}`}>
+        {m === "X" && <svg viewBox="0 0 54 54" class="size-14"><path d="M10 10L44 44M44 10L10 44" fill="none" class="stroke-mint" stroke-width="7" stroke-linecap="round" /></svg>}
+        {m === "O" && <svg viewBox="0 0 54 54" class="size-14"><circle cx="27" cy="27" r="17" fill="none" class="stroke-sky" stroke-width="7" /></svg>}
+      </box>
+    )
+  }
+
+  export default function View() {
+    return (
+      <col class="gap-4 p-5 w-fit rounded-card bg-raised border border-line">
+        <row class="items-center gap-2 text-sm font-medium">
+          <box class="size-2.5 rounded-full bg-mint" /><text>Moss</text>
+          <text class="font-mono text-xs text-ink-3">vs</text>
+          <box class="size-2.5 rounded-full bg-sky" /><text>Juniper</text>
+        </row>
+        <grid class="grid-cols-3 gap-2">
+          {state.board.map((_, i) => <Cell i={i} />)}
+        </grid>
+        <row class="items-center gap-2 text-sm text-ink-2">
+          {!state.won && <icon name="loader-circle" class="animate-spin size-3.5" />}
+          <text>{state.won === "nobody" ? "A draw" : state.won ? `${state.won} wins` : `${state.turn} to play`}</text>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
+    }
+    if name == "packing-list" {
+        return some(#"
+<view title="Cabin packing" keep width="fit">
+  <col class="gap-3 p-4 w-80 rounded-card bg-raised border border-line">
+    <h3>Cabin packing</h3>
+    <col class="gap-2.5">
+      <toggle name="boots">Boots and gaiters</toggle>
+      <toggle name="wool">Wool layers</toggle>
+      <toggle name="torch">Head torch</toggle>
+      <toggle name="food">Food for Saturday</toggle>
+      <toggle name="keys">Cabin keys</toggle>
+    </col>
+    <input name="note" placeholder="Anything else" />
   </col>
 </view>
 "#)
@@ -766,6 +856,50 @@ pub fn source(name: String) -> str? {
     {"time": "now", "title": "Waiting for Elliot to tag", "state": "going"},
     {"time": "later", "title": "Site and changelog", "state": "waiting"}
   ]} />
+</view>
+"#)
+    }
+    if name == "weather-live" {
+        return some(#"
+<view title="Voss" width="fit">
+<data name="wx" source="weather" place="Voss" />
+<script>
+  type Hour = { time: string, day: string, hour: number, temp: number, snow: number, wind: number, icon: string }
+  export const state = {}
+  const two = (h: number) => String(h).padStart(2, "0")
+
+  export default function View() {
+    const rows: Hour[] = data.wx ?? []
+    const now = rows[0]
+    // The next day's snow: when it starts, and how much falls in the 12 hours from then.
+    const from = rows.slice(0, 24).findIndex((r) => r.snow > 0)
+    const snow = from < 0 ? undefined : rows[from]
+    const cm = Math.round(rows.slice(from, from + 12).reduce((a, r) => a + r.snow, 0))
+    const when = snow && now && snow.day !== now.day ? `${snow.day} ` : ""
+    return (
+      <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-700 to-indigo-800 w-80">
+        <row class="justify-between items-start">
+          <col>
+            <text class="text-sm opacity-80">{data.wx_place || "Voss"}{now ? ` · ${now.day}` : ""}</text>
+            <text class="text-6xl font-semibold tabular-nums">{now ? `${Math.round(now.temp)}°` : "–"}</text>
+          </col>
+          {now && <icon name={now.icon} size={44} />}
+        </row>
+        {now && <text class="text-sm">{snow ? `Snow from ${when}${two(snow.hour)}:00, about ${cm} cm.` : `Wind ${Math.round(now.wind)} m/s.`}</text>}
+        <row class="justify-between text-sm">
+          {[3, 6, 9, 12].map((k) => rows[k]).filter(Boolean).map((r) => (
+            <col class="items-center gap-1">
+              <text class="opacity-80 tabular-nums">{two(r.hour)}</text>
+              <icon name={r.icon} />
+              <text class="tabular-nums">{Math.round(r.temp)}°</text>
+            </col>
+          ))}
+        </row>
+        <text class="text-xs opacity-60">{data.wx_credit}</text>
+      </col>
+    )
+  }
+</script>
 </view>
 "#)
     }

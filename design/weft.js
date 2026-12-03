@@ -4,8 +4,9 @@
 //   weft.render(view, root, opts)  draws `view` into `root`, replacing what's there.
 //     opts.onPress(press, value, nodeId)  a press: {action, value}, {handler} (value null),
 //       a form sent ({submit: true, action | handler}, its fields by name: lines of
-//       "Name: value" for a reply, an object otherwise), or a field's `on` ({handler}, its
-//       new value). Return false to leave it to the page: `confirm` is then asked with
+//       "Name: value" for a reply, an object otherwise), a field's `on` ({handler}, its
+//       new value), or a field a view keeps ({keep: its name}, its new value, for
+//       view.keep). Return false to leave it to the page: `confirm` is then asked with
 //       window.confirm, `open` opens and `copy` copies.
 //     opts.accent  the agent's colour, for @accent: "#rrggbb", "@mint" or "mint".
 //     opts.files  where a person's file is drawn from, by its SHA, for a page that can't
@@ -922,16 +923,18 @@
     return el;
   }
 
-  // What a field's handler hears as it changes: text at most every 50 ms.
+  // What a field's handler hears as it changes, or, for a field a view keeps, what the
+  // instance is sent to keep: text at most every 50 ms.
   function onChange(n, cx) {
     let timer = 0, last = 0;
     return (value, now) => {
       cx.state.values[n.id] = value;
-      if (typeof n.on !== "string" || !n.on) return;
+      const press = typeof n.on === "string" && n.on ? { handler: n.on } : typeof n.keep === "string" && n.keep ? { keep: n.keep } : null;
+      if (!press) return;
       const send = () => {
         last = Date.now();
         timer = 0;
-        emit(cx, { handler: n.on }, cx.state.values[n.id], n.id);
+        emit(cx, press, cx.state.values[n.id], n.id);
       };
       clearTimeout(timer);
       if (now || Date.now() - last >= 50) send();

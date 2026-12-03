@@ -2,7 +2,7 @@ import Foundation
 
 // The sample core's views: the gallery's (design/weft/gallery), as an instance draws
 // them, from SampleViews.json, which tests/weft/gallery_trees.calx makes; and what the
-// instance answers a press, a watch or a filter with. Views with logic show the tree their
+// instance answers a press, a watch, a filter, a kept field or an ask's Allow with. Views with logic show the tree their
 // script drew first; the sample has no script to run, so their handlers change nothing.
 
 extension Sample {
@@ -97,9 +97,57 @@ extension SampleCore {
                 return true
             }
             ok(["tree": view["tree"]])
+        case "view.keep":
+            // The field kept, each node that keeps it showing the value, one rev on.
+            ok(["ok": true])
+            changeView(a["message"].text, a["view"].text) { view in
+                view["tree"] = Self.kept(view["tree"] ?? .null, a["name"].text, a["value"])
+                var state: [String: JSON] = [:]
+                if case .object(let o) = view["state"] ?? .null { state = o }
+                state[a["name"].text] = a["value"]
+                view["state"] = .object(state)
+            }
+        case "view.allow":
+            // The sample reads nothing from outside: Allow and Not now both drop the ask.
+            ok(["allowed": JSON(a["allow"].bool == true)])
+            changeView(a["message"].text, a["view"].text) { view in
+                view["asks"] = .array([])
+            }
         default:
             return false
         }
         return true
+    }
+
+    /// The view `view` in `message` changed by `change` and one rev on, kept and sent as
+    /// `view.changed`.
+    private func changeView(_ message: String, _ view: String, _ change: (inout [String: JSON]) -> Void) {
+        for (conversation, list) in messages {
+            for (i, m) in list.enumerated() where m["id"].text == message {
+                guard case .object(var kept) = m, case .array(var blocks) = m["blocks"],
+                      let b = blocks.firstIndex(where: { $0["view"]["id"].text == view }),
+                      case .object(var block) = blocks[b], case .object(var v) = block["view"] ?? .null else { continue }
+                change(&v)
+                let rev = JSON(((v["rev"] ?? .null).int ?? 0) + 1)
+                v["rev"] = rev
+                block["view"] = .object(v)
+                blocks[b] = .object(block)
+                kept["blocks"] = .array(blocks)
+                messages[conversation]?[i] = .object(kept)
+                event("view.changed", ["conversation": JSON(conversation), "message": JSON(message), "view": JSON(view), "rev": rev,
+                                       "tree": v["tree"] ?? .null, "state": v["state"] ?? .null, "asks": v["asks"] ?? .null])
+                return
+            }
+        }
+    }
+
+    /// `tree` with each node that keeps `name` showing `value`.
+    private static func kept(_ tree: JSON, _ name: String, _ value: JSON) -> JSON {
+        guard case .object(var node) = tree else { return tree }
+        if (node["keep"] ?? .null).text == name { node["value"] = value }
+        if case .array(let kids) = node["c"] ?? .null {
+            node["c"] = .array(kids.map { kept($0, name, value) })
+        }
+        return .object(node)
     }
 }

@@ -11,12 +11,10 @@ Contents:
 3. [Drawing](#drawing)
 4. [Input](#input)
 5. [Sound](#sound)
-6. [Live data from outside](#live-data-from-outside)
-7. [Shared state and agents that play](#shared-state-and-agents-that-play)
-8. [Saved apps](#saved-apps)
-9. [Limits](#limits)
-10. [The scenes](#the-scenes)
-11. [The pull requests](#the-pull-requests)
+6. [Saved apps](#saved-apps)
+7. [Limits](#limits)
+8. [The scenes](#the-scenes)
+9. [The pull requests](#the-pull-requests)
 
 ## How it fits
 
@@ -105,34 +103,6 @@ Pointers, wheels and keys, the range, the colour and the check box have landed: 
 
 `<audio src="loom:file/…" controls loop>` and `<video src="loom:file/…" controls loop muted poster="loom:file/…">` play a person's file in the view, with the app's own controls (renders first). IR: `{"t": "media", "kind": "audio" | "video", "file", "name", "poster", "controls", "loop", "muted"}` (v2). A video plays muted until pressed, and only on screen.
 
-## Live data from outside
-
-A view still has no network. The instance fetches for it, on its declared terms.
-
-- **Weather.** `<data name="wx" source="weather" place="Voss" />` (or `lat` and `lon`) is the forecast where it says, hour by hour for two days, from MET Norway's Locationforecast, the place found by its name with Open-Meteo's geocoding: each row `{time, day, hour, temp, feels, precip, snow, wind, gust, cloud, symbol, icon, now}` (`icon` a Lucide name, `now` true on the hour that's now), and `data.wx_place` names the place found and `data.wx_credit` who to credit ("MET Norway"), which the guide asks a view to show, small. Read again every 30 minutes while someone has the view on screen, or as `every` says (10 minutes at least), each place's forecast fetched once for every view that shows it, with loom's own User-Agent. It needs no yes: it says nothing about the person but a place.
-- **An address.** `<data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />` reads JSON (or CSV) from an https address on a public host, 1 MB at most, through the instance's fetch with no cookies or secrets, `pick` the path to its list of rows. The first time a view of an agent's asks for a host, the view draws without it and the app shows, under it, the host and how often, with **Allow** and **Not now** (renders first); the yes is kept for that agent and host. Read again every `every` (a minute at least) while someone has the view on screen.
-- **From an agent.** `update_view` with `data` stays the way an agent or a routine feeds a view.
-- A source that fails keeps the rows it had, and the view's `data_errors` says why for the agent (`read_view`).
-- IR: `bind` gains `source`, `place`, `lat`, `lon`, `url`, `pick`, `every`; `data` as before.
-
-## Shared state and agents that play
-
-### State without a script
-
-- **`keep`** on a `<view>` without logic keeps its fields: each `input`, `select`, `toggle` and checkbox with a `name` keeps what the person sets as the view's `state`, on the instance, and every device of theirs shows it. `<view title="Packing" keep>`, then `<label><input type="checkbox" name="Wool socks" /> Wool socks</label>`. The app sends `view.keep` (`message`, `view`, `name`, `value`); the instance answers with `view.changed`, the field's `value` from `state`.
-
-### Agents read and change a view
-
-- **`read_view`** (an agent tool: `id`) gives a view's title, `state`, its data's names and sizes, `data_errors`, its log, `stopped` and `rev`, so an agent can see what the person did.
-- **`update_view`** gains `patch`: fields to set in `state`, the rest kept (`{"patch": {"swing": 0.2}}`). Its `theme` has landed.
-
-### Agents that play
-
-- **`agents="Juniper"`** on a `<view>` names other agents of the person's that may act on it, besides its own.
-- **The view wakes an agent** with `act("agent", value, "Juniper")`: Juniper is woken with a quiet turn, as a watch wakes an agent, in the view's chat when it's in it, otherwise in its own newest, its prompt the view's id, its title, its state and `value`; its reply is kept only if it writes words.
-- **An agent moves** with `view_call` (`id`, `fn`, `args`): the instance calls the script's exported function `fn` with `args` and, last, `{agent: "Juniper"}`, and answers with what it returned and the state after. A view that doesn't name the agent, or a function that isn't exported, is refused.
-- So noughts and crosses between Moss and Juniper is one view in Moss's reply: Moss's script keeps the board and whose turn it is, wakes whoever's turn it is with `act("agent", …)`, and each plays with `view_call(…, "play", [cell])`; the view draws "Juniper is thinking" with a spinner while it waits.
-
 ## Saved apps
 
 Saving, the one state, the chip, opening an app on the desktop and the iPhone, and `show_view({app})` are in [weft-spec.md](weft-spec.md#apps) and [protocol.md](../protocol/protocol.md#apps). What's left:
@@ -144,8 +114,6 @@ Saving, the one state, the chip, opening an app on the desktop and the iPhone, a
 | | |
 |---|---|
 | Sounds | 32 a view, 32 voices at once; a sample 10 MB and 60 s; 8 tracks of 64 steps a sequencer, 4 sequencers |
-| Weather | every 10 minutes at least |
-| An address | every minute at least, 1 MB, 5 s |
 | Apps | 200 a person |
 
 ## The scenes

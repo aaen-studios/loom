@@ -606,7 +606,120 @@ fn take_data(b: mut B, el: Json) {
         if not b.data.contains(name.copy()) { b.data.insert(name, Json.Array(List<Json>())) }
         return
     }
-    b.problem(el, String("<data> takes rows=\{[…]\} or table=\"name\""))
+    if has(el.copy(), "source") or has(el.copy(), "url") {
+        // Read from outside by the instance, never by a package's component.
+        if let pkg = (el.get(String("_pkg")) ?? Json.Null).as_str() {
+            b.problem(el, "<data {if has(el.copy(), "url") { "url" } else { "source" }}>: the package {pkg}'s components can't read from outside loom")
+            return
+        }
+        take_outside(mut b, el, name.copy())
+        if not b.data.contains(name.copy()) { b.data.insert(name, Json.Array(List<Json>())) }
+        return
+    }
+    b.problem(el, String("<data> takes rows=\{[…]\}, table=\"name\", source=\"weather\" or url=\"https://…\""))
+}
+
+// The least time between two reads of data from outside, in seconds: the
+// weather's, and an address's.
+pub const WEATHER_EVERY_LEAST: i64 = 600
+pub const URL_EVERY_LEAST: i64 = 60
+
+// `every`'s words as seconds: a number and its unit, `90s`, `5m`, `2h`.
+pub fn every_seconds(text: String) -> i64? {
+    let t = text.trim().to_lower_root().copy()
+    if t.len() < 2 { return none }
+    let unit = t[t.len() - 1..].copy()
+    let n = f64.parse(t[..t.len() - 1].trim()) ?? -1.0
+    if n <= 0.0 { return none }
+    let scale = if unit == "s" { 1.0 } else if unit == "m" { 60.0 } else if unit == "h" { 3600.0 } else { return none }
+    return some(i64.saturate(n * scale))
+}
+
+// A <data> read from outside, as the view keeps it: the weather where it says
+// ({source, place | lat and lon, every}), or rows at an https address ({url,
+// pick, every}). The instance reads it for the view (docs/weft-spec.md, "Data
+// from outside").
+fn take_outside(b: mut B, el: Json, name: String) {
+    var bind = Obj.new()
+    var least = URL_EVERY_LEAST
+    if let source = a_str(el.copy(), "source") {
+        if source != "weather" {
+            b.problem(el.copy(), String("<data>'s source is weather, the forecast where it says: source=\"weather\" place=\"Voss\""))
+            return
+        }
+        least = WEATHER_EVERY_LEAST
+        bind = bind.s("source", source)
+        let place = (a_str(el.copy(), "place") ?? String()).trim().copy()
+        let lat = a_num(el.copy(), "lat")
+        let lon = a_num(el.copy(), "lon")
+        if place.len() > 0 {
+            if place.len() > 100 {
+                b.problem(el.copy(), String("<data>'s place is a place's name, 100 characters at most"))
+                return
+            }
+            bind = bind.s("place", place)
+        } else if let la = lat {
+            let lo = lon else {
+                b.problem(el.copy(), String("<data source=\"weather\"> with lat needs lon too"))
+                return
+            }
+            if la < -90.0 or la > 90.0 or lo < -180.0 or lo > 180.0 {
+                b.problem(el.copy(), String("<data>'s lat is -90 to 90 and its lon -180 to 180"))
+                return
+            }
+            bind = bind.j("lat", num(la)).j("lon", num(lo))
+        } else {
+            b.problem(el.copy(), String("<data source=\"weather\"> needs place=\"Voss\", or lat and lon"))
+            return
+        }
+    } else {
+        let url = (a_str(el.copy(), "url") ?? String()).trim().copy()
+        if not url.starts_with("https://") or url.len() > 2000 or url.contains(" ") {
+            b.problem(el.copy(), String("<data>'s url is an https address: url=\"https://api.example.com/rates.json\""))
+            return
+        }
+        bind = bind.s("url", url)
+        if let p = a_str(el.copy(), "pick") {
+            if p.trim().len() > 0 { bind = bind.s("pick", p.trim().copy()) }
+        }
+    }
+    if let e = a_str(el.copy(), "every") {
+        let secs = every_seconds(e.copy()) else {
+            b.problem(el.copy(), "<data>'s every is how often it's read again, as 30m or 2h, not \"{e}\"")
+            return
+        }
+        if secs < least {
+            b.problem(el.copy(), "<data>'s every is {if least >= 600 { "10m" } else { "1m" }} at least")
+            return
+        }
+        bind = bind.i("every", secs)
+    }
+    b.binds.insert(name.copy(), bind.done())
+}
+
+// Whether a binding is read from outside: the weather, or an address.
+pub fn is_outside(bind: Json) -> bool {
+    return bind.get(String("source")) != none or bind.get(String("url")) != none
+}
+
+// Whether any of `binds` is read from outside.
+fn any_outside(binds: LinkedMap<String, Json>) -> bool {
+    for (_, v) in binds {
+        if is_outside(v.copy()) { return true }
+    }
+    return false
+}
+
+// The other agents a view names (`agents="Juniper Pip"`), who may act on it.
+fn agents_of(root: Json) -> Json {
+    var out = List<Json>()
+    if let given = a_str(root, "agents") {
+        for w in given.replace(",", " ").split_whitespace() {
+            let n = Json.Str(w.copy())
+            if not out.contains(n.copy()) { out.push(n) }
+        }
+    }
+    return Json.Array(out)
 }
 
 // The most rows a binding reads.
@@ -672,7 +785,11 @@ fn gather_binds(b: mut B, el: Json) {
         let n = name_of(k.copy())
         if n == "data" {
             let name = a_str(k.copy(), "name") ?? String()
-            if has(k.copy(), "table") and name.len() > 0 { take_bind(mut b, k, name) }
+            if has(k.copy(), "table") and name.len() > 0 {
+                take_bind(mut b, k, name)
+            } else if (has(k.copy(), "source") or has(k.copy(), "url")) and name.len() > 0 {
+                take_outside(mut b, k, name)
+            }
             continue
         }
         if n == "component" or n == "script" { continue }
@@ -2866,6 +2983,10 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
             let data_name = a_str(k.copy(), "name") ?? String()
             if data_name.len() == 0 { b.problem(k.copy(), String("<data> needs a name")) } else { take_bind(mut b, k.copy(), data_name) }
         }
+        if name == "data" and (has(k.copy(), "source") or has(k.copy(), "url")) {
+            let data_name = a_str(k.copy(), "name") ?? String()
+            if data_name.len() == 0 { b.problem(k.copy(), String("<data> needs a name")) } else { take_outside(mut b, k.copy(), data_name) }
+        }
         if name != "component" and name != "data" { b.problem(k.copy(), "a view with logic draws everything from its <script>'s View(): put this <{name}> there") }
     }
     if scripts > 1 { b.problem(script.copy(), String("a view has one <script>")) }
@@ -2882,7 +3003,11 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
     var view = Obj.new().i("v", VERSION).s("title", a_str(root.copy(), "title") ?? String("View")).j("width", Json.Str(a_str(root.copy(), "width") ?? String("fill"))).j("actions", Json.Array(actions)).b("logic", true)
     if let id = a_str(root.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root.copy()) { view = view.s("scheme", scheme) }
+    if flag(root.copy(), "keep") { b.problem(root.copy(), String("keep is for a view without a script: a script keeps its own state")) }
+    let named = agents_of(root.copy())
+    if named != Json.Array(List<Json>()) { view = view.j("agents", named) }
     if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
+    if any_outside(b.binds.copy()) { view = view.b("outside", true) }
     view = view.s("script", code).i("script_line", line(script))
     return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: List<String>() }
 }
@@ -2974,7 +3099,13 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
     if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k)) }
+    // What its fields are set to is kept as its state, without a script. What
+    // logic drew keeps its state in its script.
+    if flag(root_el.copy(), "keep") and not b.logic { view = view.b("keep", true) }
+    let named = agents_of(root_el.copy())
+    if named != Json.Array(List<Json>()) { view = view.j("agents", named) }
     if b.binds.len() > 0 { view = view.j("bind", Json.Object(b.binds.copy())) }
+    if any_outside(b.binds.copy()) { view = view.b("outside", true) }
     view = view.j("tree", tree)
     return Built { view: view.done(), problems: b.problems, warnings: b.warnings, images: b.images }
 }
@@ -3084,6 +3215,32 @@ fn a_data_bound_to_a_table_is_kept_as_a_binding() {
     let far = build(String("<view><data name=\"x\" table=\"t\" limit=\"20000\" /></view>"), Json.Null, Json.Null)
     assert(far.problems.len() == 1 and far.problems[0].contains("10000"), "{far.problems}")
     assert(bindings(String("<view><text>Hi</text></view>")) == Json.Null)
+}
+
+@test
+fn data_from_outside_is_kept_as_a_binding() {
+    let src = String(#"<view><data name="wx" source="weather" place="Voss" every="1h" /><data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" /><table data="rates" /></view>"#)
+    let b = build(src.copy(), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert("{b.view.pointer(String("/bind/wx")) ?? Json.Null}" == #"{"source":"weather","place":"Voss","every":3600}"#)
+    assert("{b.view.pointer(String("/bind/rates")) ?? Json.Null}" == #"{"url":"https://api.example.com/rates.json","pick":"items","every":300}"#)
+    assert(b.view.get(String("outside")) == some(Json.Bool(true)) and bindings(src) == (b.view.get(String("bind")) ?? Json.Null))
+    let at = build(String(#"<view><data name="wx" source="weather" lat="60.63" lon="6.42" /></view>"#), Json.Null, Json.Null)
+    assert("{at.view.pointer(String("/bind/wx")) ?? Json.Null}" == #"{"source":"weather","lat":60.63,"lon":6.42}"#, "{at.view}")
+    for (bad, said) in [(#"<data name="wx" source="weather" />"#, "needs place"), (#"<data name="wx" source="tides" place="Voss" />"#, "source is weather"), (#"<data name="wx" source="weather" place="Voss" every="5m" />"#, "10m at least"), (#"<data name="r" url="http://x.example.com/a" />"#, "https address"), (#"<data name="r" url="https://x.example.com/a" every="soon" />"#, "30m or 2h")] {
+        let p = build("<view>{bad}</view>", Json.Null, Json.Null).problems
+        assert(p.len() == 1 and p[0].contains(said), "{bad}: {p}")
+    }
+    assert(every_seconds(String("90s")) == some(90) and every_seconds(String("2h")) == some(7200) and every_seconds(String("5")) == none)
+}
+
+@test
+fn a_view_keeps_its_fields_and_names_its_agents() {
+    let b = build(String(#"<view keep agents="Juniper, Pip"><input type="checkbox" name="Socks" /></view>"#), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("keep")) == some(Json.Bool(true)) and "{b.view.get(String("agents")) ?? Json.Null}" == #"["Juniper","Pip"]"#)
+    let logic = build(String("<view keep><script>export default function View() \{ return <text>x</text> \}</script></view>"), Json.Null, Json.Null)
+    assert(logic.problems.len() == 1 and logic.problems[0].contains("keep is for a view without a script"), "{logic.problems}")
 }
 
 @test

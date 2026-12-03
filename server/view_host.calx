@@ -10,12 +10,15 @@ module server.view_host
 // `state`, or null for the script's own; `data`, `props`, `names`, the
 // components a script draws by name; `watched`), `data` (`data`, its bound
 // tables' new rows), `event` (`handler`, `value`,
-// `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`), `took` (the
-// instance has taken its last drawing from a frame or a timer) and `stop`.
+// `id`), `watch` (`on`), `acted` (`id`, `ok`, `value` or `error`), `call` (`id`,
+// `fn`, `args`, `agent`: an agent's view_call), `took` (the instance has taken
+// its last drawing from a frame or a timer) and `stop`.
 // The host sends `tree` (`tree`, the elements View() gave; `state`; `id`, the
 // event's, 0 for the first, or null for a timer's; `tick`, true for what a
 // frame or a timer drew), `log` (`text`), `act`
-// (`id`, `action`, `value`, `press`: whether it came from the person's press),
+// (`id`, `action`, `value`, `press`: whether it came from the person's press;
+// `agent`, the agent it names), `called` (`id`, `ok`, `value` and `state`, or
+// `error`),
 // `error` (`error`: the script didn't start, or a Worker failed), `stopped`
 // (`why`: a view it stopped, past a limit) and `restart` (it's ending, since a
 // Worker stopped mid-loop keeps its thread; the instance starts it again).
@@ -248,8 +251,9 @@ function view() {
     post({ t: "stop", why });
   }
   // One go of the view's code: a handler, a frame, a timer or an act's answer,
-  // timed by the host from busy to idle, with the drawing after it.
-  function turn(fn, id, press, tick) {
+  // timed by the host from busy to idle, with the drawing after it, and `after`
+  // once it has drawn.
+  function turn(fn, id, press, tick, after) {
     if (stopped) return;
     post({ t: "busy" });
     pressing = !!press;
@@ -262,6 +266,7 @@ function view() {
       try { draw(id, tick); } catch (e) { stop(e instanceof Stop ? e.message : show(e)); }
       post({ t: "idle" });
       frameSoon();
+      if (after && !stopped) after();
     }, 0);
   }
   // The next frame, at most 60 a second, while someone has the view on screen,
@@ -310,11 +315,14 @@ function view() {
     realClearInterval(t);
     timers.delete(id);
   };
-  // One of the view's declared actions, answered by the instance.
-  globalThis.act = (action, value) => new Promise((resolve, reject) => {
+  // One of the view's declared actions, answered by the instance. With a name,
+  // act("agent", value, "Juniper") wakes that agent, which the view names.
+  globalThis.act = (action, value, agent) => new Promise((resolve, reject) => {
     const id = ++nextAct;
     acts.set(id, { resolve, reject });
-    post({ t: "act", id, action: String(action), value: plain(value), press: pressing });
+    const m = { t: "act", id, action: String(action), value: plain(value), press: pressing };
+    if (agent !== undefined && agent !== null) m.agent = String(agent);
+    post(m);
   });
   self.addEventListener("unhandledrejection", (e) => { e.preventDefault(); log(show(e.reason)); });
 
@@ -362,6 +370,24 @@ function view() {
       if (!a) return;
       acts.delete(m.id);
       turn(() => { if (m.ok) a.resolve(m.value); else a.reject(new Error(m.error)); });
+    } else if (m.t === "call") {
+      // An agent's view_call: a function the script exports, with its args and,
+      // last, who called; answered with what it gave and the state after.
+      if (stopped || !mod) { post({ t: "called", id: m.id, ok: false, error: "its script stopped" }); return; }
+      const f = m.fn !== "default" && typeof mod[m.fn] === "function" ? mod[m.fn] : null;
+      if (!f) {
+        post({ t: "called", id: m.id, ok: false, error: m.fn + " isn't a function its script exports: export function " + m.fn + "(…) { … }" });
+        return;
+      }
+      let out, failed = null;
+      turn(() => {
+        try { out = f(...(Array.isArray(m.args) ? m.args : []), { agent: m.agent }); } catch (e) { if (e instanceof Stop) throw e; failed = e; }
+      }, undefined, false, false, () => {
+        if (failed) { post({ t: "called", id: m.id, ok: false, error: show(failed) }); return; }
+        Promise.resolve(out).then(
+          (v) => post({ t: "called", id: m.id, ok: true, value: plain(v), state: plain(stateOf() ?? {}) }),
+          (e) => post({ t: "called", id: m.id, ok: false, error: show(e) }));
+      });
     }
   }
   self.onmessage = (e) => {
@@ -507,6 +533,12 @@ pub fn stop_line(key: String) -> String {
 // timer drew, so its next frame can run.
 pub fn took_line(key: String) -> String {
     return line_of(Obj.new().s("t", String("took")).s("view", key))
+}
+
+// The line that calls the function `fn` `key`'s script exports, for an agent's
+// view_call: with `args` and, last, `{agent}`.
+pub fn call_line(key: String, id: i64, call_fn: String, args: Json, agent: String) -> String {
+    return line_of(Obj.new().s("t", String("call")).s("view", key).i("id", id).s("fn", call_fn).j("args", args).s("agent", agent))
 }
 
 pub fn acted_line(key: String, id: i64, value: Json, error: String) -> String {

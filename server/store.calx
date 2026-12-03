@@ -1034,6 +1034,25 @@ impl Store {
         try self.delete_meta("weft_app/{user}/{id}")
     }
 
+    // The hosts `user` let `agent`'s views read data from (docs/weft-spec.md,
+    // "Data from outside"), each `view_host/USER/AGENT/HOST`, and the views they
+    // said not now to a host for, `view_host_no/USER/MESSAGE/VIEW/HOST`.
+    pub fn host_allowed(self, user: String, agent: String, host: String) -> bool ! Error {
+        return try self.meta("view_host/{user}/{agent}/{host}") != none
+    }
+
+    pub fn allow_host(self, user: String, agent: String, host: String) ! Error {
+        try self.set_meta("view_host/{user}/{agent}/{host}", "{now()}")
+    }
+
+    pub fn host_not_now(self, user: String, message: String, view: String, host: String) -> bool ! Error {
+        return try self.meta("view_host_no/{user}/{message}/{view}/{host}") != none
+    }
+
+    pub fn set_host_not_now(self, user: String, message: String, view: String, host: String) ! Error {
+        try self.set_meta("view_host_no/{user}/{message}/{view}/{host}", "{now()}")
+    }
+
     // The renames of `user`'s MCP servers the instance keeps for chats running
     // from before them (`mcp_renamed/USER/WAS`): each name a server had, and
     // the one it was renamed to.
@@ -3461,7 +3480,7 @@ impl Store {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])
-        for kind in ["weft_component", "shop_installed", "weft_app"] {
+        for kind in ["weft_component", "shop_installed", "weft_app", "view_host", "view_host_no"] {
             let prefix = "{kind}/{user}/"
             _ = try self.db.execute(String("DELETE FROM meta WHERE substr(key, 1, ?) = ?"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())])
         }

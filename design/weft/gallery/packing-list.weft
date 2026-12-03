@@ -1,0 +1,13 @@
+<view title="Cabin packing" keep width="fit">
+  <col class="gap-3 p-4 w-80 rounded-card bg-raised border border-line">
+    <h3>Cabin packing</h3>
+    <col class="gap-2.5">
+      <toggle name="boots">Boots and gaiters</toggle>
+      <toggle name="wool">Wool layers</toggle>
+      <toggle name="torch">Head torch</toggle>
+      <toggle name="food">Food for Saturday</toggle>
+      <toggle name="keys">Cabin keys</toggle>
+    </col>
+    <input name="note" placeholder="Anything else" />
+  </col>
+</view>

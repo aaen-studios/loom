@@ -1235,13 +1235,13 @@ struct WInputView: View {
                     .onChange(of: number) { _, v in
                         let s = v.rounded() == v ? String(Int(v)) : String(v)
                         guard s != plain(ctx.ui.values[node.id] ?? .string(input.value)) else { return }
-                        ctx.ui.typed(node.id, text: s, kind: "range", handler: node.on, filter: nil)
+                        ctx.ui.typed(node.id, text: s, kind: "range", handler: node.on, filter: nil, keep: node.keep)
                     }
             }
         case "checkbox":
             let on = node.disabled ? input.value == "true" : ctx.ui.values[node.id]?.bool ?? (input.value == "true")
             Button {
-                ctx.ui.picked(node.id, value: .bool(!on), raw: .bool(!on), handler: node.on, filter: nil)
+                ctx.ui.picked(node.id, value: .bool(!on), raw: .bool(!on), handler: node.on, filter: nil, keep: node.keep)
             } label: {
                 Image(systemName: on ? "checkmark.square.fill" : "square")
                     .font(.system(size: 16))
@@ -1306,7 +1306,7 @@ struct WInputView: View {
 
     private func heard(_ v: String) {
         guard v != plain(ctx.ui.values[node.id] ?? .string(pickOrTree)) else { return }
-        ctx.ui.typed(node.id, text: v, kind: input.kind, handler: node.on, filter: node.on == nil && input.kind == "search" ? node.filter : nil)
+        ctx.ui.typed(node.id, text: v, kind: input.kind, handler: node.on, filter: node.on == nil && input.kind == "search" ? node.filter : nil, keep: node.keep)
     }
 }
 
@@ -1334,7 +1334,7 @@ struct WSelectView: View {
     }
 
     private func pick(_ o: WOption) {
-        ctx.ui.picked(node.id, value: .string(o.value), raw: o.raw, handler: node.on, filter: node.filter)
+        ctx.ui.picked(node.id, value: .string(o.value), raw: o.raw, handler: node.on, filter: node.filter, keep: node.keep)
     }
 
     private func segments(_ now: String) -> some View {
@@ -1404,7 +1404,7 @@ struct WToggleView: View {
     var body: some View {
         // Locked, as an answered view has it: what was sent, taking no input.
         let on = node.disabled ? value : ctx.ui.values[node.id]?.bool ?? value
-        let flip = Binding(get: { on }, set: { v in ctx.ui.picked(node.id, value: .bool(v), raw: .bool(v), handler: node.on, filter: nil) })
+        let flip = Binding(get: { on }, set: { v in ctx.ui.picked(node.id, value: .bool(v), raw: .bool(v), handler: node.on, filter: nil, keep: node.keep) })
         WeftLeafLayout(least: 51) {
             HStack(spacing: 10) {
                 Toggle(isOn: flip) { EmptyView() }
@@ -1562,8 +1562,9 @@ struct PictureFile: FileDocument {
 }
 
 /// A view in a reply: its own tree, or the instance's for what the person picked in it;
-/// its presses sent; and, for one with logic, the instance told it's on screen. One that
-/// can't be drawn says so in its place.
+/// its presses sent; for one with logic or data from outside, the instance told it's on
+/// screen; and what its data from outside waits on, on a tab under it. One that can't be
+/// drawn says so in its place.
 struct WeftInChat: View {
     let message: String
     let view: WeftView?
@@ -1579,8 +1580,16 @@ struct WeftInChat: View {
             let model = session.model
             let (drawn, picked, until) = model.weftShown(message, view)
             let _ = lapsed
-            WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked) { a in
-                session.viewAct(message: message, view: view.id, a)
+            VStack(alignment: .leading, spacing: 0) {
+                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked) { a in
+                    session.viewAct(message: message, view: view.id, a)
+                }
+                // What its data from outside waits on hangs from its bottom edge, one at a time.
+                if let ask = view.asks.first {
+                    WeftAskTab(ask: ask) { allow in
+                        session.viewAllow(message: message, view: view.id, host: ask.host, allow: allow)
+                    }
+                }
             }
             // A long press lifts it, with its own items, then its message's.
             .contextMenu {
@@ -1605,12 +1614,80 @@ struct WeftInChat: View {
                 try? await Task.sleep(for: .seconds(max(until.timeIntervalSinceNow, 0) + 0.02))
                 if !Task.isCancelled { lapsed += 1 }
             }
-            .onAppear { if view.logic { session.viewOnScreen(message: message, view: view.id, true) } }
-            .onDisappear { if view.logic { session.viewOnScreen(message: message, view: view.id, false) } }
+            .onAppear { if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, true) } }
+            .onDisappear { if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) } }
         } else {
             Text("This view couldn't be drawn")
                 .font(Fonts.small)
                 .foregroundStyle(P.ink3)
         }
+    }
+}
+
+/// What a view's data from outside waits on (docs/weft-spec.md, "Data from outside"), as
+/// a tab hung from the view's bottom edge, so it's plainly that view's: the host and how
+/// often it's read, Allow, and Not now.
+struct WeftAskTab: View {
+    let ask: WAsk
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        let shape = UnevenRoundedRectangle(bottomLeadingRadius: 9, bottomTrailingRadius: 9, style: .continuous)
+        // At the desktop's size, so it fits a phone's chat: what doesn't fit goes from
+        // how often first, then the host, and never Allow or Not now.
+        HStack(spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(P.ink3)
+                Text(ask.host).font(Fonts.ui(Tokens.PhoneSize.caption, .medium)).foregroundStyle(P.ink)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                Text("· \(ask.often)")
+            }
+            .padding(.horizontal, 8)
+            edge
+            segment("Allow", P.ink, medium: true) { answer(true) }
+            edge
+            segment("Not now", P.ink3, medium: false) { answer(false) }
+        }
+        .font(Fonts.caption)
+        .foregroundStyle(P.ink2)
+        .lineLimit(1)
+        .frame(height: 32)
+        .background(P.raised2, in: shape)
+        .overlay(WeftTabEdge(radius: 9).stroke(P.line, lineWidth: 1))
+        .padding(.top, -1)
+        .padding(.leading, 14)
+    }
+
+    private var edge: some View { Rectangle().fill(P.line).frame(width: 1) }
+
+    private func segment(_ words: String, _ ink: Color, medium: Bool, _ press: @escaping () -> Void) -> some View {
+        Button(action: press) {
+            Text(words)
+                .font(medium ? Fonts.ui(Tokens.PhoneSize.caption, .medium) : Fonts.caption)
+                .foregroundStyle(ink)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A tab's edge: down its sides and round its bottom, with no top, as it hangs from what's
+/// above it.
+private struct WeftTabEdge: Shape {
+    var radius: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        // Inside the line's width, as a border is.
+        let b = CGRect(x: r.minX + 0.5, y: r.minY, width: r.width - 1, height: r.height - 0.5)
+        var p = Path()
+        p.move(to: CGPoint(x: b.minX, y: b.minY))
+        p.addArc(tangent1End: CGPoint(x: b.minX, y: b.maxY), tangent2End: CGPoint(x: b.maxX, y: b.maxY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: b.maxX, y: b.maxY), tangent2End: CGPoint(x: b.maxX, y: b.minY), radius: radius)
+        p.addLine(to: CGPoint(x: b.maxX, y: b.minY))
+        return p
     }
 }
