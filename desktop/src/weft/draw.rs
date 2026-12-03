@@ -343,6 +343,8 @@ pub struct Ui {
     seen: HashMap<String, String>,
     /// Each drawing and box paint drawn on the CPU, by node, as last shown.
     pics: HashMap<String, Rc<RefCell<Option<paint::Pic>>>>,
+    /// Which of `pics` the frame being built draws, so the others are let go.
+    pics_drawn: HashSet<String>,
     /// What each field sent its logic last, and when, so an older value coming back
     /// doesn't undo it.
     sent: HashMap<String, (String, Instant)>,
@@ -606,6 +608,23 @@ impl Drop for Ui {
     }
 }
 
+impl Ui {
+    /// The pictures of nodes the frame just built didn't draw, taken out: a drawing
+    /// whose id changed, a box whose paint stopped being rich, a node no longer shown.
+    fn undrawn_pics(&mut self) -> Vec<paint::Pic> {
+        let drawn = std::mem::take(&mut self.pics_drawn);
+        let mut gone = Vec::new();
+        self.pics.retain(|key, cell| {
+            if drawn.contains(key) {
+                return true;
+            }
+            gone.extend(cell.borrow_mut().take());
+            false
+        });
+        gone
+    }
+}
+
 /// One view in the chat.
 #[derive(IntoElement)]
 pub struct WeftView {
@@ -735,6 +754,8 @@ struct Persp {
 #[derive(Clone, Copy, Default)]
 struct Follows {
     hover: bool,
+    /// The hover of the group it's in (`group-hover`).
+    group: bool,
     press: bool,
 }
 
@@ -770,6 +791,9 @@ struct Draw {
     origin: Rc<Cell<Option<Point<Pixels>>>>,
     /// How many times its tree has changed.
     turn: u64,
+    /// The groups a node inside follows the hover of, noted as the nodes inside are
+    /// built, before the group's own box is finished.
+    groups: RefCell<HashSet<SharedString>>,
 }
 
 impl RenderOnce for WeftView {
@@ -864,6 +888,7 @@ impl RenderOnce for WeftView {
             heads,
             origin: origin.clone(),
             turn,
+            groups: RefCell::default(),
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -875,10 +900,15 @@ impl RenderOnce for WeftView {
             anchor: origin.clone(),
         };
         let ui = d.ui.clone();
+        ui.update(cx, |u, _| u.pics_drawn.clear());
         let root = d.node(&self.view.tree, &ctx, window, cx);
         let ghosts = d.ghosts(&ctx, window, cx);
         if d.moving.get() {
             window.request_animation_frame();
+        }
+        // What this frame doesn't draw leaves GPUI's atlas now, not when the view goes.
+        for p in ui.update(cx, |u, _| u.undrawn_pics()) {
+            paint::let_go(p, window);
         }
         let root = Origin {
             child: root,
@@ -1615,7 +1645,7 @@ impl Draw {
     #[inline(never)]
     fn look(&self, n: &Node, ctx: &Ctx, cx: &mut App) -> Box<Look> {
         let (mut base, mut states) = self.styles(n);
-        let follow = self.motion(n, &mut base, &mut states, ctx.fg, cx);
+        let follow = self.motion(n, &mut base, &mut states, ctx, cx);
         let fg = base
             .fg
             .as_ref()
@@ -1669,18 +1699,19 @@ impl Draw {
     }
 
     /// What moves a node now, worked into its style as it shows this frame: its
-    /// entrance, its animation, its hover when that eases (`tr`) or moves it, and its
-    /// press when that moves it. Says which of those are followed here, which takes
-    /// them out of `states`.
+    /// entrance, its animation, its hover or its group's when that eases (`tr`) or
+    /// moves it, and its press when that moves it. Says which of those are followed
+    /// here, which takes them out of `states`.
     #[inline(never)]
     fn motion(
         &self,
         n: &Node,
         base: &mut Style,
         states: &mut Vec<(&'static str, Style)>,
-        fg: Hsla,
+        ctx: &Ctx,
         cx: &mut App,
     ) -> Follows {
+        let fg = ctx.fg;
         let state = |states: &[(&'static str, Style)], name: &str| {
             states.iter().position(|(s, _)| *s == name)
         };
@@ -1690,12 +1721,25 @@ impl Draw {
         let follow = Follows {
             hover: state(states, "hover")
                 .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
+            // Nor can its group-hover style: the group's hover is noted where the group
+            // is drawn (`finish`) and followed here, as its own hover is.
+            group: ctx.group.is_some()
+                && state(states, "group-hover")
+                    .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
             press,
         };
         let changes = base.tr.as_ref().is_some_and(Tr::changes);
-        if base.anim.is_none() && base.enter.is_none() && !changes && !follow.hover && !follow.press
+        if base.anim.is_none()
+            && base.enter.is_none()
+            && !changes
+            && !follow.hover
+            && !follow.group
+            && !follow.press
         {
             return follow;
+        }
+        if let Some(g) = ctx.group.clone().filter(|_| follow.group) {
+            self.groups.borrow_mut().insert(g);
         }
         let now = Instant::now();
         let still = cx.reduce_motion();
@@ -1704,16 +1748,20 @@ impl Draw {
         if changes {
             self.changed(n, base, fg, now, still, cx);
         }
-        for (name, on) in [("hover", follow.hover), ("pressed", follow.press)] {
+        for (name, on) in [
+            ("hover", follow.hover),
+            ("group-hover", follow.group),
+            ("pressed", follow.press),
+        ] {
             let Some(i) = state(states, name).filter(|_| on) else {
                 continue;
             };
             let (_, st) = states.remove(i);
             let ui = self.ui.read(cx);
-            let seen = if name == "hover" {
-                ui.hovered.get(&n.id)
-            } else {
-                ui.pressed.get(&n.id)
+            let seen = match name {
+                "hover" => ui.hovered.get(&n.id),
+                "group-hover" => ctx.group.as_ref().and_then(|g| ui.hovered.get(g.as_ref())),
+                _ => ui.pressed.get(&n.id),
             };
             let (on, since) = match seen {
                 Some((on, t)) => (*on, Some(*t)),
@@ -2327,8 +2375,10 @@ impl Draw {
     /// from its drawing).
     fn pic(&self, id: &str, what: &str, cx: &mut App) -> Rc<RefCell<Option<paint::Pic>>> {
         let key = format!("{id}/{what}");
-        self.ui
-            .update(cx, |u, _| u.pics.entry(key).or_default().clone())
+        self.ui.update(cx, |u, _| {
+            u.pics_drawn.insert(key.clone());
+            u.pics.entry(key).or_default().clone()
+        })
     }
 
     #[inline(never)]
@@ -4705,8 +4755,15 @@ impl Draw {
                 _ => pressed = Some(st),
             }
         }
+        // A group whose hover a node inside follows (`motion`) notes it, as a node
+        // notes its own.
+        let mut group_followed = None;
         if base.group == Some(true) {
-            d = d.group(SharedString::from(format!("weft-g-{}-{}", self.key, n.id)));
+            let g = SharedString::from(format!("weft-g-{}-{}", self.key, n.id));
+            if self.groups.borrow().contains(&g) {
+                group_followed = Some(g.clone());
+            }
+            d = d.group(g);
         }
         let scroll = base
             .overflow
@@ -4724,6 +4781,7 @@ impl Draw {
             && !follow.press
             && !input
             && files.is_none()
+            && group_followed.is_none()
         {
             return d.into_any_element();
         }
@@ -4742,13 +4800,19 @@ impl Draw {
                 });
         }
         let hover = n.ptr.as_ref().and_then(|p| p.hover.clone());
-        if follow.hover || hover.is_some() {
+        if follow.hover || hover.is_some() || group_followed.is_some() {
             let (ui, id, follows) = (self.ui.clone(), n.id.clone(), follow.hover);
             s = s.on_hover(move |inside: &bool, _, cx| {
-                if follows {
-                    let (on, id) = (*inside, id.clone());
+                let on = *inside;
+                if follows || group_followed.is_some() {
+                    let (id, group) = (id.clone(), group_followed.clone());
                     ui.update(cx, |u, cx| {
-                        u.hovered.insert(id, (on, Instant::now()));
+                        if follows {
+                            u.hovered.insert(id, (on, Instant::now()));
+                        }
+                        if let Some(g) = group {
+                            u.hovered.insert(g.to_string(), (on, Instant::now()));
+                        }
                         cx.notify();
                     });
                 }
@@ -5336,13 +5400,15 @@ fn words_in(n: &Node) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        entered_by, ghostly, gone_with_exits, hue_rotated, staggered, Color, Enter, Flip, Len,
-        Node, Palette, Snap, Style, Theme, Tween, View,
+        entered_by, ghostly, gone_with_exits, hue_rotated, paint, staggered, Color, Enter, Flip,
+        Len, Node, Palette, Snap, Style, Theme, Tween, Ui, View,
     };
     use crate::weft::paint::F as _;
     use gpui_kit::{point, px, rgb, Hsla, Point, Rgba};
     use serde_json::{json, Value};
+    use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -5552,5 +5618,23 @@ mod tests {
         let mut plain = Style::of(&json!({}));
         entered_by(&mut plain, &Enter::of(&json!({"fade": 0})).unwrap(), 0.5);
         assert!(plain.tf.is_none());
+    }
+
+    #[test]
+    fn a_picture_not_drawn_in_a_frame_is_let_go() {
+        let mut u = Ui::default();
+        for (key, n) in [("a/draw", 1), ("b/bg", 2), ("c/draw", 3)] {
+            u.pics
+                .insert(key.into(), Rc::new(RefCell::new(Some(paint::Pic::blank(n)))));
+        }
+        u.pics_drawn.insert("b/bg".into());
+        let mut gone: Vec<u64> = u.undrawn_pics().iter().map(paint::Pic::key).collect();
+        gone.sort_unstable();
+        assert_eq!(gone, [1, 3]);
+        assert_eq!(u.pics.keys().collect::<Vec<_>>(), ["b/bg"]);
+        // The next frame starts again: one it doesn't draw goes too.
+        assert!(u.pics_drawn.is_empty());
+        assert_eq!(u.undrawn_pics().len(), 1);
+        assert!(u.pics.is_empty());
     }
 }

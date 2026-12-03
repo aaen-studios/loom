@@ -25,6 +25,23 @@ pub struct Pic {
     _ops: Option<Arc<Vec<Op>>>,
 }
 
+#[cfg(test)]
+impl Pic {
+    /// A picture of nothing, kept by `key`.
+    pub fn blank(key: u64) -> Pic {
+        Pic {
+            key,
+            image: Arc::new(RenderImage::new(Vec::<image::Frame>::new())),
+            words: Vec::new(),
+            _ops: None,
+        }
+    }
+
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+}
+
 /// Pictures whose drawings went away with their view, for the next one drawn to take
 /// out of GPUI's atlas, which only a window can.
 static ORPHANS: Mutex<Vec<Arc<RenderImage>>> = Mutex::new(Vec::new());
@@ -34,6 +51,12 @@ pub fn orphan(p: Pic) {
     if let Ok(mut o) = ORPHANS.lock() {
         o.push(p.image);
     }
+}
+
+/// Lets GPUI's atlas go of a picture no longer shown, now.
+pub fn let_go(p: Pic, window: &mut Window) {
+    drop_orphans(window);
+    let _ = window.drop_image(p.image);
 }
 
 fn drop_orphans(window: &mut Window) {
