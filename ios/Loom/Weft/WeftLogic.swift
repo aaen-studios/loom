@@ -270,7 +270,7 @@ final class WeftUi {
     /// each that leaves with an exit was drawn last, what's leaving, and the tree drawn
     /// last and how many times it has changed.
     @ObservationIgnored var tweens: [String: WTween] = [:]
-    @ObservationIgnored var sizings: [String: WSizing] = [:]
+    @ObservationIgnored var sizings: [String: WResize] = [:]
     @ObservationIgnored var flips: [String: WFlip] = [:]
     @ObservationIgnored var exits: [String: WWas] = [:]
     @ObservationIgnored var leaving: [WGhost] = []

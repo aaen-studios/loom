@@ -76,7 +76,7 @@ struct WTween {
 
 /// A node's width and height easing, as the box it's in lays it out: pixels to pixels,
 /// or a fraction to a fraction.
-struct WSizing {
+struct WResize {
     var from: [WLen?]
     var to: [WLen?]
     var start: Date?
@@ -258,14 +258,14 @@ extension WeftUi {
     }
 
     /// Node `id`'s width and height easing, `to` being as its style has them now.
-    func sizing(_ id: String, _ to: [WLen?], _ tr: WTr, still: Bool) -> WSizing {
+    func sizing(_ id: String, _ to: [WLen?], _ tr: WTr, still: Bool) -> WResize {
         guard var t = sizings[id] else {
-            let t = WSizing(from: to, to: to, start: nil, tr: tr)
+            let t = WResize(from: to, to: to, start: nil, tr: tr)
             sizings[id] = t
             return t
         }
         if t.to != to {
-            t = WSizing(from: t.at(.now, still: still).0, to: to, start: .now, tr: tr)
+            t = WResize(from: t.at(.now, still: still).0, to: to, start: .now, tr: tr)
             sizings[id] = t
         }
         return t

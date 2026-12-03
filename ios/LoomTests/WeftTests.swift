@@ -133,7 +133,7 @@ struct WeftMotionTests {
     @Test func readsTheRestOfMotion() throws {
         let s = WStyle([
             "tr": ["props": ["size", "layout"], "ms": 999, "ease": ["spring": [170, 26]]],
-            "enter": ["fade": 0, "rotate": -90, "blur": 4, "delay": 120, "ease": ["bezier": [0.2, 0, 0, 1]]],
+            "enter": ["fade": 0, "rotate": -90, "blur": 4, "delay": 120, "ease": ["bezier": [.number(0.2), 0, 0, 1]]],
             "exit": ["fade": 0, "scale": .number(0.95), "y": 8],
             "hue": 45,
         ])
@@ -227,9 +227,13 @@ struct WeftMotionTests {
         let next = ui.tween("n1", WSnap(to, ctx), tr, still: false)
         #expect(next.start != nil && next.from == WSnap(from, ctx))
         // Widths ease, pixels to pixels.
-        let size = WSizing(from: [.px(100), .full], to: [.px(200), .px(10)], start: t0, tr: tr)
+        let size = WResize(from: [.px(100), .full], to: [.px(200), .px(10)], start: t0, tr: tr)
         let (wh, _) = size.at(t0.addingTimeInterval(0.07), still: false)
-        #expect(wh[0] == .px(150) && wh[1] == .px(10))
+        guard case .px(let w)? = wh[0] else {
+            Issue.record("not pixels")
+            return
+        }
+        #expect(abs(w - 150) < 0.01 && wh[1] == .px(10))
     }
 
     @Test func aNodeWithLayoutEasesToItsNewPlace() throws {

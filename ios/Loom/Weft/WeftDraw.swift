@@ -1008,7 +1008,7 @@ struct WBoxView: View {
         // A press asking first in this row: the row is the question, Cancel and the
         // action, until it's answered.
         let asking = ctx.column ? nil : shown.first { k in ctx.ui.asking?.id == k.id }
-        let items = shown.map { now.map { at in ctx.item($0, at: at) } ?? (ctx.item($0), false) }
+        let items = shown.map { k in now.map { ctx.item(k, at: $0) } ?? (ctx.item(k), false) }
         let _ = wasMoving && !items.contains(where: \.1) ? ctx.ui.rest() : ()
         let layout = WeftBoxLayout(box: WBox(s)) {
             if let k = asking {
