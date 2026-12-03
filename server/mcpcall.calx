@@ -16,7 +16,7 @@ module server.mcpcall
 // call that's recent enough, as the job says, is given again without calling.
 import std.json.{Json, parse}
 import std.thread.{Task}
-import shared.obj.{str_at}
+import shared.obj.{Obj, str_at}
 import server.mcpclient
 import server.mcpclient.{Server}
 import server.oauth
@@ -35,7 +35,7 @@ pub struct Job {
     pub key: String    // whose server it is and which, which its session is kept by: "user/name"
     pub spec: Json    // as ACP's session/new takes it, with its secrets filled in
     pub grant: Json    // the person's sign-in to it, or null
-    pub tool: String
+    pub tool: String    // or "" for the tools it lists, as {tools}
     pub arguments: Json
     pub ms: u64    // how long starting it and the call may each take
     pub fresh_ms: i64    // an answer to the same call this recent is given again; 0 always calls
@@ -209,6 +209,8 @@ impl Worker {
             s.token = token.copy()
         }
         s.used = now()
+        // No tool: what it lists, as {tools}.
+        if job.tool.len() == 0 { return Obj.new().j("tools", Json.Array(try s.server.tools())).done() }
         return try s.server.call_within(job.tool, job.arguments, job.ms)
     }
 

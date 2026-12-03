@@ -54,6 +54,14 @@ import Testing
         #expect(m.shownApprovals.first?.worker?.job == "Tidy the shed")
     }
 
+    @Test func aViewsToolCallAsksInItsChatUnderItsTitle() {
+        let m = caughtUp()
+        m.select("a_1")
+        m.take(data("approvals", [["call": "tc_8", "run": "", "tool": "other", "title": "Use add on the MCP server remote", "view": ["message": "msg_1", "view": "sums", "title": "Sums", "conversation": "c_1", "agent": "a_1"]]]))
+        #expect(m.shownApprovals.map(\.call) == ["tc_8"])
+        #expect(m.shownApprovals.first?.worker?.job == "Sums")
+    }
+
     @Test func howLongAWorkerRanReadsShort() {
         var w = Worker(worker("w_1"), now: Date(timeIntervalSince1970: 0))
         w.ms = 48_000

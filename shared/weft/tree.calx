@@ -36,6 +36,11 @@ const MOST_IMAGES: usize = 30
 // person's file, as it keeps a picture it fetched.
 pub const DATA_PICTURE_MOST: usize = 150000
 pub const ACTIONS: str = "reply agent open copy rows routine export remind"
+// What only a view's script does, declared in its actions too: fetch from the
+// hosts its person allowed, and call the tools it names of its agent's servers.
+pub const SCRIPT_ACTIONS: str = "fetch tool"
+// The most tools a view names.
+pub const TOOLS_MOST: usize = 20
 
 // What `build` gives: the view, or what's wrong with it.
 pub struct Built {
@@ -754,6 +759,26 @@ fn any_outside(binds: LinkedMap<String, Json>) -> bool {
         if is_outside(v.copy()) { return true }
     }
     return false
+}
+
+// The tools a view's script calls with act("tool"), as its <view tools="…">
+// names them, each as its agent's server and the tool's name: acta.list_tasks.
+fn tools_of(b: mut B, root: Json, declared: bool) -> List<Json> {
+    var out = List<Json>()
+    let given = a_str(root, "tools") ?? String()
+    for w in given.replace(",", " ").split_whitespace() {
+        let (server, tool) = w.split_once(".") ?? (String(), String())
+        if server.len() == 0 or tool.len() == 0 {
+            b.problems.push("line 1: tools has \"{w}\": name each as its server and the tool, acta.list_tasks")
+            continue
+        }
+        let n = Json.Str(w.copy())
+        if not out.contains(n.copy()) { out.push(n) }
+    }
+    if out.len() > TOOLS_MOST { b.problems.push("line 1: tools names {out.len()}: {TOOLS_MOST} at most") }
+    if out.len() > 0 and not declared { b.problems.push(String("line 1: tools are for act(\"tool\"): add tool to its actions=\"…\"")) }
+    if given.trim().len() == 0 and declared { b.problems.push(String("line 1: actions has tool, so name the tools its script calls: tools=\"acta.list_tasks acta.update_task\"")) }
+    return out
 }
 
 // The other agents a view names (`agents="Juniper Pip"`), who may act on it.
@@ -4003,11 +4028,13 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
     var actions = List<Json>()
     if let declared = a_str(root.copy(), "actions") {
         for x in declared.split_whitespace() {
-            if not ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}") }
+            if not ACTIONS.split(" ").contains(x.copy()) and not SCRIPT_ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}, {SCRIPT_ACTIONS.split(" ").join(", ")}") }
             actions.push(Json.Str(x.copy()))
         }
     }
+    let tools = tools_of(mut b, root.copy(), actions.contains(Json.Str(String("tool"))))
     var view = Obj.new().i("v", VERSION).s("title", a_str(root.copy(), "title") ?? String("View")).j("width", Json.Str(a_str(root.copy(), "width") ?? String("fill"))).j("actions", Json.Array(actions)).b("logic", true)
+    if tools.len() > 0 { view = view.j("tools", Json.Array(tools)) }
     if let id = a_str(root.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root.copy()) { view = view.s("scheme", scheme) }
     if flag(root.copy(), "keep") { b.problem(root.copy(), String("keep is for a view without a script: a script keeps its own state")) }
@@ -4100,12 +4127,23 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     if let declared = a_str(root_el.copy(), "actions") {
         let list = declared.split_whitespace()
         for x in list.copy() {
-            if not ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}") }
+            if SCRIPT_ACTIONS.split(" ").contains(x.copy()) {
+                if logic { continue }
+                b.problems.push("line 1: actions has \"{x}\", which a view's <script> does with act(\"{x}\"): put the view in one")
+            } else if not ACTIONS.split(" ").contains(x.copy()) {
+                b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}")
+            }
         }
         for used in b.actions.copy() {
             if not list.contains(used.copy()) { b.problems.push("line 1: the view uses {used} but its actions=\"{declared}\" doesn't say so") }
         }
         actions = list
+    }
+    var tools = List<Json>()
+    if logic {
+        tools = tools_of(mut b, root_el.copy(), actions.contains(String("tool")))
+    } else if a_str(root_el.copy(), "tools") != none {
+        b.problems.push(String("line 1: tools are for a view's <script>, which calls them with act(\"tool\")"))
     }
     var title = a_str(root_el.copy(), "title") ?? String()
     if title.len() == 0 { title = first_heading(tree.copy()) }
@@ -4131,6 +4169,7 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     // a file field or a drop box, audio or video, menus or sheets) is Weft 2's, which such an app
     // shows as its picture.
     var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    if tools.len() > 0 { view = view.j("tools", Json.Array(tools)) }
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
     if b.keyframes != Json.Null { view = view.j("keyframes", b.keyframes.copy()) }
@@ -4433,6 +4472,23 @@ fn a_view_with_logic_keeps_its_script() {
     assert(b.view.get(String("script_line")) == some(Json.Int(2)))
     let beside = build(String("<view><script>export default function View() \{ return null \}</script><text>Hi</text></view>"), Json.Null, Json.Null)
     assert(beside.problems.len() == 1 and beside.problems[0].contains("View()"), "{beside.problems}")
+}
+
+@test
+fn a_script_fetches_and_calls_the_tools_its_view_names() {
+    let script = "<script>export default function View() \{ return <text>Hi</text> \}</script></view>"
+    let b = build("<view actions=\"fetch tool\" tools=\"acta.list_tasks, acta.update_task\">{script}", Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert("{b.view.get(String("actions")) ?? Json.Null}" == #"["fetch","tool"]"# and "{b.view.get(String("tools")) ?? Json.Null}" == #"["acta.list_tasks","acta.update_task"]"#)
+    let unnamed = build("<view actions=\"tool\">{script}", Json.Null, Json.Null)
+    assert(unnamed.problems.len() == 1 and unnamed.problems[0].contains("name the tools"), "{unnamed.problems}")
+    let undeclared = build("<view tools=\"acta.list_tasks\">{script}", Json.Null, Json.Null)
+    assert(undeclared.problems.len() == 1 and undeclared.problems[0].contains("add tool"), "{undeclared.problems}")
+    let bare = build("<view actions=\"tool\" tools=\"list_tasks\">{script}", Json.Null, Json.Null)
+    assert(bare.problems.len() == 1 and bare.problems[0].contains("acta.list_tasks"), "{bare.problems}")
+    // Without a script there's nothing to call them.
+    let plain = build(String("<view actions=\"fetch\" tools=\"acta.list_tasks\"><text>Hi</text></view>"), Json.Null, Json.Null)
+    assert(plain.problems.len() == 2 and plain.problems[0].contains("act(\"fetch\")") and plain.problems[1].contains("tools are for"), "{plain.problems}")
 }
 
 @test

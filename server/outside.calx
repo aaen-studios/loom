@@ -9,11 +9,16 @@ module server.outside
 // - rows at an https address on a public host (`<data url="…" pick="…">`), JSON
 //   or CSV, 1 MB at most, in 5 seconds, with no cookies or secrets.
 //
+// And a view's script fetches as it goes (`act("fetch")`, docs/weft-spec.md,
+// "Fetch"): a GET, or a POST of JSON, to such an address, with the same limits
+// and a secret the person allowed there in its headers; the instance waits on
+// it in its loop.
+//
 // Each read is asked of the services with loom's own User-Agent, which names
 // loom and loom.rip, never the person. A test points every address at a fake
 // of its own (`--test-outside`): https://HOST/PATH is asked of BASE/HOST/PATH.
 import std.csv
-import std.http.{Header, get}
+import std.http.{Header, Request, Response, get, request}
 import std.json.{Json, parse}
 import std.math.{pow}
 import std.thread.{Task}
@@ -21,7 +26,8 @@ import std.text.utf8.{decode_lossy}
 import std.time.{TimeZone, Timestamp}
 import std.url.{Url, encode}
 import shared.obj.{Obj, at, str_at}
-import server.links.{lookable}
+import server.links.{lookable, why_not_looked_up}
+import server.vault
 import shared.weft.draw
 
 // Where the place is found, and its forecast.
@@ -368,6 +374,111 @@ fn read_url(s: Source, base: String) -> (List<Json>, Place) ! Error {
     return (rows, Place { name: String(), lat: 0.0, lon: 0.0, zone: String() })
 }
 
+// --- A script's fetch ---
+
+// The most a POST sends, and a header's value holds.
+pub const BODY_MOST: usize = 65536
+const HEADER_MOST: usize = 8192
+
+// What a view's act("fetch") asks: the address, GET or POST with its JSON
+// body, its headers as vault.headers_of gives them (text, or a secret by its
+// name with a prefix), and what it wants the answer as: json, text or rows,
+// the list at `pick` for rows.
+pub struct Asked {
+    pub url: String
+    pub method: String
+    pub body: String
+    pub headers: List<Json>
+    pub kind: String
+    pub pick: String
+}
+
+// act("fetch")'s value as it's asked: the address, or {url, method, body,
+// headers, as, pick}. Or why not.
+pub fn asked(value: Json) -> Asked ! Error {
+    var a = Asked { url: String(), method: String("GET"), body: String(), headers: List<Json>(), kind: String("json"), pick: String() }
+    if let s = value.as_str() {
+        a.url = s.trim().copy()
+    } else if let Json.Object(_) = value.copy() {
+        a.url = (str_at(value.copy(), "url") ?? String()).trim().copy()
+        a.method = (str_at(value.copy(), "method") ?? String("GET")).trim().to_upper_root().copy()
+        a.kind = (str_at(value.copy(), "as") ?? String("json")).trim().to_lower_root().copy()
+        a.pick = (str_at(value.copy(), "pick") ?? String()).trim().copy()
+        let body = at(value.copy(), "body")
+        if body != Json.Null { a.body = "{body}" }
+        let (headers, why) = vault.headers_of(at(value, "headers"))
+        if why.len() > 0 { fail "{why}" }
+        a.headers = headers
+    } else {
+        fail "fetch takes an address, or \{url, method, body, headers, as\}"
+    }
+    if a.url.len() == 0 { fail "fetch needs its url, https://…" }
+    let why = why_not_looked_up(a.url.copy())
+    if why.len() > 0 { fail "{a.url} isn't fetched: {why}" }
+    if a.method != "GET" and a.method != "POST" { fail "method is GET or POST, not {a.method}" }
+    if a.method == "GET" and a.body.len() > 0 { fail "a GET sends no body: give method \"POST\" with it" }
+    if a.body.len() > BODY_MOST { fail "its body is {a.body.len()} bytes: {BODY_MOST} at most" }
+    if a.kind != "json" and a.kind != "text" and a.kind != "rows" { fail "as is json, text or rows, not {a.kind}" }
+    for h in a.headers {
+        let name = str_at(h.copy(), "name") ?? String()
+        let lower = name.to_lower_root()
+        if lower == "cookie" or lower == "user-agent" { fail "{name} isn't sent: a view's fetch has no cookies, and names loom as its User-Agent" }
+        let text = str_at(h.copy(), "text") ?? str_at(h, "prefix") ?? String()
+        if text.len() > HEADER_MOST { fail "{name} is {text.len()} bytes: {HEADER_MOST} at most" }
+        if not header_safe(text) { fail "{name} has a line break in it" }
+    }
+    return a
+}
+
+// Whether `text` can be a header's value: no line break or zero byte, which
+// would start a header of its own.
+pub fn header_safe(text: String) -> bool {
+    for b in text.to_bytes() {
+        if b == 0 or b == 10 or b == 13 { return false }
+    }
+    return true
+}
+
+// Whether `headers` has one called `name`, in any case, as HTTP reads them.
+fn named(headers: List<Header>, name: str) -> bool {
+    for h in headers {
+        if h.name.to_lower_root() == name { return true }
+    }
+    return false
+}
+
+// Starts what `a` asks, with `headers` as they go (each secret's value in its
+// place), of a test's fake at `base` or "". It follows no redirect.
+pub fn call(a: Asked, headers: own List<Header>, base: String) -> Request {
+    var sent = headers
+    if not named(sent.copy(), "accept") {
+        let accept = if a.kind == "rows" { "application/json, text/csv;q=0.9" } else if a.kind == "text" { "*/*" } else { "application/json" }
+        sent.push(Header { name: String("Accept"), value: String(accept) })
+    }
+    sent.push(Header { name: String("User-Agent"), value: String(USER_AGENT) })
+    let to = asked_at(a.url.copy(), base)
+    if a.method == "POST" {
+        if not named(sent.copy(), "content-type") { sent.push(Header { name: String("Content-Type"), value: String("application/json") }) }
+        return request(String("POST"), to, sent, a.body.to_bytes(), URL_MS, URL_MOST, redirects: 0)
+    }
+    return get(to, sent, URL_MS, URL_MOST, redirects: 0)
+}
+
+// What the script is given of `r`, the answer to `a`: its JSON, its text or
+// its rows. Or why not.
+pub fn answer_of(a: Asked, r: Response) -> Json ! Error {
+    let host = host_of(a.url.copy())
+    if r.status >= 300 and r.status < 400 { fail "{host} sent it elsewhere ({r.status}), and only {host} was allowed" }
+    if r.status < 200 or r.status >= 300 { fail "{host} answered {r.status}" }
+    let body = decode_lossy(r.body.copy(), 0, r.body.len())
+    if a.kind == "text" { return Json.Str(body) }
+    if a.kind == "rows" { return Json.Array(try rows_of(body, (r.header(String("content-type")) ?? String()).to_lower_root().copy(), a.url.copy(), a.pick.copy())) }
+    return match parse(body) {
+        ok(j) => j,
+        err(_) => fail "{host}'s answer isn't JSON: ask for it as text",
+    }
+}
+
 @test
 fn a_binding_is_read_by_its_key() {
     let wx = source_of(Obj.new().s("source", String("weather")).s("place", String(" Voss ")).i("every", 3600).done()) ?? Source { weather: false, place: String(), lat: 0.0, lon: 0.0, url: String(), pick: String(), zone: String(), every_ms: 0 }
@@ -418,6 +529,32 @@ fn a_place_is_found_by_its_name() {
     let p = place_of(parse(String(#"{"results":[{"name":"Voss","latitude":60.62906,"longitude":6.41092,"timezone":"Europe/Oslo","country":"Norway"}]}"#))!) ?? Place { name: String(), lat: 0.0, lon: 0.0, zone: String() }
     assert(p.name == "Voss" and p.zone == "Europe/Oslo" and p.lat > 60.0)
     assert(place_of(parse(String(#"{"generationtime_ms":0.2}"#))!) == none)
+}
+
+@test
+fn a_scripts_fetch_is_asked_plainly() {
+    let plain = asked(Json.Str(String(" https://api.dictionaryapi.dev/api/v2/entries/en/loom ")))!
+    assert(plain.method == "GET" and plain.kind == "json" and plain.url == "https://api.dictionaryapi.dev/api/v2/entries/en/loom")
+    let posted = asked(parse(String(#"{"url":"https://api.example.com/q","method":"post","body":{"q":"loom"},"headers":{"Authorization":{"secret":"EX_TOKEN","prefix":"Bearer "},"X-Mode":"fast"},"as":"rows","pick":"items"}"#))!)!
+    assert(posted.method == "POST" and posted.body == #"{"q":"loom"}"# and posted.kind == "rows" and posted.pick == "items" and posted.headers.len() == 2)
+    assert(str_at(posted.headers[0].copy(), "secret") == some(String("EX_TOKEN")))
+    for (given, said) in [
+        (#""http://api.example.com/x""#, "https only"),
+        (#""https://127.0.0.1/x""#, "isn't fetched"),
+        (#"{"url":"https://api.example.com/x","method":"DELETE"}"#, "GET or POST"),
+        (#"{"url":"https://api.example.com/x","body":{"a":1}}"#, "a GET sends no body"),
+        (#"{"url":"https://api.example.com/x","as":"xml"}"#, "json, text or rows"),
+        (#"{"url":"https://api.example.com/x","headers":{"Cookie":"a=1"}}"#, "no cookies"),
+        (#"{"url":"https://api.example.com/x","headers":{"X-A":"a\r\nHost: b"}}"#, "line break"),
+        (#"{"url":"https://api.example.com/x","headers":{"Host":"b"}}"#, "can't be a header's name"),
+        (#"7"#, "takes an address"),
+    ] {
+        let why = match asked(parse(String(given))!) {
+            ok(_) => String(),
+            err(e) => "{e}",
+        }
+        assert(why.contains(said), "{given}: {why}")
+    }
 }
 
 @test
