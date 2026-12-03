@@ -40,4 +40,4 @@ A fork that other people will use needs its own name and its own logo. Replace t
 
 ## Asking
 
-For anything this page doesn't cover, or if you're not sure, email [elliot@aaenz.no](mailto:elliot@aaenz.no).
+For anything this page doesn't cover, or if you're not sure, email [hi@aaen.studio](mailto:hi@aaen.studio).
