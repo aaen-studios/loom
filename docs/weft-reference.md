@@ -6,7 +6,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 - A view is one `<view>` element with Weft in it: markup like HTML or JSX, with Tailwind's classes and loom's tokens. Lowercase names are elements; a name starting with a capital is a component.
 - `<view>` takes `title` (its name in the steps, exports and to a screen reader; its first heading otherwise), `id` (your name for it, which update_view changes it by), `width` (`fill`, the default; `fit`, as wide as what's in it; or pixels), `actions` (what it may call; worked out from its `action` attributes when left out), `keyframes`, `theme` (`light` or `dark` draws it in that theme whatever the app's; `auto`, the default, follows the app; update_view's `theme` changes it), `keep` (it keeps its fields, below: [Data](#data)) and `agents` (other agents that may play in it: [Agents that play](#agents-that-play)).
-- Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS. `id="art"` on an element names it for an export.
+- Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`, or written as JavaScript, `items={[{title: 'Lint', state: 'done'}]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS. `id="art"` on an element names it for an export.
 - export_view keeps a view you showed as your person's file, in your reply: a png, a pdf, or an html page that opens anywhere, in the light or the dark, or one element of it by its `id`.
 - Text collapses its spaces as HTML does, except in `pre` and `code`. Entities (`&amp;`, `&#…;`) and `<!-- comments -->` work.
 - Every mistake comes back with its line and what to write instead. Unknown elements, attributes and classes are mistakes, never dropped.
@@ -297,15 +297,15 @@ A title, a summary, sections with headings, and sources. `title`, `date`, `summa
 
 ### Compare
 
-Options side by side by the same rows, each row's best in green. `options` (the names), `rows` (each `{label, values, best}`: a value per option, and the name of the row's best option), `best` (each row's best option by name, in the rows' order, `""` for none, for rows that don't say their own).
+Options side by side by the same rows, each row's best in green. `options` (the names, or objects with a `name`, `label` or `title`), `rows` (each `{label, values, best}`: a value per option, and the row's best option, by name or by its place from 0), `best` (each row's best option by name, in the rows' order, `""` for none, for rows that don't say their own).
 
 ### Timeline
 
-Events down a line. `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting`.
+Events down a line. `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting` (or the usual words for them: `active`, `running`, `pending`, `todo`, `completed`, `error`…).
 
 ### Steps
 
-A process's steps. `items`: each `{title, state, meta}`, the state `done`, `going`, `failed` or `waiting`; or `data`, a `<data>`'s name, whose rows are those.
+A process's steps. `items`: each `{title, state, meta}`, the state `done`, `going`, `failed` or `waiting` (or the usual words for them, as Timeline's); or `data`, a `<data>`'s name, whose rows are those.
 
 ### Kanban
 
