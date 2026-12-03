@@ -231,6 +231,8 @@ pub fn picture(
     }
     let mut hash = DefaultHasher::new();
     (Arc::as_ptr(ops) as usize, w, h, t.p.dark).hash(&mut hash);
+    // Zoomed, the part of it on show.
+    vb.map(f32::to_bits).hash(&mut hash);
     // A picture that has come since, drawn again with it.
     let mut here: Vec<&String> = paths.keys().collect();
     here.sort();
@@ -1174,6 +1176,73 @@ pub fn tip_at(ch: &Chart, fx: f32, fy: f32) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// The tip a bar is at: the one nearest its middle along the chart's x (for bars
+/// across, up its rows).
+pub fn tip_of_bar(ch: &Chart, q: &[f32; 4]) -> Option<usize> {
+    let mid = if ch.kind == "hbar" {
+        (q[2] + q[3]) / 2.0
+    } else {
+        (q[0] + q[1]) / 2.0
+    };
+    ch.tips
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| t.at.map(|a| (i, (a - mid).abs())))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// What a press at `(fx, fy)` picks, as fractions of the plot (for a pie, from its
+/// middle, as `tip_at` takes them): the tip, and the series of the bar under it or the
+/// point nearest it, where there's more than one.
+pub fn pick_at(ch: &Chart, fx: f32, fy: f32) -> Option<(usize, Option<usize>)> {
+    if ch.kind == "pie" || ch.kind == "donut" {
+        return tip_at(ch, fx, fy).map(|k| (k, None));
+    }
+    let across = ch.kind == "hbar";
+    for (si, s) in ch.series.iter().enumerate() {
+        for q in &s.bars {
+            let (along, up) = if across { (fy, fx) } else { (fx, fy) };
+            let (a0, a1, v0, v1) = if across {
+                (q[2], q[3], q[0], q[1])
+            } else {
+                (q[0], q[1], q[2], q[3])
+            };
+            if along >= a0 && along <= a1 && up >= v0.min(v1) - 0.02 && up <= v0.max(v1) + 0.02 {
+                return tip_of_bar(ch, q).map(|k| (k, Some(si)));
+            }
+        }
+    }
+    let k = tip_at(ch, fx, fy)?;
+    let at = ch.tips.get(k)?.at?;
+    // The series whose point at that x is nearest the pointer.
+    let series = ch
+        .series
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            let q = s.points.iter().find(|q| (q[0] - at).abs() < 0.0001)?;
+            Some((i, (q[1] - fy).abs()))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i);
+    Some((k, series))
+}
+
+/// The first and last tips inside a brush from `a` to `b`, fractions across the plot,
+/// or none when it holds none.
+pub fn band_tips(ch: &Chart, a: f32, b: f32) -> Option<(usize, usize)> {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let inside: Vec<usize> = ch
+        .tips
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.at.is_some_and(|x| x >= lo - 0.0001 && x <= hi + 0.0001))
+        .map(|(i, _)| i)
+        .collect();
+    Some((*inside.first()?, *inside.last()?))
+}
+
 /// A line through `pts`, curved through them when `smooth` (Catmull-Rom).
 fn line_through(pts: &[Point<Pixels>], smooth: bool, b: &mut PathBuilder) {
     let Some(first) = pts.first() else {
@@ -1207,17 +1276,25 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     .into()
 }
 
-/// A chart, in `b`, with the tip `hover` shown.
+/// How see-through a chart's bars, slices and dots are beside the one picked.
+const UNPICKED: f32 = 0.28;
+
+/// A chart, in `b`, with the tip `hover` shown, the tip picked marked and the others
+/// faded, and a brush's band from one fraction across the plot to another.
+#[allow(clippy::too_many_arguments)]
 pub fn chart(
     ch: &Chart,
     b: Bounds<Pixels>,
     t: Theme,
     hover: Option<usize>,
+    band: Option<(f32, f32)>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let p = t.p;
     let ink3 = p.ink_3;
+    let picked = ch.picked.filter(|k| *k < ch.tips.len());
+    let picked_at = picked.and_then(|k| ch.tips[k].at);
     let plot = plot_of(ch, b, window);
     let (x0, y0) = (plot.origin.x.f(), plot.origin.y.f());
     let (w, h) = (plot.size.width.f(), plot.size.height.f());
@@ -1255,14 +1332,15 @@ pub fn chart(
         }
         if ch.y_labels {
             for (at, label) in &ch.y {
+                let lit = across && picked_at.is_some_and(|a| (a - at).abs() < 0.0001);
                 words(
                     label,
                     x0 - 8.0,
                     fy(*at),
                     11.0,
-                    400.0,
+                    if lit { 600.0 } else { 400.0 },
                     false,
-                    ink3,
+                    if lit { p.ink } else { ink3 },
                     1.0,
                     false,
                     window,
@@ -1281,14 +1359,16 @@ pub fn chart(
                 } else {
                     0.5
                 };
+                // The picked one's words in ink, bolder.
+                let lit = !across && picked_at.is_some_and(|a| (a - at).abs() < 0.0001);
                 words(
                     label,
                     fx(*at),
                     y0 + h + 12.0,
                     11.0,
-                    400.0,
+                    if lit { 600.0 } else { 400.0 },
                     false,
-                    ink3,
+                    if lit { p.ink } else { ink3 },
                     anchor,
                     false,
                     window,
@@ -1297,6 +1377,14 @@ pub fn chart(
             }
         }
     }
+    // Faded beside the one picked.
+    let fade = |c: Hsla, lit: bool| {
+        if picked.is_some() && !lit {
+            with_alpha(c, c.a * UNPICKED)
+        } else {
+            c
+        }
+    };
     for (i, s) in ch.series.iter().enumerate() {
         let color = series_color(i);
         match s.mark.as_str() {
@@ -1360,7 +1448,8 @@ pub fn chart(
                             bottom_left: px(0.0),
                         }
                     };
-                    window.paint_quad(fill(bounds, color).corner_radii(corners));
+                    let lit = picked.is_some() && tip_of_bar(ch, q) == picked;
+                    window.paint_quad(fill(bounds, fade(color, lit)).corner_radii(corners));
                 }
             }
             "dot" => {
@@ -1373,7 +1462,10 @@ pub fn chart(
                                 point(c.x - px(r), c.y - px(r)),
                                 size(px(2.0 * r), px(2.0 * r)),
                             ),
-                            with_alpha(color, 0.85),
+                            fade(
+                                with_alpha(color, 0.85),
+                                picked_at.is_some_and(|a| (a - q[0]).abs() < 0.0001),
+                            ),
                         )
                         .corner_radii(px(r)),
                     );
@@ -1388,7 +1480,12 @@ pub fn chart(
                         .get(k)
                         .map(|c| t.color(c, p.ink))
                         .unwrap_or_else(|| series_color(k));
-                    let lift = if hover == Some(k) { 3.0 } else { 0.0 };
+                    let c = fade(c, picked == Some(k));
+                    let lift = if hover == Some(k) || picked == Some(k) {
+                        3.0
+                    } else {
+                        0.0
+                    };
                     let outer = arc(cx_, cy, r + lift, sl[0], sl[1]);
                     let mut path = PathBuilder::fill();
                     path.move_to(outer[0]);
@@ -1453,6 +1550,66 @@ pub fn chart(
             _ => {}
         }
     }
+    // The point picked on a line: a line down at its x, and each series' point there.
+    if let (Some(at), false, false) = (picked_at, round, across) {
+        if ch
+            .series
+            .iter()
+            .any(|s| s.mark == "line" || s.mark == "area")
+        {
+            point_marks(ch, at, fx, fy, y0, h, &series_color, p, window);
+        }
+    }
+    // A brush being dragged: a band across the plot from where it started, and the
+    // tips it holds, first and last, in a box at its top.
+    if let (Some((a, z)), false) = (band, round) {
+        let (l, r) = (fx(a.min(z).clamp(0.0, 1.0)), fx(a.max(z).clamp(0.0, 1.0)));
+        window.paint_quad(fill(
+            Bounds::new(point(px(l), px(y0)), size(px((r - l).max(1.0)), px(h))),
+            with_alpha(p.ink, 0.07),
+        ));
+        for x in [l, r] {
+            window.paint_quad(fill(
+                Bounds::new(point(px(x), px(y0)), size(px(1.0), px(h))),
+                p.ink_3,
+            ));
+        }
+        if let Some((k0, k1)) = band_tips(ch, a, z) {
+            let label = if k0 == k1 {
+                ch.tips[k0].title.clone()
+            } else {
+                format!("{} – {}", ch.tips[k0].title, ch.tips[k1].title)
+            };
+            let bw = width_of(&label, 12.0, window) + 20.0;
+            let mid = ((l + r) / 2.0).clamp(
+                b.origin.x.f() + bw / 2.0,
+                b.origin.x.f() + b.size.width.f() - bw / 2.0,
+            );
+            let top = y0 + 4.0;
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(px(mid - bw / 2.0), px(top)), size(px(bw), px(26.0))),
+                    p.raised,
+                )
+                .corner_radii(px(8.0))
+                .border_widths(px(1.0))
+                .border_color(p.line),
+            );
+            words(
+                &label,
+                mid,
+                top + 13.0,
+                12.0,
+                600.0,
+                false,
+                p.ink,
+                0.5,
+                false,
+                window,
+                cx,
+            );
+        }
+    }
     if let Some((at, label)) = &ch.goal {
         // A line at its value: across a chart of columns, down one of bars across, its
         // words at the top, on the side with room.
@@ -1502,29 +1659,7 @@ pub fn chart(
     } else if !round {
         if let Some(at) = tip.at {
             anchor_x = fx(at);
-            window.paint_quad(fill(
-                Bounds::new(point(px(anchor_x), px(y0)), size(px(1.0), px(h))),
-                with_alpha(p.ink_3, 0.6),
-            ));
-            for (i, s) in ch.series.iter().enumerate() {
-                if s.mark == "line" || s.mark == "area" {
-                    if let Some(q) = s.points.iter().find(|q| (q[0] - at).abs() < 0.0001) {
-                        let c = point(px(fx(q[0])), px(fy(q[1])));
-                        window.paint_quad(
-                            fill(
-                                Bounds::new(
-                                    point(c.x - px(4.0), c.y - px(4.0)),
-                                    size(px(8.0), px(8.0)),
-                                ),
-                                series_color(i),
-                            )
-                            .corner_radii(px(4.0))
-                            .border_widths(px(2.0))
-                            .border_color(p.bg),
-                        );
-                    }
-                }
-            }
+            point_marks(ch, at, fx, fy, y0, h, &series_color, p, window);
         }
     }
     // Its box: the title, then each value with its series' colour.
@@ -1603,6 +1738,42 @@ pub fn chart(
         words(
             line, x, y, 12.0, weight, false, color, 0.0, false, window, cx,
         );
+    }
+}
+
+/// A line down a chart's plot at `at`, a fraction across, and each line's point there:
+/// what's hovered, or picked.
+#[allow(clippy::too_many_arguments)]
+fn point_marks(
+    ch: &Chart,
+    at: f32,
+    fx: impl Fn(f32) -> f32,
+    fy: impl Fn(f32) -> f32,
+    y0: f32,
+    h: f32,
+    series_color: &dyn Fn(usize) -> Hsla,
+    p: crate::app::Palette,
+    window: &mut Window,
+) {
+    window.paint_quad(fill(
+        Bounds::new(point(px(fx(at)), px(y0)), size(px(1.0), px(h))),
+        with_alpha(p.ink_3, 0.6),
+    ));
+    for (i, s) in ch.series.iter().enumerate() {
+        if s.mark == "line" || s.mark == "area" {
+            if let Some(q) = s.points.iter().find(|q| (q[0] - at).abs() < 0.0001) {
+                let c = point(px(fx(q[0])), px(fy(q[1])));
+                window.paint_quad(
+                    fill(
+                        Bounds::new(point(c.x - px(4.0), c.y - px(4.0)), size(px(8.0), px(8.0))),
+                        series_color(i),
+                    )
+                    .corner_radii(px(4.0))
+                    .border_widths(px(2.0))
+                    .border_color(p.bg),
+                );
+            }
+        }
     }
 }
 

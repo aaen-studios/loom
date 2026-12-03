@@ -109,10 +109,15 @@ struct B {
     media: i64
     // The view's keyframes as the tree has them, for the drawings they morph.
     keyframes: Json
+    // The data as it came, before any filter: what a chart that picks shows, with
+    // every filter but its own.
+    raw: LinkedMap<String, Json>
+    // How many charts are built so far, which names each: c0, c1, …
+    charts: i64
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, keyframes: Json.Null }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, keyframes: Json.Null, raw: LinkedMap<String, Json>(), charts: 0 }
 }
 
 impl B {
@@ -921,22 +926,80 @@ fn shows_all(v: Json) -> bool {
 }
 
 // The data with each filter on it: a row stays when its field is the
-// filter's value, as words, or for a search has its words in it.
+// filter's value, as words, or for a search has its words in it, or for a
+// range ({from, to}, a brush's) is in it. What the data was is kept, for a
+// chart that picks.
 fn filter_data(b: mut B) {
+    b.raw = b.data.copy()
     for (key, want) in b.filters.copy() {
         if shows_all(want.copy()) { continue }
         let (name, field) = key.split_once(".") else continue
         let rows = found(b.data.copy(), name.copy()) else continue
         let Json.Array(list) = rows else continue
-        let search = b.searches.contains(key.copy())
-        let w = words_of(want.copy()).to_lower_root().copy()
-        var kept = List<Json>()
-        for r in list {
-            let have = words_of(r.get(field.copy()) ?? Json.Null).to_lower_root().copy()
-            if (search and have.contains(w.copy())) or (not search and have == w) { kept.push(r.copy()) }
-        }
-        b.data.insert(name, Json.Array(kept))
+        b.data.insert(name, Json.Array(kept_rows(list, field, want, b.searches.contains(key.copy()))))
     }
+}
+
+// The rows of `list` that the filter on `field` keeps when it's `want`.
+fn kept_rows(list: List<Json>, field: String, want: Json, search: bool) -> List<Json> {
+    var kept = List<Json>()
+    if is_range(want.copy()) {
+        for r in list {
+            if in_range(r.get(field.copy()) ?? Json.Null, want.copy()) { kept.push(r.copy()) }
+        }
+        return kept
+    }
+    let w = words_of(want).to_lower_root().copy()
+    for r in list {
+        let have = words_of(r.get(field.copy()) ?? Json.Null).to_lower_root().copy()
+        if (search and have.contains(w.copy())) or (not search and have == w) { kept.push(r.copy()) }
+    }
+    return kept
+}
+
+// The rows of the data `name` with every filter on them but `skip`: what a chart
+// that picks by `skip` shows, so its other bars stay to be picked.
+fn rows_but(raw: LinkedMap<String, Json>, filters: LinkedMap<String, Json>, searches: List<String>, name: String, skip: String) -> Json {
+    let rows = found(raw, name.copy()) ?? Json.Null
+    let Json.Array(all) = rows.copy() else return rows
+    var list = all
+    for (key, want) in filters {
+        if key == skip or shows_all(want.copy()) { continue }
+        let (n, field) = key.split_once(".") else continue
+        if n != name { continue }
+        list = kept_rows(list, field, want, searches.contains(key.copy()))
+    }
+    return Json.Array(list)
+}
+
+// Whether a filter's value is a range: {from, to}, either left out for no end.
+fn is_range(v: Json) -> bool {
+    let Json.Object(m) = v else return false
+    return m.contains(String("from")) or m.contains(String("to"))
+}
+
+// A value as a place along a range: a number as it is, a date as its day.
+fn range_point(v: Json) -> f64? {
+    if let n = v.as_f64() { return some(n) }
+    let w = words_of(v).trim().copy()
+    if let d = chart.day_number(w.copy()) { return some(d) }
+    return f64.parse(w.replace(",", ""))
+}
+
+// Whether `v` is in the range `want`, its ends in it.
+fn in_range(v: Json, want: Json) -> bool {
+    let x = range_point(v) else return false
+    let from = want.get(String("from")) ?? Json.Null
+    let to = want.get(String("to")) ?? Json.Null
+    if from != Json.Null {
+        let lo = range_point(from) else return false
+        if x < lo { return false }
+    }
+    if to != Json.Null {
+        let hi = range_point(to) else return false
+        if x > hi { return false }
+    }
+    return true
 }
 
 // How a value sorts: numbers by their value, then words, then nothing.
@@ -1814,6 +1877,17 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     let (ptr, keys) = input_of(mut b, el.copy())
     if ptr != Json.Null { built = set_field(built, "ptr", ptr) }
     if keys != Json.Null { built = set_field(built, "keys", keys) }
+    // Zoomed and panned by the person, in the app alone (docs/weft-spec.md, "Zoom").
+    if has(el.copy(), "zoom") or has(el.copy(), "onZoom") {
+        if name == "svg" or name == "canvas" or name == "img" {
+            if let z = zoom_of(mut b, el.copy()) {
+                built = set_field(built, "zoom", z)
+                if let h = handler_of(el.copy(), ["onZoom"]) { built = set_field(built, "on_zoom", Json.Str(h)) }
+            }
+        } else {
+            b.problem(el.copy(), String("zoom goes on a canvas, an svg or an img"))
+        }
+    }
     // A press that bursts <particles> at once, in the app: the particles' id is
     // put in once every node has one (with_fx).
     if name != "particles" {
@@ -2125,10 +2199,16 @@ fn image(b: mut B, el: Json, sty: Sty) -> Json {
 }
 
 fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
+    // A chart's id is its place among the view's charts, so a brush's range
+    // (view.filter) names it whatever its rows are.
+    let cid = "c{b.charts}"
+    b.charts += 1
     var rows = Json.Null
+    var bound = String()
     if let d = a_json(el.copy(), "data") {
         if let name = d.as_str() {
             rows = found(b.data.copy(), name.copy()) ?? Json.Null
+            bound = name.copy()
             if rows == Json.Null {
                 b.problem(el.copy(), "data=\"{name}\" names no <data name=\"{name}\"> in this view")
                 return Json.Null
@@ -2139,6 +2219,62 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
     }
     let kind = a_str(el.copy(), "type") ?? String("line")
     var a = attrs(el.copy())
+    let x_field = a_str(el.copy(), "x") ?? String()
+    // Pressing a bar, a slice or a point (docs/weft-spec.md, "Charts"): without
+    // logic it filters the data by that x, as a segmented filter does, and the
+    // chart shows every bar still, the picked one marked; with logic onPick hears it.
+    var pick = Json.Null
+    var picked = a_json(el.copy(), "picked") ?? Json.Null
+    if has(el.copy(), "pick") {
+        let key = (a_str(el.copy(), "pick") ?? String()).trim().copy()
+        let (name, _) = key.split_once(".") ?? (String(), String())
+        if b.logic {
+            b.problem(el.copy(), String("pick=\"…\" filters a view without logic; with logic, onPick=\{(p) => …\} hears the press"))
+        } else if name.len() == 0 or not b.data.contains(name.copy()) {
+            b.problem(el.copy(), "pick=\"{key}\" is a <data>'s name and a field, as pick=\"sales.region\"")
+        } else {
+            pick = Obj.new().s("filter", key.copy()).done()
+            if name == bound { rows = rows_but(b.raw.copy(), b.filters.copy(), b.searches.copy(), name, key.copy()) }
+            if let v = found(b.filters.copy(), key.copy()) {
+                if not shows_all(v.copy()) { picked = v }
+            }
+        }
+    }
+    if let h = handler_of(el.copy(), ["onPick"]) { pick = Obj.new().s("on", h).done() }
+    // Brushing across picks a range: its own (`brush`, by the chart's id) or the
+    // data's (`brush="visits.day"`, which filters the rest of the view too), its
+    // rows narrowed to it so the chart zooms, its ticks worked out again. With
+    // logic, onBrush hears it.
+    var brush = Json.Null
+    var range = a_json(el.copy(), "range") ?? Json.Null
+    if has(el.copy(), "brush") and a_json(el.copy(), "brush") != some(Json.Bool(false)) {
+        let given = a_json(el.copy(), "brush") ?? Json.Null
+        let key = if given == Json.Bool(true) { String() } else { (given.as_str() ?? String()).trim().copy() }
+        if b.logic {
+            if handler_of(el.copy(), ["onBrush"]) == none { b.problem(el.copy(), String("brush in a view with logic needs onBrush=\{(r) => …\}, which hears the range, \{from, to\}, or null")) }
+        } else if key.len() == 0 {
+            brush = Obj.new().done()
+            if let v = found(b.filters.copy(), cid.copy()) {
+                if is_range(v.copy()) {
+                    range = v.copy()
+                    if let Json.Array(list) = rows.copy() { rows = Json.Array(kept_rows(list, x_field.copy(), v, false)) }
+                }
+            }
+        } else {
+            let (name, _) = key.split_once(".") ?? (String(), String())
+            if name.len() == 0 or not b.data.contains(name.copy()) {
+                b.problem(el.copy(), "brush=\"{key}\" is a <data>'s name and a field, as brush=\"visits.day\", or brush alone for this chart")
+            } else {
+                brush = Obj.new().s("filter", key.copy()).done()
+                if let v = found(b.filters.copy(), key.copy()) {
+                    if is_range(v.copy()) { range = v }
+                }
+            }
+        }
+    }
+    if let h = handler_of(el.copy(), ["onBrush"]) { brush = Obj.new().s("on", h).done() }
+    if pick != Json.Null or brush != Json.Null { a = set_field(a, "_keys", Json.Bool(true)) }
+    if brush != Json.Null { a = set_field(a, "_brush", Json.Bool(true)) }
     // A list of numbers is a series along x.
     if let Json.Array(xs) = rows.copy() {
         if xs.len() > 0 and (xs[0].as_f64() != none) {
@@ -2163,12 +2299,58 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
         }
         n = c.node
     }
+    if pick != Json.Null {
+        n = set_field(n, "pick", pick)
+        // The tip picked: the one whose x is the pick, as words.
+        if picked != Json.Null {
+            if let Json.Array(keys) = n.get(String("keys")) ?? Json.Null {
+                let w = words_of(picked.copy())
+                if let k = keys.position(|x| x != Json.Null and words_of(x.copy()) == w) { n = set_field(n, "picked", Json.Int(i64.saturate(f64.nearest(k)))) }
+            }
+        }
+    }
+    if brush != Json.Null {
+        n = set_field(n, "brush", brush)
+        n = set_field(n, "_id", Json.Str(cid))
+        // Zoomed to a range, it shows a Reset.
+        if is_range(range.copy()) { n = set_field(n, "range", range) }
+    }
     var s = sty.s.copy()
     if s.get(String("h")) == none { s = set_field(s, "h", Json.Int(if kind == "sparkline" { 32 } else if kind == "pie" or kind == "donut" { 180 } else { 200 })) }
     if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
     n = set_field(n, "s", s)
     if sty.v != Json.Null { n = set_field(n, "v", sty.v.copy()) }
     return n
+}
+
+// The least and most scale a drawing or a picture zooms to, `[min, max]`:
+// `zoom` alone is 1 to 4, `zoom="1 8"` says both, and `zoom={8}` the most. Or
+// none, with a problem, when it's off.
+fn zoom_of(b: mut B, el: Json) -> Json? {
+    let given = a_json(el.copy(), "zoom") ?? Json.Bool(true)
+    if given == Json.Bool(false) or given == Json.Null { return none }
+    var lo = 1.0
+    var hi = 4.0
+    if let n = given.as_f64() {
+        hi = n
+    } else if let s = given.as_str() {
+        let parts = s.replace(",", " ").split_whitespace()
+        if parts.len() == 1 {
+            hi = f64.parse(parts[0].copy()) ?? -1.0
+        } else if parts.len() == 2 {
+            lo = f64.parse(parts[0].copy()) ?? -1.0
+            hi = f64.parse(parts[1].copy()) ?? -1.0
+        } else if parts.len() > 2 {
+            hi = -1.0
+        }
+    } else if given != Json.Bool(true) {
+        hi = -1.0
+    }
+    if lo < 0.1 or lo > 1.0 or hi < 1.0 or hi > 20.0 or lo > hi {
+        b.problem(el, String("zoom is the least and most scale, as zoom=\"1 8\": the least from 0.1 to 1, the most from 1 to 20"))
+        return none
+    }
+    return some(Json.Array([num(lo), num(hi)]))
 }
 
 // --- Input (docs/weft-spec.md, "Input") ---
@@ -4861,6 +5043,89 @@ fn at_path(tree: Json, p: str) -> Json {
 
 fn handler(id: str) -> Json {
     return Obj.new().s("$h", String(id)).done()
+}
+
+// The first node in `tree` whose `t` is `t`, depth first, or null.
+fn first_of(tree: Json, t: str) -> Json {
+    if (tree.get(String("t")) ?? Json.Null).as_str() == some(String(t)) { return tree.copy() }
+    if let Json.Array(kids) = tree.get(String("c")) ?? Json.Null {
+        for k in kids {
+            let f = first_of(k, t)
+            if f != Json.Null { return f }
+        }
+    }
+    return Json.Null
+}
+
+@test
+fn a_chart_picks_and_filters_the_rest() {
+    let src = String(#"<view><data name="s" rows={[{"r": "EU", "n": 3}, {"r": "US", "n": 10}, {"r": "EU", "n": 7}]} /><chart type="bar" data="s" x="r" y="n" pick="s.r" /><table data="s" columns="r n" /></view>"#)
+    let all = build(src.copy(), Json.Null, Json.Null)
+    assert(all.problems.len() == 0, "{all.problems}")
+    let c = first_of(all.view.get(String("tree")) ?? Json.Null, "chart")
+    assert(c.get(String("pick")) == some(Obj.new().s("filter", String("s.r")).done()) and c.get(String("picked")) == none, "{c}")
+    assert(c.get(String("keys")) == some(Json.Array([Json.Str(String("EU")), Json.Str(String("US"))])), "{c}")
+    // Picked: the table shows EU's rows, and the chart every bar still, US's marked.
+    let us = build_seen(src.copy(), Json.Null, Json.Null, Obj.new().s("s.r", String("US")).done(), Json.Null)
+    let tree = us.view.get(String("tree")) ?? Json.Null
+    let picked = first_of(tree.copy(), "chart")
+    assert(picked.get(String("picked")) == some(Json.Int(1)) and (picked.pointer(String("/series/0/bars")) ?? Json.Null).len() == 2, "{picked}")
+    let t = "{first_of(tree, "table")}"
+    assert(t.contains("\"10\"") and not t.contains("\"7\""), t)
+    // With logic it's onPick's, and `picked` marks one.
+    let source = String("<view><script>export default function View() \{\}</script></view>")
+    let a = Obj.new().s("type", String("bar")).j("data", Json.Array([Obj.new().s("r", String("EU")).i("n", 1).done()])).s("x", String("r")).s("y", String("n")).j("onPick", handler("h0")).s("picked", String("EU")).done()
+    let drawn = build_drawn(source.copy(), Obj.new().s("el", String("chart")).j("a", a).j("k", Json.Array(List<Json>())).done(), Json.Null, Json.Null)
+    let lc = first_of(drawn.view.get(String("tree")) ?? Json.Null, "chart")
+    assert(lc.get(String("pick")) == some(Obj.new().s("on", String("h0")).done()) and lc.get(String("picked")) == some(Json.Int(0)), "{lc}")
+    // pick="…" is a view without logic's, and names its data.
+    let bad = build(String(#"<view><chart type="bar" data={[{"r": "EU", "n": 1}]} x="r" y="n" pick="nope.r" /></view>"#), Json.Null, Json.Null)
+    assert(bad.problems.any(|p| p.contains("pick=\"nope.r\"")), "{bad.problems}")
+}
+
+@test
+fn a_brush_narrows_a_chart_to_its_range() {
+    let rows = #"[{"day": "2026-11-01", "v": 1}, {"day": "2026-11-05", "v": 4}, {"day": "2026-11-09", "v": 2}, {"day": "2026-11-13", "v": 8}]"#
+    let src = "<view><data name=\"visits\" rows=\{{rows}\} /><chart type=\"line\" data=\"visits\" x=\"day\" y=\"v\" brush /><chart type=\"line\" data=\"visits\" x=\"day\" y=\"v\" brush=\"visits.day\" /><table data=\"visits\" /></view>"
+    let all = build(src.copy(), Json.Null, Json.Null)
+    assert(all.problems.len() == 0, "{all.problems}")
+    let tree = all.view.get(String("tree")) ?? Json.Null
+    let mine = first_of(tree.copy(), "chart")
+    assert(mine.get(String("id")) == some(Json.Str(String("c0"))) and mine.get(String("brush")) == some(Obj.new().done()) and mine.get(String("range")) == none, "{mine}")
+    // Its own range (by its id) zooms it alone: two days, ticks worked out again.
+    let range = Obj.new().s("from", String("2026-11-05")).s("to", String("2026-11-09")).done()
+    let one = build_seen(src.copy(), Json.Null, Json.Null, Obj.new().j("c0", range.copy()).done(), Json.Null)
+    let t1 = one.view.get(String("tree")) ?? Json.Null
+    let zoomed = first_of(t1.copy(), "chart")
+    assert(zoomed.get(String("range")) == some(range.copy()) and (zoomed.get(String("keys")) ?? Json.Null).len() == 2, "{zoomed}")
+    assert(zoomed.pointer(String("/x/ticks/0/label")) == some(Json.Str(String("5 Nov"))), "{zoomed}")
+    assert("{first_of(t1, "table")}".contains("13 Nov") or "{one.view}".contains("2026-11-13"), "{one.view}")
+    // The data's range filters everything that shows it.
+    let both = build_seen(src, Json.Null, Json.Null, Obj.new().j("visits.day", Obj.new().s("from", String("2026-11-09")).done()).done(), Json.Null)
+    let t2 = "{both.view}"
+    assert(not t2.contains("2026-11-05") and t2.contains("2026-11-13") and t2.contains("\"range\":\{\"from\":\"2026-11-09\"\}"), t2)
+    // Words along x can't be brushed.
+    let words = build(String(#"<view><chart type="bar" data={[{"r": "EU", "n": 1}]} x="r" y="n" brush /></view>"#), Json.Null, Json.Null)
+    assert(words.problems.any(|p| p.contains("brush takes numbers or dates")), "{words.problems}")
+    // Numbers in a range, its ends in it.
+    assert(in_range(Json.Int(5), Obj.new().i("from", 5).i("to", 9).done()) and not in_range(Json.Int(10), Obj.new().i("to", 9).done()))
+}
+
+@test
+fn zoom_says_its_least_and_most_scale() {
+    let src = String(#"<view><canvas viewBox="0 0 20 10" zoom="1 8" draw={[]} /><svg viewBox="0 0 10 10" zoom><rect width="5" height="5" /></svg><canvas viewBox="0 0 2 2" zoom={2} draw={[]} /></view>"#)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"zoom\":[1,8]") and t.contains("\"zoom\":[1,4]") and t.contains("\"zoom\":[1,2]"), t)
+    let bad = build(String(#"<view><canvas zoom="2 40" draw={[]} /><box zoom>x</box></view>"#), Json.Null, Json.Null)
+    assert(bad.problems.any(|p| p.contains("zoom is the least and most scale")) and bad.problems.any(|p| p.contains("zoom goes on a canvas")), "{bad.problems}")
+    // With logic, onZoom hears what's on show.
+    let source = String("<view><script>export default function View() \{\}</script></view>")
+    let a = Obj.new().s("viewBox", String("0 0 16 16")).j("draw", Json.Array(List<Json>())).s("zoom", String("1 6")).j("onZoom", handler("h0")).done()
+    let drawn = build_drawn(source, Obj.new().s("el", String("canvas")).j("a", a).j("k", Json.Array(List<Json>())).done(), Json.Null, Json.Null)
+    let d = first_of(drawn.view.get(String("tree")) ?? Json.Null, "draw")
+    assert(d.get(String("zoom")) == some(Json.Array([Json.Int(1), Json.Int(6)])) and d.get(String("on_zoom")) == some(Json.Str(String("h0"))), "{d}")
 }
 
 @test
