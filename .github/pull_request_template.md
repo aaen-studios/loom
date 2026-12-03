@@ -1,4 +1,4 @@
-<!-- What this changes and why. Name its task or issue if it has one: LOO-123, Fixes #12. -->
+<!-- What this changes and why. Link its issue if it has one: Fixes #12. -->
 
 ## Tested
 
