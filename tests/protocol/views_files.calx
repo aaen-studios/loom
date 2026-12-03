@@ -1,0 +1,372 @@
+module tests.protocol.views_files
+
+// Files in views (docs/weft-spec.md, "Files"), with Weft on. Each file is
+// uploaded first with POST /files, as the composer uploads one:
+//
+// - A form that replies, with a file field: `send` with the answer's values
+//   gives the person's message the photo, without the GPS its upload had (a
+//   copy, its own SHA-256), and the view keeps the answer with it; a file that
+//   isn't the person's is refused.
+// - A view that keeps its fields keeps a file field's files, with a picture's
+//   size, and refuses one that isn't the person's, or of a kind it doesn't take.
+// - A drop box that sends to the agent wakes it with the CSV dropped, which it
+//   has as a file; one of a kind it doesn't take is refused.
+// - A view with logic: a pick goes to onPick, checked, and act("file") reads
+//   each file as rows, JSON, text and a picture's pixels; a drop goes to onDrop
+//   as its accept allows; a file that isn't the person's is refused, and the
+//   script can't read one the person didn't give it.
+//
+// The part with logic needs Deno for this computer: without it, or a network
+// to fetch it, it's skipped, and it says so.
+//
+//     calx tests/protocol/views_files.calx
+import std.fs
+import std.image.{Color, Image, Kind}
+import std.json.{Json}
+import std.process.{exit}
+import std.time.{Instant}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, fetch, loom, upload}
+
+// The first view with logic waits while the instance fetches Deno.
+const LONG: u32 = 600000
+
+const RECEIPT: str = #"
+<view id="receipt" title="Expenses" actions="reply">
+  <form action="reply" class="gap-2">
+    <input type="file" name="receipt" accept="image/*" placeholder="Choose a photo" />
+    <input name="note" placeholder="What for" />
+    <button type="submit">Send</button>
+  </form>
+</view>
+"#
+
+const BOARD: str = #"
+<view id="board" title="Mood board" keep>
+  <input type="file" name="photos" accept="image/*" multiple />
+</view>
+"#
+
+const DROP: str = #"
+<view id="bank" title="Bank export" actions="agent">
+  <box drop accept=".csv" action="agent" value="
+/files" class="p-6 border border-dashed rounded-card">Drop the bank's CSV</box>
+</view>
+"#
+
+const READER: str = #"
+<view id="reader" title="Reader"><script>
+export const state = { names: [], sizes: [], rows: [], json: null, text: "", px: "" }
+async function readAll(files: any[]) {
+  state.names = files.map((f) => f.name)
+  state.sizes = files.map((f) => (f.w ? f.w + "x" + f.h : "-"))
+  for (const f of files) {
+    if (f.name.endsWith(".csv")) state.rows = await act("file", { file: f.file })
+    else if (f.name.endsWith(".json")) state.json = await act("file", { file: f.file, as: "json" })
+    else if (f.name.endsWith(".txt")) state.text = await act("file", { file: f.file, as: "text" })
+    else {
+      const p = await act("file", { file: f.file, as: "rgba" })
+      state.px = p.w + "x" + p.h + ":" + p.rgba.length + ":" + (p.rgba instanceof Uint8Array)
+    }
+  }
+}
+export async function sneak(sha: string) {
+  try { await act("file", { file: sha, as: "text" }); return "read it" } catch (e) { return (e as Error).message }
+}
+export default function View() {
+  return <col class="gap-2">
+    <input type="file" name="any" multiple onPick={(files) => readAll(files)} />
+    <box drop accept=".csv" multiple={false} onDrop={(files) => readAll(files)} class="p-6">Drop a CSV</box>
+    <text>{state.names.join(", ")}</text>
+  </col>
+}
+</script></view>
+"#
+
+fn reply_in(app: mut Session, conversation: String, ms: u32) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", ms)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation, LONG)
+}
+
+fn show(app: mut Session, conversation: String, cid: str, source: str) -> Json ! Error {
+    return try say(mut app, conversation, cid, "/mcp show_view {Obj.new().s("source", String(source)).done()}")
+}
+
+fn view_of(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+// The first node in `tree` that `has` says is the one.
+fn node_where(tree: Json, pred: fn(Json) -> bool) -> Json {
+    match tree.copy() {
+        Json.Object(m) => {
+            if str_at(tree.copy(), "t") != none and pred(tree.copy()) { return tree.copy() }
+            for (k, v) in m {
+                if k == "s" or k == "runs" or k == "ops" { continue }
+                let n = node_where(v.copy(), pred)
+                if n != Json.Null { return n }
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                let n = node_where(v.copy(), pred)
+                if n != Json.Null { return n }
+            }
+        },
+        _ => {},
+    }
+    return Json.Null
+}
+
+fn file_field(n: Json) -> bool {
+    return str_at(n, "kind") == some(String("file"))
+}
+
+fn form_box(n: Json) -> bool {
+    return at(n, "form") != Json.Null
+}
+
+fn drop_box(n: Json) -> bool {
+    return at(n, "drop") != Json.Null
+}
+
+fn cmd(app: mut Session, n: mut i64, name: str, args: Json) -> Json ! Error {
+    n += 1
+    try app.send(Obj.new().s("t", String("cmd")).s("id", "f_{n}").s("name", String(name)).j("args", args).done())
+    loop {
+        let r = try app.until("result", "")
+        if str_at(r.copy(), "id") == some("f_{n}") { return r }
+    }
+}
+
+fn code_of(r: Json) -> String {
+    return str_at(at(r, "error"), "code") ?? String()
+}
+
+// The next view.changed for `view` whose state `done` says is the one, within `ms`.
+fn changed_until(app: mut Session, view: str, ms: u32, done: fn(Json) -> bool) -> Json ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let spent = u32.wrap((unsafe { Instant.now() }.nanos_since(began) / 1000000).min(u64(ms)))
+        if spent >= ms { fail "no view.changed for {view} like that came in {ms} ms" }
+        let e = try app.until("event", "view.changed", ms - spent)
+        if str_at(e.copy(), "view") == some(String(view)) and done(at(e.copy(), "state")) { return e }
+    }
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+fn files_of(r: Json) -> List<Json> {
+    if let Json.Array(list) = r { return list.copy() }
+    return List<Json>()
+}
+
+// A photo as a phone takes one: a JPEG whose EXIF says where, by GPS.
+fn photo_with_gps() -> List<u8> {
+    let photo = Image.new(64, 48, Kind.Rgb, Color.rgb(200, 80, 40)).encode_jpeg(80)
+    var xmp: List<u8> = [0xffu8, 0xe1, 0, 0]
+    xmp.extend("http://ns.adobe.com/xap/1.0/".to_bytes())
+    xmp.push(0u8)
+    xmp.extend("<x:xmpmeta exif:GPSLatitude=\"60,37.8N\" exif:GPSLongitude=\"6,25.1E\"/>".to_bytes())
+    let xl = xmp.len() - 2
+    xmp[2] = u8.wrap(xl >> 8)
+    xmp[3] = u8.wrap(xl & 0xff)
+    var full: List<u8> = [0xffu8, 0xd8]
+    full.extend(xmp)
+    full.extend(photo[2..])
+    return full
+}
+
+// Whether `data` has `text`'s bytes in it.
+fn has(data: List<u8>, text: str) -> bool {
+    let needle = text.to_bytes()
+    if needle.len() > data.len() { return false }
+    var k: usize = 0
+    while k + needle.len() <= data.len() {
+        if data[k..k + needle.len()] == needle[..] { return true }
+        k += 1
+    }
+    return false
+}
+
+fn sha_of(up: Json) -> String {
+    return str_at(up, "file") ?? String()
+}
+
+// A list of the one file `f` names, as an app sends it.
+fn one(f: Json) -> Json {
+    return Json.Array([Obj.new().s("file", sha_of(f)).done()])
+}
+
+fn answer_of(message: String, form: String, values: Json) -> Json {
+    return Obj.new().s("message", message).s("view", String("receipt")).s("node", form).j("values", values).done()
+}
+
+fn keep_of(message: String, value: Json) -> Json {
+    return Obj.new().s("message", message).s("view", String("board")).s("name", String("photos")).j("value", value).done()
+}
+
+fn drop_of(message: String, node: String, f: Json) -> Json {
+    return Obj.new().s("message", message).s("view", String("bank")).s("action", String("agent")).s("node", node).s("value", String("\n/files")).j("files", one(f)).done()
+}
+
+fn event_of(message: String, handler: String, value: Json) -> Json {
+    return Obj.new().s("message", message).s("view", String("reader")).s("handler", handler).j("value", value).done()
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var n: i64 = 0
+    let made = try cmd(mut app, mut n, "agent.create", Obj.new().s("name", String("Moss")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try cmd(mut app, mut n, "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // The files, uploaded as the composer uploads them.
+    let gps = photo_with_gps()
+    let (s1, photo) = try upload(i.base.copy(), i.token.copy(), "IMG_2041.jpg", "image/jpeg", gps.copy())
+    try see(s1 == 200 and sha_of(photo.copy()).len() == 64, "a photo uploads", "{s1} {photo}")
+    let (_, csv) = try upload(i.base.copy(), i.token.copy(), "bank.csv", "text/csv", "date,amount\n2026-12-01,12.5\n2026-12-02,-3\n".to_bytes())
+    let (_, json) = try upload(i.base.copy(), i.token.copy(), "plan.json", "application/json", "\{\"trip\":\"Lofoten\",\"days\":5\}".to_bytes())
+    let (_, txt) = try upload(i.base.copy(), i.token.copy(), "note.txt", "text/plain", "pack the head torch".to_bytes())
+    let (_, png) = try upload(i.base.copy(), i.token.copy(), "dots.png", "image/png", Image.new(640, 320, Kind.Rgb, Color.rgb(10, 20, 30)).encode_png())
+    let (_, secret) = try upload(i.base.copy(), i.token.copy(), "secret.txt", "text/plain", "not for the view".to_bytes())
+    let stranger = String("5").repeat(64)
+
+    // --- A form that replies, with a file field ---
+    let receipt_msg = try show(mut app, chat.copy(), "m_1", RECEIPT)
+    let receipt = view_of(receipt_msg.copy())
+    let tree = at(receipt.copy(), "tree")
+    let field = node_where(tree.copy(), file_field)
+    try see(int_at(receipt.copy(), "v") == some(2) and str_at(field.copy(), "accept") == some(String("image/*")) and str_at(field.copy(), "name") == some(String("receipt")), "a file field in a form is Weft 2's, with what it takes", "{receipt}")
+    let form = str_at(node_where(tree, form_box), "id") ?? String()
+    let receipt_message = str_at(receipt_msg, "id") ?? String()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("a_1")).s("conversation", chat.copy()).s("text", String("Receipt: secret\nNote: lunch")).j("answer", answer_of(receipt_message.copy(), form.copy(), Obj.new().j("receipt", one(Obj.new().s("file", stranger.copy()).done())).s("note", String("lunch")).done())).done())
+    let refused = try app.until("error", "", 10000)
+    try see(str_at(refused.copy(), "code") == some(String("bad_answer")) and (str_at(refused.copy(), "message") ?? String()).contains("isn't one of yours"), "a form's file that isn't the person's is refused", "{refused}")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("a_2")).s("conversation", chat.copy()).s("text", String("Receipt: IMG_2041.jpg\nNote: lunch\n/files")).j("answer", answer_of(receipt_message.copy(), form.copy(), Obj.new().j("receipt", one(photo.copy())).s("note", String("lunch")).done())).done())
+    var mine = Json.Null
+    while mine == Json.Null {
+        let e = try app.until("event", "message.created", 20000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") != some(String("agent")) and str_at(m.copy(), "conversation") == some(chat.copy()) { mine = m }
+    }
+    var sent = List<Json>()
+    for b in files_of(at(mine.copy(), "blocks")) {
+        if str_at(b.copy(), "kind") == some(String("file")) { sent.push(b.copy()) }
+    }
+    let clean = if sent.len() == 1 { sha_of(sent[0].copy()) } else { String() }
+    try see(clean.len() == 64 and clean != sha_of(photo.copy()) and str_at(sent[0].copy(), "name") == some(String("IMG_2041.jpg")), "a form that replies gives the person's message its photo, a copy of it", "{mine}")
+    let (got, _, body) = try fetch(i.base.copy(), i.token.copy(), "/files/{clean}")
+    try see(got == 200 and has(gps.copy(), "GPSLatitude") and body.len() > 0 and not has(body.copy(), "GPSLatitude"), "without what said where it was taken", "{got} {body.len()}")
+    let agent_got = reply_text(try reply_in(mut app, chat.copy(), LONG))
+    try see(agent_got.contains("image"), "and the agent has it", agent_got)
+    let messages = try cmd(mut app, mut n, "messages.list", Obj.new().s("conversation", chat.copy()).done())
+    var answered = Json.Null
+    for m in files_of(at(at(messages, "value"), "messages")) {
+        if str_at(m.copy(), "id") == some(receipt_message.copy()) { answered = at(view_of(m), "answered") }
+    }
+    let kept = files_of(at(at(answered.copy(), "values"), "receipt"))
+    try see(kept.len() == 1 and sha_of(kept[0].copy()) == clean and int_at(kept[0].copy(), "w") == some(64), "and the view keeps the answer with it", "{answered}")
+
+    // --- A view that keeps its fields ---
+    // Every other device has what one keeps, by view.changed.
+    var phone = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let board_msg = try show(mut app, chat.copy(), "m_2", BOARD)
+    let board_message = str_at(board_msg, "id") ?? String()
+    let set = try cmd(mut app, mut n, "view.keep", keep_of(board_message.copy(), Json.Array([Obj.new().s("file", sha_of(png.copy())).done(), Obj.new().s("file", sha_of(photo.copy())).done()])))
+    try see(at(set.copy(), "error") == Json.Null, "a view keeps a file field's files", "{set}")
+    let seen = try changed_until(mut phone, "board", 10000, |s| files_of(at(s, "photos")).len() == 2)
+    let photos = files_of(at(at(seen.copy(), "state"), "photos"))
+    try see(int_at(photos[0].copy(), "w") == some(640) and int_at(photos[0].copy(), "h") == some(320) and sha_of(photos[1].copy()) == clean, "with a picture's size, and the photo without its place", "{seen}")
+    phone.close()
+    let theirs = try cmd(mut app, mut n, "view.keep", keep_of(board_message.copy(), Json.Array([Obj.new().s("file", stranger.copy()).done()])))
+    try see(code_of(theirs.copy()) == "forbidden", "a file that isn't the person's is refused", "{theirs}")
+    let wrong = try cmd(mut app, mut n, "view.keep", keep_of(board_message.copy(), Json.Array([Obj.new().s("file", sha_of(csv.copy())).done()])))
+    try see(code_of(wrong.copy()) == "bad_request" and "{wrong}".contains("isn't what it takes"), "and so is one of a kind it doesn't take", "{wrong}")
+    var eleven = List<Json>()
+    for k in ["0", "1", "2", "3", "4", "6", "7", "8", "9", "a", "b"] { eleven.push(Obj.new().s("file", String(k).repeat(64)).done()) }
+    let many = try cmd(mut app, mut n, "view.keep", keep_of(board_message.copy(), Json.Array(eleven)))
+    try see(code_of(many.copy()) == "bad_request" and "{many}".contains("10 at most"), "and more than 10 at once", "{many}")
+
+    // --- A drop box that sends to the agent ---
+    let bank_msg = try show(mut app, chat.copy(), "m_3", DROP)
+    let bank = view_of(bank_msg.copy())
+    let drop = str_at(node_where(at(bank, "tree"), drop_box), "id") ?? String()
+    let bank_message = str_at(bank_msg, "id") ?? String()
+    let jpeg = try cmd(mut app, mut n, "view.action", drop_of(bank_message.copy(), drop.copy(), photo.copy()))
+    try see(code_of(jpeg.copy()) == "bad_request", "a drop of a kind it doesn't take is refused", "{jpeg}")
+    let dropped = try cmd(mut app, mut n, "view.action", drop_of(bank_message.copy(), drop.copy(), csv.copy()))
+    try see(at(dropped.copy(), "error") == Json.Null, "a drop box sends its files to the agent", "{dropped}")
+    let woke = reply_text(try reply_in(mut app, chat.copy(), LONG))
+    try see(woke.contains("bank.csv"), "which wakes with the CSV as a file", woke)
+
+    // --- A view with logic ---
+    let reader_msg = try show(mut app, chat.copy(), "m_4", READER)
+    let said = reply_text(reader_msg.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("skip  files in views with logic: {said}")
+        app.close()
+        return
+    }
+    let reader = view_of(reader_msg.copy())
+    let reader_message = str_at(reader_msg, "id") ?? String()
+    let pick = str_at(node_where(at(reader.copy(), "tree"), file_field), "on") ?? String()
+    let on_drop = str_at(at(node_where(at(reader.copy(), "tree"), drop_box), "drop"), "on") ?? String()
+    try see(pick.len() > 0 and on_drop.len() > 0, "a script hears a pick with onPick and a drop with onDrop", "{at(reader, "tree")}")
+    let picked = Json.Array([Obj.new().s("file", sha_of(csv.copy())).done(), Obj.new().s("file", sha_of(json.copy())).done(), Obj.new().s("file", sha_of(txt.copy())).done(), Obj.new().s("file", sha_of(png.copy())).done()])
+    let r = try cmd(mut app, mut n, "view.event", event_of(reader_message.copy(), pick.copy(), picked))
+    try see(at(r.copy(), "error") == Json.Null, "view.event takes a pick of the person's files", "{r}")
+    let read = try changed_until(mut app, "reader", 30000, |s| (str_at(s.copy(), "px") ?? String()).len() > 0 and (str_at(s, "text") ?? String()).len() > 0)
+    let st = at(read.copy(), "state")
+    try see("{at(st.copy(), "names")}" == "[\"bank.csv\",\"plan.json\",\"note.txt\",\"dots.png\"]" and "{at(st.copy(), "sizes")}" == "[\"-\",\"-\",\"-\",\"640x320\"]", "the script gets each file, a picture with its size", "{st}")
+    try see("{at(st.copy(), "rows")}" == #"[{"date":"2026-12-01","amount":12.5},{"date":"2026-12-02","amount":-3}]"#, "act(\"file\") reads a CSV as rows", "{at(st.copy(), "rows")}")
+    try see("{at(st.copy(), "json")}" == #"{"trip":"Lofoten","days":5}"#, "a JSON file as its value", "{at(st.copy(), "json")}")
+    try see(str_at(st.copy(), "text") == some(String("pack the head torch")), "a text file as its words", "{st}")
+    try see(str_at(st.copy(), "px") == some(String("256x128:131072:true")), "and a picture as its pixels, fit to 256 a side, as bytes", "{st}")
+    let theirs_pick = try cmd(mut app, mut n, "view.event", event_of(reader_message.copy(), pick.copy(), Json.Array([Obj.new().s("file", stranger.copy()).done()])))
+    try see(code_of(theirs_pick.copy()) == "forbidden", "a pick of a file that isn't the person's is refused", "{theirs_pick}")
+    let two = try cmd(mut app, mut n, "view.event", event_of(reader_message.copy(), on_drop.copy(), Json.Array([Obj.new().s("file", sha_of(csv.copy())).done(), Obj.new().s("file", sha_of(csv.copy())).done()])))
+    try see(at(two.copy(), "error") == Json.Null, "a drop goes to onDrop, each file once", "{two}")
+    let not_csv = try cmd(mut app, mut n, "view.event", event_of(reader_message.copy(), on_drop.copy(), Json.Array([Obj.new().s("file", sha_of(txt.copy())).done()])))
+    try see(code_of(not_csv.copy()) == "bad_request", "and one its accept doesn't take is refused", "{not_csv}")
+    let sneak = reply_text(try say(mut app, chat.copy(), "m_5", "/mcp view_call {Obj.new().s("id", String("reader")).s("fn", String("sneak")).j("args", Json.Array([Json.Str(sha_of(secret.copy()))])).done()}"))
+    try see(sneak.contains("reads a file your person picked"), "a script can't read a file the person didn't give it", sneak)
+    app.close()
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let serve = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, serve)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nfiles in views: all good")
+}

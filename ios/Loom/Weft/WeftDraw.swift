@@ -427,6 +427,12 @@ struct WNodeView: View {
             } label: { Color.clear }
                 .buttonStyle(WPressStyle(node: node, ctx: ctx))
                 .accessibilityLabel(node.label ?? node.words)
+        } else if let d = node.drop, !node.disabled {
+            // A box that takes files: a tap opens the menu a file field has.
+            WPickMenu(spec: WeftFiles.spec(ctx.ui, node: node.id, accept: d.accept, multiple: d.multiple, to: d.to), accept: d.accept, multiple: d.multiple, ui: ctx.ui) {
+                WFace(node: node, ctx: ctx, pressed: false).contentShape(Rectangle())
+            }
+            .accessibilityLabel(node.label ?? node.words)
         } else {
             WFace(node: node, ctx: ctx, pressed: false)
         }
@@ -1395,6 +1401,8 @@ struct WInputView: View {
     private var content: some View {
         let t = ctx.text
         switch input.kind {
+        case "file":
+            WFileField(node: node, input: input, ctx: ctx)
         case "range":
             WeftLeafLayout(least: 0, height: 28, flexible: true) {
                 Slider(value: $number, in: (input.min ?? 0)...max(input.max ?? 100, (input.min ?? 0) + 0.0001), step: input.step ?? 1)

@@ -300,6 +300,10 @@ extension Session {
     /// copied), or what goes to the instance.
     func appAct(_ a: WAct) {
         if ownAct(a) { return }
+        if a.action == "files" {
+            if let app = model.apps.open?.id { viewFiles(message: "", view: "", app: app, a) }
+            return
+        }
         send(model.appAction(a))
     }
 }

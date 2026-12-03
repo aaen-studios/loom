@@ -178,6 +178,10 @@ function view() {
         dots: (xyr, fills, o) => put(Array.isArray(fills) ? { op: "dots", xyr: Array.from(xyr), fills } : { op: "dots", xyr: Array.from(xyr) }, Array.isArray(fills) ? o : fills),
         rects: (xywh, fills, o) => put(Array.isArray(fills) ? { op: "rects", xywh: Array.from(xywh), fills } : { op: "rects", xywh: Array.from(xywh) }, Array.isArray(fills) ? o : fills),
         pixels: (x, y, w, h, cols, rows, palette, cells, o) => {
+          // A picture act("file", {as: "rgba"}) read: g.pixels(x, y, w, h, picture, o).
+          if (cols && typeof cols === "object" && cols.rgba instanceof Uint8Array) {
+            o = rows; cells = cols.rgba; rows = cols.h; cols = cols.w;
+          }
           // Its own colours: of the look, only its effects.
           const cmd = { op: "pixels", x, y, w, h, cols, rows };
           for (const k of ["alpha", "blur", "shadow", "blend"]) if (k in look) cmd[k] = look[k];
@@ -328,7 +332,7 @@ function view() {
   // act("agent", value, "Juniper") wakes that agent, which the view names.
   globalThis.act = (action, value, agent) => new Promise((resolve, reject) => {
     const id = ++nextAct;
-    acts.set(id, { resolve, reject });
+    acts.set(id, { resolve, reject, action: String(action) });
     const m = { t: "act", id, action: String(action), value: plain(value), press: pressing, event: pressing ? pressEvent : null };
     if (agent !== undefined && agent !== null) m.agent = String(agent);
     post(m);
@@ -386,6 +390,13 @@ function view() {
       const a = acts.get(m.id);
       if (!a) return;
       acts.delete(m.id);
+      // A picture's pixels come as base64, and its script gets them as bytes.
+      if (m.ok && a.action === "file" && m.value && typeof m.value.rgba === "string") {
+        const s = atob(m.value.rgba);
+        const px = new Uint8Array(s.length);
+        for (let k = 0; k < s.length; k++) px[k] = s.charCodeAt(k);
+        m.value.rgba = px;
+      }
       turn(() => { if (m.ok) a.resolve(m.value); else a.reject(new Error(m.error)); });
     } else if (m.t === "call") {
       // An agent's view_call: a function the script exports, with its args and,

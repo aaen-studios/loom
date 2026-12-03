@@ -13,7 +13,7 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
-`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op or it has `particles`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, a file field or a box with `drop`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
 
 A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
 
@@ -22,6 +22,8 @@ A view that binds shared tables has `bind`, each `<data>` bound to one by its na
 A `<data>` read from outside loom ([Data from outside](weft-spec.md#data-from-outside)) is bound by its source instead: `{"wx": {"source": "weather", "place": "Voss", "every": 1800}}` (or `lat` and `lon`), or `{"rates": {"url": "https://api.example.com/rates.json", "pick": "items", "every": 300}}`, `every` in seconds when it says. Such a view has `"outside": true`, so an app tells the instance when it's on screen (`view.watch`), as for one with logic. While an address waits on the person's yes, the view has `asks`, each `{"data", "host", "every", "often"}` (`often` the words an app shows, "every 5 min"): an app shows the first on a tab hanging from the view's bottom edge, with Allow and Not now, which send `view.allow`. `data_errors` says by name why what it shows couldn't be read, for the agent; an app draws nothing of it.
 
 A view with `"keep": true` keeps its fields ([State without a script](weft-spec.md#state-without-a-script)): each `input`, `select` and `toggle` with a `name` outside a form has `keep`, its name, and `value` from the view's `state`. When the person changes one, the app sends `view.keep` with its `name` and new value (text at most every 50 ms), and draws what it's sent back.
+
+A view the person gave files ([Files](#files)) has `picked`, the newest 200 of them, `{file, name, mime, size, w?, h?}` each: the files its script may read with `act("file")`. An app draws nothing of it.
 
 A view that names other agents that may act on it has `agents`, their names (`["Juniper"]`). An app draws nothing of it.
 
@@ -39,14 +41,14 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 
 | `t` | Its own fields | Children |
 |---|---|---|
-| `box` | `heading` (1–6), `role` (`list`, `listitem`, `form`, `group`), `form` (what sending it does, below) | Any nodes |
+| `box` | `heading` (1–6), `role` (`list`, `listitem`, `form`, `group`), `form` (what sending it does, below), `drop` (the files it takes, [Files](#files)) | Any nodes |
 | `text` | `runs`, `heading` (1–6) for a heading | None |
 | `img` | `file` (a person's file, by SHA-256), or `url` while the instance hasn't taken it in (an http or https address, a `data:` one, or a path in the agent's folder), `iw`, `ih` (its size in pixels), `alt`, `fit` (`cover`, `contain`, `fill`). An app draws only `file`, and an `img` without one as a grey box with a picture icon, its `alt` under it when the box is 64 px or more both ways. In the page the instance's browser draws (`preview_view`, a view's pictures), one that couldn't be had has `missing`, `{src, why}`, which the lint reports | None |
 | `icon` | `name` (Lucide's), `size`, `ops` (its drawing, in a 24 × 24 space, as a `draw`'s) | None |
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |
 | `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins` and `scroll` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
-| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `on` (a handler, for logic), `filter`, `keep` | None |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `on` (a handler, for logic), `filter`, `keep` | None |
 | `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter`, `keep` | None |
 | `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `keep` | None |
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
@@ -94,6 +96,14 @@ An `input` with `kind` `range` is the app's slider, its `on` hearing it as it sl
 A field (`input`, `select`, `toggle`) with `disabled: true` is locked, as an answered view has it: the app draws its `value` and takes no input, ignoring what was typed or picked in it before.
 
 A `reply` press or a form that replies goes as the person's answer, `send` with `answer` naming the view, the node pressed (the button, or the form's `box`) and, for a form, its `values` by name; a form sent with `agent` sends `view.action` with `node`, the form's `box`. The instance keeps the answer and locks the view ([protocol.md](../protocol/protocol.md#send)).
+
+### Files
+
+An `input` with `kind` `file` is a file field ([Files](weft-spec.md#files)): `accept` (types and endings, `image/*,.csv`), `multiple`, `name`, `placeholder`, `on` (a handler, for logic) or `keep`, and `value`, the files it holds, each `{file, name, mime, size, w?, h?}`. A `box` with `drop` takes files: `{accept, multiple, on}` with logic, or `{accept, multiple, press: {action, value}}` without, its action `reply` or `agent`. A drop box's `multiple` is true unless it says false; a field's is false unless it says true.
+
+A pick, a drop or a paste goes up as the composer's files do (`POST /files`, or the core's `file.upload`), at most 10, 25 MB each, of a kind `accept` takes. Then the app sends the list, `[{file, name, mime, size, w?, h?}]`, as what takes it says: `view.event` with the handler and the list as its `value`; `view.keep` with the field's name and the list; for a field in a form, nothing until the form is sent, its `values` holding the list by the field's name; for a drop box's `agent`, `view.action` with `node`, the box's `value` and the list as `files`; for its `reply`, `send` with the box's `value` as its words, or the files' names, and `answer` with `node` and the list as `files`. A form that replies names a field's files in its lines, `Receipt: IMG_2041.jpg`.
+
+A press on a file field, or on a drop box with no `press`, picks files: the desktop's open dialog, the browser's, or the iPhone's menu of Photo Library, Take Photo and Choose File. A drop box is lit in the agent's colour while a file is over it. On the desktop and the web, files or a picture pasted after a press in a view go to the drop box or field nearest the press, or else the view's first. An app shows a field's files as their names, each picture small (its `file` is among the view's pictures), and the files picked here at once, from their own files here, until the view has them.
 
 ### Input
 

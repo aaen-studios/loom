@@ -25,11 +25,12 @@ use super::paint::F as _;
 use super::particles::{self, System};
 use super::picks::{self, Picked};
 use super::{
-    eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Enter,
-    Form, Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf, Tr, Track, View,
-    Width,
+    eased, files_said, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color,
+    Ease, Enter, FilesTo, Form, Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf,
+    Tr, Track, View, Width,
 };
 use crate::app::Palette;
+use gpui_kit::assets::IconName as Ico;
 
 mod colour;
 
@@ -212,10 +213,97 @@ type Pick = Rc<dyn Fn(usize, &mut App)>;
 /// What a right click on a view does: its menu, with its message's (app.rs, `ctx_menu`).
 pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
+/// Files given to a field, as the view gets them, and each picture's own file here
+/// by its SHA-256.
+type Given = (Vec<Value>, Vec<(String, String)>);
+
 thread_local! {
     /// Where the last right click in a text field was, so the view lets it go on to what
     /// a right click in a field does: its message's menu, with the words picked in it.
     static IN_FIELD: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    /// Where a paste of files goes (docs/weft-spec.md, "Files"): the view pressed in
+    /// last, as its acts go, and the drop nearest the press, or its first, until a
+    /// press anywhere else (`disarm`).
+    static AIM: RefCell<Option<(OnAct, Value)>> = const { RefCell::new(None) };
+    /// The drop a press landed in, on its way up to its view.
+    static PRESSED_DROP: RefCell<Option<Value>> = const { RefCell::new(None) };
+    /// Files a field was given since it was drawn last, by its view's key and its
+    /// node: as the view gets them, and each picture's own file here, by its SHA-256.
+    static GIVEN: RefCell<HashMap<(String, String), Given>> = RefCell::new(HashMap::new());
+    /// Each view's state on the screen, by its key, so files given to it reach it at
+    /// once.
+    static UIS: RefCell<HashMap<String, WeakEntity<Ui>>> = RefCell::new(HashMap::new());
+}
+
+/// A press anywhere, before a view hears it: no view takes the next paste until one
+/// is pressed in.
+pub fn disarm() {
+    AIM.with(|a| a.borrow_mut().take());
+    PRESSED_DROP.with(|p| p.borrow_mut().take());
+}
+
+/// Where a paste of files goes now, if a view pressed in last takes one: its acts, and
+/// what takes them, as a drop's `files` act says it.
+pub fn aim() -> Option<(OnAct, Value)> {
+    AIM.with(|a| a.borrow().clone())
+}
+
+/// The files the field `node` of the view drawn as `key` now has, as the view gets
+/// them, with each picture's own file here, drawn small in it at once, or from its
+/// next frame when it isn't on the screen.
+pub fn give(key: &str, node: &str, files: Vec<Value>, local: Vec<(String, String)>, cx: &mut App) {
+    if let Some(ui) = UIS.with(|u| u.borrow().get(key).and_then(WeakEntity::upgrade)) {
+        ui.update(cx, |u, cx| {
+            u.values.insert(node.to_string(), Value::Array(files));
+            u.local.extend(local);
+            cx.notify();
+        });
+        return;
+    }
+    GIVEN.with(|g| {
+        g.borrow_mut()
+            .insert((key.to_string(), node.to_string()), (files, local))
+    });
+}
+
+/// What takes files in a node, as a pick, a drop or a paste says it to the app: its
+/// view's `key`, the node, the kinds it takes, whether more than one, and where they
+/// go (`FilesTo`). None for a node that takes none, or is locked.
+fn files_spec(key: &str, n: &Node, in_form: bool) -> Option<Value> {
+    if n.disabled {
+        return None;
+    }
+    let (accept, multiple, to) = match (&n.kind, &n.drop) {
+        (
+            Kind::Input {
+                kind,
+                accept,
+                multiple,
+                ..
+            },
+            _,
+        ) if kind == "file" => {
+            let to = match (&n.on, &n.keep) {
+                (Some(h), _) => FilesTo::Handler(h.clone()),
+                (None, Some(k)) => FilesTo::Keep(k.clone()),
+                (None, None) if in_form => FilesTo::Form,
+                _ => return None,
+            };
+            (accept.clone(), *multiple, to)
+        }
+        (_, Some(d)) => (d.accept.clone(), d.multiple, d.to.clone()),
+        _ => return None,
+    };
+    Some(json!({"key": key, "node": n.id, "accept": accept, "multiple": multiple, "to": to.json()}))
+}
+
+/// The first node in `n` that takes files, where a paste goes when the press wasn't in one.
+fn first_drop(key: &str, n: &Node, in_form: bool) -> Option<Value> {
+    if let Some(s) = files_spec(key, n, in_form) {
+        return Some(s);
+    }
+    let in_form = in_form || matches!(&n.kind, Kind::Box { form: Some(_), .. });
+    n.c.iter().find_map(|c| first_drop(key, c, in_form))
 }
 
 /// A view's state on the screen: which tab shows, what's open, what's picked and
@@ -304,6 +392,9 @@ pub struct Ui {
     /// How long each node that came with the last change waits, in ms, after its
     /// siblings that came with it (`stagger`).
     ranks: HashMap<String, f32>,
+    /// The files picked here, by their SHA-256: where each is on this computer, which a
+    /// file field draws a picture of small.
+    local: HashMap<String, String>,
 }
 
 /// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
@@ -700,7 +791,32 @@ impl RenderOnce for WeftView {
             self.on_act.clone()
         };
         let act = on_act.clone();
-        ui.update(cx, |u, _| u.act = Some(act));
+        UIS.with(|u| {
+            let mut u = u.borrow_mut();
+            if u.len() > 256 {
+                u.retain(|_, w| w.upgrade().is_some());
+            }
+            u.insert(self.key.to_string(), ui.downgrade());
+        });
+        // Files its fields were given before it was drawn: theirs now.
+        let given: Vec<(String, Given)> = GIVEN.with(|g| {
+            let mut g = g.borrow_mut();
+            let mine: Vec<(String, String)> = g
+                .keys()
+                .filter(|(k, _)| *k == self.key.as_ref())
+                .cloned()
+                .collect();
+            mine.into_iter()
+                .filter_map(|k| g.remove(&k).map(|v| (k.1, v)))
+                .collect()
+        });
+        ui.update(cx, |u, _| {
+            u.act = Some(act);
+            for (node, (files, local)) in given {
+                u.values.insert(node, Value::Array(files));
+                u.local.extend(local);
+            }
+        });
         let width = match self.view.width {
             Width::Px(n) => n.min(self.room),
             _ => self.room,
@@ -768,8 +884,23 @@ impl RenderOnce for WeftView {
             child: root,
             at: origin,
         };
+        // A press in it makes it where a paste of files goes: the drop the press landed
+        // in, or its first (docs/weft-spec.md, "Files").
+        let first = first_drop(&self.key, &self.view.tree, false);
+        let aims = (first.is_some(), d.on_act.clone());
         let view = div()
             .id(ElementId::Name(format!("weft-{}", self.key).into()))
+            .when(aims.0, |d| {
+                let on_act = aims.1.clone();
+                d.on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    let spec = PRESSED_DROP
+                        .with(|p| p.borrow_mut().take())
+                        .or_else(|| first.clone());
+                    if let Some(s) = spec {
+                        AIM.with(|a| *a.borrow_mut() = Some((on_act.clone(), s)));
+                    }
+                })
+            })
             // A press anywhere in it lets it sound, here, from now on.
             .when_some(sound, |d, k| {
                 d.capture_any_mouse_down(move |_, _, _| super::audio::pressed(&k))
@@ -2439,6 +2570,9 @@ impl Draw {
         else {
             return div().into_any_element();
         };
+        if kind == "file" {
+            return self.file_field(n, l, cx);
+        }
         // A check box is drawn alike locked or not, a locked one only showing; so is a
         // locked colour.
         if kind == "checkbox" {
@@ -2566,6 +2700,171 @@ impl Draw {
         };
         let d = self.start(&l).flex().items_center().child(square);
         self.done(d, n, l)
+    }
+
+    /// A file field (docs/weft-spec.md, "Files"): the frame the other fields have, a
+    /// paperclip and its words in it, and once it has files, each picture small, the
+    /// one's name or how many, and an × that clears it. A press of it asks for files
+    /// (`takes_files`); locked, it shows what was sent.
+    #[inline(never)]
+    fn file_field(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Input {
+            placeholder,
+            accept,
+            multiple,
+            files,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let (p, s) = (self.t.p, self.scale);
+        let list = if n.disabled {
+            files.clone()
+        } else {
+            match self.value_of(&n.id, Value::Array(files.clone()), cx) {
+                Value::Array(a) => a,
+                _ => Vec::new(),
+            }
+        };
+        let pictures =
+            !accept.is_empty() && accept.split(',').all(|a| a.trim().starts_with("image/"));
+        let hint = if placeholder.is_empty() {
+            match (pictures, *multiple) {
+                (true, true) => "Choose photos",
+                (true, false) => "Choose a photo",
+                (false, true) => "Choose files",
+                (false, false) => "Choose a file",
+            }
+            .to_string()
+        } else {
+            placeholder.clone()
+        };
+        let mut d = self.start(&l).flex().items_center().gap(px(8.0 * s));
+        if list.is_empty() {
+            d = d
+                .child(
+                    Icon::new(Ico::Paperclip)
+                        .size(px(15.0 * s))
+                        .flex_none()
+                        .text_color(p.ink_3),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.ink_3)
+                        .child(hint),
+                );
+        } else {
+            let local = self.ui.read(cx).local.clone();
+            for f in list.iter().take(4) {
+                let sha = f.get("file").and_then(Value::as_str).unwrap_or_default();
+                let picture = f
+                    .get("mime")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.starts_with("image/"));
+                let path = local.get(sha).or_else(|| self.files.get(sha)).cloned();
+                d = d.child(match (picture, path) {
+                    (true, Some(path)) => img(PathBuf::from(path))
+                        .flex_none()
+                        .size(px(20.0 * s))
+                        .rounded(px(4.0 * s))
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    (true, None) => div()
+                        .flex_none()
+                        .size(px(20.0 * s))
+                        .rounded(px(4.0 * s))
+                        .bg(p.raised_2)
+                        .into_any_element(),
+                    _ => Icon::new(Ico::File)
+                        .size(px(15.0 * s))
+                        .flex_none()
+                        .text_color(p.ink_3)
+                        .into_any_element(),
+                });
+            }
+            d = d.child(div().flex_1().min_w_0().truncate().child(files_said(&list)));
+            if !n.disabled {
+                let (ui, id, on, keep, on_act) = (
+                    self.ui.clone(),
+                    n.id.clone(),
+                    n.on.clone(),
+                    n.keep.clone(),
+                    self.on_act.clone(),
+                );
+                d = d.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-clear", self.key, n.id).into(),
+                        ))
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(Icon::new(Ico::X).size(px(13.0 * s)).text_color(p.ink_3))
+                        // Before the field hears the press, which would ask for files.
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            Draw::set_value(&ui, &id, Value::Array(Vec::new()), cx);
+                            if let Some(h) = &on {
+                                on_act(Act::event(&id, h, json!([])), cx);
+                            } else if let Some(k) = &keep {
+                                on_act(Act::keep(k, json!([])), cx);
+                            }
+                        }),
+                );
+            }
+        }
+        if n.disabled {
+            d = d.cursor_default();
+        }
+        self.done(d, n, l)
+    }
+
+    /// A node that takes files (docs/weft-spec.md, "Files"): files dropped on it from
+    /// the system, which light it in the agent's colour while they're over it; a press
+    /// of it, when it has no press of its own, asks for them with the system's open
+    /// dialog; and a press in it makes it where a paste of files goes. Each goes to the
+    /// app as `spec` says (`files_spec`), which uploads them and sends them on.
+    fn takes_files(&self, s: Stateful<Div>, n: &Node, spec: Value) -> Stateful<Div> {
+        let (tint, scale) = (self.t.tint, self.scale);
+        let (dropped, aimed, picked) = (spec.clone(), spec.clone(), spec);
+        let on_act = self.on_act.clone();
+        let s = s
+            .on_drop(move |paths: &ExternalPaths, _, cx| {
+                let mut v = dropped.clone();
+                v["paths"] = json!(paths
+                    .paths()
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>());
+                on_act(Act::action("files", v, ""), cx);
+            })
+            .drag_over::<ExternalPaths>(move |mut st, _, _, _| {
+                let w: AbsoluteLength = px(1.5 * scale).into();
+                st.border_widths.top = Some(w);
+                st.border_widths.right = Some(w);
+                st.border_widths.bottom = Some(w);
+                st.border_widths.left = Some(w);
+                st.border_style = Some(BorderStyle::Solid);
+                st.border_color(tint).bg(tint.opacity(0.09))
+            })
+            // The nearest drop to the press is the one it landed in.
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                PRESSED_DROP.with(|p| {
+                    let mut p = p.borrow_mut();
+                    if p.is_none() {
+                        *p = Some(aimed.clone());
+                    }
+                })
+            });
+        if n.press.is_some() {
+            return s;
+        }
+        let (on_act, id) = (self.on_act.clone(), n.id.clone());
+        s.cursor_pointer()
+            .on_click(move |_, _, cx| on_act(Act::action("pick", picked.clone(), &id), cx))
     }
 
     /// A locked colour: a swatch of it and its `#rrggbb`.
@@ -4415,6 +4714,7 @@ impl Draw {
             .filter(|o| o.starts_with("scroll"))
             .map(str::to_string);
         let input = n.ptr.is_some() || n.keys.is_some() || n.burst.is_some();
+        let files = files_spec(&self.key, n, ctx.form.is_some());
         if n.press.is_none()
             && n.fx.is_none()
             && n.tip.is_none()
@@ -4423,6 +4723,7 @@ impl Draw {
             && !follow.hover
             && !follow.press
             && !input
+            && files.is_none()
         {
             return d.into_any_element();
         }
@@ -4530,6 +4831,9 @@ impl Draw {
             s = s.tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             });
+        }
+        if let Some(spec) = files {
+            s = self.takes_files(s, n, spec);
         }
         if let Some(press) = n.press.clone() {
             let (on_act, ui, form) = (self.on_act.clone(), self.ui.clone(), ctx.form.clone());

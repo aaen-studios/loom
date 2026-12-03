@@ -216,6 +216,10 @@ struct WeftState: Sendable {
     var screenChanges = 0
     /// The view as its newest change left it, by "message view".
     var changed: [String: WeftView] = [:]
+    /// Files going up for a view (docs/weft-spec.md, "Files"), by their batch, and those
+    /// whose files are all up, for the session to give the view and send on.
+    var uploads: [String: WeftUpload] = [:]
+    var given: [WeftUpload] = []
 
     static func key(_ message: String, _ view: String) -> String { "\(message) \(view)" }
 }
@@ -232,6 +236,11 @@ final class WeftUi {
     var open: [String: Bool] = [:]
     /// What the person set each field to.
     var values: [String: JSON] = [:]
+    /// Each picture picked into a file field here, by its SHA-256, and its file here,
+    /// drawn small in it until the view's own pictures have it.
+    var local: [String: String] = [:]
+    /// Its own id, which the files picked in it come back to once they're up.
+    @ObservationIgnored let id = UUID().uuidString
     /// A press that asks first: the node pressed and the words it asks, drawn in place of
     /// its row until it's answered.
     var asking: (id: String, words: String)?

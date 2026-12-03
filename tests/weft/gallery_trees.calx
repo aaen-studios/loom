@@ -16,9 +16,10 @@ import std.json.{Json}
 import std.json
 import std.process.{exit}
 import std.thread.{sleep}
-import shared.obj.{Obj, at, str_at}
+import std.image.{Color, Image, Kind}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, calx, fake_outside, loom}
+import tests.kit.{Instance, calx, fake_outside, loom, upload}
 
 // The game between Moss and Juniper, won down the left column, as the launch
 // video plays it.
@@ -97,6 +98,46 @@ fn changed_to(app: mut Session, chat: String, cid: String, message: String, id: 
     return try kept_with(mut app, chat, message, what)
 }
 
+// The node in `tree` whose drop a script hears, and its handler.
+fn drop_in(tree: Json) -> (String, String)? {
+    if let h = str_at(at(tree.copy(), "drop"), "on") { return some((str_at(tree.copy(), "id") ?? String(), h)) }
+    if let Json.Array(kids) = at(tree, "c") {
+        for k in kids {
+            if let found = drop_in(k) { return some(found) }
+        }
+    }
+    return none
+}
+
+// The collage with six photos dropped on its grid, each named in the end as one of
+// the sample core's pictures (ios/Loom/Core/SampleCore.swift, `picture`), which the
+// iPhone draws in their place.
+fn collage(i: Instance, app: mut Session, chat: String, message: String, v: Json) -> Json ! Error {
+    let id = str_at(v.copy(), "id") ?? String()
+    let found = drop_in(at(v.copy(), "tree")) else { fail "the collage has no drop box: {v}" }
+    let (node, handler) = found
+    let samples = ["sample-tall", "sample-dusk", "sample-leaf", "sample-noon", "sample-rain", "sample-night"]
+    let colors = [Color.rgb(140, 190, 242), Color.rgb(217, 140, 115), Color.rgb(115, 166, 102), Color.rgb(102, 179, 255), Color.rgb(153, 166, 179), Color.rgb(38, 46, 89)]
+    var files = List<Json>()
+    var shas = List<String>()
+    for k in 0usize..6 {
+        let (status, up) = try upload(i.base.copy(), i.token.copy(), "photo.png", "image/png", Image.new(60, 60, Kind.Rgb, colors[k]).encode_png())
+        if status != 200 { fail "a photo didn't go up: {status} {up}" }
+        let sha = str_at(up.copy(), "file") ?? String()
+        shas.push(sha.copy())
+        files.push(Obj.new().s("file", sha).s("name", String("photo.png")).s("mime", String("image/png")).i("size", int_at(up.copy(), "size") ?? 0).done())
+    }
+    let event = Obj.new().s("message", message.copy()).s("view", id).s("node", node).s("handler", handler).j("value", Json.Array(files)).done()
+    let r = try app.cmd("e", "view.event", event)
+    if at(r.copy(), "error") != Json.Null { fail "the photos weren't taken: {r}" }
+    let kept = try kept_with(mut app, chat, message, "6 of 9")
+    var said = "{kept}"
+    for k in 0usize..6 {
+        said = said.replace(shas[k].copy(), String(samples[k]))
+    }
+    return try json.parse(said)
+}
+
 fn run(i: Instance, out: String) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Gallery")).s("acp_agent", String("fake")).s("instructions", String("You show views.")).done())
@@ -146,6 +187,8 @@ fn run(i: Instance, out: String) ! Error {
             let state = try json.parse(String(WON))
             _ = try say(mut app, chat.copy(), "u_{n}", "/mcp update_view {Obj.new().s("id", id.copy()).j("state", state).done()}")
             v = try kept_with(mut app, chat.copy(), message.copy(), "Moss wins")
+        } else if name == "collage.weft" {
+            v = try collage(i.copy(), mut app, chat.copy(), message.copy(), v.copy())
         }
         println("ok    {name}")
         let short = name[..name.len() - 5].copy()

@@ -24,13 +24,15 @@ struct Taken: Identifiable {
 /// The + sheet's Camera (LOO-584): iOS's own camera, for a photo or a video, as
 /// `UIImagePickerController` gives it, with its Retake and Use Photo.
 struct CameraPicker: UIViewControllerRepresentable {
+    /// Photos alone, as a view's file field takes them.
+    var photosOnly = false
     var took: (Taken) -> Void
     var cancel: () -> Void
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let c = UIImagePickerController()
         c.sourceType = .camera
-        c.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
+        c.mediaTypes = photosOnly ? [UTType.image.identifier] : [UTType.image.identifier, UTType.movie.identifier]
         c.videoQuality = .typeHigh
         // Long enough for a clip to show an agent, short enough to go up (64 MB).
         c.videoMaximumDuration = Camera.longestVideo

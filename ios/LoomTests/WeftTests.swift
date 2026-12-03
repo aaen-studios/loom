@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 43)
+        #expect(all.count == 44)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -374,6 +374,22 @@ struct WeftLayoutTests {
         #expect(out.frames[0] == CGRect(x: 0, y: 0, width: 100, height: 20))
         #expect(out.frames[1] == CGRect(x: 110, y: 0, width: 100, height: 20))
         #expect(out.frames[2] == CGRect(x: 0, y: 26, width: 100, height: 20))
+    }
+
+    @Test func aGridsItemsAsWideAsTheirCellsShareItsColumns() {
+        // The collage's grid: three columns of square pictures, each `w-full`.
+        var b = WBox()
+        b.mode = .grid
+        b.cols = [.fr(1), .fr(1), .fr(1)]
+        b.gap = [4, 4]
+        var cell = WItem()
+        cell.w = .full
+        cell.aspect = 1
+        let out = WeftFlow.layout(b, Array(repeating: cell, count: 4), width: .exactly(308), height: nil, measure: fixed(.zero))
+        #expect(out.frames.map(\.width) == [100, 100, 100, 100])
+        #expect(out.frames.map(\.minX) == [0, 104, 208, 0])
+        #expect(out.frames[3].minY == 104)
+        #expect(out.size == CGSize(width: 308, height: 204))
     }
 
     @Test func aGridItemSpansColumns() {

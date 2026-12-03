@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// The most nodes, deepness, ops in a drawing and points in a chart an app draws
 /// (docs/weft-ir.md, "Limits").
@@ -164,6 +164,20 @@ fn pictures_in(n: &Node, out: &mut Vec<String>) {
     if let Kind::Img { file, .. } = &n.kind {
         if !file.is_empty() && !out.contains(file) {
             out.push(file.clone());
+        }
+    }
+    // A file field's pictures, drawn small in it.
+    if let Kind::Input { files, .. } = &n.kind {
+        for f in files {
+            let picture = f
+                .get("mime")
+                .and_then(Value::as_str)
+                .is_some_and(|m| m.starts_with("image/"));
+            if let Some(sha) = f.get("file").and_then(Value::as_str).filter(|_| picture) {
+                if !out.iter().any(|o| o == sha) {
+                    out.push(sha.to_string());
+                }
+            }
         }
     }
     if let Kind::Draw { ops, .. } = &n.kind {
@@ -2512,6 +2526,11 @@ pub enum Kind {
         placeholder: String,
         /// A range's least, most and step: 0, 100 and 1 where it doesn't say.
         range: (f64, f64, f64),
+        /// A file field's (docs/weft-ir.md, "Files"): the kinds it takes (`image/*,.csv`),
+        /// whether more than one, and the files it holds, `{file, name, mime, size, w, h}`.
+        accept: String,
+        multiple: bool,
+        files: Vec<Value>,
     },
     Select {
         name: String,
@@ -2628,6 +2647,172 @@ pub struct Node {
     /// a press on it plays at once, here (`fx.sound`).
     pub step: Option<(String, usize)>,
     pub fx: Option<String>,
+    /// What it takes dropped on it, a box's (docs/weft-ir.md, "Files").
+    pub drop: Option<Arc<DropBox>>,
+}
+
+/// What a box takes dropped on it, pasted into it or picked by a press of it: the kinds
+/// (`image/*,.csv`), whether more than one, and where they go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropBox {
+    pub accept: String,
+    pub multiple: bool,
+    pub to: FilesTo,
+}
+
+impl DropBox {
+    fn of(v: &Value) -> Option<DropBox> {
+        let to = match (words(v, "on"), v.get("press")) {
+            (Some(h), _) => FilesTo::Handler(h),
+            (None, Some(p)) => FilesTo::Action(
+                words(p, "action")?,
+                p.get("value").cloned().unwrap_or(Value::Null),
+            ),
+            _ => return None,
+        };
+        Some(DropBox {
+            accept: text(v, "accept"),
+            multiple: v.get("multiple") != Some(&Value::Bool(false)),
+            to,
+        })
+    }
+}
+
+/// Where a view's files go once they're up (docs/weft-spec.md, "Files"): its logic's
+/// handler, a field the view keeps, the form the field's in, which sends them with
+/// it, or, for a box without a script, one of the view's actions with its value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FilesTo {
+    Handler(String),
+    Keep(String),
+    Form,
+    Action(String, Value),
+}
+
+impl FilesTo {
+    /// As the app is told it, with a pick or a drop: `{handler}`, `{keep}`, `{form}`
+    /// or `{action, value}`.
+    pub fn json(&self) -> Value {
+        match self {
+            FilesTo::Handler(h) => json!({"handler": h}),
+            FilesTo::Keep(k) => json!({"keep": k}),
+            FilesTo::Form => json!({"form": true}),
+            FilesTo::Action(a, v) => json!({"action": a, "value": v}),
+        }
+    }
+
+    pub fn of(v: &Value) -> Option<FilesTo> {
+        if let Some(h) = words(v, "handler") {
+            return Some(FilesTo::Handler(h));
+        }
+        if let Some(k) = words(v, "keep") {
+            return Some(FilesTo::Keep(k));
+        }
+        if v.get("form") == Some(&Value::Bool(true)) {
+            return Some(FilesTo::Form);
+        }
+        Some(FilesTo::Action(
+            words(v, "action")?,
+            v.get("value").cloned().unwrap_or(Value::Null),
+        ))
+    }
+}
+
+/// The most files a view takes at once, and the most bytes of each.
+pub const FILES_MOST: usize = 10;
+pub const FILE_BYTES_MOST: u64 = 25_000_000;
+
+/// Whether `accept` (`image/*,.csv`, as the tree has it) takes a file called `name`, by
+/// its ending and the type that ending has. An empty one takes any.
+pub fn accepts(accept: &str, name: &str) -> bool {
+    if accept.trim().is_empty() {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    let mime = mime_of(&lower);
+    accept.split(',').map(|p| p.trim().to_lowercase()).any(|p| {
+        if p.is_empty() {
+            false
+        } else if p.starts_with('.') {
+            lower.ends_with(&p)
+        } else if let Some(kind) = p.strip_suffix("/*") {
+            mime.split('/').next() == Some(kind)
+        } else {
+            mime == p
+        }
+    })
+}
+
+/// The type a file's name says it is, by its ending, as the instance would take it.
+pub fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "avif" => "image/avif",
+        "tif" | "tiff" => "image/tiff",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "txt" | "md" => "text/plain",
+        "pdf" => "application/pdf",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The files of `paths` a field or box takes: of a kind it takes, 25 MB at most each,
+/// 10 at most, one unless it takes more.
+pub fn taken(
+    paths: &[std::path::PathBuf],
+    accept: &str,
+    multiple: bool,
+) -> Vec<std::path::PathBuf> {
+    paths
+        .iter()
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            accepts(accept, &name)
+                && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= FILE_BYTES_MOST)
+        })
+        .take(if multiple { FILES_MOST } else { 1 })
+        .cloned()
+        .collect()
+}
+
+/// What a list of files says in one line: the one's name, or how many.
+pub fn files_said(files: &[Value]) -> String {
+    match files {
+        [] => String::new(),
+        [one] => one
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("file")
+            .to_string(),
+        many => {
+            let pictures = many.iter().all(|f| {
+                f.get("mime")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.starts_with("image/"))
+            });
+            format!(
+                "{} {}",
+                many.len(),
+                if pictures { "photos" } else { "files" }
+            )
+        }
+    }
 }
 
 impl Node {
@@ -2732,6 +2917,16 @@ impl Node {
                     let most = f("max").unwrap_or(100.0).max(min);
                     (min, most, f("step").filter(|s| *s > 0.0).unwrap_or(1.0))
                 },
+                accept: text(v, "accept"),
+                multiple: v.get("multiple") == Some(&Value::Bool(true)),
+                files: match v.get("value") {
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .filter(|f| f.get("file").is_some())
+                        .cloned()
+                        .collect(),
+                    _ => Vec::new(),
+                },
             },
             "select" => {
                 let options: &[Value] = match v.get("options") {
@@ -2827,6 +3022,7 @@ impl Node {
             burst: v.get("fx").and_then(|f| words(f, "burst")),
             step: sound::step(v.get("step")),
             fx: sound::fx_sound(v.get("fx")),
+            drop: v.get("drop").and_then(DropBox::of).map(Arc::new),
         })
     }
 
@@ -2842,6 +3038,11 @@ impl Node {
                 name, value, kind, ..
             } if !name.is_empty() && kind == "checkbox" => {
                 out.push(field(name, Value::Bool(value == "true")))
+            }
+            Kind::Input {
+                name, kind, files, ..
+            } if !name.is_empty() && kind == "file" => {
+                out.push(field(name, Value::Array(files.clone())))
             }
             Kind::Input { name, value, .. } if !name.is_empty() => {
                 out.push(field(name, Value::String(value.clone())))
@@ -2875,6 +3076,12 @@ pub fn reply_lines(fields: &[(String, Value)]) -> String {
                 Value::Bool(true) => "yes".to_string(),
                 Value::Bool(false) => "no".to_string(),
                 Value::Null => String::new(),
+                // A file field's files, by name.
+                Value::Array(files) => files
+                    .iter()
+                    .map(|f| f.get("name").and_then(Value::as_str).unwrap_or("file"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 other => other.to_string(),
             };
             format!("{name}: {said}")
@@ -2887,7 +3094,6 @@ pub fn reply_lines(fields: &[(String, Value)]) -> String {
 mod tests {
     use super::*;
     use gpui::ProjectiveTransform;
-    use serde_json::json;
 
     #[test]
     fn reads_a_view() {
@@ -3034,6 +3240,97 @@ mod tests {
         assert!(asked.asks.is_empty() && asked.outside);
         let same = v.changed(&json!({"rev": 2})).unwrap();
         assert_eq!(same.asks.len(), 1);
+    }
+
+    #[test]
+    fn reads_file_fields_and_boxes_that_take_a_drop() {
+        let photo = json!({"file": "aa", "name": "IMG_1.jpg", "mime": "image/jpeg", "size": 9, "w": 4, "h": 3});
+        let v = View::of(&json!({"id": "split", "v": 2, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "box", "id": "n1", "form": {"action": "reply"}, "c": [
+                {"t": "input", "id": "n2", "kind": "file", "name": "receipt", "accept": "image/*", "value": [photo.clone()]}]},
+            {"t": "box", "id": "n3", "drop": {"accept": ".csv", "multiple": false, "press": {"action": "agent", "value": "the export"}}, "c": []},
+            {"t": "box", "id": "n4", "drop": {"on": "h1"}, "c": []}]}}))
+        .unwrap();
+        let field = &v.tree.c[0].c[0];
+        let Kind::Input {
+            kind,
+            accept,
+            multiple,
+            files,
+            ..
+        } = &field.kind
+        else {
+            panic!("it's a field")
+        };
+        assert_eq!(
+            (kind.as_str(), accept.as_str(), *multiple),
+            ("file", "image/*", false)
+        );
+        assert_eq!(files, &vec![photo.clone()]);
+        // Its picture is fetched to draw small, and its form sends its files.
+        assert_eq!(v.pictures(), vec!["aa".to_string()]);
+        let Kind::Box {
+            form: Some(form), ..
+        } = &v.tree.c[0].kind
+        else {
+            panic!("it's a form")
+        };
+        assert_eq!(form.fields[0].start, json!([photo]));
+        assert_eq!(
+            reply_lines(&[(
+                "receipt".into(),
+                json!([{"name": "a.jpg"}, {"name": "b.jpg"}])
+            )]),
+            "receipt: a.jpg, b.jpg"
+        );
+        // A box without a script sends its action with them; with one, its handler hears them.
+        let d = v.tree.c[1].drop.as_deref().unwrap();
+        assert_eq!((d.accept.as_str(), d.multiple), (".csv", false));
+        assert_eq!(d.to, FilesTo::Action("agent".into(), json!("the export")));
+        let h = v.tree.c[2].drop.as_deref().unwrap();
+        assert!(h.multiple && h.to == FilesTo::Handler("h1".into()));
+        for to in [
+            FilesTo::Handler("h1".into()),
+            FilesTo::Keep("photos".into()),
+            FilesTo::Form,
+            FilesTo::Action("reply".into(), json!("x")),
+        ] {
+            assert_eq!(FilesTo::of(&to.json()), Some(to));
+        }
+    }
+
+    #[test]
+    fn takes_the_files_a_field_takes() {
+        assert!(accepts("", "a.bin"));
+        assert!(accepts("image/*,.csv", "IMG_1.JPG") && accepts("image/*,.csv", "Bank.CSV"));
+        assert!(!accepts("image/*,.csv", "notes.txt"));
+        assert!(accepts("application/json", "plan.json") && !accepts("image/png", "a.jpg"));
+        let dir = std::env::temp_dir().join(format!("loom-weft-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<std::path::PathBuf> = ["a.jpg", "b.png", "c.txt"]
+            .iter()
+            .map(|n| {
+                let p = dir.join(n);
+                std::fs::write(&p, b"x").unwrap();
+                p
+            })
+            .collect();
+        assert_eq!(taken(&paths, "image/*", true), paths[..2].to_vec());
+        assert_eq!(taken(&paths, "image/*", false), paths[..1].to_vec());
+        assert_eq!(
+            taken(&[dir.join("gone.jpg")], "", true),
+            Vec::<std::path::PathBuf>::new()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(files_said(&[json!({"name": "a.csv"})]), "a.csv");
+        assert_eq!(
+            files_said(&[json!({"mime": "image/png"}), json!({"mime": "image/jpeg"})]),
+            "2 photos"
+        );
+        assert_eq!(
+            files_said(&[json!({"mime": "image/png"}), json!({"mime": "text/csv"})]),
+            "2 files"
+        );
     }
 
     #[test]

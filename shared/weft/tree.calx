@@ -86,10 +86,16 @@ struct B {
     steps: List<Json>
     // The ids `key` gave, so a key used twice is given once.
     keyed: LinkedMap<String, bool>
+    // How many file fields and drop boxes it has (docs/weft-spec.md, "Files"),
+    // how deep in forms the element being built is, and whether the view keeps
+    // its fields.
+    files: i64
+    in_form: i64
+    keep: bool
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>() }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false }
 }
 
 impl B {
@@ -1243,7 +1249,9 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     if listed(BOXES, name.copy()) {
         let pre = ctx.pre
         let inner = child_ctx(sty.copy_sty(), pre)
+        if name == "form" { b.in_form += 1 }
         var kids = build_kids(mut b, kids_of(el.copy()), inner)
+        if name == "form" { b.in_form -= 1 }
         if name == "stack" {
             var placed = List<Json>()
             for k in kids {
@@ -1275,7 +1283,8 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         } else {
             // A box of text alone is that text, when the text has nothing of its own.
             if let t = as_text(kids2.copy()) {
-                let its_own = t.get(String("s")) != none or t.get(String("press")) != none or t.get(String("tip")) != none
+                // A drop box stays a box, which the apps light under a file.
+                let its_own = t.get(String("s")) != none or t.get(String("press")) != none or t.get(String("tip")) != none or has(el.copy(), "drop")
                 if its_own { built = container(s2.copy(), kids2.copy()) }
                 if built == Json.Null and name != "view" and name != "form" and name != "scroll" and name != "stack" { built = merge_text(s2.copy(), t) }
             }
@@ -1411,9 +1420,11 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         // An icon and words in a button go side by side, as its inline-flex says.
         built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { with_style(container(sty, kids), Obj.new().s("dir", String("row")).done()) }
         if flag(el.copy(), "disabled") { built = set_field(built, "disabled", Json.Bool(true)) }
+    } else if name == "input" and a_str(el.copy(), "type") == some(String("file")) {
+        built = file_input(mut b, el.copy(), sty)
     } else if name == "input" or name == "textarea" {
         let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
-        if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color or search") }
+        if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color, search or file") }
         var s = sty.s.copy()
         if kind == "range" or kind == "checkbox" or kind == "color" {
             // Their look is the app's own control's.
@@ -1568,9 +1579,19 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         return List<Json>()
     }
     // Pressing it, and words under the pointer.
-    // A form's action is its own, sent with its fields by its submit button.
-    if name != "form" {
+    // A form's action is its own, sent with its fields by its submit button, and
+    // a drop box's without a script is what its files are sent with.
+    let dropping = flag(el.copy(), "drop")
+    if name != "form" and not (dropping and not b.logic) {
         if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
+    }
+    // Files dropped or pasted on it (docs/weft-spec.md, "Files").
+    if dropping {
+        if listed(BOXES, name.copy()) and name != "view" and name != "form" {
+            if let d = drop_of(mut b, el.copy()) { built = set_field(built, "drop", d) }
+        } else {
+            b.problem(el.copy(), String("drop goes on a box: <box drop onDrop=\{(files) => …\}>"))
+        }
     }
     if name == "a" and has(el.copy(), "href") and built.get(String("press")) == none and boxy(el.copy()) {
         let href = a_str(el.copy(), "href") ?? String()
@@ -1822,6 +1843,91 @@ fn input_of(b: mut B, el: Json) -> (Json, Json) {
         }
     }
     return (if pointers > 0 { ptr.done() } else { Json.Null }, if keyed > 0 { keys.done() } else { Json.Null })
+}
+
+// --- Files (docs/weft-spec.md, "Files") ---
+
+// The most files a pick, a drop or a paste gives a view, and the most bytes of each.
+pub const FILES_MOST: i64 = 10
+pub const FILE_BYTES_MOST: i64 = 25000000
+
+// What a file field or a drop box takes, as its `accept` says, checked: types and
+// endings, as HTML's are (`image/*,.csv`), joined by commas; "" for anything.
+fn accept_of(b: mut B, el: Json) -> String {
+    let given = a_str(el.copy(), "accept") ?? String()
+    var out = List<String>()
+    for piece in given.split(",") {
+        let p = piece.trim().to_lower_root()
+        if p.len() == 0 { continue }
+        let ending = p.starts_with(".") and p.len() > 1 and not p.contains("/")
+        let kind = p.contains("/") and not p.starts_with("/") and not p.ends_with("/")
+        if not ending and not kind {
+            b.problem(el.copy(), "accept has \"{p}\", which isn't a type or an ending: accept=\"image/*,.csv\"")
+            continue
+        }
+        out.push(p.copy())
+    }
+    return out.join(",")
+}
+
+// An <input type="file">: a field the person picks files with, which its script
+// hears (onPick), its form sends, or a view that keeps its fields keeps.
+fn file_input(b: mut B, el: Json, sty: Sty) -> Json {
+    b.files += 1
+    var n = Obj.new().s("t", String("input")).j("s", sty.s.copy()).s("kind", String("file"))
+    for k in ["name", "placeholder"] {
+        if let v = a_str(el.copy(), k) { n = n.s(k, v) }
+    }
+    let accept = accept_of(mut b, el.copy())
+    if accept.len() > 0 { n = n.s("accept", accept) }
+    if flag(el.copy(), "multiple") { n = n.b("multiple", true) }
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onPick", "onChange"]) {
+            n = n.s("on", h)
+        } else if b.in_form == 0 {
+            b.problem(el.copy(), String("a file field hears what's picked with onPick=\{(files) => …\}"))
+        } else if a_str(el.copy(), "name") == none {
+            b.problem(el.copy(), String("a file field in a form needs a name, which its files are sent by: name=\"photos\""))
+        }
+    } else if has(el.copy(), "onPick") {
+        b.problem(el.copy(), String("onPick needs logic: put the view in a <script>, whose View() draws it, or the field in a <form>"))
+    } else if b.in_form == 0 and not b.keep {
+        b.problem(el.copy(), String("a file field does nothing here: put it in a <form action=\"reply\">, give the <view> keep, or hear it with onPick in a script"))
+    } else if a_str(el.copy(), "name") == none {
+        b.problem(el.copy(), String("a file field needs a name, which its files are sent or kept by: name=\"photos\""))
+    }
+    return n.done()
+}
+
+// A box's `drop`: what it takes dropped or pasted on it, and what hears it, its
+// script's onDrop, or without a script the action its files are sent with.
+fn drop_of(b: mut B, el: Json) -> Json? {
+    b.files += 1
+    var d = Obj.new()
+    let accept = accept_of(mut b, el.copy())
+    if accept.len() > 0 { d = d.s("accept", accept) }
+    // A box takes several files unless multiple={false} says otherwise.
+    d = d.b("multiple", a_json(el.copy(), "multiple") != some(Json.Bool(false)))
+    if b.logic {
+        let h = handler_of(el.copy(), ["onDrop"]) else {
+            b.problem(el.copy(), String("a drop box hears its files with onDrop=\{(files) => …\}"))
+            return none
+        }
+        return some(d.s("on", h).done())
+    }
+    if has(el.copy(), "onDrop") {
+        b.problem(el.copy(), String("onDrop needs logic: put the view in a <script>, or send the files with action=\"agent\""))
+        return none
+    }
+    let action = a_str(el.copy(), "action") ?? String()
+    if action != "reply" and action != "agent" {
+        b.problem(el.copy(), String("a drop box without a script sends its files with action=\"reply\" or action=\"agent\""))
+        return none
+    }
+    b.uses(el.copy(), action.copy())
+    var press = Obj.new().s("action", action)
+    if let v = a_json(el.copy(), "value") { press = press.j("value", v) }
+    return some(d.j("press", press.done()).done())
 }
 
 // --- Particles (docs/weft-spec.md, "Particles") ---
@@ -3272,6 +3378,7 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
 // components it can draw by name.
 fn started(root_el: Json, problems: List<String>, saved: Json, logic: bool) -> B {
     var b = fresh(problems, logic)
+    b.keep = flag(root_el.copy(), "keep") and not logic
     // Templates first, then the person's saved components, then the view's own.
     gather_components(mut b, parse(String(templates.SOURCE)).root)
     gather_saved(mut b, saved)
@@ -3364,9 +3471,10 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     for p in sound.checked(Json.Object(b.sounds.copy()), Json.Object(b.seqs.copy()), b.plays.copy(), b.steps.copy()) {
         if b.problems.len() < 30 { b.problems.push(p.copy()) }
     }
-    // A view with what an older app can't draw (Weft 2's drawings, or
-    // particles) is Weft 2's, which such an app shows as its picture.
-    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    // A view with what an older app can't draw (Weft 2's drawings, particles,
+    // or a file field or a drop box) is Weft 2's, which such an app shows as its
+    // picture.
+    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
     if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k, mut b, line(root_el.copy()))) }
@@ -3703,6 +3811,53 @@ fn a_view_keeps_its_fields_and_names_its_agents() {
     assert(b.view.get(String("keep")) == some(Json.Bool(true)) and "{b.view.get(String("agents")) ?? Json.Null}" == #"["Juniper","Pip"]"#)
     let logic = build(String("<view keep><script>export default function View() \{ return <text>x</text> \}</script></view>"), Json.Null, Json.Null)
     assert(logic.problems.len() == 1 and logic.problems[0].contains("keep is for a view without a script"), "{logic.problems}")
+}
+
+@test
+fn a_file_field_and_a_drop_box_take_files() {
+    // In a form, sent with it: Weft 2, with what it takes.
+    let form = build(String(#"<view><form action="reply"><label>Receipt <input type="file" name="receipt" accept="image/*, .HEIC" /></label><button type="submit">Send</button></form></view>"#), Json.Null, Json.Null)
+    assert(form.problems.len() == 0, "{form.problems}")
+    let said = "{form.view}"
+    assert(form.view.get(String("v")) == some(Json.Int(2)), said)
+    assert(said.contains(#""t":"input""#) and said.contains(#""kind":"file""#) and said.contains(#""accept":"image/*,.heic""#) and said.contains(#""name":"receipt""#), said)
+    // Kept by a view that keeps its fields.
+    let kept = build(String(#"<view keep><input type="file" name="photos" multiple /></view>"#), Json.Null, Json.Null)
+    assert(kept.problems.len() == 0 and "{kept.view}".contains(#""multiple":true"#), "{kept.problems}")
+    // Alone, without a script, it does nothing, so it's a mistake; as is an accept that isn't one.
+    let alone = build(String(#"<view><input type="file" /></view>"#), Json.Null, Json.Null)
+    assert(alone.problems.len() == 1 and alone.problems[0].contains("does nothing here"), "{alone.problems}")
+    let odd = build(String(#"<view keep><input type="file" name="f" accept="pictures" /></view>"#), Json.Null, Json.Null)
+    assert(odd.problems.len() == 1 and odd.problems[0].contains("isn't a type or an ending"), "{odd.problems}")
+    // A drop box without a script sends its files with an action it declares.
+    let drop = build(String(#"<view actions="agent"><box drop accept=".csv" action="agent" value="the bank export" class="p-6 border border-dashed">Drop a CSV</box></view>"#), Json.Null, Json.Null)
+    assert(drop.problems.len() == 0, "{drop.problems}")
+    let d = "{drop.view}"
+    assert(d.contains(#""drop":{"accept":".csv","multiple":true,"press":{"action":"agent","value":"the bank export"}}"#) and not d.contains(#""press":{"action":"agent","value":"the bank export"},"#), d)
+    assert(drop.view.get(String("v")) == some(Json.Int(2)))
+    // A box of words alone stays a box when it takes drops.
+    assert(d.contains(#""t":"box""#), d)
+    let silent = build(String(#"<view><box drop>Drop here</box></view>"#), Json.Null, Json.Null)
+    assert(silent.problems.len() == 1 and silent.problems[0].contains("reply\" or action=\"agent\""), "{silent.problems}")
+    let on_text = build(String(#"<view actions="agent"><text drop action="agent">x</text></view>"#), Json.Null, Json.Null)
+    assert(on_text.problems.any(|p| p.contains("drop goes on a box")), "{on_text.problems}")
+}
+
+@test
+fn what_logic_draws_hears_files() {
+    let source = String("<view><script>export default function View() \{\}</script></view>")
+    let pick = Obj.new().s("el", String("input")).j("a", Obj.new().s("type", String("file")).s("accept", String("image/*")).b("multiple", true).j("onPick", Obj.new().s("$h", String("h0")).done()).done()).j("k", Json.Array(List<Json>())).done()
+    let drop = Obj.new().s("el", String("box")).j("a", Obj.new().b("drop", true).b("multiple", false).j("onDrop", Obj.new().s("$h", String("h1")).done()).j("onClick", Obj.new().s("$h", String("h2")).done()).done()).j("k", Json.Array([Obj.new().s("text", String("Drop a photo")).done()])).done()
+    let col = Obj.new().s("el", String("col")).j("a", Obj.new().done()).j("k", Json.Array([pick, drop])).done()
+    let b = build_drawn(source.copy(), col, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains(#""kind":"file""#) and text.contains(#""on":"h0""#) and text.contains(#""drop":{"multiple":false,"on":"h1"}"#) and text.contains(#""press":{"handler":"h2"}"#), text)
+    // A drop box needs its onDrop, and a file field its onPick.
+    let deaf = Obj.new().s("el", String("box")).j("a", Obj.new().b("drop", true).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source.copy(), deaf, Json.Null, Json.Null).problems.any(|p| p.contains("onDrop")))
+    let field = Obj.new().s("el", String("input")).j("a", Obj.new().s("type", String("file")).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source, field, Json.Null, Json.Null).problems.any(|p| p.contains("onPick")))
 }
 
 @test

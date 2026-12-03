@@ -128,6 +128,16 @@ pub fn keeps(view: Json, name: String) -> bool {
     return false
 }
 
+// Whether the field `view` keeps as `name` is a file field.
+pub fn keeps_files(view: Json, name: String) -> bool {
+    var all = List<Json>()
+    nodes_in(at(view, "tree"), mut all)
+    for n in all {
+        if str_at(n.copy(), "keep") == some(name.copy()) and str_at(n, "kind") == some(String("file")) { return true }
+    }
+    return false
+}
+
 // The most of a kept field's value, in bytes of its JSON.
 pub const KEPT_MOST: usize = 10000
 // The most of a view's state.
@@ -136,11 +146,14 @@ pub const STATE_MOST: usize = 262144
 // `view` with its field `name` set to `value`, kept as its state and shown in
 // its tree, one rev on; or why it can't be.
 pub fn with_field(view: Json, name: String, value: Json) -> Json ! Error {
+    // A file field keeps its files, which the instance has checked.
+    let files = keeps_files(view.copy(), name.copy())
     match value {
-        Json.Bool(_) => {},
-        Json.Int(_) => {},
-        Json.Float(_) => {},
-        Json.Str(_) => {},
+        Json.Bool(_) => if files { fail "a file field keeps a list of files" },
+        Json.Int(_) => if files { fail "a file field keeps a list of files" },
+        Json.Float(_) => if files { fail "a file field keeps a list of files" },
+        Json.Str(_) => if files { fail "a file field keeps a list of files" },
+        Json.Array(_) => if not files { fail "a kept field's value is words, a number or true or false" },
         _ => fail "a kept field's value is words, a number or true or false",
     }
     if "{value}".len() > KEPT_MOST { fail "a kept field's value is {KEPT_MOST} bytes at most" }
@@ -291,7 +304,7 @@ pub fn drawn_with(p: Prepared, had: Json, elements: Json, state: Json) -> Made {
 
 // What a view's logic changes in it, which a kept copy of it takes on: the
 // rest (its pictures) stays the kept one's.
-const LIVE_FIELDS: str = "v tree state data rev title width keyframes sounds seqs stopped data_errors asks"
+const LIVE_FIELDS: str = "v tree state data rev title width keyframes sounds seqs stopped data_errors asks picked"
 
 // `kept`, a view as a message keeps it, with what `now` (the same view, as its
 // logic left it) has changed.
@@ -437,9 +450,12 @@ pub fn changed(had: Json, args: Json, saved: Json) -> Made {
         let next = merge(had.copy(), Obj.new().i("rev", (int_at(had.copy(), "rev") ?? 0) + 1).done())
         return Made { view: in_theme(next, theme ?? String("auto")), problems: List<String>(), warnings: List<String>() }
     }
-    var m = made(given.done(), id, (int_at(had, "rev") ?? 0) + 1, saved)
+    var m = made(given.done(), id, (int_at(had.copy(), "rev") ?? 0) + 1, saved)
     if m.problems.len() > 0 { return m }
     if let t = theme { m.view = in_theme(m.view.copy(), t) }
+    // The files its person gave it stay its script's to read.
+    let picked = at(had, "picked")
+    if picked != Json.Null { m.view = merge(m.view.copy(), Obj.new().j("picked", picked).done()) }
     return m
 }
 
@@ -1058,8 +1074,10 @@ pub fn answer_refused(view: Json, node: String, action: str) -> String {
     if not declares(view.copy(), String(action)) { return "That view has no {action} action." }
     let n = node_in(at(view, "tree"), node.copy()) else return "There's no {node} in that view."
     if str_at(at(n.copy(), "form"), "action") == some(String(action)) { return String() }
-    if action == "reply" and str_at(at(n, "press"), "action") == some(String("reply")) { return String() }
-    return if action == "reply" { "{node} isn't a button or a form that replies." } else { "{node} isn't a form that sends to the agent." }
+    if action == "reply" and str_at(at(n.copy(), "press"), "action") == some(String("reply")) { return String() }
+    // A box that takes a drop replies with the files dropped in it.
+    if action == "reply" and str_at(at(at(n, "drop"), "press"), "action") == some(String("reply")) { return String() }
+    return if action == "reply" { "{node} isn't a button, a form or a drop box that replies." } else { "{node} isn't a form that sends to the agent." }
 }
 
 // `view` answered through `node` at `at_ms`: a form, with its fields' `values`
@@ -1226,6 +1244,10 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
                 n = quiet(without(without(n, "press"), "v"), 0.45)
                 n = merge(n, Obj.new().b("disabled", true).done())
             }
+            // A box that replies with what's dropped on it takes no more.
+            if str_at(at(at(n.copy(), "drop"), "press"), "action") == some(String("reply")) {
+                n = merge(quiet(without(n, "drop"), 0.45), Obj.new().b("disabled", true).done())
+            }
             return (n, false)
         },
         _ => return (j.copy(), false),
@@ -1285,6 +1307,19 @@ pub fn pressed(id: String, value: Json) -> String {
         other => "{other}",
     }
     return "In your view {id}, your person pressed: {given}"
+}
+
+// What an agent is told of files its person dropped on a box in its view
+// `id` that sends them to it (`value`, the box's): the files come with it.
+pub fn dropped(id: String, value: Json, files: List<Json>) -> String {
+    var names = List<String>()
+    for f in files { names.push(str_at(f, "name") ?? String("a file")) }
+    let given = match value {
+        Json.Str(s) => ": {s}",
+        Json.Null => String(),
+        other => ": {other}",
+    }
+    return "In your view {id}, your person dropped {names.join(", ")}{given}"
 }
 
 @test
@@ -1576,6 +1611,18 @@ fn a_button_that_replied_stays_picked() {
     // Beside it, "Sent", with no time when there's none to say.
     let line = node_in(tree, "{buttons[1]}-sent") ?? Json.Null
     assert("{line}".contains("\"Sent\"") and not "{line}".contains(" · "), "{line}")
+}
+
+@test
+fn a_box_that_replied_with_files_locks_the_others() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","drop":{"multiple":true,"press":{"action":"reply"}},"c":[]},{"t":"box","id":"n2","drop":{"multiple":true,"press":{"action":"reply","value":"the export"}},"c":[]},{"t":"box","id":"n3","drop":{"multiple":true,"press":{"action":"agent"}},"c":[]}]}"#))!
+    let view = Obj.new().s("id", String("v")).i("rev", 1).j("tree", tree).done()
+    let a = at(answered(view, String("n1"), Json.Null, 1000, String()), "tree")
+    // The one dropped on is the answer; the other that replies takes no more; one to the agent still does.
+    assert(at(node_in(a.copy(), String("n1")) ?? Json.Null, "drop") == Json.Null)
+    let other = node_in(a.copy(), String("n2")) ?? Json.Null
+    assert(at(other.copy(), "drop") == Json.Null and bool_at(other, "disabled") == some(true))
+    assert(at(node_in(a, String("n3")) ?? Json.Null, "drop") != Json.Null)
 }
 
 @test

@@ -16494,8 +16494,8 @@
            ],
            [
             "L",
-            181.998,
-            130.454
+            97.629,
+            170.696
            ]
           ],
           "stroke": "@ink",
@@ -16512,8 +16512,8 @@
            ],
            [
             "L",
-            144.214,
-            53.306
+            205.748,
+            148.606
            ]
           ],
           "stroke": "@ink",
@@ -16525,13 +16525,13 @@
           "d": [
            [
             "M",
-            147.937,
-            131.506
+            113.556,
+            122.679
            ],
            [
             "L",
-            40.316,
-            122.469
+            212.219,
+            166.606
            ]
           ],
           "stroke": "@accent",
@@ -16595,6 +16595,601 @@
     ]
    },
    "state": {}
+  }
+ },
+ {
+  "name": "collage",
+  "view": {
+   "v": 2,
+   "title": "Collage",
+   "width": "fit",
+   "actions": [
+    "export"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 1,
+   "source": "<view title=\"Collage\" width=\"fit\" actions=\"export\">\n<script>\n  type Photo = { file: string, name: string, w?: number, h?: number }\n  export const state = { photos: [] as Photo[], saved: \"\" }\n\n  // Photos picked or dropped fill the grid in order, the newest nine kept.\n  function add(files: Photo[]) {\n    state.photos = [...state.photos, ...files].slice(-9)\n    state.saved = \"\"\n  }\n\n  async function save() {\n    const f = await act(\"export\", { node: \"grid\", name: \"Collage\" })\n    state.saved = f.name\n  }\n\n  export default function View() {\n    const cells = Array.from({ length: 9 }, (_, i) => state.photos[i])\n    return (\n      <col class=\"w-[320px] gap-3 p-4 rounded-2xl border border-line bg-raised\">\n        <row class=\"items-center gap-2\">\n          <h3 class=\"text-[15px] font-semibold\">Collage</h3>\n          <spacer />\n          <text class=\"text-xs text-ink-3 tabular-nums\">{state.photos.length} of 9</text>\n        </row>\n        <box id=\"grid\" drop accept=\"image/*\" onDrop={add} class=\"grid grid-cols-3 gap-1 p-1 rounded-xl bg-raised-2\">\n          {cells.map((p) => p\n            ? <img src={\"loom:file/\" + p.file} alt={p.name} fit=\"cover\" class=\"w-full aspect-square rounded-md\" />\n            : <box class=\"w-full aspect-square rounded-md bg-bg\" />)}\n        </box>\n        <input type=\"file\" accept=\"image/*\" multiple onPick={add} />\n        <row class=\"gap-2 items-center\">\n          <button variant=\"ghost\" disabled={state.photos.length === 0} onClick={() => { state.photos = []; state.saved = \"\" }}>Clear</button>\n          <spacer />\n          {state.saved && <text class=\"text-xs text-ink-3\">Saved {state.saved}</text>}\n          <button disabled={state.photos.length === 0} onClick={save}>Export</button>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": 320,
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 15,
+           "weight": 600,
+           "lh": 1.375
+          },
+          "runs": [
+           {
+            "text": "Collage"
+           }
+          ],
+          "heading": 3
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "lh": 1.4,
+           "num": "tabular"
+          },
+          "runs": [
+           {
+            "text": "6 of 9"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
+         "gap": [
+          4,
+          4
+         ],
+         "p": [
+          4,
+          4,
+          4,
+          4
+         ],
+         "r": [
+          14,
+          14,
+          14,
+          14
+         ],
+         "bg": "@raised-2"
+        },
+        "c": [
+         {
+          "t": "img",
+          "id": "n7",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-tall",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n8",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-dusk",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n9",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-leaf",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n10",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-noon",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n11",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-rain",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n12",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-night",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "box",
+          "id": "n13",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@bg"
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n14",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@bg"
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n15",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@bg"
+          },
+          "c": []
+         }
+        ],
+        "drop": {
+         "accept": "image/*",
+         "multiple": true,
+         "on": "h0"
+        },
+        "ref": "grid"
+       },
+       {
+        "t": "input",
+        "id": "n16",
+        "s": {
+         "h": 34,
+         "fg": "@ink",
+         "size": 13,
+         "lh": 1.45,
+         "p": [
+          0,
+          12,
+          0,
+          12
+         ],
+         "bw": [
+          1,
+          1,
+          1,
+          1
+         ],
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ],
+         "bc": "@line-strong",
+         "bg": "@bg"
+        },
+        "kind": "file",
+        "accept": "image/*",
+        "multiple": true,
+        "on": "h1"
+       },
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n18",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "runs": [
+           {
+            "text": "Clear"
+           }
+          ],
+          "press": {
+           "handler": "h2"
+          }
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n20",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "runs": [
+           {
+            "text": "Export"
+           }
+          ],
+          "press": {
+           "handler": "h3"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "photos": [
+     {
+      "file": "sample-tall",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 132,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-dusk",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 132,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-leaf",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 132,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-noon",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 131,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-rain",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 133,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-night",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 133,
+      "w": 60,
+      "h": 60
+     }
+    ],
+    "saved": ""
+   },
+   "picked": [
+    {
+     "file": "sample-tall",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 132,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-dusk",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 132,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-leaf",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 132,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-noon",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 131,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-rain",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 133,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-night",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 133,
+     "w": 60,
+     "h": 60
+    }
+   ]
   }
  },
  {
@@ -18017,7 +18612,7 @@
           },
           "runs": [
            {
-            "text": "20"
+            "text": "16"
            }
           ]
          },
@@ -18071,7 +18666,7 @@
           },
           "runs": [
            {
-            "text": "58"
+            "text": "42"
            }
           ]
          },
@@ -18125,7 +18720,7 @@
           },
           "runs": [
            {
-            "text": "14"
+            "text": "28"
            }
           ]
          },
@@ -18151,7 +18746,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796306505685
+    "now": 1796321851147
    }
   }
  },
@@ -70758,9 +71353,9 @@
     "wx_place": "Voss",
     "wx": [
      {
-      "time": "2026-12-03T15:00:00+01:00",
+      "time": "2026-12-03T19:00:00+01:00",
       "day": "Thursday",
-      "hour": 15,
+      "hour": 19,
       "temp": -4.0,
       "feels": -9.2,
       "precip": 1.6,
@@ -70773,71 +71368,11 @@
       "now": true
      },
      {
-      "time": "2026-12-03T16:00:00+01:00",
-      "day": "Thursday",
-      "hour": 16,
-      "temp": -5.0,
-      "feels": -10.4,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": false
-     },
-     {
-      "time": "2026-12-03T17:00:00+01:00",
-      "day": "Thursday",
-      "hour": 17,
-      "temp": -6.0,
-      "feels": -11.7,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": false
-     },
-     {
-      "time": "2026-12-03T18:00:00+01:00",
-      "day": "Thursday",
-      "hour": 18,
-      "temp": -7.0,
-      "feels": -12.9,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": false
-     },
-     {
-      "time": "2026-12-03T19:00:00+01:00",
-      "day": "Thursday",
-      "hour": 19,
-      "temp": -8.0,
-      "feels": -14.1,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": false
-     },
-     {
       "time": "2026-12-03T20:00:00+01:00",
       "day": "Thursday",
       "hour": 20,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -70851,8 +71386,8 @@
       "time": "2026-12-03T21:00:00+01:00",
       "day": "Thursday",
       "hour": 21,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -70866,8 +71401,8 @@
       "time": "2026-12-03T22:00:00+01:00",
       "day": "Thursday",
       "hour": 22,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70881,8 +71416,8 @@
       "time": "2026-12-03T23:00:00+01:00",
       "day": "Thursday",
       "hour": 23,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70896,8 +71431,8 @@
       "time": "2026-12-04T00:00:00+01:00",
       "day": "Friday",
       "hour": 0,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70911,8 +71446,8 @@
       "time": "2026-12-04T01:00:00+01:00",
       "day": "Friday",
       "hour": 1,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70926,8 +71461,8 @@
       "time": "2026-12-04T02:00:00+01:00",
       "day": "Friday",
       "hour": 2,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70941,8 +71476,8 @@
       "time": "2026-12-04T03:00:00+01:00",
       "day": "Friday",
       "hour": 3,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70956,8 +71491,8 @@
       "time": "2026-12-04T04:00:00+01:00",
       "day": "Friday",
       "hour": 4,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70971,8 +71506,8 @@
       "time": "2026-12-04T05:00:00+01:00",
       "day": "Friday",
       "hour": 5,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -70986,8 +71521,8 @@
       "time": "2026-12-04T06:00:00+01:00",
       "day": "Friday",
       "hour": 6,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71001,8 +71536,8 @@
       "time": "2026-12-04T07:00:00+01:00",
       "day": "Friday",
       "hour": 7,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71016,8 +71551,8 @@
       "time": "2026-12-04T08:00:00+01:00",
       "day": "Friday",
       "hour": 8,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71031,8 +71566,8 @@
       "time": "2026-12-04T09:00:00+01:00",
       "day": "Friday",
       "hour": 9,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71046,8 +71581,8 @@
       "time": "2026-12-04T10:00:00+01:00",
       "day": "Friday",
       "hour": 10,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71061,8 +71596,8 @@
       "time": "2026-12-04T11:00:00+01:00",
       "day": "Friday",
       "hour": 11,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71076,8 +71611,8 @@
       "time": "2026-12-04T12:00:00+01:00",
       "day": "Friday",
       "hour": 12,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71091,8 +71626,8 @@
       "time": "2026-12-04T13:00:00+01:00",
       "day": "Friday",
       "hour": 13,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71106,8 +71641,8 @@
       "time": "2026-12-04T14:00:00+01:00",
       "day": "Friday",
       "hour": 14,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71121,8 +71656,8 @@
       "time": "2026-12-04T15:00:00+01:00",
       "day": "Friday",
       "hour": 15,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71136,8 +71671,8 @@
       "time": "2026-12-04T16:00:00+01:00",
       "day": "Friday",
       "hour": 16,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71151,8 +71686,8 @@
       "time": "2026-12-04T17:00:00+01:00",
       "day": "Friday",
       "hour": 17,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71166,8 +71701,8 @@
       "time": "2026-12-04T18:00:00+01:00",
       "day": "Friday",
       "hour": 18,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71181,8 +71716,8 @@
       "time": "2026-12-04T19:00:00+01:00",
       "day": "Friday",
       "hour": 19,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71196,8 +71731,8 @@
       "time": "2026-12-04T20:00:00+01:00",
       "day": "Friday",
       "hour": 20,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71211,8 +71746,8 @@
       "time": "2026-12-04T21:00:00+01:00",
       "day": "Friday",
       "hour": 21,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71226,8 +71761,8 @@
       "time": "2026-12-04T22:00:00+01:00",
       "day": "Friday",
       "hour": 22,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71241,8 +71776,8 @@
       "time": "2026-12-04T23:00:00+01:00",
       "day": "Friday",
       "hour": 23,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71256,8 +71791,8 @@
       "time": "2026-12-05T00:00:00+01:00",
       "day": "Saturday",
       "hour": 0,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71271,8 +71806,8 @@
       "time": "2026-12-05T01:00:00+01:00",
       "day": "Saturday",
       "hour": 1,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71286,8 +71821,8 @@
       "time": "2026-12-05T02:00:00+01:00",
       "day": "Saturday",
       "hour": 2,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71301,8 +71836,8 @@
       "time": "2026-12-05T03:00:00+01:00",
       "day": "Saturday",
       "hour": 3,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71316,8 +71851,8 @@
       "time": "2026-12-05T04:00:00+01:00",
       "day": "Saturday",
       "hour": 4,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71331,8 +71866,8 @@
       "time": "2026-12-05T05:00:00+01:00",
       "day": "Saturday",
       "hour": 5,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71346,8 +71881,8 @@
       "time": "2026-12-05T06:00:00+01:00",
       "day": "Saturday",
       "hour": 6,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71361,8 +71896,8 @@
       "time": "2026-12-05T07:00:00+01:00",
       "day": "Saturday",
       "hour": 7,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71376,8 +71911,8 @@
       "time": "2026-12-05T08:00:00+01:00",
       "day": "Saturday",
       "hour": 8,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71391,8 +71926,8 @@
       "time": "2026-12-05T09:00:00+01:00",
       "day": "Saturday",
       "hour": 9,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71406,8 +71941,8 @@
       "time": "2026-12-05T10:00:00+01:00",
       "day": "Saturday",
       "hour": 10,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71421,8 +71956,8 @@
       "time": "2026-12-05T11:00:00+01:00",
       "day": "Saturday",
       "hour": 11,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71436,8 +71971,8 @@
       "time": "2026-12-05T12:00:00+01:00",
       "day": "Saturday",
       "hour": 12,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71451,8 +71986,8 @@
       "time": "2026-12-05T13:00:00+01:00",
       "day": "Saturday",
       "hour": 13,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71466,6 +72001,66 @@
       "time": "2026-12-05T14:00:00+01:00",
       "day": "Saturday",
       "hour": 14,
+      "temp": -7.0,
+      "feels": -12.9,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T15:00:00+01:00",
+      "day": "Saturday",
+      "hour": 15,
+      "temp": -8.0,
+      "feels": -14.1,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T16:00:00+01:00",
+      "day": "Saturday",
+      "hour": 16,
+      "temp": -4.0,
+      "feels": -9.2,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T17:00:00+01:00",
+      "day": "Saturday",
+      "hour": 17,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T18:00:00+01:00",
+      "day": "Saturday",
+      "hour": 18,
       "temp": -6.0,
       "feels": -11.7,
       "precip": 1.6,
@@ -71779,7 +72374,7 @@
         },
         "runs": [
          {
-          "text": "Snow from 15:00, about 11 cm."
+          "text": "Snow from 19:00, about 5 cm."
          }
         ]
        },
@@ -71817,186 +72412,70 @@
             },
             "runs": [
              {
-              "text": "18"
+              "text": "22"
              }
             ]
            },
            {
             "t": "icon",
             "id": "n11",
-            "name": "cloud-snow",
+            "name": "moon",
             "ops": [
              {
               "op": "path",
               "d": [
                [
                 "M",
-                4,
-                14.899
-               ],
-               [
-                "C",
-                1.965,
-                12.82,
-                1.428,
-                9.699,
-                2.652,
-                7.059
-               ],
-               [
-                "C",
-                3.875,
-                4.419,
-                6.604,
-                2.812,
-                9.506,
-                3.021
-               ],
-               [
-                "C",
-                12.408,
-                3.23,
-                14.878,
-                5.212,
-                15.71,
-                8
-               ],
-               [
-                "L",
-                17.5,
-                8
-               ],
-               [
-                "C",
-                19.482,
-                8,
-                21.231,
-                9.297,
-                21.807,
-                11.194
-               ],
-               [
-                "C",
-                22.382,
-                13.091,
-                21.648,
-                15.141,
-                20,
-                16.242
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                8,
-                15
-               ],
-               [
-                "L",
-                8.01,
-                15
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                8,
-                19
-               ],
-               [
-                "L",
-                8.01,
-                19
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
                 12,
-                17
+                3
                ],
                [
-                "L",
-                12.01,
-                17
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
+                "C",
+                9.515,
+                5.485,
+                9.515,
+                9.515,
+                12,
+                12
+               ],
                [
-                "M",
+                "C",
+                14.485,
+                14.485,
+                18.515,
+                14.485,
+                21,
+                12
+               ],
+               [
+                "C",
+                21,
+                16.971,
+                16.971,
+                21,
                 12,
                 21
                ],
                [
-                "L",
-                12.01,
-                21
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                16,
-                15
+                "C",
+                7.029,
+                21,
+                3,
+                16.971,
+                3,
+                12
                ],
                [
-                "L",
-                16.01,
-                15
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                16,
-                19
+                "C",
+                3,
+                7.029,
+                7.029,
+                3,
+                12,
+                3
                ],
                [
-                "L",
-                16.01,
-                19
+                "Z"
                ]
               ],
               "stroke": "current",
@@ -72042,186 +72521,70 @@
             },
             "runs": [
              {
-              "text": "21"
+              "text": "01"
              }
             ]
            },
            {
             "t": "icon",
             "id": "n15",
-            "name": "cloud-snow",
+            "name": "moon",
             "ops": [
              {
               "op": "path",
               "d": [
                [
                 "M",
-                4,
-                14.899
-               ],
-               [
-                "C",
-                1.965,
-                12.82,
-                1.428,
-                9.699,
-                2.652,
-                7.059
-               ],
-               [
-                "C",
-                3.875,
-                4.419,
-                6.604,
-                2.812,
-                9.506,
-                3.021
-               ],
-               [
-                "C",
-                12.408,
-                3.23,
-                14.878,
-                5.212,
-                15.71,
-                8
-               ],
-               [
-                "L",
-                17.5,
-                8
-               ],
-               [
-                "C",
-                19.482,
-                8,
-                21.231,
-                9.297,
-                21.807,
-                11.194
-               ],
-               [
-                "C",
-                22.382,
-                13.091,
-                21.648,
-                15.141,
-                20,
-                16.242
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                8,
-                15
-               ],
-               [
-                "L",
-                8.01,
-                15
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                8,
-                19
-               ],
-               [
-                "L",
-                8.01,
-                19
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
                 12,
-                17
+                3
                ],
                [
-                "L",
-                12.01,
-                17
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
+                "C",
+                9.515,
+                5.485,
+                9.515,
+                9.515,
+                12,
+                12
+               ],
                [
-                "M",
+                "C",
+                14.485,
+                14.485,
+                18.515,
+                14.485,
+                21,
+                12
+               ],
+               [
+                "C",
+                21,
+                16.971,
+                16.971,
+                21,
                 12,
                 21
                ],
                [
-                "L",
-                12.01,
-                21
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                16,
-                15
+                "C",
+                7.029,
+                21,
+                3,
+                16.971,
+                3,
+                12
                ],
                [
-                "L",
-                16.01,
-                15
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                16,
-                19
+                "C",
+                3,
+                7.029,
+                7.029,
+                3,
+                12,
+                3
                ],
                [
-                "L",
-                16.01,
-                19
+                "Z"
                ]
               ],
               "stroke": "current",
@@ -72267,7 +72630,7 @@
             },
             "runs": [
              {
-              "text": "00"
+              "text": "04"
              }
             ]
            },
@@ -72376,7 +72739,7 @@
             },
             "runs": [
              {
-              "text": "03"
+              "text": "07"
              }
             ]
            },

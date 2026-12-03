@@ -3376,6 +3376,7 @@ final class Model {
     }
 
     private func fileCame(_ f: JSON) {
+        if viewFileCame(f) { return }
         let id = f["id"].text
         let error = f["error"].isNull ? nil : f["error"]["message"].text
         if let i = attachments.firstIndex(where: { $0.id == id }) {

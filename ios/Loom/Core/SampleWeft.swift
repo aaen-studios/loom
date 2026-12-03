@@ -31,9 +31,11 @@ extension Sample {
 
     /// `-weft name`'s turn in the Builder's chat: the person asking for a view of the
     /// gallery's, and the reply that shows it; or every view, a reply each, for `-weft`
-    /// alone. With `-weftPlaying`, their sequencers play.
+    /// alone. A path to a `.json` file shows the view in it, as tests/weft/build.calx
+    /// prints one. With `-weftPlaying`, their sequencers play.
     static func weftTurns(_ name: String?) -> [JSON] {
-        let shown = views.filter { name == nil || $0.name == name }
+        let file = name.flatMap { $0.hasSuffix(".json") ? FileManager.default.contents(atPath: $0) : nil }.flatMap { try? JSON(parsing: $0) }
+        let shown = file.map { [(name: "file", view: $0)] } ?? views.filter { name == nil || $0.name == name }
         let play = ProcessInfo.processInfo.arguments.contains("-weftPlaying")
         var out: [JSON] = []
         for (n, v) in shown.enumerated() {
