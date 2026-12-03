@@ -1009,7 +1009,9 @@ impl TooltipId {
             .as_ref()
             .is_some_and(|tooltip_bounds| {
                 tooltip_bounds.id == *self
-                    && tooltip_bounds.bounds.contains(&window.window_mouse_position())
+                    && tooltip_bounds
+                        .bounds
+                        .contains(&window.window_mouse_position())
             })
     }
 }
@@ -5731,6 +5733,8 @@ impl Window {
             order: 0,
             bounds,
             content_mask,
+            // loom: moved by the transform it's inside, as an image is.
+            projection: self.projection(),
             image_buffer,
         });
     }

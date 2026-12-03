@@ -135,20 +135,25 @@ fn read_transformation(cursor: ptr<function, InstanceCursor>) -> TransformationM
     );
 }
 
-// loom: a `Projection`, 16 words.
-fn read_projection(cursor: ptr<function, InstanceCursor>) -> Projection {
-    return Projection(
-        array<f32, 9>(
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-            read_f32(cursor),
-        ),
+// loom: a 3 × 3 matrix, nine words.
+fn read_matrix(cursor: ptr<function, InstanceCursor>) -> array<f32, 9> {
+    return array<f32, 9>(
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+    );
+}
+
+// loom: a `PlaneClip`, 16 words.
+fn read_plane_clip(cursor: ptr<function, InstanceCursor>) -> PlaneClip {
+    return PlaneClip(
+        read_matrix(cursor),
         read_word(cursor),
         read_word(cursor),
         read_word(cursor),
@@ -156,30 +161,71 @@ fn read_projection(cursor: ptr<function, InstanceCursor>) -> Projection {
     );
 }
 
-// loom: a `Projection` from the four texels it fills.
-fn projection_of_texels(texel0: vec4<u32>, texel1: vec4<u32>, texel2: vec4<u32>, texel3: vec4<u32>) -> Projection {
+// loom: a `Projection`, 32 words, the last 16 its clip in an outer transform's plane.
+fn read_projection(cursor: ptr<function, InstanceCursor>) -> Projection {
+    return Projection(
+        read_matrix(cursor),
+        read_word(cursor),
+        read_word(cursor),
+        read_word(cursor),
+        read_bounds(cursor),
+        read_plane_clip(cursor),
+    );
+}
+
+// loom: a `PathPlane`, 44 words.
+fn read_path_plane(cursor: ptr<function, InstanceCursor>) -> PathPlane {
+    return PathPlane(
+        read_matrix(cursor),
+        read_word(cursor),
+        read_word(cursor),
+        read_word(cursor),
+        read_bounds(cursor),
+        read_bounds(cursor),
+        read_bounds(cursor),
+        read_corners(cursor),
+        read_plane_clip(cursor),
+    );
+}
+
+// loom: a matrix and the three words after it, from the three texels they fill.
+fn matrix_of_texels(texel0: vec4<u32>, texel1: vec4<u32>, texel2: vec4<u32>) -> array<f32, 9> {
     let values0 = bitcast<vec4<f32>>(texel0);
     let values1 = bitcast<vec4<f32>>(texel1);
     let values2 = bitcast<vec4<f32>>(texel2);
+    return array<f32, 9>(
+        values0.x, values0.y, values0.z, values0.w,
+        values1.x, values1.y, values1.z, values1.w,
+        values2.x,
+    );
+}
+
+// loom: a `Projection` from the eight texels it fills, the last four its outer clip.
+fn projection_of_texels(texel0: vec4<u32>, texel1: vec4<u32>, texel2: vec4<u32>, texel3: vec4<u32>,
+                        texel4: vec4<u32>, texel5: vec4<u32>, texel6: vec4<u32>, texel7: vec4<u32>) -> Projection {
     let values3 = bitcast<vec4<f32>>(texel3);
+    let values7 = bitcast<vec4<f32>>(texel7);
     return Projection(
-        array<f32, 9>(
-            values0.x, values0.y, values0.z, values0.w,
-            values1.x, values1.y, values1.z, values1.w,
-            values2.x,
-        ),
+        matrix_of_texels(texel0, texel1, texel2),
         texel2.y,
         texel2.z,
         texel2.w,
         Bounds(values3.xy, values3.zw),
+        PlaneClip(
+            matrix_of_texels(texel4, texel5, texel6),
+            texel6.y,
+            texel6.z,
+            texel6.w,
+            Bounds(values7.xy, values7.zw),
+        ),
     );
 }
 
 fn load_quad(instance_id: u32) -> Quad {
     // Keep this fixed-layout decoder explicit. Some WebGL shader compilers fail
     // to optimize the cursor's branches and dynamic vector indexing for quads.
-    // loom: 14 texels, the last four its projection.
-    let first_texel_index = instance_id * 14u;
+    // loom: 18 texels, the last eight its projection.
+    let first_texel_index = instance_id * 18u;
     let width = textureDimensions(t_instances).x;
     let texel0 = fetch_instance_texel(first_texel_index, width);
     let texel1 = fetch_instance_texel(first_texel_index + 1u, width);
@@ -195,6 +241,10 @@ fn load_quad(instance_id: u32) -> Quad {
     let texel11 = fetch_instance_texel(first_texel_index + 11u, width);
     let texel12 = fetch_instance_texel(first_texel_index + 12u, width);
     let texel13 = fetch_instance_texel(first_texel_index + 13u, width);
+    let texel14 = fetch_instance_texel(first_texel_index + 14u, width);
+    let texel15 = fetch_instance_texel(first_texel_index + 15u, width);
+    let texel16 = fetch_instance_texel(first_texel_index + 16u, width);
+    let texel17 = fetch_instance_texel(first_texel_index + 17u, width);
 
     let values0 = bitcast<vec4<f32>>(texel0);
     let values1 = bitcast<vec4<f32>>(texel1);
@@ -232,13 +282,13 @@ fn load_quad(instance_id: u32) -> Quad {
         Hsla(values7.x, values7.y, values7.z, values7.w),
         Corners(values8.x, values8.y, values8.z, values8.w),
         Edges(values9.x, values9.y, values9.z, values9.w),
-        projection_of_texels(texel10, texel11, texel12, texel13),
+        projection_of_texels(texel10, texel11, texel12, texel13, texel14, texel15, texel16, texel17),
     );
 }
 
 fn load_shadow(instance_id: u32) -> Shadow {
-    // loom: 44 words, the last 16 its projection.
-    var cursor = instance_cursor(instance_id * 44u);
+    // loom: 60 words, the last 32 its projection.
+    var cursor = instance_cursor(instance_id * 60u);
     return Shadow(
         read_word(&cursor),
         read_f32(&cursor),
@@ -255,12 +305,14 @@ fn load_shadow(instance_id: u32) -> Shadow {
 }
 
 fn load_path_vertex(vertex_id: u32) -> PathRasterizationVertex {
-    var cursor = instance_cursor(vertex_id * 26u);
+    // loom: 70 words, the last 44 the plane its path was laid out in.
+    var cursor = instance_cursor(vertex_id * 70u);
     return PathRasterizationVertex(
         read_vec2_f32(&cursor),
         read_vec2_f32(&cursor),
         read_background(&cursor),
         read_bounds(&cursor),
+        read_path_plane(&cursor),
     );
 }
 
@@ -270,8 +322,8 @@ fn load_path_sprite(instance_id: u32) -> PathSprite {
 }
 
 fn load_underline(instance_id: u32) -> Underline {
-    // loom: 32 words, the last 16 its projection.
-    var cursor = instance_cursor(instance_id * 32u);
+    // loom: 48 words, the last 32 its projection.
+    var cursor = instance_cursor(instance_id * 48u);
     return Underline(
         read_word(&cursor),
         read_word(&cursor),
@@ -285,8 +337,8 @@ fn load_underline(instance_id: u32) -> Underline {
 }
 
 fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
-    // loom: 44 words, the last 16 its projection.
-    var cursor = instance_cursor(instance_id * 44u);
+    // loom: 60 words, the last 32 its projection.
+    var cursor = instance_cursor(instance_id * 60u);
     return MonochromeSprite(
         read_word(&cursor),
         read_word(&cursor),
@@ -300,8 +352,8 @@ fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
 }
 
 fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
-    // loom: 46 words, with the transformation and then the projection at the end.
-    var cursor = instance_cursor(instance_id * 46u);
+    // loom: 62 words, with the transformation and then the projection at the end.
+    var cursor = instance_cursor(instance_id * 62u);
     return PolychromeSprite(
         read_word(&cursor),
         read_word(&cursor),

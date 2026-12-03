@@ -280,7 +280,7 @@ impl Primitive {
     }
 
     /// loom: how it's projected onto the window, for the primitives that can be. A path is
-    /// moved on the CPU before it's inserted, and a surface isn't moved.
+    /// moved on the CPU before it's inserted.
     pub fn projection(&self) -> Option<&Projection> {
         match self {
             Primitive::Shadow(shadow) => Some(&shadow.projection),
@@ -289,7 +289,8 @@ impl Primitive {
             Primitive::MonochromeSprite(sprite) => Some(&sprite.projection),
             Primitive::SubpixelSprite(sprite) => Some(&sprite.projection),
             Primitive::PolychromeSprite(sprite) => Some(&sprite.projection),
-            Primitive::Path(_) | Primitive::Surface(_) => None,
+            Primitive::Surface(surface) => Some(&surface.projection),
+            Primitive::Path(_) => None,
         }
     }
 }
@@ -1177,6 +1178,8 @@ pub struct PaintSurface {
     pub order: DrawOrder,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
+    /// loom: how it's projected onto the window.
+    pub projection: Projection,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
 }
@@ -1447,9 +1450,7 @@ impl Path<ScaledPixels> {
         let mask = transform
             .transform_scaled_bounds(self.content_mask.bounds)
             .map_or(projection.clip, |shown| {
-                shown
-                    .dilate(ScaledPixels(1.0))
-                    .intersect(&projection.clip)
+                shown.dilate(ScaledPixels(1.0)).intersect(&projection.clip)
             });
         self.content_mask = ContentMask { bounds: mask };
         true
