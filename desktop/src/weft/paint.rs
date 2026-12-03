@@ -158,20 +158,61 @@ pub fn picture(
             b: wd.color[2],
             a: wd.color[3],
         };
-        words(
-            &wd.text,
-            x,
-            y,
-            wd.size,
-            wd.weight,
-            wd.mono,
-            c.into(),
-            anchor,
-            wd.base != "middle" && wd.base != "hanging",
-            window,
-            cx,
-        );
+        let pivot = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
+        turned(wd.turn, pivot.0, pivot.1, window, |window| {
+            words(
+                &wd.text,
+                x,
+                y,
+                wd.size,
+                wd.weight,
+                wd.mono,
+                c.into(),
+                anchor,
+                wd.base != "middle" && wd.base != "hanging",
+                window,
+                cx,
+            )
+        });
     }
+}
+
+/// `m`'s turn and skew without its size, for a drawing's words, which are drawn upright
+/// at their point: none where `m` neither turns nor skews.
+pub fn turn_of(m: &[f32; 6]) -> [f32; 4] {
+    if m[1].abs() < 1e-6 && m[2].abs() < 1e-6 {
+        return [1.0, 0.0, 0.0, 1.0];
+    }
+    let n = ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0;
+    if n <= 0.0 {
+        return [1.0, 0.0, 0.0, 1.0];
+    }
+    [m[0] / n, m[1] / n, m[2] / n, m[3] / n]
+}
+
+/// What `f` draws, turned by `l` (`turn_of`) about (`x`, `y`) in the window's pixels.
+fn turned<R>(
+    l: [f32; 4],
+    x: f32,
+    y: f32,
+    window: &mut Window,
+    f: impl FnOnce(&mut Window) -> R,
+) -> R {
+    if l == [1.0, 0.0, 0.0, 1.0] {
+        return f(window);
+    }
+    let m = [
+        l[0],
+        l[2],
+        x - l[0] * x - l[2] * y,
+        l[1],
+        l[3],
+        y - l[1] * x - l[3] * y,
+        0.0,
+        0.0,
+        1.0,
+    ];
+    window.with_transform(ProjectiveTransform { m }, f)
 }
 
 /// A box's rich paint (`Paint::rich`) in `b`, its corners rounded by `radii`.
@@ -613,19 +654,21 @@ pub fn drawing(
                     "hanging" => p.y.f() + size * 0.4,
                     _ => p.y.f(),
                 };
-                words(
-                    text,
-                    p.x.f(),
-                    y,
-                    size,
-                    *weight,
-                    *mono,
-                    with_alpha(color, group_alpha * alpha),
-                    anchor,
-                    base != "middle" && base != "hanging",
-                    window,
-                    cx,
-                );
+                turned(turn_of(&m), p.x.f(), p.y.f(), window, |window| {
+                    words(
+                        text,
+                        p.x.f(),
+                        y,
+                        size,
+                        *weight,
+                        *mono,
+                        with_alpha(color, group_alpha * alpha),
+                        anchor,
+                        base != "middle" && base != "hanging",
+                        window,
+                        cx,
+                    )
+                });
             }
             Op::Image { file, r } => {
                 let Some(path) = paths.get(file) else {
@@ -1452,7 +1495,7 @@ fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>
 
 #[cfg(test)]
 mod tests {
-    use super::{cover, tip_across, Row};
+    use super::{cover, tip_across, turn_of, Row};
 
     /// Whether a tip at `at`, `size` big, covers any of `row`.
     fn covers(at: (f32, f32), size: (f32, f32), row: Row) -> bool {
@@ -1516,5 +1559,20 @@ mod tests {
             [0.0, -20.0, 40.0, 80.0]
         );
         assert_eq!(cover([1.0, 2.0, 3.0, 4.0], 0.0, 9.0), [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_drawing_s_words_turn_as_it_does() {
+        // Turned 30° and twice as big, as a wheel's label: turned 30°, at their own size.
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        let l = turn_of(&[2.0 * cos, 2.0 * sin, -2.0 * sin, 2.0 * cos, 40.0, 7.0]);
+        for (got, want) in l.iter().zip([cos, sin, -sin, cos]) {
+            assert!((got - want).abs() < 1e-5, "{l:?}");
+        }
+        // Stretched to fill its box without turning: upright, as before.
+        assert_eq!(
+            turn_of(&[3.0, 0.0, 0.0, 1.5, 9.0, 9.0]),
+            [1.0, 0.0, 0.0, 1.0]
+        );
     }
 }

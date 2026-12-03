@@ -23,7 +23,7 @@ pub fn source(name: String) -> str? {
 
   export default function View() {
     return (
-      <col class="w-[340px] p-[22px] rounded-2xl bg-raised border-[1.5px] border-line stagger-70">
+      <col class="w-[340px] min-h-[290px] p-[22px] rounded-2xl bg-raised border-[1.5px] border-line stagger-70">
         <text class="mb-3.5 text-[20px] font-semibold animate-in fade-in slide-in-from-bottom-2 blur-in">cabin trip</text>
         {state.left.map((t) => (
           <row key={t} onClick={() => pack(t)} title="Packed" class="layout h-10 items-center gap-3 text-xl animate-in fade-in slide-in-from-bottom-2 blur-in animate-out fade-out zoom-out-95 slide-out-to-right-4">
