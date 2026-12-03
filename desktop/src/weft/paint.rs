@@ -21,7 +21,6 @@ use super::{Chart, Color, Ink, Op, Paint, Seg};
 pub struct Pic {
     key: u64,
     image: Arc<RenderImage>,
-    words: Vec<raster::Word>,
     _ops: Option<Arc<Vec<Op>>>,
 }
 
@@ -32,7 +31,6 @@ impl Pic {
         Pic {
             key,
             image: Arc::new(RenderImage::new(Vec::<image::Frame>::new())),
-            words: Vec::new(),
             _ops: None,
         }
     }
@@ -82,19 +80,18 @@ fn kept_picture(
     key: u64,
     ops: Option<&Arc<Vec<Op>>>,
     window: &mut Window,
-    make: impl FnOnce() -> Option<(tiny_skia::Pixmap, Vec<raster::Word>)>,
-) -> Option<(Arc<RenderImage>, Vec<raster::Word>)> {
+    make: impl FnOnce() -> Option<tiny_skia::Pixmap>,
+) -> Option<Arc<RenderImage>> {
     drop_orphans(window);
     let fresh = kept.borrow().as_ref().map(|p| p.key) != Some(key);
     if fresh {
-        let (pix, words) = make()?;
+        let pix = make()?;
         let (w, h) = (pix.width(), pix.height());
         let buffer = image::RgbaImage::from_raw(w, h, raster::bgra(&pix))?;
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let pic = Pic {
             key,
             image,
-            words,
             _ops: ops.cloned(),
         };
         if let Some(old) = kept.replace(Some(pic)) {
@@ -102,12 +99,117 @@ fn kept_picture(
         }
     }
     let k = kept.borrow();
-    k.as_ref().map(|p| (p.image.clone(), p.words.clone()))
+    k.as_ref().map(|p| p.image.clone())
+}
+
+/// The app's fonts, shaped and drawn by GPUI's text system, for words in a drawing
+/// drawn on the CPU: at its size in device pixels, upright, smoothed in grey.
+struct AppFonts {
+    text: std::rc::Rc<WindowTextSystem>,
+}
+
+/// Glyphs drawn for pictures, kept, as GPUI keeps those it draws in its atlas.
+type GlyphPixels = Option<(Bounds<DevicePixels>, std::rc::Rc<[u8]>)>;
+
+thread_local! {
+    static GLYPHS: RefCell<HashMap<RenderGlyphParams, GlyphPixels>> = RefCell::default();
+}
+
+impl AppFonts {
+    fn line(&self, w: &raster::Words) -> ShapedLine {
+        let family = if w.mono {
+            crate::prefs::mono_font()
+        } else {
+            crate::tokens::font::UI
+        };
+        let run = TextRun {
+            len: w.text.len(),
+            font: Font {
+                weight: FontWeight(w.weight),
+                ..font(family)
+            },
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        self.text.shape_line(
+            SharedString::from(w.text.to_string()),
+            px(w.size),
+            &[run],
+            None,
+        )
+    }
+
+    fn pixels(&self, params: RenderGlyphParams) -> GlyphPixels {
+        GLYPHS.with(|g| {
+            if let Some(had) = g.borrow().get(&params) {
+                return had.clone();
+            }
+            let drawn = self
+                .text
+                .glyph_pixels(&params)
+                .ok()
+                .map(|(b, data)| (b, std::rc::Rc::from(data)));
+            let mut g = g.borrow_mut();
+            // Words that change every frame don't keep every size they were drawn at.
+            if g.len() > 4096 {
+                g.clear();
+            }
+            g.insert(params, drawn.clone());
+            drawn
+        })
+    }
+}
+
+impl raster::Fonts for AppFonts {
+    fn measure(&self, w: &raster::Words) -> Option<[f32; 3]> {
+        let line = self.line(w);
+        Some([line.width.f(), line.ascent.f(), line.descent.f()])
+    }
+
+    fn glyphs(&self, w: &raster::Words, x: f32, y: f32) -> Vec<raster::Glyph> {
+        let line = self.line(w);
+        let mut out = Vec::new();
+        for run in &line.runs {
+            for g in &run.glyphs {
+                // Placed as GPUI places a glyph: a quarter of a pixel across at most.
+                let gx = ((x + g.position.x.f()) * 4.0).round() / 4.0;
+                let gy = (y + g.position.y.f()).round();
+                let whole = gx.floor();
+                let params = RenderGlyphParams {
+                    font_id: run.font_id,
+                    glyph_id: g.id,
+                    font_size: px(w.size),
+                    subpixel_variant: point((((gx - whole) * 4.0).round() as u8) % 4, 0),
+                    scale_factor: 1.0,
+                    is_emoji: g.is_emoji,
+                    subpixel_rendering: false,
+                    dilation: 0,
+                };
+                let Some((b, data)) = self.pixels(params) else {
+                    continue;
+                };
+                if data.is_empty() {
+                    continue;
+                }
+                out.push(raster::Glyph {
+                    x: whole as i32 + b.origin.x.0,
+                    y: gy as i32 + b.origin.y.0,
+                    w: b.size.width.0.max(0) as u32,
+                    h: b.size.height.0.max(0) as u32,
+                    data,
+                    color: g.is_emoji,
+                });
+            }
+        }
+        out
+    }
 }
 
 /// A drawing GPUI's paths can't draw (`Op::rich`), drawn on the CPU into a picture at
-/// the screen's scale and painted in `b`, its corners rounded by `radii`; its words
-/// over it. The node's transform turns it with the node (`Moved`).
+/// the screen's scale, its words too, and painted in `b`, its corners rounded by
+/// `radii`. The node's transform turns it with the node (`Moved`).
 #[allow(clippy::too_many_arguments)]
 pub fn picture(
     ops: &Arc<Vec<Op>>,
@@ -120,7 +222,6 @@ pub fn picture(
     paths: &HashMap<String, String>,
     kept: &RefCell<Option<Pic>>,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let s = window.scale_factor();
     let (bw, bh) = (b.size.width.f(), b.size.height.f());
@@ -140,8 +241,13 @@ pub fn picture(
     ] {
         c.map(f32::to_bits).hash(&mut hash);
     }
+    // The app's fonts and their sizes, which the person can change.
+    (crate::prefs::mono_font(), crate::tokens::font::UI).hash(&mut hash);
     let key = hash.finish();
-    let Some((image, said)) = kept_picture(kept, key, Some(ops), window, || {
+    let fonts = AppFonts {
+        text: window.text_system().clone(),
+    };
+    let Some(image) = kept_picture(kept, key, Some(ops), window, || {
         let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
         let (sx, sy) = if fill {
             (bw / vw, bh / vh)
@@ -155,49 +261,12 @@ pub fn picture(
         );
         let m = [sx * s, 0.0, 0.0, sy * s, ox * s, oy * s];
         let color = |c: &Color| rgba_of(t, c, current);
-        let pic = raster::picture(ops, m, w, h, s, &color, &|sha| {
-            raster::file_pixmap(paths.get(sha)?)
-        })?;
-        Some((pic.pixmap, pic.words))
+        let file = |sha: &str| raster::file_pixmap(paths.get(sha)?);
+        Some(raster::picture(ops, m, w, h, &color, &file, &fonts)?.pixmap)
     }) else {
         return;
     };
     let _ = window.paint_image(b, b, radii, image, 0, false);
-    for wd in said {
-        let (x, y) = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
-        let anchor = match wd.anchor.as_str() {
-            "middle" => 0.5,
-            "end" => 1.0,
-            _ => 0.0,
-        };
-        let y = if wd.base == "hanging" {
-            y + wd.size * 0.4
-        } else {
-            y
-        };
-        let c = Rgba {
-            r: wd.color[0],
-            g: wd.color[1],
-            b: wd.color[2],
-            a: wd.color[3],
-        };
-        let pivot = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
-        turned(wd.turn, pivot.0, pivot.1, window, |window| {
-            words(
-                &wd.text,
-                x,
-                y,
-                wd.size,
-                wd.weight,
-                wd.mono,
-                c.into(),
-                anchor,
-                wd.base != "middle" && wd.base != "hanging",
-                window,
-                cx,
-            )
-        });
-    }
 }
 
 /// `m`'s turn and skew without its size, for a drawing's words, which are drawn upright
@@ -264,9 +333,9 @@ pub fn box_paint(
     rgba_of(t, &Color::Current, current)
         .map(f32::to_bits)
         .hash(&mut hash);
-    let Some((image, _)) = kept_picture(kept, hash.finish(), None, window, || {
+    let Some(image) = kept_picture(kept, hash.finish(), None, window, || {
         let color = |c: &Color| rgba_of(t, c, current);
-        Some((raster::paint_box(p, w, h, &color)?, Vec::new()))
+        raster::paint_box(p, w, h, &color)
     }) else {
         return;
     };

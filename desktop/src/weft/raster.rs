@@ -1,8 +1,11 @@
 //! What GPUI's paths can't draw in a view's drawing (blurs, shadows, blend modes,
 //! gradients of more than two stops, radial and conic ones, and pixels), drawn on the
 //! CPU with tiny-skia into a picture at the screen's scale (docs/weft-ir.md,
-//! "Drawings"). A drawing that needs any of it is drawn here whole; its words are
-//! painted over the picture by GPUI, as `Word`s. A box's rich paint is drawn here too.
+//! "Drawings"). A drawing that needs any of it is drawn here whole, its words too, in
+//! the app's fonts (`Fonts`), each in its place among the rest and in the layers it's
+//! in, as the web and the iPhone draw them. A box's rich paint is drawn here too.
+
+use std::rc::Rc;
 
 use tiny_skia as sk;
 
@@ -11,27 +14,177 @@ use super::{Blend, Cells, Color, Fx, Ink, Op, Paint, Seg};
 /// A colour as straight RGBA, each from 0 to 1.
 pub type Rgba = [f32; 4];
 
-/// Words of a drawing drawn here, painted over its picture by GPUI: where they go in
-/// the box's own pixels, how big, and in what.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Word {
-    pub x: f32,
-    pub y: f32,
-    pub text: String,
+/// Words to draw: what they say, how big in device pixels, how heavy, and whether in
+/// the mono font.
+pub struct Words<'a> {
+    pub text: &'a str,
     pub size: f32,
     pub weight: f32,
     pub mono: bool,
-    pub color: Rgba,
-    pub anchor: String,
-    pub base: String,
-    /// How the drawing turns them about their point (`paint::turn_of`).
-    pub turn: [f32; 4],
 }
 
-/// A drawing's picture: premultiplied RGBA, `w` × `h` device pixels, and its words.
+/// A glyph's pixels and where they go, in device pixels: its coverage, a byte a pixel,
+/// or for an emoji (`color`) its colours, four bytes a pixel in BGRA, not premultiplied.
+#[derive(Clone)]
+pub struct Glyph {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub data: Rc<[u8]>,
+    pub color: bool,
+}
+
+/// The app's fonts, as a drawing drawn here needs them (`paint` gives GPUI's).
+pub trait Fonts {
+    /// How wide `w` is, and how far its font reaches above and below its baseline.
+    fn measure(&self, w: &Words) -> Option<[f32; 3]>;
+    /// `w`'s glyphs, its baseline starting at (`x`, `y`).
+    fn glyphs(&self, w: &Words, x: f32, y: f32) -> Vec<Glyph>;
+}
+
+/// A drawing's picture: premultiplied RGBA, `w` × `h` device pixels.
 pub struct Picture {
     pub pixmap: sk::Pixmap,
-    pub words: Vec<Word>,
+}
+
+/// Where words start on their baseline from the point they're put at, upright, in
+/// device pixels: back by their width as their `anchor` says, and down to the baseline
+/// from their middle or their top as `base` says, as the web's SVG puts them.
+pub fn start(width: f32, ascent: f32, descent: f32, size: f32, anchor: &str, base: &str) -> (f32, f32) {
+    let back = match anchor {
+        "middle" => 0.5,
+        "end" => 1.0,
+        _ => 0.0,
+    };
+    let middle = (ascent - descent) / 2.0;
+    let down = match base {
+        "middle" => middle,
+        "hanging" => size * 0.4 + middle,
+        _ => 0.0,
+    };
+    (-back * width, down)
+}
+
+/// A glyph's coverage in colour `c`, `alpha` see-through, as premultiplied RGBA.
+fn glyph_px(g: &Glyph, i: usize, c: Rgba) -> [f32; 4] {
+    if g.color {
+        let p = &g.data[i * 4..i * 4 + 4];
+        let a = p[3] as f32 / 255.0 * c[3];
+        [
+            p[2] as f32 / 255.0 * a,
+            p[1] as f32 / 255.0 * a,
+            p[0] as f32 / 255.0 * a,
+            a,
+        ]
+    } else {
+        let a = g.data[i] as f32 / 255.0 * c[3];
+        [c[0] * a, c[1] * a, c[2] * a, a]
+    }
+}
+
+/// Whether `g` has the pixels it says.
+fn whole(g: &Glyph) -> bool {
+    let n = g.w as usize * g.h as usize;
+    n > 0 && g.data.len() >= n * if g.color { 4 } else { 1 }
+}
+
+/// A glyph onto `dst` where it says, in colour `c`, over what's there.
+fn blit(dst: &mut sk::Pixmap, g: &Glyph, c: Rgba) {
+    if !whole(g) {
+        return;
+    }
+    let (dw, dh) = (dst.width() as i32, dst.height() as i32);
+    let data = dst.data_mut();
+    for row in 0..g.h as i32 {
+        let y = g.y + row;
+        if y < 0 || y >= dh {
+            continue;
+        }
+        for col in 0..g.w as i32 {
+            let x = g.x + col;
+            if x < 0 || x >= dw {
+                continue;
+            }
+            let s = glyph_px(g, (row * g.w as i32 + col) as usize, c);
+            if s[3] <= 0.0 {
+                continue;
+            }
+            let at = ((y * dw + x) * 4) as usize;
+            for k in 0..4 {
+                let d = data[at + k] as f32 / 255.0;
+                data[at + k] = ((s[k] + d * (1.0 - s[3])).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+}
+
+/// A glyph as a picture of its own, in colour `c`.
+fn glyph_pixmap(g: &Glyph, c: Rgba) -> Option<sk::Pixmap> {
+    if !whole(g) {
+        return None;
+    }
+    let mut pix = sk::Pixmap::new(g.w, g.h)?;
+    for (i, p) in pix.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let s = glyph_px(g, i, c);
+        for k in 0..4 {
+            p[k] = (s[k].clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    Some(pix)
+}
+
+/// Words onto `dst` at (`x`, `y`) in the drawing's space, `ts` putting it on the
+/// device: upright, on whole pixels, where it only scales and moves; turned, skewed
+/// or stretched with it otherwise, as the web's SVG turns them.
+#[allow(clippy::too_many_arguments)]
+fn say(
+    dst: &mut sk::Pixmap,
+    fonts: &dyn Fonts,
+    w: &Words,
+    (x, y): (f32, f32),
+    anchor: &str,
+    base: &str,
+    ts: sk::Transform,
+    unit: f32,
+    c: Rgba,
+) {
+    let Some([width, ascent, descent]) = fonts.measure(w) else {
+        return;
+    };
+    let (sx, sy) = start(width, ascent, descent, w.size, anchor, base);
+    let mut p = sk::Point::from_xy(x, y);
+    ts.map_point(&mut p);
+    // What the drawing's matrix does besides scaling evenly and moving.
+    let unit = unit.max(0.0001);
+    let r = [ts.sx / unit, ts.ky / unit, ts.kx / unit, ts.sy / unit];
+    let upright = (r[0] - 1.0).abs() < 1e-3
+        && r[1].abs() < 1e-3
+        && r[2].abs() < 1e-3
+        && (r[3] - 1.0).abs() < 1e-3;
+    if upright {
+        for g in fonts.glyphs(w, p.x + sx, p.y + sy) {
+            blit(dst, &g, c);
+        }
+        return;
+    }
+    let turn = sk::Transform::from_row(r[0], r[1], r[2], r[3], p.x, p.y);
+    for g in fonts.glyphs(w, 0.0, 0.0) {
+        let Some(pix) = glyph_pixmap(&g, c) else {
+            continue;
+        };
+        dst.draw_pixmap(
+            0,
+            0,
+            pix.as_ref(),
+            &sk::PixmapPaint {
+                quality: sk::FilterQuality::Bilinear,
+                ..Default::default()
+            },
+            turn.pre_translate(sx + g.x as f32, sy + g.y as f32),
+            None,
+        );
+    }
 }
 
 fn matrix(m: &[f32; 6]) -> sk::Transform {
@@ -584,17 +737,16 @@ fn unit_of(m: &[f32; 6]) -> f32 {
 }
 
 /// A drawing's ops as a picture `w` × `h` device pixels, `m` putting the drawing's
-/// space on it, `scale` device pixels to the box's own, `color` saying how each of
-/// its colours shows and `file` giving each of the person's files it draws, by its
-/// SHA-256, when it's here.
+/// space on it, `color` saying how each of its colours shows, `file` giving each of
+/// the person's files it draws, by its SHA-256, when it's here, and `fonts` its words.
 pub fn picture(
     ops: &[Op],
     m: [f32; 6],
     w: u32,
     h: u32,
-    scale: f32,
     color: &dyn Fn(&Color) -> Rgba,
     file: &dyn Fn(&str) -> Option<sk::Pixmap>,
+    fonts: &dyn Fonts,
 ) -> Option<Picture> {
     let mut targets = vec![Target {
         pix: sk::Pixmap::new(w.max(1), h.max(1))?,
@@ -606,7 +758,6 @@ pub fn picture(
         m,
         alpha: 1.0,
     }];
-    let mut words = Vec::new();
     for op in ops {
         let top = stack
             .last()
@@ -653,29 +804,51 @@ pub fn picture(
                 anchor,
                 base,
                 alpha,
-                ..
+                fx,
             } => {
-                let mut c = match fill {
+                let c = match fill {
                     Some(Ink::Color(c)) => color(c),
                     _ => color(&Color::Current),
                 };
-                // Words go over the picture, so through every layer they're in.
-                let layers: f32 = targets.iter().map(|t| t.alpha).product();
-                c[3] *= galpha * alpha * layers;
-                let mut p = sk::Point::from_xy(*x, *y);
-                ts.map_point(&mut p);
-                words.push(Word {
-                    x: p.x / scale,
-                    y: p.y / scale,
-                    text: text.clone(),
-                    size: size * unit / scale,
+                let text = text.replace('\n', " ");
+                if text.is_empty() {
+                    continue;
+                }
+                let words = Words {
+                    text: &text,
+                    size: size * unit,
                     weight: *weight,
                     mono: *mono,
-                    color: c,
-                    anchor: anchor.clone(),
-                    base: base.clone(),
-                    turn: super::paint::turn_of(&[ts.sx, ts.ky, ts.kx, ts.sy, 0.0, 0.0]),
-                });
+                };
+                // In its layer, so its group's effects and blend take it too, and with
+                // effects of its own on a layer of its own first, as a shape is.
+                let at = (*x, *y);
+                if fx.any() {
+                    let mut one = sk::Pixmap::new(w.max(1), h.max(1))?;
+                    say(&mut one, fonts, &words, at, anchor, base, ts, unit, c);
+                    composite(
+                        one,
+                        fx,
+                        galpha * alpha,
+                        &mut targets[target].pix,
+                        unit,
+                        color,
+                    );
+                } else {
+                    let mut c = c;
+                    c[3] *= galpha * alpha;
+                    say(
+                        &mut targets[target].pix,
+                        fonts,
+                        &words,
+                        at,
+                        anchor,
+                        base,
+                        ts,
+                        unit,
+                        c,
+                    );
+                }
             }
             Op::Image { file: sha, r } => {
                 // Filling its rect, cut to it, as CSS's `object-fit: cover`.
@@ -748,7 +921,7 @@ pub fn picture(
         close(&mut stack, &mut targets, &gm, color);
     }
     let pixmap = targets.swap_remove(0).pix;
-    Some(Picture { pixmap, words })
+    Some(Picture { pixmap })
 }
 
 /// Ends the group on top of `stack`, putting its layer, when it has one, where it goes.
@@ -1116,6 +1289,160 @@ mod tests {
         [d[i], d[i + 1], d[i + 2], d[i + 3]]
     }
 
+    /// A font whose every letter is a solid block half as wide as it's tall, its top
+    /// at the ascent, 0.8 of its size.
+    struct Blocks;
+
+    impl Fonts for Blocks {
+        fn measure(&self, w: &Words) -> Option<[f32; 3]> {
+            let n = w.text.chars().count() as f32;
+            Some([n * w.size / 2.0, w.size * 0.8, w.size * 0.2])
+        }
+
+        fn glyphs(&self, w: &Words, x: f32, y: f32) -> Vec<Glyph> {
+            let (gw, gh) = ((w.size / 2.0) as u32, w.size as u32);
+            (0..w.text.chars().count())
+                .map(|i| Glyph {
+                    x: (x + i as f32 * w.size / 2.0).round() as i32,
+                    y: (y - w.size * 0.8).round() as i32,
+                    w: gw,
+                    h: gh,
+                    data: vec![255u8; (gw * gh) as usize].into(),
+                    color: false,
+                })
+                .collect()
+        }
+    }
+
+    fn square(c: u32, x: f32, y: f32, side: f32) -> Op {
+        Op::Path {
+            d: vec![
+                Seg::M(x, y),
+                Seg::L(x + side, y),
+                Seg::L(x + side, y + side),
+                Seg::L(x, y + side),
+                Seg::Z,
+            ],
+            fill: Some(Ink::Color(Color::Rgba(c))),
+            stroke: None,
+            sw: 1.0,
+            dash: vec![],
+            round_cap: false,
+            round_join: false,
+            even: false,
+            alpha: 1.0,
+            fx: Fx::default(),
+        }
+    }
+
+    fn word(text: &str, x: f32, y: f32, c: u32) -> Op {
+        Op::Text {
+            x,
+            y,
+            text: text.into(),
+            size: 10.0,
+            weight: 400.0,
+            mono: false,
+            fill: Some(Ink::Color(Color::Rgba(c))),
+            anchor: "start".into(),
+            base: "alphabetic".into(),
+            alpha: 1.0,
+            fx: Fx::default(),
+        }
+    }
+
+    fn draw(ops: &[Op], m: [f32; 6], w: u32, h: u32) -> sk::Pixmap {
+        picture(ops, m, w, h, &ink, &|_| None, &Blocks)
+            .unwrap()
+            .pixmap
+    }
+
+    const ONE: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+    #[test]
+    fn words_are_drawn_in_their_place_among_the_rest() {
+        // A word, then a square over it: the square shows. The other way, the word.
+        let under = draw(
+            &[word("ab", 2.0, 12.0, 0xff0000ff), square(0x0000ffff, 0.0, 0.0, 20.0)],
+            ONE,
+            20,
+            20,
+        );
+        assert_eq!(at(&under, 4, 8), [0, 0, 255, 255]);
+        let over = draw(
+            &[square(0x0000ffff, 0.0, 0.0, 20.0), word("ab", 2.0, 12.0, 0xff0000ff)],
+            ONE,
+            20,
+            20,
+        );
+        assert_eq!(at(&over, 4, 8), [255, 0, 0, 255]);
+        // Its baseline at y, its top at the ascent: 12 - 8 = 4.
+        assert_eq!(at(&over, 4, 3), [0, 0, 255, 255]);
+        assert_eq!(at(&over, 4, 4), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn words_take_their_layers_effects() {
+        // In a blurred group, a word spreads past its letters; in a multiplied one, it
+        // mixes with what's under it.
+        let blurred = draw(
+            &[
+                Op::Push {
+                    m: ONE,
+                    alpha: 1.0,
+                    fx: Fx {
+                        blur: 2.0,
+                        ..Fx::default()
+                    },
+                },
+                word("a", 10.0, 20.0, 0x000000ff),
+                Op::Pop,
+            ],
+            ONE,
+            30,
+            30,
+        );
+        // The letter is 10 to 15 across and 12 to 22 down; 3 px left of it, some shows.
+        assert!(at(&blurred, 7, 17)[3] > 0, "{:?}", at(&blurred, 7, 17));
+        assert!(at(&blurred, 12, 17)[3] < 255);
+        let mixed = draw(
+            &[
+                square(0x808080ff, 0.0, 0.0, 30.0),
+                Op::Push {
+                    m: ONE,
+                    alpha: 0.5,
+                    fx: Fx {
+                        blend: Blend::Multiply,
+                        ..Fx::default()
+                    },
+                },
+                word("a", 10.0, 20.0, 0x808080ff),
+                Op::Pop,
+            ],
+            ONE,
+            30,
+            30,
+        );
+        // 0.5 × 0.5 multiplied, at half: 0.5 × 0.25 + 0.5 × 0.5 = 0.375, about 96.
+        let c = at(&mixed, 12, 17);
+        assert!((90..=102).contains(&c[0]), "{c:?}");
+    }
+
+    #[test]
+    fn words_turn_with_their_drawing_and_are_placed_by_their_anchor() {
+        // Turned a quarter: the word runs down from where it's put, not across.
+        let k = std::f32::consts::FRAC_PI_2;
+        let (sin, cos) = k.sin_cos();
+        let turned = [cos, sin, -sin, cos, 20.0, 0.0];
+        let pix = draw(&[word("abc", 0.0, 0.0, 0xff0000ff)], turned, 30, 30);
+        // Across 15 px and 8 px up from its baseline: turned, 15 down and 8 to the right.
+        assert!(at(&pix, 22, 10)[3] > 200, "{:?}", at(&pix, 22, 10));
+        assert_eq!(at(&pix, 10, 2)[3], 0);
+        assert_eq!(start(30.0, 8.0, 2.0, 10.0, "middle", "middle"), (-15.0, 3.0));
+        assert_eq!(start(30.0, 8.0, 2.0, 10.0, "end", "hanging"), (-30.0, 7.0));
+        assert_eq!(start(30.0, 8.0, 2.0, 10.0, "start", "alphabetic"), (0.0, 0.0));
+    }
+
     #[test]
     fn blurs_spread_and_keep_their_weight() {
         let mut p = sk::Pixmap::new(41, 41).unwrap();
@@ -1162,9 +1489,9 @@ mod tests {
             [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             20,
             20,
-            1.0,
             &ink,
             &|_| None,
+            &Blocks,
         )
         .unwrap();
         assert_eq!(at(&pic.pixmap, 9, 5), [255, 0, 0, 255]);
@@ -1211,9 +1538,9 @@ mod tests {
             [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             10,
             10,
-            1.0,
             &ink,
             &|_| None,
+            &Blocks,
         )
         .unwrap();
         let c = at(&pic.pixmap, 5, 5);
@@ -1269,7 +1596,7 @@ mod tests {
         let start = std::time::Instant::now();
         let n = 10;
         for _ in 0..n {
-            picture(&ops, m, w * 2, h * 2, s, &ink, &|_| None).unwrap();
+            picture(&ops, m, w * 2, h * 2, &ink, &|_| None, &Blocks).unwrap();
         }
         let each = start.elapsed() / n;
         println!(
