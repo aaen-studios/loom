@@ -141,13 +141,7 @@ struct ReleaseNotes: View {
                 let s = release.sections[k]
                 let first = k == 0 && !hasIntro
                 if !s.title.isEmpty {
-                    Text(s.title)
-                        .font(Fonts.ui(Tokens.PhoneSize.caption, .semibold))
-                        .textCase(.uppercase)
-                        .tracking(0.75)
-                        .foregroundStyle(P.thread("periwinkle"))
-                        .padding(.top, first ? Tokens.Space.xs : Tokens.Space.xl - 2)
-                        .padding(.bottom, Tokens.Space.s)
+                    AreaName(title: s.title, first: first)
                 } else if !first {
                     Color.clear.frame(height: Tokens.Space.m)
                 }
@@ -155,7 +149,58 @@ struct ReleaseNotes: View {
                     MarkdownView(s.markdown, font: Fonts.body, ink: P.ink2, strongInk: true, quiet: P.ink3)
                 }
             }
+            if !release.thanks.isEmpty {
+                AreaName(title: "Thanks", first: !hasIntro && release.sections.isEmpty)
+                ForEach(release.thanks.indices, id: \.self) { k in
+                    ThanksRow(thanks: release.thanks[k])
+                }
+            }
         }
         .textSelection(.enabled)
+    }
+}
+
+/// An area's name in What's new, in small capitals in the thread's colour.
+private struct AreaName: View {
+    var title: String
+    var first: Bool
+
+    var body: some View {
+        Text(title)
+            .font(Fonts.ui(Tokens.PhoneSize.caption, .semibold))
+            .textCase(.uppercase)
+            .tracking(0.75)
+            .foregroundStyle(P.thread("periwinkle"))
+            .padding(.top, first ? Tokens.Space.xs : Tokens.Space.xl - 2)
+            .padding(.bottom, Tokens.Space.s)
+    }
+}
+
+/// A person in Thanks: their GitHub picture, or their initial on a tile without one, then
+/// their name in ink and what they did.
+private struct ThanksRow: View {
+    var thanks: Thanks
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Tokens.Space.s + 2) {
+            Group {
+                if let picture = UIImage(data: thanks.avatar) {
+                    Image(uiImage: picture).resizable().interpolation(.high)
+                } else {
+                    Text(thanks.initial)
+                        .font(Fonts.ui(Tokens.PhoneSize.caption - 1, .semibold))
+                        .foregroundStyle(P.ink2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(P.raised)
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(P.line, lineWidth: 1))
+                }
+            }
+            .frame(width: 22, height: 22)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .padding(.top, 1)
+            .accessibilityHidden(true)
+            MarkdownView(thanks.markdown, font: Fonts.body, ink: P.ink2, strongInk: true)
+        }
+        .padding(.bottom, Tokens.Space.xs + 2)
     }
 }

@@ -1,0 +1,520 @@
+module shared.credits
+
+// Credits in release notes (PLAN.md, "What's new"; release-notes/README.md,
+// "Credits"): the people outside loom whose pull request, commit, issue or idea went
+// into a release. Each is credited in the notes as written, by a line under the
+// entry their work went into, and lines under `## Thanks` for work with no entry of
+// its own:
+//
+//     - **A crash on some links.** A reply with a link ending in æ no longer stops the server.
+//       Reported by @TrygveDev in #482.
+//
+//     ## Thanks
+//
+//     Contributed by @pedro-r in #575.
+//
+// A line is one or more sentences, each "Contributed by", "Reported by" or "Suggested
+// by" and then who: `@login` for a GitHub account, or a name for someone without one,
+// each with the issues and pull requests that were theirs ("in #540 and #544"), joined
+// with commas and "and". The notes are drawn with each entry's credits as a short tag
+// at the end of its words, "@kari-n and @olahansen · #540 and #541", and with a
+// Thanks area at the end: one row per person, sorted by name, with everything of
+// theirs, "@kari-n reported #540 and #544, and suggested #560." `render` makes both,
+// for the apps (Markdown with links, the tag in `<small>`, Thanks as rows) and for
+// the release's page on GitHub (`<sub>`, bare @mentions, which GitHub turns into its
+// Contributors row, and Thanks as a list). loom.rip draws them the same way, in
+// site/src/lib/credits.mjs, and the apps draw `<small>` smaller and quieter.
+//
+// Elliot (`ellipog`) is never credited: loom is his, and his agents commit as him.
+import std.json.{Json}
+import shared.obj.{Obj}
+import shared.badge.{initial}
+
+/// loom's repository on GitHub, whose issues and pull requests the notes name by number.
+pub const REPO: str = "https://github.com/aaen-studios/loom"
+/// The kinds of credit, in the order Thanks says them.
+const KINDS: str = "contributed reported suggested"
+/// How many people a tag names before "and N others", and refs before "and N more".
+const SHOWN: usize = 3
+
+/// One credit: someone's part in one entry, or in the release when it's under Thanks.
+pub struct Credit {
+    pub kind: String    // "contributed", "reported" or "suggested"
+    pub who: String     // a GitHub login, without its @, or a name
+    pub github: bool    // whether `who` is a GitHub login
+    pub refs: List<i64>    // the issues and pull requests, by number
+    pub entry: String    // the headline of the entry it's under, or empty under Thanks
+}
+
+/// Everything one person did in a release, for their row in Thanks.
+pub struct Person {
+    pub who: String
+    pub github: bool
+    pub contributed: List<i64>
+    pub reported: List<i64>
+    pub suggested: List<i64>
+    pub loose_kinds: List<String>    // credits with no number: their kinds,
+    pub loose_entries: List<String>    // and the entries they're under
+}
+
+/// Notes as a place draws them: the Markdown, with each entry's credits as its tag and
+/// the credit lines gone, and the people for Thanks, sorted by name.
+pub struct Rendered {
+    pub markdown: String
+    pub people: List<Person>
+}
+
+/// Whether a login is one loom never credits: Elliot's own.
+pub fn is_self(login: String) -> bool {
+    return login.to_lower_root() == "ellipog"
+}
+
+/// The kind a credit line's sentence starts with, as `Credit.kind` has it, or empty.
+fn kind_at(text: String) -> String {
+    if text.starts_with("Contributed by ") { return String("contributed") }
+    if text.starts_with("Reported by ") { return String("reported") }
+    if text.starts_with("Suggested by ") { return String("suggested") }
+    return String()
+}
+
+/// Whether a line, without its indent or list mark, is a credit line.
+pub fn is_line(text: String) -> bool {
+    return kind_at(text.trim().copy()).len() > 0
+}
+
+/// A number written `#540`, with what may follow it in a sentence.
+fn number_of(text: String) -> i64? {
+    var t = text.trim().trim_prefix("#").copy()
+    while t.ends_with(".") or t.ends_with(",") or t.ends_with(";") {
+        t = t[..t.len() - 1].copy()
+    }
+    if t.len() == 0 { return none }
+    for c in t.runes() {
+        if c < '0' or c > '9' { return none }
+    }
+    return i64.parse(t)
+}
+
+/// The sentences of a credit line, each starting with its kind: "Contributed by …",
+/// "Reported by …".
+fn sentences(text: String) -> List<String> {
+    var out = List<String>()
+    var rest = text.trim().copy()
+    while rest.len() > 0 {
+        // The next sentence starts after ". " where a kind follows.
+        var cut: usize = rest.len()
+        var at: usize = 1
+        while at + 2 < rest.len() {
+            if let i = rest[at..].find(". ") {
+                let start = at + i + 2
+                if kind_at(rest[start..].copy()).len() > 0 {
+                    cut = at + i + 1
+                    break
+                }
+                at = start
+            } else {
+                break
+            }
+        }
+        var sentence = rest[..cut].trim().copy()
+        while sentence.ends_with(".") {
+            sentence = sentence[..sentence.len() - 1].copy()
+        }
+        if sentence.len() > 0 { out.push(sentence) }
+        rest = rest[cut..].trim_start().trim_prefix(".").trim_start().copy()
+    }
+    return out
+}
+
+/// A credit line's credits, under the entry `entry` (its headline, or empty under
+/// Thanks). Elliot's own are left out.
+pub fn parse(text: String, entry: String) -> List<Credit> {
+    var out = List<Credit>()
+    for s in sentences(text) {
+        let kind = kind_at(s.copy())
+        if kind.len() == 0 { continue }
+        let body = s[kind.len() + 4..].copy()
+        // Who and their numbers, between commas and "and"s.
+        let pieces = body.replace(", and ", "\u{1f}").replace(", ", "\u{1f}").replace(" and ", "\u{1f}").split("\u{1f}")
+        var mine = List<Credit>()
+        for raw in pieces {
+            var p = raw.trim().trim_prefix("by ").trim().copy()
+            if p.len() == 0 { continue }
+            if p.starts_with("#") {
+                if let n = number_of(p.copy()) {
+                    if mine.len() > 0 {
+                        let last = mine.len() - 1
+                        mine[last].refs.push(n)
+                    }
+                }
+                continue
+            }
+            var refs = List<i64>()
+            if let (name, after) = p.split_once(" in ") {
+                if let n = number_of(after.copy()) {
+                    refs.push(n)
+                    p = name.trim().copy()
+                }
+            }
+            let github = p.starts_with("@")
+            let who = p.trim_prefix("@").trim().copy()
+            if who.len() == 0 { continue }
+            mine.push(Credit { kind: kind.copy(), who: who, github: github, refs: refs, entry: entry.copy() })
+        }
+        for c in mine {
+            if c.github and is_self(c.who.copy()) { continue }
+            out.push(c.copy())
+        }
+    }
+    return out
+}
+
+/// Words joined as a sentence lists them: "a", "a and b", "a, b and c".
+pub fn and_list(xs: List<String>) -> String {
+    if xs.len() <= 1 { return xs.join("") }
+    return "{xs[..xs.len() - 1].join(", ")} and {xs[xs.len() - 1]}"
+}
+
+/// A person as a place names them: a link to their profile for the apps, a bare
+/// @mention for GitHub, and a name as it is.
+fn name_of(who: String, github: bool, for_github: bool) -> String {
+    if not github { return who.copy() }
+    if for_github { return "@{who}" }
+    return "[@{who}](https://github.com/{who})"
+}
+
+/// An issue or pull request as a place names it. GitHub links `#540` itself, and an
+/// issue's address takes a pull request's number too.
+fn ref_of(n: i64, for_github: bool) -> String {
+    if for_github { return "#{n}" }
+    return "[#{n}]({REPO}/issues/{n})"
+}
+
+/// Numbers, each once, in order.
+fn sorted(ns: List<i64>) -> List<i64> {
+    var out = List<i64>()
+    for n in ns {
+        if not out.contains(n) { out.push(n) }
+    }
+    out.sort()
+    return out
+}
+
+/// An entry's tag: who, up to three, then "and N others", contributors first, then
+/// those who reported it, then those who suggested it; and its numbers, up to three,
+/// then "and N more".
+pub fn tag(credits: List<Credit>, for_github: bool) -> String {
+    var names = List<String>()
+    var seen = List<String>()
+    var refs = List<i64>()
+    for k in KINDS.split(" ") {
+        for c in credits {
+            if c.kind != k { continue }
+            refs.extend(c.refs.copy())
+            let key = c.who.to_lower_root()
+            if seen.contains(key.copy()) { continue }
+            seen.push(key)
+            names.push(name_of(c.who.copy(), c.github, for_github))
+        }
+    }
+    if names.len() > SHOWN {
+        let more = names.len() - (SHOWN - 1)
+        names.truncate(SHOWN - 1)
+        names.push("{more} others")
+    }
+    var numbers = List<String>()
+    for n in sorted(refs) {
+        numbers.push(ref_of(n, for_github))
+    }
+    if numbers.len() > SHOWN {
+        let more = numbers.len() - (SHOWN - 1)
+        numbers.truncate(SHOWN - 1)
+        numbers.push("{more} more")
+    }
+    if numbers.len() == 0 { return and_list(names) }
+    return "{and_list(names)} · {and_list(numbers)}"
+}
+
+/// The people credited, each once, sorted by name whatever its case.
+pub fn people(credits: List<Credit>) -> List<Person> {
+    var out = List<Person>()
+    for c in credits {
+        var at: usize = out.len()
+        for i in 0..out.len() {
+            if out[i].who.to_lower_root() == c.who.to_lower_root() and out[i].github == c.github {
+                at = i
+                break
+            }
+        }
+        if at == out.len() {
+            out.push(Person { who: c.who.copy(), github: c.github, contributed: List<i64>(), reported: List<i64>(), suggested: List<i64>(), loose_kinds: List<String>(), loose_entries: List<String>() })
+        }
+        if c.refs.len() == 0 {
+            if c.entry.len() > 0 {
+                out[at].loose_kinds.push(c.kind.copy())
+                out[at].loose_entries.push(c.entry.copy())
+            }
+        } else if c.kind == "contributed" {
+            out[at].contributed.extend(c.refs.copy())
+        } else if c.kind == "reported" {
+            out[at].reported.extend(c.refs.copy())
+        } else {
+            out[at].suggested.extend(c.refs.copy())
+        }
+    }
+    out.sort_by(|a, b| a.who.to_lower_root().cmp(b.who.to_lower_root()))
+    return out
+}
+
+/// What a person did, as their row in Thanks says it after their name: "reported #540
+/// and #544, and suggested #560".
+pub fn deeds(p: Person, for_github: bool) -> String {
+    var parts = List<String>()
+    let lists = [p.contributed.copy(), p.reported.copy(), p.suggested.copy()]
+    let kinds = KINDS.split(" ")
+    for i in 0..lists.len() {
+        var numbers = List<String>()
+        for n in sorted(lists[i].copy()) {
+            numbers.push(ref_of(n, for_github))
+        }
+        if numbers.len() > 0 { parts.push("{kinds[i]} {and_list(numbers)}") }
+    }
+    for i in 0..p.loose_kinds.len() {
+        parts.push("{p.loose_kinds[i]} “{p.loose_entries[i].trim_suffix(".")}”")
+    }
+    if parts.len() <= 1 { return parts.join("") }
+    // A part that lists numbers has an "and" of its own, so the parts are then joined
+    // with ", and".
+    if parts.len() == 2 {
+        if parts[0].contains(" and ") { return "{parts[0]}, and {parts[1]}" }
+        return "{parts[0]} and {parts[1]}"
+    }
+    return "{parts[..parts.len() - 1].join(", ")}, and {parts[parts.len() - 1]}"
+}
+
+/// A person's row in Thanks, as Markdown: their name in bold, then what they did.
+pub fn row(p: Person, for_github: bool) -> String {
+    let name = name_of(p.who.copy(), p.github, for_github)
+    if for_github { return "{name} {deeds(p, true)}." }
+    return "**{name}** {deeds(p, false)}."
+}
+
+/// A person's row in Thanks as the apps get it (protocol.md, "What's new"): `name`, the
+/// login with its @ or the name, `login` for a GitHub account, `url` its profile,
+/// `initial` for one with no picture, `avatar` (base64) where `avatars` has their
+/// picture, and `markdown`, the row's words.
+pub fn row_json(p: Person, avatars: LinkedMap<String, String>) -> Json {
+    let shown = if p.github { "@{p.who}" } else { p.who.copy() }
+    var o = Obj.new().s("name", shown).s("initial", initial(p.who.copy())).s("markdown", row(p.copy(), false))
+    if p.github {
+        o = o.s("login", p.who.copy()).s("url", "https://github.com/{p.who}")
+        if let a = avatars.find(p.who.to_lower_root()) {
+            o = o.s("avatar", a.copy())
+        }
+    }
+    return o.done()
+}
+
+/// The headline of a list item: its bold words, or its words when there are none.
+fn headline(line: String) -> String {
+    let t = line.trim().trim_prefix("- ").trim_prefix("* ").copy()
+    if t.starts_with("**") {
+        if let end = t[2..].find("**") { return t[2..2 + end].trim().copy() }
+    }
+    return t
+}
+
+/// Whether a line opens a list item at the top level: `- ` or `* ` with no indent.
+fn top_item(line: String) -> bool {
+    return line.starts_with("- ") or line.starts_with("* ")
+}
+
+/// Whether a line, indented, opens a list item of an item's own.
+fn inner_item(line: String) -> bool {
+    let t = line.trim_start()
+    return t.starts_with("- ") or t.starts_with("* ")
+}
+
+/// A `#` or `##` heading's words, lowercase, or none.
+fn area_heading(line: String) -> String? {
+    let t = line.trim()
+    if t.starts_with("## ") { return some(t[3..].trim().to_lower_root()) }
+    if t.starts_with("# ") { return some(t[2..].trim().to_lower_root()) }
+    return none
+}
+
+/// Notes as written, drawn for the apps (`for_github` false) or for GitHub (true): each
+/// entry's credit lines become its tag, at the end of its own words, in `<small>` with
+/// links or in `<sub>` with bare mentions; the credit lines under `## Thanks` go; and
+/// for GitHub, Thanks is a list at the end. Notes with no credits come back as they
+/// were.
+pub fn render(notes: String, for_github: bool) -> Rendered {
+    let lines = notes.replace("\r\n", "\n").split("\n")
+    var out = List<String>()
+    var all = List<Credit>()
+    var credited = false
+    // The entry being read: the line its own words end on, its headline, its credits.
+    var words_end: usize? = none
+    var words_open = false
+    var entry = String()
+    var mine = List<Credit>()
+    var in_thanks = false
+    var thanks_words = List<String>()
+    var fenced = false
+    for line in lines {
+        let t = line.trim().copy()
+        if t.starts_with("```") or t.starts_with("~~~") { fenced = not fenced }
+        if fenced or t.starts_with("```") or t.starts_with("~~~") {
+            out.push(line.copy())
+            continue
+        }
+        if let h = area_heading(line.copy()) {
+            if let end = words_end {
+                if mine.len() > 0 { out[end] = "{out[end]}{wrap(tag(mine.copy(), for_github), for_github)}" }
+            }
+            mine.clear()
+            words_end = none
+            in_thanks = h == "thanks"
+            if in_thanks {
+                credited = true
+                continue
+            }
+            out.push(line.copy())
+            continue
+        }
+        if in_thanks {
+            let bare = t.trim_prefix("- ").trim_prefix("* ").copy()
+            if is_line(bare.copy()) {
+                all.extend(parse(bare, String()))
+            } else if t.len() > 0 {
+                thanks_words.push(line.copy())
+            }
+            continue
+        }
+        let indented = line.starts_with(" ") or line.starts_with("\t")
+        if indented and is_line(t.copy()) {
+            credited = true
+            let these = parse(t.copy(), entry.copy())
+            all.extend(these.copy())
+            if words_end != none { mine.extend(these) }
+            continue
+        }
+        if top_item(line.copy()) {
+            if let end = words_end {
+                if mine.len() > 0 { out[end] = "{out[end]}{wrap(tag(mine.copy(), for_github), for_github)}" }
+            }
+            mine.clear()
+            words_end = some(out.len())
+            words_open = true
+            entry = headline(line.copy())
+            out.push(line.copy())
+            continue
+        }
+        if words_end != none {
+            if t.len() == 0 or (indented and inner_item(line.copy())) {
+                words_open = false
+            } else if indented and words_open {
+                words_end = some(out.len())
+            } else if not indented {
+                if let end = words_end {
+                    if mine.len() > 0 { out[end] = "{out[end]}{wrap(tag(mine.copy(), for_github), for_github)}" }
+                }
+                mine.clear()
+                words_end = none
+            }
+        }
+        out.push(line.copy())
+    }
+    if let end = words_end {
+        if mine.len() > 0 { out[end] = "{out[end]}{wrap(tag(mine.copy(), for_github), for_github)}" }
+    }
+    if not credited {
+        return Rendered { markdown: notes.copy(), people: List<Person>() }
+    }
+    let folks = people(all)
+    var markdown = out.join("\n").trim().copy()
+    if thanks_words.len() > 0 {
+        markdown = "{markdown}\n\n## Thanks\n\n{thanks_words.join("\n")}"
+    }
+    if for_github and folks.len() > 0 {
+        var rows = List<String>()
+        for p in folks {
+            rows.push("- {row(p.copy(), true)}")
+        }
+        markdown = "{markdown}\n\n## Thanks\n\n{rows.join("\n")}"
+    }
+    return Rendered { markdown: markdown, people: folks }
+}
+
+/// A tag as it goes at the end of an entry's words.
+fn wrap(text: String, for_github: bool) -> String {
+    if for_github { return " <sub>{text}</sub>" }
+    return " <small>{text}</small>"
+}
+
+/// The GitHub logins credited in notes as written, each once, lowercase.
+pub fn logins(notes: String) -> List<String> {
+    var out = List<String>()
+    for p in render(notes, false).people {
+        if not p.github { continue }
+        let key = p.who.to_lower_root()
+        if not out.contains(key.copy()) { out.push(key) }
+    }
+    return out
+}
+
+const SAMPLE: str = "loom 0.6.1\n\nOne line.\n\n## Background mode\n\n- **An agent that's never busy.** Pick Works in the background.\n  It answers you at once.\n  Contributed by @olahansen in #541. Reported by @kari-n in #540.\n  - Set how many workers run at once.\n- **On the iPhone too.** The line over the composer.\n\n## Also\n\n- **Next-message suggestions.** Tab fills it in.\n  Contributed by @jonas-b in #552. Reported by @kari-n in #544 and @mira-codes in #548.\n- **Ctrl+K finds more.** By its name.\n  Suggested by @emma-k in #565, @kari-n in #560, @lin-w in #563, @mira-codes in #561, @pedro-r in #564 and @sofie-l in #562.\n\n## Fixes\n\n- **A crash on some links.** No longer stops the server.\n  Reported by @TrygveDev in #482, and by Anna Berg.\n  Contributed by @ellipog in #475.\n\n## Thanks\n\nContributed by @pedro-r in #575.\n"
+
+@test
+fn a_line_is_read() {
+    let cs = parse(String("Contributed by @olahansen in #541. Reported by @kari-n in #540 and #544, and by Anna Berg."), String("The entry."))
+    assert(cs.len() == 3)
+    assert(cs[0].kind == "contributed" and cs[0].who == "olahansen" and cs[0].github and cs[0].refs.len() == 1 and cs[0].refs[0] == 541)
+    assert(cs[1].kind == "reported" and cs[1].who == "kari-n" and cs[1].refs.len() == 2 and cs[1].refs[1] == 544)
+    assert(cs[2].who == "Anna Berg" and not cs[2].github and cs[2].refs.len() == 0 and cs[2].entry == "The entry.")
+    assert(is_line(String("  Suggested by @a in #1.")) and not is_line(String("Reported at once.")))
+    assert(parse(String("Contributed by @ellipog in #475."), String()).len() == 0)
+    assert(parse(String("Reported by @J.R. in #3."), String()).len() == 1)
+}
+
+@test
+fn a_tag_names_three_then_counts() {
+    let one = parse(String("Reported by @TrygveDev in #482."), String())
+    assert(tag(one.copy(), true) == "@TrygveDev · #482")
+    assert(tag(one, false) == "[@TrygveDev](https://github.com/TrygveDev) · [#482](https://github.com/aaen-studios/loom/issues/482)")
+    let three = parse(String("Reported by @kari-n in #544 and @mira-codes in #548. Contributed by @jonas-b in #552."), String())
+    assert(tag(three, true) == "@jonas-b, @kari-n and @mira-codes · #544, #548 and #552")
+    let six = parse(String("Suggested by @emma-k in #565, @kari-n in #560, @lin-w in #563, @mira-codes in #561, @pedro-r in #564 and @sofie-l in #562."), String())
+    assert(tag(six, true) == "@emma-k, @kari-n and 4 others · #560, #561 and 4 more")
+    assert(tag(parse(String("Reported by Anna Berg."), String()), true) == "Anna Berg")
+}
+
+@test
+fn notes_are_drawn_with_tags_and_thanks() {
+    let app = render(String(SAMPLE), false)
+    assert(app.markdown.contains("- **An agent that's never busy.** Pick Works in the background.\n  It answers you at once. <small>[@olahansen](https://github.com/olahansen) and [@kari-n](https://github.com/kari-n) · [#540](https://github.com/aaen-studios/loom/issues/540) and [#541](https://github.com/aaen-studios/loom/issues/541)</small>\n  - Set how many workers run at once.\n- **On the iPhone too.** The line over the composer.\n"))
+    assert(not app.markdown.contains("Contributed by") and not app.markdown.contains("## Thanks") and not app.markdown.contains("ellipog"))
+    assert(app.people.len() == 10)
+    assert(app.people[0].who == "Anna Berg" and app.people[9].who == "TrygveDev")
+    let gh = render(String(SAMPLE), true)
+    assert(gh.markdown.contains("No longer stops the server. <sub>@TrygveDev and Anna Berg · #482</sub>"))
+    assert(gh.markdown.ends_with("## Thanks\n\n- Anna Berg reported “A crash on some links”.\n- @emma-k suggested #565.\n- @jonas-b contributed #552.\n- @kari-n reported #540 and #544, and suggested #560.\n- @lin-w suggested #563.\n- @mira-codes reported #548 and suggested #561.\n- @olahansen contributed #541.\n- @pedro-r contributed #575 and suggested #564.\n- @sofie-l suggested #562.\n- @TrygveDev reported #482."))
+    assert(logins(String(SAMPLE)).len() == 9 and logins(String(SAMPLE)).contains(String("trygvedev")))
+}
+
+@test
+fn notes_with_no_credits_stay_as_they_were() {
+    let notes = String("loom 0.5.8\n\nNew\n- A thing.\n\n## Views\n\n- **Live tables.** They update.\n")
+    assert(render(notes.copy(), false).markdown == notes)
+    assert(render(notes.copy(), true).people.len() == 0)
+}
+
+@test
+fn thanks_rows_say_everything() {
+    let ps = people(parse(String("Contributed by @a in #3 and #1. Reported by @a in #2. Suggested by @a in #4."), String()))
+    assert(row(ps[0].copy(), true) == "@a contributed #1 and #3, reported #2, and suggested #4.")
+    assert(row(ps[0].copy(), false).starts_with("**[@a](https://github.com/a)** contributed [#1]"))
+    let avatars = LinkedMap<String, String>()
+    let j = "{row_json(ps[0].copy(), avatars)}"
+    assert(j.contains("\"name\":\"@a\"") and j.contains("\"login\":\"a\"") and j.contains("\"initial\":\"A\"") and not j.contains("avatar"))
+}

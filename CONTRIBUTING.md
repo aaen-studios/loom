@@ -57,6 +57,8 @@ Work is tracked on loom's [Acta board](https://acta.aaenz.no/aaen-studios/loom),
 4. CI runs the jobs your change can affect, and the `ci` check must pass. A change to `.github/` or `.calx-version` runs all of them.
 5. Pull requests are squash-merged.
 
+The next release's notes credit you for each change your pull request, commit, issue or idea went into, with links to your GitHub profile and to it, and thank you at the end ([release-notes/README.md](release-notes/README.md#credits)).
+
 ## Rules
 
 - **Read the plan first.** Read [PLAN.md](PLAN.md) and [protocol/protocol.md](protocol/protocol.md) before changing anything they cover, and change them in the same pull request when the code changes.

@@ -850,9 +850,22 @@ pub struct TextMark {
     /// font-weight: …">`.
     pub color: Option<Hsla>,
     pub weight: Option<FontWeight>,
+    /// loom: smaller and quieter text, from an inline `<small>`: the view's muted
+    /// color, links in it too, at [`SMALL_SCALE`] of the size around it.
+    pub small: bool,
 }
 
+/// loom: how big `<small>` text is beside the text around it: the app's small size
+/// to its body size, 12.5 to 14.
+pub(crate) const SMALL_SCALE: f32 = 12.5 / 14.0;
+
 impl TextMark {
+    /// loom: the color a link in this text keeps as its own, with no underline: a
+    /// span's, or the muted color of `<small>` text.
+    fn own_color(&self, view: &TextViewStyle) -> Option<Hsla> {
+        self.color.or(self.small.then(|| view.muted_foreground()))
+    }
+
     pub fn bold(mut self) -> Self {
         self.bold = true;
         self
@@ -908,6 +921,8 @@ impl TextMark {
         if other.weight.is_some() {
             self.weight = other.weight;
         }
+        // loom: smaller and quieter text.
+        self.small |= other.small;
     }
 }
 
@@ -1778,7 +1793,7 @@ impl Paragraph {
                 if let Some(link_mark) = style.link.clone() {
                     let link = node_cx.link(&link_mark, cx);
                     if link.is_some() {
-                        decorate_link(&mut highlight.style, style.color, &node_cx.style);
+                        decorate_link(&mut highlight.style, style.own_color(&node_cx.style), &node_cx.style);
                     }
                     links.push((inner_range.clone(), link_mark));
                     replaced.push(link);
@@ -3012,11 +3027,16 @@ fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -> InlineHig
             highlight.color = Some(mark_text_color(color, cx.theme().tokens.colors.background));
         }
     }
+    // loom: `<small>` text in the muted color, unless a span gives its own.
+    if mark.small && mark.color.is_none() {
+        highlight.color = Some(node_cx.style.muted_foreground());
+    }
     InlineHighlight {
         style: highlight,
         font_family,
         font_size_scale: mark.code.then_some(0.875),
         code_style: mark.code.then(|| node_cx.style.inline_code_style().clone()),
+        size_scale: mark.small.then_some(SMALL_SCALE),
     }
 }
 
@@ -3207,7 +3227,7 @@ impl Paragraph {
                     if let Some(link_mark) = style.link.as_ref()
                         && let Some(link) = node_cx.link(link_mark, cx)
                     {
-                        decorate_link(&mut highlight.style, style.color, &node_cx.style);
+                        decorate_link(&mut highlight.style, style.own_color(&node_cx.style), &node_cx.style);
                         links.push((inner_range.clone(), link));
                     }
 
@@ -3292,7 +3312,8 @@ impl Paragraph {
         // Images are inline content: several of them share a line, as words
         // do, even with nothing between them. The plain path stacks them.
         // loom: an emoji drawn as a picture is selected in the flow alone, even by
-        // itself, as a message of one emoji is.
+        // itself, as a message of one emoji is. And `<small>` text, as code, is a size
+        // of its own, which only the flow lays out.
         self.children.iter().any(|child| child.custom.is_some())
             || self
                 .children
@@ -3303,7 +3324,7 @@ impl Paragraph {
             || self
                 .children
                 .iter()
-                .any(|child| child.marks.iter().any(|(_, mark)| mark.code))
+                .any(|child| child.marks.iter().any(|(_, mark)| mark.code || mark.small))
     }
 
     fn inline_flow_items(
@@ -3349,7 +3370,7 @@ impl Paragraph {
                     object_style = object_style.highlight(mark_highlight(mark, node_cx, cx).style);
                     if let Some(link) = mark.link.as_ref().and_then(|link| node_cx.link(link, cx)) {
                         object_link = Some(link);
-                        decorate_link(&mut object_style, mark.color, &node_cx.style);
+                        decorate_link(&mut object_style, mark.own_color(&node_cx.style), &node_cx.style);
                     }
                 }
                 let rendered_node = node.clone();
@@ -3421,7 +3442,7 @@ impl Paragraph {
                     if let Some(link_mark) = style.link.as_ref()
                         && let Some(link) = node_cx.link(link_mark, cx)
                     {
-                        decorate_link(&mut highlight.style, style.color, &node_cx.style);
+                        decorate_link(&mut highlight.style, style.own_color(&node_cx.style), &node_cx.style);
                         links.push((inner_range.clone(), link));
                     }
 
@@ -4954,6 +4975,44 @@ mod tests {
             assert_eq!(highlights[1].1.style.font_weight, Some(FontWeight::BOLD));
             assert_eq!(highlights[1].1.style.font_style, Some(FontStyle::Italic));
             assert_eq!(highlights[2].1.style.font_weight, None);
+        });
+    }
+
+    // loom: `<small>` text is smaller and in the muted color, its links too, with no
+    // underline and none of code's chrome, and is laid out in the flow.
+    #[test]
+    fn small_text_is_smaller_and_quieter() {
+        let mut app = gpui::TestApp::new();
+        let mut window = app.open_window(|_, _| gpui::Empty);
+        window.update(|_, _, cx| {
+            cx.set_global(crate::Theme::default());
+            let context = NodeContext::default();
+            let link = LinkMark {
+                url: "https://github.com/TrygveDev".into(),
+                ..Default::default()
+            };
+            let mut small = TextMark::default();
+            small.small = true;
+            let mut small_link = small.clone();
+            small_link.merge(TextMark::default().link(link.clone()));
+            let paragraph = Paragraph {
+                children: vec![
+                    InlineNode::new("Fixed. ").marks(vec![]),
+                    InlineNode::new("@TrygveDev").marks(vec![(0..10, small_link)]),
+                    InlineNode::new(" · #482").marks(vec![(0..8, small)]),
+                ],
+                ..Default::default()
+            };
+            assert!(paragraph.should_render_inline_flow());
+            let (_, highlights, links) = paragraph.plain_render(&context, cx);
+            assert_eq!(links, vec![(7..17, link)]);
+            for (_, h) in &highlights {
+                assert_eq!(h.size_scale, Some(SMALL_SCALE));
+                assert_eq!(h.font_size_scale, None);
+                assert!(h.code_style.is_none());
+                assert_eq!(h.style.color, Some(context.style.muted_foreground()));
+                assert!(h.style.underline.is_none());
+            }
         });
     }
 

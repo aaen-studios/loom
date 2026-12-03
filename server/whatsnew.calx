@@ -9,9 +9,10 @@ module server.whatsnew
 import std.http.{Header, get}
 import std.json.{Json, parse}
 import std.thread.{Task}
+import shared.credits.{render, row_json}
 import shared.obj.{Obj, int_at, str_at}
 import shared.release.{MANIFEST, check_manifest, newer, signature_url}
-import server.release_notes.{NOTES}
+import server.release_notes.{AVATARS, NOTES}
 
 /// How many releases What's new lists when it's opened again, newest first.
 pub const LISTED: usize = 10
@@ -286,15 +287,41 @@ fn lists(notes: String) -> Json {
     return Obj.new().s("intro", intro.join("\n")).j("sections", Json.Array(out)).done()
 }
 
+/// The pictures of the people the notes credit, which the server carries, by login,
+/// lowercase, base64.
+fn avatars() -> LinkedMap<String, String> {
+    var out = LinkedMap<String, String>()
+    let all = match parse(String(AVATARS)) {
+        ok(j) => j,
+        err(_) => return out,
+    }
+    if let Json.Object(m) = all {
+        for (k, v) in m {
+            if let Json.Str(s) = v { out.insert(k.copy(), s.copy()) }
+        }
+    }
+    return out
+}
+
 /// A release as the apps get it: `version`, `date`, `url` (its page on GitHub), `notes`
-/// (the Markdown as written) and `intro` and `sections` (`sections`), each section with
-/// its `title`, `items` and `markdown`.
+/// (the Markdown as written), `intro` and `sections` (`sections`), each section with its
+/// `title`, `items` and `markdown`, and `thanks`, a row for each person the notes credit
+/// (shared/credits.calx). In the sections, an entry's credits are a `<small>` tag at
+/// the end of its words, and the credit lines and `## Thanks` are gone.
 pub fn json_of(r: Release) -> Json {
-    let s = sections(r.notes.copy())
+    let drawn = render(r.notes.copy(), false)
+    let s = sections(drawn.markdown.copy())
+    var thanks = List<Json>()
+    if drawn.people.len() > 0 {
+        let pictures = avatars()
+        for p in drawn.people {
+            thanks.push(row_json(p.copy(), pictures.copy()))
+        }
+    }
     return Obj.new().s("version", r.version.copy()).i("date", r.date).s("url", "{PAGE}{r.version}").s("notes", r.notes.copy()).s("intro", str_at(s.copy(), "intro") ?? String()).j("sections", match s {
         Json.Object(m) => if let v = m.find(String("sections")) { v.copy() } else { Json.Array(List<Json>()) },
         _ => Json.Array(List<Json>()),
-    }).done()
+    }).j("thanks", Json.Array(thanks)).done()
 }
 
 /// The releases a person hasn't seen, newest first: those after `seen`, the newest they
@@ -457,6 +484,17 @@ fn a_fetched_release_goes_in_its_place() {
     assert(more.len() == 3 and more[1].version == "0.5.7")
     assert(add(more.copy(), Release { version: String("0.5.7"), date: 0, notes: String() }).len() == 3)
     assert(released(String("0.5.9")) and not released(String("0.2.0-dev")) and not released(String("0.1")))
+}
+
+@test
+fn credits_are_tags_and_thanks() {
+    let r = Release { version: String("0.6.1"), date: 1, notes: String("One line.\n\n## Fixes\n\n- **A crash on some links.** No longer stops the server.\n  Reported by @TrygveDev in #482.\n- **Even padding.** Every side.\n\n## Thanks\n\nContributed by Anna Berg in #575.\n") }
+    let text = "{json_of(r)}"
+    assert(text.contains(#""title":"Fixes","items":["**A crash on some links.** No longer stops the server. <small>[@TrygveDev](https://github.com/TrygveDev) · [#482](https://github.com/aaen-studios/loom/issues/482)</small>","**Even padding.** Every side."]"#))
+    assert(not text.contains(#""title":"Thanks""#))
+    assert(text.contains(#""thanks":[{"name":"Anna Berg","initial":"A","markdown":"**Anna Berg** contributed [#575](https://github.com/aaen-studios/loom/issues/575)."},{"name":"@TrygveDev","initial":"T","markdown":"**[@TrygveDev](https://github.com/TrygveDev)** reported [#482](https://github.com/aaen-studios/loom/issues/482).","login":"TrygveDev","url":"https://github.com/TrygveDev""#))
+    let plain = "{json_of(Release { version: String("0.5.8"), date: 1, notes: String("New\n- A thing.") })}"
+    assert(plain.contains(#""thanks":[]"#))
 }
 
 @test

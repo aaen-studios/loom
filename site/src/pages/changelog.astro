@@ -154,6 +154,48 @@ const all = await releases();
 		color: var(--ink);
 		font-weight: var(--weight-semibold);
 	}
+	/* Credits (release-notes/README.md, "Credits"), as the app's What's new draws them: an
+	   entry's tag, smaller and quieter at the end of its words, and Thanks, a row for each
+	   person with their picture, their name in ink and what they did. */
+	.notes :global(.credit) {
+		font-size: 13.5px;
+		color: var(--ink-3);
+	}
+	.notes :global(.credit a) {
+		color: var(--ink-3);
+	}
+	.notes :global(.thanks) {
+		list-style: none;
+		padding: 0;
+	}
+	.notes :global(.thanks li) {
+		display: flex;
+		gap: 10px;
+		align-items: flex-start;
+		padding: 0;
+	}
+	.notes :global(.thanks .avatar) {
+		flex: none;
+		width: 20px;
+		height: 20px;
+		margin-top: 2px;
+		border-radius: 5px;
+	}
+	.notes :global(.thanks .initial) {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		background: var(--raised);
+		border: 1px solid var(--line);
+		color: var(--ink-2);
+		font-size: 11px;
+		font-weight: var(--weight-semibold);
+	}
+	.notes :global(.thanks li > span) {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
 	.files {
 		display: inline-block;
 		margin-top: 8px;

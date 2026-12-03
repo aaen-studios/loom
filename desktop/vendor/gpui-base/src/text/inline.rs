@@ -51,6 +51,10 @@ pub(super) struct InlineHighlight {
     pub(super) font_size_scale: Option<f32>,
     /// Typography and box refinements for an inline code span.
     pub(super) code_style: Option<StyleRefinement>,
+    /// loom: a size of its own beside the body's for text that isn't code, as
+    /// `<small>` has, without code's padding and background, which
+    /// `font_size_scale` brings.
+    pub(super) size_scale: Option<f32>,
 }
 
 impl InlineHighlight {
@@ -60,7 +64,7 @@ impl InlineHighlight {
             .and_then(|style| style.text.font_size)
             .map(|size| size.to_pixels(rem_size))
             .filter(|size| size.as_f32().is_finite() && *size > Pixels::ZERO)
-            .unwrap_or(body * self.font_size_scale.unwrap_or(1.))
+            .unwrap_or(body * self.font_size_scale.or(self.size_scale).unwrap_or(1.))
     }
 
     /// Insets used by shaping, wrapping, painting, and table measurement alike.
@@ -118,6 +122,9 @@ impl InlineHighlight {
         if other.code_style.is_some() {
             self.code_style = other.code_style.clone();
         }
+        if other.size_scale.is_some() {
+            self.size_scale = other.size_scale;
+        }
         self
     }
 }
@@ -129,6 +136,7 @@ impl From<HighlightStyle> for InlineHighlight {
             font_family: None,
             font_size_scale: None,
             code_style: None,
+            size_scale: None,
         }
     }
 }
@@ -2619,6 +2627,7 @@ mod tests {
             font_family: Some(SharedString::from("Mono")),
             font_size_scale: None,
             code_style: None,
+            size_scale: None,
         }
     }
 

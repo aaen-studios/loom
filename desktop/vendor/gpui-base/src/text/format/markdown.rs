@@ -227,6 +227,11 @@ fn inline_html_mark(name: &str, attrs: &str) -> Option<TextMark> {
             .unwrap_or_else(super::html::default_mark_color);
             TextMark::default().highlight(color)
         }
+        // loom: smaller and quieter text, as What's new draws an entry's credits.
+        "small" => TextMark {
+            small: true,
+            ..TextMark::default()
+        },
         // loom: a span with its own color and weight.
         "span" => {
             let styles = inline_html_attr(attrs, "style").unwrap_or("");
