@@ -5,8 +5,9 @@ module tests.protocol.weft_web
 // from whole trees and from view.frame (LOO-622, LOO-621); weft.frame draws a
 // frame's changes and leaves a stale one; a list's rows come in one after
 // another, a row added later at once, and leave with what's in them (LOO-636);
-// and a bar across's tip never covers its own row on a phone's narrow chart
-// (LOO-618).
+// a bar across's tip never covers its own row on a phone's narrow chart
+// (LOO-618); and a drawing's stroke draws in, again when its part comes back,
+// and a colour its keyframes ease goes back to its own when they end (LOO-628).
 //
 // It uses the browser loom would (server/browser.calx, `find`), and without
 // one it's skipped, and says so.
@@ -83,8 +84,8 @@ impl Tab {
 // 20 ms later with a new tree, whole or as a frame (window.useFrame), and a
 // chart's tip checks.
 const PAGE: str = ##"
-<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c{width:340px;padding:16px}</style>
-<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><script>
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d{width:340px;padding:16px}</style>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="d"></div><script>
 window.sent = []; window.useFrame = false;
 let rev = 0;
 const root = document.getElementById("v");
@@ -112,6 +113,8 @@ window.rows = () => {
   const ys = window.bars().map((p) => p.getBBox()).map((b) => Math.round(b.y + b.height / 2));
   return [...new Set(ys)].sort((a, b) => a - b);
 };
+// The drawing's paths: how many, and how long each is drawn, with its stroke.
+window.drawn = () => [...document.querySelectorAll("#d svg path")].map((p) => [Math.round(p.getTotalLength()), getComputedStyle(p).stroke]);
 window.rowAt = (k) => { const svg = document.querySelector("#c svg").getBoundingClientRect(); return [svg.left + svg.width * 0.7, svg.top + window.rows()[k]]; };
 // Whether the tip shown covers any bar in its row.
 // A list whose rows come in one after another (`stagger`), each row leaving with its
@@ -230,6 +233,55 @@ fn run(tab: mut Tab) ! Error {
         try see(clear == Json.Str(String("clear")), "the tip of row {k + 1} of 4 doesn't cover its bars")
         k += 1
     }
+
+    // --- A drawing's stroke draws in, and again when its part comes back ---
+    // A headless page may not paint, so its frames come on a timer; and the system
+    // may ask for less motion (Windows' CI does), which holds drawings still.
+    _ = try tab.eval(String("(window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16)) && true"))
+    _ = try tab.call("Emulation.setEmulatedMedia", Obj.new().j("features", Json.Array([Obj.new().s("name", String("prefers-reduced-motion")).s("value", String("no-preference")).done()])).done())
+    try show(mut tab, DRAW_IN)
+    wait_ms(120)
+    let early = lengths(try tab.eval(String("drawn()")))
+    wait_ms(1100)
+    let late = lengths(try tab.eval(String("drawn()")))
+    if early.len() != 2 or early[1] >= 95 or late != [100i64].to_list() { eprintln("drawn: {early} then {late}") }
+    try see(early.len() == 2 and early[1] < 95 and late == [100i64].to_list(), "a path's stroke draws in, apart from its fill, and is one path once drawn")
+    try show(mut tab, GONE)
+    wait_ms(60)
+    try show(mut tab, DRAW_IN)
+    wait_ms(120)
+    let again = lengths(try tab.eval(String("drawn()")))
+    if again.len() != 2 or again[1] >= 95 { eprintln("drawn again: {again}") }
+    try see(again.len() == 2 and again[1] < 95, "a part that went and came back draws in again")
+    try show(mut tab, FLASH)
+    wait_ms(700)
+    let flashed = try tab.eval(String("drawn()"))
+    if "{flashed}" != #"[[100,"rgb(255, 0, 0)"]]"# { eprintln("flashed: {flashed}") }
+    try see("{flashed}" == #"[[100,"rgb(255, 0, 0)"]]"#, "a stroke its keyframes eased is its own colour again once they end")
+}
+
+// A drawing that draws in, the same with nothing moving, and one whose stroke
+// flashes green and back.
+const DRAW_IN: str = ##"<view id="drawn"><svg viewBox="0 0 100 20"><path d="M0 10 L100 10" stroke="red" stroke-width="2" fill="none" class="animate-draw" /></svg></view>"##
+const GONE: str = ##"<view id="drawn"><svg viewBox="0 0 100 20"><circle cx="5" cy="5" r="2" /></svg></view>"##
+const FLASH: str = ##"<view id="drawn" keyframes={{"flash": {"50%": {"stroke": "#00ff00"}}}}><svg viewBox="0 0 100 20"><path d="M0 10 L100 10" stroke="red" class="animate-[flash_300ms]" /></svg></view>"##
+
+// Draws `source` in the page's drawing box, as the same view each time.
+fn show(tab: mut Tab, source: str) ! Error {
+    let b = build(String(source), Json.Null, Json.Null)
+    try check(b.problems.len() == 0, "the drawing builds")
+    _ = try tab.eval("weft.render({b.view}, document.getElementById('d'), \{\}) || true")
+}
+
+// How long each of `drawn()`'s paths is.
+fn lengths(drawn: Json) -> List<i64> {
+    var out = List<i64>()
+    var i = 0usize
+    while let p = drawn.at(i) {
+        i += 1
+        out.push((p.at(0) ?? Json.Null).as_i64() ?? -1)
+    }
+    return out
 }
 
 fn main() ! Error {

@@ -7298,6 +7298,120 @@ pub struct Updates {
     pub why: String,
 }
 
+/// A line of Free up space's popup: what goes, and the room it frees.
+pub type SpaceLine = (String, i64);
+
+/// What Free up space found (`core.space`, PLAN.md "Room on the disk"): how full the
+/// server's disk is, the server's container images loom no longer needs and this app's
+/// old downloaded updates, each with the room it frees, and once Remove has gone, the
+/// room that freed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Space {
+    pub disk_free: Option<i64>,
+    pub disk_total: Option<i64>,
+    pub images: Vec<(String, i64)>,
+    pub downloads: Vec<(String, i64)>,
+    /// Why the server's images couldn't be looked at, or "".
+    pub error: String,
+    pub freed: Option<i64>,
+}
+
+impl Space {
+    fn of(f: &Value) -> Space {
+        let list = |k: &str, name: &str| -> Vec<(String, i64)> {
+            f.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .map(|i| {
+                            (
+                                s(i, name),
+                                i.get("size").and_then(Value::as_i64).unwrap_or(0),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let int = |k: &str| f.get(k).and_then(Value::as_i64);
+        let free = f.get("free").and_then(Value::as_bool) == Some(true);
+        Space {
+            disk_free: int("disk_free"),
+            disk_total: int("disk_total"),
+            images: list("images", "name"),
+            downloads: list("downloads", "version"),
+            error: s(f, "images_error"),
+            freed: free.then(|| int("freed").unwrap_or(0) + int("downloads_freed").unwrap_or(0)),
+        }
+    }
+
+    /// The room removing it all frees.
+    pub fn total(&self) -> i64 {
+        self.images
+            .iter()
+            .chain(self.downloads.iter())
+            .map(|(_, n)| n)
+            .sum()
+    }
+
+    /// What the popup lists, in its two parts: the server's, with loom's own server
+    /// images on one line and the computers' on another, and this computer's, the app's
+    /// old updates on one line. Each line with the room it frees.
+    pub fn lines(&self) -> (Vec<SpaceLine>, Vec<SpaceLine>) {
+        let mut server = Vec::new();
+        let (mut tags, mut tags_size) = (Vec::new(), 0);
+        let (mut computers, mut computers_size) = (0, 0);
+        for (name, size) in &self.images {
+            match name.strip_prefix("ghcr.io/aaen-studios/loom:") {
+                Some(tag) => {
+                    tags.push(tag.to_string());
+                    tags_size += size;
+                }
+                None => {
+                    computers += 1;
+                    computers_size += size;
+                }
+            }
+        }
+        if !tags.is_empty() {
+            server.push((format!("loom {}", tags.join(", ")), tags_size));
+        }
+        if computers > 0 {
+            server.push((plural(computers, "Old computer image"), computers_size));
+        }
+        let mut here = Vec::new();
+        if !self.downloads.is_empty() {
+            let size = self.downloads.iter().map(|(_, n)| n).sum();
+            here.push((plural(self.downloads.len(), "Old app update"), size));
+        }
+        (server, here)
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 {
+        what.to_string()
+    } else {
+        format!("{what}s ({n})")
+    }
+}
+
+/// `n` bytes, as a person reads them, as `shared/space.calx` says them: "1.6 GB",
+/// "376 MB".
+pub fn size_text(n: i64) -> String {
+    if n >= 1_000_000_000 {
+        let tenths = (n + 50_000_000) / 100_000_000;
+        return format!("{}.{} GB", tenths / 10, tenths % 10);
+    }
+    if n >= 1_000_000 {
+        return format!("{} MB", (n + 500_000) / 1_000_000);
+    }
+    if n >= 1000 {
+        return format!("{} KB", (n + 500) / 1000);
+    }
+    format!("{} bytes", n.max(0))
+}
+
 /// One of the person's devices signed in.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceRow {
@@ -7383,6 +7497,13 @@ pub struct Model {
     /// How the instance's updates are set, once asked.
     pub updates: Option<Updates>,
     updates_stale: bool,
+    /// What Free up space last found, once asked; asked again after each welcome and
+    /// after Remove.
+    pub space: Option<Space>,
+    space_stale: bool,
+    /// Whether its popup is open, and whether a look or Remove is under way.
+    pub space_open: bool,
+    pub space_busy: bool,
     /// The newest release's version, as this server's core found it, for the app to
     /// hand to its other servers' cores.
     pub release: Option<String>,
@@ -8119,6 +8240,9 @@ impl Model {
         }
         if std::mem::take(&mut self.updates_stale) {
             out.push(self.load_updates());
+        }
+        if std::mem::take(&mut self.space_stale) {
+            out.push(self.load_space(false));
         }
         if std::mem::take(&mut self.queue_stale) {
             if let Some(conversation) = self.conversation() {
@@ -9164,6 +9288,7 @@ impl Model {
                 self.stale_workers();
                 self.tasks_stale = true;
                 self.updates_stale = true;
+                self.space_stale = true;
                 // The programs, for the limits of the person's plans in the context card.
                 self.programs_stale = true;
                 for l in [
@@ -9194,6 +9319,20 @@ impl Model {
                     behind: f.get("behind").and_then(Value::as_bool) == Some(true),
                 });
                 self.server_said = Some(f.clone());
+            }
+            "core.space" => {
+                let said = Space::of(f);
+                self.space_busy = false;
+                // After Remove, it's looked at again, for the disk as it is now.
+                if said.freed.is_some() {
+                    self.space_stale = true;
+                }
+                let freed = said.freed.or(self
+                    .space
+                    .as_ref()
+                    .and_then(|s| s.freed)
+                    .filter(|_| self.space_open));
+                self.space = Some(Space { freed, ..said });
             }
             "core.updates" => {
                 self.behind = f
@@ -13465,6 +13604,22 @@ impl Model {
     pub fn load_updates(&mut self) -> Value {
         let id = self.id("app.updates");
         json!({"t": "cmd", "id": id, "name": "instance.updates", "args": {}})
+    }
+
+    /// Asks the core what Free up space would remove, or with `free`, to remove it.
+    pub fn load_space(&mut self, free: bool) -> Value {
+        self.space_busy = true;
+        let id = self.id("app.space");
+        json!({"t": "space", "id": id, "free": free})
+    }
+
+    /// Opens Free up space's popup, looking again at what it would remove.
+    pub fn open_space(&mut self) -> Value {
+        self.space_open = true;
+        if let Some(s) = self.space.as_mut() {
+            s.freed = None;
+        }
+        self.load_space(false)
     }
 
     /// Lets the instance update itself, or stops it: the owner's alone.
@@ -21733,5 +21888,48 @@ mod tests {
             Some("a_2"),
             "an agent that's gone opens nothing"
         );
+    }
+
+    #[test]
+    fn free_up_space_lists_what_goes_and_says_what_it_freed() {
+        let mut m = Model::default();
+        let ask = m.open_space();
+        assert_eq!(ask["t"], "space");
+        assert_eq!(ask["free"], false);
+        assert!(m.space_open && m.space_busy);
+        m.take(&json!({"t": "core.space", "id": ask["id"], "free": false,
+            "images": [
+                {"name": "ghcr.io/aaen-studios/loom:0.5.3", "size": 1_200_000_000i64},
+                {"name": "ghcr.io/aaen-studios/loom:latest", "size": 0},
+                {"name": "localhost/loom-computer:0123456789ab", "size": 2_400_000_000i64}
+            ],
+            "downloads": [{"version": "0.6.0", "size": 15_000_000}, {"version": "unfinished", "size": 1_000_000}],
+            "disk_free": 38_000_000_000i64, "disk_total": 150_000_000_000i64}));
+        let s = m.space.clone().unwrap();
+        assert!(!m.space_busy);
+        assert_eq!(s.total(), 3_616_000_000);
+        let (server, here) = s.lines();
+        assert_eq!(
+            server,
+            vec![
+                ("loom 0.5.3, latest".to_string(), 1_200_000_000),
+                ("Old computer image".to_string(), 2_400_000_000)
+            ]
+        );
+        assert_eq!(here, vec![("Old app updates (2)".to_string(), 16_000_000)]);
+        assert_eq!(size_text(s.total()), "3.6 GB");
+        assert_eq!(size_text(s.disk_free.unwrap()), "38.0 GB");
+        // Remove: what it freed stays in the popup while it's looked at again.
+        let remove = m.load_space(true);
+        assert_eq!(remove["free"], true);
+        m.take(&json!({"t": "core.space", "free": true, "images": [], "downloads": [], "freed": 3_600_000_000i64, "downloads_freed": 16_000_000}));
+        assert_eq!(m.space.as_ref().unwrap().freed, Some(3_616_000_000));
+        let again = m.fetches();
+        assert!(again
+            .iter()
+            .any(|f| f["t"] == "space" && f["free"] == false));
+        m.take(&json!({"t": "core.space", "free": false, "images": [], "downloads": [], "disk_free": 41_000_000_000i64, "disk_total": 150_000_000_000i64}));
+        assert_eq!(m.space.as_ref().unwrap().freed, Some(3_616_000_000));
+        assert_eq!(m.space.as_ref().unwrap().disk_free, Some(41_000_000_000));
     }
 }

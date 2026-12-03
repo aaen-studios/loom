@@ -28,10 +28,14 @@
   function Cell(props: { i: number }) {
     const m = state.board[props.i]
     const lit = state.line.includes(props.i)
+    // Every cell has its drawing, so each keeps its place as marks come, and a mark
+    // draws itself in once.
     return (
       <box class={`size-[92px] rounded-[10px] items-center justify-center ${lit ? "bg-active" : "bg-raised-2"}`}>
-        {m === "X" && <svg viewBox="0 0 54 54" class="size-14"><path d="M10 10L44 44M44 10L10 44" fill="none" class="stroke-mint" stroke-width="7" stroke-linecap="round" /></svg>}
-        {m === "O" && <svg viewBox="0 0 54 54" class="size-14"><circle cx="27" cy="27" r="17" fill="none" class="stroke-sky" stroke-width="7" /></svg>}
+        <svg viewBox="0 0 54 54" class="size-14">
+          {m === "X" && <path d="M10 10L44 44M44 10L10 44" fill="none" class="stroke-mint animate-draw" stroke-width="7" stroke-linecap="round" />}
+          {m === "O" && <circle cx="27" cy="27" r="17" fill="none" class="stroke-sky animate-draw" stroke-width="7" stroke-linecap="round" />}
+        </svg>
       </box>
     )
   }

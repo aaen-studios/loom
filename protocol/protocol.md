@@ -1649,6 +1649,13 @@ An instance updates its own program from loom's signed releases ([PLAN.md](../PL
 - **Self-updates.** With them on, the instance looks a minute after it starts and every half hour after. A newer release is staged as above, says `waiting` with `auto: true`, and goes in once nothing has run, and nothing has come from an app, for five minutes. The new program finds what it was to be in the database, checks that the program running is the one it staged, by its SHA-256, and tells the owner once, as a [`notify`](#agents-and-devices) from loom itself (no `agent`, `title` "loom"): "loom updated itself to 0.2.1.", when the owner's first device connects after it, live, or two minutes after it starts, whichever comes first. One that failed is told once for each release, as "loom couldn't update itself to 0.2.1: …".
 - **Tested against a release of its own.** `loom serve --test-release MANIFEST KEY` takes a test's manifest and the public key it's signed with, in hex, in place of loom's releases. It's refused unless `--test-fast-hashes` is given too, which no real instance runs with, so one stray flag can't point an instance at releases loom didn't sign ([tests/protocol/server_update.calx](../tests/protocol/server_update.calx)).
 
+## Room on the disk
+
+The container images loom pulled or built and no longer needs ([PLAN.md](../PLAN.md#room-on-the-disk), `server/space.calx`).
+
+- **`instance.space`** (`free`?): an owner or admin (`not_allowed` for anyone else) has the instance look, on a thread of its own, at what its runtime holds: `images`, each `name` and `size`, the room removing it frees (an image whose other name stays frees nothing, and one with several names counts once, on its first), `total`, and the disk that holds the data folder, `disk_free` and `disk_total` in bytes. With `free: true` it removes them, and says `removed` (the names), `refused` (those the runtime kept, as one a container it didn't list uses) and `freed`. It answers once the runtime has said; an instance with no runtime answers at once, with no images. Which go: those PLAN.md says, never one a container uses, running or stopped, never one loom didn't make, and never this loom's own, the sandboxes' image of the release before, or a newer release's.
+- **By itself**, two minutes after it starts and once a day, and before an update that wouldn't fit. An update that still doesn't fit fails (`state` `failed`) with `why` saying how much it needs and how much is free.
+
 ## Versions
 
 - **The app offers, the instance picks.** `hello` lists every version the app speaks, and `welcome` names the one the connection uses: the newest both have.

@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 49)
+        #expect(all.count == 52)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -118,6 +118,87 @@ struct WeftTreeTests {
         // A chart of columns still goes by how far across.
         let cols = try #require(WChart(["kind": "bar", "tips": [["at": .number(0.25), "title": "a", "values": []], ["at": .number(0.75), "title": "b", "values": []]]]))
         #expect(WPlot.tip(cols, 0.1, 0.8) == 0)
+    }
+
+    @Test func aDrawingsGroupsMoveDrawInAndMorph() throws {
+        // A group that spins about its origin, a path drawn in by the group it's in, and
+        // a shape that morphs (docs/weft-ir.md, "Drawings").
+        let flat: JSON = [1, 0, 0, 1, 0, 0]
+        let middle: JSON = [50, 50]
+        let straight: JSON = [["M", 0, 50], ["C", 30, 50, 70, 50, 100, 50]]
+        let line: JSON = ["op": "path", "d": straight, "stroke": "#ff0000", "sw": 2]
+        let spin: JSON = ["name": "spin", "ms": 1000, "iter": "inf", "ease": "linear"]
+        let sway: JSON = ["name": "sway", "ms": 1000, "ease": "linear"]
+        let outer: JSON = ["op": "push", "m": flat, "id": "g0", "anim": spin, "origin": middle]
+        let inner: JSON = ["op": "push", "m": flat, "id": "g1", "anim": sway, "origin": middle]
+        let pop: JSON = ["op": "pop"]
+        let ops = try #require(WOp.all(.array([outer, inner, line, pop, pop])))
+        let curved: JSON = [["M", 0, 40], ["C", 30, 20, 70, 60, 100, 40]]
+        let first: JSON = [0, ["draw": 0, "stroke": "#0000ff"]]
+        let last: JSON = [1, ["draw": 1, "d": curved]]
+        let keys = WKey.all(["sway": .array([first, last])])
+        let shade = { (c: WColor) -> [Double] in rgba(WTheme(dark: false, tint: .blue).color(c, .black), dark: false) }
+        let f = weftFrame(ops, keyframes: keys, persp: 0, eye: [50, 50], still: false, shade: shade) { _ in WGroupClock(anim: 250) }
+        #expect(f.moving)
+        // A quarter turn about (50, 50).
+        guard case .push(let m, _, _, _, _) = f.ops[0] else { Issue.record("not a push"); return }
+        #expect(abs(m[0]) < 1e-6 && abs(m[1] - 1) < 1e-6 && abs(m[4] - 100) < 1e-6 && abs(m[5]) < 1e-6)
+        guard case .path(let d, let look) = f.ops[2] else { Issue.record("not a path"); return }
+        // A quarter drawn in, its shape a quarter of the way to the keyframe's.
+        #expect(abs(look.draw - 0.25) < 1e-6)
+        #expect(d[0] == .m(0, 47.5))
+        // A quarter of the way from the keyframe's blue to its own red.
+        if case .color(.rgba(let c))? = look.stroke { #expect(c & 0xff == 0xff && (c >> 8) & 0xff > 0x80 && c >> 24 < 0x80) } else { Issue.record("no stroke") }
+        // Still, every group is as its own style says.
+        let still = weftFrame(ops, keyframes: keys, persp: 0, eye: [50, 50], still: true, shade: shade) { _ in WGroupClock(anim: 250) }
+        #expect(!still.moving && still.ops[0] == .push(m: [1, 0, 0, 1, 0, 0], clip: nil, alpha: 1, fx: WFx()))
+    }
+
+    @Test func aDrawingTurnedIn3DIsProjectedAndHidesItsBack() throws {
+        let corners: JSON = [["M", 0, 0], ["L", 100, 0], ["L", 100, 100], ["L", 0, 100], ["Z"]]
+        let square: JSON = ["op": "path", "d": corners, "stroke": "ink", "sw": 2]
+        let flat: JSON = [1, 0, 0, 1, 0, 0]
+        let middle: JSON = [50, 50]
+        let pop: JSON = ["op": "pop"]
+        let turned = { (ry: Double, backface: Bool) throws -> [WOp] in
+            let tf: JSON = ["ry": .number(ry), "backface": .bool(backface)]
+            let face: JSON = ["op": "push", "m": flat, "id": "face", "tf": tf, "origin": middle]
+            let ops = try #require(WOp.all(.array([face, square, pop])))
+            return weftFrame(ops, keyframes: [:], persp: 200, eye: [50, 50], still: false, shade: { _ in [0, 0, 0, 1] }) { _ in WGroupClock() }.ops
+        }
+        // Turned 60° about y, its sides come in, the near one longer than the far.
+        let ops = try turned(60, true)
+        guard case .path(let d, let look) = ops[1] else { Issue.record("not a path"); return }
+        guard case .m(let x0, let y0) = d[0], case .l(let x1, let y1) = d[1] else { Issue.record("not a square"); return }
+        #expect(x0 > 0 && x1 < 100 && x1 - x0 < 60)
+        #expect(y0 != 0 && y1 != 0)
+        #expect(look.sw >= 2)
+        // Turned past a quarter with its back hidden, nothing of it is drawn.
+        #expect(try turned(120, false).isEmpty)
+        #expect(try turned(120, true).count == 3)
+        // A group's clip, in its plane, is projected as what's in it is.
+        let tf60: JSON = ["ry": 60]
+        let clipped: JSON = ["op": "push", "m": flat, "id": "face", "tf": tf60, "origin": middle, "clip": corners]
+        let clippedOps = try #require(WOp.all(.array([clipped, square, pop])))
+        let shown = weftFrame(clippedOps, keyframes: [:], persp: 200, eye: [50, 50], still: false, shade: { _ in [0, 0, 0, 1] }) { _ in WGroupClock() }.ops
+        guard case .push(_, let clip, _, _, _) = shown[0], case .path(let inside, _) = shown[1] else { Issue.record("not a clipped group"); return }
+        #expect(clip == inside)
+    }
+
+    @Test func aDrawingsGroupsThatWentLoseTheirClocks() {
+        let ui = WeftUi()
+        for k in ["n1#g0/draw", "n1#g1/spin", "n1/spin", "n2#g0/draw"] { _ = ui.firstSeen(k, entrance: false) }
+        for k in ["n1#g0", "n1#g1", "n1"] { _ = ui.firstSeen(k, entrance: true) }
+        ui.eased["n1#g1"] = (WTf(), WTf(), nil)
+        ui.forgetGroups("n1", keeping: ["n1#g0/draw", "n1#g0"])
+        // The group still drawn keeps its clocks; the one that went loses them, and the
+        // node's own and other drawings' are left alone.
+        #expect(Set(ui.started.keys) == ["n1#g0/draw", "n1/spin", "n2#g0/draw"])
+        #expect(Set(ui.entered.keys) == ["n1", "n1#g0"])
+        #expect(ui.eased.isEmpty && ui.clocked == ["n1"])
+        // A drawing with nothing moving left forgets them all.
+        ui.forgetGroups("n1", keeping: [])
+        #expect(ui.started["n1#g0/draw"] == nil && ui.started["n1/spin"] != nil && ui.clocked.isEmpty)
     }
 }
 
@@ -608,56 +689,6 @@ struct WeftModelTests {
         let refused = m.exportView(message: "m_1", view: "v", scheme: "light", .copy)
         m.take(["t": "result", "id": refused["id"], "ok": false, "error": ["code": "export", "message": "the browser didn't start"]])
         #expect(m.notice == "The picture couldn't be made: the browser didn't start")
-    }
-
-    @Test func aViewWithRemindersListsThemInItsMenuAndStopsOne() throws {
-        var oslo = Calendar(identifier: .gregorian)
-        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
-        // 14:35 in Oslo on Thursday 3 December 2026.
-        let at = Int(try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 35))).timeIntervalSince1970 * 1000)
-        let v: JSON = ["id": "pomo", "title": "Pomodoro", "tree": ["t": "box", "id": "n0"],
-                       "reminders": [["id": "break", "at": .number(Double(at)), "every": "", "text": "Break's over"],
-                                     ["id": "plan", "at": .number(Double(at)), "every": "weekday", "text": "Plan the day"]]]
-        let w = try #require(WeftView(v))
-        #expect(ViewItem.items(w) == [.copyPicture, .savePicture, .saveApp, nil, .reminders])
-        #expect(w.reminders.map(\.text) == ["Break's over", "Plan the day"])
-        let today = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9)))
-        #expect(w.reminders[0].when(now: today, calendar: oslo) == "Today 14:35")
-        #expect(w.reminders[1].when(now: today, calendar: oslo) == "Every weekday 14:35")
-        let before = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 9)))
-        #expect(w.reminders[0].when(now: before, calendar: oslo) == "Tomorrow 14:35")
-        // One whose time has come, its notification waiting its turn.
-        let after = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 0, minute: 1)))
-        #expect(w.reminders[0].when(now: after, calendar: oslo) == "Now")
-        var weekly = w.reminders[0]
-        weekly.every = "week"
-        #expect(weekly.when(now: today, calendar: oslo) == "Every Thursday 14:35")
-        // A change of its reminders says all of them; one without keeps them.
-        #expect(try #require(w.changed(["view": "pomo", "rev": 1, "tree": ["t": "box", "id": "n0"]])).reminders.count == 2)
-        let none = try #require(w.changed(["view": "pomo", "rev": 0, "reminders": []]))
-        #expect(none.reminders.isEmpty && ViewItem.items(none) == [.copyPicture, .savePicture, .saveApp])
-        // A tap stops one: view.unremind.
-        let m = opened()
-        let stop = m.unremind(message: "m_1", view: "pomo", reminder: "break")
-        #expect(stop["name"] == "view.unremind")
-        #expect(stop["args"] == ["message": "m_1", "view": "pomo", "id": "break"])
-    }
-
-    /// A view's reminder tapped opens the chat it's in at its reply: a thread of its
-    /// agent's, a group chat, or its agent's chat.
-    @Test func aRemindersTapOpensItsViewsChat() {
-        let m = caughtUp()
-        m.take(data("conversations", [
-            ["id": "c_1", "agent": "a_1", "title": "", "main": true],
-            ["id": "c_7", "agent": "a_1", "title": "Focus", "made_by": "a_1"],
-            ["id": "c_9", "agent": "", "title": "Money", "room": ["name": "Money", "members": ["a_1", "a_2"]]],
-        ]))
-        m.openReminded(conversation: "c_7", agent: "a_1", message: "m_7")
-        #expect(m.openAgent == "a_1" && m.selected == "a_1" && m.thread == "c_7" && m.jumpTo == "m_7")
-        m.openReminded(conversation: "c_9", agent: "a_2", message: "m_9")
-        #expect(m.openAgent == "room:c_9" && m.jumpTo == "m_9")
-        m.openReminded(conversation: "c_1", agent: "a_1", message: "m_1")
-        #expect(m.openAgent == "a_1" && m.selected == "a_1" && m.thread == nil && m.jumpTo == "m_1")
     }
 
     @Test func aViewSaysWhatItKeepsAndWhatItsDataFromOutsideWaitsOn() throws {

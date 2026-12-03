@@ -173,7 +173,7 @@ private extension WOp {
         case .text(_, let t): return t.fx.blend != .normal
         case .dots(let b), .rects(let b): return b.fx.blend != .normal
         case .pixels(let p): return p.fx.blend != .normal
-        case .push(_, _, _, let fx): return fx.blend != .normal
+        case .push(_, _, _, let fx, _): return fx.blend != .normal
         case .image, .pop: return false
         }
     }
@@ -239,14 +239,29 @@ func weftWidth(_ text: String, _ size: Double, _ weight: Double = 400, mono: Boo
     return Double((text as NSString).size(withAttributes: [.font: weftUIFont(size, weight, mono: mono)]).width)
 }
 
+/// What a drawing whose groups move plays them with: the view's keyframes, the clocks
+/// its nodes keep, whether the system asks for less motion, the node it is (for its
+/// groups' clocks) and its own perspective.
+struct WDrawMotion {
+    var keyframes: [String: [WKey]]
+    var ui: WeftUi
+    var still: Bool
+    var node: String
+    var persp: Double
+}
+
 /// A drawing's ops, its `vb` scaled into the box, keeping its shape unless `fill`. A
 /// group or an op with effects is drawn as one layer: blurred, over its shadow, mixed
-/// by its blend (docs/weft-ir.md, "Drawings").
+/// by its blend (docs/weft-ir.md, "Drawings"). One whose groups move is drawn as it is
+/// each frame (WeftMotion.swift).
 struct WDrawing: View {
     var d: WDraw
     var theme: WTheme
     var fg: Color
     var files: [String: String]
+    var motion: WDrawMotion?
+    /// Whether nothing in it moves any more, so its frames stop until it changes.
+    @State private var done = false
 
     /// Where the drawing has got to in its ops.
     private final class Cursor {
@@ -254,7 +269,23 @@ struct WDrawing: View {
     }
 
     var body: some View {
-        let canvas = Canvas { g, size in
+        // A blend mixes with what's in the drawing only.
+        Group {
+            if let mo = motion, d.moves {
+                TimelineView(.animation(paused: mo.still || done)) { tl in
+                    canvas(frame(mo, tl.date))
+                }
+                .onChange(of: d) { done = false }
+            } else {
+                let _ = forgetGone()
+                canvas(d.ops)
+            }
+        }
+        .modifier(Isolated(on: d.ops.contains { $0.blends }))
+    }
+
+    private func canvas(_ ops: [WOp]) -> some View {
+        Canvas { g, size in
             let (vw, vh) = (max(d.vb[2], 0.001), max(d.vb[3], 0.001))
             var (sx, sy) = (size.width / vw, size.height / vh)
             if !d.fill { sx = min(sx, sy); sy = sx }
@@ -263,10 +294,56 @@ struct WDrawing: View {
             var base = g
             base.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: ox, ty: oy))
             let at = Cursor()
-            while at.i < d.ops.count { run(at, &base) }
+            while at.i < ops.count { run(ops, at, &base) }
         }
-        // A blend mixes with what's in the drawing only.
-        return canvas.modifier(Isolated(on: d.ops.contains { $0.blends }))
+    }
+
+    /// Forgets its groups' clocks once none of them moves, so each starts again if it
+    /// comes back.
+    private func forgetGone() -> Bool {
+        guard let mo = motion, mo.ui.clocked.contains(mo.node) else { return false }
+        mo.ui.forgetGroups(mo.node, keeping: [])
+        return true
+    }
+
+    /// The drawing's ops as they are at `date`, its groups' clocks kept in `mo.ui`. Once
+    /// nothing in it moves, its timeline stops.
+    private func frame(_ mo: WDrawMotion, _ date: Date) -> [WOp] {
+        let ui = mo.ui
+        // The clocks this frame asks for: the rest of this drawing's are its groups' that
+        // have gone, forgotten after it.
+        var seen = Set<String>()
+        let f = weftFrame(d.ops, keyframes: mo.keyframes, persp: mo.persp, eye: [d.vb[0] + d.vb[2] / 2, d.vb[1] + d.vb[3] / 2], still: mo.still, shade: { c in rgba(theme.color(c, fg), dark: theme.dark) }) { m in
+            let key = "\(mo.node)#\(m.id)"
+            var c = WGroupClock()
+            if let a = m.anim {
+                let at = "\(key)/\(a.name)"
+                seen.insert(at)
+                c.anim = date.timeIntervalSince(ui.firstSeen(at, entrance: false)) * 1000
+            }
+            if m.enter != nil {
+                seen.insert(key)
+                c.enter = date.timeIntervalSince(ui.firstSeen(key, entrance: true)) * 1000
+            }
+            if let tr = m.tr {
+                seen.insert(key)
+                var e = ui.eased[key] ?? (m.tf, m.tf, nil)
+                let k = { (since: Date?) -> Double in
+                    guard let at = since, tr.ms > 0 else { return 1 }
+                    return min(max((date.timeIntervalSince(at) * 1000 - tr.delay) / tr.ms, 0), 1)
+                }
+                if e.0 != m.tf {
+                    // From where it shows now, partway through the last one.
+                    e = (m.tf, e.1.mix(e.0, tr.ease.at(k(e.2))), date)
+                }
+                ui.eased[key] = e
+                c.from = (e.1, k(e.2))
+            }
+            return c
+        }
+        ui.forgetGroups(mo.node, keeping: seen)
+        if !f.moving && !done { Task { @MainActor in done = true } }
+        return f.ops
     }
 
     /// A drawing that blends, drawn on its own before it's laid over the view.
@@ -279,14 +356,14 @@ struct WDrawing: View {
     }
 
     /// The ops from `at` into `g` until the group they're in ends.
-    private func run(_ at: Cursor, _ g: inout GraphicsContext) {
-        while at.i < d.ops.count {
-            let op = d.ops[at.i]
+    private func run(_ ops: [WOp], _ at: Cursor, _ g: inout GraphicsContext) {
+        while at.i < ops.count {
+            let op = ops[at.i]
             at.i += 1
             switch op {
             case .pop:
                 return
-            case .push(let m, let clip, let alpha, let fx):
+            case .push(let m, let clip, let alpha, let fx, _):
                 var c = g
                 c.concatenate(affine(m))
                 if let clip { c.clip(to: WSeg.path(clip)) }
@@ -295,10 +372,10 @@ struct WDrawing: View {
                     effects(fx, &c)
                     c.drawLayer { layer in
                         var l = layer
-                        run(at, &l)
+                        run(ops, at, &l)
                     }
                 } else {
-                    run(at, &c)
+                    run(ops, at, &c)
                 }
             case .path(let segs, let look):
                 var c = g
@@ -308,10 +385,12 @@ struct WDrawing: View {
                 if let fill = look.fill {
                     c.fill(p, with: shading(fill), style: FillStyle(eoFill: look.evenOdd))
                 }
-                if let stroke = look.stroke {
+                // Only `draw` of the stroke, from its start, as it draws itself in.
+                if let stroke = look.stroke, look.draw > 0 {
                     let cap: CGLineCap = look.cap == "round" ? .round : look.cap == "square" ? .square : .butt
                     let join: CGLineJoin = look.join == "round" ? .round : look.join == "bevel" ? .bevel : .miter
-                    c.stroke(p, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
+                    let drawn = look.draw < 1 ? p.trimmedPath(from: 0, to: look.draw) : p
+                    c.stroke(drawn, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
                 }
             case .text(let words, let t):
                 var c = g

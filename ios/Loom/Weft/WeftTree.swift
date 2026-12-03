@@ -911,10 +911,15 @@ struct WKey: Equatable, Sendable {
     var bc: WColor?
     var ease: WEase?
     /// Every colour the node paints turned round the colour wheel, in degrees; a blur, in
-    /// pixels; and in a drawing, how much of a stroke is drawn, 0 to 1.
+    /// pixels; and in a drawing, how much of a stroke is drawn, 0 to 1, a path's shape,
+    /// made of the same commands as the animation's others by the instance, and its fill
+    /// and stroke.
     var hue: Double?
     var blur: Double?
     var draw: Double?
+    var d: [WSeg]?
+    var fill: WColor?
+    var stroke: WColor?
 
     init(at: Double, opacity: Double? = nil, tx: [Double]? = nil, ty: [Double]? = nil, rotate: Double? = nil, scale: [Double]? = nil, draw: Double? = nil, ease: WEase? = nil) {
         self.at = at
@@ -953,6 +958,9 @@ struct WKey: Equatable, Sendable {
         hue = s["hue"].double
         blur = s["blur"].double
         draw = s["draw"].double.map { min(max($0, 0), 1) }
+        if case .array = s["d"] { d = WSeg.all(s["d"]) }
+        fill = WColor(s["fill"])
+        stroke = WColor(s["stroke"])
     }
 
     /// The view's own keyframes, by name, each in order.
@@ -1321,6 +1329,8 @@ struct WPathLook: Equatable, Sendable {
     var evenOdd: Bool
     var alpha: Double
     var fx = WFx()
+    /// How much of its stroke is drawn, from its start, 0 to 1.
+    var draw: Double = 1
 }
 
 /// A text op's look.
@@ -1386,7 +1396,8 @@ enum WOp: Equatable, Sendable {
     case rects(WBatch)
     case pixels(WPixels)
     /// A group: what's in it moved by `m`, cut by `clip`; with effects, drawn as one layer.
-    case push(m: [Double], clip: [WSeg]?, alpha: Double, fx: WFx)
+    /// One that moves has its `motion`, played each frame (WeftMotion.swift).
+    case push(m: [Double], clip: [WSeg]?, alpha: Double, fx: WFx, motion: WMotion? = nil)
     case pop
 
     /// A drawing's ops, or none past the limit.
@@ -1397,7 +1408,7 @@ enum WOp: Equatable, Sendable {
             let alpha = o["alpha"].double ?? 1
             switch o["op"].string {
             case "path":
-                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha, fx: WFx(o)))
+                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha, fx: WFx(o), draw: min(max(o["draw"].double ?? 1, 0), 1)))
             case "text":
                 return .text(o["text"].text, WTextLook(x: o["x"].double ?? 0, y: o["y"].double ?? 0, size: o["size"].double ?? 12, weight: o["weight"].double ?? 400, mono: o["font"].string == "mono", fill: WInk(o["fill"]), anchor: o["anchor"].text, base: o["base"].text, alpha: alpha, fx: WFx(o)))
             case "image":
@@ -1413,11 +1424,38 @@ enum WOp: Equatable, Sendable {
                 return WPixels(o).map(WOp.pixels)
             case "push":
                 let m = o["m"].array.compactMap(\.double)
-                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha, fx: WFx(o))
+                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha, fx: WFx(o), motion: WMotion(o))
             case "pop": return .pop
             default: return nil
             }
         }
+    }
+}
+
+/// What moves a drawing's group (docs/weft-ir.md, "Drawings"): `id`, which names it for
+/// when it first showed and what it eased from; its animation, entrance and transition;
+/// and its transform, about `origin`, in the space its ops are in, its moves in that
+/// space's units.
+struct WMotion: Equatable, Sendable {
+    var id: String
+    var anim: WAnim?
+    var enter: WEnter?
+    var tr: WTr?
+    var tf: WTf
+    var origin: [Double]
+
+    init?(_ o: JSON) {
+        anim = WAnim(o["anim"])
+        enter = WEnter(o["enter"])
+        tr = WTr(o["tr"])
+        let t = WTf(o["tf"])
+        if anim == nil && enter == nil && tr == nil && t == nil { return nil }
+        tf = t ?? WTf()
+        // A drawing's moves are numbers in its own units.
+        tf.tx = [o["tf"]["tx"].double ?? 0, 0]
+        tf.ty = [o["tf"]["ty"].double ?? 0, 0]
+        id = o["id"].text
+        origin = pairOrOne(o["origin"]) ?? [0, 0]
     }
 }
 
@@ -1430,6 +1468,11 @@ struct WDraw: Equatable, Sendable {
     /// An icon's Lucide name, which the iPhone draws as the system's symbol for it where
     /// it has one.
     var name = ""
+
+    /// Whether a group in it moves, so it's drawn as it is each frame.
+    var moves: Bool {
+        ops.contains { if case .push(_, _, _, _, let m) = $0 { return m != nil } else { return false } }
+    }
 }
 
 // MARK: Charts

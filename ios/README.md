@@ -103,3 +103,5 @@ Notifications show while the app runs, from the core's `core.notify`. Push to th
 - **The token**: `Session.registered(pushToken:)` keeps it, and sends the core `push.register` with `token` and `env` on each `welcome`, since the core sends a command only while it's connected. The core seals it for the push relay when `welcome` has a `relay`.
 - **Allow and Deny**: an `approval.needed` notification has both, answered as `approve` without opening the app.
 - **Still to come** ([LOO-253](https://acta.aaenz.no/aaen-studios/loom#LOO-253)): the `aps-environment` entitlement and signing with Elliot's Apple team, the notification service extension that opens the push relay's sealed notifications with `loom_push_open`, and TestFlight. Until then the app gets no APNs token, so notifications show only while it runs.
+
+Settings › Storage, for an owner or admin, says how much of the server's disk is free and opens Free up space, a sheet of the server's old images with a red Remove (`Model/Space.swift`, `SpaceTests`; PLAN.md, "Room on the disk").

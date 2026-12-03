@@ -209,7 +209,7 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 </col>
 ```
 
-**Animations.** `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop` (springs in from small, once), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake` (once), `animate-twinkle` (a star's flicker) and `animate-draw` (a drawing's strokes draw themselves in, once). Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
+**Animations.** `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop` (springs in from small, once), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake` (once), `animate-twinkle` (a star's flicker) and `animate-draw` (a drawing's strokes draw themselves in, once: [Motion in a drawing](#motion-in-a-drawing)). Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
 
 ```html
 <view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}, "100%": {"scale": 1}}}}>
@@ -217,7 +217,7 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 </view>
 ```
 
-`animate-[name_3s_ease-in-out_infinite]` names its keyframes and then, in any order, how long, its easing, how many times, a second time for its delay, and `reverse`, `alternate` or `alternate-reverse`; `style="animation: breathe 3s ease-in-out infinite"`, `animation-delay` and `animation-direction` say the same. Through its delay it shows its first frame. A frame (`"0%"`, `"50%, 100%"`, `"from"`, `"to"`) animates `opacity`, `scale`, `rotate`, `translate` (or `x` and `y`), `skew`, `rx`, `ry` and `tz` (3D), `bg`, `color` and `border-color`, `width` and `height`, `hue` (degrees), `blur`, and in a drawing `draw`, `d`, `fill` and `stroke`; its `ease` eases the stretch after it. A gradient eases to the next frame's stop by stop when the two have as many stops, and changes halfway otherwise. What isn't one of these is a problem, with its line.
+`animate-[name_3s_ease-in-out_infinite]` names its keyframes and then, in any order, how long, its easing, how many times, a second time for its delay, and `reverse`, `alternate` or `alternate-reverse`; `style="animation: breathe 3s ease-in-out infinite"`, `animation-delay` and `animation-direction` say the same. Through its delay it shows its first frame. A frame (`"0%"`, `"50%, 100%"`, `"from"`, `"to"`) animates `opacity`, `scale`, `rotate`, `translate` (or `x` and `y`), `skew`, `rx`, `ry` and `tz` (3D), `bg`, `color` and `border-color`, `width` and `height`, `hue` (degrees), `blur`, and in a drawing `draw`, `d`, `fill` and `stroke` ([Motion in a drawing](#motion-in-a-drawing)); its `ease` eases the stretch after it. A gradient eases to the next frame's stop by stop when the two have as many stops, and changes halfway otherwise. What isn't one of these is a problem, with its line.
 
 Motion holds still when the person's system asks for less: changes still ease their colours and opacity, entrances and exits only fade, and animations don't play. Nothing moves off screen, and motion runs at the display's rate.
 
@@ -277,7 +277,9 @@ The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `po
 
 - `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`: `[x, y, w, h, …]`, `r`): many shapes in one command, with `fill` for all or `fills`, a colour each. A view draws up to 50,000 shapes this way.
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, and `palette` with `cells`, a character a cell from `0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`, `.` for none; or `rgba`, the cells as RGBA bytes in base64): a grid of cells over the box, sharp unless `"smooth": true`. 256 × 256 cells a command, 262,144 a view.
-- `group` (`ops`, the commands inside): drawn as one layer with its own effects.
+- `group` (`ops`, the commands inside): drawn as one layer with its own effects. It moves with `class` (`animate-spin`, `rotate-y-45`, …) or `anim`, `enter`, `tr` and `tf` as the tree has them ([weft-ir.md, "Style"](weft-ir.md#style)), about `origin` (`[x, y]`, the middle of what's in it unless given), and `id` names it ([Motion in a drawing](#motion-in-a-drawing)).
+
+A shape with a stroke takes `draw`, how much of it is drawn from its start, 0 to 1.
 
 Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space, and its pointer handlers, a drag's moves too ([Logic](#logic)). At most 20,000 commands.
 
@@ -295,6 +297,38 @@ With logic, `draw` can also be a function that draws by calls, which the Worker 
 A drawing in a box with rounded corners (`rounded-…`) is cut to them on every app, as `overflow-hidden` would cut it on the web.
 
 The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
+
+### Motion in a drawing
+
+An svg's parts and a canvas's groups move as boxes do, played by the apps at the display's rate. A part with an animation, an entrance, a transition or a transform is drawn as a group of its own, turned and scaled about the middle of its own box unless `origin-…` says otherwise (as CSS's `transform-box: fill-box`).
+
+```html
+<view keyframes={{"sway": {"100%": {"d": "M0 60 C40 30 80 90 120 60"}},
+                  "glow": {"0%": {"stroke": "mint"}, "50%": {"stroke": "sky"}, "100%": {"stroke": "mint"}}}}>
+  <svg viewBox="0 0 120 120" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round">
+    <g class="animate-[spin_6s_linear_infinite]"><circle cx="60" cy="20" r="6" /></g>
+    <path class="animate-[sway_3s_ease-in-out_infinite_alternate]" d="M0 60 C40 90 80 30 120 60" />
+    <g class="animate-[glow_4s_linear_infinite]"><path class="animate-draw" d="M10 100 H110" /></g>
+  </svg>
+</view>
+```
+
+- **Keyframes on a path** change its shape (`d`), how much of its stroke is drawn (`draw`), and its `fill` and `stroke`; on a `g`, every path in it, and its `opacity` the group's. A path in groups that both say one takes the nearest's.
+- **Draw-in.** `draw` from 0 to 1 draws that much of a stroke, along its length from its start; `animate-draw` draws a stroke in once, in 800 ms. Its fill is all there from the start.
+- **Morphing.** A path whose keyframes give `d` blends from shape to shape. Any paths morph into each other when they have as many subpaths: the instance makes them the same commands. A path's own `d` is where a keyframe without one starts or ends, so `{"100%": {"d": …}}` is enough. Paths with different numbers of subpaths, or with a subpath one closes (`Z`) and another doesn't, can't morph, and the view's line says so.
+- **3D.** `rotate-x-N`, `rotate-y-N` and `translate-z-N` turn a part in 3D, and `perspective-…` on the `svg` is how near the eye is, in the drawing's units, as CSS's. Groups turn inside groups that turn, as CSS's `transform-style: preserve-3d`, so a cube is six faces in a group that spins; `perspective-…` on a `g` is the perspective of what turns inside it. `backface-hidden` hides a part while it faces away. Nothing is sorted by depth: parts are drawn in their order, so a solid shape draws its far faces first, or is drawn in lines.
+- **When it starts.** A part's animation starts when it first shows and plays on as its view changes around it, known by its drawing and its `id` (an `svg` part's or a canvas group's, or its place among the drawing's parts that animate, enter or ease). Drawings are known by their place in the view, so keep a drawing in place and let its parts come and go (`<svg>{m === "X" && <path class="animate-draw" … />}</svg>`) for each to draw in when it comes, and again if it goes and comes back. Give a part an `id` when parts that animate before it come and go.
+
+```html
+<view keyframes={{"turn": {"from": {"ry": 0}, "to": {"ry": 360}}}}>
+  <svg viewBox="-100 -100 200 200" class="size-48 perspective-[240px]" fill="none" stroke="var(--accent)" stroke-width="3">
+    <g class="animate-[turn_6s_linear_infinite]">
+      <rect x="-50" y="-50" width="100" height="100" class="translate-z-[50px]" />
+      <rect x="-50" y="-50" width="100" height="100" class="-translate-z-[50px]" />
+    </g>
+  </svg>
+</view>
+```
 
 ### Particles
 

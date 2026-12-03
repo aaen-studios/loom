@@ -8,6 +8,7 @@ pub mod dates;
 pub mod draw;
 pub mod input;
 pub mod logic;
+mod motion;
 mod paint;
 pub mod particles;
 pub mod picks;
@@ -1657,8 +1658,12 @@ pub struct Key {
     pub hue: Option<f32>,
     /// A blur, in pixels, which the desktop doesn't draw on a box.
     pub blur: Option<f32>,
-    /// In a drawing: how much of a stroke is drawn, 0 to 1.
+    /// In a drawing: how much of a stroke is drawn, 0 to 1; a path's shape, made of the
+    /// same commands as the animation's others by the instance; its fill and stroke.
     pub draw: Option<f32>,
+    pub d: Option<Arc<Vec<Seg>>>,
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
 }
 
 const KEY: Key = Key {
@@ -1681,6 +1686,9 @@ const KEY: Key = Key {
     hue: None,
     blur: None,
     draw: None,
+    d: None,
+    fill: None,
+    stroke: None,
 };
 
 /// loom's own animations, as Weft's web renderer has them (design/weft.js).
@@ -1915,6 +1923,11 @@ impl Key {
             hue: num(s, "hue"),
             blur: num(s, "blur"),
             draw: num(s, "draw").map(|d| d.clamp(0.0, 1.0)),
+            d: s.get("d")
+                .filter(|d| d.is_array())
+                .map(|d| Arc::new(segs(Some(d)))),
+            fill: color("fill"),
+            stroke: color("stroke"),
         })
     }
 }
@@ -2236,6 +2249,8 @@ pub enum Op {
         even: bool,
         alpha: f32,
         fx: Fx,
+        /// How much of its stroke is drawn, from its start, 0 to 1.
+        draw: f32,
     },
     Text {
         x: f32,
@@ -2285,13 +2300,60 @@ pub enum Op {
         fx: Fx,
     },
     /// A group: what's in it is moved by `m`, and with `alpha` and effects, drawn as
-    /// one layer.
+    /// one layer. One that moves has its `motion`, played each frame (`motion::frame`).
     Push {
         m: [f32; 6],
         alpha: f32,
         fx: Fx,
+        motion: Option<Arc<Motion>>,
     },
     Pop,
+}
+
+/// What moves a drawing's group (docs/weft-ir.md, "Drawings"): `id`, which names it
+/// for when it first showed and what it eased from; its animation, entrance and
+/// transition; and its transform, about `origin`, in the space its ops are in, its
+/// moves in that space's units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+    pub id: String,
+    pub anim: Option<Anim>,
+    pub enter: Option<Enter>,
+    pub tr: Option<Tr>,
+    pub tf: Tf,
+    pub origin: [f32; 2],
+}
+
+impl Motion {
+    fn of(o: &Value) -> Option<Motion> {
+        let (anim, enter, tr) = (
+            o.get("anim").and_then(Anim::of),
+            o.get("enter").and_then(Enter::of),
+            o.get("tr").and_then(Tr::of),
+        );
+        let tf = o.get("tf").and_then(Tf::of);
+        if anim.is_none() && enter.is_none() && tr.is_none() && tf.is_none() {
+            return None;
+        }
+        let mut tf = tf.unwrap_or_default();
+        // A drawing's moves are numbers in its own units.
+        tf.tx = [
+            o.pointer("/tf/tx").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            0.0,
+        ];
+        tf.ty = [
+            o.pointer("/tf/ty").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            0.0,
+        ];
+        Some(Motion {
+            id: text(o, "id"),
+            anim,
+            enter,
+            tr,
+            tf,
+            origin: pair_or_one(o.get("origin")).unwrap_or([0.0, 0.0]),
+        })
+    }
 }
 
 impl Op {
@@ -2365,6 +2427,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         even: o.get("even").and_then(Value::as_bool) == Some(true),
                         alpha,
                         fx: Fx::of(o),
+                        draw: num(o, "draw").unwrap_or(1.0).clamp(0.0, 1.0),
                     },
                     "text" => Op::Text {
                         x: num(o, "x").unwrap_or(0.0),
@@ -2434,6 +2497,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                             },
                             alpha,
                             fx: Fx::of(o),
+                            motion: Motion::of(o).map(Arc::new),
                         }
                     }
                     "pop" => Op::Pop,
@@ -2688,6 +2752,8 @@ pub enum Kind {
         size: Option<f32>,
         /// Whether GPUI's paths can't draw it, so it's drawn on the CPU (`Op::rich`).
         rich: bool,
+        /// Whether a group in it moves, so it's worked out each frame (`motion::frame`).
+        moves: bool,
     },
     Chart(Arc<Chart>),
     Table {
@@ -3062,6 +3128,7 @@ impl Node {
                 icon: true,
                 size: num(v, "size"),
                 rich: false,
+                moves: false,
             },
             "draw" => {
                 let ops = ops(v.get("ops"))?;
@@ -3069,6 +3136,15 @@ impl Node {
                     vb: four(v.get("vb")).unwrap_or([0.0, 0.0, 100.0, 100.0]),
                     fill: v.get("fit").and_then(Value::as_str) == Some("fill"),
                     rich: ops.iter().any(Op::rich),
+                    moves: ops.iter().any(|o| {
+                        matches!(
+                            o,
+                            Op::Push {
+                                motion: Some(_),
+                                ..
+                            }
+                        )
+                    }),
                     ops: Arc::new(ops),
                     icon: false,
                     size: None,
