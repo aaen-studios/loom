@@ -1,0 +1,19 @@
+name: Idea
+description: Something loom should do, or do differently.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What loom should do
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it's for
+      placeholder: What you'd use it for, and what you do now instead.
+  - type: textarea
+    id: more
+    attributes:
+      label: Sketches or examples
