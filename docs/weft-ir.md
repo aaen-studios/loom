@@ -188,7 +188,7 @@ A **paint** is a colour, or a gradient with any number of stops: `{"linear": ang
 
 ### Variants
 
-`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts.
+`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts. A variant's `tf` applies part by part: the parts it gives (`rotate`, `scale`, `tx` and the rest) replace those under it, and the others stay.
 
 ## Drawings
 

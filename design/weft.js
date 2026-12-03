@@ -494,11 +494,31 @@
           else holds = false;
         }
         if (!holds) continue;
-        if (!st.length) Object.assign(base, n.v[k]);
-        else states.push([st, n.v[k]]);
+        if (!st.length) {
+          const tf = tfOver(base.tf, n.v[k].tf);
+          Object.assign(base, n.v[k]);
+          if (tf) base.tf = tf;
+        } else states.push([st, n.v[k]]);
       }
     }
-    return { base, states };
+    // A state's transform is over the box's own, and a press's over its hover's too,
+    // as the desktop and the iPhone put them.
+    const hover = states.find(([st]) => st.length === 1 && st[0] === "hover");
+    const over = states.map(([st, s]) => {
+      if (!s || !s.tf) return [st, s];
+      let own = base.tf;
+      if (st.includes("pressed") && hover && hover[1] !== s) own = tfOver(own, hover[1].tf);
+      return [st, Object.assign({}, s, { tf: tfOver(own, s.tf) })];
+    });
+    return { base, states: over };
+  }
+
+  // A transform with the parts `over` gives over `own`'s, as Tailwind keeps a box's
+  // rotate, scale and translate apart: `rotate-12 hover:scale-110` keeps the turn.
+  function tfOver(own, over) {
+    if (!over || typeof over !== "object") return own;
+    if (!own || typeof own !== "object") return over;
+    return Object.assign({}, own, over);
   }
 
   function stateRules(n, states, cx) {

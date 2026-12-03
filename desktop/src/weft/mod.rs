@@ -1125,6 +1125,10 @@ pub struct Tf {
     pub tz: f32,
     pub persp: f32,
     pub backface: bool,
+    /// Which of its parts the tree gave it (`Tf::TX` and the rest), so a state's
+    /// transform changes only those, as Tailwind keeps a box's rotate, scale and
+    /// translate apart: `rotate-12 hover:scale-110` keeps the turn on hover.
+    pub set: u16,
 }
 
 impl Default for Tf {
@@ -1141,6 +1145,7 @@ impl Default for Tf {
             tz: 0.0,
             persp: 0.0,
             backface: true,
+            set: 0,
         }
     }
 }
@@ -1193,6 +1198,18 @@ fn m4_rotate(axis: usize, degrees: f32) -> M4 {
 }
 
 impl Tf {
+    pub const TX: u16 = 1;
+    pub const TY: u16 = 1 << 1;
+    pub const ROTATE: u16 = 1 << 2;
+    pub const SCALE: u16 = 1 << 3;
+    pub const SKEW: u16 = 1 << 4;
+    pub const ORIGIN: u16 = 1 << 5;
+    pub const RX: u16 = 1 << 6;
+    pub const RY: u16 = 1 << 7;
+    pub const TZ: u16 = 1 << 8;
+    pub const PERSP: u16 = 1 << 9;
+    pub const BACKFACE: u16 = 1 << 10;
+
     fn of(v: &Value) -> Option<Tf> {
         if !v.is_object() {
             return None;
@@ -1201,12 +1218,15 @@ impl Tf {
         t.read(v);
         if let Some(o) = pair_or_one(v.get("origin")) {
             t.origin = o;
+            t.set |= Tf::ORIGIN;
         }
         if let Some(p) = num(v, "persp") {
             t.persp = p.max(0.0);
+            t.set |= Tf::PERSP;
         }
         if let Some(b) = v.get("backface").and_then(Value::as_bool) {
             t.backface = b;
+            t.set |= Tf::BACKFACE;
         }
         Some(t)
     }
@@ -1215,28 +1235,77 @@ impl Tf {
     fn read(&mut self, v: &Value) {
         if let Some(x) = v.get("tx").and_then(shift) {
             self.tx = x;
+            self.set |= Tf::TX;
         }
         if let Some(y) = v.get("ty").and_then(shift) {
             self.ty = y;
+            self.set |= Tf::TY;
         }
         if let Some(r) = num(v, "rotate") {
             self.rotate = r;
+            self.set |= Tf::ROTATE;
         }
         if let Some(s) = pair_or_one(v.get("scale")) {
             self.scale = s;
+            self.set |= Tf::SCALE;
         }
         if let Some(s) = pair_or_one(v.get("skew")) {
             self.skew = s;
+            self.set |= Tf::SKEW;
         }
         if let Some(r) = num(v, "rx") {
             self.rx = r;
+            self.set |= Tf::RX;
         }
         if let Some(r) = num(v, "ry") {
             self.ry = r;
+            self.set |= Tf::RY;
         }
         if let Some(z) = num(v, "tz") {
             self.tz = z;
+            self.set |= Tf::TZ;
         }
+    }
+
+    /// This transform with the parts `b` was given over it, the rest kept.
+    pub fn over(&self, b: &Tf) -> Tf {
+        let mut t = *self;
+        let has = |part: u16| b.set & part != 0;
+        if has(Tf::TX) {
+            t.tx = b.tx;
+        }
+        if has(Tf::TY) {
+            t.ty = b.ty;
+        }
+        if has(Tf::ROTATE) {
+            t.rotate = b.rotate;
+        }
+        if has(Tf::SCALE) {
+            t.scale = b.scale;
+        }
+        if has(Tf::SKEW) {
+            t.skew = b.skew;
+        }
+        if has(Tf::ORIGIN) {
+            t.origin = b.origin;
+        }
+        if has(Tf::RX) {
+            t.rx = b.rx;
+        }
+        if has(Tf::RY) {
+            t.ry = b.ry;
+        }
+        if has(Tf::TZ) {
+            t.tz = b.tz;
+        }
+        if has(Tf::PERSP) {
+            t.persp = b.persp;
+        }
+        if has(Tf::BACKFACE) {
+            t.backface = b.backface;
+        }
+        t.set |= b.set;
+        t
     }
 
     /// Whether it only moves the node in its plane, which any node can do.
@@ -1346,6 +1415,7 @@ impl Tf {
                 }
             },
             backface: b.backface,
+            set: self.set | b.set,
         }
     }
 }
@@ -2003,17 +2073,15 @@ impl Style {
         over!(a, b; display, dir, wrap, gap, align, justify, self_align, content, grow, shrink,
             basis, cols, rows, col, row, abs, inset, w, h, minw, minh, maxw, maxh, aspect, p, m,
             overflow, bg, fg, bw, bc, bs, r, ring, shadow, opacity, size, weight, mono, italic,
-            lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter, exit, hue);
-        // `b`'s transform leaves the perspective this one gives and whether its back
-        // shows, unless it sets them, as CSS's `perspective` and `backface-visibility`
+            lh, lhpx, talign, case, deco, clamp, ws, group, tr, anim, enter, exit, hue);
+        // `b`'s transform changes only the parts it gives, as Tailwind's rotate, scale
+        // and translate are apart, and as CSS's `perspective` and `backface-visibility`
         // stay under a state that changes `transform`.
-        if let (Some(t), Some(own)) = (a.tf.as_mut(), self.tf.filter(|_| b.tf.is_some())) {
-            if t.persp == 0.0 {
-                t.persp = own.persp;
-            }
-            if t.backface {
-                t.backface = own.backface;
-            }
+        if let Some(over) = &b.tf {
+            a.tf = Some(match &self.tf {
+                Some(own) => own.over(over),
+                None => *over,
+            });
         }
         a
     }
@@ -3891,16 +3959,24 @@ mod tests {
     }
 
     #[test]
-    fn a_state_keeps_the_perspective_and_back_it_doesnt_set() {
+    fn a_state_changes_only_the_parts_of_a_transform_it_gives() {
+        // `rotate-12 hover:scale-110`: the turn stays on hover, as Tailwind keeps them.
         let own = Style::of(&json!({"tf": {"rotate": 12, "persp": 300, "backface": false}}));
         let hover = Style::of(&json!({"tf": {"scale": 1.1}}));
         let tf = own.with(&hover).tf.unwrap();
-        assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
+        assert_eq!((tf.rotate, tf.scale), (12.0, [1.1, 1.1]));
         assert_eq!((tf.persp, tf.backface), (300.0, false));
-        let flat = Style::of(&json!({"tf": {"persp": 800, "backface": true}}));
+        // A part it does give is its own: here the turn, the perspective and the back.
+        let flat = Style::of(&json!({"tf": {"rotate": 0, "persp": 800, "backface": true}}));
         let tf = own.with(&flat).tf.unwrap();
-        // `backface: true` is also what's left unsaid, so it can't turn the back on.
-        assert_eq!((tf.persp, tf.backface), (800.0, false));
+        assert_eq!((tf.rotate, tf.persp, tf.backface), (0.0, 800.0, true));
+        // Pressed over hovered over its own, each with its part.
+        let pressed = Style::of(&json!({"tf": {"ty": -2}}));
+        let tf = own.with(&hover).with(&pressed).tf.unwrap();
+        assert_eq!((tf.rotate, tf.scale, tf.ty), (12.0, [1.1, 1.1], [-2.0, 0.0]));
+        // With no transform of its own, a state's is taken as it is.
+        let tf = Style::default().with(&hover).tf.unwrap();
+        assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
     }
 
     /// GPUI's primitives are read by the shaders as these sizes: a change to them is a

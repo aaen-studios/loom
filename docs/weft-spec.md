@@ -219,7 +219,9 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 Motion holds still when the person's system asks for less: changes still ease their colours and opacity, entrances and exits only fade, and animations don't play. Nothing moves off screen, and motion runs at the display's rate.
 
-On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. `group-hover` changes at once there and doesn't move a node. The desktop doesn't blur a box, so `blur-in`, `blur-out` and a frame's `blur` don't show there.
+A state's transform changes only the parts it gives, as in Tailwind: with `rotate-12 hover:scale-110` the box keeps its turn on hover and grows, and `pressed:` goes over `hover:`.
+
+On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. A transition eases a hover, a group's hover and a press there. The desktop doesn't blur a box, so `blur-in`, `blur-out` and a frame's `blur` don't show there.
 
 ### Variants
 

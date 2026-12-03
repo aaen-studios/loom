@@ -612,37 +612,58 @@ struct WTf: Equatable, Sendable {
     var tz: Double = 0
     var persp: Double = 0
     var backface = true
-    /// Whether the tree said its perspective and its back, which a state's transform
-    /// keeps from the node's own when it doesn't.
-    var saysPersp = false
-    var saysBackface = false
+    /// Which of its parts the tree gave it, so a state's transform changes only those,
+    /// as Tailwind keeps a box's rotate, scale and translate apart: `rotate-12
+    /// hover:scale-110` keeps the turn on hover.
+    var says: Set<String> = []
 
     init() {}
 
     init?(_ v: JSON) {
         guard case .object = v else { return nil }
         read(v)
-        if let o = pairOrOne(v["origin"]) { origin = o }
+        if let o = pairOrOne(v["origin"]) {
+            origin = o
+            says.insert("origin")
+        }
         if let p = v["persp"].double {
             persp = max(p, 0)
-            saysPersp = true
+            says.insert("persp")
         }
         if case .bool(let b) = v["backface"] {
             backface = b
-            saysBackface = true
+            says.insert("backface")
         }
     }
 
     /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
     mutating func read(_ v: JSON) {
-        if let x = shift(v["tx"]) { tx = x }
-        if let y = shift(v["ty"]) { ty = y }
-        if let r = v["rotate"].double { rotate = r }
-        if let s = pairOrOne(v["scale"]) { scale = s }
-        if let s = pairOrOne(v["skew"]) { skew = s }
-        if let r = v["rx"].double { rx = r }
-        if let r = v["ry"].double { ry = r }
-        if let z = v["tz"].double { tz = z }
+        if let x = shift(v["tx"]) { tx = x; says.insert("tx") }
+        if let y = shift(v["ty"]) { ty = y; says.insert("ty") }
+        if let r = v["rotate"].double { rotate = r; says.insert("rotate") }
+        if let s = pairOrOne(v["scale"]) { scale = s; says.insert("scale") }
+        if let s = pairOrOne(v["skew"]) { skew = s; says.insert("skew") }
+        if let r = v["rx"].double { rx = r; says.insert("rx") }
+        if let r = v["ry"].double { ry = r; says.insert("ry") }
+        if let z = v["tz"].double { tz = z; says.insert("tz") }
+    }
+
+    /// This transform with the parts `b` was given over it, the rest kept.
+    func over(_ b: WTf) -> WTf {
+        var t = self
+        if b.says.contains("tx") { t.tx = b.tx }
+        if b.says.contains("ty") { t.ty = b.ty }
+        if b.says.contains("rotate") { t.rotate = b.rotate }
+        if b.says.contains("scale") { t.scale = b.scale }
+        if b.says.contains("skew") { t.skew = b.skew }
+        if b.says.contains("origin") { t.origin = b.origin }
+        if b.says.contains("rx") { t.rx = b.rx }
+        if b.says.contains("ry") { t.ry = b.ry }
+        if b.says.contains("tz") { t.tz = b.tz }
+        if b.says.contains("persp") { t.persp = b.persp }
+        if b.says.contains("backface") { t.backface = b.backface }
+        t.says.formUnion(b.says)
+        return t
     }
 
     /// Whether it turns in 3D.
@@ -688,6 +709,7 @@ struct WTf: Equatable, Sendable {
         o.tz = lerp(tz, b.tz, k)
         o.persp = b.persp
         o.backface = b.backface
+        o.says = says.union(b.says)
         return o
     }
 }
@@ -1114,13 +1136,9 @@ struct WStyle: Equatable, Sendable {
         over(\.size); over(\.weight); over(\.mono); over(\.italic); over(\.lh); over(\.lhpx)
         over(\.track); over(\.talign); over(\.textCase); over(\.deco); over(\.tabular)
         over(\.clamp); over(\.ws); over(\.wbreak); over(\.select); over(\.group)
-        // A state's transform keeps the perspective and back it doesn't set, as CSS's
-        // separate properties do.
-        if var t = b.tf, let base = tf {
-            if !t.saysPersp { t.persp = base.persp }
-            if !t.saysBackface { t.backface = base.backface }
-            a.tf = t
-        }
+        // A state's transform changes only the parts it gives, as Tailwind's rotate,
+        // scale and translate are apart, and CSS's perspective and back are.
+        if let t = b.tf, let base = tf { a.tf = base.over(t) }
         return a
     }
 }

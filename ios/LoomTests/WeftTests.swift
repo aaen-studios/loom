@@ -78,6 +78,14 @@ struct WeftTreeTests {
         // A pressed state's transform keeps the box's perspective and back.
         let pressed = WStyle(["tf": ["persp": 300, "backface": false]]).with(WStyle(["tf": ["scale": .number(1.05)]])).tf
         #expect(pressed?.persp == 300 && pressed?.backface == false && pressed?.scale == [1.05, 1.05])
+        // `rotate-12 hover:scale-110`: a state changes only the parts it gives.
+        let own = WStyle(["tf": ["rotate": 12]])
+        let hover = own.with(WStyle(["tf": ["scale": .number(1.1)]])).tf
+        #expect(hover?.rotate == 12 && hover?.scale == [1.1, 1.1])
+        let held = own.with(WStyle(["tf": ["scale": .number(1.1)]])).with(WStyle(["tf": ["ty": -2]])).tf
+        #expect(held?.rotate == 12 && held?.scale == [1.1, 1.1] && held?.ty == [-2, 0])
+        let back = own.with(WStyle(["tf": ["rotate": 0, "backface": true]])).tf
+        #expect(back?.rotate == 0 && back?.backface == true)
         let flip = WKey.all(["flip": [[0, ["ry": 0]], [1, ["ry": 180, "rx": 20]]]])["flip"] ?? []
         #expect(keyTrack(flip, { $0.ry }, own: 0, 0.5, .linear, lerp) == 90)
         #expect(keyTrack(flip, { $0.rx }, own: 0, 0.5, .linear, lerp) == 10)
