@@ -851,7 +851,8 @@ pub struct TextMark {
     pub color: Option<Hsla>,
     pub weight: Option<FontWeight>,
     /// loom: smaller and quieter text, from an inline `<small>`: the view's muted
-    /// color, links in it too, at [`SMALL_SCALE`] of the size around it.
+    /// color, links in it too, keeping their underline, at [`SMALL_SCALE`] of the size
+    /// around it.
     pub small: bool,
 }
 
@@ -860,12 +861,6 @@ pub struct TextMark {
 pub(crate) const SMALL_SCALE: f32 = 12.5 / 14.0;
 
 impl TextMark {
-    /// loom: the color a link in this text keeps as its own, with no underline: a
-    /// span's, or the muted color of `<small>` text.
-    fn own_color(&self, view: &TextViewStyle) -> Option<Hsla> {
-        self.color.or(self.small.then(|| view.muted_foreground()))
-    }
-
     pub fn bold(mut self) -> Self {
         self.bold = true;
         self
@@ -1793,7 +1788,7 @@ impl Paragraph {
                 if let Some(link_mark) = style.link.clone() {
                     let link = node_cx.link(&link_mark, cx);
                     if link.is_some() {
-                        decorate_link(&mut highlight.style, style.own_color(&node_cx.style), &node_cx.style);
+                        decorate_mark_link(&mut highlight.style, style, &node_cx.style);
                     }
                     links.push((inner_range.clone(), link_mark));
                     replaced.push(link);
@@ -3227,7 +3222,7 @@ impl Paragraph {
                     if let Some(link_mark) = style.link.as_ref()
                         && let Some(link) = node_cx.link(link_mark, cx)
                     {
-                        decorate_link(&mut highlight.style, style.own_color(&node_cx.style), &node_cx.style);
+                        decorate_mark_link(&mut highlight.style, style, &node_cx.style);
                         links.push((inner_range.clone(), link));
                     }
 
@@ -3370,7 +3365,7 @@ impl Paragraph {
                     object_style = object_style.highlight(mark_highlight(mark, node_cx, cx).style);
                     if let Some(link) = mark.link.as_ref().and_then(|link| node_cx.link(link, cx)) {
                         object_link = Some(link);
-                        decorate_link(&mut object_style, mark.own_color(&node_cx.style), &node_cx.style);
+                        decorate_mark_link(&mut object_style, mark, &node_cx.style);
                     }
                 }
                 let rendered_node = node.clone();
@@ -3442,7 +3437,7 @@ impl Paragraph {
                     if let Some(link_mark) = style.link.as_ref()
                         && let Some(link) = node_cx.link(link_mark, cx)
                     {
-                        decorate_link(&mut highlight.style, style.own_color(&node_cx.style), &node_cx.style);
+                        decorate_mark_link(&mut highlight.style, style, &node_cx.style);
                         links.push((inner_range.clone(), link));
                     }
 
@@ -3515,6 +3510,15 @@ impl Paragraph {
 /// their siblings: unique among them, though not across nesting levels.
 fn block_element_id(kind: &'static str, span: Option<Span>, ix: usize) -> ElementId {
     (kind, span.map_or(ix, |span| span.start)).into()
+}
+
+/// loom: a link's look from its mark: as `decorate_link` has it, and in `<small>`
+/// text without a colour of its own, the view's muted colour over its hairline.
+fn decorate_mark_link(style: &mut HighlightStyle, mark: &TextMark, view: &TextViewStyle) {
+    decorate_link(style, mark.color, view);
+    if mark.small && mark.color.is_none() {
+        style.color = Some(view.muted_foreground());
+    }
 }
 
 /// loom: a link's colour and underline: the link colour with its hairline, or, for
@@ -4978,8 +4982,8 @@ mod tests {
         });
     }
 
-    // loom: `<small>` text is smaller and in the muted color, its links too, with no
-    // underline and none of code's chrome, and is laid out in the flow.
+    // loom: `<small>` text is smaller and in the muted color, its links too, over
+    // their hairline, with none of code's chrome, and is laid out in the flow.
     #[test]
     fn small_text_is_smaller_and_quieter() {
         let mut app = gpui::TestApp::new();
@@ -5006,12 +5010,12 @@ mod tests {
             assert!(paragraph.should_render_inline_flow());
             let (_, highlights, links) = paragraph.plain_render(&context, cx);
             assert_eq!(links, vec![(7..17, link)]);
-            for (_, h) in &highlights {
+            for (range, h) in &highlights {
                 assert_eq!(h.size_scale, Some(SMALL_SCALE));
                 assert_eq!(h.font_size_scale, None);
                 assert!(h.code_style.is_none());
                 assert_eq!(h.style.color, Some(context.style.muted_foreground()));
-                assert!(h.style.underline.is_none());
+                assert_eq!(h.style.underline.is_some(), *range == (7..17));
             }
         });
     }
