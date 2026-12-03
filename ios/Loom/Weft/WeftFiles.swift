@@ -128,6 +128,50 @@ enum WeftFiles {
     private static func parts(_ accept: String) -> [String] {
         accept.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
     }
+
+    /// Files picked in `ui`, each at a path here, going to the chat as a `files` act for
+    /// what `spec` says takes them.
+    @MainActor
+    static func send(_ ui: WeftUi, spec: [String: JSON], paths: [String]) {
+        WeftUi.hold(ui)
+        var v = spec
+        v["paths"] = JSON(paths)
+        ui.act(WAct(action: "files", value: .object(v), node: spec["node"]?.text ?? ""))
+    }
+
+    /// A photo's bytes as a JPEG in a folder of its own in the outbox, as the composer
+    /// writes them, off the main thread.
+    @MainActor
+    static func jpeg(_ data: Data, name: String) async -> String? {
+        let folder = Composer.outbox().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = folder.appendingPathComponent(name)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        let made = await Task.detached(priority: .userInitiated) { Pictures.jpeg(data, to: url) }.value
+        return made ? url.path : nil
+    }
+
+    #if DEBUG
+    @MainActor private static var launchPicked = false
+
+    /// With no one to tap, `-pick a,b,…` is the person's pick in the first file field
+    /// drawn, each a path or one of the sample's pictures (`sample-dusk`), made a JPEG
+    /// as Photo Library's are, for screenshots of one picked.
+    @MainActor
+    static func pickFromLaunch(_ ui: WeftUi, spec: [String: JSON]) async {
+        let args = ProcessInfo.processInfo.arguments
+        guard !launchPicked, let i = args.firstIndex(of: "-pick"), i + 1 < args.count else { return }
+        launchPicked = true
+        var paths: [String] = []
+        for (k, item) in args[i + 1].split(separator: ",").map(String.init).enumerated() {
+            guard let from = item.hasPrefix("sample-") ? Sample.picture(item) : item,
+                  let data = FileManager.default.contents(atPath: from),
+                  let p = await jpeg(data, name: "photo-\(k + 1).jpg")
+            else { continue }
+            paths.append(p)
+        }
+        if !paths.isEmpty { send(ui, spec: spec, paths: paths) }
+    }
+    #endif
 }
 
 extension WeftUi {
@@ -199,7 +243,7 @@ struct WPickMenu<Face: View>: View {
                 shooting = false
                 guard case .photo(let data, _) = t.kind else { return }
                 Task {
-                    if let p = await Self.jpeg(data, name: "Photo \(Composer.stamp()).jpg") {
+                    if let p = await WeftFiles.jpeg(data, name: "Photo \(Composer.stamp()).jpg") {
                         send([p])
                     } else {
                         say("That photo couldn't be read.")
@@ -230,7 +274,7 @@ struct WPickMenu<Face: View>: View {
         var paths: [String] = []
         for (i, item) in items.prefix(multiple ? WeftFiles.most : 1).enumerated() {
             let name = items.count > 1 ? "Photo \(stamp)-\(i + 1).jpg" : "Photo \(stamp).jpg"
-            guard let data = try? await item.loadTransferable(type: Data.self), let p = await Self.jpeg(data, name: name) else { continue }
+            guard let data = try? await item.loadTransferable(type: Data.self), let p = await WeftFiles.jpeg(data, name: name) else { continue }
             paths.append(p)
         }
         if paths.count < items.count { say(paths.isEmpty ? "Those photos couldn't be read." : "\(items.count - paths.count) of the photos couldn't be read.") }
@@ -262,24 +306,11 @@ struct WPickMenu<Face: View>: View {
     }
 
     private func send(_ paths: [String]) {
-        WeftUi.hold(ui)
-        var v = spec
-        v["paths"] = JSON(paths)
-        ui.act(WAct(action: "files", value: .object(v), node: spec["node"]?.text ?? ""))
+        WeftFiles.send(ui, spec: spec, paths: paths)
     }
 
     private func say(_ words: String) {
         ui.act(WAct(action: "notice", value: JSON(words)))
-    }
-
-    /// A photo's bytes as a JPEG in a folder of its own in the outbox, as the composer
-    /// writes them, off the main thread.
-    static func jpeg(_ data: Data, name: String) async -> String? {
-        let folder = Composer.outbox().appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let url = folder.appendingPathComponent(name)
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
-        let made = await Task.detached(priority: .userInitiated) { Pictures.jpeg(data, to: url) }.value
-        return made ? url.path : nil
     }
 }
 
@@ -320,6 +351,13 @@ struct WFileField: View {
         }
         // The tree's own files win once they change, as the view kept or its logic set them.
         .onChange(of: input.files) { ctx.ui.values[node.id] = nil }
+        .task {
+            #if DEBUG
+            if let to, !node.disabled {
+                await WeftFiles.pickFromLaunch(ctx.ui, spec: WeftFiles.spec(ctx.ui, node: node.id, accept: input.accept, multiple: input.multiple, to: to))
+            }
+            #endif
+        }
     }
 
     /// The files it has: as the person picked them here, or as its tree says.
