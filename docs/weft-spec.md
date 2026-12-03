@@ -132,6 +132,8 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `tabs`, `tab` | Tabs: each `tab`'s `title` is its tab, and only the picked one's children show. Works without logic |
 | `details`, `summary` | A part that opens and closes. Works without logic |
 | `tooltip` | `text` shown under the pointer over its children (on a long press on the iPhone) |
+| `menu`, `item`, `divider` | A button's menu, or with `context` a right click's: each `item` its words, `icon`, `keys`, `checked`, `disabled`, `danger`, what it does, and items of its own for a submenu ([Menus and sheets](#menus-and-sheets)) |
+| `sheet` | Part of the view over the chat: `title`, `name` for `sheet="name"` to open it, or `open` and `onClose` with logic ([Menus and sheets](#menus-and-sheets)) |
 
 ### Drawing, charts, data and the rest
 
@@ -146,7 +148,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `script` | The view's logic ([Logic](#logic)) |
 | `web` | An HTML region, the escape hatch ([The escape hatch](#the-escape-hatch)) |
 
-`sound` and `sequencer` make sound ([Sound](#sound)), and `audio` and `video` play a person's file ([Audio and video](#audio-and-video)). Anything else of HTML's (`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<iframe>` → `web`.
+`sound` and `sequencer` make sound ([Sound](#sound)), and `audio` and `video` play a person's file ([Audio and video](#audio-and-video)). Anything else of HTML's (`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<iframe>` → `web`, `<dialog>` → `<sheet>`.
 
 ## Classes and styles
 
@@ -626,6 +628,40 @@ A view can take the person's files: a photo, a receipt, their bank's CSV. They p
 - **Without a script.** A form with `action="reply"` puts its files in the person's answer: their words name them (`Receipt: IMG_2041.jpg`), the files come with it as a message's attachments do, and the agent gets them as `file` blocks. A form with `action="agent"`, and a drop box's action, gives the agent the files as `file` blocks with the answer or the box's `value`. A kept field keeps the list.
 - **The checks.** The apps upload each file as the composer does (`POST /files`) and send the list. The instance takes only the person's own uploads (`forbidden` for any other), 10 at a time, 25 MB each, of a kind the field or box takes. A picture's place is taken out of a JPEG, a PNG or a WebP, and the view and the agent get that copy. A GIF, a BMP and an SVG, which have none, go as they are. Any other picture, by its bytes whatever it's called (a HEIC, HEIF, AVIF, TIFF, RAW or JPEG XL), whose place can't be taken out, is refused (the iPhone sends its photos as JPEG).
 - **Weft 2.** A view with a file field or a drop box is Weft 2's, and an older app draws its picture.
+
+## Menus and sheets
+
+A view can have menus, as the app's own are, and sheets over the chat for what doesn't fit in it: a form to add something, a longer edit.
+
+```html
+<button variant="ghost" aria-label="More">
+  <icon name="ellipsis" />
+  <menu>
+    <item icon="pencil" keys="⌘R" onClick={rename}>Rename</item>
+    <item icon="pin" checked={r.pinned} onClick={pin}>Pinned</item>
+    <item icon="folder">Move to
+      <item onClick={() => move("dinner")}>Dinner</item>
+      <item onClick={() => move("baking")}>Baking</item>
+    </item>
+    <divider />
+    <item icon="trash-2" danger confirm="Delete it?" onClick={remove}>Delete</item>
+  </menu>
+</button>
+<row><menu context><item action="copy" value={r.name}>Copy name</item></menu>…</row>
+
+<button sheet="add">Add</button>
+<sheet name="add" title="New recipe">
+  <form onSubmit={add}>…</form>
+</sheet>
+<sheet title="Rename" open={state.renaming !== null} onClose={() => (state.renaming = null)}>…</sheet>
+```
+
+- **A menu** in a `button` opens under it from its press. `<menu context>` in any element opens from a right click on it (a long press on the iPhone); on the desktop and the iPhone, where the view's message has a menu of its own, its items come first in that menu, then a line.
+- **An item** is its words, with `icon` (a Lucide name, as `<icon>` has), `keys` (shortcut words shown at its end; they don't press it), `checked` (a check at its end), `disabled` and `danger` (in red). What it does is `onClick` with logic, or `action` and `value` without ([Actions](#actions)), or `sheet` to open a sheet. `confirm` asks first, in the menu itself. An item with items in it is a submenu, one level deep. `<divider />` is a line between items. A menu has 40 items at most, and only words and icons: nothing else of a view goes in one.
+- **A sheet** is drawn over the chat, as the app's settings are on the desktop, as the system's sheet on the iPhone, sized to what's in it, and as a dialog on the web. It's its `title`, then its children, a column with gap 3 unless its classes say otherwise. A `button` or an item with `sheet="name"` opens the `<sheet name="name">`. With logic, `open` opens it, and `onClose` hears the person close it. A form sent in a sheet opened by its name closes it.
+- **Only the person opens one.** A sheet opens from their press: a drawing that opens a sheet must answer a press of theirs, and one from a timer, a frame or data changing shuts it. A view's first drawing opens none.
+- **Its top is loom's.** A sheet's top row is the agent's picture and the view's title, which the view can't draw over, and its ×. Escape, × and a press around it close it. When loom asks the person something (a tool's approval, a device's ask, its own popup), the sheets open close.
+- **Weft 2.** A view with a menu or a sheet is Weft 2's, and an older app draws its picture.
 
 ## Components and templates
 

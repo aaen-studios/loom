@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art pomodoro receipt recipe report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art pomodoro receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -1055,6 +1055,81 @@ pub fn source(name: String) -> str? {
     <details open><summary>Ingredients</summary><ul><li>600 g cod and salmon</li><li>2 carrots, 1 leek</li><li>3 dl cream</li></ul></details>
     <ol><li>Simmer the stock with the vegetables, 15 min.</li><li>Add the cream, then the fish, 5 min off the boil.</li></ol>
   </col>
+</view>
+"#)
+    }
+    if name == "recipes" {
+        return some(#"
+<view title="Recipes" width="fit">
+<script>
+  export const state = {
+    recipes: [
+      { id: 1, name: "Fiskesuppe", time: 45, pinned: true },
+      { id: 2, name: "Kjøttkaker", time: 60, pinned: false },
+      { id: 3, name: "Lapskaus", time: 90, pinned: false },
+      { id: 4, name: "Skillingsboller", time: 120, pinned: false },
+    ],
+    next: 5,
+    renaming: null,
+  }
+
+  function add(v) {
+    const name = String(v.name || "").trim()
+    if (!name) return
+    state.recipes.push({ id: state.next++, name, time: Number(v.time) || 30, pinned: false })
+  }
+
+  function renamed(v) {
+    const r = state.recipes.find((r) => r.id === state.renaming)
+    const name = String(v.name || "").trim()
+    if (r && name) r.name = name
+    state.renaming = null
+  }
+
+  export default function View() {
+    const shown = [...state.recipes].sort((a, b) => Number(b.pinned) - Number(a.pinned))
+    const editing = state.recipes.find((r) => r.id === state.renaming)
+    return (
+      <col class="w-[360px] gap-1 p-4 rounded-card bg-raised border border-line">
+        <row class="mb-2 justify-between">
+          <h3>Recipes</h3>
+          <button variant="secondary" sheet="add"><icon name="plus" />Add</button>
+        </row>
+        {shown.map((r) => (
+          <row key={r.id} class="h-11 gap-3 px-2 rounded-lg hover:bg-hover layout animate-in fade-in animate-out fade-out">
+            <icon name={r.pinned ? "pin" : "chef-hat"} class={r.pinned ? "text-accent" : "text-ink-3"} />
+            <col class="flex-1 min-w-0">
+              <text class="font-medium truncate">{r.name}</text>
+              <text class="text-xs text-ink-3">{r.time} min</text>
+            </col>
+            <button variant="ghost" class="size-8 px-0" aria-label={`More for ${r.name}`}>
+              <icon name="ellipsis" />
+              <menu>
+                <item icon="pencil" onClick={() => (state.renaming = r.id)}>Rename</item>
+                <item icon="pin" checked={r.pinned} onClick={() => (r.pinned = !r.pinned)}>Pinned</item>
+                <divider />
+                <item icon="trash-2" danger confirm={`Delete ${r.name}?`} onClick={() => (state.recipes = state.recipes.filter((x) => x.id !== r.id))}>Delete</item>
+              </menu>
+            </button>
+          </row>
+        ))}
+        <sheet name="add" title="New recipe">
+          <form class="gap-3" onSubmit={add}>
+            <label>Name<input name="name" placeholder="Raspeballer" /></label>
+            <label>Minutes<input name="time" type="number" value={30} /></label>
+            <button type="submit" variant="primary" class="self-end">Add</button>
+          </form>
+        </sheet>
+        <sheet title="Rename" open={editing !== undefined} onClose={() => (state.renaming = null)}>
+          <form class="gap-3" onSubmit={renamed}>
+            <input name="name" value={editing ? editing.name : ""} />
+            <button type="submit" variant="primary" class="self-end">Save</button>
+          </form>
+        </sheet>
+      </col>
+    )
+  }
+</script>
 </view>
 "#)
     }

@@ -18599,6 +18599,8 @@ impl Instance {
         }
         if kind != "tree" { return }
         var made = views.drawn(s.view.copy(), at(m.copy(), "tree"), at(m, "state"), try i.weft_saved(s.g.user.copy()))
+        // Its first drawing answers no press: it opens no sheet.
+        if made.problems.len() == 0 { made.view = views.sheets_held(Json.Null, made.view.copy()) }
         if made.problems.len() > 0 {
             i.answer_call(s.call.copy(), tool_error(if s.kind == "preview" { views.unbuilt(made.problems) } else { views.refused(made.problems) }))
             return
@@ -18736,7 +18738,9 @@ impl Instance {
         let l = i.live_of(key.copy()) else return
         let had = l.view.copy()
         let p = try i.view_prepared(key.copy(), l.user.copy(), had.copy())
-        let made = views.drawn_with(p, had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"))
+        var made = views.drawn_with(p, had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"))
+        // Only a drawing that answers the person's press opens a sheet.
+        if made.problems.len() == 0 and bool_at(m.copy(), "press") != some(true) { made.view = views.sheets_held(had.copy(), made.view.copy()) }
         let event = at(m.copy(), "id") != Json.Null
         let id = int_at(m.copy(), "id") ?? -1
         // The session a move came from, when this answers one.
