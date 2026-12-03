@@ -230,6 +230,9 @@ thread_local! {
     /// Files a field was given since it was drawn last, by its view's key and its
     /// node: as the view gets them, and each picture's own file here, by its SHA-256.
     static GIVEN: RefCell<HashMap<(String, String), Given>> = RefCell::new(HashMap::new());
+    /// Each view's state on the screen, by its key, so files given to it reach it at
+    /// once.
+    static UIS: RefCell<HashMap<String, WeakEntity<Ui>>> = RefCell::new(HashMap::new());
 }
 
 /// A press anywhere, before a view hears it: no view takes the next paste until one
@@ -246,8 +249,17 @@ pub fn aim() -> Option<(OnAct, Value)> {
 }
 
 /// The files the field `node` of the view drawn as `key` now has, as the view gets
-/// them, with each picture's own file here, drawn small in it from its next frame.
-pub fn give(key: &str, node: &str, files: Vec<Value>, local: Vec<(String, String)>) {
+/// them, with each picture's own file here, drawn small in it at once, or from its
+/// next frame when it isn't on the screen.
+pub fn give(key: &str, node: &str, files: Vec<Value>, local: Vec<(String, String)>, cx: &mut App) {
+    if let Some(ui) = UIS.with(|u| u.borrow().get(key).and_then(WeakEntity::upgrade)) {
+        ui.update(cx, |u, cx| {
+            u.values.insert(node.to_string(), Value::Array(files));
+            u.local.extend(local);
+            cx.notify();
+        });
+        return;
+    }
     GIVEN.with(|g| {
         g.borrow_mut()
             .insert((key.to_string(), node.to_string()), (files, local))
@@ -779,7 +791,14 @@ impl RenderOnce for WeftView {
             self.on_act.clone()
         };
         let act = on_act.clone();
-        // Files its fields were given since: theirs now.
+        UIS.with(|u| {
+            let mut u = u.borrow_mut();
+            if u.len() > 256 {
+                u.retain(|_, w| w.upgrade().is_some());
+            }
+            u.insert(self.key.to_string(), ui.downgrade());
+        });
+        // Files its fields were given before it was drawn: theirs now.
         let given: Vec<(String, Given)> = GIVEN.with(|g| {
             let mut g = g.borrow_mut();
             let mine: Vec<(String, String)> = g

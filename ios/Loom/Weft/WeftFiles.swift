@@ -264,7 +264,7 @@ struct WPickMenu<Face: View>: View {
     private func send(_ paths: [String]) {
         WeftUi.hold(ui)
         var v = spec
-        v["paths"] = .array(paths.map(JSON.init))
+        v["paths"] = JSON(paths)
         ui.act(WAct(action: "files", value: .object(v), node: spec["node"]?.text ?? ""))
     }
 

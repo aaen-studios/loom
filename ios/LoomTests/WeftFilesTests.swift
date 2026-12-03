@@ -92,7 +92,8 @@ struct WeftFilesTests {
         m.take(["t": "core.file", "id": frames[0]["id"], "file": ["file": "aa", "name": "a.jpg", "mime": "image/jpeg", "size": 9, "width": 4, "height": 3]])
         #expect(m.weft.given.isEmpty, "not until they're all up")
         m.take(["t": "core.file", "id": frames[1]["id"], "file": ["file": "bb", "name": "b.csv", "mime": "text/csv", "size": 5]])
-        let u = try #require(m.weft.given.popLast())
+        let u = try #require(m.weft.given.last)
+        m.weft.given = []
         #expect(m.attachments.isEmpty, "they aren't the composer's")
         #expect(u.files == [["file": "aa", "name": "a.jpg", "mime": "image/jpeg", "size": 9, "w": 4, "h": 3], ["file": "bb", "name": "b.csv", "mime": "text/csv", "size": 5]])
         #expect(u.local == ["aa": "/p/a.jpg"])
@@ -133,7 +134,7 @@ struct WeftFilesTests {
         let more = m.viewUpload(message: "m_1", view: "split", spec: spec(["form": true]), paths: ["/p/a.jpg", "/p/c.jpg"])
         m.take(["t": "core.file", "id": more[0]["id"], "error": ["message": "too big"]])
         m.take(["t": "core.file", "id": more[1]["id"], "file": ["file": "cc", "name": "c.jpg", "mime": "image/jpeg", "size": 9]])
-        #expect(m.weft.given.popLast()?.files.count == 1)
+        #expect(m.weft.given.last?.files.count == 1)
         #expect(m.notice == "1 of the files didn't go up.")
         #expect(m.viewUpload(message: "m_1", view: "split", spec: spec(["form": true]), paths: []).isEmpty)
     }

@@ -22853,7 +22853,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .get("node")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            crate::weft::draw::give(key, node, u.files(), u.local());
+            crate::weft::draw::give(key, node, u.files(), u.local(), cx);
             if let Some(frame) = self.model.view_given(&u) {
                 self.send(frame);
             }
