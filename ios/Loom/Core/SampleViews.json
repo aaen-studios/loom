@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            82.134,
-            109.682
+            83.875,
+            105.989
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            53.459,
-            114.983
+            95.685,
+            59.954
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            143.377,
-            142.044
+            145.588,
+            121
            ],
            [
             "L",
-            63.117,
-            69.778
+            52.058,
+            175
            ]
           ],
           "stroke": "@accent",
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "13"
+            "text": "4"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "7"
+            "text": "18"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796330812036
+    "now": 1796331341333
    }
   }
  },
@@ -67182,6 +67182,4384 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"Fiskesuppe\">\n  <col class=\"gap-3\">\n    <h3>Fiskesuppe</h3>\n    <row class=\"gap-4 text-sm text-ink-2\">\n      <row class=\"gap-1\"><icon name=\"clock\" /><text>45 min</text></row>\n      <row class=\"gap-1\"><icon name=\"users\" /><text>4</text></row>\n      <row class=\"gap-1\"><icon name=\"flame\" /><text>Medium</text></row>\n    </row>\n    <details open><summary>Ingredients</summary><ul><li>600 g cod and salmon</li><li>2 carrots, 1 leek</li><li>3 dl cream</li></ul></details>\n    <ol><li>Simmer the stock with the vegetables, 15 min.</li><li>Add the cream, then the fish, 5 min off the boil.</li></ol>\n  </col>\n</view>\n"
+  }
+ },
+ {
+  "name": "recipes",
+  "view": {
+   "v": 2,
+   "title": "Recipes",
+   "width": "fit",
+   "actions": [],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Recipes\" width=\"fit\">\n<script>\n  export const state = {\n    recipes: [\n      { id: 1, name: \"Fiskesuppe\", time: 45, pinned: true },\n      { id: 2, name: \"Kjøttkaker\", time: 60, pinned: false },\n      { id: 3, name: \"Lapskaus\", time: 90, pinned: false },\n      { id: 4, name: \"Skillingsboller\", time: 120, pinned: false },\n    ],\n    next: 5,\n    renaming: null,\n  }\n\n  function add(v) {\n    const name = String(v.name || \"\").trim()\n    if (!name) return\n    state.recipes.push({ id: state.next++, name, time: Number(v.time) || 30, pinned: false })\n  }\n\n  function renamed(v) {\n    const r = state.recipes.find((r) => r.id === state.renaming)\n    const name = String(v.name || \"\").trim()\n    if (r && name) r.name = name\n    state.renaming = null\n  }\n\n  export default function View() {\n    const shown = [...state.recipes].sort((a, b) => Number(b.pinned) - Number(a.pinned))\n    const editing = state.recipes.find((r) => r.id === state.renaming)\n    return (\n      <col class=\"w-[360px] gap-1 p-4 rounded-card bg-raised border border-line\">\n        <row class=\"mb-2 justify-between\">\n          <h3>Recipes</h3>\n          <button variant=\"secondary\" sheet=\"add\"><icon name=\"plus\" />Add</button>\n        </row>\n        {shown.map((r) => (\n          <row key={r.id} class=\"h-11 gap-3 px-2 rounded-lg hover:bg-hover layout animate-in fade-in animate-out fade-out\">\n            <icon name={r.pinned ? \"pin\" : \"chef-hat\"} class={r.pinned ? \"text-accent\" : \"text-ink-3\"} />\n            <col class=\"flex-1 min-w-0\">\n              <text class=\"font-medium truncate\">{r.name}</text>\n              <text class=\"text-xs text-ink-3\">{r.time} min</text>\n            </col>\n            <button variant=\"ghost\" class=\"size-8 px-0\" aria-label={`More for ${r.name}`}>\n              <icon name=\"ellipsis\" />\n              <menu>\n                <item icon=\"pencil\" onClick={() => (state.renaming = r.id)}>Rename</item>\n                <item icon=\"pin\" checked={r.pinned} onClick={() => (r.pinned = !r.pinned)}>Pinned</item>\n                <divider />\n                <item icon=\"trash-2\" danger confirm={`Delete ${r.name}?`} onClick={() => (state.recipes = state.recipes.filter((x) => x.id !== r.id))}>Delete</item>\n              </menu>\n            </button>\n          </row>\n        ))}\n        <sheet name=\"add\" title=\"New recipe\">\n          <form class=\"gap-3\" onSubmit={add}>\n            <label>Name<input name=\"name\" placeholder=\"Raspeballer\" /></label>\n            <label>Minutes<input name=\"time\" type=\"number\" value={30} /></label>\n            <button type=\"submit\" variant=\"primary\" class=\"self-end\">Add</button>\n          </form>\n        </sheet>\n        <sheet title=\"Rename\" open={editing !== undefined} onClose={() => (state.renaming = null)}>\n          <form class=\"gap-3\" onSubmit={renamed}>\n            <input name=\"name\" value={editing ? editing.name : \"\"} />\n            <button type=\"submit\" variant=\"primary\" class=\"self-end\">Save</button>\n          </form>\n        </sheet>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": 360,
+       "gap": [
+        4,
+        4
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "justify": "between",
+         "m": [
+          0,
+          0,
+          8,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 18,
+           "weight": 600,
+           "lh": 1.375
+          },
+          "runs": [
+           {
+            "text": "Recipes"
+           }
+          ],
+          "heading": 3
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "n5",
+            "name": "plus",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                5,
+                12
+               ],
+               [
+                "L",
+                19,
+                12
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                5
+               ],
+               [
+                "L",
+                12,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n6",
+            "runs": [
+             {
+              "text": "Add"
+             }
+            ]
+           }
+          ],
+          "press": {
+           "sheet": "add"
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "k1",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "h": 44,
+         "gap": [
+          12,
+          12
+         ],
+         "p": [
+          0,
+          8,
+          0,
+          8
+         ],
+         "r": [
+          10,
+          10,
+          10,
+          10
+         ],
+         "tr": {
+          "props": [
+           "layout"
+          ],
+          "ms": 300,
+          "ease": "spring",
+          "delay": 0
+         },
+         "enter": {
+          "ms": 200,
+          "ease": "out",
+          "fade": 0
+         },
+         "exit": {
+          "ms": 150,
+          "ease": "in",
+          "fade": 0
+         }
+        },
+        "v": {
+         "hover": {
+          "bg": "@hover"
+         }
+        },
+        "c": [
+         {
+          "t": "icon",
+          "id": "k1.0",
+          "s": {
+           "fg": "@accent"
+          },
+          "name": "pin",
+          "ops": [
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              12,
+              17
+             ],
+             [
+              "L",
+              12,
+              22
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           },
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              9,
+              10.76
+             ],
+             [
+              "C",
+              9,
+              11.519,
+              8.57,
+              12.212,
+              7.89,
+              12.55
+             ],
+             [
+              "L",
+              6.11,
+              13.45
+             ],
+             [
+              "C",
+              5.43,
+              13.788,
+              5,
+              14.481,
+              5,
+              15.24
+             ],
+             [
+              "L",
+              5,
+              16
+             ],
+             [
+              "C",
+              5,
+              16.552,
+              5.448,
+              17,
+              6,
+              17
+             ],
+             [
+              "L",
+              18,
+              17
+             ],
+             [
+              "C",
+              18.552,
+              17,
+              19,
+              16.552,
+              19,
+              16
+             ],
+             [
+              "L",
+              19,
+              15.24
+             ],
+             [
+              "C",
+              19,
+              14.481,
+              18.57,
+              13.788,
+              17.89,
+              13.45
+             ],
+             [
+              "L",
+              16.11,
+              12.55
+             ],
+             [
+              "C",
+              15.43,
+              12.212,
+              15,
+              11.519,
+              15,
+              10.76
+             ],
+             [
+              "L",
+              15,
+              7
+             ],
+             [
+              "C",
+              15,
+              6.448,
+              15.448,
+              6,
+              16,
+              6
+             ],
+             [
+              "C",
+              17.105,
+              6,
+              18,
+              5.105,
+              18,
+              4
+             ],
+             [
+              "C",
+              18,
+              2.895,
+              17.105,
+              2,
+              16,
+              2
+             ],
+             [
+              "L",
+              8,
+              2
+             ],
+             [
+              "C",
+              6.895,
+              2,
+              6,
+              2.895,
+              6,
+              4
+             ],
+             [
+              "C",
+              6,
+              5.105,
+              6.895,
+              6,
+              8,
+              6
+             ],
+             [
+              "C",
+              8.552,
+              6,
+              9,
+              6.448,
+              9,
+              7
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k1.1",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "minw": 0
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "k1.2",
+            "s": {
+             "overflow": "hidden",
+             "weight": 500,
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Fiskesuppe"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "k1.3",
+            "s": {
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4
+            },
+            "runs": [
+             {
+              "text": "45 min"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k1.4",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "w": 32,
+           "h": 32,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            0,
+            0,
+            0
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "k1.5",
+            "name": "ellipsis",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                13,
+                12
+               ],
+               [
+                "C",
+                13,
+                12.552,
+                12.552,
+                13,
+                12,
+                13
+               ],
+               [
+                "C",
+                11.448,
+                13,
+                11,
+                12.552,
+                11,
+                12
+               ],
+               [
+                "C",
+                11,
+                11.448,
+                11.448,
+                11,
+                12,
+                11
+               ],
+               [
+                "C",
+                12.552,
+                11,
+                13,
+                11.448,
+                13,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                20,
+                12
+               ],
+               [
+                "C",
+                20,
+                12.552,
+                19.552,
+                13,
+                19,
+                13
+               ],
+               [
+                "C",
+                18.448,
+                13,
+                18,
+                12.552,
+                18,
+                12
+               ],
+               [
+                "C",
+                18,
+                11.448,
+                18.448,
+                11,
+                19,
+                11
+               ],
+               [
+                "C",
+                19.552,
+                11,
+                20,
+                11.448,
+                20,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6,
+                12
+               ],
+               [
+                "C",
+                6,
+                12.552,
+                5.552,
+                13,
+                5,
+                13
+               ],
+               [
+                "C",
+                4.448,
+                13,
+                4,
+                12.552,
+                4,
+                12
+               ],
+               [
+                "C",
+                4,
+                11.448,
+                4.448,
+                11,
+                5,
+                11
+               ],
+               [
+                "C",
+                5.552,
+                11,
+                6,
+                11.448,
+                6,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "label": "More for Fiskesuppe",
+          "menu": {
+           "on": "press",
+           "items": [
+            {
+             "label": "Rename",
+             "icon": "pencil",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 21.174,
+                 6.812
+                ],
+                [
+                 "C",
+                 22.275,
+                 5.711,
+                 22.275,
+                 3.926,
+                 21.174,
+                 2.826
+                ],
+                [
+                 "C",
+                 20.074,
+                 1.725,
+                 18.289,
+                 1.724,
+                 17.188,
+                 2.825
+                ],
+                [
+                 "L",
+                 3.842,
+                 16.174
+                ],
+                [
+                 "C",
+                 3.61,
+                 16.406,
+                 3.438,
+                 16.691,
+                 3.342,
+                 17.004
+                ],
+                [
+                 "L",
+                 2.021,
+                 21.356
+                ],
+                [
+                 "C",
+                 1.968,
+                 21.532,
+                 2.017,
+                 21.723,
+                 2.147,
+                 21.853
+                ],
+                [
+                 "C",
+                 2.277,
+                 21.983,
+                 2.468,
+                 22.031,
+                 2.644,
+                 21.978
+                ],
+                [
+                 "L",
+                 6.997,
+                 20.658
+                ],
+                [
+                 "C",
+                 7.31,
+                 20.563,
+                 7.595,
+                 20.392,
+                 7.827,
+                 20.161
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 15,
+                 5
+                ],
+                [
+                 "L",
+                 19,
+                 9
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "press": {
+              "handler": "h0"
+             }
+            },
+            {
+             "label": "Pinned",
+             "icon": "pin",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 12,
+                 17
+                ],
+                [
+                 "L",
+                 12,
+                 22
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 9,
+                 10.76
+                ],
+                [
+                 "C",
+                 9,
+                 11.519,
+                 8.57,
+                 12.212,
+                 7.89,
+                 12.55
+                ],
+                [
+                 "L",
+                 6.11,
+                 13.45
+                ],
+                [
+                 "C",
+                 5.43,
+                 13.788,
+                 5,
+                 14.481,
+                 5,
+                 15.24
+                ],
+                [
+                 "L",
+                 5,
+                 16
+                ],
+                [
+                 "C",
+                 5,
+                 16.552,
+                 5.448,
+                 17,
+                 6,
+                 17
+                ],
+                [
+                 "L",
+                 18,
+                 17
+                ],
+                [
+                 "C",
+                 18.552,
+                 17,
+                 19,
+                 16.552,
+                 19,
+                 16
+                ],
+                [
+                 "L",
+                 19,
+                 15.24
+                ],
+                [
+                 "C",
+                 19,
+                 14.481,
+                 18.57,
+                 13.788,
+                 17.89,
+                 13.45
+                ],
+                [
+                 "L",
+                 16.11,
+                 12.55
+                ],
+                [
+                 "C",
+                 15.43,
+                 12.212,
+                 15,
+                 11.519,
+                 15,
+                 10.76
+                ],
+                [
+                 "L",
+                 15,
+                 7
+                ],
+                [
+                 "C",
+                 15,
+                 6.448,
+                 15.448,
+                 6,
+                 16,
+                 6
+                ],
+                [
+                 "C",
+                 17.105,
+                 6,
+                 18,
+                 5.105,
+                 18,
+                 4
+                ],
+                [
+                 "C",
+                 18,
+                 2.895,
+                 17.105,
+                 2,
+                 16,
+                 2
+                ],
+                [
+                 "L",
+                 8,
+                 2
+                ],
+                [
+                 "C",
+                 6.895,
+                 2,
+                 6,
+                 2.895,
+                 6,
+                 4
+                ],
+                [
+                 "C",
+                 6,
+                 5.105,
+                 6.895,
+                 6,
+                 8,
+                 6
+                ],
+                [
+                 "C",
+                 8.552,
+                 6,
+                 9,
+                 6.448,
+                 9,
+                 7
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "checked": true,
+             "press": {
+              "handler": "h1"
+             }
+            },
+            {
+             "divider": true
+            },
+            {
+             "label": "Delete",
+             "icon": "trash-2",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 3,
+                 6
+                ],
+                [
+                 "L",
+                 21,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 19,
+                 6
+                ],
+                [
+                 "L",
+                 19,
+                 20
+                ],
+                [
+                 "C",
+                 19,
+                 21,
+                 18,
+                 22,
+                 17,
+                 22
+                ],
+                [
+                 "L",
+                 7,
+                 22
+                ],
+                [
+                 "C",
+                 6,
+                 22,
+                 5,
+                 21,
+                 5,
+                 20
+                ],
+                [
+                 "L",
+                 5,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 8,
+                 6
+                ],
+                [
+                 "L",
+                 8,
+                 4
+                ],
+                [
+                 "C",
+                 8,
+                 3,
+                 9,
+                 2,
+                 10,
+                 2
+                ],
+                [
+                 "L",
+                 14,
+                 2
+                ],
+                [
+                 "C",
+                 15,
+                 2,
+                 16,
+                 3,
+                 16,
+                 4
+                ],
+                [
+                 "L",
+                 16,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 10,
+                 11
+                ],
+                [
+                 "L",
+                 10,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 14,
+                 11
+                ],
+                [
+                 "L",
+                 14,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "danger": true,
+             "press": {
+              "handler": "h2",
+              "confirm": "Delete Fiskesuppe?"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "k2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "h": 44,
+         "gap": [
+          12,
+          12
+         ],
+         "p": [
+          0,
+          8,
+          0,
+          8
+         ],
+         "r": [
+          10,
+          10,
+          10,
+          10
+         ],
+         "tr": {
+          "props": [
+           "layout"
+          ],
+          "ms": 300,
+          "ease": "spring",
+          "delay": 0
+         },
+         "enter": {
+          "ms": 200,
+          "ease": "out",
+          "fade": 0
+         },
+         "exit": {
+          "ms": 150,
+          "ease": "in",
+          "fade": 0
+         }
+        },
+        "v": {
+         "hover": {
+          "bg": "@hover"
+         }
+        },
+        "c": [
+         {
+          "t": "icon",
+          "id": "k2.0",
+          "s": {
+           "fg": "@ink-3"
+          },
+          "name": "chef-hat",
+          "ops": [
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              17,
+              21
+             ],
+             [
+              "C",
+              17.552,
+              21,
+              18,
+              20.552,
+              18,
+              20
+             ],
+             [
+              "L",
+              18,
+              14.65
+             ],
+             [
+              "C",
+              18,
+              14.193,
+              18.316,
+              13.806,
+              18.727,
+              13.609
+             ],
+             [
+              "C",
+              20.484,
+              12.771,
+              21.382,
+              10.79,
+              20.855,
+              8.916
+             ],
+             [
+              "C",
+              20.329,
+              7.042,
+              18.529,
+              5.82,
+              16.593,
+              6.02
+             ],
+             [
+              "C",
+              15.804,
+              4.185,
+              13.998,
+              2.996,
+              12,
+              2.996
+             ],
+             [
+              "C",
+              10.002,
+              2.996,
+              8.196,
+              4.185,
+              7.407,
+              6.02
+             ],
+             [
+              "C",
+              5.472,
+              5.821,
+              3.674,
+              7.043,
+              3.147,
+              8.916
+             ],
+             [
+              "C",
+              2.621,
+              10.789,
+              3.518,
+              12.769,
+              5.273,
+              13.608
+             ],
+             [
+              "C",
+              5.684,
+              13.806,
+              6,
+              14.193,
+              6,
+              14.649
+             ],
+             [
+              "L",
+              6,
+              20
+             ],
+             [
+              "C",
+              6,
+              20.552,
+              6.448,
+              21,
+              7,
+              21
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           },
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              6,
+              17
+             ],
+             [
+              "L",
+              18,
+              17
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k2.1",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "minw": 0
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "k2.2",
+            "s": {
+             "overflow": "hidden",
+             "weight": 500,
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Kjøttkaker"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "k2.3",
+            "s": {
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4
+            },
+            "runs": [
+             {
+              "text": "60 min"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k2.4",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "w": 32,
+           "h": 32,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            0,
+            0,
+            0
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "k2.5",
+            "name": "ellipsis",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                13,
+                12
+               ],
+               [
+                "C",
+                13,
+                12.552,
+                12.552,
+                13,
+                12,
+                13
+               ],
+               [
+                "C",
+                11.448,
+                13,
+                11,
+                12.552,
+                11,
+                12
+               ],
+               [
+                "C",
+                11,
+                11.448,
+                11.448,
+                11,
+                12,
+                11
+               ],
+               [
+                "C",
+                12.552,
+                11,
+                13,
+                11.448,
+                13,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                20,
+                12
+               ],
+               [
+                "C",
+                20,
+                12.552,
+                19.552,
+                13,
+                19,
+                13
+               ],
+               [
+                "C",
+                18.448,
+                13,
+                18,
+                12.552,
+                18,
+                12
+               ],
+               [
+                "C",
+                18,
+                11.448,
+                18.448,
+                11,
+                19,
+                11
+               ],
+               [
+                "C",
+                19.552,
+                11,
+                20,
+                11.448,
+                20,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6,
+                12
+               ],
+               [
+                "C",
+                6,
+                12.552,
+                5.552,
+                13,
+                5,
+                13
+               ],
+               [
+                "C",
+                4.448,
+                13,
+                4,
+                12.552,
+                4,
+                12
+               ],
+               [
+                "C",
+                4,
+                11.448,
+                4.448,
+                11,
+                5,
+                11
+               ],
+               [
+                "C",
+                5.552,
+                11,
+                6,
+                11.448,
+                6,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "label": "More for Kjøttkaker",
+          "menu": {
+           "on": "press",
+           "items": [
+            {
+             "label": "Rename",
+             "icon": "pencil",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 21.174,
+                 6.812
+                ],
+                [
+                 "C",
+                 22.275,
+                 5.711,
+                 22.275,
+                 3.926,
+                 21.174,
+                 2.826
+                ],
+                [
+                 "C",
+                 20.074,
+                 1.725,
+                 18.289,
+                 1.724,
+                 17.188,
+                 2.825
+                ],
+                [
+                 "L",
+                 3.842,
+                 16.174
+                ],
+                [
+                 "C",
+                 3.61,
+                 16.406,
+                 3.438,
+                 16.691,
+                 3.342,
+                 17.004
+                ],
+                [
+                 "L",
+                 2.021,
+                 21.356
+                ],
+                [
+                 "C",
+                 1.968,
+                 21.532,
+                 2.017,
+                 21.723,
+                 2.147,
+                 21.853
+                ],
+                [
+                 "C",
+                 2.277,
+                 21.983,
+                 2.468,
+                 22.031,
+                 2.644,
+                 21.978
+                ],
+                [
+                 "L",
+                 6.997,
+                 20.658
+                ],
+                [
+                 "C",
+                 7.31,
+                 20.563,
+                 7.595,
+                 20.392,
+                 7.827,
+                 20.161
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 15,
+                 5
+                ],
+                [
+                 "L",
+                 19,
+                 9
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "press": {
+              "handler": "h3"
+             }
+            },
+            {
+             "label": "Pinned",
+             "icon": "pin",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 12,
+                 17
+                ],
+                [
+                 "L",
+                 12,
+                 22
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 9,
+                 10.76
+                ],
+                [
+                 "C",
+                 9,
+                 11.519,
+                 8.57,
+                 12.212,
+                 7.89,
+                 12.55
+                ],
+                [
+                 "L",
+                 6.11,
+                 13.45
+                ],
+                [
+                 "C",
+                 5.43,
+                 13.788,
+                 5,
+                 14.481,
+                 5,
+                 15.24
+                ],
+                [
+                 "L",
+                 5,
+                 16
+                ],
+                [
+                 "C",
+                 5,
+                 16.552,
+                 5.448,
+                 17,
+                 6,
+                 17
+                ],
+                [
+                 "L",
+                 18,
+                 17
+                ],
+                [
+                 "C",
+                 18.552,
+                 17,
+                 19,
+                 16.552,
+                 19,
+                 16
+                ],
+                [
+                 "L",
+                 19,
+                 15.24
+                ],
+                [
+                 "C",
+                 19,
+                 14.481,
+                 18.57,
+                 13.788,
+                 17.89,
+                 13.45
+                ],
+                [
+                 "L",
+                 16.11,
+                 12.55
+                ],
+                [
+                 "C",
+                 15.43,
+                 12.212,
+                 15,
+                 11.519,
+                 15,
+                 10.76
+                ],
+                [
+                 "L",
+                 15,
+                 7
+                ],
+                [
+                 "C",
+                 15,
+                 6.448,
+                 15.448,
+                 6,
+                 16,
+                 6
+                ],
+                [
+                 "C",
+                 17.105,
+                 6,
+                 18,
+                 5.105,
+                 18,
+                 4
+                ],
+                [
+                 "C",
+                 18,
+                 2.895,
+                 17.105,
+                 2,
+                 16,
+                 2
+                ],
+                [
+                 "L",
+                 8,
+                 2
+                ],
+                [
+                 "C",
+                 6.895,
+                 2,
+                 6,
+                 2.895,
+                 6,
+                 4
+                ],
+                [
+                 "C",
+                 6,
+                 5.105,
+                 6.895,
+                 6,
+                 8,
+                 6
+                ],
+                [
+                 "C",
+                 8.552,
+                 6,
+                 9,
+                 6.448,
+                 9,
+                 7
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "checked": false,
+             "press": {
+              "handler": "h4"
+             }
+            },
+            {
+             "divider": true
+            },
+            {
+             "label": "Delete",
+             "icon": "trash-2",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 3,
+                 6
+                ],
+                [
+                 "L",
+                 21,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 19,
+                 6
+                ],
+                [
+                 "L",
+                 19,
+                 20
+                ],
+                [
+                 "C",
+                 19,
+                 21,
+                 18,
+                 22,
+                 17,
+                 22
+                ],
+                [
+                 "L",
+                 7,
+                 22
+                ],
+                [
+                 "C",
+                 6,
+                 22,
+                 5,
+                 21,
+                 5,
+                 20
+                ],
+                [
+                 "L",
+                 5,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 8,
+                 6
+                ],
+                [
+                 "L",
+                 8,
+                 4
+                ],
+                [
+                 "C",
+                 8,
+                 3,
+                 9,
+                 2,
+                 10,
+                 2
+                ],
+                [
+                 "L",
+                 14,
+                 2
+                ],
+                [
+                 "C",
+                 15,
+                 2,
+                 16,
+                 3,
+                 16,
+                 4
+                ],
+                [
+                 "L",
+                 16,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 10,
+                 11
+                ],
+                [
+                 "L",
+                 10,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 14,
+                 11
+                ],
+                [
+                 "L",
+                 14,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "danger": true,
+             "press": {
+              "handler": "h5",
+              "confirm": "Delete Kjøttkaker?"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "k3",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "h": 44,
+         "gap": [
+          12,
+          12
+         ],
+         "p": [
+          0,
+          8,
+          0,
+          8
+         ],
+         "r": [
+          10,
+          10,
+          10,
+          10
+         ],
+         "tr": {
+          "props": [
+           "layout"
+          ],
+          "ms": 300,
+          "ease": "spring",
+          "delay": 0
+         },
+         "enter": {
+          "ms": 200,
+          "ease": "out",
+          "fade": 0
+         },
+         "exit": {
+          "ms": 150,
+          "ease": "in",
+          "fade": 0
+         }
+        },
+        "v": {
+         "hover": {
+          "bg": "@hover"
+         }
+        },
+        "c": [
+         {
+          "t": "icon",
+          "id": "k3.0",
+          "s": {
+           "fg": "@ink-3"
+          },
+          "name": "chef-hat",
+          "ops": [
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              17,
+              21
+             ],
+             [
+              "C",
+              17.552,
+              21,
+              18,
+              20.552,
+              18,
+              20
+             ],
+             [
+              "L",
+              18,
+              14.65
+             ],
+             [
+              "C",
+              18,
+              14.193,
+              18.316,
+              13.806,
+              18.727,
+              13.609
+             ],
+             [
+              "C",
+              20.484,
+              12.771,
+              21.382,
+              10.79,
+              20.855,
+              8.916
+             ],
+             [
+              "C",
+              20.329,
+              7.042,
+              18.529,
+              5.82,
+              16.593,
+              6.02
+             ],
+             [
+              "C",
+              15.804,
+              4.185,
+              13.998,
+              2.996,
+              12,
+              2.996
+             ],
+             [
+              "C",
+              10.002,
+              2.996,
+              8.196,
+              4.185,
+              7.407,
+              6.02
+             ],
+             [
+              "C",
+              5.472,
+              5.821,
+              3.674,
+              7.043,
+              3.147,
+              8.916
+             ],
+             [
+              "C",
+              2.621,
+              10.789,
+              3.518,
+              12.769,
+              5.273,
+              13.608
+             ],
+             [
+              "C",
+              5.684,
+              13.806,
+              6,
+              14.193,
+              6,
+              14.649
+             ],
+             [
+              "L",
+              6,
+              20
+             ],
+             [
+              "C",
+              6,
+              20.552,
+              6.448,
+              21,
+              7,
+              21
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           },
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              6,
+              17
+             ],
+             [
+              "L",
+              18,
+              17
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k3.1",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "minw": 0
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "k3.2",
+            "s": {
+             "overflow": "hidden",
+             "weight": 500,
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Lapskaus"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "k3.3",
+            "s": {
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4
+            },
+            "runs": [
+             {
+              "text": "90 min"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k3.4",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "w": 32,
+           "h": 32,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            0,
+            0,
+            0
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "k3.5",
+            "name": "ellipsis",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                13,
+                12
+               ],
+               [
+                "C",
+                13,
+                12.552,
+                12.552,
+                13,
+                12,
+                13
+               ],
+               [
+                "C",
+                11.448,
+                13,
+                11,
+                12.552,
+                11,
+                12
+               ],
+               [
+                "C",
+                11,
+                11.448,
+                11.448,
+                11,
+                12,
+                11
+               ],
+               [
+                "C",
+                12.552,
+                11,
+                13,
+                11.448,
+                13,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                20,
+                12
+               ],
+               [
+                "C",
+                20,
+                12.552,
+                19.552,
+                13,
+                19,
+                13
+               ],
+               [
+                "C",
+                18.448,
+                13,
+                18,
+                12.552,
+                18,
+                12
+               ],
+               [
+                "C",
+                18,
+                11.448,
+                18.448,
+                11,
+                19,
+                11
+               ],
+               [
+                "C",
+                19.552,
+                11,
+                20,
+                11.448,
+                20,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6,
+                12
+               ],
+               [
+                "C",
+                6,
+                12.552,
+                5.552,
+                13,
+                5,
+                13
+               ],
+               [
+                "C",
+                4.448,
+                13,
+                4,
+                12.552,
+                4,
+                12
+               ],
+               [
+                "C",
+                4,
+                11.448,
+                4.448,
+                11,
+                5,
+                11
+               ],
+               [
+                "C",
+                5.552,
+                11,
+                6,
+                11.448,
+                6,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "label": "More for Lapskaus",
+          "menu": {
+           "on": "press",
+           "items": [
+            {
+             "label": "Rename",
+             "icon": "pencil",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 21.174,
+                 6.812
+                ],
+                [
+                 "C",
+                 22.275,
+                 5.711,
+                 22.275,
+                 3.926,
+                 21.174,
+                 2.826
+                ],
+                [
+                 "C",
+                 20.074,
+                 1.725,
+                 18.289,
+                 1.724,
+                 17.188,
+                 2.825
+                ],
+                [
+                 "L",
+                 3.842,
+                 16.174
+                ],
+                [
+                 "C",
+                 3.61,
+                 16.406,
+                 3.438,
+                 16.691,
+                 3.342,
+                 17.004
+                ],
+                [
+                 "L",
+                 2.021,
+                 21.356
+                ],
+                [
+                 "C",
+                 1.968,
+                 21.532,
+                 2.017,
+                 21.723,
+                 2.147,
+                 21.853
+                ],
+                [
+                 "C",
+                 2.277,
+                 21.983,
+                 2.468,
+                 22.031,
+                 2.644,
+                 21.978
+                ],
+                [
+                 "L",
+                 6.997,
+                 20.658
+                ],
+                [
+                 "C",
+                 7.31,
+                 20.563,
+                 7.595,
+                 20.392,
+                 7.827,
+                 20.161
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 15,
+                 5
+                ],
+                [
+                 "L",
+                 19,
+                 9
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "press": {
+              "handler": "h6"
+             }
+            },
+            {
+             "label": "Pinned",
+             "icon": "pin",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 12,
+                 17
+                ],
+                [
+                 "L",
+                 12,
+                 22
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 9,
+                 10.76
+                ],
+                [
+                 "C",
+                 9,
+                 11.519,
+                 8.57,
+                 12.212,
+                 7.89,
+                 12.55
+                ],
+                [
+                 "L",
+                 6.11,
+                 13.45
+                ],
+                [
+                 "C",
+                 5.43,
+                 13.788,
+                 5,
+                 14.481,
+                 5,
+                 15.24
+                ],
+                [
+                 "L",
+                 5,
+                 16
+                ],
+                [
+                 "C",
+                 5,
+                 16.552,
+                 5.448,
+                 17,
+                 6,
+                 17
+                ],
+                [
+                 "L",
+                 18,
+                 17
+                ],
+                [
+                 "C",
+                 18.552,
+                 17,
+                 19,
+                 16.552,
+                 19,
+                 16
+                ],
+                [
+                 "L",
+                 19,
+                 15.24
+                ],
+                [
+                 "C",
+                 19,
+                 14.481,
+                 18.57,
+                 13.788,
+                 17.89,
+                 13.45
+                ],
+                [
+                 "L",
+                 16.11,
+                 12.55
+                ],
+                [
+                 "C",
+                 15.43,
+                 12.212,
+                 15,
+                 11.519,
+                 15,
+                 10.76
+                ],
+                [
+                 "L",
+                 15,
+                 7
+                ],
+                [
+                 "C",
+                 15,
+                 6.448,
+                 15.448,
+                 6,
+                 16,
+                 6
+                ],
+                [
+                 "C",
+                 17.105,
+                 6,
+                 18,
+                 5.105,
+                 18,
+                 4
+                ],
+                [
+                 "C",
+                 18,
+                 2.895,
+                 17.105,
+                 2,
+                 16,
+                 2
+                ],
+                [
+                 "L",
+                 8,
+                 2
+                ],
+                [
+                 "C",
+                 6.895,
+                 2,
+                 6,
+                 2.895,
+                 6,
+                 4
+                ],
+                [
+                 "C",
+                 6,
+                 5.105,
+                 6.895,
+                 6,
+                 8,
+                 6
+                ],
+                [
+                 "C",
+                 8.552,
+                 6,
+                 9,
+                 6.448,
+                 9,
+                 7
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "checked": false,
+             "press": {
+              "handler": "h7"
+             }
+            },
+            {
+             "divider": true
+            },
+            {
+             "label": "Delete",
+             "icon": "trash-2",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 3,
+                 6
+                ],
+                [
+                 "L",
+                 21,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 19,
+                 6
+                ],
+                [
+                 "L",
+                 19,
+                 20
+                ],
+                [
+                 "C",
+                 19,
+                 21,
+                 18,
+                 22,
+                 17,
+                 22
+                ],
+                [
+                 "L",
+                 7,
+                 22
+                ],
+                [
+                 "C",
+                 6,
+                 22,
+                 5,
+                 21,
+                 5,
+                 20
+                ],
+                [
+                 "L",
+                 5,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 8,
+                 6
+                ],
+                [
+                 "L",
+                 8,
+                 4
+                ],
+                [
+                 "C",
+                 8,
+                 3,
+                 9,
+                 2,
+                 10,
+                 2
+                ],
+                [
+                 "L",
+                 14,
+                 2
+                ],
+                [
+                 "C",
+                 15,
+                 2,
+                 16,
+                 3,
+                 16,
+                 4
+                ],
+                [
+                 "L",
+                 16,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 10,
+                 11
+                ],
+                [
+                 "L",
+                 10,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 14,
+                 11
+                ],
+                [
+                 "L",
+                 14,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "danger": true,
+             "press": {
+              "handler": "h8",
+              "confirm": "Delete Lapskaus?"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "k4",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "h": 44,
+         "gap": [
+          12,
+          12
+         ],
+         "p": [
+          0,
+          8,
+          0,
+          8
+         ],
+         "r": [
+          10,
+          10,
+          10,
+          10
+         ],
+         "tr": {
+          "props": [
+           "layout"
+          ],
+          "ms": 300,
+          "ease": "spring",
+          "delay": 0
+         },
+         "enter": {
+          "ms": 200,
+          "ease": "out",
+          "fade": 0
+         },
+         "exit": {
+          "ms": 150,
+          "ease": "in",
+          "fade": 0
+         }
+        },
+        "v": {
+         "hover": {
+          "bg": "@hover"
+         }
+        },
+        "c": [
+         {
+          "t": "icon",
+          "id": "k4.0",
+          "s": {
+           "fg": "@ink-3"
+          },
+          "name": "chef-hat",
+          "ops": [
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              17,
+              21
+             ],
+             [
+              "C",
+              17.552,
+              21,
+              18,
+              20.552,
+              18,
+              20
+             ],
+             [
+              "L",
+              18,
+              14.65
+             ],
+             [
+              "C",
+              18,
+              14.193,
+              18.316,
+              13.806,
+              18.727,
+              13.609
+             ],
+             [
+              "C",
+              20.484,
+              12.771,
+              21.382,
+              10.79,
+              20.855,
+              8.916
+             ],
+             [
+              "C",
+              20.329,
+              7.042,
+              18.529,
+              5.82,
+              16.593,
+              6.02
+             ],
+             [
+              "C",
+              15.804,
+              4.185,
+              13.998,
+              2.996,
+              12,
+              2.996
+             ],
+             [
+              "C",
+              10.002,
+              2.996,
+              8.196,
+              4.185,
+              7.407,
+              6.02
+             ],
+             [
+              "C",
+              5.472,
+              5.821,
+              3.674,
+              7.043,
+              3.147,
+              8.916
+             ],
+             [
+              "C",
+              2.621,
+              10.789,
+              3.518,
+              12.769,
+              5.273,
+              13.608
+             ],
+             [
+              "C",
+              5.684,
+              13.806,
+              6,
+              14.193,
+              6,
+              14.649
+             ],
+             [
+              "L",
+              6,
+              20
+             ],
+             [
+              "C",
+              6,
+              20.552,
+              6.448,
+              21,
+              7,
+              21
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           },
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              6,
+              17
+             ],
+             [
+              "L",
+              18,
+              17
+             ]
+            ],
+            "stroke": "current",
+            "sw": 2,
+            "cap": "round",
+            "join": "round"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k4.1",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "minw": 0
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "k4.2",
+            "s": {
+             "overflow": "hidden",
+             "weight": 500,
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Skillingsboller"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "k4.3",
+            "s": {
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4
+            },
+            "runs": [
+             {
+              "text": "120 min"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "k4.4",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "w": 32,
+           "h": 32,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            0,
+            0,
+            0
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "k4.5",
+            "name": "ellipsis",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                13,
+                12
+               ],
+               [
+                "C",
+                13,
+                12.552,
+                12.552,
+                13,
+                12,
+                13
+               ],
+               [
+                "C",
+                11.448,
+                13,
+                11,
+                12.552,
+                11,
+                12
+               ],
+               [
+                "C",
+                11,
+                11.448,
+                11.448,
+                11,
+                12,
+                11
+               ],
+               [
+                "C",
+                12.552,
+                11,
+                13,
+                11.448,
+                13,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                20,
+                12
+               ],
+               [
+                "C",
+                20,
+                12.552,
+                19.552,
+                13,
+                19,
+                13
+               ],
+               [
+                "C",
+                18.448,
+                13,
+                18,
+                12.552,
+                18,
+                12
+               ],
+               [
+                "C",
+                18,
+                11.448,
+                18.448,
+                11,
+                19,
+                11
+               ],
+               [
+                "C",
+                19.552,
+                11,
+                20,
+                11.448,
+                20,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6,
+                12
+               ],
+               [
+                "C",
+                6,
+                12.552,
+                5.552,
+                13,
+                5,
+                13
+               ],
+               [
+                "C",
+                4.448,
+                13,
+                4,
+                12.552,
+                4,
+                12
+               ],
+               [
+                "C",
+                4,
+                11.448,
+                4.448,
+                11,
+                5,
+                11
+               ],
+               [
+                "C",
+                5.552,
+                11,
+                6,
+                11.448,
+                6,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "label": "More for Skillingsboller",
+          "menu": {
+           "on": "press",
+           "items": [
+            {
+             "label": "Rename",
+             "icon": "pencil",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 21.174,
+                 6.812
+                ],
+                [
+                 "C",
+                 22.275,
+                 5.711,
+                 22.275,
+                 3.926,
+                 21.174,
+                 2.826
+                ],
+                [
+                 "C",
+                 20.074,
+                 1.725,
+                 18.289,
+                 1.724,
+                 17.188,
+                 2.825
+                ],
+                [
+                 "L",
+                 3.842,
+                 16.174
+                ],
+                [
+                 "C",
+                 3.61,
+                 16.406,
+                 3.438,
+                 16.691,
+                 3.342,
+                 17.004
+                ],
+                [
+                 "L",
+                 2.021,
+                 21.356
+                ],
+                [
+                 "C",
+                 1.968,
+                 21.532,
+                 2.017,
+                 21.723,
+                 2.147,
+                 21.853
+                ],
+                [
+                 "C",
+                 2.277,
+                 21.983,
+                 2.468,
+                 22.031,
+                 2.644,
+                 21.978
+                ],
+                [
+                 "L",
+                 6.997,
+                 20.658
+                ],
+                [
+                 "C",
+                 7.31,
+                 20.563,
+                 7.595,
+                 20.392,
+                 7.827,
+                 20.161
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 15,
+                 5
+                ],
+                [
+                 "L",
+                 19,
+                 9
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "press": {
+              "handler": "h9"
+             }
+            },
+            {
+             "label": "Pinned",
+             "icon": "pin",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 12,
+                 17
+                ],
+                [
+                 "L",
+                 12,
+                 22
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 9,
+                 10.76
+                ],
+                [
+                 "C",
+                 9,
+                 11.519,
+                 8.57,
+                 12.212,
+                 7.89,
+                 12.55
+                ],
+                [
+                 "L",
+                 6.11,
+                 13.45
+                ],
+                [
+                 "C",
+                 5.43,
+                 13.788,
+                 5,
+                 14.481,
+                 5,
+                 15.24
+                ],
+                [
+                 "L",
+                 5,
+                 16
+                ],
+                [
+                 "C",
+                 5,
+                 16.552,
+                 5.448,
+                 17,
+                 6,
+                 17
+                ],
+                [
+                 "L",
+                 18,
+                 17
+                ],
+                [
+                 "C",
+                 18.552,
+                 17,
+                 19,
+                 16.552,
+                 19,
+                 16
+                ],
+                [
+                 "L",
+                 19,
+                 15.24
+                ],
+                [
+                 "C",
+                 19,
+                 14.481,
+                 18.57,
+                 13.788,
+                 17.89,
+                 13.45
+                ],
+                [
+                 "L",
+                 16.11,
+                 12.55
+                ],
+                [
+                 "C",
+                 15.43,
+                 12.212,
+                 15,
+                 11.519,
+                 15,
+                 10.76
+                ],
+                [
+                 "L",
+                 15,
+                 7
+                ],
+                [
+                 "C",
+                 15,
+                 6.448,
+                 15.448,
+                 6,
+                 16,
+                 6
+                ],
+                [
+                 "C",
+                 17.105,
+                 6,
+                 18,
+                 5.105,
+                 18,
+                 4
+                ],
+                [
+                 "C",
+                 18,
+                 2.895,
+                 17.105,
+                 2,
+                 16,
+                 2
+                ],
+                [
+                 "L",
+                 8,
+                 2
+                ],
+                [
+                 "C",
+                 6.895,
+                 2,
+                 6,
+                 2.895,
+                 6,
+                 4
+                ],
+                [
+                 "C",
+                 6,
+                 5.105,
+                 6.895,
+                 6,
+                 8,
+                 6
+                ],
+                [
+                 "C",
+                 8.552,
+                 6,
+                 9,
+                 6.448,
+                 9,
+                 7
+                ],
+                [
+                 "Z"
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "checked": false,
+             "press": {
+              "handler": "h10"
+             }
+            },
+            {
+             "divider": true
+            },
+            {
+             "label": "Delete",
+             "icon": "trash-2",
+             "ops": [
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 3,
+                 6
+                ],
+                [
+                 "L",
+                 21,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 19,
+                 6
+                ],
+                [
+                 "L",
+                 19,
+                 20
+                ],
+                [
+                 "C",
+                 19,
+                 21,
+                 18,
+                 22,
+                 17,
+                 22
+                ],
+                [
+                 "L",
+                 7,
+                 22
+                ],
+                [
+                 "C",
+                 6,
+                 22,
+                 5,
+                 21,
+                 5,
+                 20
+                ],
+                [
+                 "L",
+                 5,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 8,
+                 6
+                ],
+                [
+                 "L",
+                 8,
+                 4
+                ],
+                [
+                 "C",
+                 8,
+                 3,
+                 9,
+                 2,
+                 10,
+                 2
+                ],
+                [
+                 "L",
+                 14,
+                 2
+                ],
+                [
+                 "C",
+                 15,
+                 2,
+                 16,
+                 3,
+                 16,
+                 4
+                ],
+                [
+                 "L",
+                 16,
+                 6
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 10,
+                 11
+                ],
+                [
+                 "L",
+                 10,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              },
+              {
+               "op": "path",
+               "d": [
+                [
+                 "M",
+                 14,
+                 11
+                ],
+                [
+                 "L",
+                 14,
+                 17
+                ]
+               ],
+               "stroke": "current",
+               "sw": 2,
+               "cap": "round",
+               "join": "round"
+              }
+             ],
+             "danger": true,
+             "press": {
+              "handler": "h11",
+              "confirm": "Delete Skillingsboller?"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "t": "sheet",
+        "id": "n7",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          12,
+          12
+         ]
+        },
+        "title": "New recipe",
+        "c": [
+         {
+          "t": "box",
+          "id": "n8",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "gap": [
+            12,
+            12
+           ]
+          },
+          "form": {
+           "handler": "h12"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n9",
+            "s": {
+             "display": "flex",
+             "dir": "col",
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n10",
+              "runs": [
+               {
+                "text": "Name"
+               }
+              ]
+             },
+             {
+              "t": "input",
+              "id": "n11",
+              "s": {
+               "h": 34,
+               "fg": "@ink",
+               "size": 13,
+               "lh": 1.45,
+               "p": [
+                0,
+                12,
+                0,
+                12
+               ],
+               "bw": [
+                1,
+                1,
+                1,
+                1
+               ],
+               "r": [
+                8,
+                8,
+                8,
+                8
+               ],
+               "bc": "@line-strong",
+               "bg": "@bg"
+              },
+              "kind": "text",
+              "v": {
+               "invalid": {
+                "bc": "@bad"
+               }
+              },
+              "name": "name",
+              "placeholder": "Raspeballer"
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n12",
+            "s": {
+             "display": "flex",
+             "dir": "col",
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n13",
+              "runs": [
+               {
+                "text": "Minutes"
+               }
+              ]
+             },
+             {
+              "t": "input",
+              "id": "n14",
+              "s": {
+               "h": 34,
+               "fg": "@ink",
+               "size": 13,
+               "lh": 1.45,
+               "p": [
+                0,
+                12,
+                0,
+                12
+               ],
+               "bw": [
+                1,
+                1,
+                1,
+                1
+               ],
+               "r": [
+                8,
+                8,
+                8,
+                8
+               ],
+               "bc": "@line-strong",
+               "bg": "@bg"
+              },
+              "kind": "number",
+              "v": {
+               "invalid": {
+                "bc": "@bad"
+               }
+              },
+              "name": "time",
+              "value": 30
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n15",
+            "s": {
+             "display": "flex",
+             "align": "center",
+             "justify": "center",
+             "self": "end",
+             "shrink": 0,
+             "h": 34,
+             "fg": "@button-ink",
+             "size": 13,
+             "weight": 500,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ],
+             "p": [
+              0,
+              12,
+              0,
+              12
+             ],
+             "r": [
+              8,
+              8,
+              8,
+              8
+             ],
+             "bg": "@button",
+             "tr": {
+              "props": [
+               "colors"
+              ],
+              "ms": 150,
+              "ease": "in-out",
+              "delay": 0
+             }
+            },
+            "v": {
+             "disabled": {
+              "opacity": 0.5
+             },
+             "hover": {
+              "opacity": 0.9
+             },
+             "pressed": {
+              "opacity": 0.8
+             }
+            },
+            "runs": [
+             {
+              "text": "Add"
+             }
+            ],
+            "press": {
+             "submit": true
+            }
+           }
+          ]
+         }
+        ],
+        "name": "add"
+       },
+       {
+        "t": "sheet",
+        "id": "n16",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          12,
+          12
+         ]
+        },
+        "title": "Rename",
+        "c": [
+         {
+          "t": "box",
+          "id": "n17",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "gap": [
+            12,
+            12
+           ]
+          },
+          "form": {
+           "handler": "h13"
+          },
+          "c": [
+           {
+            "t": "input",
+            "id": "n18",
+            "s": {
+             "h": 34,
+             "fg": "@ink",
+             "size": 13,
+             "lh": 1.45,
+             "p": [
+              0,
+              12,
+              0,
+              12
+             ],
+             "bw": [
+              1,
+              1,
+              1,
+              1
+             ],
+             "r": [
+              8,
+              8,
+              8,
+              8
+             ],
+             "bc": "@line-strong",
+             "bg": "@bg"
+            },
+            "kind": "text",
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
+            "name": "name",
+            "value": ""
+           },
+           {
+            "t": "text",
+            "id": "n19",
+            "s": {
+             "display": "flex",
+             "align": "center",
+             "justify": "center",
+             "self": "end",
+             "shrink": 0,
+             "h": 34,
+             "fg": "@button-ink",
+             "size": 13,
+             "weight": 500,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ],
+             "p": [
+              0,
+              12,
+              0,
+              12
+             ],
+             "r": [
+              8,
+              8,
+              8,
+              8
+             ],
+             "bg": "@button",
+             "tr": {
+              "props": [
+               "colors"
+              ],
+              "ms": 150,
+              "ease": "in-out",
+              "delay": 0
+             }
+            },
+            "v": {
+             "disabled": {
+              "opacity": 0.5
+             },
+             "hover": {
+              "opacity": 0.9
+             },
+             "pressed": {
+              "opacity": 0.8
+             }
+            },
+            "runs": [
+             {
+              "text": "Save"
+             }
+            ],
+            "press": {
+             "submit": true
+            }
+           }
+          ]
+         }
+        ],
+        "open": false,
+        "close": "h14"
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "recipes": [
+     {
+      "id": 1,
+      "name": "Fiskesuppe",
+      "time": 45,
+      "pinned": true
+     },
+     {
+      "id": 2,
+      "name": "Kjøttkaker",
+      "time": 60,
+      "pinned": false
+     },
+     {
+      "id": 3,
+      "name": "Lapskaus",
+      "time": 90,
+      "pinned": false
+     },
+     {
+      "id": 4,
+      "name": "Skillingsboller",
+      "time": 120,
+      "pinned": false
+     }
+    ],
+    "next": 5,
+    "renaming": null
+   }
   }
  },
  {

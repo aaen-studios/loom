@@ -2187,12 +2187,17 @@ pub enum Press {
     Handler(String),
     /// Sends the form it's in.
     Submit,
+    /// Opens the view's sheet of that name, here (docs/weft-ir.md, "Menus and sheets").
+    Sheet(String),
 }
 
 impl Press {
     fn of(v: &Value) -> Option<Press> {
         if v.get("submit").and_then(Value::as_bool) == Some(true) {
             return Some(Press::Submit);
+        }
+        if let Some(s) = v.get("sheet").and_then(Value::as_str) {
+            return Some(Press::Sheet(s.to_string()));
         }
         if let Some(h) = v.get("handler").and_then(Value::as_str) {
             return Some(Press::Handler(h.to_string()));
@@ -2202,6 +2207,77 @@ impl Press {
             value: v.get("value").cloned().unwrap_or(Value::Null),
             confirm: v.get("confirm").and_then(Value::as_str).map(str::to_string),
         })
+    }
+}
+
+/// A node's menu (docs/weft-ir.md, "Menus and sheets"): opened by a press of the node,
+/// or with `context` by a right click on it, its items before the view's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub context: bool,
+    pub items: Vec<MenuItem>,
+}
+
+/// One of a menu's items, or a line between two groups of them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuItem {
+    Line,
+    Item(Arc<Entry>),
+}
+
+/// A menu item: its words, icon and keys (shown only), whether it's ticked, locked or
+/// in red, what pressing it does (asked first with `confirm`), and its submenu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub label: String,
+    pub icon: Option<Arc<Vec<Op>>>,
+    pub keys: Option<String>,
+    pub checked: Option<bool>,
+    pub disabled: bool,
+    pub danger: bool,
+    pub press: Option<Press>,
+    pub confirm: Option<String>,
+    pub items: Vec<MenuItem>,
+}
+
+impl Menu {
+    fn of(v: &Value) -> Option<Menu> {
+        let items = MenuItem::all(v.get("items")?, 0);
+        (!items.is_empty()).then(|| Menu {
+            context: v.get("on").and_then(Value::as_str) == Some("context"),
+            items,
+        })
+    }
+}
+
+impl MenuItem {
+    fn all(v: &Value, depth: usize) -> Vec<MenuItem> {
+        let Some(list) = v.as_array() else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter_map(|i| {
+                if i.get("divider").and_then(Value::as_bool) == Some(true) {
+                    return Some(MenuItem::Line);
+                }
+                let label = words(i, "label")?;
+                Some(MenuItem::Item(Arc::new(Entry {
+                    label,
+                    icon: ops(i.get("ops")).filter(|o| !o.is_empty()).map(Arc::new),
+                    keys: words(i, "keys"),
+                    checked: i.get("checked").and_then(Value::as_bool),
+                    disabled: i.get("disabled").and_then(Value::as_bool) == Some(true),
+                    danger: i.get("danger").and_then(Value::as_bool) == Some(true),
+                    press: i.get("press").and_then(Press::of),
+                    confirm: i.get("press").and_then(|p| words(p, "confirm")),
+                    // One level deep, as the instance has them.
+                    items: match (depth, i.get("items")) {
+                        (0, Some(sub)) => MenuItem::all(sub, 1),
+                        _ => Vec::new(),
+                    },
+                })))
+            })
+            .collect()
     }
 }
 
@@ -2824,6 +2900,15 @@ pub enum Kind {
         /// How far past its box they may fly.
         spill: f32,
     },
+    /// Part of the view drawn over the chat while it's open (docs/weft-ir.md, "Menus
+    /// and sheets"): by a press naming it, or `open` from logic, with the handler its
+    /// closing goes to.
+    Sheet {
+        name: Option<String>,
+        title: String,
+        open: Option<bool>,
+        close: Option<String>,
+    },
     /// A person's sound or video played with loom's own player (docs/weft-ir.md,
     /// "Audio and video"): `file` and a video's `poster` by SHA-256, empty where the
     /// instance couldn't keep it.
@@ -2916,6 +3001,8 @@ pub struct Node {
     pub edit: Option<Arc<Edit>>,
     /// What it takes dropped on it, a box's (docs/weft-ir.md, "Files").
     pub drop: Option<Arc<DropBox>>,
+    /// Its menu, by its press or a right click on it.
+    pub menu: Option<Arc<Menu>>,
 }
 
 /// What a box takes dropped on it, pasted into it or picked by a press of it: the kinds
@@ -3299,6 +3386,12 @@ impl Node {
                     .unwrap_or(0.0)
                     .clamp(0.0, particles::SPILL_MOST),
             },
+            "sheet" => Kind::Sheet {
+                name: words(v, "name"),
+                title: text(v, "title"),
+                open: v.get("open").and_then(Value::as_bool),
+                close: words(v, "close"),
+            },
             "media" => {
                 let fit = v.get("fit").and_then(Value::as_str);
                 Kind::Media {
@@ -3350,6 +3443,7 @@ impl Node {
             fx: sound::fx_sound(v.get("fx")),
             drop: v.get("drop").and_then(DropBox::of).map(Arc::new),
             edit: v.get("edit").and_then(Edit::of).map(Arc::new),
+            menu: v.get("menu").and_then(Menu::of).map(Arc::new),
         })
     }
 
@@ -3609,6 +3703,73 @@ mod tests {
         assert_eq!(next_cell(&grid, "c", (0, 1)).as_deref(), Some("e"));
         assert_eq!(next_cell(&grid, "d", (0, 1)), None);
         assert_eq!(next_cell(&grid, "d", (0, -1)).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn reads_a_menu_and_a_sheet() {
+        let v = View::of(&json!({"v": 2, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "box", "id": "n1", "menu": {"on": "press", "items": [
+                {"label": "Rename", "icon": "pencil", "ops": [{"op": "path", "d": [["M", 0, 0], ["L", 24, 24]]}],
+                 "keys": "⌘R", "press": {"handler": "h1"}},
+                {"label": "Pinned", "checked": true, "press": {"handler": "h2"}},
+                {"label": "Move to", "items": [
+                    {"label": "Dinner", "press": {"action": "reply", "value": "dinner"},
+                     "items": [{"label": "Too deep"}]}]},
+                {"divider": true},
+                {"label": "Delete", "danger": true, "press": {"handler": "h3", "confirm": "Delete it?"}},
+                {"label": "Add", "disabled": true, "press": {"sheet": "add"}}]}},
+            {"t": "box", "id": "n2", "press": {"sheet": "add"}},
+            {"t": "sheet", "id": "n3", "name": "add", "title": "New recipe", "c": []},
+            {"t": "sheet", "id": "n4", "title": "Rename", "open": true, "close": "h4", "c": []}]}}))
+        .unwrap();
+        let m = v.tree.c[0].menu.as_ref().expect("a menu");
+        assert!(!m.context);
+        assert_eq!(m.items.len(), 6);
+        let MenuItem::Item(rename) = &m.items[0] else {
+            panic!("not an item")
+        };
+        assert_eq!(rename.label, "Rename");
+        assert!(rename.icon.is_some());
+        assert_eq!(rename.keys.as_deref(), Some("⌘R"));
+        assert_eq!(rename.press, Some(Press::Handler("h1".into())));
+        let MenuItem::Item(pinned) = &m.items[1] else {
+            panic!("not an item")
+        };
+        assert_eq!(pinned.checked, Some(true));
+        // A submenu, one level deep: its own items have none.
+        let MenuItem::Item(move_to) = &m.items[2] else {
+            panic!("not an item")
+        };
+        let MenuItem::Item(dinner) = &move_to.items[0] else {
+            panic!("not an item")
+        };
+        assert!(dinner.items.is_empty());
+        assert_eq!(m.items[3], MenuItem::Line);
+        let MenuItem::Item(delete) = &m.items[4] else {
+            panic!("not an item")
+        };
+        assert!(delete.danger);
+        assert_eq!(delete.confirm.as_deref(), Some("Delete it?"));
+        let MenuItem::Item(add) = &m.items[5] else {
+            panic!("not an item")
+        };
+        assert!(add.disabled);
+        assert_eq!(add.press, Some(Press::Sheet("add".into())));
+        assert_eq!(v.tree.c[1].press, Some(Press::Sheet("add".into())));
+        let Kind::Sheet {
+            name, title, open, ..
+        } = &v.tree.c[2].kind
+        else {
+            panic!("not a sheet")
+        };
+        assert_eq!(
+            (name.as_deref(), title.as_str(), *open),
+            (Some("add"), "New recipe", None)
+        );
+        let Kind::Sheet { open, close, .. } = &v.tree.c[3].kind else {
+            panic!("not a sheet")
+        };
+        assert_eq!((*open, close.as_deref()), (Some(true), Some("h4")));
     }
 
     #[test]

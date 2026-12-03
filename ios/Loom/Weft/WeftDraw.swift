@@ -104,6 +104,8 @@ struct WeftBlock: View {
         .onChange(of: invalid) { _, r in ui.refusal(r) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(view.title)
+        // Its sheets, and a menu item asking first (WeftMenus.swift).
+        .weftSheets(view: view, ctx: ctx)
     }
 
     /// A key from a keyboard, while the view has its keys: to the node touched last with
@@ -414,8 +416,12 @@ struct WCtx {
             }
         case .handler(let h):
             ui.now(n.id, h, .null)
+        case .sheet(let name):
+            ui.sheets.insert(name)
         case .submit:
             guard let form else { return }
+            // A form sent from a sheet opened by its name closes it.
+            defer { ui.sheets.removeAll() }
             let values = form.fields.map { ($0.name, ui.values[$0.node] ?? $0.start) }
             let byName: JSON = .object(Dictionary(values, uniquingKeysWith: { _, b in b }))
             switch form.press {
@@ -425,7 +431,7 @@ struct WCtx {
                 ui.act(WAct(action: a, value: byName, node: form.node, values: byName))
             case .handler(let h):
                 ui.act(.event(form.node, h, .object(Dictionary(values, uniquingKeysWith: { _, b in b }))))
-            case .submit:
+            case .submit, .sheet:
                 break
             }
         }
@@ -442,6 +448,10 @@ struct WNodeView: View {
     var body: some View {
         if ctx.column, let a = ctx.ui.asking, a.id == node.id {
             WAsking(node: node, words: a.words, ctx: ctx)
+        } else if let m = node.menu {
+            // Its menu: the system's, from its press, or from a long press with the view's
+            // own items after it (WeftMenus.swift).
+            WMenuNode(node: node, menu: m, ctx: ctx)
         } else if node.press != nil || node.burst != nil || node.fx != nil {
             Button {
                 if let fx = node.fx, !ctx.key.isEmpty { WeftAudio.shared.fx(ctx.key, fx) }
@@ -1015,7 +1025,7 @@ struct WContent: View {
             WeftLeafLayout(least: 0, flexible: true) {
                 WMediaView(node: node, media: m, s: s, ctx: ctx)
             }
-        case .web, .other:
+        case .web, .other, .sheet:
             WBoxView(node: node, s: s, ctx: ctx)
         }
     }
@@ -1028,7 +1038,7 @@ struct WBoxView: View {
     let ctx: WCtx
 
     var body: some View {
-        let shown = node.c.filter { $0.s.display != "none" }
+        let shown = node.c.filter { $0.s.display != "none" && !$0.isSheet }
         // What's in it whose width and height ease as they change is laid out again each
         // frame while they do.
         if shown.contains(where: { ctx.style($0).tr?.size == true }) {
@@ -1762,7 +1772,7 @@ struct WDetailsView: View {
             .accessibilityValue(now ? "Open" : "Closed")
             .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.alignSelf = "start"; return it }())
             if now {
-                ForEach(node.c.filter { $0.s.display != "none" }) { k in
+                ForEach(node.c.filter { $0.s.display != "none" && !$0.isSheet }) { k in
                     WNodeView(node: k, ctx: ctx).layoutValue(key: WItemKey.self, value: ctx.item(k))
                 }
             }
@@ -1929,6 +1939,10 @@ struct WeftInChat: View {
                 WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key, invalid: model.weft.invalid[WeftState.key(message, view.id)]) { a in
                     session.viewAct(message: message, view: view.id, a)
                 }
+                // A node's context menu ends with the view's own items; a new ask of
+                // loom's own closes its sheets.
+                .environment(\.weftViewMenu, messageMenu == nil ? nil : WeftViewMenu { AnyView(viewItems(view, badge: badge, key: key)) })
+                .environment(\.weftAsks, (model.approvals.map(\.call) + model.openAsks.map(\.id)).joined(separator: " "))
                 // What its data from outside waits on hangs from its bottom edge, one at a time.
                 if let ask = view.asks.first {
                     WeftAskTab(ask: ask) { allow in
@@ -1938,27 +1952,7 @@ struct WeftInChat: View {
             }
             // A long press lifts it, with its own items, then its message's.
             .contextMenu {
-                if let messageMenu {
-                    ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
-                        if let item {
-                            Button(role: item.destructive ? .destructive : nil) {
-                                if case .saveApp = item {
-                                    name = ViewItem.appName(view.title)
-                                    naming = true
-                                } else {
-                                    session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
-                                }
-                            } label: {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                            .disabled(item.disabled)
-                        } else {
-                            Divider()
-                        }
-                    }
-                    Divider()
-                    messageMenu.items()
-                }
+                if messageMenu != nil { viewItems(view, badge: badge, key: key) }
             }
             // The system's alert with the name, the view's title to start.
             .alert("Save as app", isPresented: $naming) {
@@ -2001,6 +1995,33 @@ struct WeftInChat: View {
         .onDisappear {
             WeftAudio.shared.onScreen(key, false)
             if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) }
+        }
+    }
+
+    /// The view's own items, then its message's: its menu, and the end of a node's
+    /// context menu in it.
+    @ViewBuilder
+    private func viewItems(_ view: WeftView, badge: LiveBadge?, key: String) -> some View {
+        if let messageMenu {
+            ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
+                if let item {
+                    Button(role: item.destructive ? .destructive : nil) {
+                        if case .saveApp = item {
+                            name = ViewItem.appName(view.title)
+                            naming = true
+                        } else {
+                            session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
+                        }
+                    } label: {
+                        Label(item.title, systemImage: item.icon)
+                    }
+                    .disabled(item.disabled)
+                } else {
+                    Divider()
+                }
+            }
+            Divider()
+            messageMenu.items()
         }
     }
 }

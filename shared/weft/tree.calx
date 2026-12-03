@@ -50,7 +50,7 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio menu item sheet toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
 const REFUSED: str = "iframe object embed style link meta template dialog frame frameset noscript"
 
 struct B {
@@ -94,6 +94,12 @@ struct B {
     files: i64
     in_form: i64
     keep: bool
+    // Its sheets' names, each element that opens one by name (`sheet="…"`),
+    // whether a sheet is being built, and whether it has a menu.
+    sheets: List<String>
+    sheet_presses: List<Json>
+    in_sheet: bool
+    menus: bool
     // How many <audio> and <video> it has.
     media: i64
     // The view's keyframes as the tree has them, for the drawings they morph.
@@ -101,7 +107,7 @@ struct B {
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, media: 0, keyframes: Json.Null }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, keyframes: Json.Null }
 }
 
 impl B {
@@ -1071,6 +1077,21 @@ fn check_of(b: mut B, el: Json) -> Json {
 
 fn press_of(b: mut B, el: Json) -> Json? {
     if name_of(el.copy()) == "button" and a_str(el.copy(), "type") == some(String("submit")) { return some(Obj.new().b("submit", true).done()) }
+    // A press that opens one of the view's sheets by its name, in the app, with no
+    // script (docs/weft-spec.md, "Menus and sheets").
+    if let named = a_str(el.copy(), "sheet") {
+        let sheet = named.trim().copy()
+        if has(el.copy(), "action") or handler_of(el.copy(), ["onClick", "onPress"]) != none {
+            b.problem(el.copy(), String("a press opens a sheet or does something else, not both: open it from the handler with open=\{…\} on the <sheet>"))
+            return none
+        }
+        if sheet.len() == 0 {
+            b.problem(el.copy(), String("sheet names the <sheet> a press opens: sheet=\"add\""))
+            return none
+        }
+        b.sheet_presses.push(set_field(el.copy(), "_sheet", Json.Str(sheet.copy())))
+        return some(Obj.new().s("sheet", sheet).done())
+    }
     // A press a view's logic handles.
     if b.logic {
         if let h = handler_of(el.copy(), ["onClick", "onPress"]) {
@@ -1292,6 +1313,16 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         }
         return List<Json>()
     }
+    if name == "menu" {
+        b.problem(el, String("a <menu> goes in the <button> that opens it, or in what it's the menu of as <menu context>"))
+        return List<Json>()
+    }
+    if name == "item" {
+        b.problem(el, String("<item> goes in a <menu>"))
+        return List<Json>()
+    }
+    if name == "sheet" { return sheet_node(mut b, el) }
+    if has_menu(el.copy()) { return with_menu(mut b, el, ctx) }
     if name == "script" {
         b.problem(el, String("a <script> goes in the <view> itself, alone, and draws everything in it from its View()"))
         return List<Json>()
@@ -1830,7 +1861,152 @@ impl Sty {
 fn refused(name: String) -> String {
     if name == "style" { return String("<style> isn't used in Weft: put classes on the elements, or style=\"…\"") }
     if name == "iframe" or name == "frame" { return String("<iframe> isn't used in Weft: show the page with html_render") }
+    if name == "dialog" { return String("<dialog> isn't used in Weft: a <sheet> holds part of the view over the chat") }
     return "<{name}> isn't used in Weft"
+}
+
+// --- Menus and sheets (docs/weft-spec.md, "Menus and sheets") ---
+
+// The most items a menu, or a submenu, holds.
+const MOST_ITEMS: usize = 40
+
+fn has_menu(el: Json) -> bool {
+    for k in kids_of(el) {
+        if name_of(k) == "menu" { return true }
+    }
+    return false
+}
+
+// An element with a <menu> among its children: built without it, with the menu
+// as its `menu`, `{on, items}`. A menu in a button opens from its press; one
+// with `context` from a right click on the desktop or a long press on the iPhone.
+fn with_menu(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
+    let name = name_of(el.copy())
+    var menus = List<Json>()
+    var rest = List<Json>()
+    for k in kids_of(el.copy()) {
+        if name_of(k.copy()) == "menu" { menus.push(k.copy()) } else { rest.push(k.copy()) }
+    }
+    let m = menus[0].copy()
+    if menus.len() > 1 { b.problem(menus[1].copy(), "<{name}> has one <menu>: put what's in both in one") }
+    let context = flag(m.copy(), "context")
+    let bare = set_field(el.copy(), "k", Json.Array(rest))
+    if not context and name != "button" {
+        b.problem(m, String("a <menu> opens from the <button> it's in, or on a right click or a long press as <menu context>"))
+        return build_el(mut b, bare, ctx)
+    }
+    if not context and (has(el.copy(), "action") or has(el.copy(), "sheet") or handler_of(el.copy(), ["onClick", "onPress"]) != none) {
+        b.problem(el.copy(), String("a button with a <menu> opens it: what's done is its items'"))
+    }
+    let items = menu_items(mut b, m, 0)
+    b.menus = true
+    let built = build_el(mut b, bare, ctx)
+    var out = List<Json>()
+    for n in built {
+        out.push(set_field(n, "menu", Obj.new().s("on", String(if context { "context" } else { "press" })).j("items", Json.Array(items.copy())).done()))
+    }
+    return out
+}
+
+// A menu's items, each `{label, icon, ops, keys, checked, disabled, danger,
+// press, items}` as it says, or `{divider: true}`. A menu holds words and
+// icons only, and a submenu goes one level deep.
+fn menu_items(b: mut B, m: Json, depth: i64) -> List<Json> {
+    var out = List<Json>()
+    for k in kids_of(m.copy()) {
+        if k.get(String("el")) == none {
+            if ((k.get(String("text")) ?? Json.Null).as_str() ?? String()).trim().len() > 0 { b.problem(m.copy(), String("words in a <menu> go in an <item>")) }
+            continue
+        }
+        let n = name_of(k.copy())
+        if n == "divider" or n == "hr" {
+            out.push(Obj.new().b("divider", true).done())
+        } else if n == "item" {
+            out.push(menu_item(mut b, k, depth))
+        } else {
+            b.problem(k, String("a <menu> holds <item>s and <divider />s: words and icons, nothing more"))
+        }
+    }
+    if out.len() > MOST_ITEMS { b.problem(m.copy(), "the menu has {out.len()} items: {MOST_ITEMS} at most") }
+    if out.len() == 0 { b.problem(m, String("a <menu> needs its <item>s")) }
+    return out
+}
+
+fn menu_item(b: mut B, el: Json, depth: i64) -> Json {
+    var words = String()
+    var sub: Json? = none
+    for k in kids_of(el.copy()) {
+        if k.get(String("el")) == none {
+            words.push_str((k.get(String("text")) ?? Json.Null).as_str() ?? String())
+            words.push_str(" ")
+            continue
+        }
+        if name_of(k.copy()) == "menu" {
+            if depth > 0 {
+                b.problem(k, String("a submenu's items have no submenus of their own: menus go one level deep"))
+            } else {
+                sub = some(Json.Array(menu_items(mut b, k, depth + 1)))
+            }
+            continue
+        }
+        b.problem(k, String("an <item> holds its words, and a <menu> for its submenu: its icon is icon=\"pencil\""))
+    }
+    let label = words.split_whitespace().join(" ")
+    if label.len() == 0 { b.problem(el.copy(), String("an <item> needs its words: <item icon=\"pencil\">Rename</item>")) }
+    var o = Obj.new().s("label", label)
+    if let icon = a_str(el.copy(), "icon") {
+        let named = icon.trim().to_lower_root().copy()
+        if let ops = draw.icon(named.copy()) {
+            o = o.s("icon", named).j("ops", Json.Array(ops))
+        } else {
+            b.problem(el.copy(), "icon=\"{named}\" isn't one of loom's icons (Lucide's names, as pencil, trash-2, pin)")
+        }
+    }
+    if let keys = a_str(el.copy(), "keys") { o = o.s("keys", keys) }
+    if has(el.copy(), "checked") { o = o.b("checked", flag(el.copy(), "checked")) }
+    if flag(el.copy(), "disabled") { o = o.b("disabled", true) }
+    if flag(el.copy(), "danger") { o = o.b("danger", true) }
+    if let s = sub {
+        if has(el.copy(), "action") or has(el.copy(), "sheet") or handler_of(el.copy(), ["onClick", "onPress"]) != none { b.problem(el.copy(), String("an item with a submenu opens it: what's done is its items'")) }
+        o = o.j("items", s)
+    } else if let p = press_of(mut b, el) {
+        o = o.j("press", p)
+    }
+    return o.done()
+}
+
+// A <sheet>: part of the view the apps draw over the chat while it's open, from
+// a press of a node with `sheet="name"`, or `open` from logic. Its title is its
+// heading, under loom's own header with the agent and the view's title.
+fn sheet_node(b: mut B, el: Json) -> List<Json> {
+    if b.in_sheet {
+        b.problem(el, String("a <sheet> can't hold another: put it beside the first"))
+        return List<Json>()
+    }
+    let title = (a_str(el.copy(), "title") ?? String()).trim().copy()
+    if title.len() == 0 { b.problem(el.copy(), String("a <sheet> needs its title, its heading: <sheet name=\"add\" title=\"New recipe\">")) }
+    let opens = has(el.copy(), "open")
+    if opens and not b.logic { b.problem(el.copy(), String("open is for a view with logic: without one, a sheet opens from a press of a node with sheet=\"…\", by its name")) }
+    var name = String()
+    if let n = a_str(el.copy(), "name") { name = n.trim().copy() }
+    if name.len() == 0 and not opens { b.problem(el.copy(), String("a <sheet> opens from a press: give it name=\"add\" and a button sheet=\"add\", or open=\{…\} from logic")) }
+    if name.len() > 0 {
+        if b.sheets.contains(name.copy()) { b.problem(el.copy(), "two sheets are named {name}") }
+        b.sheets.push(name.copy())
+    }
+    let sty = styled(mut b, el.copy(), String("flex flex-col gap-3"))
+    b.in_sheet = true
+    let kids = build_kids(mut b, kids_of(el.copy()), child_ctx(sty.copy_sty(), false))
+    b.in_sheet = false
+    var n = node("sheet", sty).s("title", title).j("c", Json.Array(kids))
+    if name.len() > 0 { n = n.s("name", name) }
+    if opens { n = n.b("open", flag(el.copy(), "open")) }
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onClose"]) { n = n.s("close", h) }
+    }
+    var built = n.done()
+    if let key = a_str(el, "key") { built = set_field(built, "_key", Json.Str(key)) }
+    return [built]
 }
 
 // The scheme `src` starts with ("https", "data", "loom"), lower case, or ""
@@ -3903,6 +4079,11 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     weigh(tree, mut weight)
     if weight.shapes > MOST_SHAPES { b.problems.push("the view's drawings have {weight.shapes} shapes in dots and rects: {MOST_SHAPES} at most") }
     if weight.cells > MOST_CELLS { b.problems.push("the view's drawings have {weight.cells} pixel cells: {MOST_CELLS} at most") }
+    // Each press that opens a sheet by its name opens one the view has.
+    for p in b.sheet_presses.copy() {
+        let named = (p.get(String("_sheet")) ?? Json.Null).as_str() ?? String()
+        if not b.sheets.contains(named.copy()) { b.problem(p, "sheet=\"{named}\" opens a <sheet name=\"{named}\">, which the view doesn't have") }
+    }
     // Each press that bursts particles names them by their id, now each has one.
     if b.bursts > 0 {
         var named = LinkedMap<String, Json>()
@@ -3942,9 +4123,9 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
         if b.problems.len() < 30 { b.problems.push(p.copy()) }
     }
     // A view with what an older app can't draw (Weft 2's drawings, particles,
-    // a file field or a drop box, audio or video) is Weft 2's, which such an app
+    // a file field or a drop box, audio or video, menus or sheets) is Weft 2's, which such an app
     // shows as its picture.
-    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
     if b.keyframes != Json.Null { view = view.j("keyframes", b.keyframes.copy()) }
@@ -3972,8 +4153,11 @@ struct Weight {
 // Each node is read where it is, not copied: a drawing's ops can be thousands.
 fn weigh(n: Json, w: mut Weight) {
     let Json.Object(m) = n else return
+    // A menu and a sheet are Weft 2's.
+    if m.contains(String("menu")) { w.v2 = true }
     if let t = m.find(String("t")) {
         let kind = t.as_str() ?? String()
+        if kind == "sheet" { w.v2 = true }
         if kind == "draw" {
             if let ops = m.find(String("ops")) {
                 if draw.needs_v2(ops) { w.v2 = true }
@@ -4926,6 +5110,70 @@ fn a_tables_cells_change_its_shared_table() {
     assert(reading.problems.len() == 1 and reading.problems[0].contains("write"), "{reading.problems}")
     let unknown = build(String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item" edit="price" /></view>"#), Json.Null, rows)
     assert(unknown.problems.len() == 1 and unknown.problems[0].contains("price"), "{unknown.problems}")
+}
+
+@test
+fn a_buttons_menu_holds_words_and_icons_and_makes_it_weft_2() {
+    let src = String(##"<view><row><text>Fiskesuppe</text><button variant="ghost" aria-label="More"><icon name="ellipsis" /><menu><item icon="pencil" keys="F2" action="reply" value="rename">Rename</item><item icon="pin" checked>Pinned</item><item icon="folder">Move to<menu><item action="reply" value="dinner">Dinner</item></menu></item><divider /><item icon="trash-2" danger disabled confirm="Delete it?" action="reply" value="delete">Delete</item></menu></button></row><box><menu context><item action="copy" value="Fiskesuppe">Copy name</item></menu><text>Row</text></box></view>"##)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    let menu = at_path(tree.copy(), "/c/0/c/1/menu")
+    assert(at_path(menu.copy(), "/on") == Json.Str(String("press")), "{menu}")
+    assert(at_path(menu.copy(), "/items/0/label") == Json.Str(String("Rename")) and at_path(menu.copy(), "/items/0/keys") == Json.Str(String("F2")) and at_path(menu.copy(), "/items/0/press/action") == Json.Str(String("reply")), "{menu}")
+    assert(at_path(menu.copy(), "/items/0/icon") == Json.Str(String("pencil")) and at_path(menu.copy(), "/items/0/ops/0") != Json.Null, "{menu}")
+    assert(at_path(menu.copy(), "/items/1/checked") == Json.Bool(true) and at_path(menu.copy(), "/items/1/press") == Json.Null, "{menu}")
+    assert(at_path(menu.copy(), "/items/2/items/0/label") == Json.Str(String("Dinner")), "{menu}")
+    assert(at_path(menu.copy(), "/items/3/divider") == Json.Bool(true), "{menu}")
+    assert(at_path(menu.copy(), "/items/4/danger") == Json.Bool(true) and at_path(menu.copy(), "/items/4/disabled") == Json.Bool(true) and at_path(menu.copy(), "/items/4/press/confirm") == Json.Str(String("Delete it?")), "{menu}")
+    // The button opens it: it has no press of its own, and its icon stays in it.
+    assert(at_path(tree.copy(), "/c/0/c/1/press") == Json.Null and at_path(tree.copy(), "/c/0/c/1/c/0/t") == Json.Str(String("icon")), "{tree}")
+    // A box's context menu opens on its right click or long press.
+    assert(at_path(tree.copy(), "/c/1/menu/on") == Json.Str(String("context")) and at_path(tree.copy(), "/c/1/menu/items/0/press/action") == Json.Str(String("copy")), "{tree}")
+    assert(b.view.get(String("actions")) == some(Json.Array([Json.Str(String("reply")), Json.Str(String("copy"))])), "{b.view}")
+    // Anything but words, icons and dividers is told, and so is a menu with nowhere to open.
+    let bad = build(String(##"<view><button>Go<menu><item>One<menu><item>Two<menu><item>Three</item></menu></item></menu></item><item><b>Bold</b></item><text>Loose</text></menu></button><box><menu><item>Nowhere</item></menu></box><item>Out</item><button action="reply"><menu><item>A</item></menu></button></view>"##), Json.Null, Json.Null)
+    for want in ["one level deep", "holds its words", "<item>s and <divider />s", "opens from the <button>", "goes in a <menu>", "a button with a <menu>"] {
+        assert(bad.problems.any(|x| x.contains(want)), "{want}: {bad.problems}")
+    }
+}
+
+@test
+fn a_sheet_opens_from_a_press_by_its_name() {
+    let src = String(##"<view title="Recipes"><button sheet="add">Add</button><sheet name="add" title="New recipe"><form><input name="name" /><button type="submit">Add</button></form></sheet></view>"##)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    assert(at_path(tree.copy(), "/c/0/press") == Obj.new().s("sheet", String("add")).done(), "{tree}")
+    let sheet = at_path(tree.copy(), "/c/1")
+    assert(at_path(sheet.copy(), "/t") == Json.Str(String("sheet")) and at_path(sheet.copy(), "/name") == Json.Str(String("add")) and at_path(sheet.copy(), "/title") == Json.Str(String("New recipe")), "{sheet}")
+    assert(at_path(sheet.copy(), "/open") == Json.Null and at_path(sheet.copy(), "/c/0/form/action") == Json.Str(String("reply")), "{sheet}")
+    assert(not "{tree}".contains("_sheet"))
+    // A press of a sheet the view doesn't have, a sheet with no way to open, one opened
+    // without logic, one in another, and a press that also acts are told.
+    let bad = build(String(##"<view><button sheet="nope">Go</button><sheet title="Lost"><text>x</text></sheet><sheet name="a" title="A" open><sheet name="b" title="B"><text>y</text></sheet></sheet><button sheet="a" action="reply">Both</button><sheet name="c"><text>z</text></sheet></view>"##), Json.Null, Json.Null)
+    for want in ["sheet=\"nope\"", "opens from a press", "open is for a view with logic", "can't hold another", "or does something else", "needs its title"] {
+        assert(bad.problems.any(|x| x.contains(want)), "{want}: {bad.problems}")
+    }
+    // A <dialog> points to a sheet.
+    assert(build(String("<view><dialog>Hi</dialog></view>"), Json.Null, Json.Null).problems.any(|x| x.contains("<sheet>")))
+}
+
+@test
+fn logic_opens_and_closes_a_sheet_and_handles_its_items() {
+    let source = String("<view title=\"Recipes\"><script>export default function View() \{\}</script></view>")
+    let item = Obj.new().s("el", String("item")).j("a", Obj.new().s("icon", String("pencil")).j("onClick", handler("h0")).done()).j("k", Json.Array([Obj.new().s("text", String("Rename")).done()])).done()
+    let menu = Obj.new().s("el", String("menu")).j("a", Obj.new().done()).j("k", Json.Array([item])).done()
+    let button = Obj.new().s("el", String("button")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("More")).done(), menu])).done()
+    let sheet = Obj.new().s("el", String("sheet")).j("a", Obj.new().s("title", String("Rename")).b("open", true).j("onClose", handler("h1")).done()).j("k", Json.Array([Obj.new().s("el", String("text")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("x")).done()])).done()])).done()
+    let col = Obj.new().s("el", String("col")).j("a", Obj.new().done()).j("k", Json.Array([button, sheet])).done()
+    let b = build_drawn(source, col, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    assert(at_path(tree.copy(), "/c/0/c/0/menu/items/0/press/handler") == Json.Str(String("h0")), "{tree}")
+    assert(at_path(tree.copy(), "/c/0/c/1/open") == Json.Bool(true) and at_path(tree.copy(), "/c/0/c/1/close") == Json.Str(String("h1")), "{tree}")
 }
 
 @test
