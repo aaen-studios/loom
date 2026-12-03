@@ -67,8 +67,18 @@ pub fn fields_in(node: Json) -> List<Taker> {
 
 // What a view with logic's `handler` takes of files, in the tree it drew: a file
 // field's onPick or a box's onDrop takes the whole value; a form's onSubmit its
-// file fields' by name. None when the handler hears no files.
-pub fn takers(tree: Json, handler: String) -> List<Taker> {
+// file fields' by name. The event's `node` first, whatever handler it has now,
+// since handlers are numbered as the tree is drawn; then the handler's node.
+// None when it hears no files.
+pub fn takers(tree: Json, node: String, handler: String) -> List<Taker> {
+    if node.len() > 0 {
+        if let n = node_in(tree.copy(), node) {
+            if is_file_field(n.copy()) { return [field_taker(n, false)] }
+            let d = at(n.copy(), "drop")
+            if d != Json.Null { return [drop_taker(d)] }
+            if at(n.copy(), "form") != Json.Null { return fields_in(n) }
+        }
+    }
     var all = List<Json>()
     nodes_in(tree, mut all)
     for n in all {
@@ -204,7 +214,8 @@ pub fn as_of(asked: String, file: Json) -> String {
     if asked.len() > 0 { return asked.copy() }
     let mime = (str_at(file.copy(), "mime") ?? String()).to_lower_root()
     let name = (str_at(file, "name") ?? String()).to_lower_root()
-    if mime.starts_with("image/") { return String("rgba") }
+    // A picture's pixels, which a PNG's and a JPEG's are read as; an SVG is words.
+    if mime.starts_with("image/") and mime != "image/svg+xml" { return String("rgba") }
     if mime.contains("json") or name.ends_with(".json") { return String("json") }
     if mime.contains("csv") or name.ends_with(".csv") { return String("rows") }
     return String("text")
@@ -215,7 +226,9 @@ pub fn read_refused(how: String, file: Json) -> String {
     if how != "text" and how != "json" and how != "rows" and how != "rgba" { return "act(\"file\") reads a file as text, json, rows or rgba, not \"{how}\"" }
     let name = str_at(file.copy(), "name") ?? String("the file")
     if how == "rgba" {
-        if not (str_at(file, "mime") ?? String()).to_lower_root().starts_with("image/") { return "{name} isn't a picture, so it has no pixels: read it as text, json or rows" }
+        let mime = (str_at(file, "mime") ?? String()).to_lower_root()
+        if not mime.starts_with("image/") { return "{name} isn't a picture, so it has no pixels: read it as text, json or rows" }
+        if mime != "image/png" and mime != "image/jpeg" { return "{name} is a {mime}: act(\"file\") reads a PNG's or a JPEG's pixels" }
         return String()
     }
     let size = int_at(file, "size") ?? 0
@@ -275,13 +288,17 @@ fn tree_with_files() -> Json {
 @test
 fn which_handlers_take_files() {
     let tree = tree_with_files()
-    let pick = takers(tree.copy(), String("h1"))
+    let pick = takers(tree.copy(), String(), String("h1"))
     assert(pick.len() == 1 and pick[0].name == "" and pick[0].accept == "image/*" and pick[0].multiple)
-    let drop = takers(tree.copy(), String("h2"))
+    let drop = takers(tree.copy(), String(), String("h2"))
     assert(drop.len() == 1 and drop[0].accept == ".csv" and not drop[0].multiple)
-    let form = takers(tree.copy(), String("h3"))
+    let form = takers(tree.copy(), String(), String("h3"))
     assert(form.len() == 1 and form[0].name == "receipt" and not form[0].multiple)
-    assert(takers(tree.copy(), String("h9")).len() == 0)
+    assert(takers(tree.copy(), String(), String("h9")).len() == 0)
+    // By its node first, whatever its handler is called in the tree drawn since.
+    let moved = takers(tree.copy(), String("n1"), String("h9"))
+    assert(moved.len() == 1 and moved[0].accept == "image/*")
+    assert(takers(tree.copy(), String("n0"), String("h2"))[0].accept == ".csv")
     let (t, press) = drop_box(tree.copy(), String("n6")) ?? (Taker { name: String(), accept: String(), multiple: false }, Json.Null)
     assert(t.multiple and str_at(press, "action") == some(String("agent")))
     assert(drop_box(tree, String("n2")) == none)

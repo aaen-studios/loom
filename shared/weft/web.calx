@@ -2201,38 +2201,49 @@ pub const SCRIPT: str = ###"
 
   // A paste of files into a view the person last pressed in goes to the drop nearest
   // what they pressed, or its first.
+  // The views that take a paste, and the one pressed in last with the nodes the press
+  // was in, innermost first. One pair of listeners for all of them; a view gone from
+  // the page is let go at the next press.
+  const pasting = { roots: new Set(), armed: null, ids: [] };
   function pasteOn(root) {
-    if (root.__weftPaste) return;
-    const p = { armed: false, ids: [] };
-    root.__weftPaste = p;
-    document.addEventListener(
-      "pointerdown",
-      (e) => {
-        p.armed = root.contains(e.target);
-        p.ids = [];
-        for (let at = p.armed ? e.target : null; at && at !== root; at = at.parentElement) {
-          if (at.hasAttribute && at.hasAttribute("data-weft")) p.ids.push(at.getAttribute("data-weft"));
+    if (pasting.roots.has(root)) return;
+    if (!pasting.roots.size && !pasting.listening) {
+      pasting.listening = true;
+      document.addEventListener(
+        "pointerdown",
+        (e) => {
+          pasting.armed = null;
+          pasting.ids = [];
+          for (const r of [...pasting.roots]) {
+            if (!r.isConnected) pasting.roots.delete(r);
+            else if (r.contains(e.target)) pasting.armed = r;
+          }
+          for (let at = pasting.armed ? e.target : null; at && at !== pasting.armed; at = at.parentElement) {
+            if (at.hasAttribute && at.hasAttribute("data-weft")) pasting.ids.push(at.getAttribute("data-weft"));
+          }
+        },
+        true,
+      );
+      document.addEventListener("paste", (e) => {
+        const root = pasting.armed;
+        if (!root || !root.isConnected) return;
+        const files = e.clipboardData && e.clipboardData.files;
+        if (!files || !files.length) return;
+        let to = null;
+        for (const id of pasting.ids) {
+          const at = id ? root.querySelector(`[data-weft="${CSS.escape(id)}"]`) : null;
+          if (at && at.hasAttribute("data-weft-drop")) {
+            to = at;
+            break;
+          }
         }
-      },
-      true,
-    );
-    document.addEventListener("paste", (e) => {
-      if (!p.armed || !root.isConnected) return;
-      const files = e.clipboardData && e.clipboardData.files;
-      if (!files || !files.length) return;
-      let to = null;
-      for (const id of p.ids) {
-        const at = id ? root.querySelector(`[data-weft="${CSS.escape(id)}"]`) : null;
-        if (at && at.hasAttribute("data-weft-drop")) {
-          to = at;
-          break;
-        }
-      }
-      to = to || root.querySelector("[data-weft-drop]");
-      if (!to || typeof to.__weftTake !== "function") return;
-      e.preventDefault();
-      to.__weftTake(files);
-    });
+        to = to || root.querySelector("[data-weft-drop]");
+        if (!to || typeof to.__weftTake !== "function") return;
+        e.preventDefault();
+        to.__weftTake(files);
+      });
+    }
+    pasting.roots.add(root);
   }
 
   function emit(cx, press, value, id) {

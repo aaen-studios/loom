@@ -1886,6 +1886,8 @@ fn file_input(b: mut B, el: Json, sty: Sty) -> Json {
             n = n.s("on", h)
         } else if b.in_form == 0 {
             b.problem(el.copy(), String("a file field hears what's picked with onPick=\{(files) => …\}"))
+        } else if a_str(el.copy(), "name") == none {
+            b.problem(el.copy(), String("a file field in a form needs a name, which its files are sent by: name=\"photos\""))
         }
     } else if has(el.copy(), "onPick") {
         b.problem(el.copy(), String("onPick needs logic: put the view in a <script>, whose View() draws it, or the field in a <form>"))

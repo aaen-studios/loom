@@ -327,11 +327,38 @@ pub fn without_place(data: List<u8>) -> List<u8>? {
     return none
 }
 
-/// Whether a picture of this type may say where it was taken in a way loom can't take
-/// out, so a view isn't given it: HEIC, HEIF, AVIF and TIFF.
-pub fn place_kept(mime: String) -> bool {
+/// Whether a file of type `mime` whose first bytes are `head` is a picture that may say
+/// where it was taken in a way loom can't take out, so a view isn't given it. Only a
+/// JPEG, a PNG or a WebP, whose place loom takes out, and a GIF, a BMP or an SVG, which
+/// have none, are let through, by their bytes: any other picture, and one stored as
+/// something else (HEIC, HEIF, AVIF, TIFF and the RAW files on it, JPEG XL), isn't.
+pub fn place_kept(mime: String, head: List<u8>) -> bool {
+    let n = head.len()
+    let sniffed = sniff(head[..if n < 12 { n } else { 12 }]) ?? String()
+    if sniffed == "image/jpeg" or sniffed == "image/png" or sniffed == "image/webp" or sniffed == "image/gif" { return false }
+    if n >= 2 and head[0] == 0x42 and head[1] == 0x4d { return false }
     let m = mime.to_lower_root()
-    return m == "image/heic" or m == "image/heif" or m == "image/heic-sequence" or m == "image/heif-sequence" or m == "image/avif" or m == "image/tiff"
+    if m == "image/svg+xml" { return false }
+    if m.starts_with("image/") { return true }
+    // TIFF, little-endian and big-endian, which DNG and most RAW files are.
+    if n >= 4 and head[0] == 0x49 and head[1] == 0x49 and head[2] == 0x2a and head[3] == 0 { return true }
+    if n >= 4 and head[0] == 0x4d and head[1] == 0x4d and head[2] == 0 and head[3] == 0x2a { return true }
+    // JPEG XL, bare and in its box.
+    if n >= 2 and head[0] == 0xff and head[1] == 0x0a { return true }
+    if n >= 8 and head[4] == 0x4a and head[5] == 0x58 and head[6] == 0x4c and head[7] == 0x20 { return true }
+    // HEIC, HEIF and AVIF: an ISO box `ftyp` with a picture's brand.
+    if n >= 12 and head[4] == 0x66 and head[5] == 0x74 and head[6] == 0x79 and head[7] == 0x70 {
+        let brand = String.from_utf8(head[8..12].copy()) ?? String()
+        return " heic heix hevc hevx heim heis hevm hevs mif1 msf1 avif avis ".contains(" {brand} ")
+    }
+    return false
+}
+
+/// Whether `head` starts a JPEG, a PNG or a WebP, whose place loom takes out.
+pub fn place_cleaned(head: List<u8>) -> bool {
+    let n = head.len()
+    let sniffed = sniff(head[..if n < 12 { n } else { 12 }]) ?? String()
+    return sniffed == "image/jpeg" or sniffed == "image/png" or sniffed == "image/webp"
 }
 
 // A JPEG's APP1 segment that's only its orientation, as EXIF writes it.
@@ -884,7 +911,15 @@ fn a_pictures_place_is_taken_out_for_a_view() {
     webp[4] = u8.wrap(wsize & 0xff)
     let out = without_place(webp) ?? List<u8>()
     assert(out.len() == 30 and out[20] == 0 and bytes.u32_le(out.copy(), 4) == 22u32, "{out}")
-    assert(place_kept(String("image/heic")) and not place_kept(String("image/jpeg")))
+    // Only what loom cleans, or what has no place, by its bytes, whatever it's called.
+    let jpeg: List<u8> = [0xffu8, 0xd8, 0xff, 0xe0, 0, 16]
+    let heic: List<u8> = [0u8, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0, 0, 0, 0]
+    let tiff: List<u8> = [0x49u8, 0x49, 0x2a, 0, 8, 0, 0, 0]
+    let csv = String("date,amount\n").to_bytes()
+    assert(not place_kept(String("image/jpeg"), jpeg.copy()) and place_cleaned(jpeg.copy()))
+    assert(place_kept(String("image/jpeg"), heic.copy()) and place_kept(String("application/octet-stream"), heic))
+    assert(place_kept(String("image/x-adobe-dng"), tiff.copy()) and place_kept(String("application/octet-stream"), tiff))
+    assert(place_kept(String("image/jxl"), csv.copy()) and not place_kept(String("text/csv"), csv.copy()) and not place_cleaned(csv))
 }
 
 @test

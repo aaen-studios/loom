@@ -1244,6 +1244,10 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
                 n = quiet(without(without(n, "press"), "v"), 0.45)
                 n = merge(n, Obj.new().b("disabled", true).done())
             }
+            // A box that replies with what's dropped on it takes no more.
+            if str_at(at(at(n.copy(), "drop"), "press"), "action") == some(String("reply")) {
+                n = merge(quiet(without(n, "drop"), 0.45), Obj.new().b("disabled", true).done())
+            }
             return (n, false)
         },
         _ => return (j.copy(), false),
@@ -1607,6 +1611,18 @@ fn a_button_that_replied_stays_picked() {
     // Beside it, "Sent", with no time when there's none to say.
     let line = node_in(tree, "{buttons[1]}-sent") ?? Json.Null
     assert("{line}".contains("\"Sent\"") and not "{line}".contains(" · "), "{line}")
+}
+
+@test
+fn a_box_that_replied_with_files_locks_the_others() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","drop":{"multiple":true,"press":{"action":"reply"}},"c":[]},{"t":"box","id":"n2","drop":{"multiple":true,"press":{"action":"reply","value":"the export"}},"c":[]},{"t":"box","id":"n3","drop":{"multiple":true,"press":{"action":"agent"}},"c":[]}]}"#))!
+    let view = Obj.new().s("id", String("v")).i("rev", 1).j("tree", tree).done()
+    let a = at(answered(view, String("n1"), Json.Null, 1000, String()), "tree")
+    // The one dropped on is the answer; the other that replies takes no more; one to the agent still does.
+    assert(at(node_in(a.copy(), String("n1")) ?? Json.Null, "drop") == Json.Null)
+    let other = node_in(a.copy(), String("n2")) ?? Json.Null
+    assert(at(other.copy(), "drop") == Json.Null and bool_at(other, "disabled") == some(true))
+    assert(at(node_in(a, String("n3")) ?? Json.Null, "drop") != Json.Null)
 }
 
 @test

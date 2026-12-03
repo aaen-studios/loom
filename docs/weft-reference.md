@@ -151,8 +151,8 @@ Your person can give a view their files: a photo, a receipt, their bank's CSV.
 - `<input type="file" name="receipt" accept="image/*,.pdf" />` is a file field: a press picks files (on the iPhone, from Photo Library, the camera or Files). `accept` is types and endings; `multiple` takes up to 10, else one. Put it in a `<form action="reply">` and the files come with your person's answer as attachments; in a `<form action="agent">`, they wake you with them; in a `<view keep>`, the view keeps them by `name`. In a script, `onPick={(files) => …}` hears them.
 - `<box drop accept=".csv" onDrop={(files) => …}>` takes files dropped on it, and pasted after a press in the view (a tap on the iPhone picks them). Without a script, `action="agent" value="the bank export"` sends them to you, or `action="reply"` as your person's answer. It takes several unless `multiple={false}`.
 - A script gets a list, each `{file, name, mime, size, w?, h?}`. `<img src={"loom:file/" + f.file} />` shows a picture.
-- `const rows = await act("file", {file: f.file, as: "rows"})` reads one the view was given: `text` (1 MB at most), `json`, `rows` (a CSV's) or `rgba` (a picture fit within 256 × 256: `{w, h, rgba}`, a `Uint8Array` of four bytes a pixel). It needs no action declared.
-- 10 files at a time, 25 MB each. Only your person's own uploads reach a view, a picture's place taken out; a HEIC, HEIF, AVIF or TIFF is refused.
+- `const rows = await act("file", {file: f.file, as: "rows"})` reads one the view was given: `text` (1 MB at most), `json`, `rows` (a CSV's) or `rgba` (a PNG's or a JPEG's pixels, fit within 256 × 256: `{w, h, rgba}`, a `Uint8Array` of four bytes a pixel). It needs no action declared.
+- 10 files at a time, 25 MB each. Only your person's own uploads reach a view, a picture's place taken out; a picture that isn't a JPEG, PNG, WebP, GIF, BMP or SVG (a HEIC, a RAW) is refused.
 
 ```html
 <view title="Expenses">
