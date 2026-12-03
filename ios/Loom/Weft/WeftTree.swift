@@ -53,6 +53,8 @@ struct WeftView: Equatable, Sendable {
     /// Its live badge, for a live view (protocol.md, "Live views"): how it updates, until
     /// when, and how it stands. The model keeps the newest (`Model.liveBadge`).
     var live: LiveBadge?
+    /// Its reminders, soonest first, which its menu lists (docs/weft-spec.md, "Reminders").
+    var reminders: [WReminder] = []
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -87,6 +89,7 @@ struct WeftView: Equatable, Sendable {
         sounds = WSound.all(v["sounds"])
         seqs = WSeq.all(v["seqs"])
         live = LiveBadge(v["live"])
+        reminders = WReminder.all(v["reminders"])
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -132,6 +135,8 @@ struct WeftView: Equatable, Sendable {
             out.seqs = WSeq.all(f["seqs"])
         }
         if case .object = f["live"] { out.live = LiveBadge(f["live"]) }
+        // A change of its reminders says all of them.
+        if !f["reminders"].isNull { out.reminders = WReminder.all(f["reminders"]) }
         return out
     }
 
@@ -151,7 +156,10 @@ struct WeftView: Equatable, Sendable {
         tree.walk { n in
             if case .img(let i) = n.kind, !i.file.isEmpty { out.append(i.file) }
             if case .draw(let d) = n.kind {
-                for op in d.ops { if case .image(let file, _) = op { out.append(file) } }
+                for op in d.ops {
+                    if case .image(let i) = op { out.append(i.file) }
+                    if case .tiles(let t) = op { out.append(t.file) }
+                }
             }
             // A file field's pictures, drawn small in it.
             if case .input(let i) = n.kind {
@@ -258,6 +266,52 @@ struct LiveBadge: Equatable, Sendable {
     var isLive: Bool { state == "live" }
     var isPaused: Bool { state == "paused" }
     var isEnded: Bool { state == "ended" }
+}
+
+/// One of a view's reminders (docs/weft-ir.md, "The view"): its id, when it comes next
+/// (Unix ms), how often it comes again ("day", "weekday", "week", or "" for once), and
+/// its words.
+struct WReminder: Equatable, Sendable, Identifiable {
+    var id: String
+    var at: Int
+    var every: String
+    var text: String
+
+    static func all(_ v: JSON) -> [WReminder] {
+        v.array.map { WReminder(id: $0["id"].text, at: $0["at"].int ?? 0, every: $0["every"].text, text: $0["text"].text) }
+            .filter { !$0.id.isEmpty }
+    }
+
+    /// When it comes, on this phone's clock, under its words in the menu: "Every day
+    /// 20:00", "Every weekday 09:00", "Every Monday 09:00" for one that comes again, and
+    /// "Today 14:35", "Tomorrow 09:00", "Fri 09:00" within the week or "3 Dec 09:00"
+    /// after for one that comes once, and "Now" for one whose time has come.
+    func when(now: Date = .now, calendar: Calendar = .current) -> String {
+        let t = Date(timeIntervalSince1970: Double(at) / 1000)
+        if every.isEmpty, t <= now { return "Now" }
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "HH:mm"
+        let clock = f.string(from: t)
+        switch every {
+        case "day": return "Every day \(clock)"
+        case "weekday": return "Every weekday \(clock)"
+        case "week":
+            f.dateFormat = "EEEE"
+            return "Every \(f.string(from: t)) \(clock)"
+        default:
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: t)).day ?? 0
+            switch days {
+            case 0: return "Today \(clock)"
+            case 1: return "Tomorrow \(clock)"
+            case 2...6: f.dateFormat = "EEE HH:mm"
+            default: f.dateFormat = "d MMM HH:mm"
+            }
+            return f.string(from: t)
+        }
+    }
 }
 
 // MARK: Values
@@ -1413,11 +1467,69 @@ struct WPixels: Equatable, Sendable {
     }
 }
 
+/// A canvas's picture: one of the person's files in `r` (x, y, w, h), the part `src`
+/// (x, y, w, h in its pixels) stretched over it, or with none the whole covering it.
+/// Mirrored by `flipX` and `flipY`, sharp unless `smooth`.
+struct WImage: Equatable, Sendable {
+    var file: String
+    var r: [Double]
+    var src: [Double]? = nil
+    var flipX = false
+    var flipY = false
+    var smooth = true
+    var alpha: Double = 1
+
+    init?(_ o: JSON) {
+        guard let f = o["file"].string, !f.isEmpty else { return nil }
+        file = f
+        r = [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0]
+        let s = o["src"].array.compactMap(\.double)
+        src = s.count == 4 && s[2] > 0 && s[3] > 0 ? s : nil
+        let flip = o["flip"].text
+        flipX = flip.contains("x")
+        flipY = flip.contains("y")
+        smooth = o["smooth"].bool != false
+        alpha = o["alpha"].double ?? 1
+    }
+}
+
+/// A tile map: `cols` × `rows` tiles over `at` (x, y, w, h), each cell a tile of the
+/// picture `file`, `tw` by `th` of its pixels, numbered row by row from its top left;
+/// below 0 is none. Sharp unless `smooth`.
+struct WTiles: Equatable, Sendable {
+    var file: String
+    var tw: Double
+    var th: Double
+    var at: [Double]
+    var cols: Int
+    var rows: Int
+    var cells: [Int]
+    var smooth: Bool
+    var alpha: Double
+
+    init?(_ o: JSON) {
+        guard let f = o["file"].string, !f.isEmpty, let c = o["cols"].int, let r = o["rows"].int, (1...256).contains(c), (1...256).contains(r),
+              let w = o["tw"].double, let h = o["th"].double, w > 0, h > 0 else { return nil }
+        let list = o["cells"].array.map { $0.int ?? -1 }
+        guard list.count == c * r else { return nil }
+        file = f
+        tw = w
+        th = h
+        cols = c
+        rows = r
+        cells = list
+        at = [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? w * Double(c), o["h"].double ?? h * Double(r)]
+        smooth = o["smooth"].bool == true
+        alpha = o["alpha"].double ?? 1
+    }
+}
+
 /// A drawing's op, in the drawing's space.
 enum WOp: Equatable, Sendable {
     case path([WSeg], WPathLook)
     case text(String, WTextLook)
-    case image(String, [Double])
+    case image(WImage)
+    case tiles(WTiles)
     case dots(WBatch)
     case rects(WBatch)
     case pixels(WPixels)
@@ -1438,8 +1550,9 @@ enum WOp: Equatable, Sendable {
             case "text":
                 return .text(o["text"].text, WTextLook(x: o["x"].double ?? 0, y: o["y"].double ?? 0, size: o["size"].double ?? 12, weight: o["weight"].double ?? 400, mono: o["font"].string == "mono", fill: WInk(o["fill"]), anchor: o["anchor"].text, base: o["base"].text, alpha: alpha, fx: WFx(o)))
             case "image":
-                guard let f = o["file"].string else { return nil }
-                return .image(f, [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0])
+                return WImage(o).map(WOp.image)
+            case "tiles":
+                return WTiles(o).map(WOp.tiles)
             case "dots", "rects":
                 let dots = o["op"].string == "dots"
                 var list = o[dots ? "xyr" : "xywh"].array.compactMap(\.double)

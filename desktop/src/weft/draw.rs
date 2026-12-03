@@ -2703,7 +2703,9 @@ impl Draw {
         let paths: HashMap<String, String> = ops
             .iter()
             .filter_map(|op| match op {
-                Op::Image { file, .. } => self.files.get(file).map(|p| (file.clone(), p.clone())),
+                Op::Image { file, .. } | Op::Tiles { file, .. } => {
+                    self.files.get(file).map(|p| (file.clone(), p.clone()))
+                }
                 _ => None,
             })
             .collect();
@@ -2721,7 +2723,7 @@ impl Draw {
         let uncut = rounded
             && ops
                 .iter()
-                .any(|op| matches!(op, Op::Image { .. } | Op::Text { .. }));
+                .any(|op| matches!(op, Op::Image { .. } | Op::Tiles { .. } | Op::Text { .. }));
         let kept = (*rich || uncut).then(|| self.pic(&n.id, "draw", cx));
         let rich = *rich;
         // Its transform turns it with the node it's in (`Moved`).

@@ -865,7 +865,7 @@ fn ops_onto(
                 window,
             ),
             // Drawn on the CPU (`picture`).
-            Op::Pixels { .. } => {}
+            Op::Pixels { .. } | Op::Tiles { .. } => {}
             Op::Pop => {
                 if stack.len() > 1 {
                     stack.pop();
@@ -982,7 +982,7 @@ fn ops_onto(
                     )
                 });
             }
-            Op::Image { file, r } => {
+            Op::Image { file, r, flip, .. } => {
                 let Some(path) = paths.get(file) else {
                     continue;
                 };
@@ -1005,15 +1005,33 @@ fn ops_onto(
                 };
                 let s = image.size(0);
                 let shown = [x0, y0, x1 - x0, y1 - y0];
+                // A part of a picture is drawn on the CPU (`Op::rich`).
                 let c = cover(shown, s.width.0 as f32, s.height.0 as f32);
-                let _ = window.paint_image(
-                    Bounds::new(point(px(x0), px(y0)), size(px(shown[2]), px(shown[3]))),
-                    Bounds::new(point(px(c[0]), px(c[1])), size(px(c[2]), px(c[3]))),
-                    Corners::default(),
-                    image,
-                    0,
-                    false,
-                );
+                let at = Bounds::new(point(px(x0), px(y0)), size(px(shown[2]), px(shown[3])));
+                let whole = Bounds::new(point(px(c[0]), px(c[1])), size(px(c[2]), px(c[3])));
+                if flip[0] || flip[1] {
+                    // Mirrored about the box's middle, in the scene's scaled pixels.
+                    let k = window.scale_factor();
+                    let (mx, my) = ((x0 + shown[2] / 2.0) * k, (y0 + shown[3] / 2.0) * k);
+                    let mirror = TransformationMatrix::unit()
+                        .translate(point(ScaledPixels(mx), ScaledPixels(my)))
+                        .scale(size(
+                            if flip[0] { -1.0 } else { 1.0 },
+                            if flip[1] { -1.0 } else { 1.0 },
+                        ))
+                        .translate(point(ScaledPixels(-mx), ScaledPixels(-my)));
+                    let _ = window.paint_image_transformed(
+                        at,
+                        whole,
+                        Corners::default(),
+                        image,
+                        0,
+                        false,
+                        mirror,
+                    );
+                } else {
+                    let _ = window.paint_image(at, whole, Corners::default(), image, 0, false);
+                }
             }
         }
     }
@@ -1891,6 +1909,10 @@ mod tests {
         let image = |x: f32, y: f32| Op::Image {
             file: "a".into(),
             r: [x, y, 20.0, 10.0],
+            src: None,
+            flip: [false; 2],
+            smooth: true,
+            alpha: 1.0,
         };
         let words = |x: f32, anchor: &str| Op::Text {
             x,

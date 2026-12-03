@@ -1892,7 +1892,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     var answered: Answer?
     /// For a secret's first use in a place, what it asks (Vault.swift).
     var secret: FirstUse?
-    /// For a worker's call, its job and its lead's chat, where the question shows.
+    /// For a worker's call, its job and its lead's chat, where the question shows; for a
+    /// view's tool call, the view's title and its chat.
     var worker: WorkerOf?
     var id: String { call }
 
@@ -2674,6 +2675,24 @@ final class Model {
         jumpTo = message
     }
 
+    /// Opens chat `conversation` at `message`, from a view's reminder tapped: a group chat,
+    /// or its agent's chat or one of that agent's threads. `agent` is the one that showed
+    /// the view, or "" to take the conversation's.
+    func openReminded(conversation: String, agent: String, message: String) {
+        let c = conversations.first { $0.id == conversation }
+        if c?.room != nil {
+            openAgent = "room:" + conversation
+            jumpTo = message
+            return
+        }
+        let owner = agent.isEmpty ? c?.agent ?? "" : agent
+        guard !owner.isEmpty else { return }
+        openAsked(agent: owner, message: message)
+        let other = c.map { !$0.main && $0.agent == owner } ?? false
+        open(thread: other ? conversation : nil)
+        openAgent = owner
+    }
+
     // MARK: Taking frames from the core
 
     func select(_ agent: String?) {
@@ -3218,7 +3237,7 @@ final class Model {
             }
         case .approvals:
             approvals = items.map { a in
-                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) })
+                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) } ?? a["view"]["conversation"].string.map { WorkerOf(job: a["view"]["title"].text, lead: $0) })
             }
             // An answer given here is for a question that's still open.
             let open = Set(approvals.map(\.call))

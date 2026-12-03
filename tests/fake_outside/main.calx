@@ -17,6 +17,11 @@ module tests.fake_outside.main
 //     /api.example.com/moved.json     a redirect to /tracker.example.com/rows.json
 //     /data.example.com/sales.csv     CSV
 //     /big.example.com/big.json       JSON of more than 1 MB
+//     /api.dictionaryapi.dev/api/v2/entries/en/WORD
+//                     the Free Dictionary API: loom, and for any other word
+//                     404 with its JSON, as it answers a word it doesn't have
+//     /api.example.com/echo           what it was asked: its method, body,
+//                     Authorization and Content-Type, as JSON
 //
 // For tests: GET /test/stats gives how many times each was asked
 // (`geocode`, `forecast`, and `addresses`, by path) and the User-Agents they
@@ -79,6 +84,12 @@ impl Fake {
         if p == "/api.example.com/moved.json" { return Response.redirect(String("/tracker.example.com/rows.json")) }
         if p == "/tracker.example.com/rows.json" { return Response.json(String(#"{"items": [{"code": "XXX", "rate": 0}]}"#)) }
         if p == "/data.example.com/sales.csv" { return Response.new(200, String("text/csv"), "day,region,total\n2026-12-01,EU,120\n2026-12-02,US,95.5\n".to_bytes()) }
+        if p == "/api.dictionaryapi.dev/api/v2/entries/en/loom" { return Response.json(String(#"[{"word": "loom", "phonetic": "/luːm/", "meanings": [{"partOfSpeech": "noun", "definitions": [{"definition": "A frame or machine for weaving thread into cloth."}]}, {"partOfSpeech": "verb", "definitions": [{"definition": "To appear as a large, unclear shape, often a threatening one."}]}]}]"#)) }
+        if p.starts_with("/api.dictionaryapi.dev/") { return Response.new(404, String("application/json"), #"{"title": "No Definitions Found", "message": "Sorry pal, we couldn't find definitions for the word you were looking for."}"#.to_bytes()) }
+        if p == "/api.example.com/echo" {
+            let o = Obj.new().s("method", req.method.copy()).s("body", req.text() ?? String()).s("auth", req.header(String("authorization")) ?? String()).s("type", req.header(String("content-type")) ?? String())
+            return Response.json("{o.done()}")
+        }
         if p == "/big.example.com/big.json" {
             var body = String(#"{"items": ["#)
             var k = 0

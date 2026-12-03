@@ -1042,9 +1042,10 @@ pub const SCRIPT: str = ###"
         if (alpha !== null) e.style.opacity = String(alpha);
         effects(o, e);
         at.appendChild(e);
-      } else if (o.op === "image") {
-        if (typeof o.file !== "string") continue;
-        at.appendChild(svgEl("image", { href: fileSrc(o.file, cx), x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0, preserveAspectRatio: "xMidYMid slice" }));
+      } else if (o.op === "image" || o.op === "tiles") {
+        const e = drawnPicture(o, cx);
+        if (alpha !== null) e.style.opacity = String(alpha);
+        at.appendChild(e);
       } else if (o.op === "dots" || o.op === "rects") {
         // A path a colour: a batch's shapes of one colour are drawn together.
         const dots = o.op === "dots";
@@ -1489,7 +1490,7 @@ pub const SCRIPT: str = ###"
       });
     }
     if (o.op === "rects") return list(o.xywh, 4).map(([x, y, w, h], i) => shape([["M", x, y], ["L", x + w, y], ["L", x + w, y + h], ["L", x, y + h], ["Z"]], inkAt(i)));
-    if (o.op === "image" || o.op === "pixels") return [Object.assign({}, o, box(o.x || 0, o.y || 0, o.w || 0, o.h || 0))];
+    if (o.op === "image" || o.op === "pixels" || o.op === "tiles") return [Object.assign({}, o, box(o.x || 0, o.y || 0, o.w || 0, o.h || 0))];
     return [o];
   }
 
@@ -1745,6 +1746,114 @@ pub const SCRIPT: str = ###"
       g.appendChild(r);
     }
     return g;
+  }
+
+  // The pictures drawings draw from, by where they're drawn from, once loaded: a
+  // sprite sheet or a tile set is read once however often a script draws it.
+  const sheets = new Map();
+  function sheet(href, then) {
+    let s = sheets.get(href);
+    if (!s) {
+      if (sheets.size > 64) sheets.clear();
+      const im = new Image();
+      s = { im, ready: false, waiting: [] };
+      sheets.set(href, s);
+      im.onload = () => {
+        s.ready = true;
+        for (const f of s.waiting.splice(0)) f(im);
+      };
+      im.onerror = () => sheets.delete(href);
+      im.src = href;
+    }
+    if (s.ready) then(s.im);
+    else s.waiting.push(then);
+  }
+  // A tile map drawn at its tiles' own pixels, by what it draws, kept for the next
+  // drawing of the same map.
+  const maps = new Map();
+
+  // A drawing's picture, an `image` or `tiles` op: one of the person's files, or one
+  // by its address before the instance has kept it. One that isn't here draws
+  // nothing, and says which and why for the lint.
+  function drawnPicture(o, cx) {
+    const href = !o.missing && typeof o.file === "string" && /^[0-9a-f]{16,}$/i.test(o.file) ? fileSrc(o.file, cx) : !o.missing && typeof o.url === "string" && /^https:\/\//i.test(o.url) ? o.url : null;
+    const box = { x: o.x || 0, y: o.y || 0, width: Math.max(0, o.w || 0), height: Math.max(0, o.h || 0) };
+    if (!href) {
+      const g = svgEl("g");
+      g.setAttribute("data-weft-missing", (o.missing && o.missing.why) || "it hadn't been kept yet when the view was drawn");
+      g.setAttribute("data-weft-src", (o.missing && o.missing.src) || (o.file ? "loom:file/" + o.file : o.url || ""));
+      g.setAttribute("data-weft-in", "canvas");
+      return g;
+    }
+    if (o.op === "tiles") {
+      const cols = o.cols | 0, rows = o.rows | 0, tw = o.tw || 0, th = o.th || 0;
+      const cells = Array.isArray(o.cells) ? o.cells : [];
+      const e = svgEl("image", { ...box, preserveAspectRatio: "none" });
+      e.style.imageRendering = o.smooth ? "auto" : "pixelated";
+      if (cols < 1 || rows < 1 || cols > 256 || rows > 256 || tw <= 0 || th <= 0) return e;
+      const key = JSON.stringify([href, tw, th, cols, rows, !!o.smooth, cells]);
+      const had = maps.get(key);
+      if (had) {
+        e.setAttribute("href", had);
+        return e;
+      }
+      sheet(href, (im) => {
+        const across = Math.floor(im.naturalWidth / tw), down = Math.floor(im.naturalHeight / th);
+        // At the tiles' own pixels, no more than 4,096 a side.
+        const k = Math.min(1, 4096 / (cols * tw), 4096 / (rows * th));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(cols * tw * k));
+        c.height = Math.max(1, Math.round(rows * th * k));
+        const g = c.getContext("2d");
+        if (!g || across < 1) return;
+        g.imageSmoothingEnabled = !!o.smooth;
+        for (let i = 0; i < cols * rows; i++) {
+          const t = cells[i];
+          if (typeof t !== "number" || t < 0) continue;
+          const sx = (t % across) * tw, sy = Math.floor(t / across) * th;
+          if (Math.floor(t / across) >= down) continue;
+          const x = Math.round((i % cols) * tw * k), y = Math.round(Math.floor(i / cols) * th * k);
+          const x2 = Math.round(((i % cols) + 1) * tw * k), y2 = Math.round((Math.floor(i / cols) + 1) * th * k);
+          g.drawImage(im, sx, sy, tw, th, x, y, x2 - x, y2 - y);
+        }
+        const url = c.toDataURL("image/png");
+        if (maps.size > 16) maps.delete(maps.keys().next().value);
+        maps.set(key, url);
+        e.setAttribute("href", url);
+      });
+      return e;
+    }
+    // An image: part of its picture stretched over its box, or the whole cut to fill it.
+    const sharp = o.smooth === false ? "pixelated" : "auto";
+    let e;
+    if (Array.isArray(o.src) && o.src.length === 4) {
+      const [sx, sy, sw, sh] = o.src;
+      e = svgEl("svg", { ...box, viewBox: `${sx} ${sy} ${Math.max(sw, 0.001)} ${Math.max(sh, 0.001)}`, preserveAspectRatio: "none" });
+      e.style.overflow = "hidden";
+      const im = svgEl("image", { href, x: 0, y: 0 });
+      im.style.imageRendering = sharp;
+      // At its own size, which the instance says of one it kept, or once it's loaded.
+      if (o.iw > 0 && o.ih > 0) {
+        im.setAttribute("width", o.iw);
+        im.setAttribute("height", o.ih);
+      } else {
+        sheet(href, (p) => {
+          im.setAttribute("width", p.naturalWidth);
+          im.setAttribute("height", p.naturalHeight);
+        });
+      }
+      e.appendChild(im);
+    } else {
+      e = svgEl("image", { href, ...box, preserveAspectRatio: "xMidYMid slice" });
+      e.style.imageRendering = sharp;
+    }
+    if (o.flip === "x" || o.flip === "y" || o.flip === "xy") {
+      const fx = o.flip.includes("x"), fy = o.flip.includes("y");
+      const g = svgEl("g", { transform: `matrix(${fx ? -1 : 1} 0 0 ${fy ? -1 : 1} ${fx ? 2 * box.x + box.width : 0} ${fy ? 2 * box.y + box.height : 0})` });
+      g.appendChild(e);
+      return g;
+    }
+    return e;
   }
 
   function pathD(d) {
@@ -5630,6 +5739,11 @@ pub const SCRIPT: str = ###"
       for (const el of view.querySelectorAll("[data-weft-missing]")) {
         const src = el.getAttribute("data-weft-src") || "";
         const shown = src.length > 120 ? src.slice(0, 117) + "…" : src;
+        if (el.getAttribute("data-weft-in") === "canvas") {
+          const node = el.closest("[data-weft]");
+          add("picture", node ? node.getAttribute("data-weft") : null, `the canvas's picture "${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. Nothing is drawn there.`);
+          continue;
+        }
         add("picture", el.getAttribute("data-weft"), `img src="${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. The person sees a grey box with a picture icon there.`);
       }
       // The view wider than what holds it.

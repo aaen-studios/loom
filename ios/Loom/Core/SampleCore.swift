@@ -182,6 +182,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if let refused = Sample.refused() {
             later(1.5) { [self] in tell(refused) }
         }
+        if ProcessInfo.processInfo.arguments.contains("-remindNow") { remindSoon() }
     }
 
     func event(_ kind: String, _ fields: [String: JSON]) {
@@ -1423,6 +1424,7 @@ enum Sample {
                               UIColor(red: 0.5, green: 0.35, blue: 0.2, alpha: 1), UIColor(red: 0.5, green: 0.75, blue: 0.3, alpha: 1)),
         ]
         if sha.hasPrefix("sample-forecast") { return forecast(sha, dark: sha.hasSuffix("-dark")) }
+        if let kept = galleryFiles[sha] { return kept }
         guard let look = looks[sha] else { return nil }
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
         if FileManager.default.fileExists(atPath: path) { return path }

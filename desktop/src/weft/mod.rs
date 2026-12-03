@@ -57,6 +57,9 @@ pub struct View {
     pub asks: Vec<Ask>,
     /// Why its script stopped, when it has: it shows its last tree with this under it.
     pub stopped: Option<String>,
+    /// Its reminders, soonest first, which its menu lists (docs/weft-spec.md,
+    /// "Reminders").
+    pub reminders: Vec<Reminder>,
     /// Its tree as it came, which a frame's changes apply to.
     raw: Arc<Value>,
     /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
@@ -193,7 +196,7 @@ fn pictures_in(n: &Node, out: &mut Vec<String>) {
     }
     if let Kind::Draw { ops, .. } = &n.kind {
         for op in ops.iter() {
-            if let Op::Image { file, .. } = op {
+            if let Op::Image { file, .. } | Op::Tiles { file, .. } = op {
                 if !out.contains(file) {
                     out.push(file.clone());
                 }
@@ -279,6 +282,7 @@ impl View {
             outside: v.get("outside").and_then(Value::as_bool) == Some(true),
             asks: asks(v.get("asks")),
             stopped: stopped(v),
+            reminders: reminders(v.get("reminders")),
             app: AppOf::of(v),
             dark: match v.get("scheme").and_then(Value::as_str) {
                 Some("dark") => Some(true),
@@ -370,6 +374,11 @@ impl View {
             } else {
                 self.stopped.clone()
             },
+            // A change of its reminders says all of them.
+            reminders: match f.get("reminders") {
+                Some(r) => reminders(Some(r)),
+                None => self.reminders.clone(),
+            },
             app: self.app.clone(),
             dark: self.dark,
             live: self.live.clone(),
@@ -400,6 +409,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live: self.live.clone(),
@@ -427,6 +437,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live,
@@ -528,6 +539,33 @@ fn asks(v: Option<&Value>) -> Vec<Ask> {
                 often: text(x, "often"),
             })
             .filter(|x| !x.host.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// One of a view's reminders (docs/weft-ir.md, "The view"): its id, when it comes next
+/// (Unix ms), how often it comes again ("day", "weekday", "week", or "" for once), and
+/// its words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reminder {
+    pub id: String,
+    pub at: i64,
+    pub every: String,
+    pub text: String,
+}
+
+fn reminders(v: Option<&Value>) -> Vec<Reminder> {
+    match v {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| Reminder {
+                id: text(x, "id"),
+                at: x.get("at").and_then(Value::as_i64).unwrap_or(0),
+                every: text(x, "every"),
+                text: text(x, "text"),
+            })
+            .filter(|x| !x.id.is_empty())
             .collect(),
         _ => Vec::new(),
     }
@@ -818,6 +856,43 @@ fn cell(b: u8) -> Option<u8> {
         b'_' => Some(63),
         _ => None,
     }
+}
+
+fn tiles(o: &Value, alpha: f32) -> Option<Op> {
+    let file = text(o, "file");
+    let side = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=MOST_SIDE as u64).contains(n))
+            .map(|n| n as u32)
+    };
+    let (cols, rows) = (side("cols")?, side("rows")?);
+    let (tw, th) = (num(o, "tw")?, num(o, "th")?);
+    let cells: Vec<i32> = match o.get("cells") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|c| c.as_i64().unwrap_or(-1).clamp(-1, i32::MAX as i64) as i32)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if file.is_empty() || tw <= 0.0 || th <= 0.0 || cells.len() != (cols * rows) as usize {
+        return None;
+    }
+    Some(Op::Tiles {
+        file,
+        tile: [tw, th],
+        at: [
+            num(o, "x").unwrap_or(0.0),
+            num(o, "y").unwrap_or(0.0),
+            num(o, "w").unwrap_or(tw * cols as f32),
+            num(o, "h").unwrap_or(th * rows as f32),
+        ],
+        cols,
+        rows,
+        cells: Arc::new(cells),
+        smooth: o.get("smooth").and_then(Value::as_bool) == Some(true),
+        alpha,
+    })
 }
 
 fn pixels(o: &Value) -> Option<Op> {
@@ -2331,10 +2406,29 @@ pub enum Op {
         fx: Fx,
     },
     /// A canvas's picture: one of the person's files, by SHA-256, in the rect
-    /// `x, y, w, h`.
+    /// `x, y, w, h`. The part `src` (`sx, sy, sw, sh`, in the picture's pixels) is
+    /// stretched over it, or with none the whole picture covers it. Mirrored across
+    /// (`flip[0]`) and down (`flip[1]`), sharp unless `smooth`.
     Image {
         file: String,
         r: [f32; 4],
+        src: Option<[f32; 4]>,
+        flip: [bool; 2],
+        smooth: bool,
+        alpha: f32,
+    },
+    /// A tile map: `cols` × `rows` tiles over `at` (`x, y, w, h`), each cell a tile of
+    /// the picture `file`, `tile` (`tw, th`) of its pixels, numbered row by row from
+    /// its top left; below 0 is none. Sharp unless `smooth`.
+    Tiles {
+        file: String,
+        tile: [f32; 2],
+        at: [f32; 4],
+        cols: u32,
+        rows: u32,
+        cells: Arc<Vec<i32>>,
+        smooth: bool,
+        alpha: f32,
     },
     /// Circles, three numbers each (`x`, `y`, `r`), in one colour or each its own.
     Dots {
@@ -2432,9 +2526,14 @@ impl Op {
             } => fx.any() || ink(fill) || ink(stroke),
             Op::Text { fx, .. } => fx.any(),
             Op::Dots { fill, fx, .. } | Op::Rects { fill, fx, .. } => fx.any() || ink(fill),
-            Op::Pixels { .. } => true,
+            // GPUI samples pictures smoothly, and a part of one cut from the whole by
+            // its texture's coordinates would take in the edge of the next.
+            Op::Pixels { .. } | Op::Tiles { .. } => true,
+            Op::Image {
+                src, smooth, alpha, ..
+            } => src.is_some() || !smooth || *alpha < 1.0,
             Op::Push { fx, .. } => fx.any(),
-            Op::Image { .. } | Op::Pop => false,
+            Op::Pop => false,
         }
     }
 }
@@ -2512,6 +2611,8 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         if file.is_empty() {
                             return None;
                         }
+                        let src = nums(o.get("src"));
+                        let flip = text(o, "flip");
                         Op::Image {
                             file,
                             r: [
@@ -2520,8 +2621,14 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                                 num(o, "w").unwrap_or(0.0),
                                 num(o, "h").unwrap_or(0.0),
                             ],
+                            src: (src.len() == 4 && src[2] > 0.0 && src[3] > 0.0)
+                                .then(|| [src[0], src[1], src[2], src[3]]),
+                            flip: [flip.contains('x'), flip.contains('y')],
+                            smooth: o.get("smooth").and_then(Value::as_bool) != Some(false),
+                            alpha,
                         }
                     }
+                    "tiles" => tiles(o, alpha)?,
                     "dots" | "rects" => {
                         let dots = o.get("op").and_then(Value::as_str) == Some("dots");
                         let mut list = nums(o.get(if dots { "xyr" } else { "xywh" }));

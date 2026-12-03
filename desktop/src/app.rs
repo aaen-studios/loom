@@ -752,6 +752,9 @@ pub struct Loom {
     emoji_rename: Entity<InputState>,
     /// One of the person's own emoji a right-click on a message was on, for Copy name.
     ctx_emoji: Option<String>,
+    /// Whether a view's menu shows the view's reminders in its place, after its
+    /// Reminders › was pressed (`view_menu`).
+    ctx_reminders: bool,
     /// The context menu of a view's node a right-click on a message was on, its items
     /// first in the message's menu (docs/weft-spec.md, "Menus and sheets").
     ctx_weft: Option<crate::weft::draw::Context>,
@@ -1869,6 +1872,8 @@ ACTA_KEY=secret:ACTA_KEY",
                                     server: loom.here.clone(),
                                     agent: s("agent"),
                                     conversation: s("conversation"),
+                                    message: s("message"),
+                                    app: s("app"),
                                 };
                                 loom.notify(&v, about);
                             }
@@ -2135,6 +2140,7 @@ ACTA_KEY=secret:ACTA_KEY",
             emoji_search,
             emoji_rename,
             ctx_emoji: None,
+            ctx_reminders: false,
             ctx_weft: None,
             drafts: HashMap::new(),
             draft_for: String::new(),
@@ -3006,6 +3012,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             server: a.dir.clone(),
                             agent: s("agent"),
                             conversation: s("conversation"),
+                            message: s("message"),
+                            app: s("app"),
                         };
                         settings::notify_as(&prefs, &v, about);
                     }
@@ -3669,6 +3677,11 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             // Done where the menu is built, with the live view's id.
             crate::view_menu::Item::Live(_) => {}
+            // Opens its list in the menu's place, from the menu (`ctx_menu`).
+            crate::view_menu::Item::Reminders => {
+                self.ctx_reminders = true;
+                cx.notify();
+            }
         }
     }
 
@@ -10406,6 +10419,63 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(div().flex_1().child(title.to_string()))
     }
 
+    /// The view `view` in the chat's message `message`, when it has reminders.
+    fn view_reminders(&self, message: &str, view: &str) -> Option<Arc<crate::weft::View>> {
+        self.rows
+            .iter()
+            .find_map(|r| match r {
+                Row::Message(m) if m.id == message && !m.deleted => Some(m),
+                _ => None,
+            })?
+            .blocks
+            .iter()
+            .filter_map(|b| b.view.clone())
+            .find(|v| v.id == view && !v.reminders.is_empty())
+    }
+
+    /// A reminder in a view's menu: a bell, its words, and when it comes under them, as
+    /// the + menu's rows with a grey line are.
+    fn reminder_row(
+        &self,
+        n: usize,
+        r: &crate::weft::Reminder,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id(SharedString::from(format!("ctx-reminder-{n}")))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .pl(px(space::M))
+            .pr(px(space::XS))
+            .py(px(space::XS + 1.0))
+            .rounded(px(radius::ROW))
+            .text_size(px(size::SMALL))
+            .text_color(p.ink)
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.ink_2)
+                    .child(Icon::new(Ico::Bell).small()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().child(r.text.clone()))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child(crate::view_menu::when_words(r, now)),
+                    ),
+            )
+    }
+
     /// How many wait, as a small pill in ink at the end of a nav row.
     fn count_badge(&self, n: usize) -> Div {
         let p = self.p;
@@ -12166,6 +12236,7 @@ ACTA_KEY=secret:ACTA_KEY",
         // The emoji under the pointer, its card showing, as the menu opens.
         self.ctx_emoji = crate::emoji::hovered()
             .and_then(|l| l.strip_prefix(crate::emoji::OWN_LINK).map(String::from));
+        self.ctx_reminders = false;
         self.ctx_weft = crate::weft::draw::take_context();
         self.ctx = Some((at, on));
         cx.notify();
@@ -12225,6 +12296,53 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
             }));
         match on {
+            // A view's reminders, after its Reminders › was pressed, in the menu's place:
+            // back, then each with when it comes and × to stop it. Once it has none,
+            // the menu is the view's own again.
+            Ctx::Message(id, _, Some(view))
+                if self.ctx_reminders && self.view_reminders(&id, &view).is_some() =>
+            {
+                let v = self.view_reminders(&id, &view)?;
+                panel = panel
+                    .child(
+                        self.menu_item("ctx-reminders-back", Ico::ChevronLeft, "Reminders", false)
+                            .text_color(p.ink_2)
+                            .font_weight(FontWeight::MEDIUM)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.ctx_reminders = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                let now = chrono::Local::now();
+                for (n, r) in v.reminders.iter().enumerate() {
+                    let (message, view, reminder) = (id.clone(), view.clone(), r.id.clone());
+                    panel = panel.child(
+                        self.reminder_row(n, r, now).child(
+                            div()
+                                .id(SharedString::from(format!("ctx-reminder-stop-{n}")))
+                                .role(Role::Button)
+                                .aria_label(format!("Stop {}", r.text))
+                                .size(px(22.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(5.0))
+                                .text_color(p.ink_3)
+                                .cursor_pointer()
+                                .soft_hover(transparent_black(), p.raised_2, Some((p.ink_3, p.ink)))
+                                .tooltip(tip("Stop"))
+                                .child(Icon::new(Ico::X).xsmall())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let f = this.model.unremind(&message, &view, &reminder);
+                                    this.send(f);
+                                    cx.notify();
+                                })),
+                        ),
+                    );
+                }
+            }
             Ctx::Message(id, picked, view) => {
                 let m = self
                     .rows
@@ -12257,6 +12375,23 @@ ACTA_KEY=secret:ACTA_KEY",
                             panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
                             continue;
                         };
+                        // One that opens a list of its own shows it in the menu's place.
+                        if item.opens() {
+                            panel = panel.child(
+                                self.menu_item(item.key(), item.icon(), item.title(), false)
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(p.ink_3)
+                                            .child(Icon::new(Ico::ChevronRight).xsmall()),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.ctx_reminders = true;
+                                        cx.notify();
+                                    })),
+                            );
+                            continue;
+                        }
                         let (message, view, title) = (m.id.clone(), v.id.clone(), v.title.clone());
                         let live = v.live.as_ref().map(|l| l.id.clone()).unwrap_or_default();
                         panel = panel.child(
@@ -23268,6 +23403,13 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model.open_about(&about.agent, &about.conversation);
             self.fetch();
             self.refresh_rows(cx);
+            // A view's reminder: its app open on its own, or the chat at its reply.
+            if !about.app.is_empty() {
+                self.show_app(&about.app, cx);
+            } else if !about.message.is_empty() {
+                self.jumping = Some(about.message.clone());
+                self.jump_on(cx);
+            }
             cx.notify();
         }
     }

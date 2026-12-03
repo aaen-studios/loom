@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            134.532,
-            78.198
+            152.387,
+            83.066
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            200.864,
-            97.406
+            70.249,
+            79.863
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            141.181,
-            144.106
+            146.444,
+            122.679
            ],
            [
             "L",
-            74.097,
-            59.468
+            47.781,
+            166.606
            ]
           ],
           "stroke": "@accent",
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "49"
+            "text": "8"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "3"
+            "text": "17"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796339456435
+    "now": 1796341902535
    }
   }
  },
@@ -18416,6 +18416,543 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"One message's trip\">\n  <svg viewBox=\"0 0 640 140\" class=\"w-full text-ink\">\n    <g font-size=\"13\" text-anchor=\"middle\">\n      <rect x=\"10\" y=\"40\" width=\"130\" height=\"56\" rx=\"10\" class=\"fill-raised stroke-line-strong\" />\n      <text x=\"75\" y=\"73\">App</text>\n      <rect x=\"255\" y=\"40\" width=\"130\" height=\"56\" rx=\"10\" class=\"fill-raised stroke-line-strong\" />\n      <text x=\"320\" y=\"73\">Instance</text>\n      <rect x=\"500\" y=\"40\" width=\"130\" height=\"56\" rx=\"10\" class=\"fill-accent/15 stroke-accent\" />\n      <text x=\"565\" y=\"73\">Agent</text>\n      <line x1=\"140\" y1=\"68\" x2=\"253\" y2=\"68\" stroke=\"currentColor\" />\n      <path d=\"M247 63 L253 68 L247 73\" stroke=\"currentColor\" fill=\"none\" />\n      <line x1=\"385\" y1=\"68\" x2=\"498\" y2=\"68\" stroke=\"currentColor\" />\n      <path d=\"M492 63 L498 68 L492 73\" stroke=\"currentColor\" fill=\"none\" />\n      <text x=\"197\" y=\"58\" class=\"fill-ink-3\" font-size=\"11\">send</text>\n      <text x=\"442\" y=\"58\" class=\"fill-ink-3\" font-size=\"11\">ACP prompt</text>\n    </g>\n  </svg>\n</view>\n"
+  }
+ },
+ {
+  "name": "dictionary",
+  "view": {
+   "v": 1,
+   "title": "dictionary",
+   "width": "fill",
+   "actions": [
+    "fetch"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"dictionary\" actions=\"fetch\">\n<script>\n  type Sense = { part: string; defs: string[] }\n  export const state = {\n    typed: \"\",\n    word: \"loom\",\n    said: \"/luːm/\",\n    senses: [\n      { part: \"noun\", defs: [\"A frame or machine for weaving thread into cloth.\"] },\n      { part: \"verb\", defs: [\"To appear as a large, unclear shape, often a threatening one.\", \"To seem about to happen.\"] },\n    ] as Sense[],\n    note: \"\",\n    busy: false,\n  }\n\n  // The Free Dictionary API, once the person has said yes to its host for this\n  // view's agent, on the tab under the view.\n  async function look() {\n    const word = state.typed.trim().toLowerCase()\n    if (!word || state.busy) return\n    state.busy = true\n    state.note = \"\"\n    try {\n      const found = await act(\"fetch\", `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`)\n      const first = found[0]\n      state.word = first.word\n      state.said = first.phonetic ?? (first.phonetics ?? []).map((p: { text?: string }) => p.text).find(Boolean) ?? \"\"\n      state.senses = first.meanings.slice(0, 3).map((m: { partOfSpeech: string; definitions: { definition: string }[] }) => ({\n        part: m.partOfSpeech,\n        defs: m.definitions.slice(0, 2).map((d) => d.definition),\n      }))\n      state.typed = \"\"\n    } catch (e) {\n      const why = (e as Error).message\n      state.note = why.includes(\"404\") ? `No definitions for “${word}”.` : why\n    }\n    state.busy = false\n  }\n\n  export default function View() {\n    return (\n      <col class=\"p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]\">\n        <row class=\"items-center mb-3.5\">\n          <text class=\"text-lg font-semibold tracking-tight\">dictionary</text>\n          <box class=\"flex-1\" />\n          <text class=\"font-mono text-[13px] text-ink-2\">english</text>\n        </row>\n        <row class=\"gap-2 mb-4\">\n          <input class=\"flex-1\" placeholder=\"A word\" value={state.typed} onInput={(v) => (state.typed = v)} onKeyDown={(k) => { if (k.key === \"Enter\") look() }} />\n          <button variant=\"primary\" onClick={look}>{state.busy ? \"Looking…\" : \"Look up\"}</button>\n        </row>\n        {state.note ? <text class=\"text-sm text-ink-2 mb-3\">{state.note}</text> : null}\n        <row class=\"items-end gap-2.5 mb-3.5\">\n          <text class=\"text-[32px] leading-none font-semibold tracking-tight\">{state.word}</text>\n          <text class=\"font-mono text-sm text-ink-2\">{state.said}</text>\n        </row>\n        {state.senses.map((s) => (\n          <col class=\"gap-1 mb-3\">\n            <text class=\"text-[13px] italic text-apricot\">{s.part}</text>\n            {s.defs.map((d, i) => (\n              <row class=\"gap-2.5\">\n                <text class=\"font-mono text-[13px] text-ink-3 tabular-nums\">{i + 1}</text>\n                <text class=\"text-sm flex-1 min-w-0\">{d}</text>\n              </row>\n            ))}\n          </col>\n        ))}\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": "full",
+       "maxw": 380,
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        14,
+        14,
+        14,
+        14
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "v": {
+       "sm": {
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ]
+       }
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "m": [
+          0,
+          0,
+          14,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 16,
+           "weight": 600,
+           "lh": 1.5,
+           "track": -0.025
+          },
+          "runs": [
+           {
+            "text": "dictionary"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-2",
+           "size": 13,
+           "font": "mono"
+          },
+          "runs": [
+           {
+            "text": "english"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ],
+         "m": [
+          0,
+          0,
+          16,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "input",
+          "id": "n7",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg"
+          },
+          "kind": "text",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
+          "placeholder": "A word",
+          "value": "",
+          "on": "h0",
+          "keys": {
+           "down": "h1"
+          }
+         },
+         {
+          "t": "text",
+          "id": "n8",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@button-ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@button",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "opacity": 0.9
+           },
+           "pressed": {
+            "opacity": 0.8
+           }
+          },
+          "runs": [
+           {
+            "text": "Look up"
+           }
+          ],
+          "press": {
+           "handler": "h2"
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n9",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "end",
+         "gap": [
+          10,
+          10
+         ],
+         "m": [
+          0,
+          0,
+          14,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n10",
+          "s": {
+           "size": 32,
+           "weight": 600,
+           "lh": 1.0,
+           "track": -0.025
+          },
+          "runs": [
+           {
+            "text": "loom"
+           }
+          ]
+         },
+         {
+          "t": "text",
+          "id": "n11",
+          "s": {
+           "fg": "@ink-2",
+           "size": 13,
+           "font": "mono",
+           "lh": 1.45
+          },
+          "runs": [
+           {
+            "text": "/luːm/"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n12",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          4,
+          4
+         ],
+         "m": [
+          0,
+          0,
+          12,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n13",
+          "s": {
+           "fg": "@apricot",
+           "size": 13,
+           "italic": true
+          },
+          "runs": [
+           {
+            "text": "noun"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n14",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "gap": [
+            10,
+            10
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n15",
+            "s": {
+             "fg": "@ink-3",
+             "size": 13,
+             "font": "mono",
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "1"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n16",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "A frame or machine for weaving thread into cloth."
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          4,
+          4
+         ],
+         "m": [
+          0,
+          0,
+          12,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n18",
+          "s": {
+           "fg": "@apricot",
+           "size": 13,
+           "italic": true
+          },
+          "runs": [
+           {
+            "text": "verb"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "gap": [
+            10,
+            10
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n20",
+            "s": {
+             "fg": "@ink-3",
+             "size": 13,
+             "font": "mono",
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "1"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n21",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "To appear as a large, unclear shape, often a threatening one."
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n22",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "gap": [
+            10,
+            10
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n23",
+            "s": {
+             "fg": "@ink-3",
+             "size": 13,
+             "font": "mono",
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "2"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n24",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "To seem about to happen."
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "typed": "",
+    "word": "loom",
+    "said": "/luːm/",
+    "senses": [
+     {
+      "part": "noun",
+      "defs": [
+       "A frame or machine for weaving thread into cloth."
+      ]
+     },
+     {
+      "part": "verb",
+      "defs": [
+       "To appear as a large, unclear shape, often a threatening one.",
+       "To seem about to happen."
+      ]
+     }
+    ],
+    "note": "",
+    "busy": false
+   }
   }
  },
  {
@@ -65795,6 +66332,1647 @@
     ],
     "color": "#e893c9",
     "saved": false
+   }
+  }
+ },
+ {
+  "name": "platformer",
+  "view": {
+   "v": 2,
+   "title": "Lantern run",
+   "width": "fill",
+   "actions": [],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Lantern run\">\n<script>\n  // The art, each 16 pixels a tile: the hero's frames (standing, two running, jumping),\n  // and eight tiles (ground, earth, stone, a plank, a crystal, a mushroom, grass and\n  // the lantern).\n  const HERO = \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAQCAYAAACm53kpAAABPklEQVR42s2WIQ7CMBSGu2ZHgAMgCY4EAYZpboBFkSDgAEgOgCFBYeEEaBQINJnEAwfAlbyFJaR53V773sJ+xbr/6/+XbO0iVUN1WonBxm/3k3jfqIoCHB7Yywq39ZeGPAc1P5IuwOGLWIk5MDaSLCDJx905yvdGa9H82GV0FVBqrSji8DYLi74eF8pH1HxNLcAJ9+VtcRdflB9XUSCUh0ezv0xMY/NG779m26CToCgf3QQbm2lwAQ7P2UOGx4PJM3zya7MJUliJOWxW+xYAD3bOcnlQenuU8i5PaL6WKiDBcxWSr1VNBI/lZN8s9YFH8pNYSxX41wK4+ehGshs/g8rbLPjta8opguWHsJR89A9I2oPs9yk9ZwA2RuEo91wLyf1UJrQ7+iEERsqYy2OHfK+N8tBvns8rg3Vw9QJ9AO1MWYjZMu/sAAAAAElFTkSuQmCC\"\n  const TILES = \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAC9UlEQVR42u1ZT2sTQRR/G5ZeleJB8NCIIEoU60EPlWIvepIQL0L24q1iFA9ePHgW9CYiCfYDpCDinwVBBKElGiUqVlQUUSyGigeJ6BdY83Y7y+xk3u7szDabFH+w2dk387Lze+/Nm5eMdfmN44EBpho/yL49M3Pwqb0UkX1d68GuHZPh88PeNJjgy+sVI30bP969XIX9h4qRDpksTi6DSB7Bk0c4zilSv9m8ndh/6+wkmMBGQjwx9sxkCJmcyaZgIpSL3k0CRkinuxY7ppvQj1j5/BOmd2/XGlc48SoggHcWzthmF6yHOT8OLyTPZJR3ecPIIIsQHVDkzzR6ieOshfk5j5p0Gm/q6v8tnSP7Wq1nMDt7JLb/2NaOkfFsasLi5GUJLY5wWn1dNJ5MGOmHBkjyFj95mXdN9XXx4duSVdoZRDG2VXT48QVY944Iat0C4V0T/awMoTOWzAHDgmkd8ODOdcu4DuAhC0+VgkZXn9/nVfZ9sb9vAMjUADJSKgWNrr64z3czqAvSwM8BcetVBab6ecI3AOVN1eRmqp+7ASikCf2N0B+6AdJ6R/SwqX7uBjCt5fP6LfAfBrBgk4KVuwxUpWirfEmaMnNUyL93SxHZvjJ4Mh523JecXLwfPFQr3rgZwUexGtxXF8kh0m2QkT9/YIv/jG0xpDYLBgzAk7/59k8o33ahPn5GQM/HeB/EJEiRR7SeB3+X/bpRU8oJqkloo2CUBEXyOi++Vq5H5Jfc2lATKr7HOX7Yf2fzcYd8Z0FUuletDAxS9T6SR+J4Ha3tjfQx+agto4EcIBohLXmG5frHsM0bY9SMIF0CPtH+1se2QdV13w9zeYcL4wn0lK63UO/39xf+lZfHMQewPEAh9ucwej2vAkg8szQ9w9QygC7Q40+Xr4bP2E6KAhnB8sKMx/r4o7ksjWFDxmCTO/3oYniIipOv3C1CBRzvysEmGVFI2J1vW4ww6rvQBr4tGsMUI1Hf84TFOwiHsfw9zpji2qdqgX+O0dxeX7MQiQAAAABJRU5ErkJggg==\"\n  const T = 16, COLS = 20, ROWS = 12\n  // A character a tile: # ground, x earth, B stone, = a plank you jump up through,\n  // * a crystal, m a mushroom, \",\" grass, L the lantern.\n  const LEVEL = [\n    \"....................\",\n    \"....................\",\n    \"....................\",\n    \"...........*........\",\n    \"..........===.......\",\n    \".......*........*..L\",\n    \"......===......BBBBB\",\n    \"...*...........BBBBB\",\n    \"..===..........BBBBB\",\n    \".,..m.......,..BBBBB\",\n    \"########..##########\",\n    \"xxxxxxxx..xxxxxxxxxx\",\n  ]\n  const TILE: Record<string, number> = { \"#\": 0, x: 1, B: 2, \"=\": 3, m: 5, \",\": 6, L: 7 }\n  const cells = LEVEL.flatMap((row) => [...row].map((c) => TILE[c] ?? -1))\n  const places = (c: string) => LEVEL.flatMap((row, y) => [...row].flatMap((k, x) => (k === c ? [[x * T, y * T]] : [])))\n  const CRYSTALS = places(\"*\")\n  const [LX, LY] = places(\"L\")[0]\n  const START = { x: T, y: 9 * T }\n\n  export const state = { x: START.x, y: START.y, vx: 0, vy: 0, ground: true, facing: 1, got: [] as number[], lit: false }\n  const held = { left: false, right: false, jump: false }\n\n  const solid = (cx: number, cy: number) => cx < 0 || cx >= COLS || (cy >= 0 && cy < ROWS && \"#xB\".includes(LEVEL[cy][cx]))\n  const plank = (cx: number, cy: number) => cy >= 0 && cy < ROWS && LEVEL[cy][cx] === \"=\"\n  // The hero's body inside its frame.\n  const BOX = { x: 3, y: 2, w: 10, h: 14 }\n\n  function step(dt: number) {\n    const s = state\n    const dir = (held.right ? 1 : 0) - (held.left ? 1 : 0)\n    if (dir) s.facing = dir\n    s.vx = dir * 90\n    if (held.jump && s.ground) s.vy = -290\n    s.vy = Math.min(s.vy + 900 * dt, 400)\n    // Across, then down, each stopped by what's solid.\n    let nx = s.x + s.vx * dt\n    const top = Math.floor((s.y + BOX.y) / T), bottom = Math.floor((s.y + BOX.y + BOX.h - 1) / T)\n    for (let cy = top; cy <= bottom; cy++) {\n      if (s.vx > 0 && solid(Math.floor((nx + BOX.x + BOX.w) / T), cy)) nx = Math.floor((nx + BOX.x + BOX.w) / T) * T - BOX.x - BOX.w\n      if (s.vx < 0 && solid(Math.floor((nx + BOX.x) / T), cy)) nx = (Math.floor((nx + BOX.x) / T) + 1) * T - BOX.x\n    }\n    s.x = nx\n    let ny = s.y + s.vy * dt\n    const left = Math.floor((s.x + BOX.x) / T), right = Math.floor((s.x + BOX.x + BOX.w - 1) / T)\n    s.ground = false\n    if (s.vy > 0) {\n      const feet = s.y + BOX.y + BOX.h, cy = Math.floor((ny + BOX.y + BOX.h) / T)\n      for (let cx = left; cx <= right; cx++) {\n        // A plank holds only what comes down on it from above.\n        if (solid(cx, cy) || (plank(cx, cy) && feet <= cy * T + 1)) {\n          ny = cy * T - BOX.y - BOX.h\n          s.vy = 0\n          s.ground = true\n          break\n        }\n      }\n    } else if (s.vy < 0) {\n      const cy = Math.floor((ny + BOX.y) / T)\n      for (let cx = left; cx <= right; cx++) {\n        if (solid(cx, cy)) {\n          ny = (cy + 1) * T - BOX.y\n          s.vy = 0\n          break\n        }\n      }\n    }\n    s.y = ny\n    // Down the pit: back to the start.\n    if (s.y > ROWS * T) Object.assign(s, { x: START.x, y: START.y, vx: 0, vy: 0 })\n    const [hx, hy] = [s.x + 8, s.y + 9]\n    CRYSTALS.forEach(([x, y], i) => {\n      if (!s.got.includes(i) && Math.abs(x + 8 - hx) < 10 && Math.abs(y + 8 - hy) < 12) s.got = [...s.got, i]\n    })\n    if (Math.abs(LX + 8 - hx) < 10 && Math.abs(LY + 8 - hy) < 14) {\n      s.lit = true\n      s.vx = 0\n    }\n  }\n\n  // It moves only while a key is held or the hero is in the air, in steps of a 60th of\n  // a second at most, however far apart the frames come.\n  let last = 0\n  function frame(t: number) {\n    let dt = last ? Math.min((t - last) / 1000, 0.25) : 0\n    last = t\n    while (dt > 0 && !state.lit && (held.left || held.right || held.jump || !state.ground || state.vx)) {\n      step(Math.min(dt, 1 / 60))\n      dt -= 1 / 60\n    }\n    requestAnimationFrame(frame)\n  }\n  requestAnimationFrame(frame)\n\n  const KEYS: Record<string, \"left\" | \"right\" | \"jump\"> = { ArrowLeft: \"left\", a: \"left\", ArrowRight: \"right\", d: \"right\", \" \": \"jump\", ArrowUp: \"jump\", w: \"jump\" }\n  const key = (down: boolean) => (e: { key: string }) => {\n    const k = KEYS[e.key]\n    if (k) held[k] = down\n  }\n  const hold = (k: \"left\" | \"right\" | \"jump\", down: boolean) => () => {\n    held[k] = down\n  }\n\n  // A press that slides off its button lets go too.\n  const leave = (k: \"left\" | \"right\" | \"jump\") => (p: unknown) => {\n    if (!p) held[k] = false\n  }\n\n  function again() {\n    Object.assign(state, { x: START.x, y: START.y, vx: 0, vy: 0, ground: true, facing: 1, got: [], lit: false })\n  }\n\n  function draw(g: any) {\n    const s = state\n    g.fill({ linear: [0, 0, 0, 192], stops: [[0, \"#232a4a\"], [1, \"#5d547e\"]] }).rect(0, 0, 320, 192)\n    g.fill(\"#f4ead0\").circle(262, 34, 11)\n    g.dots([24, 20, 1, 70, 42, 0.8, 120, 16, 1.2, 168, 36, 0.8, 212, 14, 1, 300, 62, 0.8, 40, 70, 0.8], { fill: \"#f4ead0\" })\n    g.fill(\"#30385c\").path(\"M0 150 C40 110 80 112 120 140 C160 112 210 104 250 136 C280 118 300 120 320 128 L320 192 L0 192 Z\")\n    g.tiles(TILES, { tw: T, th: T, w: 320, h: 192, cols: COLS, rows: ROWS, cells })\n    CRYSTALS.forEach(([x, y], i) => {\n      if (!s.got.includes(i)) g.image(TILES, x, y, T, T, { sx: 0, sy: T, sw: T, sh: T, smooth: false })\n    })\n    if (s.lit) g.group({ blend: \"screen\" }, (l: any) => l.fill({ radial: [LX + 8, LY + 4, 48], stops: [[0, \"#ffd36b\"], [1, \"transparent\"]] }).circle(LX + 8, LY + 4, 48))\n    const pose = !s.ground ? 3 : s.vx ? 1 + (Math.floor(s.x / 6) % 2) : 0\n    g.image(HERO, Math.round(s.x), Math.round(s.y), T, T, { sx: pose * T, sy: 0, sw: T, sh: T, flip: s.facing < 0 ? \"x\" : \"none\", smooth: false })\n  }\n\n  export default function View() {\n    return (\n      <col class=\"w-full max-w-[512px] gap-3 p-4 rounded-2xl bg-raised border border-line\" onKeyDown={key(true)} onKeyUp={key(false)}>\n        <row class=\"items-center gap-2\">\n          <h3 class=\"text-[15px] font-semibold\">Lantern run</h3>\n          <spacer />\n          <text class=\"text-xs text-ink-3 tabular-nums\">{state.got.length} of {CRYSTALS.length} crystals</text>\n        </row>\n        <canvas viewBox=\"0 0 320 192\" class=\"w-full rounded-xl\" draw={draw} />\n        {state.lit\n          ? <row class=\"items-center gap-2\">\n              <text class=\"text-sm\">The lantern is lit</text>\n              <spacer />\n              <button variant=\"secondary\" onClick={again}>Play again</button>\n            </row>\n          : <row class=\"items-center gap-2\">\n              <button variant=\"secondary\" onPointerDown={hold(\"left\", true)} onPointerUp={hold(\"left\", false)} onHover={leave(\"left\")}><icon name=\"arrow-left\" /></button>\n              <button variant=\"secondary\" onPointerDown={hold(\"right\", true)} onPointerUp={hold(\"right\", false)} onHover={leave(\"right\")}><icon name=\"arrow-right\" /></button>\n              <spacer />\n              <text class=\"text-xs text-ink-3\">Arrows to run, Space to jump</text>\n              <button variant=\"secondary\" onPointerDown={hold(\"jump\", true)} onPointerUp={hold(\"jump\", false)} onHover={leave(\"jump\")}><icon name=\"arrow-up\" /></button>\n            </row>}\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": "full",
+       "maxw": 512,
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 15,
+           "weight": 600,
+           "lh": 1.375
+          },
+          "runs": [
+           {
+            "text": "Lantern run"
+           }
+          ],
+          "heading": 3
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "lh": 1.4,
+           "num": "tabular"
+          },
+          "runs": [
+           {
+            "text": "0 of 4 crystals"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "draw",
+        "id": "n6",
+        "s": {
+         "w": "full",
+         "r": [
+          14,
+          14,
+          14,
+          14
+         ],
+         "aspect": 1.6666666666666667
+        },
+        "vb": [
+         0,
+         0,
+         320,
+         192
+        ],
+        "ops": [
+         {
+          "op": "path",
+          "d": [
+           [
+            "M",
+            0,
+            0
+           ],
+           [
+            "L",
+            320,
+            0
+           ],
+           [
+            "L",
+            320,
+            192
+           ],
+           [
+            "L",
+            0,
+            192
+           ],
+           [
+            "Z"
+           ]
+          ],
+          "fill": {
+           "linear": [
+            0,
+            0,
+            0,
+            192
+           ],
+           "stops": [
+            [
+             0,
+             "#232a4a"
+            ],
+            [
+             1,
+             "#5d547e"
+            ]
+           ]
+          }
+         },
+         {
+          "op": "path",
+          "d": [
+           [
+            "M",
+            273,
+            34
+           ],
+           [
+            "C",
+            273,
+            40.075,
+            268.075,
+            45,
+            262,
+            45
+           ],
+           [
+            "C",
+            255.925,
+            45,
+            251,
+            40.075,
+            251,
+            34
+           ],
+           [
+            "C",
+            251,
+            27.925,
+            255.925,
+            23,
+            262,
+            23
+           ],
+           [
+            "C",
+            268.075,
+            23,
+            273,
+            27.925,
+            273,
+            34
+           ],
+           [
+            "Z"
+           ]
+          ],
+          "fill": "#f4ead0"
+         },
+         {
+          "op": "dots",
+          "xyr": [
+           24,
+           20,
+           1,
+           70,
+           42,
+           0.8,
+           120,
+           16,
+           1.2,
+           168,
+           36,
+           0.8,
+           212,
+           14,
+           1,
+           300,
+           62,
+           0.8,
+           40,
+           70,
+           0.8
+          ],
+          "fill": "#f4ead0"
+         },
+         {
+          "op": "path",
+          "d": [
+           [
+            "M",
+            0,
+            150
+           ],
+           [
+            "C",
+            40,
+            110,
+            80,
+            112,
+            120,
+            140
+           ],
+           [
+            "C",
+            160,
+            112,
+            210,
+            104,
+            250,
+            136
+           ],
+           [
+            "C",
+            280,
+            118,
+            300,
+            120,
+            320,
+            128
+           ],
+           [
+            "L",
+            320,
+            192
+           ],
+           [
+            "L",
+            0,
+            192
+           ],
+           [
+            "Z"
+           ]
+          ],
+          "fill": "#30385c"
+         },
+         {
+          "op": "tiles",
+          "tw": 16,
+          "th": 16,
+          "x": 0,
+          "y": 0,
+          "w": 320,
+          "h": 192,
+          "cols": 20,
+          "rows": 12,
+          "cells": [
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           3,
+           3,
+           3,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           7,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           3,
+           3,
+           3,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           2,
+           2,
+           2,
+           2,
+           2,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           2,
+           2,
+           2,
+           2,
+           2,
+           -1,
+           -1,
+           3,
+           3,
+           3,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           2,
+           2,
+           2,
+           2,
+           2,
+           -1,
+           6,
+           -1,
+           -1,
+           5,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           -1,
+           6,
+           -1,
+           -1,
+           2,
+           2,
+           2,
+           2,
+           2,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           -1,
+           -1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           -1,
+           -1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1,
+           1
+          ],
+          "file": "0ab471c32e143fc0a934bfad38fe9224e5bb118fd2385abcca01c5f633713eb9",
+          "iw": 64,
+          "ih": 32
+         },
+         {
+          "op": "image",
+          "x": 176,
+          "y": 48,
+          "w": 16,
+          "h": 16,
+          "src": [
+           0,
+           16,
+           16,
+           16
+          ],
+          "smooth": false,
+          "file": "0ab471c32e143fc0a934bfad38fe9224e5bb118fd2385abcca01c5f633713eb9",
+          "iw": 64,
+          "ih": 32
+         },
+         {
+          "op": "image",
+          "x": 112,
+          "y": 80,
+          "w": 16,
+          "h": 16,
+          "src": [
+           0,
+           16,
+           16,
+           16
+          ],
+          "smooth": false,
+          "file": "0ab471c32e143fc0a934bfad38fe9224e5bb118fd2385abcca01c5f633713eb9",
+          "iw": 64,
+          "ih": 32
+         },
+         {
+          "op": "image",
+          "x": 256,
+          "y": 80,
+          "w": 16,
+          "h": 16,
+          "src": [
+           0,
+           16,
+           16,
+           16
+          ],
+          "smooth": false,
+          "file": "0ab471c32e143fc0a934bfad38fe9224e5bb118fd2385abcca01c5f633713eb9",
+          "iw": 64,
+          "ih": 32
+         },
+         {
+          "op": "image",
+          "x": 48,
+          "y": 112,
+          "w": 16,
+          "h": 16,
+          "src": [
+           0,
+           16,
+           16,
+           16
+          ],
+          "smooth": false,
+          "file": "0ab471c32e143fc0a934bfad38fe9224e5bb118fd2385abcca01c5f633713eb9",
+          "iw": 64,
+          "ih": 32
+         },
+         {
+          "op": "image",
+          "x": 16,
+          "y": 144,
+          "w": 16,
+          "h": 16,
+          "src": [
+           0,
+           0,
+           16,
+           16
+          ],
+          "smooth": false,
+          "file": "e49fae2132fa4a6e7a3352029b352d98cba2ea26da3e7d17a2e044eca8337efe",
+          "iw": 64,
+          "ih": 16
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n7",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n8",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "n9",
+            "name": "arrow-left",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                19
+               ],
+               [
+                "L",
+                5,
+                12
+               ],
+               [
+                "L",
+                12,
+                5
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                19,
+                12
+               ],
+               [
+                "L",
+                5,
+                12
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "ptr": {
+           "down": "h0",
+           "up": "h1",
+           "hover": "h2"
+          }
+         },
+         {
+          "t": "box",
+          "id": "n10",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "n11",
+            "name": "arrow-right",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                5,
+                12
+               ],
+               [
+                "L",
+                19,
+                12
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                5
+               ],
+               [
+                "L",
+                19,
+                12
+               ],
+               [
+                "L",
+                12,
+                19
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "ptr": {
+           "down": "h3",
+           "up": "h4",
+           "hover": "h5"
+          }
+         },
+         {
+          "t": "box",
+          "id": "n12",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n13",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "lh": 1.4
+          },
+          "runs": [
+           {
+            "text": "Arrows to run, Space to jump"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n14",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "n15",
+            "name": "arrow-up",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                5,
+                12
+               ],
+               [
+                "L",
+                12,
+                5
+               ],
+               [
+                "L",
+                19,
+                12
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                12,
+                19
+               ],
+               [
+                "L",
+                12,
+                5
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ]
+           }
+          ],
+          "ptr": {
+           "down": "h6",
+           "up": "h7",
+           "hover": "h8"
+          }
+         }
+        ]
+       }
+      ],
+      "keys": {
+       "down": "h9",
+       "up": "h10"
+      }
+     }
+    ]
+   },
+   "state": {
+    "x": 16,
+    "y": 144,
+    "vx": 0,
+    "vy": 0,
+    "ground": true,
+    "facing": 1,
+    "got": [],
+    "lit": false
+   }
+  }
+ },
+ {
+  "name": "pomodoro",
+  "view": {
+   "v": 1,
+   "title": "pomodoro",
+   "width": "fill",
+   "actions": [
+    "remind"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"pomodoro\" actions=\"remind\">\n<script>\n  const FOCUS = 25 * 60000\n  const BREAK = 5 * 60000\n  const ROUNDS = 4\n  export const state = { phase: \"idle\", round: 1, ends: 0, now: Date.now(), plan: false }\n  setInterval(() => (state.now = Date.now()), 1000)\n  // What's still set, as the view starts: one stopped from its menu is gone.\n  act(\"reminders\").then((all: { id: string }[]) => {\n    state.plan = all.some((r) => r.id === \"plan\")\n    if (state.phase === \"focus\" && !all.some((r) => r.id === \"round\")) state.phase = \"idle\"\n  })\n\n  const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: \"numeric\", minute: \"2-digit\" })\n\n  async function focus() {\n    // A notification when the round's done, though the view isn't on screen.\n    const r = await act(\"remind\", { in: \"25m\", text: \"Time for a break\", id: \"round\" })\n    Object.assign(state, { phase: \"focus\", ends: r.at })\n  }\n\n  async function stop() {\n    await act(\"unremind\", \"round\")\n    Object.assign(state, { phase: \"idle\", ends: 0 })\n  }\n\n  async function plan() {\n    if (state.plan) await act(\"unremind\", \"plan\")\n    else await act(\"remind\", { every: \"weekday\", at: \"09:00\", text: \"Plan the day\", id: \"plan\" })\n    state.plan = !state.plan\n  }\n\n  // The round came to its end: a break, and the next round after it.\n  export function onReminder(r: { id: string; at: number }) {\n    if (r.id !== \"round\") return\n    Object.assign(state, { phase: \"break\", ends: r.at + BREAK, round: state.round % ROUNDS + 1 })\n  }\n\n  export default function View() {\n    const left = Math.max(0, state.ends - state.now)\n    const shown = state.phase === \"idle\" ? FOCUS : left\n    const mm = String(Math.floor(shown / 60000)).padStart(2, \"0\")\n    const ss = String(Math.floor(shown / 1000) % 60).padStart(2, \"0\")\n    const line = state.phase === \"focus\" ? `Focus. A break at ${clock(state.ends)}.` : state.phase === \"break\" ? (left > 0 ? `A break until ${clock(state.ends)}.` : \"The break's over.\") : \"25 minutes of focus, then 5 off.\"\n    const done = state.phase === \"focus\" ? 1 - left / FOCUS : 0\n    return (\n      <col class=\"p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]\">\n        <row class=\"items-center mb-3.5\">\n          <text class=\"text-lg font-semibold tracking-tight\">pomodoro</text>\n          <box class=\"flex-1\" />\n          <text class=\"font-mono text-[13px] text-ink-2\">round {state.round} of {ROUNDS}</text>\n        </row>\n        <text class=\"text-[56px] leading-none font-semibold tracking-tighter tabular-nums\">{mm}:{ss}</text>\n        <text class=\"text-sm text-ink-2 mt-1.5 mb-3.5\">{line}</text>\n        <row class=\"gap-1.5 mb-4\">\n          {Array.from({ length: ROUNDS }, (_, i) => (\n            <box class=\"flex-1 h-1.5 rounded-full bg-raised-2 overflow-hidden\">\n              <box class=\"h-full rounded-full bg-apricot\" style={`width: ${i + 1 < state.round ? 100 : i + 1 === state.round ? Math.round(done * 100) : 0}%`} />\n            </box>\n          ))}\n        </row>\n        <row class=\"gap-2 items-center\">\n          {state.phase === \"focus\"\n            ? <button variant=\"primary\" onClick={stop}>Stop</button>\n            : <button variant=\"primary\" onClick={focus}>{state.phase === \"break\" ? \"Next round\" : \"Start\"}</button>}\n          <box class=\"flex-1\" />\n          <button variant=\"ghost\" onClick={plan}>\n            <icon name={state.plan ? \"bell-off\" : \"bell\"} size=\"14\" />\n            {state.plan ? \"Weekdays 09:00\" : \"Plan at 09:00\"}\n          </button>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": "full",
+       "maxw": 380,
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        14,
+        14,
+        14,
+        14
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "v": {
+       "sm": {
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ]
+       }
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "m": [
+          0,
+          0,
+          14,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 16,
+           "weight": 600,
+           "lh": 1.5,
+           "track": -0.025
+          },
+          "runs": [
+           {
+            "text": "pomodoro"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-2",
+           "size": 13,
+           "font": "mono"
+          },
+          "runs": [
+           {
+            "text": "round 1 of 4"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n6",
+        "s": {
+         "size": 56,
+         "weight": 600,
+         "lh": 1.0,
+         "track": -0.05,
+         "num": "tabular"
+        },
+        "runs": [
+         {
+          "text": "25:00"
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n7",
+        "s": {
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "m": [
+          6,
+          0,
+          14,
+          0
+         ]
+        },
+        "runs": [
+         {
+          "text": "25 minutes of focus, then 5 off."
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n8",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          6,
+          6
+         ],
+         "m": [
+          0,
+          0,
+          16,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n9",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n10",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n11",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n12",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n13",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n14",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n15",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n16",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n18",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@button-ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@button",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "opacity": 0.9
+           },
+           "pressed": {
+            "opacity": 0.8
+           }
+          },
+          "runs": [
+           {
+            "text": "Start"
+           }
+          ],
+          "press": {
+           "handler": "h0"
+          }
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n20",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "n21",
+            "name": "bell",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6,
+                8
+               ],
+               [
+                "C",
+                6,
+                4.686,
+                8.686,
+                2,
+                12,
+                2
+               ],
+               [
+                "C",
+                15.314,
+                2,
+                18,
+                4.686,
+                18,
+                8
+               ],
+               [
+                "C",
+                18,
+                15,
+                21,
+                17,
+                21,
+                17
+               ],
+               [
+                "L",
+                3,
+                17
+               ],
+               [
+                "C",
+                3,
+                17,
+                6,
+                15,
+                6,
+                8
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10.3,
+                21
+               ],
+               [
+                "C",
+                10.641,
+                21.62,
+                11.292,
+                22.005,
+                12,
+                22.005
+               ],
+               [
+                "C",
+                12.708,
+                22.005,
+                13.359,
+                21.62,
+                13.7,
+                21
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           },
+           {
+            "t": "text",
+            "id": "n22",
+            "runs": [
+             {
+              "text": "Plan at 09:00"
+             }
+            ]
+           }
+          ],
+          "press": {
+           "handler": "h1"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "phase": "idle",
+    "round": 1,
+    "ends": 0,
+    "now": 1796341905870,
+    "plan": false
    }
   }
  },

@@ -277,7 +277,10 @@ A `canvas` draws from commands, for what's easier as code than as markup: many s
 ]} />
 ```
 
-The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+
+- `image` (`file`, `x`, `y`, `w`, `h`): a picture in the box. `file` takes whatever an `img`'s `src` takes, a path in the agent's folder, an https address, a `data:` picture or a loom file, and it's kept as the person's file when the view is shown, as an `img`'s is, a view with logic's at each drawing too; it counts towards a view's 30 pictures. The picture covers the box, cut to it, unless `sx`, `sy`, `sw` and `sh` (in the picture's pixels, as loom keeps it: at most 1,600 a side) name a part of it to stretch over the box instead, as a sprite sheet's frame, drawn at its own size where `w` and `h` are left out. `flip` mirrors it in the box (`x`, `y` or `xy`), `"smooth": false` keeps its pixels sharp as it's scaled, and `alpha` works.
+- `tiles` (`file`, `tw`, `th`, `cols`, `rows`, `cells`, and `x`, `y`, `w`, `h`): a tile map in one command. `file` is a tile set, as an `image`'s is, cut into tiles `tw` × `th` of its pixels and numbered from its top left, row by row. `cells` is a tile number for each of the `cols` × `rows` cells, row by row, or a list of rows, −1 for none; 256 × 256 cells a command, which count towards a view's 262,144. The cells fill the box, the tiles at their own size where `w` and `h` are left out, side by side with no seam, sharp unless `"smooth": true`, and `alpha` works.
 
 - `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`: `[x, y, w, h, …]`, `r`): many shapes in one command, with `fill` for all or `fills`, a colour each. A view draws up to 50,000 shapes this way.
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, and `palette` with `cells`, a character a cell from `0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`, `.` for none; or `rgba`, the cells as RGBA bytes in base64): a grid of cells over the box, sharp unless `"smooth": true`. 256 × 256 cells a command, 262,144 a view.
@@ -285,7 +288,7 @@ The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `po
 
 A shape with a stroke takes `draw`, how much of it is drawn from its start, 0 to 1.
 
-Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space, and its pointer handlers, a drag's moves too ([Logic](#logic)). At most 20,000 commands.
+Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` and `tiles`, which have only `alpha`, can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space, and its pointer handlers, a drag's moves too ([Logic](#logic)). At most 20,000 commands.
 
 With logic, `draw` can also be a function that draws by calls, which the Worker turns into the same commands:
 
@@ -296,11 +299,11 @@ With logic, `draw` can also be a function that draws by calls, which the Worker 
 }} />
 ```
 
-`g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
+`g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `tiles(file, {tw, th, cols, rows, cells})`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
 
 A drawing in a box with rounded corners (`rounded-…`) is cut to them on every app, as `overflow-hidden` would cut it on the web.
 
-The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
+The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, pixels, tiles, or a picture that is sharp, see-through or a part of one into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
 
 ### Motion in a drawing
 
@@ -438,8 +441,11 @@ What a view can make happen outside itself is a short list, each declared on the
 | `export` | Keeps a picture or a PDF of an element or the whole view as the person's file ([Export](#export)) | `act("export", {node: "art", name: "my art"})` from a click's handler |
 | `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
 | `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
+| `remind` | Notifies the person later, though no one has the view on screen; pressing the notification opens the view ([Reminders](#reminders)). `unremind` and `reminders` come with it | `<button action="remind" value={{"in": "10m", "text": "Tea's ready"}}>`, `act("remind", {every: "day", at: "20:00", text: "Log today's run", id: "habit"})` |
+| `fetch` | Fetches from an https address on a host the person said yes to, from a script only ([Fetch](#fetch)) | `act("fetch", url)`, `act("fetch", {url, method: "POST", body, headers, as})` |
+| `tool` | Calls a tool of its agent's MCP servers that the view names in `tools`, from a script only ([Tools](#tools)) | `<view actions="tool" tools="acta.list_tasks acta.update_task">`, `act("tool", {tool: "acta.list_tasks", args: {board}})` |
 
-- An action from a press is the person's: `open`, `copy`, `export` and `reply` work only from their click or key, never from a timer.
+- An action from a press is the person's: `open`, `copy`, `export`, `reply` and `remind` work only from their click or key, never from a timer, and so does a `tool` that changes anything.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
@@ -523,6 +529,36 @@ A view still has no network. The instance reads for it, on the terms its `<data>
 - **A read that fails** keeps the rows it had, and the view's `data_errors` says why, by name, for the agent (`read_view`).
 - **From an agent.** `update_view` with `data` stays the way an agent or a routine feeds a view what loom doesn't read itself.
 
+## Fetch
+
+A view's script can look things up as the person goes, as a dictionary or a currency converter does, without waking its agent (the gallery's `dictionary`).
+
+```tsx
+// <view actions="fetch">
+const found = await act("fetch", `https://api.dictionaryapi.dev/api/v2/entries/en/${word}`)
+const sent = await act("fetch", { url: "https://api.example.com/notes", method: "POST", body: { text }, headers: { Authorization: { secret: "EXAMPLE_TOKEN", prefix: "Bearer " } } })
+```
+
+- **What it asks.** A GET, or a POST with `body` sent as JSON, to an https address on a public host, as an address in `<data url>` is read: 1 MB at most, within 5 seconds, with loom's own User-Agent and no cookies, and no redirect followed. `as` says what it resolves with: `json` (the default), `text`, or `rows`, the list at `pick` of JSON or CSV's rows, as `<data>` gives them. A host that answers anything but 2xx rejects, saying so ("api.dictionaryapi.dev answered 404").
+- **The person's yes.** It goes only to a host the person said yes to for the view's agent, the same yes `<data url>` has. A fetch to one without it waits on them, and the view's tab asks, the host and "as it's used", **Allow** and **Not now**: a yes sends it, and every other fetch of that agent's views waiting on that host; Not now rejects it, for that view, and its later fetches there are refused at once.
+- **A secret in its headers.** A header is text, or one of the person's secrets by name, `{secret, prefix}`, as `fetch_with_secrets` takes it. One goes only to a host the person allowed it in calls to for the view's agent (`ask_secret`'s `{"in": "calls", "host"}`); the instance puts it in, and hides it in what comes back, so the script never sees it.
+- **30 a minute** for a view, and as many waiting on the person at once. A fetch still waiting when the view's Worker stops goes with it, and so does its ask on the tab.
+
+## Tools
+
+A view's script can call tools of its agent's MCP servers, as a board you move cards on or an inbox you triage does, without waking its agent for each press.
+
+```tsx
+// <view actions="tool" tools="acta.list_tasks acta.update_task">
+const { tasks } = await act("tool", { tool: "acta.list_tasks", args: { board: "aaen-studios/loom" } })
+await act("tool", { tool: "acta.update_task", args: { board: "aaen-studios/loom", task: id, status: "done" } })
+```
+
+- **Only what it names.** `tools` on the `<view>` names each tool as its server and the tool, 20 at most; a script calls no other. Each is one of the agent's own MCP servers, reached over HTTP; a secluded agent's views reach none.
+- **As the agent runs it.** The instance calls it as the person, under the same rules as the agent's calls in a script (PLAN.md, "Code Mode"): the person's rules first, then the agent's permission mode, a tool marked `readOnlyHint` as a read and the rest as other. One the mode asks about asks the person on an approval card in the view's chat, under the view's title, while the script waits, and a no rejects. While they're asked about a tool, the view's other calls of it are refused; a view that isn't in a chat, as an app opened on its own, can't ask, so the call is refused; and a question still open when the view's Worker stops goes with it. One that sends as the person goes only where one of their rules allows it, since a view has no reply to put a draft in.
+- **Reads and changes.** A tool that only reads can be called any time the view is on screen. One that changes anything only from the person's press. 30 calls a minute for a view. Each call is in the activity log, from the view.
+- **What it gives** is the tool's structured content, or else its text, parsed when it's JSON, as in a script; a tool that fails rejects with what it said. What the server was given from the person's secrets is hidden in both.
+
 ## State without a script
 
 `keep` on a `<view>` without a script keeps its fields: each `input`, `select`, `segmented` and `toggle` with a `name` keeps what the person sets in the view's `state`, on the instance, and every device of theirs shows it.
@@ -548,6 +584,18 @@ A view can name other agents of the person's that may act on it, besides its own
 - **An agent reads it** with `read_view` (`id`, `message`): its title, `rev` and `state`, its data's names and sizes, `data_errors`, what waits on the person's yes, the agents it names, and its logic's log and why it stopped.
 
 So noughts and crosses between Moss and Juniper is one view in Moss's reply (the gallery's `noughts-agents`): its script keeps the board and whose turn it is, each move wakes the other with `act("agent", …)`, and each plays with `view_call`.
+
+## Reminders
+
+A view can remind its person later, as a pomodoro, a tea timer or a habit tracker does, though no one has it on screen (the gallery's `pomodoro`).
+
+- **Setting one.** `act("remind", {in, text, id})` from a press, or `<button action="remind" value={…}>`. `in` is how long from now (`90s`, `25m`, `2h`, `1h30m`, `2d`, or seconds as a number); or `at`, a time: `"20:00"` is the next 20:00 on the person's clock, `"2026-12-24T18:00"` a day and time on it, and `"2026-12-24T18:00+01:00"` one with its own zone. `every` (`day`, `weekday` or `week`) with `at` comes again at that time, a weekly one on the weekday it first comes. `text` is what it says, 200 bytes at most. `id` names it, 40 bytes at most, `r1`, `r2`… when it's left out; setting one with an id the view has already moves that one. It resolves with the reminder as the view sees it, `{id, at, every, text}`, `at` in Unix ms.
+- **Stopping and listing.** `act("unremind", id)` stops one, and resolves with whether there was one; `act("reminders")` gives them all, soonest first. Neither needs a press.
+- **When it comes**, the person is notified as an agent's `notify` is: the agent's name and the view's title, then its words, in the activity log too. Pressing the notification opens the view in its reply, or the app it's of on its own. A view notifies once a minute at most, and one due sooner waits its turn. One that comes once is gone then; one with `every` is set for its next time.
+- **`onReminder`.** A script that exports `onReminder(r)` has it called with the reminder when it comes, in a Worker started for it when no one has the view on screen, so a pomodoro moves on to its break off screen. It can't set another from there, since only a press can.
+- **In the apps.** The view's menu has Reminders: each one with its words and when it comes ("Now" once its time has come and its notification waits its turn), which the person stops with × on the desktop or a tap on the iPhone, whatever the view declares.
+- **Limits.** 20 a view, 200 a person, a year ahead at most. A view that's gone, or an app that's removed, takes its reminders with it; a view saved as an app gives them to the app.
+- IR: a view with reminders has `reminders` ([weft-ir.md](weft-ir.md#the-view)). Protocol: `view.changed`'s `reminders`, `view.unremind`, and the `notify` event's `message`, `view` and `app` ([protocol.md, "Views"](../protocol/protocol.md#views)).
 
 ## Sound
 
@@ -769,7 +817,7 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 - **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run, a kept field or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`, and for a view with data from outside its `asks` and `data_errors`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw, and what a drag's moves draw when they change only what's drawn, goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
 - **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers, logic and data from outside run only for what someone sees, `view.keep` (`message`, `view`, `name`, `value`) for a kept field, `view.allow` (`message`, `view`, `host`, `allow`) for the person's yes or Not now to an address, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action`, `view.keep` and `view.filter` take `app` in place of `message` and `view`. Files picked, dropped or pasted in a view are uploaded first and go as a list of `{file, name, mime, size, w?, h?}`: the `value` of `view.event` and `view.keep`, `files` on `view.action`, and `answer.values` or `answer.files` on the person's `send` ([Files](#files)).
 - **To the app that pressed.** `view.copy` (`message`, `view`, and `text`, or the picture's `file`, `name`, `mime`, `width` and `height`) and `view.open` (`message`, `view`, `url`), from a script's `copy` and `open`.
-- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects` and `pixels`, `particles`, file fields and drop boxes, and `audio` and `video`. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
+- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects`, `pixels` and `tiles` and its pictures' parts, flips, sharpness and `alpha`, `particles`, file fields and drop boxes, and `audio` and `video`. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
 
 ## The tree the apps draw
@@ -907,7 +955,7 @@ file = "examples/budget.weft"
 | An address | read every minute at least, 1 MB, 5 s, 10,000 rows |
 | A chart | 12 series, 2,000 points |
 | A drawing | 20,000 ops or commands; 50,000 shapes in batches a view |
-| Pixels | 256 × 256 cells a command, 262,144 a view |
+| Pixels and tiles | 256 × 256 cells a command, 262,144 a view |
 | Logic | 100 ms an event, timer or frame, 32 MB, state 256 KB, 30 events a second |
 | Frames from logic | 60 a second to the same machine, 30 to others; one kept `view.changed` a second |
 | Views in a reply | 12 |
@@ -917,6 +965,9 @@ file = "examples/budget.weft"
 | Sound | 32 sounds and 32 voices at once a view; a file 10 MB and 60 s; 4 sequencers of 8 tracks of 64 steps; `play` 60 a second |
 | Audio and video | 8 a view, 64 MB a file |
 | Files | 10 a pick, a drop or a paste, 25 MB each; `act("file")` reads 1 MB as words and a picture fit within 256 × 256, of the newest 200 a view was given |
+| Reminders | 20 a view and 200 a person, a year ahead at most; a view's notifications a minute apart |
+| A script's fetch | 30 a minute for a view; 1 MB, 5 s; a POST's body 64 KB |
+| A script's tools | 20 named a view; 30 calls a minute; a call 30 s |
 
 ## Examples
 
