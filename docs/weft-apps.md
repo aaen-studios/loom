@@ -77,9 +77,7 @@ Pointers, wheels and keys, the range, the colour with the desktop's own picker, 
 
 ## Saved apps
 
-Saving, the one state, the chip, opening an app on the desktop and the iPhone, and `show_view({app})` are in [weft-spec.md](weft-spec.md#apps) and [protocol.md](../protocol/protocol.md#apps). What's left:
-
-- **The person removes an app** in Settings › Agents › Skills, beside saved components (renders first), as an agent does with `remove_app`.
+Saving, by an agent or from a view's menu, the one state, the chip, opening an app on the desktop and the iPhone, its filters and replies on its own, `show_view({app})`, and listing and removing apps in Settings are in [weft-spec.md](weft-spec.md#apps) and [protocol.md](../protocol/protocol.md#apps).
 
 ## Limits
 
@@ -120,5 +118,5 @@ One card each under LOO-603 (part of LOO-517), each with its gallery example, te
 4. **Sound**, LOO-607 (the engines, sounds, the sequencer, drums, `play`, `fx`, haptics, the setting and mute, audio and video).
 5. **Live data from outside**, LOO-608 (weather, an address with the person's yes).
 6. **Shared state**, LOO-609 (`keep`, `read_view`, `patch`, agents that play, `view_call`).
-7. **Saved apps**, LOO-610 (`save_view`, the chip, opening from anywhere, `show_view({app})`).
+7. **Saved apps**, LOO-610 (`save_view`, the chip, opening from anywhere, `show_view({app})`), and LOO-638 to LOO-642 (Save as app…, Settings' list and Remove, filters and replies on its own, apps in replies still being written, an app's pictures everywhere).
 8. **Export**, LOO-611 (`act("export")`, `act("copy")` of a picture, the view's menu, `export_view`).

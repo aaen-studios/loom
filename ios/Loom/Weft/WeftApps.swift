@@ -3,8 +3,10 @@ import UIKit
 // The person's saved apps (docs/weft-spec.md, "Apps"; protocol.md, "Apps"), as
 // desktop/src/model/weft_apps.rs has them: views kept by name, with one state wherever
 // they're open. The instance keeps them and runs each one's logic; this keeps the list
-// (`app.list`), the app open on its own in its sheet (`app.open`), and every view open
-// from an app as `app.changed` says, wherever this app has it.
+// (`app.list`, for the search and Settings › Apps), the app open on its own in its
+// sheet (`app.open`) with the filters and sorts picked in it here, and every view open
+// from an app as `app.changed` says, wherever this app has it. A view's menu saves one
+// (`app.save`), and Settings › Apps removes one (`app.remove`).
 
 /// An app's id, name and Lucide icon, with the icon's ops, as a view open from it, its
 /// chip and the list have them.
@@ -78,6 +80,9 @@ struct WeftApps: Sendable {
     var refused: String?
     /// Whether the app's sheet shows: from its open until it's closed.
     var shown = false
+    /// Whether it was opened from Settings › Apps, whose page shows its sheet, over
+    /// Settings, in place of the chat's.
+    var fromSettings = false
 
     /// The id of the app open here, or asked for.
     var id: String? { asked ?? open?.id }
@@ -87,6 +92,28 @@ extension Model {
     /// Asks for the person's apps (`app.list`), for the search to find.
     func loadApps() -> JSON {
         ["t": "cmd", "id": JSON(id("app.apps_list")), "name": "app.list"]
+    }
+
+    /// Keeps the view `view` in `message` as one of the person's apps, by `name`
+    /// (`app.save`): it becomes the app, with its chip after it.
+    func saveApp(message: String, view: String, name: String) -> JSON {
+        ["t": "cmd", "id": JSON(id("app.app_save")), "name": "app.save",
+         "args": ["message": JSON(message), "view": JSON(view), "name": JSON(name)]]
+    }
+
+    /// Removes the app `app` (`app.remove`), which the person said yes to. Where it was
+    /// open, the view stays as it is; `app.removed` takes it off the list.
+    func removeApp(_ app: String) -> JSON {
+        ["t": "cmd", "id": JSON(id("app.app_remove")), "name": "app.remove", "args": ["app": JSON(app)]]
+    }
+
+    /// What the app open on its own draws: its view, or the instance's tree for what the
+    /// person picked in it here, kept by its id, with the picks, and when that tree stops
+    /// showing when it's the view's older self's.
+    func appShown(_ v: WeftView) -> (view: WeftView, picked: WeftPicked?, until: Date?) {
+        guard let app = apps.open?.id, let kept = weft.kept[WeftState.key("", app)] else { return (v, nil, nil) }
+        let (tree, until) = kept.shown(rev: v.rev, now: .now)
+        return (tree.flatMap { v.with(tree: $0) } ?? v, kept.picked, until)
     }
 
     /// Opens the app `app` (its id or name) on its own, in its sheet: the instance answers
@@ -105,6 +132,7 @@ extension Model {
     /// Closes the app open on its own, telling the instance, or none when none is.
     func closeApp() -> JSON? {
         apps.shown = false
+        apps.fromSettings = false
         apps.refused = nil
         guard let app = apps.id else { return nil }
         apps.open = nil
@@ -125,13 +153,17 @@ extension Model {
     }
 
     /// A press or a field's change in the app open on its own: `view.event` with its
-    /// handler, `view.keep` for a kept field, or `view.action` for an action of a view
-    /// without logic. A reply, a filter and a sort are a chat's, so do nothing here.
+    /// handler, `view.keep` for a kept field, `view.action` for an action of a view without
+    /// logic, or a filter or a sort kept by the app's id here, with the `view.filter` for
+    /// it. A reply goes as `view.action` too: the person's message in the chat it was
+    /// saved in, which the answer opens under the sheet.
     func appAction(_ a: WAct) -> JSON? {
         guard let app = apps.open?.id else { return nil }
         switch a.action {
-        case "reply", "filter", "sort", "open", "copy":
+        case "open", "copy":
             return nil
+        case "filter", "sort":
+            return viewPick(message: "", view: app, a.action, a.value)
         case "event":
             let args: JSON = ["app": JSON(app), "node": a.value["node"], "handler": a.value["handler"], "value": a.value["value"]]
             return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.event", "args": args]
@@ -145,11 +177,20 @@ extension Model {
         }
     }
 
-    /// The answer to `app.list`, `app.open` or `app.close`, when it's one of theirs.
+    /// The answer to `app.list`, `app.open`, `app.close`, `app.save` or `app.remove`, when
+    /// it's one of theirs.
     func appResult(_ f: JSON) -> Bool {
         let id = f["id"].text
         if id.hasPrefix("app.apps_list") {
             if case .array(let all) = f["value"]["apps"] { apps.list = all.compactMap(SavedApp.init) }
+            return true
+        }
+        if id.hasPrefix("app.app_save") || id.hasPrefix("app.app_remove") {
+            if !f["error"].isNull {
+                notice = f["error"]["message"].string ?? f["error"]["code"].text
+            } else if let app = SavedApp(f["value"]["app"]), apps.list?.contains(where: { $0.id == app.id }) == false {
+                apps.list?.append(app)
+            }
             return true
         }
         if id.hasPrefix("app.app_close") { return true }
@@ -214,6 +255,8 @@ extension Model {
     func appRemoved(_ f: JSON) {
         let app = f["app"].text
         apps.list?.removeAll { $0.id == app }
+        // Its picks here go with it.
+        weft.kept[WeftState.key("", app)] = nil
         if apps.id == app {
             apps.open = nil
             apps.view = nil
@@ -240,10 +283,12 @@ extension Model {
 }
 
 extension Session {
-    /// Opens the app `id` in its sheet, closing another open there first.
-    func showApp(_ id: String) {
+    /// Opens the app `id` in its sheet, closing another open there first: over the chat or
+    /// the list, or over Settings from Settings › Apps.
+    func showApp(_ id: String, fromSettings: Bool = false) {
         if let other = model.apps.id, other != id { send(model.closeApp()) }
         send(model.openApp(id))
+        model.apps.fromSettings = fromSettings
     }
 
     /// Closes the app's sheet.

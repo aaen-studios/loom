@@ -2,7 +2,8 @@
 //! on this device only. Each pick asks the instance for the view's tree with them
 //! (`view.filter`), which is drawn in place of the view's own; when the view itself
 //! changes, it's asked again with the same picks. The instance filters and sorts; this
-//! keeps the picks and which answer shows.
+//! keeps the picks and which answer shows. An app open on its own keeps its picks by
+//! its id, its key's message empty, and asks with `app` (LOO-640).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -102,6 +103,14 @@ impl Model {
         frame
     }
 
+    /// The picks in the app `app` on its own forgotten, as it was removed.
+    pub(super) fn forget_app_picks(&mut self, app: &str) {
+        self.picks.by.remove(&(String::new(), app.to_string()));
+        self.picks
+            .asks
+            .retain(|_, a| !a.key.0.is_empty() || a.key.1 != app);
+    }
+
     /// Whether a view changed under its filtered tree since this was last asked: the
     /// app looks again (`settle_views`) once `KEEP` is over.
     pub fn views_waiting(&mut self) -> bool {
@@ -120,7 +129,11 @@ impl Model {
         let own = self.own_view(&key.0, &key.1)?;
         let cmd = self.id(FILTER);
         let kept = self.picks.by.get_mut(key)?;
-        let args = kept.picked.args(&key.0, &key.1);
+        let args = if key.0.is_empty() {
+            kept.picked.app_args(&key.1)
+        } else {
+            kept.picked.args(&key.0, &key.1)
+        };
         kept.asked = Some((own.clone(), now));
         self.picks.seq += 1;
         self.picks.asks.insert(
@@ -135,8 +148,16 @@ impl Model {
     }
 
     /// The view as it is now, where the chat has it: being written, in a message, or
-    /// in a pin.
+    /// in a pin; or, without a message, the app `view` open on its own.
     fn own_view(&self, message: &str, view: &str) -> Option<Arc<View>> {
+        if message.is_empty() {
+            return self
+                .apps
+                .open
+                .as_ref()
+                .filter(|o| o.app.id == view)
+                .and_then(|o| o.view.clone());
+        }
         let find = |blocks: &[Block]| {
             blocks
                 .iter()
@@ -240,6 +261,16 @@ impl Model {
         }
         for (id, blocks) in self.live.iter_mut() {
             changed |= place(by, id, blocks, now);
+        }
+        // The app open on its own, by its id.
+        let shown = self.apps.open.as_ref().and_then(|o| {
+            let v = o.view.as_ref()?;
+            by.get(&(String::new(), o.app.id.clone()))
+                .map(|k| Arc::new(k.shown(v, now)))
+        });
+        if self.apps.picked != shown {
+            self.apps.picked = shown;
+            changed = true;
         }
         self.picks.placed = !self.picks.by.is_empty();
         changed
@@ -443,6 +474,57 @@ mod tests {
         // Once the wait is over, the view's own new tree, until the answer comes.
         assert!(m.settle_picks(Instant::now() + KEEP + Duration::from_millis(10)));
         assert_eq!(words(&m), "all rows, new");
+    }
+
+    #[test]
+    fn an_app_on_its_own_keeps_its_picks_by_its_id() {
+        let mut m = with_view();
+        let open = m.open_app("app_1");
+        let view = |words: &str, rev: i64| {
+            json!({"id": "view_1", "v": 1, "title": "Sales", "width": "fill", "rev": rev,
+                "tree": tree(words), "app": {"id": "app_1", "name": "Sales", "icon": "chart-line"}})
+        };
+        m.take(&json!({"t": "result", "id": open["id"], "value": {
+            "app": {"id": "app_1", "name": "Sales", "icon": "chart-line", "agent": "a_1"},
+            "view": view("all rows", 1)}}));
+        let pick = json!({"filter": "sales.region", "value": "EU"});
+        let f = m.app_pick("filter", &pick).unwrap();
+        assert_eq!(
+            f["args"],
+            json!({"app": "app_1", "filters": {"sales.region": "EU"}, "sort": {}})
+        );
+        // Its own: the same view in a message isn't picked.
+        assert!(m.messages[0].blocks[0].picked.is_none());
+        let shown = |m: &Model| {
+            let p = m.apps.picked.clone()?;
+            let t = p.tree.clone()?;
+            let crate::weft::Kind::Text { runs } = &t.tree.c[1].kind else {
+                return None;
+            };
+            Some(runs[0].text.clone())
+        };
+        m.take(&answer(&f["id"], "EU rows"));
+        assert_eq!(shown(&m).as_deref(), Some("EU rows"));
+        // The app changed: asked again with the same picks.
+        m.to_send.clear();
+        m.take(
+            &json!({"t": "event", "kind": "app.changed", "app": "app_1", "rev": 2,
+            "tree": tree("all rows, new")}),
+        );
+        assert_eq!(m.to_send.len(), 1);
+        assert_eq!(m.to_send[0]["args"]["app"], "app_1");
+        // Closed and open again, its picks are still there on this device.
+        m.close_app();
+        assert!(m.apps.picked.is_none());
+        let again = m.open_app("app_1");
+        m.take(&json!({"t": "result", "id": again["id"], "value": {
+            "app": {"id": "app_1", "name": "Sales", "icon": "chart-line", "agent": "a_1"},
+            "view": view("all rows, new", 2)}}));
+        let picked = m.apps.picked.clone().unwrap();
+        assert_eq!(picked.filter("sales.region").as_deref(), Some("EU"));
+        // Removed, they're forgotten.
+        m.take(&json!({"t": "event", "kind": "app.removed", "app": "app_1"}));
+        assert!(m.apps.picked.is_none() && m.picks.by.is_empty());
     }
 
     #[test]

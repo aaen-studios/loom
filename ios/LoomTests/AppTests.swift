@@ -82,9 +82,8 @@ struct AppTests {
         // A kept field goes by the app too.
         let kept = try #require(m.appAction(WAct(action: "keep", value: ["name": "boots", "value": true])))
         #expect(kept["name"] == "view.keep" && kept["args"]["app"] == "app_1" && kept["args"]["name"] == "boots" && kept["args"]["value"] == true)
-        // A reply, a filter and a sort are a chat's.
-        #expect(m.appAction(WAct(action: "reply", value: "yes")) == nil)
-        #expect(m.appAction(WAct(action: "filter", value: .null)) == nil)
+        // Opening a link and copying are the app's own.
+        #expect(m.appAction(WAct(action: "copy", value: "yes")) == nil)
         // Gone, it's opened again once caught up; then closed.
         #expect(m.reopenApp() == nil)
         m.take(["t": "core.conn", "state": "offline", "retry_ms": 1000])
@@ -101,6 +100,71 @@ struct AppTests {
         // Removed, it leaves the list.
         m.take(["t": "event", "kind": "app.removed", "seq": 10, "app": "app_1"])
         #expect(m.apps.list?.map(\.id) == ["app_2"])
+    }
+
+    @Test func aViewIsSavedAsAnAppFromItsMenuAndRemoved() throws {
+        let plain = try #require(WeftView(["id": "v1", "v": 1, "title": "Packing", "tree": words("4 things")]))
+        #expect(ViewItem.items(plain) == [.copyPicture, .savePicture, .saveApp])
+        // A view that's one of the person's apps already isn't saved again.
+        let drums = try #require(WeftView(appView("drums", rev: 1, "102 bpm")))
+        #expect(ViewItem.items(drums) == [.copyPicture, .savePicture])
+        #expect(ViewItem.saveApp.title == "Save as app…")
+        #expect(ViewItem.appName("  This   week ") == "This week")
+        #expect(ViewItem.appName("") == "App")
+        #expect(ViewItem.appName(String(repeating: "a", count: 80)).utf8.count == 60)
+        let m = opened()
+        let list = m.loadApps()
+        m.take(["t": "result", "id": list["id"], "value": ["apps": []]])
+        let save = m.saveApp(message: "m_1", view: "v1", name: "Packing")
+        #expect(save["name"] == "app.save" && save["args"] == ["message": "m_1", "view": "v1", "name": "Packing"])
+        m.take(["t": "result", "id": save["id"], "value": ["app": ["id": "app_2", "name": "Packing", "icon": "app-window", "agent": "a_1", "at": 6]]])
+        #expect(m.apps.list?.map(\.id) == ["app_2"])
+        // A name that's taken is said.
+        let again = m.saveApp(message: "m_1", view: "v2", name: "packing")
+        m.take(["t": "result", "id": again["id"], "error": ["code": "bad_request", "message": "You have an app called packing already."]])
+        #expect(m.notice == "You have an app called packing already." && m.apps.list?.count == 1)
+        // Removed from Settings › Apps once the person says so.
+        let remove = m.removeApp("app_2")
+        #expect(remove["name"] == "app.remove" && remove["args"] == ["app": "app_2"])
+        m.take(["t": "result", "id": remove["id"], "value": ["removed": true]])
+        m.take(["t": "event", "kind": "app.removed", "seq": 2, "app": "app_2"])
+        #expect(m.apps.list?.isEmpty == true)
+    }
+
+    @Test func anAppOnItsOwnKeepsItsPicksAndARepliesInItsChat() throws {
+        let m = opened()
+        func open() {
+            let open = m.openApp("app_1")
+            m.take(["t": "result", "id": open["id"], "value": [
+                "app": ["id": "app_1", "name": "drum machine", "icon": "drum", "agent": "a_1"],
+                "view": appView("drums", rev: 3, "All rows")]])
+        }
+        open()
+        let ask = try #require(m.appAction(.filter("kit.kind", "Snare")))
+        #expect(ask["name"] == "view.filter" && ask["args"] == ["app": "app_1", "filters": ["kit.kind": "Snare"], "sort": [:]])
+        let v = try #require(m.apps.view)
+        m.take(["t": "result", "id": ask["id"], "ok": true, "value": ["tree": words("Snares")]])
+        let (drawn, picked, _) = m.appShown(v)
+        #expect(said(drawn) == "Snares" && picked?.filter("kit.kind") == "Snare")
+        // Its own: the same view in a reply isn't picked.
+        #expect(m.weftShown("m_1", v).picked == nil)
+        // The app changed: asked again with the same picks.
+        m.take(["t": "event", "kind": "app.changed", "seq": 2, "app": "app_1", "rev": 4, "tree": words("All rows, new")])
+        let again = m.weftSettle()
+        #expect(again.count == 1 && again.first?["args"]["app"] == "app_1")
+        // A reply is the person's message in the chat it was saved in, which opens.
+        let reply = try #require(m.appAction(WAct(action: "reply", value: "Pack it all", node: "n7")))
+        #expect(reply["name"] == "view.action" && reply["args"] == ["app": "app_1", "action": "reply", "value": "Pack it all", "node": "n7"])
+        m.take(["t": "result", "id": reply["id"], "ok": true, "value": ["conversation": "c_1"]])
+        #expect(m.openAgent == "a_1")
+        // Closed and open again, its picks are still here on this phone.
+        _ = m.closeApp()
+        open()
+        let reopened = try #require(m.apps.view)
+        #expect(m.appShown(reopened).picked?.filter("kit.kind") == "Snare")
+        // Removed, they go with it.
+        m.take(["t": "event", "kind": "app.removed", "seq": 3, "app": "app_1"])
+        #expect(m.weft.kept.isEmpty)
     }
 
     @Test func anAppThatIsntThereSaysSo() {

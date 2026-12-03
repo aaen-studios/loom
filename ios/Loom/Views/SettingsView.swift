@@ -23,6 +23,8 @@ struct SettingsView: View {
     @State private var routinesOpen = ProcessInfo.processInfo.arguments.contains("-routines")
     /// Settings → Secrets, open at launch with `-secrets`, for its screenshots.
     @State private var secretsOpen = ProcessInfo.processInfo.arguments.contains("-secrets")
+    /// Settings → Apps, open at launch with `-appsSettings`, for its screenshots.
+    @State private var appsOpen = ProcessInfo.processInfo.arguments.contains("-appsSettings")
     /// Settings → Sounds, open at launch with `-sounds`, for its screenshots.
     @State private var soundsOpen = ProcessInfo.processInfo.arguments.contains("-sounds")
     /// Settings → Voice, open at launch with `-voice`, or from the mic with no engine set up.
@@ -92,6 +94,17 @@ struct SettingsView: View {
                             RoutinesView()
                         } label: {
                             Text("Routines").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        NavigationLink {
+                            AppsSettingsView()
+                        } label: {
+                            HStack {
+                                Text("Apps").font(Fonts.body).foregroundStyle(P.ink)
+                                Spacer()
+                                if let n = model.apps.list?.count, n > 0 {
+                                    Text("\(n)").font(Fonts.body).foregroundStyle(P.ink3)
+                                }
+                            }
                         }
                     }
                     Section("App icon") {
@@ -218,6 +231,7 @@ struct SettingsView: View {
                 .navigationDestination(isPresented: $spoolsOpen) { SpoolsView() }
                 .navigationDestination(isPresented: $routinesOpen) { RoutinesView() }
                 .navigationDestination(isPresented: $secretsOpen) { SecretsView() }
+                .navigationDestination(isPresented: $appsOpen) { AppsSettingsView() }
                 .navigationDestination(isPresented: $soundsOpen) { SoundsView() }
                 .navigationDestination(isPresented: $voiceOpen) { VoiceView() }
             }
@@ -230,6 +244,7 @@ struct SettingsView: View {
         .onAppear {
             model.loadDevices()
             model.loadDefaults()
+            session.send(model.loadApps())
             session.flush()
         }
     }

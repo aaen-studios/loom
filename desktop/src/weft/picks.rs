@@ -88,6 +88,11 @@ impl Picked {
     pub fn args(&self, message: &str, view: &str) -> Value {
         json!({"message": message, "view": view, "filters": self.filters, "sort": self.sorts})
     }
+
+    /// `view.filter`'s arguments for the app `app` open on its own.
+    pub fn app_args(&self, app: &str) -> Value {
+        json!({"app": app, "filters": self.filters, "sort": self.sorts})
+    }
 }
 
 /// A sortable column clicked: sorted by it, then reversed, then not sorted. A table

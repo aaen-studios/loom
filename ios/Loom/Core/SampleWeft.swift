@@ -42,6 +42,19 @@ extension Sample {
         return app
     }()
 
+    /// The person's apps as `app.list` gives them: the drum machine, and with `-apps` three
+    /// more, listed only, for screenshots of Settings › Apps.
+    static let apps: [JSON] = {
+        guard !app.isNull else { return [] }
+        guard ProcessInfo.processInfo.arguments.contains("-apps") else { return [app["app"]] }
+        let more: [JSON] = [
+            ["id": "app_2", "name": "packing list", "icon": "package", "title": "Packing list", "agent": "a_2", "at": 1795188000000],
+            ["id": "app_3", "name": "pixel art", "icon": "image", "title": "Pixel art", "agent": "a_1", "at": 1795188100000],
+            ["id": "app_4", "name": "northern lights", "icon": "moon", "title": "Northern lights", "agent": "a_4", "at": 1795188200000, "logic": true],
+        ]
+        return [app["app"]] + more
+    }()
+
     /// `-apps`'s turns in the Builder's chat: the person asking for a drum machine, the
     /// reply that shows it, and the one that saved it as an app, with its chip.
     static func appTurns() -> [JSON] {
@@ -83,7 +96,9 @@ extension SampleCore {
         let a = f["args"]
         switch f["name"].text {
         case "app.list":
-            ok(["apps": .array(Sample.app.isNull ? [] : [Sample.app["app"]])])
+            ok(["apps": .array(apps)])
+        case "app.save":
+            appSave(f)
         case "app.open":
             guard a["app"] == Sample.app["app"]["id"] || a["app"] == Sample.app["app"]["name"] else {
                 tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "not_found", "message": JSON("There's no app \(a["app"].text).")]])
@@ -93,8 +108,15 @@ extension SampleCore {
         case "app.close":
             ok(["closed": true])
         case "app.remove":
+            apps.removeAll { $0["id"] == a["app"] || $0["name"] == a["app"] }
             ok(["removed": true])
+            event("app.removed", ["app": a["app"]])
         case "view.action":
+            // A reply in an app open on its own goes to the chat it was saved in.
+            if a["action"].text == "reply", !a["app"].isNull {
+                ok(["conversation": "c_1"])
+                return true
+            }
             ok(a["action"].text == "rows" ? ["changed": 1] : [:])
         case "view.event":
             ok(["ok": true])
@@ -102,8 +124,10 @@ extension SampleCore {
             ok(["watching": JSON(a["views"].array.count)])
         case "view.filter":
             // The instance filters a view's kept data; the sample has none, so its tree
-            // comes back as it is.
-            let view = messages.values.joined().first { $0["id"] == a["message"] }?["blocks"].array.first { $0["view"]["id"] == a["view"] }?["view"]
+            // comes back as it is: a view in a message, or an app open on its own.
+            let view = a["app"].isNull
+                ? messages.values.joined().first { $0["id"] == a["message"] }?["blocks"].array.first { $0["view"]["id"] == a["view"] }?["view"]
+                : (a["app"] == Sample.app["app"]["id"] ? Sample.app["view"] : nil)
             guard let view else {
                 tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "not_found", "message": "No such view."]])
                 return true
@@ -165,5 +189,45 @@ extension SampleCore {
             node["c"] = .array(kids.map { kept($0, name, value) })
         }
         return .object(node)
+    }
+
+    /// `app.save`, as the instance does it: the view in the message is the app's now, its
+    /// chip goes right after it, and the message is told as message.updated.
+    private func appSave(_ f: JSON) {
+        let a = f["args"]
+        func refuse(_ code: String, _ why: String) {
+            tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": JSON(code), "message": JSON(why)]])
+        }
+        let name = a["name"].text.trimmingCharacters(in: .whitespaces)
+        if apps.contains(where: { $0["name"].text.lowercased() == name.lowercased() }) {
+            refuse("bad_request", "You have an app called \(name) already.")
+            return
+        }
+        for (c, list) in messages {
+            guard let i = list.firstIndex(where: { $0["id"] == a["message"] }), case .object(var m) = list[i],
+                  let at = m["blocks"]?.array.firstIndex(where: { $0["view"]["id"] == a["view"] })
+            else { continue }
+            var blocks = m["blocks"]?.array ?? []
+            if !blocks[at]["view"]["app"].isNull {
+                refuse("bad_request", "It's one of your apps already.")
+                return
+            }
+            let id = "app_\(apps.count + 10)"
+            let agent = m["agent"] ?? ""
+            let mark: JSON = ["id": JSON(id), "name": JSON(name), "icon": "app-window"]
+            let app: JSON = ["id": JSON(id), "name": JSON(name), "icon": "app-window", "title": blocks[at]["view"]["title"], "agent": agent, "at": JSON(Sample.now())]
+            if case .object(var b) = blocks[at], case .object(var v) = b["view"] ?? .null {
+                v["app"] = mark
+                b["view"] = .object(v)
+                blocks[at] = .object(b)
+            }
+            blocks.insert(["kind": "app", "app": ["id": JSON(id), "name": JSON(name), "icon": "app-window", "agent": agent]], at: at + 1)
+            m["blocks"] = .array(blocks)
+            apps.append(app)
+            tell(["t": "result", "id": f["id"], "ok": true, "value": ["app": app]])
+            event("message.updated", ["conversation": JSON(c), "message": .object(m)])
+            return
+        }
+        refuse("not_found", "There's no such view.")
     }
 }

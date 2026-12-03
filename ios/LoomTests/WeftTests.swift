@@ -304,7 +304,7 @@ struct WeftModelTests {
 
     @Test func aViewsMenuCopiesAndSavesItsPicture() {
         let m = opened()
-        #expect(ViewItem.items(WeftView(["id": "v", "title": "Art", "tree": ["t": "box", "id": "n0"]])!) == [.copyPicture, .savePicture])
+        #expect(ViewItem.items(WeftView(["id": "v", "title": "Art", "tree": ["t": "box", "id": "n0"]])!) == [.copyPicture, .savePicture, .saveApp])
         // Copy as picture: view.export, then the file, then the clipboard.
         let copy = m.exportView(message: "m_1", view: "v", scheme: "dark", .copy)
         #expect(copy["name"] == "view.export")

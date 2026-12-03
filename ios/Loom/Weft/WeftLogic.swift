@@ -151,9 +151,12 @@ struct WeftPicked: Equatable, Sendable {
         }
     }
 
-    /// `view.filter`'s arguments for the view `view` in `message`.
+    /// `view.filter`'s arguments for the view `view` in `message`, or, with no message,
+    /// for the app `view` open on its own.
     func args(_ message: String, _ view: String) -> JSON {
-        ["message": JSON(message), "view": JSON(view), "filters": .object(filters), "sort": .object(sorts.mapValues(JSON.string))]
+        let picks: [String: JSON] = ["filters": .object(filters), "sort": .object(sorts.mapValues(JSON.string))]
+        if message.isEmpty { return .object(picks.merging(["app": JSON(view)]) { a, _ in a }) }
+        return .object(picks.merging(["message": JSON(message), "view": JSON(view)]) { a, _ in a })
     }
 
     /// A sortable column pressed: sorted by it, then reversed, then not sorted. A table

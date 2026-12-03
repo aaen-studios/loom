@@ -1586,6 +1586,9 @@ enum ViewItem: Equatable, Sendable {
     case copyPicture
     /// A picture of it offered to Files (`view.export`).
     case savePicture
+    /// It kept as one of the person's apps, by the name they give it in an alert
+    /// (`app.save`; docs/weft-spec.md, "Apps"). Not for a view that's an app already.
+    case saveApp
     /// For a view with sounds: it sounds no more here, or sounds again
     /// (docs/weft-spec.md, "Sound"), as the chat's chip does for every view playing.
     case mute
@@ -1597,6 +1600,7 @@ enum ViewItem: Equatable, Sendable {
         switch self {
         case .copyPicture: "Copy as picture"
         case .savePicture: "Save as picture…"
+        case .saveApp: "Save as app…"
         case .mute: "Mute"
         case .unmute: "Unmute"
         case .live(let item, _): item.title
@@ -1607,6 +1611,7 @@ enum ViewItem: Equatable, Sendable {
         switch self {
         case .copyPicture: "photo"
         case .savePicture: "photo.badge.arrow.down"
+        case .saveApp: "plus.app"
         case .mute: "speaker.slash"
         case .unmute: "speaker.wave.2"
         case .live(let item, _): item.icon
@@ -1625,8 +1630,9 @@ enum ViewItem: Equatable, Sendable {
     }
 
     /// What the menu of `view` has, in order, nil being a line between two groups: for a
-    /// live view, its badge being `live`, its own items first; and with sounds, Mute after
-    /// a line, or Unmute where the person `muted` it here.
+    /// live view, its badge being `live`, its own items first; then Save as app… for a
+    /// view that isn't one; and with sounds, Mute after a line, or Unmute where the person
+    /// `muted` it here.
     static func items(_ view: WeftView, muted: Bool = false, live: LiveBadge? = nil, now: Date = .now) -> [ViewItem?] {
         var out: [ViewItem?] = []
         if let live {
@@ -1634,8 +1640,18 @@ enum ViewItem: Equatable, Sendable {
             out.append(nil)
         }
         out += [.copyPicture, .savePicture]
+        if view.app == nil { out.append(.saveApp) }
         if !view.sounds.isEmpty || !view.seqs.isEmpty { out += [nil, muted ? .unmute : .mute] }
         return out
+    }
+
+    /// The name Save as app… offers: the view's title on one line, at most 60 bytes as
+    /// the instance takes, or "App" for a view without one.
+    static func appName(_ title: String) -> String {
+        var name = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        while name.utf8.count > 60 { name.removeLast() }
+        name = name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "App" : name
     }
 }
 
@@ -1689,6 +1705,9 @@ struct WeftInChat: View {
     @Environment(\.colorScheme) private var scheme
     /// Counts the moments a filtered tree of the view's older self stopped showing.
     @State private var lapsed = 0
+    /// Save as app…'s alert, while it asks, and the name in it.
+    @State private var naming = false
+    @State private var name = ""
 
     var body: some View {
         if let view {
@@ -1730,7 +1749,12 @@ struct WeftInChat: View {
                     ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
                         if let item {
                             Button(role: item.destructive ? .destructive : nil) {
-                                session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
+                                if case .saveApp = item {
+                                    name = ViewItem.appName(view.title)
+                                    naming = true
+                                } else {
+                                    session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
+                                }
                             } label: {
                                 Label(item.title, systemImage: item.icon)
                             }
@@ -1743,6 +1767,24 @@ struct WeftInChat: View {
                     messageMenu.items()
                 }
             }
+            // The system's alert with the name, the view's title to start.
+            .alert("Save as app", isPresented: $naming) {
+                TextField("Name", text: $name)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { session.saveApp(message: message, view: view.id, name: name) }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            #if DEBUG
+            // `-saveApp <message>` at launch asks for that message's view's name, as Save
+            // as app… does, for its screenshots (ios/README.md).
+            .task {
+                let args = ProcessInfo.processInfo.arguments
+                guard let i = args.firstIndex(of: "-saveApp"), i + 1 < args.count, args[i + 1] == message else { return }
+                try? await Task.sleep(for: .seconds(1))
+                name = ViewItem.appName(view.title)
+                naming = true
+            }
+            #endif
             if let badge {
                 LiveLineView(badge: badge, updating: model.liveUpdating(message, view.id), tint: tint, menu: liveMenu) { item in
                     session.send(model.liveCommand(item, badge.id))
