@@ -1,0 +1,6194 @@
+[
+ {
+  "v": 1,
+  "title": "Calcite · Phase 6",
+  "width": "fill",
+  "actions": [],
+  "logic": false,
+  "id": "phase6",
+  "tree": {
+   "t": "box",
+   "id": "n0",
+   "s": {
+    "size": 14,
+    "lh": 1.55,
+    "fg": "@ink",
+    "display": "flex",
+    "dir": "col",
+    "gap": [
+     12,
+     12
+    ]
+   },
+   "c": [
+    {
+     "t": "box",
+     "id": "n1",
+     "s": {
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       16,
+       16
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n2",
+       "s": {
+        "display": "grid",
+        "cols": [
+         "1fr",
+         "1fr"
+        ],
+        "gap": [
+         12,
+         12
+        ]
+       },
+       "v": {
+        "md": {
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr",
+          "1fr"
+         ]
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n3",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n4",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n5",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Done"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n6",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n7",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n8",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n9",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n10",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "In progress"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n11",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n12",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n13",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n14",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n15",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "To do"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n16",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n17",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "3"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n18",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n19",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n20",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Thread runs"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n21",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n22",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "5"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "box",
+       "id": "n23",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "gap": [
+         8,
+         8
+        ]
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n24",
+         "s": {
+          "size": 18,
+          "weight": 600,
+          "lh": 1.375
+         },
+         "runs": [
+          {
+           "text": "Cards"
+          }
+         ],
+         "heading": 3
+        },
+        {
+         "t": "box",
+         "id": "n25",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "gap": [
+           2,
+           2
+          ]
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n26",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n27",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n28",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n29",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Streamed chunk meshes"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n30",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-400"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n31",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n32",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@accent",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@accent/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n33",
+               "s": {
+                "anim": {
+                 "name": "spin",
+                 "ms": 1000,
+                 "iter": "inf",
+                 "ease": "linear"
+                }
+               },
+               "name": "loader-circle",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   21,
+                   12
+                  ],
+                  [
+                   "C",
+                   21,
+                   15.899,
+                   18.489,
+                   19.354,
+                   14.781,
+                   20.559
+                  ],
+                  [
+                   "C",
+                   11.073,
+                   21.764,
+                   7.01,
+                   20.444,
+                   4.719,
+                   17.29
+                  ],
+                  [
+                   "C",
+                   2.427,
+                   14.135,
+                   2.427,
+                   9.864,
+                   4.719,
+                   6.709
+                  ],
+                  [
+                   "C",
+                   7.011,
+                   3.555,
+                   11.073,
+                   2.235,
+                   14.781,
+                   3.44
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n34",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Mesh cache on disk"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n35",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-401"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n36",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n37",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n38",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "Frame pacing"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n39",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-402"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n40",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n41",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n42",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "LOD seams"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n43",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-403"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n44",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n45",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n46",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "Bench on the Deck"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n47",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-404"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "rev": 0,
+  "source": "<view id=\"phase6\" title=\"Calcite · Phase 6\">\n  <col class=\"gap-4\">\n    <grid class=\"grid-cols-2 md:grid-cols-4 gap-3\">\n      <Stat label=\"Done\" sum=\"stats.done\" />\n      <Stat label=\"In progress\" sum=\"stats.going\" />\n      <Stat label=\"To do\" sum=\"stats.waiting\" />\n      <Stat label=\"Thread runs\" sum=\"stats.runs\" />\n    </grid>\n    <col class=\"gap-2\"><h3>Cards</h3><Steps data=\"cards\" /></col>\n  </col>\n</view>",
+  "data": {
+   "stats": [
+    {
+     "done": 1,
+     "going": 1,
+     "waiting": 3,
+     "runs": 5
+    }
+   ],
+   "cards": [
+    {
+     "title": "Streamed chunk meshes",
+     "state": "done",
+     "meta": "CAL-400"
+    },
+    {
+     "title": "Mesh cache on disk",
+     "state": "going",
+     "meta": "CAL-401"
+    },
+    {
+     "title": "Frame pacing",
+     "state": "waiting",
+     "meta": "CAL-402"
+    },
+    {
+     "title": "LOD seams",
+     "state": "waiting",
+     "meta": "CAL-403"
+    },
+    {
+     "title": "Bench on the Deck",
+     "state": "waiting",
+     "meta": "CAL-404"
+    }
+   ]
+  }
+ },
+ {
+  "v": 1,
+  "title": "Calcite · Phase 6",
+  "width": "fill",
+  "actions": [],
+  "logic": false,
+  "id": "phase6",
+  "tree": {
+   "t": "box",
+   "id": "n0",
+   "s": {
+    "size": 14,
+    "lh": 1.55,
+    "fg": "@ink",
+    "display": "flex",
+    "dir": "col",
+    "gap": [
+     12,
+     12
+    ]
+   },
+   "c": [
+    {
+     "t": "box",
+     "id": "n1",
+     "s": {
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       16,
+       16
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n2",
+       "s": {
+        "display": "grid",
+        "cols": [
+         "1fr",
+         "1fr"
+        ],
+        "gap": [
+         12,
+         12
+        ]
+       },
+       "v": {
+        "md": {
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr",
+          "1fr"
+         ]
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n3",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n4",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n5",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Done"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n6",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n7",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "2"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n8",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n9",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n10",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "In progress"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n11",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n12",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n13",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n14",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n15",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "To do"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n16",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n17",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "2"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n18",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n19",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n20",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Thread runs"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n21",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n22",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "6"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "box",
+       "id": "n23",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "gap": [
+         8,
+         8
+        ]
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n24",
+         "s": {
+          "size": 18,
+          "weight": 600,
+          "lh": 1.375
+         },
+         "runs": [
+          {
+           "text": "Cards"
+          }
+         ],
+         "heading": 3
+        },
+        {
+         "t": "box",
+         "id": "n25",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "gap": [
+           2,
+           2
+          ]
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n26",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n27",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n28",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n29",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Streamed chunk meshes"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n30",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-400"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n31",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n32",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n33",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n34",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Mesh cache on disk"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n35",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-401"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n36",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n37",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@accent",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@accent/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n38",
+               "s": {
+                "anim": {
+                 "name": "spin",
+                 "ms": 1000,
+                 "iter": "inf",
+                 "ease": "linear"
+                }
+               },
+               "name": "loader-circle",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   21,
+                   12
+                  ],
+                  [
+                   "C",
+                   21,
+                   15.899,
+                   18.489,
+                   19.354,
+                   14.781,
+                   20.559
+                  ],
+                  [
+                   "C",
+                   11.073,
+                   21.764,
+                   7.01,
+                   20.444,
+                   4.719,
+                   17.29
+                  ],
+                  [
+                   "C",
+                   2.427,
+                   14.135,
+                   2.427,
+                   9.864,
+                   4.719,
+                   6.709
+                  ],
+                  [
+                   "C",
+                   7.011,
+                   3.555,
+                   11.073,
+                   2.235,
+                   14.781,
+                   3.44
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n39",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Frame pacing"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n40",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-402"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n41",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n42",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n43",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "LOD seams"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n44",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-403"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n45",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n46",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n47",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "Bench on the Deck"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n48",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-404"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "rev": 0,
+  "source": "<view id=\"phase6\" title=\"Calcite · Phase 6\">\n  <col class=\"gap-4\">\n    <grid class=\"grid-cols-2 md:grid-cols-4 gap-3\">\n      <Stat label=\"Done\" sum=\"stats.done\" />\n      <Stat label=\"In progress\" sum=\"stats.going\" />\n      <Stat label=\"To do\" sum=\"stats.waiting\" />\n      <Stat label=\"Thread runs\" sum=\"stats.runs\" />\n    </grid>\n    <col class=\"gap-2\"><h3>Cards</h3><Steps data=\"cards\" /></col>\n  </col>\n</view>",
+  "data": {
+   "stats": [
+    {
+     "done": 2,
+     "going": 1,
+     "waiting": 2,
+     "runs": 6
+    }
+   ],
+   "cards": [
+    {
+     "title": "Streamed chunk meshes",
+     "state": "done",
+     "meta": "CAL-400"
+    },
+    {
+     "title": "Mesh cache on disk",
+     "state": "done",
+     "meta": "CAL-401"
+    },
+    {
+     "title": "Frame pacing",
+     "state": "going",
+     "meta": "CAL-402"
+    },
+    {
+     "title": "LOD seams",
+     "state": "waiting",
+     "meta": "CAL-403"
+    },
+    {
+     "title": "Bench on the Deck",
+     "state": "waiting",
+     "meta": "CAL-404"
+    }
+   ]
+  }
+ },
+ {
+  "v": 1,
+  "title": "Calcite · Phase 6",
+  "width": "fill",
+  "actions": [],
+  "logic": false,
+  "id": "phase6",
+  "tree": {
+   "t": "box",
+   "id": "n0",
+   "s": {
+    "size": 14,
+    "lh": 1.55,
+    "fg": "@ink",
+    "display": "flex",
+    "dir": "col",
+    "gap": [
+     12,
+     12
+    ]
+   },
+   "c": [
+    {
+     "t": "box",
+     "id": "n1",
+     "s": {
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       16,
+       16
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n2",
+       "s": {
+        "display": "grid",
+        "cols": [
+         "1fr",
+         "1fr"
+        ],
+        "gap": [
+         12,
+         12
+        ]
+       },
+       "v": {
+        "md": {
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr",
+          "1fr"
+         ]
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n3",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n4",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n5",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Done"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n6",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n7",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "2"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n8",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n9",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n10",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "In progress"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n11",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n12",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n13",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n14",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n15",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "To do"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n16",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n17",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "2"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n18",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n19",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n20",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Thread runs"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n21",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n22",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "7"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "box",
+       "id": "n23",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "gap": [
+         8,
+         8
+        ]
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n24",
+         "s": {
+          "size": 18,
+          "weight": 600,
+          "lh": 1.375
+         },
+         "runs": [
+          {
+           "text": "Cards"
+          }
+         ],
+         "heading": 3
+        },
+        {
+         "t": "box",
+         "id": "n25",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "gap": [
+           2,
+           2
+          ]
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n26",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n27",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n28",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n29",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Streamed chunk meshes"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n30",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-400"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n31",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n32",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n33",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n34",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Mesh cache on disk"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n35",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-401"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n36",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n37",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@accent",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@accent/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n38",
+               "s": {
+                "anim": {
+                 "name": "spin",
+                 "ms": 1000,
+                 "iter": "inf",
+                 "ease": "linear"
+                }
+               },
+               "name": "loader-circle",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   21,
+                   12
+                  ],
+                  [
+                   "C",
+                   21,
+                   15.899,
+                   18.489,
+                   19.354,
+                   14.781,
+                   20.559
+                  ],
+                  [
+                   "C",
+                   11.073,
+                   21.764,
+                   7.01,
+                   20.444,
+                   4.719,
+                   17.29
+                  ],
+                  [
+                   "C",
+                   2.427,
+                   14.135,
+                   2.427,
+                   9.864,
+                   4.719,
+                   6.709
+                  ],
+                  [
+                   "C",
+                   7.011,
+                   3.555,
+                   11.073,
+                   2.235,
+                   14.781,
+                   3.44
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n39",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Frame pacing"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n40",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-402"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n41",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n42",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n43",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "LOD seams"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n44",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-403"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n45",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n46",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n47",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "Bench on the Deck"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n48",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-404"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "rev": 0,
+  "source": "<view id=\"phase6\" title=\"Calcite · Phase 6\">\n  <col class=\"gap-4\">\n    <grid class=\"grid-cols-2 md:grid-cols-4 gap-3\">\n      <Stat label=\"Done\" sum=\"stats.done\" />\n      <Stat label=\"In progress\" sum=\"stats.going\" />\n      <Stat label=\"To do\" sum=\"stats.waiting\" />\n      <Stat label=\"Thread runs\" sum=\"stats.runs\" />\n    </grid>\n    <col class=\"gap-2\"><h3>Cards</h3><Steps data=\"cards\" /></col>\n  </col>\n</view>",
+  "data": {
+   "stats": [
+    {
+     "done": 2,
+     "going": 1,
+     "waiting": 2,
+     "runs": 7
+    }
+   ],
+   "cards": [
+    {
+     "title": "Streamed chunk meshes",
+     "state": "done",
+     "meta": "CAL-400"
+    },
+    {
+     "title": "Mesh cache on disk",
+     "state": "done",
+     "meta": "CAL-401"
+    },
+    {
+     "title": "Frame pacing",
+     "state": "going",
+     "meta": "CAL-402"
+    },
+    {
+     "title": "LOD seams",
+     "state": "waiting",
+     "meta": "CAL-403"
+    },
+    {
+     "title": "Bench on the Deck",
+     "state": "waiting",
+     "meta": "CAL-404"
+    }
+   ]
+  }
+ },
+ {
+  "v": 1,
+  "title": "Calcite · Phase 6",
+  "width": "fill",
+  "actions": [],
+  "logic": false,
+  "id": "phase6",
+  "tree": {
+   "t": "box",
+   "id": "n0",
+   "s": {
+    "size": 14,
+    "lh": 1.55,
+    "fg": "@ink",
+    "display": "flex",
+    "dir": "col",
+    "gap": [
+     12,
+     12
+    ]
+   },
+   "c": [
+    {
+     "t": "box",
+     "id": "n1",
+     "s": {
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       16,
+       16
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n2",
+       "s": {
+        "display": "grid",
+        "cols": [
+         "1fr",
+         "1fr"
+        ],
+        "gap": [
+         12,
+         12
+        ]
+       },
+       "v": {
+        "md": {
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr",
+          "1fr"
+         ]
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n3",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n4",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n5",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Done"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n6",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n7",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "3"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n8",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n9",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n10",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "In progress"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n11",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n12",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n13",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n14",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n15",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "To do"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n16",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n17",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n18",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n19",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n20",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Thread runs"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n21",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n22",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "8"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "box",
+       "id": "n23",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "gap": [
+         8,
+         8
+        ]
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n24",
+         "s": {
+          "size": 18,
+          "weight": 600,
+          "lh": 1.375
+         },
+         "runs": [
+          {
+           "text": "Cards"
+          }
+         ],
+         "heading": 3
+        },
+        {
+         "t": "box",
+         "id": "n25",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "gap": [
+           2,
+           2
+          ]
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n26",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n27",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n28",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n29",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Streamed chunk meshes"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n30",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-400"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n31",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n32",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n33",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n34",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Mesh cache on disk"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n35",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-401"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n36",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n37",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n38",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n39",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Frame pacing"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n40",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-402"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n41",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n42",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@accent",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@accent/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n43",
+               "s": {
+                "anim": {
+                 "name": "spin",
+                 "ms": 1000,
+                 "iter": "inf",
+                 "ease": "linear"
+                }
+               },
+               "name": "loader-circle",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   21,
+                   12
+                  ],
+                  [
+                   "C",
+                   21,
+                   15.899,
+                   18.489,
+                   19.354,
+                   14.781,
+                   20.559
+                  ],
+                  [
+                   "C",
+                   11.073,
+                   21.764,
+                   7.01,
+                   20.444,
+                   4.719,
+                   17.29
+                  ],
+                  [
+                   "C",
+                   2.427,
+                   14.135,
+                   2.427,
+                   9.864,
+                   4.719,
+                   6.709
+                  ],
+                  [
+                   "C",
+                   7.011,
+                   3.555,
+                   11.073,
+                   2.235,
+                   14.781,
+                   3.44
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n44",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "LOD seams"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n45",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-403"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n46",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n47",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n48",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "Bench on the Deck"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n49",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-404"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "rev": 0,
+  "source": "<view id=\"phase6\" title=\"Calcite · Phase 6\">\n  <col class=\"gap-4\">\n    <grid class=\"grid-cols-2 md:grid-cols-4 gap-3\">\n      <Stat label=\"Done\" sum=\"stats.done\" />\n      <Stat label=\"In progress\" sum=\"stats.going\" />\n      <Stat label=\"To do\" sum=\"stats.waiting\" />\n      <Stat label=\"Thread runs\" sum=\"stats.runs\" />\n    </grid>\n    <col class=\"gap-2\"><h3>Cards</h3><Steps data=\"cards\" /></col>\n  </col>\n</view>",
+  "data": {
+   "stats": [
+    {
+     "done": 3,
+     "going": 1,
+     "waiting": 1,
+     "runs": 8
+    }
+   ],
+   "cards": [
+    {
+     "title": "Streamed chunk meshes",
+     "state": "done",
+     "meta": "CAL-400"
+    },
+    {
+     "title": "Mesh cache on disk",
+     "state": "done",
+     "meta": "CAL-401"
+    },
+    {
+     "title": "Frame pacing",
+     "state": "done",
+     "meta": "CAL-402"
+    },
+    {
+     "title": "LOD seams",
+     "state": "going",
+     "meta": "CAL-403"
+    },
+    {
+     "title": "Bench on the Deck",
+     "state": "waiting",
+     "meta": "CAL-404"
+    }
+   ]
+  }
+ },
+ {
+  "v": 1,
+  "title": "Calcite · Phase 6",
+  "width": "fill",
+  "actions": [],
+  "logic": false,
+  "id": "phase6",
+  "tree": {
+   "t": "box",
+   "id": "n0",
+   "s": {
+    "size": 14,
+    "lh": 1.55,
+    "fg": "@ink",
+    "display": "flex",
+    "dir": "col",
+    "gap": [
+     12,
+     12
+    ]
+   },
+   "c": [
+    {
+     "t": "box",
+     "id": "n1",
+     "s": {
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       16,
+       16
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n2",
+       "s": {
+        "display": "grid",
+        "cols": [
+         "1fr",
+         "1fr"
+        ],
+        "gap": [
+         12,
+         12
+        ]
+       },
+       "v": {
+        "md": {
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr",
+          "1fr"
+         ]
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n3",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n4",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n5",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Done"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n6",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n7",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "3"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n8",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n9",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n10",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "In progress"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n11",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n12",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n13",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n14",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n15",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "To do"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n16",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n17",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n18",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n19",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n20",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Thread runs"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n21",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n22",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "9"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "box",
+       "id": "n23",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "gap": [
+         8,
+         8
+        ]
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n24",
+         "s": {
+          "size": 18,
+          "weight": 600,
+          "lh": 1.375
+         },
+         "runs": [
+          {
+           "text": "Cards"
+          }
+         ],
+         "heading": 3
+        },
+        {
+         "t": "box",
+         "id": "n25",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "gap": [
+           2,
+           2
+          ]
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n26",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n27",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n28",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n29",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Streamed chunk meshes"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n30",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-400"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n31",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n32",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n33",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n34",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Mesh cache on disk"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n35",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-401"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n36",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n37",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n38",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n39",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Frame pacing"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n40",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-402"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n41",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n42",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@accent",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@accent/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n43",
+               "s": {
+                "anim": {
+                 "name": "spin",
+                 "ms": 1000,
+                 "iter": "inf",
+                 "ease": "linear"
+                }
+               },
+               "name": "loader-circle",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   21,
+                   12
+                  ],
+                  [
+                   "C",
+                   21,
+                   15.899,
+                   18.489,
+                   19.354,
+                   14.781,
+                   20.559
+                  ],
+                  [
+                   "C",
+                   11.073,
+                   21.764,
+                   7.01,
+                   20.444,
+                   4.719,
+                   17.29
+                  ],
+                  [
+                   "C",
+                   2.427,
+                   14.135,
+                   2.427,
+                   9.864,
+                   4.719,
+                   6.709
+                  ],
+                  [
+                   "C",
+                   7.011,
+                   3.555,
+                   11.073,
+                   2.235,
+                   14.781,
+                   3.44
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n44",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "LOD seams"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n45",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-403"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n46",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n47",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ink-3",
+              "bw": [
+               1,
+               1,
+               1,
+               1
+              ],
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bc": "@line-strong"
+             },
+             "c": []
+            },
+            {
+             "t": "text",
+             "id": "n48",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0,
+              "fg": "@ink-3"
+             },
+             "runs": [
+              {
+               "text": "Bench on the Deck"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n49",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-404"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "rev": 0,
+  "source": "<view id=\"phase6\" title=\"Calcite · Phase 6\">\n  <col class=\"gap-4\">\n    <grid class=\"grid-cols-2 md:grid-cols-4 gap-3\">\n      <Stat label=\"Done\" sum=\"stats.done\" />\n      <Stat label=\"In progress\" sum=\"stats.going\" />\n      <Stat label=\"To do\" sum=\"stats.waiting\" />\n      <Stat label=\"Thread runs\" sum=\"stats.runs\" />\n    </grid>\n    <col class=\"gap-2\"><h3>Cards</h3><Steps data=\"cards\" /></col>\n  </col>\n</view>",
+  "data": {
+   "stats": [
+    {
+     "done": 3,
+     "going": 1,
+     "waiting": 1,
+     "runs": 9
+    }
+   ],
+   "cards": [
+    {
+     "title": "Streamed chunk meshes",
+     "state": "done",
+     "meta": "CAL-400"
+    },
+    {
+     "title": "Mesh cache on disk",
+     "state": "done",
+     "meta": "CAL-401"
+    },
+    {
+     "title": "Frame pacing",
+     "state": "done",
+     "meta": "CAL-402"
+    },
+    {
+     "title": "LOD seams",
+     "state": "going",
+     "meta": "CAL-403"
+    },
+    {
+     "title": "Bench on the Deck",
+     "state": "waiting",
+     "meta": "CAL-404"
+    }
+   ]
+  }
+ },
+ {
+  "v": 1,
+  "title": "Calcite · Phase 6",
+  "width": "fill",
+  "actions": [],
+  "logic": false,
+  "id": "phase6",
+  "tree": {
+   "t": "box",
+   "id": "n0",
+   "s": {
+    "size": 14,
+    "lh": 1.55,
+    "fg": "@ink",
+    "display": "flex",
+    "dir": "col",
+    "gap": [
+     12,
+     12
+    ]
+   },
+   "c": [
+    {
+     "t": "box",
+     "id": "n1",
+     "s": {
+      "display": "flex",
+      "dir": "col",
+      "gap": [
+       16,
+       16
+      ]
+     },
+     "c": [
+      {
+       "t": "box",
+       "id": "n2",
+       "s": {
+        "display": "grid",
+        "cols": [
+         "1fr",
+         "1fr"
+        ],
+        "gap": [
+         12,
+         12
+        ]
+       },
+       "v": {
+        "md": {
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr",
+          "1fr"
+         ]
+        }
+       },
+       "c": [
+        {
+         "t": "box",
+         "id": "n3",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n4",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n5",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Done"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n6",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n7",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "4"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n8",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n9",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n10",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "In progress"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n11",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n12",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "1"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n13",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n14",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n15",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "To do"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n16",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n17",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "0"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "t": "box",
+         "id": "n18",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "minw": 0,
+          "gap": [
+           4,
+           4
+          ],
+          "p": [
+           16,
+           16,
+           16,
+           16
+          ],
+          "r": [
+           10,
+           10,
+           10,
+           10
+          ],
+          "bg": "@raised"
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n19",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "fg": "@ink-3",
+            "size": 13,
+            "lh": 1.45,
+            "gap": [
+             6,
+             6
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n20",
+             "s": {
+              "overflow": "hidden",
+              "clamp": 1,
+              "ws": "nowrap"
+             },
+             "runs": [
+              {
+               "text": "Thread runs"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n21",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "end",
+            "justify": "between",
+            "gap": [
+             12,
+             12
+            ]
+           },
+           "c": [
+            {
+             "t": "text",
+             "id": "n22",
+             "s": {
+              "size": 22,
+              "weight": 600,
+              "lh": 1.25,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "10"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "t": "box",
+       "id": "n23",
+       "s": {
+        "display": "flex",
+        "dir": "col",
+        "gap": [
+         8,
+         8
+        ]
+       },
+       "c": [
+        {
+         "t": "text",
+         "id": "n24",
+         "s": {
+          "size": 18,
+          "weight": 600,
+          "lh": 1.375
+         },
+         "runs": [
+          {
+           "text": "Cards"
+          }
+         ],
+         "heading": 3
+        },
+        {
+         "t": "box",
+         "id": "n25",
+         "s": {
+          "display": "flex",
+          "dir": "col",
+          "gap": [
+           2,
+           2
+          ]
+         },
+         "c": [
+          {
+           "t": "box",
+           "id": "n26",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n27",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n28",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n29",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Streamed chunk meshes"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n30",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-400"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n31",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n32",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n33",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n34",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Mesh cache on disk"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n35",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-401"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n36",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n37",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n38",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n39",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Frame pacing"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n40",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-402"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n41",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n42",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@ok",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@ok/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n43",
+               "name": "check",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   20,
+                   6
+                  ],
+                  [
+                   "L",
+                   9,
+                   17
+                  ],
+                  [
+                   "L",
+                   4,
+                   12
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n44",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "LOD seams"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n45",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-403"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "t": "box",
+           "id": "n46",
+           "s": {
+            "display": "flex",
+            "dir": "row",
+            "align": "center",
+            "gap": [
+             12,
+             12
+            ],
+            "p": [
+             6,
+             0,
+             6,
+             0
+            ]
+           },
+           "c": [
+            {
+             "t": "box",
+             "id": "n47",
+             "s": {
+              "display": "flex",
+              "align": "center",
+              "justify": "center",
+              "shrink": 0,
+              "w": 20,
+              "h": 20,
+              "fg": "@accent",
+              "r": [
+               9999,
+               9999,
+               9999,
+               9999
+              ],
+              "bg": "@accent/0.15"
+             },
+             "c": [
+              {
+               "t": "icon",
+               "id": "n48",
+               "s": {
+                "anim": {
+                 "name": "spin",
+                 "ms": 1000,
+                 "iter": "inf",
+                 "ease": "linear"
+                }
+               },
+               "name": "loader-circle",
+               "ops": [
+                {
+                 "op": "path",
+                 "d": [
+                  [
+                   "M",
+                   21,
+                   12
+                  ],
+                  [
+                   "C",
+                   21,
+                   15.899,
+                   18.489,
+                   19.354,
+                   14.781,
+                   20.559
+                  ],
+                  [
+                   "C",
+                   11.073,
+                   21.764,
+                   7.01,
+                   20.444,
+                   4.719,
+                   17.29
+                  ],
+                  [
+                   "C",
+                   2.427,
+                   14.135,
+                   2.427,
+                   9.864,
+                   4.719,
+                   6.709
+                  ],
+                  [
+                   "C",
+                   7.011,
+                   3.555,
+                   11.073,
+                   2.235,
+                   14.781,
+                   3.44
+                  ]
+                 ],
+                 "stroke": "current",
+                 "sw": 2,
+                 "cap": "round",
+                 "join": "round"
+                }
+               ],
+               "size": 12
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n49",
+             "s": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": 0,
+              "minw": 0
+             },
+             "runs": [
+              {
+               "text": "Bench on the Deck"
+              }
+             ]
+            },
+            {
+             "t": "text",
+             "id": "n50",
+             "s": {
+              "fg": "@ink-3",
+              "size": 13,
+              "lh": 1.45,
+              "num": "tabular"
+             },
+             "runs": [
+              {
+               "text": "CAL-404"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "rev": 0,
+  "source": "<view id=\"phase6\" title=\"Calcite · Phase 6\">\n  <col class=\"gap-4\">\n    <grid class=\"grid-cols-2 md:grid-cols-4 gap-3\">\n      <Stat label=\"Done\" sum=\"stats.done\" />\n      <Stat label=\"In progress\" sum=\"stats.going\" />\n      <Stat label=\"To do\" sum=\"stats.waiting\" />\n      <Stat label=\"Thread runs\" sum=\"stats.runs\" />\n    </grid>\n    <col class=\"gap-2\"><h3>Cards</h3><Steps data=\"cards\" /></col>\n  </col>\n</view>",
+  "data": {
+   "stats": [
+    {
+     "done": 4,
+     "going": 1,
+     "waiting": 0,
+     "runs": 10
+    }
+   ],
+   "cards": [
+    {
+     "title": "Streamed chunk meshes",
+     "state": "done",
+     "meta": "CAL-400"
+    },
+    {
+     "title": "Mesh cache on disk",
+     "state": "done",
+     "meta": "CAL-401"
+    },
+    {
+     "title": "Frame pacing",
+     "state": "done",
+     "meta": "CAL-402"
+    },
+    {
+     "title": "LOD seams",
+     "state": "done",
+     "meta": "CAL-403"
+    },
+    {
+     "title": "Bench on the Deck",
+     "state": "going",
+     "meta": "CAL-404"
+    }
+   ]
+  }
+ }
+]

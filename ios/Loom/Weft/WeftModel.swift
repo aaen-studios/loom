@@ -279,7 +279,8 @@ extension Session {
     }
 
     /// One of a view's own items in its menu (`ViewItem`): a picture of it, in the
-    /// screen's theme, made by the instance, onto the clipboard or offered to Files.
+    /// screen's theme, made by the instance, onto the clipboard or offered to Files; its
+    /// sounds muted here or not; or for a live view, what its own items send.
     func viewItem(_ item: ViewItem, message: String, view: String, dark: Bool) {
         let scheme = dark ? "dark" : "light"
         switch item {
@@ -289,6 +290,8 @@ extension Session {
             send(model.exportView(message: message, view: view, scheme: scheme, .save))
         case .mute, .unmute:
             WeftAudio.shared.mute([WeftAudio.key(message, view)], item == .mute)
+        case .live(let live, let id):
+            send(model.liveCommand(live, id))
         }
     }
 

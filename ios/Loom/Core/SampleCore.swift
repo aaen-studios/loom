@@ -25,6 +25,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var computer = SampleComputer()
     /// The packages installed from the component shop (SampleShop.swift).
     var shop = SampleShop()
+    /// The live views, with `-liveViews` at launch (SampleLive.swift).
+    var liveViews = SampleLive()
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []
@@ -111,6 +113,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         // `-apps` adds the Builder's turns that made a drum machine and saved it as one of
         // the person's apps, for screenshots of its chip, the search and its sheet.
         if args.contains("-apps") { messages["c_1", default: []] += Sample.appTurns() }
+        // `-liveViews` adds the Builder's Phase 6 dashboard, live, and two more live views
+        // in the list beside the routines (SampleLive.swift).
+        startLiveViews(args)
         // `-many` lists seven agents, as a person with that many has them (SampleList.swift).
         if args.contains("-many") { Sample.many(agents: &agents, conversations: &conversations, messages: &messages, groups: &groups) }
         // `-empty` has no agents yet, for the list's empty state.
@@ -442,7 +447,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["file": ["file": JSON(picture ? "sample-leaf" : "sample-\(name)"), "name": JSON(name), "mime": JSON(picture ? "image/png" : "text/markdown"), "size": 2_400]]])
             default:
                 // Acta, T3 and Spools, and the person's MCP servers.
-                if !vaultCmd(f) && !weftCmd(f) && !shopCmd(f) { _ = integrations(f) }
+                if !vaultCmd(f) && !weftCmd(f) && !shopCmd(f) && !liveViewCmd(f) { _ = integrations(f) }
             }
         case "voice.listen", "voice.stop", "voice.cancel", "voice.voices", "voice.speak":
             voiceFrame(f)

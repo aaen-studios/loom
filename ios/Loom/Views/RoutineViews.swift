@@ -10,10 +10,15 @@ struct RoutinesView: View {
     @Environment(Session.self) private var session
     /// The routine whose page is pushed, by id, or "" for a new one's.
     @State private var open: String?
+    /// The live view whose page is pushed, by its routine's id.
+    @State private var openLive: String?
 
     var body: some View {
         let model = session.model
+        let lives = !(model.liveViews.list ?? []).isEmpty
         List {
+            // The person's live views, above the routines (LiveViewViews.swift).
+            LiveViewsSection(open: $openLive)
             if !model.routineList.isEmpty {
                 Section {
                     ForEach(model.routineList) { r in
@@ -24,6 +29,9 @@ struct RoutinesView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } header: {
+                    // Named once the live views are above them.
+                    if lives { Text("Routines") }
                 }
             }
             Section {
@@ -44,14 +52,22 @@ struct RoutinesView: View {
         .navigationDestination(item: $open) { id in
             RoutinePage(routine: id)
         }
+        .navigationDestination(item: $openLive) { id in
+            LiveViewPage(id: id)
+        }
         .onAppear {
             model.loadRoutines()
+            session.send(model.loadLiveViews())
             session.flush()
             // `-routine <id>` at launch opens that routine's page, `-routine new` a new
             // one's, for screenshots.
             let args = ProcessInfo.processInfo.arguments
             if open == nil, let i = args.firstIndex(of: "-routine"), i + 1 < args.count {
                 open = args[i + 1] == "new" ? "" : args[i + 1]
+            }
+            // `-livePage <id>` that live view's page.
+            if openLive == nil, let i = args.firstIndex(of: "-livePage"), i + 1 < args.count {
+                openLive = args[i + 1]
             }
         }
     }

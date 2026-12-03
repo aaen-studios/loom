@@ -182,9 +182,11 @@ struct AgentsView: View {
         }
         // A tap on an agent a message mentions opens its chat, in place of this one, and
         // `-live` at launch the first agent's, which may be asked for before this shows.
+        // Show in chat on a live view's page in Settings puts Settings away for it.
         .onChange(of: model.openAgent, initial: true) { _, id in
             guard let id else { return }
             model.openAgent = nil
+            settings = false
             path = [id]
         }
     }

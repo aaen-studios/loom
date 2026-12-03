@@ -1590,6 +1590,8 @@ enum ViewItem: Equatable, Sendable {
     /// (docs/weft-spec.md, "Sound"), as the chat's chip does for every view playing.
     case mute
     case unmute
+    /// For a live view, what its own menu has (LiveViews.swift), for its routine `id`.
+    case live(LiveItem, id: String)
 
     var title: String {
         switch self {
@@ -1597,6 +1599,7 @@ enum ViewItem: Equatable, Sendable {
         case .savePicture: "Save as picture…"
         case .mute: "Mute"
         case .unmute: "Unmute"
+        case .live(let item, _): item.title
         }
     }
 
@@ -1606,13 +1609,31 @@ enum ViewItem: Equatable, Sendable {
         case .savePicture: "photo.badge.arrow.down"
         case .mute: "speaker.slash"
         case .unmute: "speaker.wave.2"
+        case .live(let item, _): item.icon
         }
     }
 
-    /// What the menu of `view` has, in order, nil being a line between two groups: with
-    /// sounds, Mute after a line, or Unmute where the person `muted` it here.
-    static func items(_ view: WeftView, muted: Bool = false) -> [ViewItem?] {
-        var out: [ViewItem?] = [.copyPicture, .savePicture]
+    var destructive: Bool {
+        if case .live(let item, _) = self { return item.destructive }
+        return false
+    }
+
+    /// A row that only says something: a live view's last failure.
+    var disabled: Bool {
+        if case .live(.error, _) = self { return true }
+        return false
+    }
+
+    /// What the menu of `view` has, in order, nil being a line between two groups: for a
+    /// live view, its badge being `live`, its own items first; and with sounds, Mute after
+    /// a line, or Unmute where the person `muted` it here.
+    static func items(_ view: WeftView, muted: Bool = false, live: LiveBadge? = nil, now: Date = .now) -> [ViewItem?] {
+        var out: [ViewItem?] = []
+        if let live {
+            out += LiveItem.items(live, now: now).map { $0.map { ViewItem.live($0, id: live.id) } }
+            out.append(nil)
+        }
+        out += [.copyPicture, .savePicture]
         if !view.sounds.isEmpty || !view.seqs.isEmpty { out += [nil, muted ? .unmute : .mute] }
         return out
     }
@@ -1650,23 +1671,48 @@ struct PictureFile: FileDocument {
 /// A view in a reply: its own tree, or the instance's for what the person picked in it;
 /// its presses sent; for one with logic or data from outside, the instance told it's on
 /// screen; and what its data from outside waits on, on a tab under it. One that can't be
-/// drawn says so in its place.
+/// drawn says so in its place. A live view has its line under it, and its items first in
+/// its menu; one the chat draws elsewhere (`liveHere`) leaves a line in its place that
+/// goes to it.
 struct WeftInChat: View {
     let message: String
     let view: WeftView?
     let tint: Color
+    /// Drawn where the chat moved it, at its end or in the header's sheet, not in its
+    /// message.
+    var moved = false
+    /// Whether its live line ends with its ⋯ menu; the header's sheet has buttons instead.
+    var liveMenu = true
     @Environment(Session.self) private var session
     @Environment(\.messageMenu) private var messageMenu
+    @Environment(\.liveHere) private var liveHere
     @Environment(\.colorScheme) private var scheme
     /// Counts the moments a filtered tree of the view's older self stopped showing.
     @State private var lapsed = 0
 
     var body: some View {
         if let view {
-            let model = session.model
-            let (drawn, picked, until) = model.weftShown(message, view)
-            let _ = lapsed
-            let key = WeftAudio.key(message, view.id)
+            let key = WeftState.key(message, view.id)
+            if !moved, let liveHere, let place = liveHere.moved[key] {
+                LiveMovedLine(title: view.title, placement: place) { liveHere.go(key, place) }
+            } else {
+                drawn(view)
+            }
+        } else {
+            Text("This view couldn't be drawn")
+                .font(Fonts.small)
+                .foregroundStyle(P.ink3)
+        }
+    }
+
+    @ViewBuilder
+    private func drawn(_ view: WeftView) -> some View {
+        let model = session.model
+        let (drawn, picked, until) = model.weftShown(message, view)
+        let badge = model.liveBadge(view)
+        let _ = lapsed
+        let key = WeftAudio.key(message, view.id)
+        VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
             VStack(alignment: .leading, spacing: 0) {
                 WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key) { a in
                     session.viewAct(message: message, view: view.id, a)
@@ -1681,13 +1727,14 @@ struct WeftInChat: View {
             // A long press lifts it, with its own items, then its message's.
             .contextMenu {
                 if let messageMenu {
-                    ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key)).enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
                         if let item {
-                            Button {
+                            Button(role: item.destructive ? .destructive : nil) {
                                 session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
                             } label: {
                                 Label(item.title, systemImage: item.icon)
                             }
+                            .disabled(item.disabled)
                         } else {
                             Divider()
                         }
@@ -1696,28 +1743,29 @@ struct WeftInChat: View {
                     messageMenu.items()
                 }
             }
-            .task(id: until) {
-                guard let until else { return }
-                try? await Task.sleep(for: .seconds(max(until.timeIntervalSinceNow, 0) + 0.02))
-                if !Task.isCancelled { lapsed += 1 }
+            if let badge {
+                LiveLineView(badge: badge, updating: model.liveUpdating(message, view.id), tint: tint, menu: liveMenu) { item in
+                    session.send(model.liveCommand(item, badge.id))
+                }
             }
-            .onAppear {
-                WeftAudio.shared.onScreen(key, true)
-                #if DEBUG
-                // With no one to tap, `-pressViews` is the press each view waits for
-                // before it sounds.
-                if ProcessInfo.processInfo.arguments.contains("-pressViews") { WeftAudio.shared.press(key) }
-                #endif
-                if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, true) }
-            }
-            .onDisappear {
-                WeftAudio.shared.onScreen(key, false)
-                if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) }
-            }
-        } else {
-            Text("This view couldn't be drawn")
-                .font(Fonts.small)
-                .foregroundStyle(P.ink3)
+        }
+        .task(id: until) {
+            guard let until else { return }
+            try? await Task.sleep(for: .seconds(max(until.timeIntervalSinceNow, 0) + 0.02))
+            if !Task.isCancelled { lapsed += 1 }
+        }
+        .onAppear {
+            WeftAudio.shared.onScreen(key, true)
+            #if DEBUG
+            // With no one to tap, `-pressViews` is the press each view waits for
+            // before it sounds.
+            if ProcessInfo.processInfo.arguments.contains("-pressViews") { WeftAudio.shared.press(key) }
+            #endif
+            if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, true) }
+        }
+        .onDisappear {
+            WeftAudio.shared.onScreen(key, false)
+            if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) }
         }
     }
 }
@@ -1788,4 +1836,17 @@ private struct WeftTabEdge: Shape {
         p.addLine(to: CGPoint(x: b.maxX, y: b.minY))
         return p
     }
+}
+
+/// Where the chat draws the live views that leave their messages (`Model.livePlaces`), and
+/// what a tap on the line left in one's place does: goes to it at the chat's end, or opens
+/// it from the header. Set by the chat's list alone, so a view drawn elsewhere, as in the
+/// pins' sheet, stays in place.
+struct LiveHere {
+    var moved: [String: LivePlacement]
+    let go: @MainActor (String, LivePlacement) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var liveHere: LiveHere? = nil
 }

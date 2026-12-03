@@ -1,0 +1,253 @@
+module tests.ios.live_views
+
+// Live views in the iPhone app on the real core, against a real instance, in the
+// simulator, headless (LOO-627): the app joins an instance with the fake agent,
+// whose minutes are seconds, and has its agent show a dashboard that's live at the
+// bottom of the chat, a script updating it every two minutes. The person writes
+// in the chat and it stays at the bottom; then the app renews it and stops it, as
+// its ⋯ menu does (`-liveDo` in ios/Loom/App/Session.swift, `fromLaunch`). What the
+// app does is checked on the instance, from the owner's own session, and each
+// screen is kept as a screenshot, in light and dark.
+//
+//     calx scripts/ios.calx --sim
+//     calx tests/ios/live_views.calx
+//
+// Run it from the repository's root, on a Mac with Xcode. The screenshots go in
+// build/ios/live-views/. LOOM_SIMULATOR names the simulator, an iPhone 17 Pro
+// otherwise. The simulator is shut down at the end. Without Deno for this computer,
+// or a network to fetch it, the dashboard's script can't run, and it says so.
+import std.env
+import std.fs
+import std.json.{Json}
+import std.process.{Command, Output, exit}
+import std.thread.{sleep}
+import std.url.{form_encode}
+import shared.client.{Session}
+import shared.obj.{Obj, at, int_at, str_at}
+import tests.kit.{Instance, calx, check, loom}
+
+const SHOTS: str = "build/ios/live-views"
+const APP: str = "no.aaenz.loom"
+const BUILT: str = "build/ios/dd/Build/Products/Debug-iphonesimulator/Loom.app"
+const LONG: u32 = 240000
+
+// Calcite's Phase 6, as tests/weft/live_trees.calx shows it, its script moving a
+// card along every third update.
+const DASHBOARD: str = #"
+<view id="phase6" title="Calcite · Phase 6">
+  <col class="gap-4">
+    <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+      <Stat label="Done" sum="stats.done" />
+      <Stat label="In progress" sum="stats.going" />
+      <Stat label="To do" sum="stats.waiting" />
+      <Stat label="Thread runs" sum="stats.runs" />
+    </grid>
+    <col class="gap-2"><h3>Cards</h3><Steps data="cards" /></col>
+  </col>
+</view>
+"#
+
+const SCRIPT: str = #"
+const runs = (live.data.stats?.[0]?.runs ?? 0) + 1;
+const done = Math.min(5, Math.floor(runs / 3));
+const titles = ["Streamed chunk meshes", "Mesh cache on disk", "Frame pacing", "LOD seams", "Bench on the Deck"];
+const cards = titles.map((title, k) => ({title, state: k < done ? "done" : k == done ? "going" : "waiting", meta: "CAL-" + (400 + k)}));
+const going = done < 5 ? 1 : 0;
+return {data: {stats: [{done, going, waiting: 5 - done - going, runs}], cards}, summary: done + " of 5 done"};
+"#
+
+fn wait_ms(ms: u64) {
+    unsafe { sleep(ms * 1000000) }
+}
+
+fn simctl(args: List<String>) -> Output ! Error {
+    return try Command.new(String("xcrun")).arg(String("simctl")).args(args).output()
+}
+
+// The simulator, and the app on it.
+struct Phone {
+    name: String
+}
+
+impl Phone {
+    // Starts the app afresh with `args`.
+    fn launch(self, args: List<String>) ! Error {
+        _ = try simctl([String("terminate"), self.name.copy(), String(APP)])
+        var all: List<String> = [String("launch"), self.name.copy(), String(APP)]
+        all.extend(args)
+        let out = try simctl(all)
+        if not out.status.success() { fail "the app didn't start: {out.error_text()}" }
+    }
+
+    // The chat with `agent`, in light and in dark. A headless simulator's app takes many
+    // seconds to hear its appearance changed, so the app starts afresh in each.
+    fn shots(self, name: String, agent: String) ! Error {
+        for mode in ["light", "dark"] {
+            _ = try simctl([String("ui"), self.name.copy(), String("appearance"), String(mode)])
+            try self.launch([String("-open"), agent.copy()])
+            wait_ms(5000)
+            let out = try simctl([String("io"), self.name.copy(), String("screenshot"), "{SHOTS}/{name}-{mode}.png"])
+            if not out.status.success() { fail "no screenshot: {out.error_text()}" }
+        }
+        _ = try simctl([String("ui"), self.name.copy(), String("appearance"), String("light")])
+    }
+}
+
+// The QR code's text for a phone to join the instance at `base` (host:port), as
+// tests/ios/live.calx makes it.
+fn qr(base: String, made: Json) -> String {
+    let v = at(made, "value")
+    let pairs: List<(String, String)> = [(String("a"), "http://{base}"), (String("c"), str_at(v.copy(), "code") ?? String()), (String("i"), str_at(v.copy(), "instance") ?? String()), (String("k"), str_at(v, "key") ?? String())]
+    return "loom://add?{form_encode(pairs)}"
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+// The next live.changed for view `view` whose state is `state` (any, for "") and that
+// has made more than `after` updates, among the frames read from `from` on, or else
+// the next within `ms`; and the frame after it, to look on from.
+fn live_until(s: mut Session, from: usize, view: str, state: str, after: i64, ms: u32) -> (Json, usize) ! Error {
+    var k = from
+    loop {
+        while k < s.frames.len() {
+            let e = s.frames[k].copy()
+            k += 1
+            if str_at(e.copy(), "kind") != some(String("live.changed")) { continue }
+            let l = at(e, "live")
+            if str_at(l.copy(), "view") != some(String(view)) { continue }
+            if state.len() > 0 and str_at(l.copy(), "state") != some(String(state)) { continue }
+            if (int_at(l.copy(), "count") ?? 0) > after { return (l, k) }
+        }
+        _ = try s.until("event", "live.changed", ms)
+    }
+}
+
+// The next run.finished, from frame `from` on.
+fn finished(s: mut Session, from: usize) ! Error {
+    var k = from
+    while k < s.frames.len() {
+        if str_at(s.frames[k].copy(), "kind") == some(String("run.finished")) { return }
+        k += 1
+    }
+    _ = try s.until("event", "run.finished", LONG)
+}
+
+fn run(inst: Instance, phone: Phone) ! Error {
+    var owner = try Session.connect(inst.base.copy(), inst.token.copy(), 0)
+    let made = try owner.cmd("q_agent", "agent.create", Obj.new().s("name", String("Builder")).s("acp_agent", String("fake")).s("color", String("periwinkle")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    try check(agent.starts_with("a_"), "the owner makes the agent Builder")
+
+    // The app joins with the QR code's text, and the owner says yes.
+    let link = try owner.cmd("q_link", "link.create", Obj.new().done())
+    try phone.launch([String("-link"), qr(inst.base.copy(), link)])
+    _ = try owner.answer_link("q_yes", true)
+    let added = try owner.until("event", "device.added", 60000)
+    try check(str_at(at(added, "device"), "kind") == some(String("ios")), "the app joins the instance")
+    wait_ms(2000)
+
+    // Its agent shows the dashboard, live at the bottom of the chat: a script updates it
+    // every two (test) minutes, for two hours.
+    let start = Obj.new().i("done", 0).i("going", 1).i("waiting", 4).i("runs", 0).done()
+    let data = Obj.new().j("stats", Json.Array([start])).j("cards", Json.Array(List<Json>())).done()
+    let live = Obj.new().s("script", String(SCRIPT)).i("every", 2).i("for", 120).s("placement", String("follow")).done()
+    let show = Obj.new().s("source", String(DASHBOARD)).j("data", data).j("live", live).done()
+    let mark_1 = owner.frames.len()
+    try phone.launch([String("-open"), agent.copy(), String("-say"), "/mcp show_view {show}\nHere's Phase 6. It keeps itself up to date at the bottom of the chat."])
+    let (first, _) = try live_until(mut owner, mark_1, "phase6", "", 0, LONG)
+    let error = str_at(first.copy(), "error") ?? String()
+    if error.contains("Deno") { fail "the dashboard's script can't run here: {error}" }
+    try see(str_at(first.copy(), "state") == some(String("live")) and str_at(first.copy(), "placement") == some(String("follow")) and error.len() == 0, "the agent shows a live dashboard at the bottom of the chat, and its script updates it", "{first}")
+    let id = str_at(first.copy(), "id") ?? String()
+    wait_ms(1500)
+    try phone.shots(String("1-live"), agent.copy())
+
+    // The person writes, and the agent answers: the dashboard stays live, at the bottom,
+    // with a line in its own message saying so.
+    let mark_2 = owner.frames.len()
+    try phone.launch([String("-open"), agent.copy(), String("-say"), String("How far along is Phase 6?")])
+    try finished(mut owner, mark_2)
+    let mark_3 = owner.frames.len()
+    let (still, _) = try live_until(mut owner, mark_3, "phase6", "live", int_at(first, "count") ?? 0, LONG)
+    try see(str_at(still.copy(), "id") == some(id.copy()), "the person's message doesn't end it, and it goes on updating", "{still}")
+    wait_ms(1500)
+    try phone.shots(String("2-follow"), agent.copy())
+
+    // Renew, from its menu: it goes on for longer.
+    var mark_4 = owner.frames.len()
+    try phone.launch([String("-open"), agent.copy(), String("-liveDo"), String("renew")])
+    var renewed = Json.Null
+    loop {
+        let (l, next) = try live_until(mut owner, mark_4, "phase6", "live", 0, LONG)
+        mark_4 = next
+        if (int_at(l.copy(), "until") ?? 0) > (int_at(still.copy(), "until") ?? 0) {
+            renewed = l
+            break
+        }
+    }
+    try see(str_at(renewed.copy(), "state") == some(String("live")), "Renew from the app renews it", "{renewed}")
+    wait_ms(1500)
+    try phone.shots(String("3-renewed"), agent.copy())
+
+    // Stop, from its menu: it ends, and goes back to its message.
+    let mark_5 = owner.frames.len()
+    try phone.launch([String("-open"), agent.copy(), String("-liveDo"), String("stop")])
+    let (stopped, _) = try live_until(mut owner, mark_5, "phase6", "ended", 0, LONG)
+    try see(str_at(stopped.copy(), "why") == some(String("Your person stopped it.")), "Stop from the app ends it", "{stopped}")
+    wait_ms(2500)
+    try phone.shots(String("4-stopped"), agent.copy())
+    owner.close()
+}
+
+fn main() ! Error {
+    if not fs.is_file(String("ios/Loom.xcodeproj/project.pbxproj")) or not fs.exists(String("build/ios/LoomCore.xcframework")) {
+        eprintln("make the project with the core first: calx scripts/ios.calx --sim")
+        exit(2)
+    }
+    let simulator = env.variable(String("LOOM_SIMULATOR")) ?? String("iPhone 17 Pro")
+    println("building the app for {simulator}")
+    var x = Command.new(String("xcodebuild")).args([String("build"), String("-quiet"), String("-project"), String("ios/Loom.xcodeproj"), String("-scheme"), String("Loom")])
+    x = x.args([String("-configuration"), String("Debug"), String("-destination"), "platform=iOS Simulator,name={simulator}", String("-derivedDataPath"), String("build/ios/dd")])
+    let built = try x.output()
+    if not built.status.success() {
+        eprintln("{built.text()}{built.error_text()}")
+        exit(1)
+    }
+    if fs.exists(String(SHOTS)) { try fs.remove_dir_all(String(SHOTS)) }
+    try fs.make_dir_all(String(SHOTS))
+
+    // A fresh app, which knows no instance yet. Booting one that's booted fails, and so
+    // does removing an app that isn't there, which is as well.
+    let phone = Phone { name: simulator.copy() }
+    _ = try simctl([String("boot"), simulator.copy()])
+    _ = try simctl([String("ui"), simulator.copy(), String("appearance"), String("light")])
+    _ = try simctl([String("uninstall"), simulator.copy(), String(APP)])
+    let installed = try simctl([String("install"), simulator.copy(), String(BUILT)])
+    if not installed.status.success() {
+        eprintln("the app didn't install: {installed.error_text()}")
+        exit(1)
+    }
+
+    // An instance whose minutes are seconds, with Weft on for the dashboard's parts.
+    let data = try fs.temp_dir()
+    let fake = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), fake]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-minute-ms"), String("1000")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy(), phone) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    _ = try simctl([String("terminate"), simulator.copy(), String(APP)])
+    _ = try simctl([String("shutdown"), simulator])
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nios live views: all good, with screenshots in {SHOTS}/")
+}

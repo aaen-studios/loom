@@ -50,6 +50,9 @@ struct WeftView: Equatable, Sendable {
     /// Its sounds and sequencers (docs/weft-ir.md, "Sound"), which `WeftAudio` plays.
     var sounds: [String: WSound] = [:]
     var seqs: [WSeq] = []
+    /// Its live badge, for a live view (protocol.md, "Live views"): how it updates, until
+    /// when, and how it stands. The model keeps the newest (`Model.liveBadge`).
+    var live: LiveBadge?
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -83,6 +86,7 @@ struct WeftView: Equatable, Sendable {
         }
         sounds = WSound.all(v["sounds"])
         seqs = WSeq.all(v["seqs"])
+        live = LiveBadge(v["live"])
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -127,6 +131,7 @@ struct WeftView: Equatable, Sendable {
             out.sounds = WSound.all(f["sounds"])
             out.seqs = WSeq.all(f["seqs"])
         }
+        if case .object = f["live"] { out.live = LiveBadge(f["live"]) }
         return out
     }
 
@@ -165,6 +170,69 @@ struct WAsk: Equatable, Sendable {
     static func all(_ v: JSON) -> [WAsk] {
         v.array.map { WAsk(data: $0["data"].text, host: $0["host"].text, often: $0["often"].text) }.filter { !$0.host.isEmpty }
     }
+}
+
+/// A live view's badge, as its view's `live` keeps it (protocol.md, "Live views"): its
+/// routine's id for the commands, how it stands, how it updates and until when, in the
+/// instance's words, and when it last updated, failed or ended. Times are Unix ms, 0 for
+/// none.
+struct LiveBadge: Equatable, Sendable {
+    /// Its routine's id, which `live.*` take.
+    var id: String
+    /// `live`, `paused` or `ended`.
+    var state: String
+    /// `script`, `agent` or `events`.
+    var kind: String
+    var every: Int
+    var until: Int
+    var reply: Bool
+    /// The updates it has made, and the agent's turns it has spent.
+    var count: Int
+    var turns: Int
+    /// `inline`, `follow` or `header`.
+    var placement: String
+    /// How it updates, in words: "A script, every 5 min".
+    var runs: String
+    /// When it ends, in words: "until 22:00", "until your next message", "for 12 more
+    /// updates", or "ended".
+    var ends: String
+    var updated: Int
+    var failed: Int
+    /// The failures in a row, and the last one's why.
+    var failures: Int
+    var error: String
+    var ended: Int
+    /// Why it paused or ended, in the instance's words: "It failed 3 updates in a row."
+    var why: String
+    /// A line for the list, from its script.
+    var summary: String
+
+    /// The badge `v` is, or none when it isn't one.
+    init?(_ v: JSON) {
+        guard case .object = v, let id = v["id"].string, !id.isEmpty else { return nil }
+        self.id = id
+        state = v["state"].string ?? "live"
+        kind = v["kind"].string ?? "script"
+        every = v["every"].int ?? 0
+        until = v["until"].int ?? 0
+        reply = v["reply"].bool ?? false
+        count = v["count"].int ?? 0
+        turns = v["turns"].int ?? 0
+        placement = v["placement"].string ?? "inline"
+        runs = v["runs"].text
+        ends = v["ends"].text
+        updated = v["updated"].int ?? 0
+        failed = v["failed"].int ?? 0
+        failures = v["failures"].int ?? 0
+        error = v["error"].text
+        ended = v["ended"].int ?? 0
+        why = v["why"].text
+        summary = v["summary"].text
+    }
+
+    var isLive: Bool { state == "live" }
+    var isPaused: Bool { state == "paused" }
+    var isEnded: Bool { state == "ended" }
 }
 
 // MARK: Values

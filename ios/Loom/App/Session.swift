@@ -187,6 +187,16 @@ final class Session {
                 signIn(c.server)
             }
         }
+        // `-liveDo renew` (or `update`, `pause`, `resume`, `stop`) picks that item in the
+        // menu of the chat's newest live view.
+        if let what = value("-liveDo"), !launchDone.contains("-liveDo"),
+           let badge = model.shown.reversed().lazy.flatMap({ $0.blocks.compactMap(\.view) }).compactMap(model.liveBadge).first {
+            let items: [String: LiveItem] = ["update": .update, "renew": .renew, "pause": .pause, "resume": .resume, "stop": .stop]
+            if let item = items[what] {
+                launchDone.insert("-liveDo")
+                send(model.liveCommand(item, badge.id))
+            }
+        }
         if signInPage.server != nil, let url = value("-callback").flatMap(URL.init(string:)), launchDone.insert("-callback").inserted {
             opened(url)
         }
