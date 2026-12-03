@@ -21,6 +21,7 @@ import std.time.{Instant}
 import shared.files.{safe_name}
 import shared.obj.{Obj, at, str_at}
 import shared.release.{RELEASE_KEY, check_manifest, newer, signature_url}
+import shared.space.{is_version, size_text}
 
 const FIRST_CHECK_NS: u64 = 10000000000          // 10 s after the start
 const EVERY_NS: u64 = 600000000000               // then every 10 minutes
@@ -56,6 +57,7 @@ pub struct Updater {
     pub fetched: u64      // looks that fetched a manifest that changed, and its signature, for tests
     random: Random
     pub waker: Waker?     // the core's loop's, which its requests wake as they finish
+    pruned: bool          // whether the downloads this app no longer needs went, as it first looked
 }
 
 fn answer() -> Obj {
@@ -71,7 +73,7 @@ fn conditional(etag: String) -> List<Header> {
 
 impl Updater {
     pub fn new(version: own String, kind: own String, url: own String, dir: own String) -> Updater {
-        return Updater { version: version, kind: kind, url: url, dir: dir, step: Step.Waiting, next: some(unsafe { Instant.now() }), wait: FIRST_CHECK_NS, asked: false, asked_id: none, found: Json.Null, key: String(RELEASE_KEY), release: none, etag: String(), settled: List<u8>(), body: List<u8>(), body_etag: String(), looks: 0, fetched: 0, random: Random.system(), waker: none }
+        return Updater { version: version, kind: kind, url: url, dir: dir, step: Step.Waiting, next: some(unsafe { Instant.now() }), wait: FIRST_CHECK_NS, asked: false, asked_id: none, found: Json.Null, key: String(RELEASE_KEY), release: none, etag: String(), settled: List<u8>(), body: List<u8>(), body_etag: String(), looks: 0, fetched: 0, random: Random.system(), waker: none, pruned: false }
     }
 
     /// The updater with another release key, for tests.
@@ -128,7 +130,26 @@ impl Updater {
         return r
     }
 
+    /// The downloads this app no longer needs (`stale_downloads`).
+    pub fn downloads(self) -> List<Download> {
+        return stale_downloads(self.dir.copy(), self.version.copy())
+    }
+
+    /// Removes the downloads this app no longer needs, and says so in the log: how many
+    /// went and the room that freed.
+    pub fn prune(mut self) -> (i64, i64) {
+        self.pruned = true
+        let gone = self.downloads()
+        if gone.len() == 0 { return (0, 0) }
+        let (n, freed) = remove_downloads(gone)
+        eprintln("loom: removed {n} old downloaded update{if n == 1 { "" } else { "s" }}, which freed {size_text(freed)}")
+        return (n, freed)
+    }
+
     fn look(mut self) {
+        // The first look comes once the app has run on this version for a while, so
+        // the downloads of the versions before it go then.
+        if not self.pruned { _ = self.prune() }
         self.looks += 1
         // A look the app asked for reads the manifest whole, so it can say what it found.
         let etag = if self.asked { String() } else { self.etag.copy() }
@@ -327,6 +348,129 @@ fn matches(path: String, file: Json) -> bool {
         ok(data) => bytes.hex(sha256(data)) == (str_at(file, "sha256") ?? String()),
         err(_) => false,
     }
+}
+
+// --- Old downloads (PLAN.md, "Room on the disk") ---
+
+/// A downloaded update the app no longer needs: where it is, the release it's of (or
+/// "" for a half-finished download), and its size.
+pub struct Download {
+    pub path: String
+    pub version: String
+    pub size: i64
+}
+
+// What's in the folder at `path`, and inside the folders in it, or none where it can't be read.
+fn walked(path: String) -> List<fs.Entry> {
+    return match fs.walk(path) {
+        ok(es) => es,
+        err(_) => List<fs.Entry>(),
+    }
+}
+
+// How much is at `path`: a file's size, or a folder's files' together.
+fn size_at(path: String) -> i64 {
+    if fs.is_file(path.copy()) {
+        return match fs.metadata(path) {
+            ok(m) => i64.wrap(m.size),
+            err(_) => 0,
+        }
+    }
+    var total: i64 = 0
+    for e in walked(path) {
+        if e.kind != fs.Kind.File { continue }
+        match fs.metadata(e.path.copy()) {
+            ok(m) => total += i64.wrap(m.size),
+            err(_) => {},
+        }
+    }
+    return total
+}
+
+/// What in `dir`, the updates folder, an app running `version` no longer needs: the
+/// folder of each release older than it, and a half-finished download (`.part`) in any
+/// other. The current release's folder stays, with the old app a Mac's update keeps
+/// aside in it until the new one has started; so do a newer release's, which waits
+/// to go in or didn't start (FAILED), FAILED itself, and anything else.
+pub fn stale_downloads(dir: String, version: String) -> List<Download> {
+    var out = List<Download>()
+    let names = match fs.list(dir.copy()) {
+        ok(n) => n,
+        err(_) => return out,
+    }
+    for name in names {
+        let path = "{dir}/{name}"
+        if not fs.is_dir(path.copy()) {
+            if name.ends_with(".part") { out.push(Download { path: path.copy(), version: String(), size: size_at(path) }) }
+            continue
+        }
+        if not is_version(name.copy()) { continue }
+        if newer(version.copy(), name.copy()) {
+            out.push(Download { path: path.copy(), version: name.copy(), size: size_at(path) })
+            continue
+        }
+        for e in walked(path) {
+            if e.kind == fs.Kind.File and e.path.ends_with(".part") { out.push(Download { path: e.path.copy(), version: String(), size: size_at(e.path.copy()) }) }
+        }
+    }
+    return out
+}
+
+/// Removes `gone`, and gives how many went and the room that freed.
+pub fn remove_downloads(gone: List<Download>) -> (i64, i64) {
+    var n: i64 = 0
+    var freed: i64 = 0
+    for d in gone {
+        let done = if fs.is_dir(d.path.copy()) {
+            match fs.remove_dir_all(d.path.copy()) {
+                ok => String(),
+                err(e) => "{e}",
+            }
+        } else {
+            match fs.remove_file(d.path.copy()) {
+                ok => String(),
+                err(e) => "{e}",
+            }
+        }
+        if done.len() > 0 {
+            eprintln("loom: {d.path} stays: {done}")
+            continue
+        }
+        n += 1
+        freed += d.size
+    }
+    return (n, freed)
+}
+
+/// What the app hears of `gone`: each release's download, a half-finished one as
+/// "unfinished", with its size.
+pub fn downloads_json(gone: List<Download>) -> List<Json> {
+    return gone.map(|d| Obj.new().s("version", if d.version.len() > 0 { d.version.copy() } else { String("unfinished") }).i("size", d.size).done())
+}
+
+@test
+fn old_downloads_go_and_the_current_and_newer_stay() {
+    let dir = fs.temp_dir()!
+    for v in ["0.2.2", "0.5.9", "0.6.1", "0.7.0", "0.7.1"] {
+        fs.make_dir_all("{dir}/{v}")!
+        fs.write("{dir}/{v}/loom-setup.exe", "x".repeat(1000).to_bytes())!
+    }
+    // The app runs 0.7.0, a Mac's old app still waits aside in its folder, and 0.7.1
+    // waits to go in, with a download of its file cut short beside it.
+    fs.make_dir_all("{dir}/0.7.0/previous.app/Contents")!
+    fs.write("{dir}/0.7.0/previous.app/Contents/loom", "x".repeat(50).to_bytes())!
+    fs.write("{dir}/0.7.1/loom-mac.dmg.part", "x".repeat(300).to_bytes())!
+    fs.write_text("{dir}/{FAILED}", String(#"{"version":"0.7.1","why":"it ended at once"}"#))!
+    fs.write("{dir}/stray.part", "x".repeat(7).to_bytes())!
+    let gone = stale_downloads(dir.copy(), String("0.7.0"))
+    let said = gone.map(|d| "{d.path[dir.len() + 1..]} {d.size}").join(", ")
+    assert(said == "0.2.2 1000, 0.5.9 1000, 0.6.1 1000, 0.7.1/loom-mac.dmg.part 300, stray.part 7")
+    assert("{Json.Array(downloads_json(gone.copy()))}" == #"[{"version":"0.2.2","size":1000},{"version":"0.5.9","size":1000},{"version":"0.6.1","size":1000},{"version":"unfinished","size":300},{"version":"unfinished","size":7}]"#)
+    assert(remove_downloads(gone) == (5, 3307))
+    assert(fs.list(dir.copy())! == [String("0.7.0"), String("0.7.1"), String(FAILED)])
+    assert(fs.exists("{dir}/0.7.0/previous.app/Contents/loom") and fs.exists("{dir}/0.7.1/loom-setup.exe"))
+    assert(stale_downloads(dir.copy(), String("0.7.0")).len() == 0)
+    fs.remove_dir_all(dir)!
 }
 
 /// Writes an update beside where it goes, then moves it there.
