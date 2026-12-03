@@ -12,7 +12,12 @@ pub const SCRIPT: str = ###"
 //       "Name: value" for a reply, an object otherwise), a field's `on` ({handler}, its
 //       new value), or a field a view keeps ({keep: its name}, its new value, for
 //       view.keep). Return false to leave it to the page: `confirm` is then asked with
-//       window.confirm, `open` opens and `copy` copies.
+//       window.confirm, `open` opens and `copy` copies. A file field's value, and what
+//       a box that takes a drop hears ({handler}, or {drop: true, action, value} without
+//       a script), is its files: [{file, name, mime, size, w, h}].
+//     opts.upload(file)  puts a File the person picked, dropped or pasted where the view
+//       can have it (POST /files), resolving with its answer, {file, name, mime, size,
+//       width, height}. Without it, a view takes no files.
 //     opts.accent  the agent's colour, for @accent: "#rrggbb", "@mint" or "mint".
 //     opts.files  where a person's file is drawn from, by its SHA, for a page that can't
 //       fetch /files/ (the instance's pictures of a view): {sha: "data:image/png;base64,…"}.
@@ -80,6 +85,8 @@ pub const SCRIPT: str = ###"
 .weft-b{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;cursor:pointer;text-align:inherit;line-height:inherit}
 .weft-view [tabindex]:focus-visible,.weft-b:focus-visible{outline:2px solid var(--weft-accent);outline-offset:2px}
 .weft-field{font:inherit;color:inherit;background:transparent;border:0;padding:0;margin:0;outline:none;width:100%;min-width:0;height:100%;border-radius:0}
+.weft-view [data-weft-over]{outline:1.5px solid var(--weft-accent)!important;outline-offset:-1.5px;border-color:transparent!important;background-image:linear-gradient(color-mix(in srgb,var(--weft-accent) 9%,transparent),color-mix(in srgb,var(--weft-accent) 9%,transparent))!important}
+.weft-view [data-weft-file]:not([data-disabled]){cursor:pointer}
 .weft-tab:hover:not([aria-selected="true"]){color:var(--ink-2)!important}
 .weft-seg:not([aria-checked="true"]):hover{color:var(--ink)!important}
 .weft-md>:first-child{margin-top:0}.weft-md>:last-child{margin-bottom:0}
@@ -546,6 +553,7 @@ pub const SCRIPT: str = ###"
     stateRules(n, states, cx);
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
+    if (n.drop && typeof n.drop === "object") dropBox(el, n, cx);
     if (Array.isArray(n.step) && n.t !== "input") el.setAttribute("data-weft-step", JSON.stringify(n.step));
     if (n.fx && typeof n.fx.sound === "string" && typeof cx.view.id === "string") {
       const name = n.fx.sound;
@@ -646,7 +654,7 @@ pub const SCRIPT: str = ###"
     for (const k of list) {
       if (!k || typeof k !== "object") continue;
       if ((k.t === "input" || k.t === "select" || k.t === "toggle") && typeof k.name === "string" && k.name) {
-        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.value === undefined || k.value === null ? "" : String(k.value) });
+        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.kind === "file" ? (Array.isArray(k.value) ? k.value : []) : k.value === undefined || k.value === null ? "" : String(k.value) });
       }
       fieldsOf(k, out);
     }
@@ -1194,6 +1202,7 @@ pub const SCRIPT: str = ###"
   }
 
   function input(n, s, cx) {
+    if (n.kind === "file") return fileField(n, s, cx);
     const el = div();
     el.style.display = "flex";
     el.style.alignItems = "center";
@@ -1975,7 +1984,255 @@ pub const SCRIPT: str = ###"
   }
 
   function said(v) {
+    if (Array.isArray(v)) return v.map((f) => (f && typeof f === "object" ? String(f.name ?? "") : String(f))).join(", ");
     return v === true ? "yes" : v === false ? "no" : v === null || v === undefined ? "" : String(v);
+  }
+
+  // ---- Files (docs/weft-spec.md, "Files"): a file field, a box that takes a drop, and
+  // a paste into a view the person pressed in. Each file goes up with opts.upload.
+
+  const FILES_MOST = 10;
+  const FILE_BYTES_MOST = 25000000;
+  // Lucide's, as the apps draw them.
+  const GLYPHS = {
+    paperclip: ["m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"],
+    file: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4"],
+    x: ["M18 6 6 18", "m6 6 12 12"],
+  };
+
+  function glyph(name, size) {
+    const svg = svgEl("svg", { viewBox: "0 0 24 24", width: String(size), height: String(size), fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    svg.style.flex = "none";
+    svg.style.display = "block";
+    for (const d of GLYPHS[name]) svg.appendChild(svgEl("path", { d }));
+    return svg;
+  }
+
+  // Whether `accept` ("image/*,.csv", as the tree has it) takes the File `f`.
+  function takes(accept, f) {
+    if (typeof accept !== "string" || !accept.trim()) return true;
+    const name = String(f.name || "").toLowerCase(), type = String(f.type || "").toLowerCase();
+    return accept.split(",").some((p) => {
+      p = p.trim().toLowerCase();
+      if (!p) return false;
+      if (p[0] === ".") return name.endsWith(p);
+      if (p.endsWith("/*")) return type.startsWith(p.slice(0, -1));
+      return type === p;
+    });
+  }
+
+  // The Files in `list` a field or a box takes (of a kind it takes, 25 MB at most each,
+  // 10 at most, one unless it takes more), uploaded with opts.upload, as a view gets
+  // them: [{file, name, mime, size, w, h}], `w` and `h` for a picture.
+  async function uploaded(list, accept, multiple, cx) {
+    const up = cx.opts && typeof cx.opts.upload === "function" ? cx.opts.upload : null;
+    if (!up) return [];
+    const chosen = Array.from(list || []).filter((f) => f && f.size <= FILE_BYTES_MOST && takes(accept, f)).slice(0, multiple ? FILES_MOST : 1);
+    const out = [];
+    for (const f of chosen) {
+      try {
+        const r = await up(f);
+        if (!r || typeof r.file !== "string") continue;
+        const g = { file: r.file, name: String(r.name ?? f.name), mime: String(r.mime ?? f.type), size: Number(r.size ?? f.size) };
+        const w = r.w ?? r.width, h = r.h ?? r.height;
+        if (w > 0 && h > 0) Object.assign(g, { w, h });
+        out.push(g);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    return out;
+  }
+
+  // Asks the browser for files, as `accept` and `multiple` say.
+  function pick(accept, multiple, then) {
+    const f = document.createElement("input");
+    f.type = "file";
+    if (typeof accept === "string" && accept) f.accept = accept;
+    f.multiple = !!multiple;
+    f.addEventListener("change", () => {
+      if (f.files && f.files.length) then(f.files);
+    });
+    f.click();
+  }
+
+  // `el` takes files dropped on it, lit in the agent's colour while one is over it, and
+  // pasted into the view when it's the nearest to what the person pressed (pasteOn).
+  function droppable(el, take) {
+    el.setAttribute("data-weft-drop", "");
+    el.__weftTake = take;
+    let depth = 0;
+    const files = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    const off = () => {
+      depth = 0;
+      el.removeAttribute("data-weft-over");
+    };
+    el.addEventListener("dragenter", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      depth += 1;
+      el.setAttribute("data-weft-over", "");
+    });
+    el.addEventListener("dragover", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!files(e)) return;
+      e.stopPropagation();
+      depth -= 1;
+      if (depth <= 0) off();
+    });
+    el.addEventListener("drop", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      off();
+      take(e.dataTransfer.files);
+    });
+  }
+
+  // A file field: the frame the other fields have, a paperclip and its words in it, and
+  // once files are picked, each picture small, its name or how many, and an × to clear.
+  function fileField(n, s, cx) {
+    const el = div();
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    el.style.gap = "8px";
+    if (!n.s || !Object.keys(n.s).length) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+    apply(el, decls(s, cx));
+    el.setAttribute("data-weft-file", "");
+    const off = n.disabled === true;
+    if (off) el.setAttribute("data-disabled", "");
+    const multiple = n.multiple === true;
+    const pictures = typeof n.accept === "string" && n.accept.split(",").every((p) => p.trim().startsWith("image/"));
+    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : pictures ? (multiple ? "Choose photos" : "Choose a photo") : multiple ? "Choose files" : "Choose a file";
+    const changed = onChange(n, cx);
+    if (!(n.id in cx.state.values)) cx.state.values[n.id] = Array.isArray(n.value) ? n.value : [];
+    const paint = () => {
+      const list = Array.isArray(cx.state.values[n.id]) ? cx.state.values[n.id] : [];
+      el.replaceChildren();
+      if (!list.length) {
+        const clip = glyph("paperclip", 15);
+        clip.style.color = "var(--ink-3)";
+        const words = document.createElement("span");
+        words.textContent = hint;
+        words.style.cssText = "flex:1;min-width:0;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+        el.append(clip, words);
+        return;
+      }
+      for (const f of list.slice(0, 4)) {
+        if (/^image\//.test(String(f.mime || "")) && typeof f.file === "string") {
+          const t = document.createElement("img");
+          t.src = fileSrc(f.file, cx);
+          t.alt = "";
+          t.style.cssText = "width:20px;height:20px;border-radius:4px;object-fit:cover;flex:none;background:var(--raised-2)";
+          el.appendChild(t);
+        } else {
+          const g = glyph("file", 15);
+          g.style.color = "var(--ink-3)";
+          el.appendChild(g);
+        }
+      }
+      const words = document.createElement("span");
+      const all = list.every((f) => /^image\//.test(String(f.mime || "")));
+      words.textContent = list.length === 1 ? String(list[0].name || "") : `${list.length} ${all ? "photos" : "files"}`;
+      words.style.cssText = "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      el.appendChild(words);
+      if (!off) {
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "weft-b";
+        x.setAttribute("aria-label", "Clear");
+        x.style.cssText = "display:flex;color:var(--ink-3);flex:none";
+        x.appendChild(glyph("x", 13));
+        x.addEventListener("click", (e) => {
+          e.stopPropagation();
+          changed([], true);
+          paint();
+        });
+        el.appendChild(x);
+      }
+    };
+    paint();
+    if (off) return el;
+    const take = (list) =>
+      uploaded(list, n.accept, multiple, cx).then((got) => {
+        if (!got.length) return;
+        changed(got, true);
+        paint();
+      });
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-label", typeof n.label === "string" ? n.label : hint);
+    el.addEventListener("click", () => pick(n.accept, multiple, take));
+    el.addEventListener("keydown", (e) => {
+      if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      pick(n.accept, multiple, take);
+    });
+    droppable(el, take);
+    return el;
+  }
+
+  // A box that takes a drop: its script hears the files ({handler}), or, without a
+  // script, its action goes with them ({drop: true, action, value}). Pressed, when it
+  // has no press of its own, it asks for files as a field does.
+  function dropBox(el, n, cx) {
+    const d = n.drop;
+    const multiple = d.multiple !== false;
+    const take = (list) =>
+      uploaded(list, d.accept, multiple, cx).then((got) => {
+        if (!got.length) return;
+        if (typeof d.on === "string") emit(cx, { handler: d.on }, got, n.id);
+        else if (d.press && typeof d.press.action === "string") emit(cx, Object.assign({ drop: true }, d.press), got, n.id);
+      });
+    droppable(el, take);
+    if (n.press || n.disabled === true) return;
+    el.style.cursor = "pointer";
+    el.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest("[data-weft-drop],a[href]") !== el) return;
+      pick(d.accept, multiple, take);
+    });
+  }
+
+  // A paste of files into a view the person last pressed in goes to the drop nearest
+  // what they pressed, or its first.
+  function pasteOn(root) {
+    if (root.__weftPaste) return;
+    const p = { armed: false, ids: [] };
+    root.__weftPaste = p;
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        p.armed = root.contains(e.target);
+        p.ids = [];
+        for (let at = p.armed ? e.target : null; at && at !== root; at = at.parentElement) {
+          if (at.hasAttribute && at.hasAttribute("data-weft")) p.ids.push(at.getAttribute("data-weft"));
+        }
+      },
+      true,
+    );
+    document.addEventListener("paste", (e) => {
+      if (!p.armed || !root.isConnected) return;
+      const files = e.clipboardData && e.clipboardData.files;
+      if (!files || !files.length) return;
+      let to = null;
+      for (const id of p.ids) {
+        const at = id ? root.querySelector(`[data-weft="${CSS.escape(id)}"]`) : null;
+        if (at && at.hasAttribute("data-weft-drop")) {
+          to = at;
+          break;
+        }
+      }
+      to = to || root.querySelector("[data-weft-drop]");
+      if (!to || typeof to.__weftTake !== "function") return;
+      e.preventDefault();
+      to.__weftTake(files);
+    });
   }
 
   function emit(cx, press, value, id) {
@@ -3422,6 +3679,7 @@ pub const SCRIPT: str = ###"
     if (before) carry(before, cx.container, state, still);
     // A node that left the tree enters again when it comes back.
     for (const id of [...state.entered]) if (!cx.present.has(String(id))) state.entered.delete(id);
+    if (typeof opts.upload === "function") pasteOn(root);
     const kept = { id: view.id, state, watch: null, seen: null, view, opts };
     root.__weft = kept;
     // Nothing moves off screen.
