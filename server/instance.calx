@@ -19988,8 +19988,11 @@ impl Instance {
         let tree = at(view.copy(), "tree")
         let n = views.node_in(tree.copy(), node.copy()) else return none
         let action = str_at(args.copy(), "action") ?? String()
-        if at(n.copy(), "sort") != Json.Null {
-            let (sort, from, to, why) = views.sort_asked(tree, node, at(args, "value"))
+        // A press of a sortable or of a drop box that isn't a sort or a drop is its own.
+        let sent = at(args.copy(), "value")
+        let sorting = at(sent.copy(), "from") != Json.Null or at(sent.copy(), "to") != Json.Null
+        if at(n.copy(), "sort") != Json.Null and sorting {
+            let (sort, from, to, why) = views.sort_asked(tree, node, sent)
             if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
             let write = at(sort.copy(), "write")
             let table = str_at(write.copy(), "table") else return some(Answer.Refused(String("bad_request"), String("That sortable's script hears its order: send view.event.")))
@@ -19999,8 +20002,8 @@ impl Instance {
             return some(try i.view_sorted(user, agent, view, table, field, views.reordered(rows, from, to)))
         }
         let box_drop = at(n, "drop")
-        if str_at(box_drop.copy(), "group") == none { return none }
-        let (drop, dragged, why) = views.drop_asked(tree, node.copy(), at(args, "value"))
+        if str_at(box_drop.copy(), "group") == none or at(sent.copy(), "drag") == Json.Null { return none }
+        let (drop, dragged, why) = views.drop_asked(tree, node.copy(), sent)
         if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
         let press = at(drop, "press")
         let does = str_at(press.copy(), "action") else return some(Answer.Refused(String("bad_request"), String("That drop's script hears it: send view.event.")))
@@ -20021,13 +20024,28 @@ impl Instance {
         if not views.writes(view, table.copy()) { return Answer.Refused(String("forbidden"), "The view doesn't bind {table} with write, so it can't change it.") }
         if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
         if try i.store.shared_table(user.copy(), table.copy()) == none { return Answer.Refused(String("not_found"), "There's no table {table}.") }
-        var rows = List<Json>()
-        for (place, id) in order.enumerate() {
+        var found = List<Json>()
+        for id in order {
             let n = id.as_i64() ?? (if let s = id.as_str() { i64.parse(s.trim()) } else { none }) ?? -1
             if n < 0 { continue }
             let r = try i.store.shared_row(user.copy(), table.copy(), n) else continue
+            found.push(r)
+        }
+        // The places they had, where each had its own whole number, handed out again
+        // in the new order, so rows the view leaves out keep theirs between them; or
+        // 0 on.
+        var places = List<i64>()
+        for r in found.copy() {
+            if let Json.Int(p) = at(r, "data").get(field.copy()) ?? Json.Null {
+                if not places.contains(p) { places.push(p) }
+            }
+        }
+        let kept = places.len() == found.len()
+        if kept { places.sort() }
+        var rows = List<Json>()
+        for (place, r) in found.enumerate() {
             let data = at(r.copy(), "data")
-            let at_place = Json.Int(i64.wrap(u64(place)))
+            let at_place = Json.Int(if kept { places[place] } else { i64.wrap(u64(place)) })
             if (data.get(field.copy()) ?? Json.Null) == at_place { continue }
             var set = LinkedMap<String, Json>()
             set.insert(field.copy(), at_place)

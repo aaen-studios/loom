@@ -1760,7 +1760,10 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     let grouped = drop_group(el.copy())
     // `drop=""` (from a component that takes nothing dropped) is none at all.
     let dropping = flag(el.copy(), "drop") and grouped == none and (a_json(el.copy(), "drop") ?? Json.Null).as_str() == none
-    if name != "form" and not ((dropping or grouped != none) and not b.logic) {
+    // A drop of a group that does an action, with or without a script, does it with
+    // what's dropped, not on a press.
+    let drop_acts = grouped != none and not has(el.copy(), "onDrop")
+    if name != "form" and not (dropping and not b.logic) and not drop_acts {
         if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
     }
     // Files dropped or pasted on it (docs/weft-spec.md, "Files").
@@ -2319,24 +2322,21 @@ fn with_drag(b: mut B, el: Json, name: String, given: Json, grouped: String?) ->
 }
 
 // A box's `drop` of a group: what hears what's dropped on it, its script's
-// onDrop, or without a script the action it does, `{drag.…}` in its value put
-// in by the instance from what was dropped.
+// onDrop, or the action it does, `{drag.…}` in its value put in by the instance
+// from what was dropped; a component's, as Kanban's, does its action in a view
+// with a script too.
 fn group_drop_of(b: mut B, el: Json, group: String) -> Json? {
     let d = Obj.new().s("group", group)
     if b.logic {
-        let h = handler_of(el.copy(), ["onDrop"]) else {
-            b.problem(el.copy(), String("a drop hears what's dropped on it with onDrop=\{(v) => …\}, v the dragged element's value"))
-            return none
-        }
-        return some(d.s("on", h).done())
-    }
-    if has(el.copy(), "onDrop") {
+        if let h = handler_of(el.copy(), ["onDrop"]) { return some(d.s("on", h).done()) }
+    } else if has(el.copy(), "onDrop") {
         b.problem(el.copy(), String("onDrop needs logic: put the view in a <script>, or do an action with what's dropped, action=\"rows\" value=\{\{\"table\": \"tasks\", \"set\": \{\"state\": \"done\"\}, \"where\": \{\"id\": \"\{drag.id\}\"\}\}\}"))
         return none
     }
     let action = a_str(el.copy(), "action") ?? String()
     if action != "rows" and action != "agent" {
-        b.problem(el.copy(), String("a drop without a script does action=\"rows\" or action=\"agent\" with what's dropped on it, its value's \{drag.id\} the dragged element's"))
+        let how = if b.logic { "hears what's dropped on it with onDrop=\{(v) => …\}, v the dragged element's value, or does" } else { "without a script does" }
+        b.problem(el.copy(), "a drop {how} action=\"rows\" or action=\"agent\" with what's dropped on it, its value's \{drag.id\} the dragged element's")
         return none
     }
     let value = a_json(el.copy(), "value") ?? Json.Null
@@ -4905,6 +4905,15 @@ fn a_sortable_hears_its_new_order_in_its_script() {
     assert(build_drawn(source.copy(), unheard, Json.Null, Json.Null).problems.any(|p| p.contains("onDrop")))
     let odd = Obj.new().s("el", String("box")).j("a", Obj.new().s("drag", String("a card")).done()).j("k", Json.Array(List<Json>())).done()
     assert(build_drawn(source, odd, Json.Null, Json.Null).problems.any(|p| p.contains("drag names the group")))
+    // A drop that does an action, as Kanban's does, does it in a view with a script
+    // too, and isn't a press as well.
+    let value = Obj.new().s("table", String("todo")).j("where", Obj.new().s("id", String(#"{drag.id}"#)).done()).done()
+    let acting = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).s("action", String("rows")).j("value", value).done()).j("k", Json.Array(List<Json>())).done()
+    let scripted = String("<view actions=\"rows\"><data name=\"tasks\" table=\"todo\" write /><script>export default function View() \{\}</script></view>")
+    let k = build_drawn(scripted, acting, Json.Null, Json.Null)
+    let kt = "{k.view}"
+    assert(k.problems.len() == 0, "{k.problems}")
+    assert(kt.contains(#""drop":{"group":"card","press":{"action":"rows""#) and kt.split("\"press\"").len() == 2, kt)
 }
 
 @test

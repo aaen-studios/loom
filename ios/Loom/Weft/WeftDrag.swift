@@ -23,6 +23,8 @@ struct WLift {
     var box: String?
     var sort: WSortTo?
     var kids: [String] = []
+    /// All the box's children, the hidden too, whose places the instance counts.
+    var all: [String] = []
     var rects: [CGRect] = []
     var across = false
     var grid = false
@@ -91,9 +93,13 @@ extension WeftUi {
         guard lift == nil, let frame = spots[kid.id] else { return }
         var l = WLift(id: kid.id, copy: WLift.still(ghostly(kid)), ctx: ctx, frame: frame)
         if let sort = box.sort {
+            // A new order that shows before its tree comes waits for it: its places now
+            // aren't the instance's.
+            if let h = held, h.box == box.id, h.turn == turn, Date.now.timeIntervalSince(h.at) < holdSeconds { return }
             l.box = box.id
             l.sort = sort
             l.kids = shown.map(\.id)
+            l.all = box.c.map(\.id)
             l.rects = l.kids.map { spots[$0] ?? .zero }
             l.grid = s.display == "grid"
             l.across = !l.grid && (s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil))
@@ -145,12 +151,14 @@ extension WeftUi {
         let ease: Animation? = still ? nil : .easeOut(duration: 0.15)
         if let sort = l.sort, let box = l.box {
             settleLift(to: l.slot, ease) { [self] in
-                if l.to != l.from {
-                    var order = l.kids
-                    let moved = order.remove(at: l.from)
-                    order.insert(moved, at: min(l.to, order.count))
+                // Its places among all the box's children, the hidden too, as the instance
+                // counts them: from its own, to the one it was let go at.
+                if l.to != l.from, let from = l.all.firstIndex(of: l.kids[l.from]), let to = l.all.firstIndex(of: l.kids[l.to]) {
+                    var order = l.all
+                    let moved = order.remove(at: from)
+                    order.insert(moved, at: min(to, order.count))
                     held = (box, order, turn, .now)
-                    act(sort.act(box, from: l.from, to: l.to))
+                    act(sort.act(box, from: from, to: to))
                     redrawAfterHold()
                 }
             }
@@ -202,7 +210,7 @@ extension WeftUi {
     func order(_ box: WNode, _ shown: [WNode]) -> [WNode] {
         guard box.sort != nil, let h = held, h.box == box.id else { return shown }
         let _ = settled
-        guard h.turn == turn, Date.now.timeIntervalSince(h.at) < holdSeconds, h.order.count == shown.count else { return shown }
+        guard h.turn == turn, Date.now.timeIntervalSince(h.at) < holdSeconds else { return shown }
         let byId = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let out = h.order.compactMap { byId[$0] }
         return out.count == shown.count ? out : shown
@@ -250,11 +258,13 @@ struct WDragKid: ViewModifier {
                 .gesture(lifting(ui, still), including: grabs ? .all : .subviews)
                 .accessibilityActions {
                     if sorts && grabs, let to = box.sort {
+                        // Places among all the box's children, as the instance counts them.
+                        let at = { (i: Int) in box.c.firstIndex { $0.id == shown[i].id } ?? i }
                         if index > 0 {
-                            Button("Move up") { ui.act(to.act(box.id, from: index, to: index - 1)) }
+                            Button("Move up") { ui.act(to.act(box.id, from: at(index), to: at(index - 1))) }
                         }
                         if index < shown.count - 1 {
-                            Button("Move down") { ui.act(to.act(box.id, from: index, to: index + 1)) }
+                            Button("Move down") { ui.act(to.act(box.id, from: at(index), to: at(index + 1))) }
                         }
                     }
                 }

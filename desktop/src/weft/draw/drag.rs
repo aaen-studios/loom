@@ -21,12 +21,14 @@ const BACK_MS: f32 = 200.0;
 /// What a press on a node that drags would lift.
 #[derive(Clone, Debug)]
 pub(super) enum Grab {
-    /// A sortable box's child: the box, where its order goes, its children's ids in order,
-    /// and whether it lays them out across or both ways.
+    /// A sortable box's child: the box, where its order goes, the ids of its children it
+    /// shows and of all of them, in order, and whether it lays them out across or both
+    /// ways.
     Sort {
         boxed: String,
         to: SortTo,
         kids: Vec<String>,
+        all: Vec<String>,
         across: bool,
         grid: bool,
     },
@@ -137,14 +139,20 @@ pub(super) fn grabs(tree: &Node) -> HashMap<String, Grab> {
         if let Some(to) = &n.sort {
             let grid = n.s.display.as_deref() == Some("grid") || n.s.wrap == Some(true);
             let across = !grid && matches!(n.s.dir.as_deref(), Some("row") | Some("row-rev"));
-            let kids: Vec<String> = n.c.iter().map(|k| k.id.clone()).collect();
-            for k in &n.c {
+            let all: Vec<String> = n.c.iter().map(|k| k.id.clone()).collect();
+            let shown: Vec<&Node> =
+                n.c.iter()
+                    .filter(|k| k.s.display.as_deref() != Some("none"))
+                    .collect();
+            let kids: Vec<String> = shown.iter().map(|k| k.id.clone()).collect();
+            for k in shown {
                 out.insert(
                     k.id.clone(),
                     Grab::Sort {
                         boxed: n.id.clone(),
                         to: to.clone(),
                         kids: kids.clone(),
+                        all: all.clone(),
                         across,
                         grid,
                     },
@@ -368,7 +376,7 @@ fn shifted(
             continue;
         };
         if grid {
-            let next = (k as isize - by as isize).clamp(0, n as isize - 1) as usize;
+            let next = (k as isize + by as isize).clamp(0, n as isize - 1) as usize;
             *o = rects[next].origin - rects[k].origin;
         } else if across {
             *o = point(size * by, px(0.0));
@@ -416,7 +424,11 @@ fn let_go(s: &mut State, now: Instant, turn: u64) -> Option<Act> {
     let size = l.bounds.size;
     match &l.grab {
         Grab::Sort {
-            boxed, to, kids, ..
+            boxed,
+            to,
+            kids,
+            all,
+            ..
         } => {
             let target = slot(&l);
             s.shifts.clear();
@@ -432,11 +444,17 @@ fn let_go(s: &mut State, now: Instant, turn: u64) -> Option<Act> {
             if l.to == l.from {
                 return None;
             }
-            let mut order = kids.clone();
-            let moved = order.remove(l.from);
-            order.insert(l.to.min(order.len()), moved);
+            // Its places among all the box's children, the hidden too, as the instance
+            // counts them: from its own, to the one it was let go at.
+            let at = |k: usize| kids.get(k).and_then(|id| all.iter().position(|a| a == id));
+            let (Some(from), Some(to_at)) = (at(l.from), at(l.to)) else {
+                return None;
+            };
+            let mut order = all.clone();
+            let moved = order.remove(from);
+            order.insert(to_at.min(order.len()), moved);
             s.order = Some((boxed.clone(), order, now, turn));
-            let value = json!({"from": l.from, "to": l.to});
+            let value = json!({"from": from, "to": to_at});
             Some(match to {
                 SortTo::Handler(h) => Act::event(boxed, h, value),
                 SortTo::Rows => Act::action("rows", value, boxed),
@@ -638,7 +656,11 @@ impl Draw {
                 // The innermost that drags takes it.
                 cx.stop_propagation();
                 ui.update(cx, |u, cx| {
-                    if u.drags.lifted.is_none() {
+                    // A sortable whose new order shows before its tree comes waits for it:
+                    // its places now aren't the instance's.
+                    let waits = matches!(&grab, Grab::Sort { boxed, .. }
+                        if u.drags.order.as_ref().is_some_and(|(b, ..)| b == boxed));
+                    if u.drags.lifted.is_none() && !waits {
                         u.drags.press = Some((grab.clone(), id.clone(), e.position));
                         cx.notify();
                     }
@@ -904,6 +926,18 @@ mod tests {
         assert_eq!(up[1], point(px(0.0), px(44.0)));
         assert_eq!(up[2], point(px(0.0), px(44.0)));
         assert_eq!(up[0], Point::default());
+        // In a grid, each between steps to the place of the one before it, or after.
+        let grid: Vec<Bounds<Pixels>> = [(0.0, 0.0), (50.0, 0.0), (0.0, 50.0), (50.0, 50.0)]
+            .iter()
+            .map(|&(x, y)| Bounds::new(point(px(x), px(y)), size(px(40.0), px(40.0))))
+            .collect();
+        let on = shifted(&grid, 0, 2, false, true);
+        assert_eq!(on[1], point(px(-50.0), px(0.0)));
+        assert_eq!(on[2], point(px(50.0), px(-50.0)));
+        assert_eq!(on[3], Point::default());
+        let back = shifted(&grid, 3, 1, false, true);
+        assert_eq!(back[1], point(px(-50.0), px(50.0)));
+        assert_eq!(back[2], point(px(50.0), px(0.0)));
     }
 
     #[test]
@@ -917,6 +951,7 @@ mod tests {
             boxed: "n1".into(),
             to: SortTo::Handler("h0".into()),
             kids: kids.clone(),
+            all: kids.clone(),
             across: false,
             grid: false,
         };

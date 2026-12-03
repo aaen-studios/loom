@@ -3133,6 +3133,7 @@
   // {handler} or {action: "rows"}; {drag: the dragged node's id} for a drop, as {handler}
   // or {action} of its press. The instance decides what comes of it.
   const LIFT_PX = 4;
+  const TOUCH_MS = 300;
   const HOLD_MS = 3000;
   function liftShadow(cx) {
     return cx.dark ? "0 10px 24px #0000008c, 0 2px 6px #00000066" : "0 10px 24px #11111324, 0 2px 6px #11111314";
@@ -3155,32 +3156,47 @@
     return { g, r };
   }
 
-  // A press on `el` that moves LIFT_PX lifts it: `lift(e)` starts the drag and gives its
-  // moves and let-go, `{move(e), up(e), cancel()}`.
+  // A press on `el` that moves LIFT_PX lifts it, or with a finger, one held TOUCH_MS
+  // without moving, so a swipe still scrolls: `lift(e)` starts the drag and gives its
+  // moves and let-go, `{move(e), up(e), cancel()}`, or null when it doesn't lift.
   function liftable(el, cx, lift) {
-    el.style.touchAction = "none";
     el.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || ownPress(e.target, el)) return;
       // The innermost that drags takes it.
       e.stopPropagation();
       const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+      const touch = e.pointerType === "touch";
       let drag = null;
+      const start = () => {
+        drag = lift(e);
+        if (!drag) return end();
+        document.body.style.userSelect = "none";
+        if (touch && navigator.vibrate) navigator.vibrate(10);
+      };
+      const timer = touch ? setTimeout(start, TOUCH_MS) : 0;
       const move = (m) => {
         if (m.pointerId !== pid) return;
         if (!drag) {
           if (Math.hypot(m.clientX - x0, m.clientY - y0) < LIFT_PX) return;
-          drag = lift(e);
-          if (!drag) return end();
-          document.body.style.userSelect = "none";
+          // A finger that moves before it's held scrolls.
+          if (touch) return end();
+          start();
+          if (!drag) return;
         }
         m.preventDefault();
         drag.move(m);
       };
+      // Once lifted, a finger's moves drag rather than scroll.
+      const still = (t) => {
+        if (drag) t.preventDefault();
+      };
       const end = () => {
+        clearTimeout(timer);
         window.removeEventListener("pointermove", move, true);
         window.removeEventListener("pointerup", up, true);
         window.removeEventListener("pointercancel", cancel, true);
         window.removeEventListener("keydown", key, true);
+        window.removeEventListener("touchmove", still, { capture: true });
         document.body.style.userSelect = "";
       };
       const up = (u) => {
@@ -3213,6 +3229,7 @@
       window.addEventListener("pointerup", up, true);
       window.addEventListener("pointercancel", cancel, true);
       window.addEventListener("keydown", key, true);
+      if (touch) window.addEventListener("touchmove", still, { capture: true, passive: false });
     });
   }
 
@@ -3246,8 +3263,13 @@
   // it'd land.
   function sortable(el, n, cx) {
     const items = () => [...el.children].filter((c) => c.hasAttribute("data-weft"));
+    // Its children lift to sort, not to drag elsewhere.
+    el.__weftSorts = true;
     for (const child of items()) {
       liftable(child, cx, (e) => {
+        // A new order that shows before the view is drawn again waits for it: its places
+        // now aren't the instance's.
+        if (el.__weftHeld) return null;
         const list = items();
         const from = list.indexOf(child);
         if (from < 0) return null;
@@ -3326,6 +3348,7 @@
               const moved = now[from];
               now.splice(from, 1);
               el.insertBefore(moved, now[to] || null);
+              el.__weftHeld = true;
               if (n.sort.on) emit(cx, { handler: n.sort.on }, { from, to }, n.id);
               else emit(cx, { action: "rows" }, { from, to }, n.id);
               holdUntilDrawn(cx);
@@ -3348,6 +3371,8 @@
   function draggable(el, n, cx) {
     const group = String(n.drag.group || "");
     liftable(el, cx, (e) => {
+      // A sortable's child sorts, as the desktop and the iPhone have it.
+      if (el.parentElement && el.parentElement.__weftSorts) return null;
       const { g, r } = ghostOf(el, cx);
       const dx0 = e.clientX - r.left, dy0 = e.clientY - r.top;
       el.style.opacity = "0.35";

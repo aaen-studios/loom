@@ -6353,6 +6353,13 @@ impl Draw {
         let files = files_spec(&self.key, n, ctx.form.is_some());
         // A node that drags, a sortable's child or a box that takes a group knows where it is.
         let dragged = self.drag_spot(n);
+        // A field in a view where things drag keeps its press, as typing or picking in
+        // it isn't lifting what it's in.
+        let field = !self.grabs.is_empty()
+            && matches!(
+                n.kind,
+                Kind::Input { .. } | Kind::Select { .. } | Kind::Toggle { .. }
+            );
         if n.press.is_none()
             && n.fx.is_none()
             && n.tip.is_none()
@@ -6364,6 +6371,7 @@ impl Draw {
             && files.is_none()
             && group_followed.is_none()
             && dragged.is_none()
+            && !field
         {
             return d.into_any_element();
         }
@@ -6378,6 +6386,9 @@ impl Draw {
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
         // A press on it that moves lifts it.
         s = self.grabbing(s, n);
+        if field {
+            s = s.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        }
         // Its own sound, as the press lands, here (`fx.sound`).
         if let (Some(sound), Some(key)) = (n.fx.clone(), self.sound.clone()) {
             s = s
