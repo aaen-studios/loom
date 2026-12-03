@@ -1588,6 +1588,8 @@ impl Draw {
             if turned.moving.get() {
                 self.moving.set(true);
             }
+            // A group outside it follows the hover its nodes noted.
+            self.groups.borrow_mut().extend(turned.groups.take());
             return out;
         }
         self.kind_of(n, l, window, cx)
@@ -1613,6 +1615,7 @@ impl Draw {
             heads: self.heads.clone(),
             origin: self.origin.clone(),
             turn: self.turn,
+            groups: RefCell::default(),
         }
     }
 
