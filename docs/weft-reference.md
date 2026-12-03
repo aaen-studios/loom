@@ -72,7 +72,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 ### Controls
 
 - `button`: `variant` is `primary`, `secondary` (the default), `ghost` or `danger`; `action` and `value` say what it does; `confirm="…"` asks first; `disabled`.
-- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`.
+- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`.
 - `textarea`: `name`, `value`, `rows`.
 - `select`, `option`: a choice from a list; `name`, `value`.
 - `toggle`: a switch; `name`, `on`.
@@ -143,6 +143,35 @@ A view can make sound, once the person has pressed in it.
 - `sound="kick"` on a button plays it at once as it's pressed; `haptic="light"` taps on the iPhone (`light`, `medium`, `heavy`, `soft`, `rigid`, `select`, `success`, `warning`, `error`).
 - In logic, `play("kick", {volume, pitch, at})` and `stop("kick")`.
 - At most 32 sounds, 4 sequencers of 8 tracks of 64 steps.
+
+## Files
+
+Your person can give a view their files: a photo, a receipt, their bank's CSV.
+
+- `<input type="file" name="receipt" accept="image/*,.pdf" />` is a file field: a press picks files (on the iPhone, from Photo Library, the camera or Files). `accept` is types and endings; `multiple` takes up to 10, else one. Put it in a `<form action="reply">` and the files come with your person's answer as attachments; in a `<form action="agent">`, they wake you with them; in a `<view keep>`, the view keeps them by `name`. In a script, `onPick={(files) => …}` hears them.
+- `<box drop accept=".csv" onDrop={(files) => …}>` takes files dropped on it, and pasted after a press in the view (a tap on the iPhone picks them). Without a script, `action="agent" value="the bank export"` sends them to you, or `action="reply"` as your person's answer. It takes several unless `multiple={false}`.
+- A script gets a list, each `{file, name, mime, size, w?, h?}`. `<img src={"loom:file/" + f.file} />` shows a picture.
+- `const rows = await act("file", {file: f.file, as: "rows"})` reads one the view was given: `text` (1 MB at most), `json`, `rows` (a CSV's) or `rgba` (a picture fit within 256 × 256: `{w, h, rgba}`, a `Uint8Array` of four bytes a pixel). It needs no action declared.
+- 10 files at a time, 25 MB each. Only your person's own uploads reach a view, a picture's place taken out; a HEIC, HEIF, AVIF or TIFF is refused.
+
+```html
+<view title="Expenses">
+<script>
+  export const state = { rows: [] as any[] }
+  async function read(files) {
+    state.rows = await act("file", { file: files[0].file, as: "rows" })
+  }
+  export default function View() {
+    return (
+      <col class="gap-3">
+        <box drop accept=".csv" multiple={false} onDrop={read} class="p-6 rounded-card border border-dashed border-line-strong text-ink-3">Drop your bank's CSV</box>
+        <text>{state.rows.length} rows</text>
+      </col>
+    )
+  }
+</script>
+</view>
+```
 
 ## Interaction
 
@@ -337,4 +366,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each.
