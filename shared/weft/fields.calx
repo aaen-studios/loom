@@ -1,0 +1,471 @@
+module shared.weft.fields
+
+// What a field's value may be (docs/weft-spec.md, "Controls" and "Forms"): the
+// kinds a date or a time is written in, what a form's checks say of a value
+// sent, and the words a value is said in on a reply's line. The instance builds
+// fields with these (tree.calx) and checks a form sent against them
+// (server/views.calx), so the apps only draw and send.
+import std.json.{Json}
+import std.regex.{Regex}
+import shared.obj.{Obj, at, bool_at, str_at}
+
+// An input's kinds as the tree has them.
+pub const KINDS: str = " text number range checkbox date time datetime month color search email tel url area "
+// The kinds whose value is a date or a time, written as ISO's whatever an app shows.
+pub const DATES: str = " date time datetime month "
+
+// The number `s` is when it's `n` digits and nothing else.
+fn digits(s: String, n: usize) -> i64? {
+    if s.len() != n { return none }
+    for b in s.to_bytes() {
+        if b < b'0' or b > b'9' { return none }
+    }
+    return i64.parse(s)
+}
+
+fn days_in(y: i64, m: i64) -> i64 {
+    if m == 2 { return if (y % 4 == 0 and y % 100 != 0) or y % 400 == 0 { 29 } else { 28 } }
+    if m == 4 or m == 6 or m == 9 or m == 11 { return 30 }
+    return 31
+}
+
+// `2026-12`'s year and month.
+fn month_of(s: String) -> (i64, i64)? {
+    let p = s.split("-")
+    if p.len() != 2 { return none }
+    let y = digits(p[0].copy(), 4) else return none
+    let m = digits(p[1].copy(), 2) else return none
+    if m < 1 or m > 12 { return none }
+    return some((y, m))
+}
+
+// `2026-12-19` as days since 1970-01-01.
+fn day_of(s: String) -> i64? {
+    let p = s.split("-")
+    if p.len() != 3 { return none }
+    let y = digits(p[0].copy(), 4) else return none
+    let m = digits(p[1].copy(), 2) else return none
+    let d = digits(p[2].copy(), 2) else return none
+    if m < 1 or m > 12 or d < 1 or d > days_in(y, m) { return none }
+    // Howard Hinnant's days_from_civil.
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = (if yy >= 0 { yy } else { yy - 399 }) / 400
+    let yoe = yy - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return some(era * 146097 + doe - 719468)
+}
+
+// `14:30` or `14:30:15` as seconds since midnight.
+fn second_of(s: String) -> i64? {
+    let p = s.split(":")
+    if p.len() != 2 and p.len() != 3 { return none }
+    let h = digits(p[0].copy(), 2) else return none
+    let m = digits(p[1].copy(), 2) else return none
+    var sec = 0i64
+    if p.len() == 3 { sec = digits(p[2].copy(), 2) ?? 99 }
+    if h > 23 or m > 59 or sec > 59 { return none }
+    return some(h * 3600 + m * 60 + sec)
+}
+
+// Where `s` is along its kind's own line, in the units its `step` counts: days
+// for a date, seconds for a time or a date and time, months for a month. None
+// when it isn't one, as ISO writes it.
+pub fn place(kind: String, s: String) -> i64? {
+    if kind == "date" { return day_of(s) }
+    if kind == "time" { return second_of(s) }
+    if kind == "month" {
+        let (y, m) = month_of(s) else return none
+        return some(y * 12 + m - 1)
+    }
+    if kind == "datetime" {
+        let t = if s.contains("T") { "T" } else { " " }
+        let p = s.split(t)
+        if p.len() != 2 { return none }
+        let d = day_of(p[0].copy()) else return none
+        let sec = second_of(p[1].copy()) else return none
+        return some(d * 86400 + sec)
+    }
+    return none
+}
+
+// Whether `s` is a `kind` (date, time, datetime, month) as ISO writes it.
+pub fn iso(kind: String, s: String) -> bool {
+    return place(kind, s) != none
+}
+
+// How a `kind` is written, for a mistake's words.
+pub fn shape(kind: String) -> String {
+    if kind == "date" { return String("2026-12-19") }
+    if kind == "time" { return String("14:30") }
+    if kind == "month" { return String("2026-12") }
+    return String("2026-12-19T14:30")
+}
+
+// A date range's `{from, to}`, or none when `v` isn't one.
+pub fn range_of(v: Json) -> (String, String)? {
+    let from = str_at(v.copy(), "from") else return none
+    let to = str_at(v, "to") else return none
+    return some((from, to))
+}
+
+// Whether a field's value is empty: no words, no pick, nothing ticked, a range
+// with either end missing.
+fn empty(v: Json) -> bool {
+    match v.copy() {
+        Json.Null => return true,
+        Json.Str(s) => return s.trim().len() == 0,
+        Json.Array(list) => return list.len() == 0,
+        Json.Bool(b) => return not b,
+        Json.Object(_) => {
+            let (from, to) = range_of(v) else return true
+            return from.trim().len() == 0 or to.trim().len() == 0
+        },
+        _ => return false,
+    }
+}
+
+fn number_of(v: Json) -> f64? {
+    if let n = v.as_f64() { return some(n) }
+    if let s = v.as_str() {
+        let t = s.trim().replace(",", ".")
+        if t.len() == 0 { return none }
+        return f64.parse(t)
+    }
+    return none
+}
+
+// A number as the person reads it: 3 for 3.0.
+fn said_number(n: f64) -> String {
+    if n == n.floor() and n > -1.0e15 and n < 1.0e15 { return "{i64.saturate(n)}" }
+    return "{n}"
+}
+
+fn runes_in(s: String) -> i64 {
+    var n = 0i64
+    for _ in s.runes() { n += 1 }
+    return n
+}
+
+// Whether `v`, a field's value as sent, is one of `field`'s options.
+fn picks_one(field: Json, v: Json) -> bool {
+    if let Json.Array(options) = at(field, "options") {
+        for o in options {
+            let ov = at(o, "value")
+            if ov == v { return true }
+            // An app may send a number's option as its words.
+            if let s = v.as_str() {
+                if "{ov}" == s or ov.as_str() == some(s.copy()) { return true }
+            }
+        }
+    }
+    return false
+}
+
+// What's wrong with `v` for the date or time field `field` of kind `kind`, or "".
+fn date_problem(field: Json, kind: String, v: String) -> String {
+    let what = if kind == "time" { "a time" } else if kind == "month" { "a month" } else if kind == "datetime" { "a date and time" } else { "a date" }
+    let at_ = place(kind.copy(), v.copy()) else return "Not {what}"
+    let later = if kind == "time" { "or later" } else { "or after" }
+    let earlier = if kind == "time" { "or earlier" } else { "or before" }
+    if let least = str_at(field.copy(), "min") {
+        if let l = place(kind.copy(), least.copy()) {
+            if at_ < l { return "{least} {later}" }
+        }
+    }
+    if let most = str_at(field.copy(), "max") {
+        if let m = place(kind.copy(), most.copy()) {
+            if at_ > m { return "{most} {earlier}" }
+        }
+    }
+    if let step = at(field.copy(), "step").as_f64() {
+        let s = i64.saturate(step)
+        if s > 1 {
+            let base = if let least = str_at(field, "min") { place(kind.copy(), least) ?? 0 } else { 0i64 }
+            if (at_ - base) % s != 0 {
+                let unit = if kind == "date" { "days" } else if kind == "month" { "months" } else if s % 60 == 0 { "minutes" } else { "seconds" }
+                let n = if (kind == "time" or kind == "datetime") and s % 60 == 0 { s / 60 } else { s }
+                return "Goes in steps of {n} {unit}"
+            }
+        }
+    }
+    return String()
+}
+
+// What's wrong with the value `v` sent for `field`, a field node of the tree
+// (`input`, `select` or `toggle`, with its `check`), in words the person reads
+// under it; "" when nothing is. The field's own `error` says it in place of
+// loom's words, whatever it is.
+pub fn problem(field: Json, v: Json) -> String {
+    let said = problem_said(field.copy(), v)
+    if said.len() == 0 { return said }
+    let check = at(field, "check")
+    if let mine = str_at(check, "error") {
+        if mine.trim().len() > 0 { return mine.trim().copy() }
+    }
+    return said
+}
+
+fn problem_said(field: Json, v: Json) -> String {
+    let t = str_at(field.copy(), "t") ?? String()
+    let kind = str_at(field.copy(), "kind") ?? String()
+    let style = str_at(field.copy(), "style") ?? String()
+    let check = at(field.copy(), "check")
+    let required = bool_at(check.copy(), "required") ?? false
+    let ranged = kind == "date" and bool_at(field.copy(), "range") == some(true)
+    if empty(v.copy()) {
+        // A range with one day picked and not the other is half an answer, asked for
+        // or not.
+        if ranged and not required {
+            if let (from, to) = range_of(v.copy()) {
+                if from.trim().len() > 0 or to.trim().len() > 0 { return String("Pick both days") }
+            }
+        }
+        if not required { return String() }
+        if t == "toggle" or kind == "checkbox" { return String("Tick this") }
+        if style == "checks" { return String("Pick at least one") }
+        if t == "select" { return String("Pick one") }
+        if kind == "date" and bool_at(field.copy(), "range") == some(true) { return String("Pick both days") }
+        return String("Fill this in")
+    }
+    if t == "toggle" or kind == "checkbox" { return String() }
+    if t == "select" {
+        if style == "checks" {
+            let Json.Array(list) = v else return String("Not one of its choices")
+            for x in list {
+                if not picks_one(field.copy(), x.copy()) { return String("Not one of its choices") }
+            }
+            return String()
+        }
+        return if picks_one(field, v) { String() } else { String("Not one of its choices") }
+    }
+    if kind == "date" and bool_at(field.copy(), "range") == some(true) {
+        let (from, to) = range_of(v) else return String("Not two days")
+        let first = date_problem(field.copy(), kind.copy(), from.copy())
+        if first.len() > 0 { return first }
+        let last = date_problem(field, kind.copy(), to.copy())
+        if last.len() > 0 { return last }
+        if (day_of(to) ?? 0) < (day_of(from) ?? 0) { return String("The end is before the start") }
+        return String()
+    }
+    if DATES.contains(" {kind} ") {
+        let s = v.as_str() ?? String()
+        return date_problem(field, kind, s.trim().copy())
+    }
+    if kind == "number" or kind == "range" {
+        let n = number_of(v) else return String("Not a number")
+        if let least = at(field.copy(), "min").as_f64() {
+            if n < least { return "At least {said_number(least)}" }
+        }
+        if let most = at(field.copy(), "max").as_f64() {
+            if n > most { return "At most {said_number(most)}" }
+        }
+        if let step = at(field.copy(), "step").as_f64() {
+            if step > 0.0 {
+                let base = at(field.copy(), "min").as_f64() ?? 0.0
+                let k = (n - base) / step
+                if (k - (k + 0.5).floor()).abs() > 0.000001 { return "Goes in steps of {said_number(step)}" }
+            }
+        }
+        return String()
+    }
+    let text = if let s = v.as_str() { s } else { "{v}" }
+    let typed = text.trim().copy()
+    if let Json.Array(len) = at(check.copy(), "len") {
+        let n = runes_in(typed.copy())
+        if let least = (if len.len() > 0 { len[0].copy() } else { Json.Null }).as_i64() {
+            if n < least { return "At least {least} characters" }
+        }
+        if let most = (if len.len() > 1 { len[1].copy() } else { Json.Null }).as_i64() {
+            if n > most { return "At most {most} characters" }
+        }
+    }
+    if kind == "email" and not email(typed.copy()) { return String("Not an email address") }
+    if kind == "url" and not web_address(typed.copy()) { return String("Not a web address") }
+    if kind == "tel" and not phone(typed.copy()) { return String("Not a phone number") }
+    if let p = str_at(check, "pattern") {
+        match Regex.new(p) {
+            ok(re) => {
+                var r = re
+                if r.full_match(typed) == none { return String("Not in the form asked for") }
+            },
+            err(_) => {},
+        }
+    }
+    return String()
+}
+
+// Whether `s` reads as an email address: something, an @, and a host with a dot.
+pub fn email(s: String) -> bool {
+    if s.contains(" ") { return false }
+    let parts = s.split("@")
+    if parts.len() != 2 { return false }
+    let host = parts[1].copy()
+    if parts[0].len() == 0 or host.len() < 3 or not host.contains(".") { return false }
+    return not host.starts_with(".") and not host.ends_with(".")
+}
+
+// Whether `s` is a web address: http or https, and a host.
+pub fn web_address(s: String) -> bool {
+    if s.contains(" ") { return false }
+    let rest = if s.starts_with("https://") { s[8..].copy() } else if s.starts_with("http://") { s[7..].copy() } else { return false }
+    let host = rest.split("/")[0].copy()
+    return host.len() > 0 and (host.contains(".") or host.starts_with("localhost"))
+}
+
+// Whether `s` is a phone number: digits, at least three, with spaces, dashes,
+// dots, brackets and a + first.
+pub fn phone(s: String) -> bool {
+    var count = 0
+    for (i, r) in s.runes().enumerate() {
+        if r >= '0' and r <= '9' {
+            count += 1
+            continue
+        }
+        if r == '+' and i == 0 { continue }
+        if r == ' ' or r == '-' or r == '.' or r == '(' or r == ')' { continue }
+        return false
+    }
+    return count >= 3
+}
+
+// A field's value as a reply's line says it: words as they are, yes or no, a
+// list's picks joined by commas, a range as its two ends.
+pub fn words(v: Json) -> String {
+    match v.copy() {
+        Json.Null => return String(),
+        Json.Str(s) => return s,
+        Json.Bool(b) => return String(if b { "yes" } else { "no" }),
+        Json.Array(list) => {
+            var out = List<String>()
+            for x in list { out.push(words(x)) }
+            return out.join(", ")
+        },
+        Json.Object(_) => {
+            if let (from, to) = range_of(v.copy()) { return "{from} – {to}" }
+            return "{v}"
+        },
+        _ => return "{v}",
+    }
+}
+
+// The words a reply's line said a range or a list in, as its field holds them:
+// `{from, to}` for a date range, a list for a field that picks several. None for
+// a field of words, which holds them as they are.
+pub fn from_words(field: Json, said: String) -> Json? {
+    if str_at(field.copy(), "style") == some(String("checks")) {
+        // Split at each comma, but an option whose words have a comma ("Salt,
+        // pepper") is put back together, the longest first.
+        var parts = List<String>()
+        for w in said.split(",") { parts.push(w.trim().copy()) }
+        var list = List<Json>()
+        var i = 0usize
+        while i < parts.len() {
+            var took = 1usize
+            var j = parts.len()
+            while j > i + 1 {
+                if picks_one(field.copy(), Json.Str(parts[i..j].join(", "))) {
+                    took = j - i
+                    break
+                }
+                j -= 1
+            }
+            let t = parts[i..i + took].join(", ")
+            if t.len() > 0 { list.push(Json.Str(t)) }
+            i += took
+        }
+        return some(Json.Array(list))
+    }
+    if bool_at(field, "range") == some(true) {
+        let p = said.split(" – ")
+        if p.len() != 2 { return none }
+        return some(Obj.new().s("from", p[0].trim().copy()).s("to", p[1].trim().copy()).done())
+    }
+    return none
+}
+
+@test
+fn dates_and_times_as_iso_writes_them() {
+    assert(iso(String("date"), String("2026-12-19")), "date")
+    assert(not iso(String("date"), String("2026-02-30")), "no 30 February")
+    assert(iso(String("date"), String("2028-02-29")), "a leap day")
+    assert(iso(String("time"), String("14:30")) and iso(String("time"), String("09:05:30")), "times")
+    assert(not iso(String("time"), String("24:00")), "no 24:00")
+    assert(iso(String("month"), String("2026-12")) and not iso(String("month"), String("2026-13")), "months")
+    assert(iso(String("datetime"), String("2026-12-19T14:30")) and not iso(String("datetime"), String("2026-12-19")), "date and time")
+    assert(place(String("date"), String("1970-01-02")) == some(1), "days from 1970")
+    assert(place(String("date"), String("2026-12-19")) == some(20806), "{place(String("date"), String("2026-12-19"))}")
+}
+
+fn a_field(t: str, kind: str, check: Json) -> Obj {
+    return Obj.new().s("t", String(t)).s("kind", String(kind)).j("check", check)
+}
+
+@test
+fn a_forms_checks_say_whats_wrong() {
+    let req = Obj.new().b("required", true).done()
+    let none_ = Json.Null
+    assert(problem(a_field("input", "text", req.copy()).done(), Json.Str(String(" "))) == "Fill this in", "required")
+    assert(problem(a_field("input", "text", none_.copy()).done(), Json.Str(String())) == "", "optional and empty")
+    assert(problem(a_field("input", "email", none_.copy()).done(), Json.Str(String("ingrid.berg@gmail"))) == "Not an email address", "email")
+    assert(problem(a_field("input", "email", none_.copy()).done(), Json.Str(String("ingrid@berg.no"))) == "", "an email")
+    assert(problem(a_field("input", "tel", none_.copy()).done(), Json.Str(String("+47 912 34 567"))) == "", "a phone")
+    assert(problem(a_field("input", "url", none_.copy()).done(), Json.Str(String("loom.rip"))) == "Not a web address", "url")
+    let guests = a_field("input", "number", req.copy()).i("min", 1).i("max", 8).done()
+    assert(problem(guests.copy(), Json.Int(9)) == "At most 8", "max")
+    assert(problem(guests.copy(), Json.Str(String("0"))) == "At least 1", "min as words")
+    assert(problem(guests.copy(), Json.Str(String("three"))) == "Not a number", "not a number")
+    let code = a_field("input", "text", Obj.new().s("pattern", String(#"[A-Z]{3}-\d{3}"#)).done()).done()
+    assert(problem(code.copy(), Json.Str(String("ABC-123"))) == "", "pattern")
+    assert(problem(code, Json.Str(String("abc-123x"))) == "Not in the form asked for", "pattern whole")
+    let ours = a_field("input", "text", Obj.new().s("pattern", String(#"\d+"#)).s("error", String("Digits only")).done()).done()
+    assert(problem(ours, Json.Str(String("x"))) == "Digits only", "its own words")
+    let short = a_field("input", "text", Obj.new().j("len", Json.Array([Json.Int(3), Json.Int(5)])).done()).done()
+    assert(problem(short.copy(), Json.Str(String("ab"))) == "At least 3 characters", "minlength")
+    assert(problem(short, Json.Str(String("abcdef"))) == "At most 5 characters", "maxlength")
+}
+
+@test
+fn picks_ranges_and_steps() {
+    let req = Obj.new().b("required", true).done()
+    let options = Json.Array([Obj.new().s("value", String("Single")).s("label", String("Single")).done(), Obj.new().s("value", String("Double")).s("label", String("Double")).done()])
+    let room = Obj.new().s("t", String("select")).s("style", String("radio")).j("options", options.copy()).j("check", req.copy()).done()
+    assert(problem(room.copy(), Json.Null) == "Pick one", "radio")
+    assert(problem(room.copy(), Json.Str(String("Double"))) == "", "picked")
+    assert(problem(room, Json.Str(String("Triple"))) == "Not one of its choices", "not a choice")
+    let diet = Obj.new().s("t", String("select")).s("style", String("checks")).j("options", options).j("check", req.copy()).done()
+    assert(problem(diet.copy(), Json.Array(List<Json>())) == "Pick at least one", "checks")
+    assert(problem(diet, Json.Array([Json.Str(String("Single"))])) == "", "checks picked")
+    let stay = Obj.new().s("t", String("input")).s("kind", String("date")).b("range", true).s("min", String("2026-12-03")).j("check", req).done()
+
+    assert(problem(stay.copy(), span("2026-12-19", "2026-12-22")) == "", "a stay")
+    assert(problem(stay.copy(), span("2026-12-19", "")) == "Pick both days", "half a stay")
+    assert(problem(stay.copy(), span("2026-12-22", "2026-12-19")) == "The end is before the start", "backwards")
+    assert(problem(stay, span("2026-12-01", "2026-12-02")) == "2026-12-03 or after", "before min")
+    // One not asked for may be left empty, but not half picked.
+    let maybe = Obj.new().s("t", String("input")).s("kind", String("date")).b("range", true).done()
+    assert(problem(maybe.copy(), span("", "")) == "" and problem(maybe.copy(), Json.Null) == "", "empty")
+    assert(problem(maybe, span("2026-12-19", "")) == "Pick both days", "half, not asked for")
+    let quarter = Obj.new().s("t", String("input")).s("kind", String("time")).i("step", 900).done()
+    assert(problem(quarter.copy(), Json.Str(String("15:30"))) == "", "a quarter")
+    assert(problem(quarter, Json.Str(String("15:31"))) == "Goes in steps of 15 minutes", "off the step")
+}
+
+@test
+fn a_values_words_on_a_line_and_back() {
+    assert(words(Json.Array([Json.Str(String("Vegetarian")), Json.Str(String("Nut allergy"))])) == "Vegetarian, Nut allergy", "a list")
+    let stay = Obj.new().s("from", String("2026-12-19")).s("to", String("2026-12-22")).done()
+    assert(words(stay.copy()) == "2026-12-19 – 2026-12-22", "a range")
+    let checks = Obj.new().s("style", String("checks")).done()
+    assert(from_words(checks, String("Vegetarian, Nut allergy")) == some(Json.Array([Json.Str(String("Vegetarian")), Json.Str(String("Nut allergy"))])), "a list back")
+    let ranged = Obj.new().b("range", true).done()
+    assert(from_words(ranged, String("2026-12-19 – 2026-12-22")) == some(stay), "a range back")
+    // An option with a comma in its words stays one.
+    let salted = Obj.new().s("style", String("checks")).j("options", Json.Array([Obj.new().s("value", String("Salt, pepper")).done(), Obj.new().s("value", String("Oil")).done()])).done()
+    assert(from_words(salted, String("Oil, Salt, pepper")) == some(Json.Array([Json.Str(String("Oil")), Json.Str(String("Salt, pepper"))])), "a comma in an option")
+}
+
+fn span(a: str, b: str) -> Json {
+    return Obj.new().s("from", String(a)).s("to", String(b)).done()
+}

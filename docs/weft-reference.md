@@ -68,13 +68,17 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 - `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`: as HTML's, with `colspan`, `rowspan`, `align`. Laid out by its columns as HTML lays one out.
 - `table data="name" columns="day total"`: rows from data, with `limit`, `order` and `sort` (sorts by a column when it's clicked); `sort` on a `th` sorts a hand-written table. `sticky` keeps its head in view in a `scroll`.
+- `edit` on a `table data="items"` lets your person change its cells, spreadsheet-like: every column, or those it names (`edit="item qty"`). `options={{"aisle": ["Fruit", "Dairy"]}}` makes a column a choice; true or false is a check box. `add` (or `add="Add an item"`) puts a row for a new one at the foot; `delete` puts a × on each row, and `confirm="Delete this item?"` asks first. Without logic each change writes the table its `<data … write />` binds. With logic, `onEdit={(row, field, value) => …}` and `onDelete={(row) => …}` hear them instead, `row` being the row from its `data` (null for the new one). See `gallery groceries`.
 
 ### Controls
 
 - `button`: `variant` is `primary`, `secondary` (the default), `ghost` or `danger`; `action` and `value` say what it does; `confirm="…"` asks first; `disabled`.
-- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`.
+- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`. `email`, `tel` and `url` get the phone's keyboard for each.
+- Dates are ISO whatever the app shows: `2026-12-19`, `14:30`, `2026-12-19T14:30`, `2026-12`, and so are `min` and `max`. `step` counts days, seconds (`step={900}` is quarter hours) or months. `<input type="date" range />` picks two days, its value `{from, to}`. See `gallery trip-dates`.
 - `textarea`: `name`, `value`, `rows`.
-- `select`, `option`: a choice from a list; `name`, `value`.
+- `select`, `option`: a choice from a list; `name`, `value`. `multiple` makes it check boxes, its value a list.
+- `radio`, `option`: a choice of one, as round marks one under the other; `name`, `value`.
+- Checks a form makes before it sends: `required`, `minlength`, `maxlength`, `pattern` (the whole value), `min`, `max`, `step`, and the type's own (an email, a phone number, a date). `error="Say if you're coming"` says what's wrong in your words. A form that fails sends nothing: your person sees the words under each wrong field, and you hear nothing. See `gallery rsvp`.
 - `toggle`: a switch; `name`, `on`.
 - `segmented`: a few choices side by side; `name`, `value`, `option`s.
 - `form`: fields sent together; `action` (`reply` or `agent`) and a `button type="submit"`.
@@ -214,7 +218,7 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 
 Declared on `<view actions="reply agent">` (worked out from plain `action` attributes when left out), each checked when it's called:
 
-- `reply`: sends words as the person's answer. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each, "Size: Large"), `act("reply", text)`. You get the words as their message, with a line saying it's their answer from that view.
+- `reply`: sends words as the person's answer. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each, "Size: Large", a list as "Food: Vegetarian, Nut allergy", a range as "Stay: 2026-12-19 – 2026-12-22"), `act("reply", text)`. You get the words as their message, with a line saying it's their answer from that view.
 - `agent`: wakes you with the value as JSON, without a message: `<button action="agent" value={{"approve": "pr-418"}}>`.
 - A view without logic answers once: after a `reply` press, or a form sent with `reply` or `agent`, it shows the answer in place, locked. The button pressed stays marked with a check, the others that reply or send go quiet, a form's fields keep what was sent, and its Send becomes "Sent · 14:02". There's no message of your person's in the chat for it, so don't repeat their answer back as if it were one. To ask again, show a new view or change this one with update_view. With logic, `reply` locks nothing: your script shows what it likes.
 - `open`: opens an https address in the person's browser, on their click: `<a href>`, or `act("open", url)` from a click's handler.
@@ -350,7 +354,7 @@ Columns of cards from data, each card moved to another column by its buttons, wh
 
 ### FormCard
 
-A form with a title, fields and Send. `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options}`; `kind` is `text` (the default), `number`, `date`, `time`, `textarea`, `select`, `segmented` or `toggle`, and `name` is its label when left out), `send` (the button's words, `Send`), `action` (`reply`, the default, or `agent`).
+A form with a title, fields and Send. `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`; `kind` is `text` (the default), `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` (several picks) or `toggle`, and `name` is its label when left out), `send` (the button's words, `Send`), `action` (`reply`, the default, or `agent`).
 
 ### Calendar
 

@@ -1,0 +1,14 @@
+<view title="Dinner on Saturday">
+  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
+    <h3>Dinner on Saturday</h3>
+    <label>Email<input type="email" name="Email" placeholder="you@example.com" required /></label>
+    <label>Phone<input type="tel" name="Phone" placeholder="+47 912 34 567" /></label>
+    <label>Coming
+      <radio name="Coming" required error="Say if you're coming"><option>Yes</option><option>No</option><option>Not sure yet</option></radio>
+    </label>
+    <label>Food
+      <select name="Food" multiple><option>Vegetarian</option><option>Nut allergy</option><option>Gluten free</option></select>
+    </label>
+    <button type="submit" variant="primary" class="self-end">Send</button>
+  </form>
+</view>

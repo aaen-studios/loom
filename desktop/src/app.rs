@@ -30396,6 +30396,7 @@ impl ReplyDraw<'_> {
             self.files,
             on_act,
         )
+        .invalid(b.invalid.clone())
         .when(!self.m.live && !self.m.queued && !self.m.deleted, |w| {
             w.on_right(self.view_right(&v.id))
         })
@@ -33735,6 +33736,7 @@ mod row_tests {
             answer: false,
             view: None,
             picked: None,
+            invalid: None,
             app: None,
             chat: None,
         };

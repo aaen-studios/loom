@@ -89,6 +89,26 @@ extension Sample {
         ]
     }
 
+    /// With `-weftInvalid`, what the instance says when `-weft name`'s form is sent with
+    /// nothing in it (protocol.md, "Views", `view.invalid`): each required field's words,
+    /// for screenshots of a refused form.
+    static func refused() -> JSON? {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-weftInvalid"), let i = args.firstIndex(of: "-weft"), i + 1 < args.count,
+              let v = views.first(where: { $0.name == args[i + 1] })?.view else { return nil }
+        var errors: [String: JSON] = [:]
+        func walk(_ n: JSON) {
+            if n["check"]["required"].bool == true {
+                let style = n["style"].text
+                let said = n["t"].text == "select" ? (style == "checks" ? "Pick at least one" : "Pick one") : "Fill this in"
+                errors[n["id"].text] = JSON(n["check"]["error"].string ?? said)
+            }
+            for k in n["c"].array { walk(k) }
+        }
+        walk(v["tree"])
+        return ["t": "view.invalid", "message": "msg_weft_0", "view": v["id"], "node": "", "errors": .object(errors)]
+    }
+
     /// The view with its sequencers playing, for screenshots of a view that plays. Only
     /// they change: the sample has no script to draw the tree again, so a button that
     /// says Play still does.

@@ -173,6 +173,8 @@ extension Model {
         default:
             var args: [String: JSON] = ["app": JSON(app), "action": JSON(a.action), "value": a.value]
             if !a.node.isEmpty { args["node"] = JSON(a.node) }
+            // A form's reply takes its values, which the instance checks first.
+            if a.action == "reply", !a.values.isNull { args["values"] = a.values }
             return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.action", "args": .object(args)]
         }
     }
@@ -222,6 +224,7 @@ extension Model {
     /// has, the reply being written and the app open on its own.
     func appChanged(_ f: JSON) {
         let app = f["app"].text
+        weft.invalid["app \(app)"] = nil
         func change(_ blocks: inout [Block]) {
             for i in blocks.indices {
                 guard let v = blocks[i].view, v.app?.id == app, let new = v.changed(f) else { continue }

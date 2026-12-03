@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown dashboard diagram drum-machine exchange-rates form-card form gallery game heatmap html kanban life line-chart live noughts-agents packing-list pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme ticket tilt timeline weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live noughts-agents packing-list pipeline pixel-art receipt recipe report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -524,6 +524,14 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "groceries" {
+        return some(#"
+<view title="Groceries">
+  <data name="items" table="groceries" write />
+  <table data="items" columns="item qty aisle got" edit options={{"aisle": ["Fruit", "Dairy", "Bakery", "Dry goods"]}} add="Add an item" delete />
+</view>
+"#)
+    }
     if name == "heatmap" {
         return some(#"
 <view title="Commits, last 8 weeks">
@@ -857,6 +865,24 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "rsvp" {
+        return some(#"
+<view title="Dinner on Saturday">
+  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
+    <h3>Dinner on Saturday</h3>
+    <label>Email<input type="email" name="Email" placeholder="you@example.com" required /></label>
+    <label>Phone<input type="tel" name="Phone" placeholder="+47 912 34 567" /></label>
+    <label>Coming
+      <radio name="Coming" required error="Say if you're coming"><option>Yes</option><option>No</option><option>Not sure yet</option></radio>
+    </label>
+    <label>Food
+      <select name="Food" multiple><option>Vegetarian</option><option>Nut allergy</option><option>Gluten free</option></select>
+    </label>
+    <button type="submit" variant="primary" class="self-end">Send</button>
+  </form>
+</view>
+"#)
+    }
     if name == "services" {
         return some(#"
 <view title="Services">
@@ -1058,6 +1084,32 @@ pub fn source(name: String) -> str? {
     {"time": "now", "title": "Waiting for Elliot to tag", "state": "going"},
     {"time": "later", "title": "Site and changelog", "state": "waiting"}
   ]} />
+</view>
+"#)
+    }
+    if name == "trip-dates" {
+        return some(#"
+<view title="Cabin stay">
+<script>
+  export const state = { stay: { from: "2026-12-19", to: "2026-12-22" }, arrive: "15:00" }
+
+  export default function View() {
+    const nights = Math.max(0, Math.round((Date.parse(state.stay.to) - Date.parse(state.stay.from)) / 86_400_000))
+    const nok = (x: number) => new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 }).format(x) + " kr"
+    return (
+      <col class="gap-3 p-4 rounded-card bg-raised">
+        <h3>Fjellro cabin</h3>
+        <label>Stay<input type="date" range value={state.stay} onInput={(v) => (state.stay = v)} /></label>
+        <label>Arriving<input type="time" step={900} value={state.arrive} onInput={(v) => (state.arrive = v)} /></label>
+        <row class="items-baseline justify-between">
+          <text class="text-ink-3">{nights} {nights === 1 ? "night" : "nights"} at {nok(1450)}</text>
+          <text class="text-2xl font-semibold tabular-nums">{nok(nights * 1450)}</text>
+        </row>
+        <button variant="primary" action="reply" value={`Book Fjellro from ${state.stay.from} to ${state.stay.to}, arriving at ${state.arrive}`}>Book {nights} {nights === 1 ? "night" : "nights"}</button>
+      </col>
+    )
+  }
+</script>
 </view>
 "#)
     }

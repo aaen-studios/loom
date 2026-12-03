@@ -9,12 +9,15 @@ pub const SCRIPT: str = ###"
 //   weft.render(view, root, opts)  draws `view` into `root`, replacing what's there.
 //     opts.onPress(press, value, nodeId)  a press: {action, value}, {handler} (value null),
 //       a form sent ({submit: true, action | handler}, its fields by name: lines of
-//       "Name: value" for a reply, an object otherwise), a field's `on` ({handler}, its
-//       new value), or a field a view keeps ({keep: its name}, its new value, for
-//       view.keep). Return false to leave it to the page: `confirm` is then asked with
-//       window.confirm, `open` opens and `copy` copies. A file field's value, and what
-//       a box that takes a drop hears ({handler}, or {drop: true, action, value} without
-//       a script), is its files: [{file, name, mime, size, w, h}].
+//       "Name: value" for a reply, an object otherwise; its nodeId the form's, which the
+//       instance checks the fields of), a field's `on` ({handler}, its
+//       new value), a field a view keeps ({keep: its name}, its new value, for
+//       view.keep), or a table's cell changed ({action: "rows"}, or {handler} for its
+//       onEdit, with the cell's new value and the cell's field's id, sent as view.action
+//       or view.event with that `node`). Return false to leave it to the page: `confirm`
+//       is then asked with window.confirm, `open` opens and `copy` copies. A file field's
+//       value, and what a box that takes a drop hears ({handler}, or {drop: true, action,
+//       value} without a script), is its files: [{file, name, mime, size, w, h}].
 //     opts.upload(file)  puts a File the person picked, dropped or pasted where the view
 //       can have it (POST /files), resolving with its answer, {file, name, mime, size,
 //       width, height}. Without it, a view takes no files.
@@ -40,6 +43,8 @@ pub const SCRIPT: str = ###"
 //     tree, or its changes (`ops`) to the tree at `base`. False when it was left, as one
 //     older than what's drawn or changes to a tree it doesn't have.
 //   weft.sound(frame)  a `view.sound` frame (protocol.md, "Views"): a sound played or stopped.
+//   weft.invalid(root, errors)  a refused form's fields, from view.invalid: each one's
+//     words drawn under it, with its `invalid:` variant, until it changes.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
 //   weft.copy(frame, files)  a view.copy (protocol.md, "Views") on the clipboard, where the
 //     browser lets it: its words, or its picture, fetched from files(sha), an address
@@ -65,8 +70,8 @@ pub const SCRIPT: str = ###"
   const FRAME_MS = 16;
   const ITEMS = { start: "flex-start", end: "flex-end", center: "center", stretch: "stretch", baseline: "baseline" };
   const SPREAD = { start: "flex-start", end: "flex-end", center: "center", between: "space-between", around: "space-around", evenly: "space-evenly", stretch: "stretch" };
-  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]", current: "[data-current]" };
-  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open", "current"];
+  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]", current: "[data-current]", invalid: "[data-invalid]" };
+  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open", "current", "invalid"];
   const CHEVRON = { down: "M6 9l6 6 6-6", right: "M9 18l6-6-6-6" };
   let seq = 0;
 
@@ -87,6 +92,9 @@ pub const SCRIPT: str = ###"
 .weft-field{font:inherit;color:inherit;background:transparent;border:0;padding:0;margin:0;outline:none;width:100%;min-width:0;height:100%;border-radius:0}
 .weft-view [data-weft-over]{outline:1.5px solid var(--weft-accent)!important;outline-offset:-1.5px;border-color:transparent!important;background-image:linear-gradient(color-mix(in srgb,var(--weft-accent) 9%,transparent),color-mix(in srgb,var(--weft-accent) 9%,transparent))!important}
 .weft-view [data-weft-file]:not([data-disabled]){cursor:pointer}
+.weft-view [data-weft-plain][data-invalid]{border-color:var(--bad)!important}
+.weft-cell{display:flex;align-items:center;min-height:22px;cursor:text;border-radius:4px;outline-offset:2px}
+.weft-cell:hover{background:var(--hover)}
 .weft-tab:hover:not([aria-selected="true"]){color:var(--ink-2)!important}
 .weft-seg:not([aria-checked="true"]):hover{color:var(--ink)!important}
 .weft-md>:first-child{margin-top:0}.weft-md>:last-child{margin-bottom:0}
@@ -571,6 +579,10 @@ pub const SCRIPT: str = ###"
       el.setAttribute("role", "heading");
       el.setAttribute("aria-level", String(n.heading));
     }
+    if ((n.t === "input" || n.t === "select" || n.t === "toggle") && errorOf(n, cx)) {
+      el.setAttribute("data-invalid", "");
+      el.setAttribute("aria-invalid", "true");
+    }
     stateRules(n, states, cx);
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
@@ -663,9 +675,13 @@ pub const SCRIPT: str = ###"
     if (n.form && typeof n.form === "object") {
       const fields = [];
       fieldsOf(n, fields);
-      inner = Object.assign({}, cx, { form: { press: n.form, fields } });
+      inner = Object.assign({}, cx, { form: { press: n.form, fields, node: n.id } });
     }
-    for (const k of kids(n)) el.appendChild(node(k, inner));
+    for (const k of kids(n)) {
+      el.appendChild(node(k, inner));
+      const line = errorLine(k, inner);
+      if (line) el.appendChild(line);
+    }
     return el;
   }
 
@@ -675,7 +691,10 @@ pub const SCRIPT: str = ###"
     for (const k of list) {
       if (!k || typeof k !== "object") continue;
       if ((k.t === "input" || k.t === "select" || k.t === "toggle") && typeof k.name === "string" && k.name) {
-        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.kind === "file" ? (Array.isArray(k.value) ? k.value : []) : k.value === undefined || k.value === null ? "" : String(k.value) });
+        // A check list's value is a list, a radio's null until one's picked, a date
+        // range's {from, to}, and a file field's its files.
+        const kept = (k.t === "select" && (k.style === "checks" || k.style === "radio")) || (k.t === "input" && k.range === true);
+        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.kind === "file" ? (Array.isArray(k.value) ? k.value : []) : kept ? (k.value === undefined ? null : k.value) : k.value === undefined || k.value === null ? "" : String(k.value) });
       }
       fieldsOf(k, out);
     }
@@ -1174,10 +1193,14 @@ pub const SCRIPT: str = ###"
     apply(el, decls(s, cx));
     if (mins) el.style.overflowX = "auto";
     el.setAttribute("role", "table");
+    // A table the person changes: its cells' fields, in order, for the keys.
+    const edits = n.edit && typeof n.edit === "object" ? { press: typeof n.edit.handler === "string" ? { handler: n.edit.handler } : { action: "rows" }, cells: [] } : null;
+    let y = 0;
     for (const r of Array.isArray(n.rows) ? n.rows : []) {
       const row = div();
       row.style.display = "contents";
       row.setAttribute("role", "row");
+      let x = 0;
       for (const cell of (r && r.cells) || []) {
         const c = div();
         c.style.display = "flex";
@@ -1188,12 +1211,172 @@ pub const SCRIPT: str = ###"
         if (cell.rowspan > 1) c.style.gridRow = `span ${Math.floor(cell.rowspan)}`;
         if (cell.align) c.style.textAlign = cell.align;
         c.setAttribute("role", cell.head || r.head ? "columnheader" : "cell");
-        for (const k of Array.isArray(cell.c) ? cell.c : []) c.appendChild(node(k, cx));
+        for (const k of Array.isArray(cell.c) ? cell.c : []) {
+          const field = edits && k && typeof k === "object" && k.edit && typeof k.edit.field === "string";
+          c.appendChild(field ? cellField(k, cell.s || {}, edits, x, y, cx) : node(k, cx));
+          const line = errorLine(k, cx);
+          if (line) c.appendChild(line);
+        }
         row.appendChild(c);
+        x += 1;
       }
       el.appendChild(row);
+      y += 1;
     }
+    if (edits) cx.after.push(() => reopen(edits, cx));
     return el;
+  }
+
+  // A cell's field (docs/weft-ir.md, "Tables"): drawn as the cell's words until it's
+  // pressed, then the field, written when the person leaves it or presses Enter. Tab
+  // and Shift+Tab move across, Enter and the arrows down and up, and Escape puts the
+  // cell back. A check box is a check box, written as it's ticked.
+  function cellField(k, cs, edits, x, y, cx) {
+    const kind = k.t === "select" ? "select" : typeof k.kind === "string" ? k.kind : "text";
+    const start = k.value === undefined ? null : k.value;
+    const send = (v) => emit(cx, edits.press, v, k.id);
+    if (kind === "checkbox") {
+      const f = document.createElement("input");
+      f.type = "checkbox";
+      f.checked = start === true;
+      f.style.cssText = "width:16px;height:16px;margin:0;accent-color:var(--weft-accent);cursor:pointer";
+      if (typeof k.label === "string") f.setAttribute("aria-label", k.label);
+      f.setAttribute("data-weft", String(k.id || ""));
+      f.addEventListener("change", () => {
+        cleared(k.id, cx);
+        send(f.checked);
+      });
+      return f;
+    }
+    const options = (Array.isArray(k.options) ? k.options : []).filter((o) => o && typeof o === "object");
+    const words = (v) => {
+      if (kind === "select") {
+        const o = options.find((o) => String(o.value) === String(v));
+        return o ? String(o.label ?? o.value) : said(v);
+      }
+      return said(v);
+    };
+    const el = div("weft-cell");
+    el.tabIndex = 0;
+    el.setAttribute("data-weft", String(k.id || ""));
+    el.setAttribute("role", "button");
+    if (cs.talign === "right") el.style.justifyContent = "flex-end";
+    const show = (v) => {
+      el.replaceChildren();
+      const t = document.createElement("span");
+      t.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      const w = words(v);
+      if (w) t.textContent = w;
+      else if (typeof k.placeholder === "string") {
+        t.textContent = k.placeholder;
+        t.style.color = "var(--ink-3)";
+      }
+      el.appendChild(t);
+    };
+    show(start);
+    let open = false;
+    const at = { id: k.id, x, y, el };
+    edits.cells.push(at);
+    // What's typed, as the field's value: a number's as a number when it is one.
+    const valueOf = (typed) => {
+      if (kind !== "number") return typed;
+      const t = String(typed).trim().replace(",", ".");
+      if (t === "") return null;
+      return isFinite(Number(t)) ? Number(t) : typed;
+    };
+    const go = (typed) => {
+      if (open) return;
+      open = true;
+      const f = kind === "select" ? document.createElement("select") : document.createElement("input");
+      f.className = "weft-field";
+      f.style.cssText = "height:22px;width:100%";
+      if (cs.talign === "right") f.style.textAlign = "right";
+      if (kind === "select") {
+        for (const o of options) {
+          const op = document.createElement("option");
+          op.value = String(o.value);
+          op.textContent = String(o.label ?? o.value);
+          f.appendChild(op);
+        }
+      } else {
+        f.type = FIELD[kind] || "text";
+        for (const a of ["min", "max", "step"]) if (k[a] !== undefined && k[a] !== null) f.setAttribute(a, String(k[a]));
+        if (typeof k.placeholder === "string") f.placeholder = k.placeholder;
+      }
+      f.value = typed !== null ? typed : start === null ? "" : String(start);
+      if (typeof k.label === "string") f.setAttribute("aria-label", k.label);
+      cx.state.cell = { id: k.id, typed: f.value };
+      let done = false;
+      const close = (keep, then) => {
+        if (done) return;
+        done = true;
+        open = false;
+        if (cx.state.cell && cx.state.cell.id === k.id) cx.state.cell = null;
+        const v = kind === "select" ? (options.find((o) => String(o.value) === f.value) || {}).value : valueOf(f.value);
+        const changed = keep && String(v ?? "") !== String(start ?? "");
+        show(changed ? v : start);
+        if (changed && !(k.edit.row === null && (v === null || v === ""))) {
+          cleared(k.id, cx);
+          send(v);
+        }
+        if (then) then();
+        else el.focus({ preventScroll: true });
+      };
+      f.addEventListener("input", () => {
+        if (cx.state.cell && cx.state.cell.id === k.id) cx.state.cell.typed = f.value;
+      });
+      // A choice is written once it's picked.
+      if (kind === "select") f.addEventListener("change", () => close(true));
+      f.addEventListener("blur", () => close(true, () => {}));
+      f.addEventListener("keydown", (e) => {
+        const to = (dx, dy) => () => move(edits, at, dx, dy, true);
+        if (e.key === "Escape") close(false);
+        else if (e.key === "Enter") close(true, to(0, e.shiftKey ? -1 : 1));
+        else if (e.key === "Tab") close(true, to(e.shiftKey ? -1 : 1, 0));
+        else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && kind !== "select") close(true, to(0, e.key === "ArrowDown" ? 1 : -1));
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      el.replaceChildren(f);
+      f.focus({ preventScroll: true });
+      if (f.select && typed === null) f.select();
+    };
+    el.addEventListener("click", () => go(null));
+    el.addEventListener("keydown", (e) => {
+      if (open) return;
+      if (e.key === "Enter" || e.key === "F2") go(null);
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") move(edits, at, 0, e.key === "ArrowDown" ? 1 : -1, false);
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") move(edits, at, e.key === "ArrowRight" ? 1 : -1, 0, false);
+      else return;
+      e.preventDefault();
+    });
+    at.reopen = (typed) => go(typed);
+    return el;
+  }
+
+  // The next cell from `at` across (dx) or down (dy), opened or only focused.
+  function move(edits, at, dx, dy, opening) {
+    const cells = edits.cells;
+    const i = cells.indexOf(at);
+    let next = null;
+    if (dx) next = cells[i + dx] || null;
+    else {
+      const below = cells.filter((c) => (dy > 0 ? c.y > at.y : c.y < at.y) && c.x === at.x);
+      next = dy > 0 ? below[0] || null : below[below.length - 1] || null;
+    }
+    if (!next) return at.el.focus({ preventScroll: true });
+    if (opening && next.reopen) next.reopen(null);
+    else next.el.focus({ preventScroll: true });
+  }
+
+  // A cell the person was in when the view was drawn again opens again, with what
+  // they'd typed.
+  function reopen(edits, cx) {
+    const c = cx.state.cell;
+    if (!c) return;
+    const at = edits.cells.find((x) => x.id === c.id);
+    if (at && at.reopen) at.reopen(c.typed);
   }
 
   // What a field's handler hears as it changes, or, for a field a view keeps, what the
@@ -1204,6 +1387,7 @@ pub const SCRIPT: str = ###"
     let timer = 0, last = 0;
     return (value, now) => {
       cx.state.values[n.id] = value;
+      cleared(n.id, cx);
       const press = typeof n.on === "string" && n.on ? { handler: n.on } : typeof n.keep === "string" && n.keep ? { keep: n.keep } : null;
       if (!press) return;
       const send = () => {
@@ -1222,15 +1406,55 @@ pub const SCRIPT: str = ###"
     };
   }
 
+  // A field's words after a refused send (weft.invalid), under it, and the field
+  // marked for its `invalid:` variant; both go once it changes.
+  function errorOf(n, cx) {
+    const e = cx.state.errors;
+    return e && typeof e[n.id] === "string" && e[n.id] ? e[n.id] : "";
+  }
+
+  function errorLine(n, cx) {
+    const words = n && (n.t === "input" || n.t === "select" || n.t === "toggle") ? errorOf(n, cx) : "";
+    if (!words) return null;
+    const line = div();
+    line.setAttribute("data-weft-error", String(n.id));
+    line.setAttribute("role", "alert");
+    line.style.cssText = "display:flex;align-items:center;column-gap:5px;font-size:12px;line-height:1.3;color:var(--bad)";
+    const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+    svg.style.cssText = "flex:none;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round";
+    for (const d of ["M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z", "M12 8v4", "M12 16h.01"]) svg.appendChild(svgEl("path", { d }));
+    const label = document.createElement("span");
+    label.textContent = words;
+    line.append(svg, label);
+    return line;
+  }
+
+  function cleared(id, cx) {
+    const e = cx.state.errors;
+    if (!e || !(id in e)) return;
+    delete e[id];
+    const sel = cssId(id);
+    cx.container.querySelector(`[data-weft="${sel}"][data-invalid]`)?.removeAttribute("data-invalid");
+    cx.container.querySelector(`[data-weft-error="${sel}"]`)?.remove();
+  }
+
+  // The browser's own field for each kind.
+  const FIELD = { number: "number", range: "range", checkbox: "checkbox", color: "color", search: "search", date: "date", time: "time", datetime: "datetime-local", month: "month", email: "email", tel: "tel", url: "url" };
+
   function input(n, s, cx) {
     if (n.kind === "file") return fileField(n, s, cx);
     const el = div();
     el.style.display = "flex";
     el.style.alignItems = "center";
-    if ((!n.s || !Object.keys(n.s).length) && !/^(checkbox|range|color)$/.test(n.kind)) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+    const plain = (!n.s || !Object.keys(n.s).length) && !/^(checkbox|range|color)$/.test(n.kind);
+    if (plain) {
+      apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+      el.setAttribute("data-weft-plain", "");
+    }
     apply(el, decls(s, cx));
     const kind = typeof n.kind === "string" ? n.kind : "text";
     const changed = onChange(n, cx);
+    if (kind === "date" && n.range === true) return dates(n, el, cx, changed);
     const now = n.id in cx.state.values ? cx.state.values[n.id] : kind === "checkbox" ? n.value === true || n.value === "true" : n.value === undefined || n.value === null ? "" : String(n.value);
     let f;
     if (kind === "area") {
@@ -1242,12 +1466,14 @@ pub const SCRIPT: str = ###"
       el.style.alignItems = "stretch";
     } else {
       f = document.createElement("input");
-      f.type = { number: "number", range: "range", checkbox: "checkbox", color: "color", search: "search" }[kind] || "text";
+      f.type = FIELD[kind] || "text";
+      // A date's, a time's and a month's are ISO, and a time's step is in seconds, as
+      // the browser's own pickers take them.
       for (const k of ["min", "max", "step"]) if (n[k] !== undefined && n[k] !== null) f.setAttribute(k, String(n[k]));
     }
     f.className = "weft-field";
     if (n.name) f.name = n.name;
-    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : { date: "YYYY-MM-DD", time: "HH:MM" }[kind] || "";
+    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : "";
     if (hint && kind !== "checkbox" && kind !== "range" && kind !== "color") f.placeholder = hint;
     if (typeof n.label === "string") f.setAttribute("aria-label", n.label);
     if (kind === "checkbox") {
@@ -1280,9 +1506,115 @@ pub const SCRIPT: str = ###"
     return el;
   }
 
-  function select(n, s, cx) {
+  // A date range: the browser's date field for each end, its value {from, to}.
+  function dates(n, el, cx, changed) {
+    const given = n.id in cx.state.values ? cx.state.values[n.id] : n.value;
+    let now = { from: String((given && given.from) || ""), to: String((given && given.to) || "") };
+    el.style.columnGap = "8px";
+    const end = (k) => {
+      const f = document.createElement("input");
+      f.type = "date";
+      f.className = "weft-field";
+      f.style.width = "auto";
+      f.style.flex = "1 1 0";
+      for (const a of ["min", "max", "step"]) if (n[a] !== undefined && n[a] !== null) f.setAttribute(a, String(n[a]));
+      f.value = now[k];
+      f.setAttribute("aria-label", (typeof n.label === "string" ? n.label + ", " : "") + (k === "from" ? "from" : "to"));
+      f.addEventListener("input", () => {
+        now = Object.assign({}, now, { [k]: f.value });
+        // The end can't be picked before the start.
+        if (k === "from") to.min = f.value || (n.min ? String(n.min) : "");
+        changed(now, true);
+      });
+      if (n.disabled === true) {
+        f.disabled = true;
+        f.style.cssText += ";opacity:1;color:inherit;-webkit-text-fill-color:currentColor;cursor:default";
+      }
+      return f;
+    };
+    const from = end("from");
+    const to = end("to");
+    if (now.from) to.min = now.from;
+    const dash = document.createElement("span");
+    dash.textContent = "–";
+    dash.style.color = "var(--ink-3)";
+    el.append(from, dash, to);
+    if (n.disabled === true) el.setAttribute("data-disabled", "");
+    return el;
+  }
+
+  // Radio and check lists: a column of choices, one picked (its value the option's,
+  // or null) or several (a list), each with the mark the app's check box has.
+  function choices(n, s, cx, options) {
     const el = div();
-    const options = (Array.isArray(n.options) ? n.options : []).filter((o) => o && typeof o === "object").map((o) => ({ value: String(o.value ?? ""), label: String(o.label ?? o.value ?? "") }));
+    apply(el, [["display", "flex"], ["flex-direction", "column"], ["row-gap", "8px"]]);
+    apply(el, decls(s, cx));
+    const many = n.style === "checks";
+    const changed = onChange(n, cx);
+    const given = n.id in cx.state.values ? cx.state.values[n.id] : n.value;
+    let picked = many ? (Array.isArray(given) ? given.slice() : []) : given === undefined ? null : given;
+    const same = (a, b) => a !== null && a !== undefined && String(a) === String(b);
+    el.setAttribute("role", many ? "group" : "radiogroup");
+    if (n.label) el.setAttribute("aria-label", n.label);
+    const rows = options.map((o) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "weft-b";
+      b.setAttribute("role", many ? "checkbox" : "radio");
+      b.style.cssText = "display:flex;align-items:center;column-gap:10px;text-align:left;min-width:0";
+      const mark = document.createElement("span");
+      mark.style.cssText = `flex:none;display:grid;place-items:center;width:16px;height:16px;border-radius:${many ? "4px" : "50%"};color:var(--bg)`;
+      const label = document.createElement("span");
+      label.textContent = o.label;
+      b.append(mark, label);
+      b.addEventListener("click", () => {
+        if (n.disabled === true) return;
+        if (many) {
+          const on = picked.some((x) => same(x, o.raw));
+          picked = options.filter((x) => (x === o ? !on : picked.some((p) => same(p, x.raw)))).map((x) => x.raw);
+        } else picked = o.raw;
+        paint();
+        changed(many ? picked.slice() : picked, true);
+      });
+      el.appendChild(b);
+      return { b, mark, o };
+    });
+    const paint = () => {
+      for (const { b, mark, o } of rows) {
+        const on = many ? picked.some((x) => same(x, o.raw)) : same(picked, o.raw);
+        b.setAttribute("aria-checked", String(on));
+        if (many) {
+          mark.style.border = on ? "0" : "1px solid var(--line-strong)";
+          mark.style.background = on ? "var(--weft-accent)" : "var(--bg)";
+          mark.replaceChildren();
+          if (on) {
+            const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+            svg.style.cssText = "width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round";
+            svg.appendChild(svgEl("path", { d: "M20 6L9 17l-5-5" }));
+            mark.appendChild(svg);
+          }
+        } else {
+          // Picked: the accent with a dot of the page in it.
+          mark.style.border = on ? "5px solid var(--weft-accent)" : "1px solid var(--line-strong)";
+          mark.style.background = "var(--bg)";
+        }
+      }
+    };
+    paint();
+    if (n.disabled === true) {
+      for (const { b } of rows) {
+        b.disabled = true;
+        b.style.cursor = "default";
+      }
+      el.setAttribute("data-disabled", "");
+    }
+    return el;
+  }
+
+  function select(n, s, cx) {
+    const options = (Array.isArray(n.options) ? n.options : []).filter((o) => o && typeof o === "object").map((o) => ({ raw: o.value ?? null, value: String(o.value ?? ""), label: String(o.label ?? o.value ?? "") }));
+    if (n.style === "radio" || n.style === "checks") return choices(n, s, cx, options);
+    const el = div();
     const changed = onChange(n, cx);
     let now = n.id in cx.state.values ? cx.state.values[n.id] : String(n.value ?? "");
     if (n.style === "segmented" || options.length <= 1) {
@@ -2004,8 +2336,11 @@ pub const SCRIPT: str = ###"
     return form.fields.map((f) => [f.name, f.id in cx.state.values ? cx.state.values[f.id] : f.start]);
   }
 
+  // A field's value as a reply's line says it: a list as "a, b", a date range as
+  // "from – to".
   function said(v) {
-    if (Array.isArray(v)) return v.map((f) => (f && typeof f === "object" ? String(f.name ?? "") : String(f))).join(", ");
+    if (Array.isArray(v)) return v.map((f) => (f && typeof f === "object" ? String(f.name ?? "") : said(f))).join(", ");
+    if (v && typeof v === "object" && "from" in v && "to" in v) return `${said(v.from)} – ${said(v.to)}`;
     return v === true ? "yes" : v === false ? "no" : v === null || v === undefined ? "" : String(v);
   }
 
@@ -2302,7 +2637,8 @@ pub const SCRIPT: str = ###"
         else press.action = fp.action;
         if (p.confirm || fp.confirm) press.confirm = p.confirm || fp.confirm;
         const value = press.action === "reply" ? vals.map(([k, v]) => `${k}: ${said(v)}`).join("\n") : Object.fromEntries(vals);
-        emit(cx, press, value, n.id);
+        // Sent as the form, which the instance checks by its fields.
+        emit(cx, press, value, form.node || n.id);
       } else if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
       else if (typeof p.action === "string") emit(cx, Object.assign({}, p), p.value === undefined ? null : p.value, n.id);
     };
@@ -3618,7 +3954,7 @@ pub const SCRIPT: str = ###"
     // The same view drawn again: how its nodes looked and where they were, so what
     // changed eases and what left plays out (carry).
     const before = prev && prev.id === view.id ? snapshot(root) : null;
-    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null, motion: {} };
+    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null, motion: {}, errors: {}, cell: null };
     // What the tree drawn now has: the nodes that hear pointers and keys, and the
     // fields' handlers, by id.
     state.pointed = {};
@@ -3729,6 +4065,15 @@ pub const SCRIPT: str = ###"
       });
       kept.watch.observe(root);
     }
+  }
+
+  // A refused form's fields (view.invalid's `errors`, each field's words by its id),
+  // drawn under each with its `invalid:` variant, until it changes.
+  function invalid(root, errors) {
+    const k = root && root.__weft;
+    if (!k) return;
+    k.state.errors = Object.assign({}, errors && typeof errors === "object" ? errors : {});
+    render(k.view, root, k.opts);
   }
 
   // ---- Checking what's drawn.
@@ -4122,6 +4467,6 @@ pub const SCRIPT: str = ###"
     }
   }
 
-  window.weft = { render, frame, lint, copy, sound };
+  window.weft = { render, frame, lint, copy, sound, invalid };
 })();
 "###

@@ -13,7 +13,7 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
-`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, a file field or a box with `drop`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, or a `table` with `edit`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
 
 A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
 
@@ -47,10 +47,10 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `icon` | `name` (Lucide's), `size`, `ops` (its drawing, in a 24 × 24 space, as a `draw`'s) | None |
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |
-| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins` and `scroll` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
-| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `on` (a handler, for logic), `filter`, `keep` | None |
-| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter`, `keep` | None |
-| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `keep` | None |
+| `table` | `cols` (how many), `rows` (each `{cells, head?, adds?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins`, `scroll` and `edit` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime`, `month`, `color`, `search`, `email`, `tel`, `url`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `range` (true for two days), `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `check`, `on` (a handler, for logic), `filter`, `keep`, `edit` | None |
+| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu`, `segmented`, `radio` or `checks`), `check`, `filter`, `keep`, `edit` | None |
+| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `check`, `keep` | None |
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
 | `details` | `open` (whether it starts open), `summary` (runs) | Its content |
 | `progress` | `value` (0 to 1), `color` | None |
@@ -78,6 +78,11 @@ A table's words wrap only between words. `mins` is each column's least width in 
 
 With `scroll: "x"`, an app lays each column at `minmax(min, 1fr)`: the columns share the table's width evenly, none narrower than its `min`. When they add up to more than the table has (the `mins` and the gaps between them), the table is that wide inside itself and scrolls sideways, as a reply's table in the chat does. A table without `scroll` has even columns, `minmax(0, 1fr)`, as from an older instance.
 
+A table the person changes ([Tables the person changes](weft-spec.md#tables-the-person-changes)) has `edit`: `{"table": "groceries", "add": true, "delete": true}`, the shared table its changes write, or `{"handler": "h2", …}` for logic's `onEdit`. Each cell that changes holds one field, an `input` (`text`, `number`, `date`, `time` or `checkbox`) or a `select` (`menu`), with `edit`, `{"row": 4, "field": "qty"}`, the row's `id` (`null` in the row with `adds`, the empty one at its foot, whose fields have its words as their `placeholder`). A cell's field is named by the table, the row and the column, `t0.4.qty` (`t0.new.qty` in the row that adds), so a device that sorted or filtered the table changes the row it sees; a row without an `id` is named by its place in the data. The × that deletes a row is a `box`, `t0.4.x`, with `edit` `{"row": 4, "delete": true}` and its `press`: the `rows` action deleting it, or the handler, with `confirm` when the table asks.
+
+- An app draws each field as its words until it's pressed (a `checkbox` stays a check box, and writes at once), then the field, focused. Tab and Shift+Tab move to the next and the last field across, row by row; Enter, Shift+Enter and the up and down arrows to the same column's field in the row below or above (the arrows not in a list of choices); Escape puts it back as it was.
+- When the person leaves it or presses Enter, a field whose value changed (and isn't empty, in the row that adds) sends `view.action` with `action: "rows"`, `node` (the field's id) and `value`, its new value, or, with logic, `view.event` with `node`, the table's `handler` and the value. The instance makes it the row's change, or what `onEdit` hears ([protocol.md, "Views"](../protocol/protocol.md#views)). The app draws the new value until the view comes back changed.
+
 ### Pressing
 
 `press` is one of:
@@ -92,6 +97,10 @@ A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields:
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
 
 An `input` with `kind` `range` is the app's slider, its `on` hearing it as it slides, at most every 50 ms and always where it's left. One with `color` has a `#rrggbb` `value` and no `s`, its look the app's own: the iPhone's picker is the system's and the web's the browser's. The desktop's is a swatch that opens a popover above it with a shade area, a hue bar, loom's twelve colours, its `#rrggbb` and an eyedropper; while it's dragged, its `on` hears the colour at most once a frame. One with `checkbox` has `true` or `false`, and a form sends it as either.
+
+An `input` with `kind` `date`, `time`, `datetime` or `month` has an ISO `value` (`2026-12-19`, `14:30`, `2026-12-19T14:30`, `2026-12`), and `min` and `max` the same way; `step` counts days, seconds or months. An app shows it as the person reads dates, and sends what was picked or typed as ISO. With `range`, its `value` is `{"from", "to"}`, two days. A `select` with `style` `radio` is round marks, one under the other; with `checks` it's check boxes, its `value` a list of the options ticked.
+
+A field's `check` is what its form checks before it's sent: `{"required": true, "len": [3, 40], "pattern": "…", "error": "…"}`, any left out, `len` the least and most characters (either `null`). The instance does the checking, and an app sends the form as it is. When a form is wrong, the instance sends the device `view.invalid`, `{"errors": {"n5": "Fill this in"}}` by node ([protocol.md, "Views"](../protocol/protocol.md#views)): the app draws each such field with its `invalid` variant, and the words under it, after an alert icon, in `bad`, 12 px, until the field changes or another `view.invalid` comes.
 
 A field (`input`, `select`, `toggle`) with `disabled: true` is locked, as an answered view has it: the app draws its `value` and takes no input, ignoring what was typed or picked in it before.
 
@@ -188,7 +197,7 @@ A **paint** is a colour, or a gradient with any number of stops: `{"linear": ang
 
 ### Variants
 
-`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts. A variant's `tf` applies part by part: the parts it gives (`rotate`, `scale`, `tx` and the rest) replace those under it, and the others stay.
+`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `invalid` (a field `view.invalid` named, until it changes), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts. A variant's `tf` applies part by part: the parts it gives (`rotate`, `scale`, `tx` and the rest) replace those under it, and the others stay.
 
 ## Drawings
 

@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 45)
+        #expect(all.count == 48)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -414,10 +414,10 @@ struct WeftLayoutTests {
     @Test func aTableThatScrollsKeepsItsColumnsLeastWidths() throws {
         let rows: JSON = [["cells": [["c": []], ["c": []]]]]
         let wide = try #require(WeftView(view(box("n0", [["t": "table", "id": "t0", "cols": 2, "rows": rows, "mins": [110, 88], "scroll": "x"]]))))
-        if case .table(_, _, _, let mins) = wide.tree.c[0].kind { #expect(mins == [110, 88]) } else { Issue.record("not a table") }
+        if case .table(_, _, _, let mins, _) = wide.tree.c[0].kind { #expect(mins == [110, 88]) } else { Issue.record("not a table") }
         // Without `scroll`, as an older instance sends it, its columns are even.
         let even = try #require(WeftView(view(box("n0", [["t": "table", "id": "t0", "cols": 2, "rows": rows, "mins": [110, 88]]]))))
-        if case .table(_, _, _, let mins) = even.tree.c[0].kind { #expect(mins.isEmpty) } else { Issue.record("not a table") }
+        if case .table(_, _, _, let mins, _) = even.tree.c[0].kind { #expect(mins.isEmpty) } else { Issue.record("not a table") }
         // Given less than they add up to, the columns keep their least widths.
         var b = WBox()
         b.mode = .grid
@@ -499,6 +499,69 @@ struct WeftModelTests {
         let allowed = m.viewAllow(message: "m_1", view: "view_1", host: "api.example.com", allow: false)
         #expect(allowed["name"] == "view.allow")
         #expect(allowed["args"] == ["message": "m_1", "view": "view_1", "host": "api.example.com", "allow": false])
+    }
+
+    @Test func datesChoicesAndATablesCellsRead() throws {
+        let stay: JSON = ["t": "input", "id": "n2", "kind": "date", "range": true, "name": "Stay", "min": "2026-12-03", "value": ["from": "2026-12-19", "to": "2026-12-22"]]
+        let options: JSON = [["value": "Yes", "label": "Yes"], ["value": "No", "label": "No"]]
+        let coming: JSON = ["t": "select", "id": "n3", "style": "radio", "name": "Coming", "value": "No", "options": options]
+        let food: JSON = ["t": "select", "id": "n4", "style": "checks", "name": "Food", "value": ["Yes"], "options": options]
+        let form: JSON = ["t": "box", "id": "n1", "form": ["action": "reply"], "c": [stay, coming, food]]
+        let qty: JSON = ["t": "input", "id": "n9", "kind": "number", "value": 2, "edit": ["row": 4, "field": "qty"]]
+        let gone: JSON = ["t": "box", "id": "n10", "press": ["action": "rows", "value": ["table": "groceries", "where": ["id": 4], "delete": true]], "edit": ["row": 4, "delete": true]]
+        let table: JSON = ["t": "table", "id": "t0", "cols": 2, "edit": ["table": "groceries", "add": true, "delete": true], "rows": [["cells": [["c": [qty]], ["c": [gone]]]]]]
+        let v = try #require(WeftView(view(box("n0", [form, table]))))
+        guard case .box(_, _, let f?) = v.tree.c[0].kind else { Issue.record("not a form"); return }
+        #expect(f.fields.map(\.start) == [["from": "2026-12-19", "to": "2026-12-22"], "No", ["Yes"]])
+        guard case .input(let i) = v.tree.c[0].c[0].kind else { Issue.record("not an input"); return }
+        #expect(i.span && i.least == "2026-12-03" && i.from == "2026-12-19" && i.to == "2026-12-22")
+        guard case .table(_, let rows, _, _, let edit) = v.tree.c[1].kind else { Issue.record("not a table"); return }
+        #expect(edit == WTableEdit(handler: nil))
+        let cell = try #require(rows.first?.cells.first?.c.first)
+        #expect(cell.edit?.row == 4 && cell.edit?.field == "qty" && cell.edit?.delete == false)
+        #expect(rows.first?.cells.last?.c.first?.edit?.delete == true)
+    }
+
+    @Test func aFormThatRepliesSaysListsAndRanges() {
+        #expect(replyLines([("Food", ["Vegetarian", "Nut allergy"]), ("Stay", ["from": "2026-12-19", "to": "2026-12-22"])]) == "Food: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22")
+    }
+
+    @Test func aRefusedFormSaysWhichFieldsUntilTheyChange() throws {
+        let m = opened()
+        m.viewInvalid(["t": "view.invalid", "message": "m_1", "view": "view_1", "node": "n1", "errors": ["n5": "Fill this in"]])
+        let r = try #require(m.weft.invalid[WeftState.key("m_1", "view_1")])
+        #expect(r.errors == ["n5": "Fill this in"])
+        let ui = WeftUi()
+        ui.refusal(r)
+        #expect(ui.errors["n5"] == "Fill this in")
+        ui.typed("n5", text: "Ingrid", kind: "text", handler: nil, filter: nil)
+        #expect(ui.errors["n5"] == nil)
+        // The same refusal again changes nothing; a new one shows.
+        ui.refusal(r)
+        #expect(ui.errors.isEmpty)
+        m.viewInvalid(["t": "view.invalid", "app": "app_1", "node": "n1", "errors": ["n8": "Not a phone number"]])
+        #expect(m.weft.invalid["app app_1"]?.errors == ["n8": "Not a phone number"])
+    }
+
+    @Test func aCellsChangeGoesAsTheTablesRows() throws {
+        let m = opened()
+        let rows = try #require(m.viewAct(message: "m_1", view: "view_1", WAct(action: "rows", value: 3, node: "n9")))
+        #expect(rows["name"] == "view.action")
+        #expect(rows["args"] == ["message": "m_1", "view": "view_1", "action": "rows", "value": 3, "node": "n9"])
+    }
+
+    @Test func datesAreWrittenAsISOAndKeepTheirSteps() throws {
+        let day = try #require(WeftDates.date("date", "2026-12-19"))
+        #expect(WeftDates.iso("date", day) == "2026-12-19")
+        #expect(WeftDates.date("date", "2026-02-30") == nil)
+        #expect(WeftDates.date("time", "24:00") == nil)
+        #expect(WeftDates.iso("month", try #require(WeftDates.date("month", "2026-12"))) == "2026-12")
+        let at = try #require(WeftDates.date("datetime", "2026-12-19T15:31"))
+        #expect(WeftDates.iso("datetime", WeftDates.snapped("datetime", at, step: 900, least: "")) == "2026-12-19T15:30")
+        let fourth = try #require(WeftDates.date("date", "2026-12-06"))
+        #expect(WeftDates.iso("date", WeftDates.snapped("date", fourth, step: 7, least: "2026-12-01")) == "2026-12-08")
+        let bounds = WeftDates.bounds("month", "2026-11", "2026-12")
+        #expect(WeftDates.iso("date", bounds.upperBound) == "2026-12-31")
     }
 
     @Test func aScriptsCopyAndOpenComeHere() {
