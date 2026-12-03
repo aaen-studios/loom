@@ -1,0 +1,127 @@
+module tests.protocol.space
+
+// Room on the disk (PLAN.md, "Room on the disk"; server/space.calx), with a fake
+// runtime (tests/fake_computer) holding what the VPS's Podman held on 3 Dec 2026:
+// every sandbox image since 0.5.3 and :latest, old builds of the computer image,
+// images the person pulled, a stopped computer made from 0.6.1's image and a
+// container of the person's own. The instance runs 0.7.0.
+//
+// - Two of its minutes after it starts, it removes what it no longer needs by
+//   itself, and its log says what and how much that freed: the old sandbox images,
+//   :latest and the computer images no container uses. It keeps 0.6.1's sandbox
+//   image to go back to, its own, the image the stopped computer holds its disk in,
+//   and every image it didn't make.
+// - instance.space says what would go, with sizes, and changes nothing; with
+//   `free` it removes it, and says what went and what that freed.
+// - A member may not.
+//
+//     calx tests/protocol/space.calx
+import std.env
+import std.fs
+import std.process.{Command}
+import shared.client.{Session}
+import shared.obj.{Obj, at, int_at}
+import server.computer.{built_tag}
+import tests.kit.{Instance, calx, check, loom, remove_scratch}
+
+const MINUTE_MS: i64 = 300
+
+fn vps_images() -> String {
+    let lines: List<String> = [
+        String("ghcr.io/aaen-studios/loom:0.5.3 a53 1200000000"),
+        String("ghcr.io/aaen-studios/loom:0.5.4 a54 1300000000"),
+        String("ghcr.io/aaen-studios/loom:0.5.5 a55 1300000000"),
+        String("ghcr.io/aaen-studios/loom:0.6.0 a60 1600000000"),
+        String("ghcr.io/aaen-studios/loom:0.6.1 a61 1700000000"),
+        String("ghcr.io/aaen-studios/loom:0.7.0 a70 1700000000"),
+        String("ghcr.io/aaen-studios/loom:latest a61 1700000000"),
+        String("localhost/loom-computer:0123456789ab c01 2400000000"),
+        "{built_tag(String("debian"))} c03 2400000000",
+        String("ghcr.io/aaen-studios/loom-computer:0.6.1 c61 2400000000"),
+        String("ghcr.io/aaen-studios/loom-computer:0.6.1-ubuntu u61 2700000000"),
+        String("docker.io/library/debian:12 d12 120000000"),
+        String("docker.io/library/alpine:3.20 al3 8000000"),
+    ]
+    return "{lines.join("\n")}\n"
+}
+
+// What should be left: everything but what goes.
+const GOES: [str; 6] = ["ghcr.io/aaen-studios/loom:0.5.3", "ghcr.io/aaen-studios/loom:0.5.4", "ghcr.io/aaen-studios/loom:0.5.5", "ghcr.io/aaen-studios/loom:0.6.0", "ghcr.io/aaen-studios/loom:latest", "localhost/loom-computer:0123456789ab"]
+const STAYS: [str; 6] = ["ghcr.io/aaen-studios/loom:0.6.1", "ghcr.io/aaen-studios/loom:0.7.0", "ghcr.io/aaen-studios/loom-computer:0.6.1 ", "docker.io/library/debian:12", "docker.io/library/alpine:3.20", "localhost/loom-computer:"]
+
+fn images_left(state: String) -> String {
+    return match fs.read_text("{state}/images") {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+}
+
+fn kept_right(left: String) -> bool {
+    for g in GOES {
+        if left.contains("{g} ") { return false }
+    }
+    if left.contains("loom-computer:0.6.1-ubuntu") { return false }
+    for s in STAYS {
+        if not left.contains(s) { return false }
+    }
+    return true
+}
+
+fn main() ! Error {
+    let dir = try fs.absolute(try fs.temp_dir())
+    let exe = if env.os() == "windows" { ".exe" } else { "" }
+    let fake = "{dir}/fake-computer{exe}"
+    let built = try Command.new(calx()).args([String("build"), String("tests/fake_computer/main.calx"), String("-o"), fake.copy()]).output()
+    if not built.status.success() { fail "the fake runtime didn't build: {built.error_text()}" }
+    let state = "{dir}/state"
+    try fs.make_dir_all(state.copy())
+    try fs.write_text("{state}/images", vps_images())
+    // A stopped computer holds its disk in 0.6.1's computer image; Alpine is the person's.
+    try fs.write_text("{state}/containers", String("cafe01 sha256:c61\nbeef02 sha256:al3\n"))
+    let data = try fs.temp_dir()
+    let serve = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-fast-hashes"), String("--test-version"), String("0.7.0"), String("--test-minute-ms"), "{MINUTE_MS}"]).env(String("LOOM_COMPUTER_RUNTIME"), fake.copy()).env(String("FAKE_COMPUTERS"), state.copy()).env(String("LOOM_COMPUTERS"), String("1"))
+    let i = try Instance.launch(data.copy(), serve)
+
+    // --- By itself, after the update ---
+    let said = i.server.wait_for_line(String("loom: removed"), 60000) else {
+        i.stop()
+        let log = match fs.read_text("{state}/log") {
+            ok(t) => t ?? String(),
+            err(_) => String(),
+        }
+        fail "the instance didn't remove the old images by itself; the runtime was given:\n{log}"
+    }
+    try check(said.contains("removed 7 old images") and said.contains("ghcr.io/aaen-studios/loom:0.5.3") and said.contains("which freed "), "two minutes after it starts, its log says which old images went and what that freed")
+    try check(kept_right(images_left(state.copy())), "the old sandbox images, :latest and unused computer images went; 0.6.1's, its own, the stopped computer's and the person's stayed")
+
+    // --- When the owner asks ---
+    try fs.write_text("{state}/images", vps_images())
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let looked = try app.cmd("s_1", "instance.space", Obj.new().done())
+    let plan = at(looked, "value")
+    let listed = "{at(plan.copy(), "images")}"
+    try check(listed.contains("ghcr.io/aaen-studios/loom:0.5.3") and listed.contains(#""size":1200000000"#) and not listed.contains("debian:12") and not listed.contains("loom:0.6.1\"") and not listed.contains("loom-computer:0.6.1\""), "instance.space says what would go, with sizes")
+    try check((int_at(plan.copy(), "total") ?? 0) == 1200000000 + 1300000000 + 1300000000 + 1600000000 + 2400000000 + 2700000000, "and the room it would free, counting an image once its every name goes")
+    try check(images_left(state.copy()) == vps_images(), "and changes nothing")
+    let freed = try app.cmd("s_2", "instance.space", Obj.new().b("free", true).done())
+    let v = at(freed, "value")
+    try check("{at(v.copy(), "removed")}".contains("ghcr.io/aaen-studios/loom:0.5.3") and int_at(v, "freed") != none, "with free it removes them, and says what went and what it freed")
+    try check(kept_right(images_left(state.copy())), "keeping what it keeps by itself")
+    let line = i.server.wait_for_line(String("loom: removed"), 10000) ?? String()
+    try check(line.contains("removed 7 old images"), "and its log says so")
+
+    // --- Not for a member ---
+    let theirs = try i.second_account("ana")
+    var member = try Session.connect(i.base.copy(), theirs, 0)
+    let refused = try member.cmd("s_3", "instance.space", Obj.new().done())
+    try check("{at(refused, "error")}".contains("not_allowed"), "a member may not")
+    member.close()
+    app.close()
+    i.stop()
+    remove_scratch(data)
+    match fs.remove_dir_all(dir) {
+        ok => {},
+        err(_) => {},
+    }
+    println("space: all passed")
+}
