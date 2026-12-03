@@ -3988,7 +3988,8 @@ fn show_tooltip(
         ActiveTooltip::Visible {
             tooltip: AnyTooltip {
                 view,
-                mouse_position: window.mouse_position(),
+                // loom: where it shows, on the window, inside a transform too.
+                mouse_position: window.window_mouse_position(),
                 check_visible_and_update: Rc::new(move |tooltip_bounds, window, cx| {
                     if long_press_tooltip_active
                         .as_ref()
@@ -4039,7 +4040,8 @@ fn handle_tooltip_check_visible_and_update(
     }
 
     let is_hovered = check_is_hovered(window)
-        || (tooltip_is_hoverable && tooltip_bounds.contains(&window.mouse_position()));
+        // loom: the tooltip is on the window, whatever transform it was asked from.
+        || (tooltip_is_hoverable && tooltip_bounds.contains(&window.window_mouse_position()));
     let action = match active_tooltip.borrow().as_ref() {
         Some(ActiveTooltip::Visible { tooltip, .. }) => {
             if is_hovered {

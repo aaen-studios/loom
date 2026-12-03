@@ -36,6 +36,8 @@ mod thread;
 #[path = "../../design/generated/tokens.rs"]
 #[allow(dead_code)]
 mod tokens;
+#[cfg(test)]
+mod transform_tests;
 mod view_menu;
 mod voice;
 mod wake;

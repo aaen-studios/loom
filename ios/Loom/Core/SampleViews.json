@@ -69519,6 +69519,523 @@
   }
  },
  {
+  "name": "ticket",
+  "view": {
+   "v": 1,
+   "title": "Concert ticket",
+   "width": "fit",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "w": "fit",
+       "p": [
+        32,
+        32,
+        32,
+        32
+       ]
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "w": 300,
+         "shadow": [
+          {
+           "x": 0,
+           "y": 10,
+           "blur": 15,
+           "spread": -3,
+           "color": "#0000001a"
+          },
+          {
+           "x": 0,
+           "y": 4,
+           "blur": 6,
+           "spread": -4,
+           "color": "#0000001a"
+          }
+         ],
+         "group": true,
+         "gap": [
+          12,
+          12
+         ],
+         "p": [
+          16,
+          16,
+          16,
+          16
+         ],
+         "bw": [
+          1,
+          1,
+          1,
+          1
+         ],
+         "r": [
+          16,
+          16,
+          16,
+          16
+         ],
+         "bc": "@line",
+         "bg": "@raised",
+         "tf": {
+          "rotate": -4
+         },
+         "tr": {
+          "props": [
+           "colors",
+           "opacity",
+           "transform"
+          ],
+          "ms": 150,
+          "ease": "in-out",
+          "delay": 0
+         }
+        },
+        "v": {
+         "hover": {
+          "tf": {
+           "scale": [
+            1.05,
+            1.05
+           ]
+          }
+         }
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n3",
+          "s": {
+           "pos": "rel",
+           "h": 96,
+           "overflow": "hidden",
+           "r": [
+            14,
+            14,
+            14,
+            14
+           ],
+           "bg": "#1e1b4b"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n4",
+            "s": {
+             "pos": "abs",
+             "w": 120,
+             "h": 120,
+             "r": [
+              24,
+              24,
+              24,
+              24
+             ],
+             "inset": [
+              -72,
+              null,
+              null,
+              96
+             ],
+             "bg": {
+              "linear": 135,
+              "stops": [
+               [
+                0,
+                "#d946ef"
+               ],
+               [
+                1,
+                "#fb923c"
+               ]
+              ]
+             },
+             "tf": {
+              "rotate": 12
+             },
+             "tr": {
+              "props": [
+               "colors",
+               "opacity",
+               "transform"
+              ],
+              "ms": 500,
+              "ease": "in-out",
+              "delay": 0
+             }
+            },
+            "v": {
+             "group-hover": {
+              "tf": {
+               "rotate": 45
+              }
+             }
+            },
+            "c": []
+           },
+           {
+            "t": "box",
+            "id": "n5",
+            "s": {
+             "display": "flex",
+             "dir": "col",
+             "pos": "abs",
+             "inset": [
+              null,
+              null,
+              10,
+              12
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n6",
+              "s": {
+               "fg": "#ffffffcc",
+               "size": 11,
+               "weight": 600,
+               "track": 0.1,
+               "case": "upper"
+              },
+              "runs": [
+               {
+                "text": "Grieghallen, Bergen"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n7",
+              "s": {
+               "fg": "#ffffff",
+               "size": 16,
+               "weight": 700,
+               "lh": 1.5
+              },
+              "runs": [
+               {
+                "text": "Kings of Convenience"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "draw",
+          "id": "n8",
+          "s": {
+           "w": "full",
+           "h": 40,
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ]
+          },
+          "vb": [
+           0,
+           0,
+           268,
+           40
+          ],
+          "ops": [
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              0,
+              0
+             ],
+             [
+              "L",
+              268,
+              0
+             ],
+             [
+              "L",
+              268,
+              40
+             ],
+             [
+              "L",
+              0,
+              40
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "fill": "#e0f2fe"
+           },
+           {
+            "op": "path",
+            "d": [
+             [
+              "M",
+              0,
+              24
+             ],
+             [
+              "C",
+              45,
+              8,
+              90,
+              40,
+              134,
+              22
+             ],
+             [
+              "C",
+              178,
+              4,
+              223,
+              36,
+              268,
+              18
+             ],
+             [
+              "L",
+              268,
+              40
+             ],
+             [
+              "L",
+              0,
+              40
+             ],
+             [
+              "Z"
+             ]
+            ],
+            "fill": {
+             "linear": [
+              0,
+              4,
+              268,
+              4
+             ],
+             "stops": [
+              [
+               0,
+               "#0ea5e9"
+              ],
+              [
+               1,
+               "#8b5cf6"
+              ]
+             ]
+            }
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n9",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "justify": "between"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n10",
+            "s": {
+             "display": "flex",
+             "dir": "col"
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n11",
+              "s": {
+               "fg": "@ink-3",
+               "size": 12,
+               "lh": 1.4
+              },
+              "runs": [
+               {
+                "text": "Sat 12 Dec, doors 19:00"
+               }
+              ]
+             },
+             {
+              "t": "text",
+              "id": "n12",
+              "s": {
+               "size": 13,
+               "weight": 600,
+               "lh": 1.45
+              },
+              "runs": [
+               {
+                "text": "Row F, seat 14"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "draw",
+            "id": "n13",
+            "s": {
+             "w": 56,
+             "h": 56,
+             "r": [
+              14,
+              14,
+              14,
+              14
+             ]
+            },
+            "vb": [
+             0,
+             0,
+             56,
+             56
+            ],
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                0,
+                0
+               ],
+               [
+                "L",
+                56,
+                0
+               ],
+               [
+                "L",
+                56,
+                56
+               ],
+               [
+                "L",
+                0,
+                56
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "fill": "#fef3c7"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                45,
+                28
+               ],
+               [
+                "C",
+                45,
+                37.389,
+                37.389,
+                45,
+                28,
+                45
+               ],
+               [
+                "C",
+                18.611,
+                45,
+                11,
+                37.389,
+                11,
+                28
+               ],
+               [
+                "C",
+                11,
+                18.611,
+                18.611,
+                11,
+                28,
+                11
+               ],
+               [
+                "C",
+                37.389,
+                11,
+                45,
+                18.611,
+                45,
+                28
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "fill": "#f59e0b",
+              "shadow": {
+               "x": 0,
+               "y": 0,
+               "blur": 6,
+               "color": "#f59e0b"
+              }
+             },
+             {
+              "op": "text",
+              "x": 28,
+              "y": 28,
+              "text": "F14",
+              "size": 12,
+              "fill": "#451a03",
+              "anchor": "middle"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Concert ticket\" width=\"fit\">\n  <box class=\"w-fit p-8\">\n    <col class=\"group w-[300px] gap-3 p-4 rounded-2xl bg-raised border border-line shadow-lg rotate-[-4deg] hover:scale-105 transition\">\n      <box class=\"relative h-24 rounded-xl overflow-hidden bg-indigo-950\">\n        <box class=\"absolute left-[96px] -top-[72px] size-[120px] rounded-3xl bg-gradient-to-br from-fuchsia-500 to-orange-400 rotate-12 group-hover:rotate-45 transition duration-500\" />\n        <col class=\"absolute left-3 bottom-2.5\">\n          <text class=\"text-[11px] font-semibold uppercase tracking-widest text-white/80\">Grieghallen, Bergen</text>\n          <text class=\"text-lg font-bold text-white\">Kings of Convenience</text>\n        </col>\n      </box>\n      <svg class=\"w-full h-10 rounded-lg\" viewBox=\"0 0 268 40\">\n        <defs>\n          <linearGradient id=\"sea\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">\n            <stop offset=\"0\" stop-color=\"#0ea5e9\" />\n            <stop offset=\"1\" stop-color=\"#8b5cf6\" />\n          </linearGradient>\n        </defs>\n        <rect x=\"0\" y=\"0\" width=\"268\" height=\"40\" fill=\"#e0f2fe\" />\n        <path d=\"M0 24 C45 8 90 40 134 22 C178 4 223 36 268 18 L268 40 L0 40 Z\" fill=\"url(#sea)\" />\n      </svg>\n      <row class=\"justify-between items-center\">\n        <col>\n          <text class=\"text-xs text-ink-3\">Sat 12 Dec, doors 19:00</text>\n          <text class=\"text-sm font-semibold\">Row F, seat 14</text>\n        </col>\n        <canvas class=\"size-14 rounded-xl\" viewBox=\"0 0 56 56\" draw={[\n          {\"op\": \"rect\", \"x\": 0, \"y\": 0, \"w\": 56, \"h\": 56, \"fill\": \"#fef3c7\"},\n          {\"op\": \"circle\", \"cx\": 28, \"cy\": 28, \"r\": 17, \"fill\": \"#f59e0b\", \"shadow\": {\"x\": 0, \"y\": 0, \"blur\": 6, \"color\": \"#f59e0b\"}},\n          {\"op\": \"text\", \"x\": 28, \"y\": 28, \"text\": \"F14\", \"size\": 12, \"fill\": \"#451a03\", \"anchor\": \"middle\"}\n        ]} />\n      </row>\n    </col>\n  </box>\n</view>\n"
+  }
+ },
+ {
   "name": "tilt",
   "view": {
    "v": 1,

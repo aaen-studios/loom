@@ -219,7 +219,9 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 Motion holds still when the person's system asks for less: changes still ease their colours and opacity, entrances and exits only fade, and animations don't play. Nothing moves off screen, and motion runs at the display's rate.
 
-On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. `group-hover` changes at once there and doesn't move a node. The desktop doesn't blur a box, so `blur-in`, `blur-out` and a frame's `blur` don't show there.
+A state's transform changes only the parts it gives, as in Tailwind: with `rotate-12 hover:scale-110` the box keeps its turn on hover and grows, and `pressed:` goes over `hover:`.
+
+On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, their gradients, clips and rounded corners too, and a press lands where the box shows. A box that clips inside a turned one clips as it shows, turned, with smooth edges. Text a transform turns or scales is drawn in greyscale. A transition eases a hover, a group's hover and a press there, and a `group-hover:` transform follows the group's hover. The desktop doesn't blur a box, so `blur-in`, `blur-out` and a frame's `blur` don't show there.
 
 ### Variants
 
@@ -288,7 +290,9 @@ With logic, `draw` can also be a function that draws by calls, which the Worker 
 
 `g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
 
-The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, with its words over the picture, without effects; it draws the rest with GPUI's paths.
+A drawing in a box with rounded corners (`rounded-…`) is cut to them on every app, as `overflow-hidden` would cut it on the web.
+
+The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
 
 ### Particles
 
