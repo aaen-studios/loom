@@ -619,7 +619,7 @@ struct WeftModelTests {
                        "reminders": [["id": "break", "at": .number(Double(at)), "every": "", "text": "Break's over"],
                                      ["id": "plan", "at": .number(Double(at)), "every": "weekday", "text": "Plan the day"]]]
         let w = try #require(WeftView(v))
-        #expect(ViewItem.items(w) == [.copyPicture, .savePicture, nil, .reminders])
+        #expect(ViewItem.items(w) == [.copyPicture, .savePicture, .saveApp, nil, .reminders])
         #expect(w.reminders.map(\.text) == ["Break's over", "Plan the day"])
         let today = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9)))
         #expect(w.reminders[0].when(now: today, calendar: oslo) == "Today 14:35")
@@ -635,7 +635,7 @@ struct WeftModelTests {
         // A change of its reminders says all of them; one without keeps them.
         #expect(try #require(w.changed(["view": "pomo", "rev": 1, "tree": ["t": "box", "id": "n0"]])).reminders.count == 2)
         let none = try #require(w.changed(["view": "pomo", "rev": 0, "reminders": []]))
-        #expect(none.reminders.isEmpty && ViewItem.items(none) == [.copyPicture, .savePicture])
+        #expect(none.reminders.isEmpty && ViewItem.items(none) == [.copyPicture, .savePicture, .saveApp])
         // A tap stops one: view.unremind.
         let m = opened()
         let stop = m.unremind(message: "m_1", view: "pomo", reminder: "break")

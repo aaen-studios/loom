@@ -253,6 +253,7 @@ mod tests {
             vec![
                 Some(Item::CopyPicture),
                 Some(Item::SavePicture),
+                Some(Item::SaveApp),
                 None,
                 Some(Item::Reminders)
             ]
@@ -286,7 +287,14 @@ mod tests {
             .changed(&serde_json::json!({"rev": 0, "reminders": []}))
             .unwrap();
         assert!(none.reminders.is_empty());
-        assert_eq!(items(&none, false, 0).len(), 2);
+        assert_eq!(
+            items(&none, false, 0),
+            vec![
+                Some(Item::CopyPicture),
+                Some(Item::SavePicture),
+                Some(Item::SaveApp)
+            ]
+        );
         let kept = v
             .changed(&serde_json::json!({"rev": 1, "tree": {"t": "box", "id": "n0"}}))
             .unwrap();
